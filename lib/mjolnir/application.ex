@@ -20,6 +20,13 @@ defmodule Mjolnir.Application do
         # Durability: per-VM intent state, loaded into ETS before anything else runs
         Mjolnir.StateStore,
 
+        # Signed-record key-value store for IdentiKey-rooted mutable state
+        # (site HEAD pointers, endpoint bindings, etc.). Starts early so it is
+        # available before Sites.Supervisor reads HEAD records.
+        Mjolnir.SecretStore
+      ] ++
+        maybe_postgres_children() ++
+        [
         # Synchronous sweep of orphaned hypervisor processes, stale sockets,
         # down TAPs, and unknown VM subvolumes. Uses Mjolnir.Startup.run so
         # the supervisor *blocks* until sweep completes, ensuring host-state
@@ -59,7 +66,12 @@ defmodule Mjolnir.Application do
         # Periodic health monitor — every 30s, probe all registered VMs and
         # auto-heal L1 degradations (Iroh rot, vsock drift) before a user-
         # facing request exposes them. Emits EventBus events on :dead.
-        Mjolnir.Health.Monitor
+        Mjolnir.Health.Monitor,
+
+        # IdentiKey static sites — content-addressed chunk store, Iroh endpoint
+        # binding, OpenTimestamps proof upgrader. See
+        # docs/plans/initiatives/identikey-sites.md.
+        Mjolnir.Sites.Supervisor
       ] ++
         maybe_jwks_strategy() ++
         [
@@ -82,6 +94,14 @@ defmodule Mjolnir.Application do
 
     if Keyword.get(auth_config, :issuer) do
       [{Mjolnir.Auth.KeycloakStrategy, issuer: auth_config[:issuer], first_fetch_sync: true}]
+    else
+      []
+    end
+  end
+
+  defp maybe_postgres_children do
+    if Application.get_env(:mjolnir, :pg_enabled, false) do
+      [Mjolnir.Postgres.Supervisor]
     else
       []
     end
