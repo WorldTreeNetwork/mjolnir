@@ -446,7 +446,7 @@ export function createRoom(deps) {
         const attempt = gen.peerState[broadcast] && gen.peerState[broadcast].attempt;
         pc.ontrack = (event) => {
           const state = gen.peerState[broadcast];
-          if (incumbent !== gen || !state || state.lease !== lease || (lease && lease.retired)) return;
+          if (incumbent !== gen || !state || state.attempt !== attempt || state.lease !== lease || (lease && (lease.retired || lease.pc !== pc))) return;
           if (deps.onRemoteTrack) deps.onRemoteTrack(broadcast, attempt, event, gen.id);
         };
       }

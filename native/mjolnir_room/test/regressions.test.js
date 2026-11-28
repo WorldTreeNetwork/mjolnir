@@ -568,3 +568,15 @@ test("matching in-flight retry tracks survive another peer update", async () => 
   p.deps.onUpdate();
   assert.equal(tile.parts.video.srcObject,null);
 });
+
+
+test("retired invited PC cannot deliver tracks into a same-lease retry", async () => {
+  const h=harness(); await h.room.join(mint({peerPaths:["bob/cam"]}));
+  const old=h.pcs[1]; old.connectionState="disconnected"; old.emit();
+  const timer=h.timers.find(t=>t.ms===1000 && !t.cleared); assert.ok(timer);
+  timer.fn(); await tick();
+  const current=h.pcs[2]; current.ontrack({track:{kind:"video",id:"new"}});
+  old.ontrack({track:{kind:"video",id:"old"}});
+  assert.deepEqual(h.remote.map(t=>t.id),["new"]);
+  await h.room.teardown();
+});
