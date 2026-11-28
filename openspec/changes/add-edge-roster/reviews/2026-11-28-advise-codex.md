@@ -51,8 +51,16 @@ The task currently says only “fetch”. Specify incremental UTF-8/SSE parsing 
 
 ## Validation and readiness
 
-Source review only: no cargo build, runtime integration test, Framework job or browser run was performed by this reader. The baseline diff was empty for the three accepted gateway sources. Upstream source tests document replacement continuity and scoped relative names; they were read, not executed. A concurrently appearing `spikes/roster-scope/` belongs to another lane and was neither modified nor counted as evidence.
+Source review only: no cargo build, runtime integration test, Framework job or browser run was performed by this reader. The baseline diff was empty for the three accepted gateway sources. Upstream source tests document replacement continuity and scoped relative names; they were read, not executed. Supplemental evidence received after the initial verdict: spike commit `8759b6e7c28af6df39202827bc4429eaea6a6416`, `spikes/finding.md` and `spikes/roster-scope/src/main.rs`, was read and incorporated below. Its files remain unchanged.
 
 The source-scope question is a preimplementation proof obligation, not an alleged landed roster bug: no roster route exists. R2–R4 are missing contract decisions/acceptance criteria, not code findings. The chosen pooled SSE architecture remains appropriate.
 
 Next executable slice: complete the bounded namespace proof in R1, amend design/delta with R1–R4 decisions and focused tests, then obtain fresh independent advise on the reconciled hash. Fresh gate stays unchecked. No fold/close/deploy.
+
+## Supplemental spike evidence — 8759b6e7
+
+The submitted local run reports PASS for idle, visible/hidden/sibling filtering, explicit with_hidden exposure, sibling scope, replacement continuity and last-instance absence. I inspected its source and recorded output; I did not rerun it (the local target/debug binary is absent), and started no build or Framework job.
+
+This discharges the generic `scope(full_root, **).announced()` suffix-shape hypothesis and confirms the chosen replacement semantics. Use the returned prefix directly as the suffix in that setup; stripping the full root again is wrong. R1 does **not** ask to repeat these synthetic-origin checks.
+
+The remaining R1 proof is the actual pooled-session namespace: the spike inserts full absolute names directly into a local producer, while the edge receives the relay's root-scoped wire announcements into a local producer. It does not exercise `moq_session::dial`. The spike also uses Pattern::all exclusively; it does not disprove the documented literal-head exception for `alice/.hidden/**`. These are narrower outstanding checks, alongside lossless canonicalization and safe SSE serialization. R2–R4 and the send-back remain unchanged. Reviewed contract hashes above are unchanged by the spike.

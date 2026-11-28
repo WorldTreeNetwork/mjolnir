@@ -12,7 +12,7 @@
 
 ## Owed by independent advise (75b6c7f4, 2026-11-28)
 
-- [ ] R1: Prove actual pooled-session path namespace before implementation; pin one lossless suffix conversion, subscribe/narrow-root behavior, explicit hidden-segment exclusion and safe SSE path encoding. See reviews/2026-11-28-advise-codex.md.
+- [ ] R1: Spike 8759b6e7 proves synthetic full-root scope returns suffixes and preserves replacement; remaining proof is actual pooled-session path namespace before implementation; pin one lossless suffix conversion, subscribe/narrow-root behavior, explicit hidden-segment exclusion and safe SSE path encoding. See reviews/2026-11-28-advise-codex.md.
 - [ ] R2: Pin synchronized snapshot/cutover ordering and bounded initial replay, live path overflow, lag/queue limits and truthful reconnect state.
 - [ ] R3: Pin atomic four-stream reservation and generation-owned pool ref; specify active SSE cancellation through HTTP/1 held writes/flushes after headers, finite expiry, half-close and sibling-media survival.
 - [ ] R4: Pin authenticated GET/no-store/CORS and fetch parser/reconnect/reconciliation, generation ownership and per-peer admission before PeerConnection creation.
