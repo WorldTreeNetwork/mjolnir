@@ -4,7 +4,7 @@
 
 `Edge::router` on `4bd94d1d` serves `/admit`, `/whip/{*path}`, `/whep/{*path}`, and `/session/{id}`. `admit_identity` requires a bearer, `x-mjolnir-root` equal to the assessed grant root (`t/<owner>/~open/<room>`), and an open room. `open_room` rejects every other root shape.
 
-`moq_session::dial` already does `subscribe.consume().with_hidden(true).announced()` and holds that consumer so catalogs stay visible. Vendor `Consumer::announced` (`moq-net` pin `4a6f522`, `origin.rs`) replays current paths and then live changes. A path stays present across instance replacement. `AnnounceEvent::Present` and `Absent` are the join and leave signals. `Unavailable` and `Available` are not membership changes. Dot segments stay hidden unless `with_hidden(true)`.
+`moq_session::dial` already does `subscribe.consume().with_hidden(true).announced()` and holds that consumer so catalogs stay visible. Vendor `Consumer::announced` (`moq-net` pin `4a6f522`, `origin.rs`) replays current paths and then live changes. A path stays present across instance replacement only for local cursor coalescing inside one relay process. A moq-lite-06 `RouteKind::Restart` is a real absent followed by present, and a client may drop and re-admit that path in the same generation. That is churn, not continuity of the peer connection. `AnnounceEvent::Present` and `Absent` are the join and leave signals. `Unavailable` and `Available` are not membership changes. Dot segments stay hidden unless `with_hidden(true)`.
 
 The spike's `GET /roster/<room>` was a 700 ms poll in a throwaway harness. The current binary does not serve it.
 

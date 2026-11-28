@@ -550,6 +550,57 @@ mod deadline_tests {
         assert!(result.unwrap().is_err());
     }
 
+    fn held_roster() -> (DeliveryIo<HoldNoWaker>, Arc<crate::edge::PendingStop>) {
+        let ctx = DeliveryContext::new();
+        let stop = crate::edge::PendingStop::new_for_test();
+        ctx.attach_roster(crate::roster::gate(Arc::clone(&stop)));
+        (DeliveryIo::new(HoldNoWaker, ctx), stop)
+    }
+
+    async fn trip_after_register(stop: Arc<crate::edge::PendingStop>) {
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            stop.trip();
+        });
+    }
+
+    #[tokio::test]
+    async fn blocked_scalar_write_wakes_when_the_roster_is_cancelled() {
+        let (mut io, stop) = held_roster();
+        trip_after_register(stop).await;
+        let result = tokio::time::timeout(Duration::from_millis(200), std::future::poll_fn(|cx| {
+            Pin::new(&mut io).poll_write(cx, b"x")
+        }))
+        .await;
+        assert!(result.is_ok(), "scalar write stayed pending after roster cancellation");
+        assert!(result.unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn blocked_vectored_write_wakes_when_the_roster_is_cancelled() {
+        let (mut io, stop) = held_roster();
+        trip_after_register(stop).await;
+        let buf = [std::io::IoSlice::new(b"x")];
+        let result = tokio::time::timeout(Duration::from_millis(200), std::future::poll_fn(|cx| {
+            Pin::new(&mut io).poll_write_vectored(cx, &buf)
+        }))
+        .await;
+        assert!(result.is_ok(), "vectored write stayed pending after roster cancellation");
+        assert!(result.unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn blocked_flush_wakes_when_the_roster_is_cancelled() {
+        let (mut io, stop) = held_roster();
+        trip_after_register(stop).await;
+        let result = tokio::time::timeout(Duration::from_millis(200), std::future::poll_fn(|cx| {
+            Pin::new(&mut io).poll_flush(cx)
+        }))
+        .await;
+        assert!(result.is_ok(), "flush stayed pending after roster cancellation");
+        assert!(result.unwrap().is_err());
+    }
+
     #[tokio::test]
     async fn blocked_flush_wakes_at_the_enqueue_deadline() {
         let mut io = armed_io();

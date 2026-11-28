@@ -59,6 +59,20 @@ async function launch(name) {
     }
     Wrapped.prototype = Orig.prototype;
     window.RTCPeerConnection = Wrapped;
+    const origFetch = window.fetch.bind(window);
+    window.__rosterStarts = 0;
+    window.fetch = (input, init) => {
+      const url = typeof input === "string" ? input : (input && input.url) || "";
+      if (String(url).includes("/roster")) {
+        window.__rosterStarts += 1;
+        const ctrl = new AbortController();
+        const prior = init && init.signal;
+        if (prior) prior.addEventListener("abort", () => ctrl.abort());
+        init = Object.assign({}, init, { signal: ctrl.signal });
+        window.__abortRoster = () => ctrl.abort();
+      }
+      return origFetch(input, init);
+    };
   });
   page.on("pageerror", (err) => console.log(`PAGEERROR ${name} ${err.message}`));
   return { name, browser, page };
@@ -264,19 +278,24 @@ try {
   if (!leftOk || !rightOk || !audioOk) throw new Error(`discovered tile media mismatch ${JSON.stringify(media)}`);
 
   const beforeAbort = await pcStates(cara.page);
-  await cara.page.route("**/roster**", (route) => route.abort());
-  await cara.page.waitForTimeout(1500);
+  const startsBefore = await cara.page.evaluate(() => window.__rosterStarts || 0);
+  const bobBefore = beforeAbort.length;
+  await cara.page.evaluate(() => {
+    if (typeof window.__abortRoster !== "function") throw new Error("no active roster abort");
+    window.__abortRoster();
+  });
+  await cara.page.waitForFunction((n) => (window.__rosterStarts || 0) > n, startsBefore, { timeout: 5000 });
   const during = await pcStates(cara.page);
-  const invitedClosed = during.filter((pc) => pc.state === "closed").length;
-  step("roster-abort", { beforeAbort, during, invitedClosed });
-  const tilesDuring = await tiles(cara.page);
-  const inviteStill = tilesDuring.some((tile) => tile.path === "alice/cam");
-  step("invite-during-abort", { inviteStill, tilesDuring });
-  if (!inviteStill) report.limits.push("invitation tile left the page when the roster fetch aborted");
-
-  await cara.page.unroute("**/roster**");
+  const invitedTile = (await tiles(cara.page)).find((tile) => tile.path === "alice/cam");
+  const inviteStill = Boolean(invitedTile && invitedTile.width > 0);
+  step("roster-abort", { beforeAbort, during, startsBefore, inviteStill, invitedTile });
+  if (!inviteStill) throw new Error("invited media did not survive the active roster abort");
   const bobBack = await waitTile(cara.page, "bob/cam", 20000);
-  step("roster-reconnect", { bobBack, tiles: await tiles(cara.page) });
+  const afterReconnect = await pcStates(cara.page);
+  const startsAfter = await cara.page.evaluate(() => window.__rosterStarts || 0);
+  step("roster-reconnect", { bobBack, startsBefore, startsAfter, bobBefore, afterReconnect, tiles: await tiles(cara.page) });
+  if (!bobBack || bobBack.width < 1) throw new Error("discovered peer was not admitted again after the roster abort");
+  if (startsAfter <= startsBefore) throw new Error("roster abort did not open a new roster request");
 
   const pcsBeforeLeave = (await pcStates(cara.page)).length;
   await alice.page.click("#leave");

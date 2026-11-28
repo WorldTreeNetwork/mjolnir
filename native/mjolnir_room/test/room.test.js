@@ -283,6 +283,7 @@ function sseRoom(options = {}) {
   const streams = [];
   const room = createRoom({
     origin: "http://127.0.0.1:9",
+    onRemoteTrack: options.onRemoteTrack,
     now: () => 1_700_000_000_000,
     schedule(fn, ms) { const t = { fn, ms }; timers.push(t); return t; },
     clear(t) { t.cleared = true; },
@@ -306,6 +307,7 @@ function sseRoom(options = {}) {
     createPeerConnection() {
       const pc = { closed: false, connectionState: "new", addTrack() {}, addTransceiver() {}, addEventListener() {}, removeEventListener() {}, async createOffer() { return { type: "offer", sdp: "v=0" }; }, async setLocalDescription(d) { this.localDescription = d; }, async setRemoteDescription() { this.connectionState = "connected"; }, close() { this.closed = true; } };
       pcs.push(pc);
+      if (options.pc) options.pc(pc, pcs.length);
       return pc;
     },
   });
@@ -353,4 +355,104 @@ test("roster EOF schedules recovery while admission is still pending", async () 
   await new Promise((r) => setImmediate(r));
   assert.ok(h.timers.some((t) => t.ms === 200));
   release();
+});
+
+const tick = () => new Promise((r) => setImmediate(r));
+
+test("absence during a held offer does not post and closes that pc", async () => {
+  let release;
+  const wait = new Promise((r) => { release = r; });
+  const h = sseRoom({ pc: (pc, n) => { if (n === 2) pc.createOffer = async () => { await wait; return { type: "offer", sdp: "v=0" }; }; } });
+  await h.room.join(discoveredMint);
+  h.send(sse("snapshot", ["bob/cam"]));
+  await tick();
+  h.send(sse("absent", "bob/cam"));
+  await tick();
+  release();
+  await tick();
+  await tick();
+  assert.equal(h.calls.filter((c) => String(c.url).includes("/whep")).length, 0);
+  assert.equal(h.pcs[1].closed, true);
+});
+
+test("reset retires a held negotiation before the retry timer", async () => {
+  let release;
+  const wait = new Promise((r) => { release = r; });
+  const h = sseRoom({ pc: (pc, n) => { if (n === 2) pc.createOffer = async () => { await wait; return { type: "offer", sdp: "v=0" }; }; } });
+  await h.room.join(discoveredMint);
+  h.send(sse("snapshot", ["bob/cam"]));
+  await tick();
+  h.send(sse("reset", {}));
+  await tick();
+  release();
+  await tick();
+  await tick();
+  assert.equal(h.calls.filter((c) => String(c.url).includes("/whep")).length, 0);
+});
+
+test("a retired admission cannot create the replacement peer connection", async () => {
+  const releases = [];
+  const h = sseRoom({ admit: (intent) => (intent.operation === "subscribe" ? new Promise((r) => releases.push(r)) : undefined) });
+  await h.room.join(discoveredMint);
+  h.send(sse("snapshot", ["bob/cam"]));
+  await tick();
+  h.send(sse("absent", "bob/cam") + sse("present", "bob/cam"));
+  await tick();
+  assert.equal(releases.length, 2);
+  releases[0]();
+  await tick();
+  assert.equal(h.pcs.length, 1);
+  releases[1]();
+  await tick();
+  await tick();
+  assert.equal(h.pcs.length, 2);
+});
+
+test("an old track callback does not target the replacement peer", async () => {
+  const seen = [];
+  const h = sseRoom({ onRemoteTrack: (...args) => seen.push(args) });
+  await h.room.join(discoveredMint);
+  h.send(sse("snapshot", ["bob/cam"]));
+  await tick();
+  await tick();
+  const old = h.pcs[1];
+  h.send(sse("absent", "bob/cam") + sse("present", "bob/cam"));
+  await tick();
+  await tick();
+  old.ontrack({ track: { kind: "video" } });
+  assert.equal(seen.length, 0);
+});
+
+test("roster bounds use utf-8 bytes and json payload caps", () => {
+  const wide = createRosterParser();
+  consumeRoster(wide, sse("snapshot", ["é".repeat(2100)]));
+  assert.equal(wide.invalid, true);
+  const snap = createRosterParser();
+  consumeRoster(snap, "event: snapshot\ndata: " + " ".repeat(524287) + "[]\n\n");
+  assert.equal(snap.invalid, true);
+  const delta = createRosterParser();
+  consumeRoster(delta, sse("snapshot", []));
+  consumeRoster(delta, "event: present\ndata: " + " ".repeat(8194) + "\"bob/cam\"\n\n");
+  assert.equal(delta.invalid, true);
+  const rooted = createRosterParser("t/o/~open/room");
+  const deep = Array.from({ length: 30 }, (_, i) => `s${i}`).join("/");
+  consumeRoster(rooted, sse("snapshot", [deep]));
+  assert.equal(rooted.invalid, true);
+  for (const input of [sse("present", "bob/cam"), sse("snapshot", {}), sse("snapshot", ["bob/cam", "bob/cam"]), sse("snapshot", []) + sse("snapshot", []), sse("unknown", {}), "event: snapshot\ndata: [\n\n"]) {
+    const parser = createRosterParser();
+    consumeRoster(parser, input);
+    assert.equal(parser.invalid, true, input);
+  }
+});
+
+test("truncated utf-8 at roster eof invalidates", async () => {
+  const h = sseRoom();
+  await h.room.join(discoveredMint);
+  h.send(sse("snapshot", []));
+  await tick();
+  h.streams[0].controller.enqueue(Uint8Array.from([0xc3]));
+  h.streams[0].controller.close();
+  await tick();
+  assert.equal(h.streams[0].signal.aborted, true);
+  assert.ok(h.timers.some((t) => t.ms === 200));
 });

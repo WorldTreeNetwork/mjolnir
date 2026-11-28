@@ -463,6 +463,16 @@ impl Edge {
     pub fn drain(self: &Arc<Self>) {
         self.snap.lock().expect("snap").draining = true;
         self.draining.store(true, Ordering::SeqCst);
+        let roster_stops: Vec<Arc<PendingStop>> = {
+            let pool = self.pool.lock().expect("pool");
+            pool.roster_seats
+                .values()
+                .flat_map(|seats| seats.iter().map(|seat| Arc::clone(&seat.stop)))
+                .collect()
+        };
+        for stop in roster_stops {
+            stop.trip();
+        }
         {
             let mut pool = self.pool.lock().expect("pool");
             let gens: Vec<(String, u64)> = pool.holds.iter().map(|(token, hold)| (token.clone(), hold.generation)).collect();
@@ -1301,6 +1311,13 @@ impl Edge {
             .collect();
         let legs = ids.len();
         let mut stops = Vec::new();
+        if let Some(seats) = pool.roster_seats.get(token) {
+            for seat in seats {
+                if seat.generation == generation {
+                    stops.push(Arc::clone(&seat.stop));
+                }
+            }
+        }
         for id in &ids {
             let Some(session) = pool.sessions.remove(id) else { continue };
             if let Leg::Pending { stop, .. } = &session.leg {

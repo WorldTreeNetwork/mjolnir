@@ -171,9 +171,12 @@ pub(crate) struct OutQueue {
     snapshot: Option<Held>,
     frames: VecDeque<Held>,
     bytes: usize,
-    /// Framed bytes handed to the socket and not yet flushed.
+    /// Framed live bytes handed to the socket and not yet flushed.
     unflushed: usize,
     handed: bool,
+    /// The snapshot is one extra in-flight frame. It is not a live frame and
+    /// its bytes are not part of the 256 KiB live budget.
+    snapshot_handed: bool,
     heartbeat: bool,
     reset: bool,
     closed: bool,
@@ -188,6 +191,7 @@ impl OutQueue {
             bytes: 0,
             unflushed: 0,
             handed: false,
+            snapshot_handed: false,
             heartbeat: false,
             reset: false,
             closed: false,
@@ -202,14 +206,13 @@ impl OutQueue {
     }
 
     fn accept_snapshot(&mut self, frame: Vec<u8>) -> bool {
-        if self.snapshot.is_some() || self.handed {
+        if self.snapshot.is_some() || self.snapshot_handed {
             return false;
         }
         let charged = frame.len();
         if charged > SNAPSHOT_JSON + SNAPSHOT_FRAMING {
             return false;
         }
-        self.bytes += charged;
         self.snapshot = Some(Held { bytes: Bytes::from(frame), enqueued: Instant::now(), charged });
         self.wake();
         true
@@ -244,17 +247,15 @@ impl OutQueue {
     }
 
     fn take_ready(&mut self) -> Option<(Bytes, Instant, bool)> {
-        if self.handed {
-            if self.heartbeat && self.snapshot.is_none() && self.frames.is_empty() {
+        if self.handed || self.snapshot_handed {
+            if self.heartbeat && self.snapshot.is_none() && !self.snapshot_handed && self.frames.is_empty() {
                 self.heartbeat = false;
                 return Some((Bytes::from_static(b": heartbeat\n\n"), Instant::now(), false));
             }
             return None;
         }
         if let Some(held) = self.snapshot.take() {
-            self.bytes = self.bytes.saturating_sub(held.charged);
-            self.unflushed = held.charged;
-            self.handed = true;
+            self.snapshot_handed = true;
             return Some((held.bytes, held.enqueued, true));
         }
         if let Some(held) = self.frames.pop_front() {
@@ -273,6 +274,7 @@ impl OutQueue {
     fn ack_flush(&mut self) {
         self.unflushed = 0;
         self.handed = false;
+        self.snapshot_handed = false;
         self.wake();
     }
 
@@ -342,7 +344,7 @@ impl http_body::Body for RosterBody {
         let stop = this.gate.stop.poll(cx);
         if stop || expired {
             let queued = this.queue.lock().expect("out queue");
-            let idle = !queued.handed;
+            let idle = !queued.handed && !queued.snapshot_handed;
             drop(queued);
             if !this.reset_sent && this.gate.immediately_writable() && idle {
                 this.reset_sent = true;
@@ -354,7 +356,7 @@ impl http_body::Body for RosterBody {
             return Poll::Ready(None);
         }
         let mut queued = this.queue.lock().expect("out queue");
-        if queued.handed && !queued.heartbeat {
+        if (queued.handed || queued.snapshot_handed) && !queued.heartbeat {
             queued.waker = Some(cx.waker().clone());
             return Poll::Pending;
         }
@@ -521,7 +523,10 @@ pub(crate) async fn drive(
         tokio::pin!(age);
         tokio::select! {
             biased;
-            _ = stop_fired(&stop) => break,
+            _ = stop_fired(&stop) => {
+                close_queue(&queue, &gate);
+                break;
+            }
             _ = &mut age, if queued_age.is_some() => {
                 let expired = queue.lock().expect("out queue").oldest().is_some_and(|start| start.elapsed() > WRITE_BUDGET);
                 if expired {
@@ -530,8 +535,12 @@ pub(crate) async fn drive(
                 }
             }
             event = listed.next() => {
-                let Some(event) = event else { break };
+                let Some(event) = event else {
+                    close_queue(&queue, &gate);
+                    break;
+                };
                 if listed.is_closed() {
+                    close_queue(&queue, &gate);
                     break;
                 }
                 if !event_allowed(&event, &root, allow.as_ref()) {
@@ -554,7 +563,10 @@ pub(crate) async fn drive(
                     continue;
                 }
                 let kind = if matches!(event, Event::Present(_)) { "present" } else { "absent" };
-                let Ok(json) = serde_json::to_vec(&prefix) else { break };
+                let Ok(json) = serde_json::to_vec(&prefix) else {
+                    close_queue(&queue, &gate);
+                    break;
+                };
                 if json.len() > DELTA_JSON {
                     close_queue(&queue, &gate);
                     break;
@@ -565,7 +577,10 @@ pub(crate) async fn drive(
                     break;
                 }
             }
-            _ = lease.cancelled() => break,
+            _ = lease.cancelled() => {
+                close_queue(&queue, &gate);
+                break;
+            }
         }
     }
     beats.abort();
@@ -575,7 +590,7 @@ pub(crate) async fn drive(
 
 fn close_queue(queue: &Mutex<OutQueue>, gate: &Gate) {
     let mut queued = queue.lock().expect("out queue");
-    if gate.immediately_writable() && !queued.handed {
+    if gate.immediately_writable() && !queued.handed && !queued.snapshot_handed {
         queued.reset = true;
     }
     queued.closed = true;
@@ -660,5 +675,48 @@ mod tests {
         let json = serde_json::to_vec(&suffix).unwrap();
         assert_eq!(json.len(), 8194);
         assert!(json.len() <= DELTA_JSON);
+    }
+
+    #[test]
+    fn snapshot_budget_does_not_spend_the_live_byte_allowance() {
+        let mut queued = out_queue();
+        let set: BTreeSet<String> = (0..40).map(|i| format!("{i}/{}", "\"".repeat(3990))).collect();
+        assert!(set.iter().all(|suffix| accept_suffix("t/owner/~open/r", suffix)));
+        let json = snapshot_json(&set).unwrap();
+        assert!(json.len() > QUEUE_BYTES);
+        assert!(queued.accept_snapshot(data_frame("snapshot", &json)));
+        assert!(
+            queued.accept_live(data_frame("present", b"\"bob/cam\""), 9),
+            "snapshot bytes were charged against the live budget"
+        );
+    }
+
+    #[test]
+    fn an_unflushed_snapshot_is_not_one_of_the_thirty_two_live_frames() {
+        let mut queued = out_queue();
+        assert!(queued.accept_snapshot(data_frame("snapshot", b"[]")));
+        assert!(queued.take_ready().is_some());
+        for i in 0..QUEUE_FRAMES {
+            assert!(
+                queued.accept_live(data_frame("present", b"\"x\""), 3),
+                "live frame {i} rejected while only the snapshot was handed"
+            );
+        }
+    }
+
+    #[test]
+    fn live_bytes_stay_charged_until_flush() {
+        let mut queued = out_queue();
+        let wide = 8194 + 24;
+        assert!(queued.accept_live(vec![b'x'; wide], 8194));
+        assert!(queued.take_ready().is_some());
+        for _ in 1..31 {
+            assert!(queued.accept_live(vec![b'x'; wide], 8194));
+        }
+        assert!(!queued.accept_live(vec![b'x'; wide], 8194));
+        assert!(queued.accept_live(vec![b'x'; QUEUE_BYTES - 31 * wide], 3));
+        assert!(!queued.accept_live(vec![b'x'], 1));
+        queued.ack_flush();
+        assert!(queued.accept_live(vec![b'x'; wide], 8194));
     }
 }

@@ -316,6 +316,10 @@ export function createRoom(deps) {
     return ownershipError(gen) === null;
   }
 
+  function attemptLive(gen, lease) {
+    return owns(gen) && (!lease || !lease.retired);
+  }
+
   function releaseLocal(gen) {
     if (!gen || gen.retired) return;
     gen.retired = true;
@@ -404,8 +408,8 @@ export function createRoom(deps) {
     return ice === true;
   }
 
-  async function negotiate(gen, kind, broadcast, admission) {
-    if (!owns(gen)) return { ok: false, error: "stale" };
+  async function negotiate(gen, kind, broadcast, admission, lease) {
+    if (!attemptLive(gen, lease)) return { ok: false, error: "stale" };
     const bound = gen.admissions.get(`${admission.operation}:${broadcast}`);
     if (!bound || bound.attempt !== admission.attempt || bound.token !== admission.token || bound.root !== admission.root) {
       return { ok: false, error: "stale" };
@@ -417,6 +421,13 @@ export function createRoom(deps) {
       return { ok: false, error: "setup_failed" };
     }
     gen.pcs.push(pc);
+    if (lease) {
+      if (lease.retired) {
+        closePc(gen, pc);
+        return { ok: false, error: "stale", pc };
+      }
+      lease.pc = pc;
+    }
     const Stream = deps.MediaStream || globalThis.MediaStream || MediaStreamShim;
     let stream;
     try { stream = new Stream(); } catch {
@@ -435,13 +446,13 @@ export function createRoom(deps) {
         const attempt = gen.peerState[broadcast] && gen.peerState[broadcast].attempt;
         pc.ontrack = (event) => {
           const state = gen.peerState[broadcast];
-          if (incumbent !== gen || !state || state.attempt !== attempt) return;
+          if (incumbent !== gen || !state || state.lease !== lease || (lease && lease.retired)) return;
           if (deps.onRemoteTrack) deps.onRemoteTrack(broadcast, attempt, event, gen.id);
         };
       }
       const offer = await pc.createOffer();
       const afterOffer = ownershipError(gen);
-      if (afterOffer) return { ok: false, error: afterOffer, pc };
+      if (afterOffer || (lease && lease.retired)) return { ok: false, error: afterOffer || "stale", pc };
       await pc.setLocalDescription(offer);
       if (pc.iceGatheringState && pc.iceGatheringState !== "complete") {
         const gate = settleOnRetire(gen);
@@ -457,7 +468,7 @@ export function createRoom(deps) {
         if (pc.removeEventListener) pc.removeEventListener("icegatheringstatechange", onIce);
       }
       const beforePost = ownershipError(gen);
-      if (beforePost) return { ok: false, error: beforePost, pc };
+      if (beforePost || (lease && lease.retired)) return { ok: false, error: beforePost || "stale", pc };
       const response = await request(mediaUrl(origin, kind, admission.root, broadcast), {
         method: "POST",
         headers: {
@@ -474,9 +485,10 @@ export function createRoom(deps) {
         if (!SESSION_PATH.test(location)) return { ok: false, error: "setup_failed", pc };
         session = { location, token: admission.token, root: admission.root };
         gen.sessions.push(session);
+        if (lease) lease.session = session;
       }
       const afterHeaders = ownershipError(gen);
-      if (afterHeaders) return { ok: false, error: afterHeaders, pc, session };
+      if (afterHeaders || (lease && lease.retired)) return { ok: false, error: afterHeaders || "stale", pc, session };
       const bodyGate = settleOnRetire(gen);
       const bodyTimer = ownTimer(gen, () => bodyGate.finish("timeout"),
         Math.max(0, Math.min(5000, admission.exp * 1000 - now())));
@@ -489,7 +501,7 @@ export function createRoom(deps) {
         return { ok: false, error: ownershipError(gen) || "setup_failed", pc, session };
       }
       const text = body.text;
-      if (!owns(gen)) return { ok: false, error: "stale", pc, session };
+      if (!attemptLive(gen, lease)) return { ok: false, error: "stale", pc, session };
       const parsed = safeJson(text);
       const fail = (error) => ({ ok: false, error, status: response.status, pc, session });
       if (response.status === 409 && parsed.error !== "codec_unavailable") return fail("not_started");
@@ -503,10 +515,10 @@ export function createRoom(deps) {
       } catch {
         return { ok: false, error: "setup_failed", pc, session };
       }
-      if (!owns(gen)) return { ok: false, error: "stale", pc, session };
+      if (!attemptLive(gen, lease)) return { ok: false, error: "stale", pc, session };
       const budget = Math.max(0, Math.min(10_000, admission.exp * 1000 - now()));
       const ice = await waitIce(gen, pc, budget);
-      if (!ice || !owns(gen)) return { ok: false, error: gen.retired ? "stale" : "setup_failed", pc, session };
+      if (!ice || !attemptLive(gen, lease)) return { ok: false, error: gen.retired || (lease && lease.retired) ? "stale" : "setup_failed", pc, session };
       return { ok: true, pc, session };
     } catch {
       return { ok: false, error: "setup_failed", pc };
@@ -521,66 +533,100 @@ export function createRoom(deps) {
     }
   }
 
+  function discardLease(gen, lease, result) {
+    const pc = (result && result.pc) || (lease && lease.pc);
+    if (pc) closePc(gen, pc);
+    const session = (result && result.session) || (lease && lease.session);
+    if (session && gen.sessions.includes(session)) {
+      gen.sessions = gen.sessions.filter((item) => item !== session);
+      void deleteOne(session);
+    }
+    if (lease) lease.retired = true;
+  }
+
   function armPeerRetry(gen, broadcast, admission, delay) {
     const state = gen.peerState[broadcast];
     if (!state || state.failed || gen.retired || incumbent !== gen) return;
+    if (!state.lease || state.lease.retired) return;
     if (state.rosterEpoch != null && gen.rosterGen !== state.rosterEpoch) return;
     if (state.timer) return;
     const wait = delay || gen.retryMs;
+    const lease = state.lease;
     state.empty = true;
     state.note = "the other side must publish again";
     state.timer = ownTimer(gen, () => {
       state.timer = null;
-      void playPeer(gen, broadcast, admission, Math.min(30_000, wait * 2));
+      if (gen.peerState[broadcast] !== state || lease.retired) return;
+      void playPeer(gen, broadcast, admission, Math.min(30_000, wait * 2), lease);
     }, wait);
     notify();
   }
 
-  function watchPeer(gen, broadcast, admission, pc, delay) {
+  function watchPeer(gen, broadcast, admission, pc, delay, lease) {
     const state = gen.peerState[broadcast];
+    if (!state || state.lease !== lease || !lease || lease.retired) return;
     state.pc = pc;
     state.detached = false;
     const onDown = () => {
-      if (incumbent !== gen || state.pc !== pc || state.detached) return;
+      if (incumbent !== gen || gen.peerState[broadcast] !== state || state.lease !== lease || state.pc !== pc || state.detached) return;
       if (pc.connectionState !== "failed" && pc.connectionState !== "disconnected") return;
       state.detached = true;
       state.empty = true;
       state.note = "the other side must publish again";
       closePc(gen, pc);
-      if (state.session) {
+      if (state.session && state.session === lease.session) {
         const session = state.session;
         state.session = null;
+        lease.session = null;
         gen.sessions = gen.sessions.filter((item) => item !== session);
         void deleteOne(session);
       }
       state.pc = null;
+      lease.pc = null;
       if (state.timer) return;
       const wait = delay || gen.retryMs;
       state.timer = ownTimer(gen, () => {
         state.timer = null;
-        void playPeer(gen, broadcast, admission, Math.min(30_000, wait * 2));
+        if (gen.peerState[broadcast] !== state || lease.retired) return;
+        void playPeer(gen, broadcast, admission, Math.min(30_000, wait * 2), lease);
       }, wait);
       notify();
     };
     pc.addEventListener("connectionstatechange", onDown);
   }
 
-  async function playPeer(gen, broadcast, admission, delay) {
+  async function playPeer(gen, broadcast, admission, delay, lease) {
     if (gen.retired || incumbent !== gen) return;
+    if (lease && lease.retired) return;
     const state = gen.peerState[broadcast] || (gen.peerState[broadcast] = { failed: false });
+    if (lease) {
+      if (state.lease && state.lease !== lease && !state.lease.retired) return;
+      state.lease = lease;
+    } else if (!state.lease || state.lease.retired) {
+      lease = { retired: false, pc: null, session: null };
+      state.lease = lease;
+    } else {
+      lease = state.lease;
+    }
     if (state.rosterEpoch != null && gen.rosterGen !== state.rosterEpoch) return;
     if (state.failed || state.inflight) return;
     state.inflight = true;
     state.admission = admission;
     state.attempt = (state.attempt || 0) + 1;
-    const result = await negotiate(gen, "whep", broadcast, admission);
-    state.inflight = false;
-    if (state.rosterEpoch != null && gen.rosterGen !== state.rosterEpoch) {
-      discardAttempt(gen, result);
+    const owned = lease;
+    let result;
+    try {
+      result = await negotiate(gen, "whep", broadcast, admission, owned);
+    } finally {
+      if (gen.peerState[broadcast] === state) state.inflight = false;
+    }
+    const current = gen.peerState[broadcast];
+    if (!current || current !== state || current.lease !== owned || owned.retired || gen.retired || incumbent !== gen) {
+      discardLease(gen, owned, result);
       return;
     }
-    if (gen.retired || incumbent !== gen) {
-      discardAttempt(gen, result);
+    if (current.rosterEpoch != null && gen.rosterGen !== current.rosterEpoch) {
+      discardLease(gen, owned, result);
       return;
     }
     if (result.ok) {
@@ -588,13 +634,15 @@ export function createRoom(deps) {
       state.detached = false;
       state.session = result.session;
       state.pc = result.pc;
-      watchPeer(gen, broadcast, admission, result.pc, delay);
+      watchPeer(gen, broadcast, admission, result.pc, delay, owned);
       if (deps.onRemote) deps.onRemote(broadcast, state.attempt, result.pc);
       notify();
       return;
     }
-    discardAttempt(gen, result);
+    discardLease(gen, owned, result);
     if (result.error === "not_started" || result.error === "setup_failed") {
+      owned.retired = false;
+      state.lease = owned;
       armPeerRetry(gen, broadcast, admission, delay || gen.retryMs);
       return;
     }
@@ -706,7 +754,7 @@ export function createRoom(deps) {
       if (tries >= 3) return;
       tries += 1;
       if (gen.rosterAbort) gen.rosterAbort.abort();
-      const parser = createRosterParser();
+      const parser = createRosterParser(mint.expectedRoot);
       const ctrl = new AbortController();
       gen.rosterAbort = ctrl;
       const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -761,41 +809,42 @@ export function createRoom(deps) {
       }).catch(() => invalidate(epoch));
 
       async function ensureDiscovered(path, owner) {
+        const ticket = { epoch: owner, retired: false, pc: null, session: null };
+        discovered.set(path, ticket);
         const admitted = await postAdmit(mint, "subscribe", path, owner);
-        const owned = discovered.get(path);
-        if (!rosterOwned(gen, owner) || !owned || owned.epoch !== owner || !parser.members.includes(path)) {
-          if (owned && owned.epoch === owner && owned.pending) discovered.delete(path);
+        if (ticket.retired || discovered.get(path) !== ticket || !rosterOwned(gen, owner) || !parser.members.includes(path)) {
           return;
         }
         if (!admitted.ok) {
-          discovered.delete(path);
+          if (discovered.get(path) === ticket) discovered.delete(path);
           return;
         }
         gen.admissions.set(`subscribe:${path}`, admitted);
         const state = gen.peerState[path] || (gen.peerState[path] = { failed: false });
         state.attemptOwner = owner;
         state.rosterEpoch = owner;
-        owned.pending = false;
-        await playPeer(gen, path, admitted, mint.retryMs);
+        state.lease = ticket;
+        await playPeer(gen, path, admitted, mint.retryMs, ticket);
       }
 
       function dropDiscovered(path, owner) {
         if (invited.has(path)) return;
-        const owned = discovered.get(path);
-        if (!owned || owned.epoch !== owner) return;
+        const ticket = discovered.get(path);
+        if (!ticket || ticket.epoch !== owner) return;
         discovered.delete(path);
+        ticket.retired = true;
+        if (ticket.pc) closePc(gen, ticket.pc);
+        if (ticket.session && gen.sessions.includes(ticket.session)) {
+          const session = ticket.session;
+          ticket.session = null;
+          gen.sessions = gen.sessions.filter((item) => item !== session);
+          void deleteOne(session);
+        }
         const state = gen.peerState[path];
-        if (!state || state.attemptOwner !== owner) return;
+        if (!state || state.lease !== ticket) return;
         if (state.timer) {
           clear(state.timer);
           state.timer = null;
-        }
-        if (state.pc) closePc(gen, state.pc);
-        if (state.session) {
-          const session = state.session;
-          state.session = null;
-          gen.sessions = gen.sessions.filter((item) => item !== session);
-          void deleteOne(session);
         }
         delete gen.peerState[path];
         gen.admissions.delete(`subscribe:${path}`);
@@ -863,18 +912,27 @@ export function createRoom(deps) {
 }
 
 const ROSTER_CAP = 512 * 1024 + 1024;
+const SNAPSHOT_JSON = 524288;
+const DELTA_JSON = 8194;
 
-export function createRosterParser() {
-  return { text: "", snapshot: false, members: [], invalid: false };
+export function createRosterParser(root) {
+  return { text: "", snapshot: false, members: [], invalid: false, root: typeof root === "string" ? root : "" };
 }
 
-function eligibleSuffix(value) {
-  if (typeof value !== "string" || value.length === 0 || value.length > 4096) return false;
+function utf8Len(value) {
+  return utf8.encode(value).length;
+}
+
+function eligibleSuffix(value, root) {
+  if (typeof value !== "string" || utf8Len(value) === 0) return false;
   if (value.includes("%") || value.includes("\\")) return false;
   const parts = value.split("/");
-  if (parts.length > 32) return false;
+  const rootParts = root ? root.split("/").filter((segment) => segment.length > 0) : [];
+  if (parts.length > 32 || parts.length + rootParts.length > 32) return false;
+  const full = root ? `${root}/${value}` : value;
+  if (utf8Len(value) > 4096 || utf8Len(full) > 4096) return false;
   if ([...value].some((ch) => {
-    const code = ch.charCodeAt(0);
+    const code = ch.codePointAt(0);
     return code < 32 || code === 127 || (code >= 128 && code <= 159);
   })) return false;
   return parts.every((segment) => segment && segment !== "." && segment !== ".." && !segment.startsWith("."));
@@ -917,6 +975,15 @@ export function consumeRoster(parser, chunk) {
       parser.invalid = true;
       return [];
     }
+    const payloadBytes = utf8Len(data[0]);
+    if (event === "snapshot" && payloadBytes > SNAPSHOT_JSON) {
+      parser.invalid = true;
+      return [];
+    }
+    if ((event === "present" || event === "absent") && payloadBytes > DELTA_JSON) {
+      parser.invalid = true;
+      return [];
+    }
     let parsed;
     try { parsed = JSON.parse(data[0]); } catch {
       parser.invalid = true;
@@ -927,7 +994,7 @@ export function consumeRoster(parser, chunk) {
         parser.invalid = true;
         return [];
       }
-      if (new Set(parsed).size !== parsed.length || parsed.some((item) => !eligibleSuffix(item))) {
+      if (new Set(parsed).size !== parsed.length || parsed.some((item) => !eligibleSuffix(item, parser.root))) {
         parser.invalid = true;
         return [];
       }
@@ -935,7 +1002,7 @@ export function consumeRoster(parser, chunk) {
       parser.members = parsed.slice();
       frames.push({ event, data: parser.members.slice() });
     } else if (event === "present" || event === "absent") {
-      if (!parser.snapshot || !eligibleSuffix(parsed)) {
+      if (!parser.snapshot || typeof parsed !== "string" || !eligibleSuffix(parsed, parser.root)) {
         parser.invalid = true;
         return [];
       }
