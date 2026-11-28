@@ -1,6 +1,6 @@
 # Tasks
 
-- [ ] Fresh independent advise of this amended contract before any roster route or room-page behavior.
+- [x] Fresh independent advise of this amended contract before any roster route or room-page behavior.
 - [x] Spike `roster-scope` on the test origin: full root, sibling root, and a hidden segment. Recorded at `8759b6e7`. Not the pooled dial path.
 - [x] Spike `pooled-namespace`: memory MoQ session, relay-shaped `scope(root, patterns)` on the server publisher, fresh client origin. Local only.
 - [ ] After accept: `GET /roster` on the edge, the suffix filter, the generation ref and slot, and the spec scenarios. Tests live in `native/mjolnir_relay`.
@@ -18,7 +18,7 @@
 - [x] R2: One cursor until `poll_synced` or one second, then snapshot, then deltas. Superseded in part by the F3 sizes below. The vendor replay allocation stays unbounded inside that second.
 - [x] R3: No subscribe overlap is unauthorized. A narrow pattern is a filtered roster. Four slots include pending. The generation releases the pool ref and the slot once. SSE cancel survives the first flush, wakes a held HTTP/1 write and flush, and leaves media sessions up. TCP read EOF ends the stream. An empty GET body does not. A frame has five seconds from enqueue through write and flush.
 - [x] R4: `no-store`, explicit-origin GET CORS, `text/event-stream`, JSON snapshot and delta, incremental UTF-8 parser, fresh snapshot on reconnect and `reset`, generation-owned fetch, `/admit` before each peer connection.
-- [ ] Fresh advise of this amendment. The reviews under `reviews/` stay as written.
+- [x] Fresh advise of this amendment. The reviews under `reviews/` stay as written.
 
 ## Fresh send-back on d3db6e2c, reconciled here
 
@@ -28,8 +28,10 @@
 
 ## Narrow re-review of 3dff3f95711fed05328da113174ae6f22874f7e8
 
-- [ ] F3 remainder: retain the 64-member bound during live updates; enforce initial bounds during collection; distinguish snapshot JSON from framed bytes; charge complete live frames through flush and check prospective queue bytes. Exact correction in `reviews/2026-11-28-readvise-codex-3dff3f95.md`.
-- [ ] F2 remainder: invalidate malformed JSON/event shape/order without partial snapshot application; generation-check async fetch/retry/admission/peer callbacks and cleanup, not only old stream bytes. Exact correction in that review. Existing fresh advise gates remain open; no further spike or pre-accept product tests requested.
+- [x] F3 remainder: retain the 64-member bound during live updates; enforce initial bounds during collection; distinguish snapshot JSON from framed bytes; charge complete live frames through flush and check prospective queue bytes. Exact correction in `reviews/2026-11-28-readvise-codex-3dff3f95.md`.
+- [x] F2 remainder: invalidate malformed JSON/event shape/order without partial snapshot application; generation-check async fetch/retry/admission/peer callbacks and cleanup, not only old stream bytes. Exact correction in that review. Existing fresh advise gates remain open; no further spike or pre-accept product tests requested.
 
 - [ ] Implement/test final membership/framing/client ownership rules: initial/live65th, exact framed queue boundaries and unflushed accounting, malformed JSON/shape/order atomically refused, stale asynchronous admission and peer cleanup after reconnect.
-- [ ] Fresh narrow verification of final membership/framing and parser/async ownership reconciliation.
+- [x] Fresh narrow verification of final membership/framing and parser/async ownership reconciliation.
+
+Acceptance: `reviews/2026-11-28-readvise-codex-0636478a.md`, exact contract `0636478add421bfb5ca9fd6141698ce66bb53024`. Contract review only; implementation tasks and PENDING disposition remain unchanged.
