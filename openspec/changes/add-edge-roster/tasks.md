@@ -30,3 +30,6 @@
 
 - [ ] F3 remainder: retain the 64-member bound during live updates; enforce initial bounds during collection; distinguish snapshot JSON from framed bytes; charge complete live frames through flush and check prospective queue bytes. Exact correction in `reviews/2026-11-28-readvise-codex-3dff3f95.md`.
 - [ ] F2 remainder: invalidate malformed JSON/event shape/order without partial snapshot application; generation-check async fetch/retry/admission/peer callbacks and cleanup, not only old stream bytes. Exact correction in that review. Existing fresh advise gates remain open; no further spike or pre-accept product tests requested.
+
+- [ ] Implement/test final membership/framing/client ownership rules: initial/live65th, exact framed queue boundaries and unflushed accounting, malformed JSON/shape/order atomically refused, stale asynchronous admission and peer cleanup after reconnect.
+- [ ] Fresh narrow verification of final membership/framing and parser/async ownership reconciliation.

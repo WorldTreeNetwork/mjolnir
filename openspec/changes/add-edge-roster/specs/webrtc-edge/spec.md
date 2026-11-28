@@ -61,7 +61,7 @@ The edge SHALL expose `GET /roster` for an open-room token. The request SHALL ca
 - WHEN the edge has not yet written status 200
 - THEN it refuses with no snapshot
 - GIVEN an accepted stream
-- WHEN a later frame would exceed 8194 bytes of JSON, or the queue already holds 32 frames, or the queue already holds 256 KiB
+- WHEN a later frame would exceed 8194 bytes of JSON, or retaining it would exceed 32 live frames or 262144 bytes including full SSE framing and the unflushed live frame
 - THEN that frame is not enqueued
 - AND the edge writes `event: reset` only if that write is immediately writable
 - AND the stream then ends without another five-second wait
@@ -78,3 +78,9 @@ The edge SHALL expose `GET /roster` for an open-room token. The request SHALL ca
 - AND a peer connection created by this roster generation is closed when its suffix is gone
 - AND a peer connection created from an invitation stays up
 - AND the client calls `/admit` for a suffix before it creates a peer connection for that suffix
+
+### Requirement: Bounded membership and framed output
+The edge SHALL enforce 64 retained paths during both initial collection and live updates, before inserting the overflowing addition. Initial overflow SHALL refuse before 200; live overflow SHALL invalidate and end without truncation. Snapshot JSON SHALL be bounded to 524288 bytes plus at most 27 SSE framing bytes. Live retained frame accounting SHALL include queued and dequeued-but-unflushed frames and complete framing bytes until successful flush or cancellation.
+
+### Requirement: Validated frames and generation-owned asynchronous work
+The client SHALL validate complete JSON and event shape/order before mutation, including unique eligible snapshot strings, at most 64 members, and one eligible string per delta. Unknown/malformed events, duplicate initial snapshots and deltas before snapshot SHALL invalidate without partial application. Every fetch/retry/admission/peer callback and cleanup SHALL check its owning room and roster generation/attempt. Old work SHALL NOT create or close replacement peers; invitation-owned peers SHALL survive roster invalidation. Reconnect SHALL begin with a fresh authoritative snapshot and reconcile removals.
