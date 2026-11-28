@@ -35,3 +35,5 @@
 - [x] Fresh narrow verification of final membership/framing and parser/async ownership reconciliation.
 
 Acceptance: `reviews/2026-11-28-readvise-codex-0636478a.md`, exact contract `0636478add421bfb5ca9fd6141698ce66bb53024`. Contract review only; implementation tasks and PENDING disposition remain unchanged.
+
+- [x] Fresh exact implementation re-review of `330b11dfec7b9a1368f8445ac7d6a5ccace55dca`: remaining same-lease retry callback R1 resolved. Local roster readiness accepted; independent 59 package + 23 unchanged + 4 narrow probes pass. See `reviews/2026-11-28-code-codex-330b11df.md`. Broader `.15` matrix remains separate; no closure or fold.
