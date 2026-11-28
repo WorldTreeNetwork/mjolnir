@@ -1,17 +1,19 @@
-From e80370a9a654efe930cb7bc31841649d2d96d1f6 Mon Sep 17 00:00:00 2001
+From 8365537e9a97ba6e7ed92d24d047e83980cc242c Mon Sep 17 00:00:00 2001
 From: Duke Jones <104690+dukejones@users.noreply.github.com>
-Date: Sat, 28 Nov 2026 13:13:11 -0800
+Date: Sat, 28 Nov 2026 13:26:04 -0800
 Subject: [PATCH] feat(webrtc): ingest keyframe policy on current moq-net
  Refresh
 
 Period, loss, startup, and step stay on a local gate. Eligible join uses
 Demand::refresh. A level-ready refresh notifies once until the answering
 group. The answer wait is armed before the answered set is read, so a
-notify_waiters in that gap is not lost. The watch ends when the session
-drops. Queued joins are noted before a simultaneous period, then one flush.
-Policy off keeps Bridge::new. No WHEP requester and no viewer cause.
+notify_waiters in that gap is not lost. The regression pauses after that
+check returns false and before select, then broadcasts in that window.
+The watch ends when the session drops. Queued joins are noted before a
+simultaneous period, then one flush. Policy off keeps Bridge::new.
+No WHEP requester and no viewer cause.
 
-Supersedes 7da85d0c2bf0520713a920d9f849df67f80d435c. Linear scratch 405062daaf7359dced0710e87f1bd66bcd1bbff5.
+Supersedes e80370a9a654efe930cb7bc31841649d2d96d1f6. Linear scratch 63466e51011caf7ec66b133be700e072b4579454.
 ---
  rs/moq-webrtc/Cargo.toml         |   2 +-
  rs/moq-webrtc/src/codec/av1.rs   |  20 +-
@@ -25,8 +27,8 @@ Supersedes 7da85d0c2bf0520713a920d9f849df67f80d435c. Linear scratch 405062daaf73
  rs/moq-webrtc/src/keyframe.rs    | 713 +++++++++++++++++++++++++++++++
  rs/moq-webrtc/src/lib.rs         |   2 +
  rs/moq-webrtc/src/server/whip.rs |  13 +-
- rs/moq-webrtc/src/session.rs     | 587 ++++++++++++++++++++++++-
- 13 files changed, 1470 insertions(+), 19 deletions(-)
+ rs/moq-webrtc/src/session.rs     | 594 ++++++++++++++++++++++++-
+ 13 files changed, 1477 insertions(+), 19 deletions(-)
  create mode 100644 rs/moq-webrtc/src/keyframe.rs
 
 diff --git a/rs/moq-webrtc/Cargo.toml b/rs/moq-webrtc/Cargo.toml
@@ -1199,7 +1201,7 @@ index 0c1e0d4..86929c3 100644
  		Error::Moq(moq_net::Error::Unauthorized) => StatusCode::UNAUTHORIZED,
  		_ => StatusCode::INTERNAL_SERVER_ERROR,
 diff --git a/rs/moq-webrtc/src/session.rs b/rs/moq-webrtc/src/session.rs
-index 540a5df..430f3c3 100644
+index 540a5df..0a55215 100644
 --- a/rs/moq-webrtc/src/session.rs
 +++ b/rs/moq-webrtc/src/session.rs
 @@ -10,14 +10,14 @@
@@ -1408,7 +1410,7 @@ index 540a5df..430f3c3 100644
  				// REMB only where the publisher negotiated it; str0m offers it on video alone.
  				if let Some(rate) = &mut self.rate
  					&& negotiated.iter().any(|params| params.fb_remb())
-@@ -510,6 +614,253 @@ impl IngestRate {
+@@ -510,6 +614,256 @@ impl IngestRate {
  	}
  }
  
@@ -1437,7 +1439,8 @@ index 540a5df..430f3c3 100644
 +	answer_gap: Option<Arc<AnswerGap>>,
 +}
 +
-+/// The watcher signals that its answer future exists. The test answers, then releases it.
++/// The watcher signals after the answered set missed this mid, before `select`.
++/// The test broadcasts the answer in that window, then releases the watcher.
 +/// Only the first arm waits, so a later answer wait is the normal path.
 +#[cfg(test)]
 +struct AnswerGap {
@@ -1477,10 +1480,15 @@ index 540a5df..430f3c3 100644
 +			}
 +		}
 +		loop {
-+			// Arm before the predicate. notify_waiters does not store a permit
++			// Construct before the predicate. notify_waiters does not store a permit
 +			// for a future created after it runs.
 +			let notified = answered_wake.notified();
 +			tokio::pin!(notified);
++			if answered.lock().expect("answered set").remove(&mid) {
++				break;
++			}
++			// The predicate just missed. Pause here, before select, so a test can
++			// broadcast into the window this future already recorded.
 +			#[cfg(test)]
 +			if let Some(gap) = answer_gap.as_ref()
 +				&& !gap.once.swap(true, std::sync::atomic::Ordering::Relaxed)
@@ -1489,9 +1497,6 @@ index 540a5df..430f3c3 100644
 +				tokio::pin!(release);
 +				gap.armed.notify_one();
 +				release.await;
-+			}
-+			if answered.lock().expect("answered set").remove(&mid) {
-+				break;
 +			}
 +			tokio::select! {
 +				biased;
@@ -1662,7 +1667,7 @@ index 540a5df..430f3c3 100644
  /// Ask the publisher of `mid` for a keyframe with PLI.
  fn request_keyframe(
  	agent: &mut crate::ice::Agent,
-@@ -1362,6 +1713,232 @@ mod tests {
+@@ -1362,6 +1716,236 @@ mod tests {
  		assert_eq!(times(&mut clock, [200, 266, 233]), [100_000, 166_000, 133_000]);
  	}
  
@@ -1784,7 +1789,8 @@ index 540a5df..430f3c3 100644
 +			assert_eq!(session.gates[&mid].held, 1, "the second ready ask is still one note");
 +		}
 +
-+		/// The answer arrives after the wait future exists and before the set is read.
++		/// Broadcast after a false answered-set check and before `select`.
++		/// The wait future already exists, so that broadcast is the missed wake.
 +		#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 +		async fn an_answer_in_the_arm_gap_still_releases_the_next_join() {
 +			let refresh = moq_net::track::Refresh::default().with_ratio(4);
@@ -1796,16 +1802,19 @@ index 540a5df..430f3c3 100644
 +			let (mut session, track, mid) = open_line_gap(refresh, Some(Arc::clone(&gap))).await;
 +			over_ratio(&track.lock().unwrap(), 1);
 +			let _subscriber = track.lock().unwrap().subscribe(None);
++			// Armed: this mid was absent from the answered set, and select has not run.
 +			gap.armed.notified().await;
 +			drive(&mut session).await;
 +			assert_eq!(session.join_notes, 1, "the first ready refresh was already queued");
++			// Deterministic missed wake: the answering group and its broadcast land
++			// in the window after the false check, before select polls the saved future.
 +			over_ratio(&track.lock().unwrap(), 2);
 +			session.note_answered(mid);
 +			let _again = track.lock().unwrap().subscribe(None);
 +			gap.release.notify_waiters();
 +			drive(&mut session).await;
 +			drive(&mut session).await;
-+			assert_eq!(session.join_notes, 2, "the join after the gap is notified");
++			assert_eq!(session.join_notes, 2, "the join after the missed wake is notified");
 +			assert!(
 +				!session.join_answered.lock().unwrap().contains(&mid),
 +				"the answer is consumed, not left for a later wake"

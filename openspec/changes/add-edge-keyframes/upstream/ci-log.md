@@ -6,9 +6,11 @@ Prior scratch export, kept as evidence and superseded as the patch file: `99adf8
 
 Review `33b501e` / `review-084baf70.md` sent `7da85d0` back for one missed wake. That export stays as evidence: tree `4b626b09f5865003b7b701e8498f011b83359300`, patch SHA-256 `ebdce79ff9d83e9b5d16e989783004a7e15563e5f1b43e0923d44882d6e4796c`, linear `63050d9`.
 
-Current export: tree `c21714309e2a38c247909cd2c28e683b910474ea`. Linear scratch `405062daaf7359dced0710e87f1bd66bcd1bbff5` on `63050d9`. The patch is one commit on the named base, `e80370a9a654efe930cb7bc31841649d2d96d1f6` (same tree, parent `d49d055e`). Patch SHA-256 `60c2eaa1392e92b0dc286e90d7800ef889b24c658fb43acfd1512625ed0b63c6`. A private index apply reproduced that tree; reverse restored base tree `cb40f4dcfb637a59b6ac724769f4425d29949e82`.
+Review `020ba24c` / `review-c8357890.md` accepted the runtime in `e80370a9` and sent back the regression only. That export stays as evidence: tree `c21714309e2a38c247909cd2c28e683b910474ea`, patch SHA-256 `60c2eaa1392e92b0dc286e90d7800ef889b24c658fb43acfd1512625ed0b63c6`, linear `405062da`, Mjolnir `c8357890`. Its pause was before the answered-set check, so the same test also passed the old late-construction watcher.
 
-The answer wait constructs `notified()` before it reads the answered set. `an_answer_in_the_arm_gap_still_releases_the_next_join` answers inside that gap. A private index `read-tree` of the base, `git apply --cached`, and `git apply --cached --reverse` reproduced that tree and then the base tree `cb40f4dcfb637a59b6ac724769f4425d29949e82`.
+Current export: tree `2033974d06b1e6f91beb650c1b6fe8284ea31e93`. Linear scratch `63466e51011caf7ec66b133be700e072b4579454` on `405062da`. The patch is one commit on the named base, `8365537e9a97ba6e7ed92d24d047e83980cc242c` (same tree, parent `d49d055e`). Patch SHA-256 `8475ccfab38f9e728e33c8e7ab19f24a23d8146ac8bba829204abb4416ee0fc3`. A private index apply reproduced that tree; reverse restored base tree `cb40f4dcfb637a59b6ac724769f4425d29949e82`.
+
+The answer wait still constructs `notified()` before it reads the answered set. The regression now pauses only after that check returns false and before `select`, then writes the answering group and broadcasts. Same test on a scratch late-construction watcher: `join_notes` stayed 1 (`left: 1 right: 2`) in `/tmp/missedwake-red.txt`. Restored watcher: that test passed, then the lib suite was 136 passed, 0 failed.
 
 Host for the crate tests: this Mac, rustc 1.96.0, `CARGO_TARGET_DIR=/tmp/moq-target`. Date: 2026-11-28.
 
@@ -57,16 +59,18 @@ Prior port `99adf8e`: 131 passed, 0 failed, 0.87s.
 
 Tree `4b626b09` (`7da85d0`): 135 passed, 0 failed, 1.05s. Crate clippy `--no-deps -D warnings` exit 0.
 
-Tree `c2171430` (`e80370a`), same commands, rustc 1.96.0, `/tmp/moq-target`:
-
-```
-test result: ok. 136 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+Tree `c2171430` (`e80370a`), same commands, rustc 1.96.0, `/tmp/moq-target`: 136 passed, 0 failed, finished in 1.03s. That run's gap test paused before the predicate. Review `020ba24c` accepted the runtime and rejected that schedule.
 ```
 
-Crate clippy `--all-targets --no-deps -- -D warnings` exit 0. The added test is `an_answer_in_the_arm_gap_still_releases_the_next_join`.
+Tree `2033974d` (`8365537e` / linear `63466e5`), rustc 1.96.0, `/tmp/moq-target`:
+
+```
+test result: ok. 136 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+```
+
+The same test against late `notified()` construction failed: `the join after the missed wake is notified`, left 1, right 2. Crate clippy `--all-targets --no-deps -- -D warnings` exit 0 on the restored tree. The test is `an_answer_in_the_arm_gap_still_releases_the_next_join`.
 
 The four added tests are `session::tests::refresh_watch`: one notification while refresh stays ready and a second after the answering group plus a new join; the watcher ends when the session drops and the producer remains; a queued join shares one held send with a simultaneous period; a disabled policy installs no gate and notes no join.
-```
 
 `cargo clippy -p moq-webrtc --all-targets --no-deps -- -D warnings`
 

@@ -1,6 +1,6 @@
 # PR draft (not opened)
 
-Base: `d49d055e53bebfd6a374ea6696f5e015d287c405`. Corrected local commit `e80370a9a654efe930cb7bc31841649d2d96d1f6` (tree `c21714309e2a38c247909cd2c28e683b910474ea`). Prior exports `99adf8e` and `7da85d0` are evidence only. Do not push. Only Duke or his named submitter opens this.
+Base: `d49d055e53bebfd6a374ea6696f5e015d287c405`. Corrected local commit `8365537e9a97ba6e7ed92d24d047e83980cc242c` (tree `2033974d06b1e6f91beb650c1b6fe8284ea31e93`, linear `63466e51011caf7ec66b133be700e072b4579454`). Prior exports `99adf8e`, `7da85d0`, and `e80370a9` are evidence only. Do not push. Only Duke or his named submitter opens this. Patch SHA-256 `8475ccfab38f9e728e33c8e7ab19f24a23d8146ac8bba829204abb4416ee0fc3`.
 
 ## Problem
 
@@ -34,7 +34,7 @@ Quality difference missing. PSNR and SSIM against the y4m were not measured (`.1
 
 ### CI
 
-Prescribed `just ci` on Framework exited 1: no Nix dev shell, and the host-toolchain path could not download rustc 1.98.1 (DNS). Local substitute on `e80370a`: `moq-webrtc` lib tests 136 passed, 0 failed; `cargo clippy -p moq-webrtc --all-targets --no-deps -- -D warnings` clean. See `ci-log.md`. The 135-test run was `7da85d0`. The 131-test run was `99adf8e`.
+Prescribed `just ci` has not passed. The Framework run that exited 1 was the previous tree: no Nix dev shell, and the host-toolchain path could not download rustc 1.98.1 (DNS). It was not rerun for `8365537e`. Local substitute on this export: `moq-webrtc` lib tests 136 passed, 0 failed; the corrected gap test failed on a scratch late-construction watcher (join count stayed 1) and passed once that watcher was restored; `cargo clippy -p moq-webrtc --all-targets --no-deps -- -D warnings` clean. See `ci-log.md`. The 136-test run that paused before the predicate was `e80370a`. The 135-test run was `7da85d0`. The 131-test run was `99adf8e`. This package is not full-CI ready.
 
 ## Alternatives
 
