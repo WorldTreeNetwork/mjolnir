@@ -50,6 +50,37 @@ rust=true
 
 U1 stays open until that prescribed run exists.
 
+## Host-strict run on `8365537e` (2026-11-28)
+
+Private toolchain, not the default and not a system install. Component `install.sh --prefix=/tmp/rust-1.98.1-root --disable-ldconfig` for rustc, cargo, rust-std, rustfmt, and clippy. `rustup toolchain link 1.98.1-x86_64-unknown-linux-gnu` rejected that official-looking name (`invalid custom toolchain name`). A symlink `~/.rustup/toolchains/1.98.1-x86_64-unknown-linux-gnu` → `/tmp/rust-1.98.1-root` makes `rustup toolchain list` show it. `rustup default` stayed `stable-x86_64-unknown-linux-gnu`. Calling `rustc` through rustup in the tree still tried to download `channel-rust-1.98.1.toml.sha256` and DNS failed, so the run put `/tmp/rust-1.98.1-root/bin` first on `PATH`.
+
+```
+HEAD=63466e51011caf7ec66b133be700e072b4579454
+TREE=2033974d06b1e6f91beb650c1b6fe8284ea31e93
+rustc 1.98.1 (48a229cea 2026-09-01)
+cargo 1.98.1 (797e8a9bc 2026-08-05)
+which rustc=/tmp/rust-1.98.1-root/bin/rustc
+```
+
+Command, in `/tmp/moq-ci-8365537e`, `CARGO_TARGET_DIR=/tmp/moq-ci-target`:
+
+```
+ALLOW_HOST_TOOLCHAIN=1 just ci
+```
+
+That is `CI_STRICT=1 NEXTEST_PROFILE=ci sh/dispatch.sh ci`. Exit 1 before any crate compile. Log on that machine: `/tmp/just-ci-8365537e.log`.
+
+```
+changed: base origin/main
+error: CI_STRICT is set but these tools are missing: actionlint dpkg-deb nfpm nix nixfmt release-plz rpm shellcheck shfmt taplo uv zig zizmor
+       run inside 'nix develop', or unset CI_STRICT to skip what isn't installed
+error: recipe `ci` failed on line 121 with exit code 1
+```
+
+Fresh `git format-patch -1 8365537e` SHA-256 is still `8475ccfab38f9e728e33c8e7ab19f24a23d8146ac8bba829204abb4416ee0fc3`. The `kf-selftest` logging helper is on the pinned vendor in Mjolnir `98bb5d70`, not in this export. Feature off, rustdoc has `Keyframes` and no `Gate` or `log_gate`. Feature on, those items are public. Pinned `cargo test --offline --lib` was 125 passed with the feature off and 125 passed with `--features kf-selftest`. `log_gate` is the same `tracing::info!` fields `flush_gate` used to emit inline: `mid`, `causes`, `sent`, message `ingest keyframe gate`.
+
+Quality capture was not started. Framework already had several `npm exec chrome` / `chrome-devtools` processes, and the roster lane wants three browsers. No second benchmark was added on top of this CI attempt.
+
 ## What was run
 
 `cargo test -p moq-webrtc --lib -- --test-threads=8`
