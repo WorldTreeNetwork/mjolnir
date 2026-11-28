@@ -8,10 +8,10 @@ A named-peer page can only subscribe to paths it was invited with. The accepted 
 
 ## What
 
-- Add one roster read on the existing edge, authorized by the same room token and full root already required for media.
-- The body is a server-sent event stream: one snapshot, then present and absent changes for open broadcasts under that root.
-- Reuse the pooled relay session. Do not open another QUIC connection per viewer.
-- Keep the room client unchanged until this contract is accepted.
+- Add one roster read on the existing edge, authorized by the same open-room token and full root already required for media. A token with no subscribe overlap is refused. A narrower subscribe pattern returns only the suffixes it matches.
+- The body is a server-sent event stream: one synced snapshot, then present and absent changes. The announced suffix is already relative to the token root. Names are not percent-decoded. A dot segment is omitted even when the grant names it. `data` is JSON.
+- Reuse the pooled relay session. Do not open another QUIC connection per viewer. One generation holds the extra pool ref and one of four stream slots, and releases each exactly once.
+- Keep the room client unchanged until this contract is accepted. After acceptance it uses `fetch`, replaces the set on reconnect, and admits each new suffix before opening a peer connection.
 
 ## Impact
 
