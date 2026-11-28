@@ -81,6 +81,22 @@ Fresh `git format-patch -1 8365537e` SHA-256 is still `8475ccfab38f9e728e33c8e7a
 
 Quality capture was not started. Framework already had several `npm exec chrome` / `chrome-devtools` processes, and the roster lane wants three browsers. No second benchmark was added on top of this CI attempt.
 
+## Isolated Nix (2026-11-28), `just ci` not repeated
+
+Upstream CI (`.github/workflows/check.yml`) installs Nix with `cachix/install-nix-action` (`accept-flake-config`, `max-jobs = auto`) and then runs `nix develop --command just ci --all`. There is no upstream Dockerfile for that job. `README` is `nix develop -c just`. The host `just ci` path still requires the `CI_STRICT` tool list, including `nix`. `CI_STRICT` was not unset.
+
+Official binary, staged on the Mac and copied to Framework: Nix 2.31.2 `x86_64-linux` tarball SHA-256 `d1f67c86eed016214864ba08bfb9529c307aea7e8fafb74853f96fcc3bfd8a60`, matching `releases.nixos.org`. Local image `ubuntu:24.04` (no registry pull; `docker pull` cannot resolve `registry-1.docker.io`). Podman is not installed. No host `/nix`, no Nix daemon, no Docker or DNS change.
+
+Inside a disposable container, as root, after `mkdir -m 0755 /nix` (the script calls `sudo`, which that image lacks) and `/etc/nix/nix.conf` containing `build-users-group =` plus `extra-experimental-features = nix-command flakes`:
+
+```
+./install --no-daemon --yes --no-channel-add
+```
+
+Exit 0. `nix (Nix) 2.31.2` from `/nix/store/i91hkfq9raq9qznwjrd59mlf1zb7nlpq-nix-2.31.2/bin/nix`. The profile script does not put that binary on `PATH` until it is sourced; call `/root/.nix-profile/bin/nix`.
+
+`nix develop` on the bind-mounted tree stopped before any fetch: `repository path '/moq' is not owned by current user`. A root-owned copy inside the container (`cp -r`, no host `chown`) got past that. It warned that flake `extra-substituters` is untrusted unless `--accept-flake-config` (that flag is what `install-nix-action` sets; this run did not pass it). The command then failed to resolve `https://cache.nixos.org/nix-cache-info` (`Resolving timed out after 15000 milliseconds`) and `timeout` exited 124. An alpine container on this host already got `bad address` for that name. A host Nix daemon would hit the same name. The missing piece is DNS for the Nix cache and the flake inputs, not a privileged daemon on Framework. Rust stays the private PATH prefix `/tmp/rust-1.98.1-root/bin` (rustc 1.98.1). Do not run `just ci` again until `nix develop` can enter the dev shell.
+
 ## What was run
 
 `cargo test -p moq-webrtc --lib -- --test-threads=8`
