@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use moq_auth::{Grant, KeySet};
 use moq_pattern::Pattern;
@@ -123,6 +123,12 @@ struct Pool {
     links: HashMap<String, Link>,
     runners: HashMap<String, tokio::task::JoinHandle<()>>,
     moq_paths: Vec<String>,
+    roster_seats: HashMap<String, Vec<RosterSeat>>,
+}
+
+struct RosterSeat {
+    generation: u64,
+    stop: Arc<PendingStop>,
 }
 
 struct Flight {
@@ -259,6 +265,68 @@ impl Drop for Reservation {
     }
 }
 
+pub(crate) struct RosterLease {
+    edge: Arc<Edge>,
+    token: String,
+    generation: u64,
+    stop: Arc<PendingStop>,
+    reservation: Option<Reservation>,
+}
+
+impl Drop for RosterLease {
+    fn drop(&mut self) {
+        self.edge.remove_roster_seat(&self.token, self.generation, &self.stop);
+        self.reservation.take();
+    }
+}
+
+pub(crate) struct RosterWatch {
+    edge: Arc<Edge>,
+    token: String,
+    generation: u64,
+    stop: Arc<PendingStop>,
+    shared: Arc<crate::moq_session::Shared>,
+    exp: SystemTime,
+}
+
+impl RosterWatch {
+    pub(crate) fn stale(&self) -> bool {
+        if SystemTime::now() >= self.exp || self.shared.dead() || self.edge.draining.load(Ordering::SeqCst) {
+            return true;
+        }
+        let pool = self.edge.pool.lock().expect("pool");
+        pool.holds.get(&self.token).is_none_or(|hold| hold.generation != self.generation)
+    }
+
+    pub(crate) async fn cancelled(&self) {
+        tokio::select! {
+            _ = self.shared.closed() => {}
+            _ = async {
+                if let Ok(wait) = self.exp.duration_since(SystemTime::now()) {
+                    tokio::time::sleep(wait).await;
+                }
+            } => {}
+        }
+    }
+
+    pub(crate) fn fail(&self) {
+        self.stop.trip();
+    }
+}
+
+fn grant_exp(grant: &Grant) -> Result<SystemTime, AdmitError> {
+    let exp_wall = grant.expires.ok_or(AdmitError::BadToken)?;
+    let since = exp_wall.checked_duration_since(kio::clock::Wall::UNIX_EPOCH).ok_or(AdmitError::BadToken)?;
+    Ok(UNIX_EPOCH + since)
+}
+
+fn suffix_allowed(patterns: &moq_pattern::Patterns, suffix: &str) -> bool {
+    let Ok(pattern) = suffix.parse::<Pattern>() else {
+        return false;
+    };
+    patterns.contains(&pattern)
+}
+
 enum Dialed {
     Live(crate::moq_session::Shared),
     Test,
@@ -284,6 +352,7 @@ impl Edge {
                 links: HashMap::new(),
                 runners: HashMap::new(),
                 moq_paths: Vec::new(),
+                roster_seats: HashMap::new(),
             }),
             dials: AtomicU64::new(0),
             draining: AtomicBool::new(false),
@@ -1277,9 +1346,133 @@ impl Edge {
         Err(AdmitError::NotFound)
     }
 
+    pub async fn open_roster(
+        self: &Arc<Self>,
+        bearer: Option<&str>,
+        header_root: Option<&str>,
+        now: SystemTime,
+        extensions: &axum::http::Extensions,
+    ) -> Result<crate::roster::RosterBody, AdmitError> {
+        let pre = self.admit_identity(bearer, header_root, None, now)?;
+        if pre.grant.subscribe.path.is_empty() {
+            return Err(AdmitError::Forbidden);
+        }
+        let exp = grant_exp(&pre.grant)?;
+        if now >= exp {
+            return Err(AdmitError::BadToken);
+        }
+        let deadline = setup_deadline(exp)?;
+        let mut reservation = self.acquire(&pre.token, exp, &deadline).await?;
+        let stop = PendingStop::new();
+        let generation = reservation.generation;
+        {
+            let mut pool = self.pool.lock().expect("pool");
+            let hold_ok = pool.holds.get(&pre.token).is_some_and(|hold| hold.generation == generation);
+            let seats = pool.roster_seats.entry(pre.token.clone()).or_default();
+            seats.retain(|seat| seat.generation == generation);
+            if !hold_ok || seats.len() >= 4 {
+                drop(pool);
+                return Err(self.fail_roster(reservation, &pre.token, generation, stop));
+            }
+            seats.push(RosterSeat { generation, stop: Arc::clone(&stop) });
+        }
+        let shared = {
+            let pool = self.pool.lock().expect("pool");
+            pool.links.get(&pre.token).and_then(|link| {
+                (link.generation == generation).then(|| link.shared.clone()).flatten()
+            })
+        };
+        let Some(shared) = shared else {
+            return Err(self.fail_roster(reservation, &pre.token, generation, stop));
+        };
+        if shared.dead() {
+            return Err(self.fail_roster(reservation, &pre.token, generation, stop));
+        }
+        let alpn = shared.connection().version().map(|version| version.alpn().to_string());
+        if !alpn.as_deref().is_some_and(crate::roster::counted_alpn) {
+            return Err(self.fail_roster(reservation, &pre.token, generation, stop));
+        }
+        let patterns = pre.grant.subscribe.path.clone();
+        let allow_suffix = move |suffix: &str| suffix_allowed(&patterns, suffix);
+        let mut listed = shared.subscribe.consume().announced();
+        let initial = match crate::roster::initial_set(&mut listed, &pre.root, &allow_suffix).await {
+            Ok(initial) => initial,
+            Err(error) => {
+                let _ = self.fail_roster(reservation, &pre.token, generation, stop);
+                return Err(error);
+            }
+        };
+        let stale = shared.dead()
+            || SystemTime::now() >= exp
+            || self.draining.load(Ordering::SeqCst)
+            || !self.pool.lock().expect("pool").holds.get(&pre.token).is_some_and(|hold| hold.generation == generation);
+        if stale {
+            let _ = self.fail_roster(reservation, &pre.token, generation, stop);
+            return Err(AdmitError::SetupFailed);
+        }
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let gate = crate::roster::gate(Arc::clone(&stop));
+        let watch = RosterWatch {
+            edge: Arc::clone(self),
+            token: pre.token.clone(),
+            generation,
+            stop: Arc::clone(&stop),
+            shared: Arc::clone(&shared),
+            exp,
+        };
+        let lease = RosterLease {
+            edge: Arc::clone(self),
+            token: pre.token.clone(),
+            generation,
+            stop,
+            reservation: Some(reservation),
+        };
+        let root = pre.root.clone();
+        let patterns = pre.grant.subscribe.path.clone();
+        let allow_live: Arc<dyn Fn(&str) -> bool + Send + Sync> =
+            Arc::new(move |suffix: &str| suffix_allowed(&patterns, suffix));
+        if let Some(ctx) = extensions.get::<crate::edge_http::DeliveryContext>() {
+            ctx.attach_roster(Arc::clone(&gate));
+        }
+        tokio::spawn(crate::roster::drive(
+            listed,
+            root,
+            allow_live,
+            watch,
+            tx,
+            Arc::clone(&gate),
+            initial,
+        ));
+        Ok(crate::roster::RosterBody::from_parts(rx, lease, gate))
+    }
+
+    fn fail_roster(
+        &self,
+        mut reservation: Reservation,
+        token: &str,
+        generation: u64,
+        stop: Arc<PendingStop>,
+    ) -> AdmitError {
+        self.remove_roster_seat(token, generation, &stop);
+        reservation.disarm();
+        self.release_gen(token, generation);
+        AdmitError::SetupFailed
+    }
+
+    fn remove_roster_seat(&self, token: &str, generation: u64, stop: &Arc<PendingStop>) {
+        let mut pool = self.pool.lock().expect("pool");
+        if let Some(seats) = pool.roster_seats.get_mut(token) {
+            seats.retain(|seat| !(seat.generation == generation && Arc::ptr_eq(&seat.stop, stop)));
+            if seats.is_empty() {
+                pool.roster_seats.remove(token);
+            }
+        }
+    }
+
     pub fn router(self: &Arc<Self>) -> Router {
         Router::new()
             .route("/admit", post(admit_http))
+            .route("/roster", get(crate::roster::handle))
             .route("/whip/{*path}", post(whip_http))
             .route("/whep/{*path}", post(whep_http))
             .route("/session/{id}", delete(delete_http))
@@ -1483,7 +1676,7 @@ fn cors_headers(mut response: Response, origin: Option<&str>, allowed: bool) -> 
     headers.insert("vary", HeaderValue::from_static("origin"));
     headers.insert(
         "access-control-allow-methods",
-        HeaderValue::from_static("POST,DELETE,OPTIONS"),
+        HeaderValue::from_static("GET,POST,DELETE,OPTIONS"),
     );
     headers.insert(
         "access-control-allow-headers",
@@ -1745,6 +1938,10 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer "))
 }
 
+pub(crate) fn error_response(error: AdmitError) -> Response {
+    err(error)
+}
+
 fn err(error: AdmitError) -> Response {
     let (status, code) = error.status();
     (
@@ -1811,6 +2008,31 @@ mod tests {
             .body(Body::from(body.to_owned()))
             .unwrap();
         edge.router().oneshot(req).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn roster_over_the_http1_adapter_is_not_missing() {
+        let (set, token, root) = mint_shaped_open();
+        let edge = Edge::new(set);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(crate::edge_http::serve(listener, edge.router()));
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req = format!("GET /roster HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nX-Mjolnir-Root: {root}\r\n\r\n");
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut buf = [0u8; 512];
+        let n = tokio::time::timeout(Duration::from_secs(1), stream.read(&mut buf)).await.unwrap().unwrap();
+        let text = String::from_utf8_lossy(&buf[..n]);
+        assert!(!text.starts_with("HTTP/1.1 404"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn roster_route_answers_without_a_relay() {
+        let (set, token, root) = mint_shaped_open();
+        let edge = Edge::new(set);
+        let response = http(&edge, &token, &root, "GET", "/roster", "").await;
+        assert_ne!(response.status(), StatusCode::NOT_FOUND);
     }
 
     #[test]

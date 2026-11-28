@@ -159,6 +159,10 @@ const room = origin
         stream.addTrack(event.track);
         playView(path, node, video);
       },
+      onRemoteGone(path) {
+        const node = peers.querySelector(`[data-path="${CSS.escape(path)}"]`);
+        if (node) node.remove();
+      },
       onUpdate() { paint(); },
     })
   : null;

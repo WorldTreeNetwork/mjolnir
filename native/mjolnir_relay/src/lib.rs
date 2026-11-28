@@ -12,6 +12,7 @@ mod iroh_sessions;
 pub mod edge;
 pub mod edge_http;
 pub mod moq_session;
+pub mod roster;
 
 use moq_auth::{Algorithm, Claims, Grant, KeySet};
 use moq_ext_access::policy::{Authorization, Decision, PeerRequest, Policy, Rejection};

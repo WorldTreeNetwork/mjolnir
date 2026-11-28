@@ -319,6 +319,11 @@ export function createRoom(deps) {
   function releaseLocal(gen) {
     if (!gen || gen.retired) return;
     gen.retired = true;
+    gen.rosterGen = (gen.rosterGen || 0) + 1;
+    if (gen.rosterAbort) {
+      try { gen.rosterAbort.abort(); } catch { /* already closed */ }
+      gen.rosterAbort = null;
+    }
     if (incumbent === gen) incumbent = null;
     if (candidate === gen) candidate = null;
     const cancels = gen.cancels.splice(0);
@@ -676,7 +681,102 @@ export function createRoom(deps) {
       return playPeer(gen, broadcast, admission, mint.retryMs);
     }));
     if (incumbent !== gen) return { ok: false, error: "stale" };
+    watchRoster(gen, mint);
     return { ok: true, generation: gen.id };
+  }
+
+  function rosterOwned(gen, epoch) {
+    return incumbent === gen && !gen.retired && gen.rosterGen === epoch && freshExp(gen.exp);
+  }
+
+  function watchRoster(gen, mint) {
+    gen.rosterGen = (gen.rosterGen || 0) + 1;
+    const epoch = gen.rosterGen;
+    const invited = new Set(mint.peerPaths);
+    const discovered = new Map();
+    let tries = 0;
+    const open = () => {
+      if (!rosterOwned(gen, epoch)) return;
+      if (tries > 3) return;
+      tries += 1;
+      const parser = createRosterParser();
+      const ctrl = new AbortController();
+      gen.rosterAbort = ctrl;
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      request(`${origin}/roster`, {
+        method: "GET",
+        cache: "no-store",
+        signal: ctrl.signal,
+        headers: {
+          authorization: `Bearer ${mint.token}`,
+          "x-mjolnir-root": mint.expectedRoot,
+        },
+      }).then(async (response) => {
+        if (!rosterOwned(gen, epoch)) return;
+        if (!response.ok || !response.body) return invalidate();
+        const reader = response.body.getReader();
+        try {
+          while (rosterOwned(gen, epoch)) {
+            const step = await reader.read();
+            if (!rosterOwned(gen, epoch)) return;
+            if (step.done) return invalidate();
+            const text = decoder.decode(step.value, { stream: true });
+            const frames = consumeRoster(parser, text);
+            if (parser.invalid) return invalidate();
+            for (const frame of frames) {
+              if (!rosterOwned(gen, epoch)) return;
+              if (frame.event === "reset") return invalidate();
+              if (frame.event === "snapshot") {
+                for (const path of [...discovered.keys()]) {
+                  if (!parser.members.includes(path)) dropDiscovered(path);
+                }
+              }
+              if (frame.event === "present" && !invited.has(frame.data)) await ensureDiscovered(frame.data);
+              if (frame.event === "absent") dropDiscovered(frame.data);
+            }
+          }
+        } catch {
+          invalidate();
+        }
+      }).catch(() => invalidate());
+
+      async function ensureDiscovered(path) {
+        if (!rosterOwned(gen, epoch) || invited.has(path) || discovered.has(path)) return;
+        const attempt = epoch;
+        const admitted = await postAdmit(mint, "subscribe", path, attempt);
+        if (!rosterOwned(gen, epoch) || !parser.members.includes(path)) {
+          return;
+        }
+        if (!admitted.ok) return;
+        gen.peerState[path] = { failed: false, attemptOwner: epoch };
+        discovered.set(path, { attempt });
+        await playPeer(gen, path, admitted, mint.retryMs);
+      }
+
+      function dropDiscovered(path) {
+        if (invited.has(path)) return;
+        const owned = discovered.get(path);
+        discovered.delete(path);
+        const state = gen.peerState[path];
+        if (!owned || !state || state.attemptOwner !== epoch) return;
+        if (state.pc) closePc(gen, state.pc);
+        if (state.session) void deleteOne(state.session);
+        delete gen.peerState[path];
+        if (deps.onRemoteGone) deps.onRemoteGone(path, epoch);
+        notify();
+      }
+
+      function invalidate() {
+        if (gen.rosterGen !== epoch) return;
+        parser.invalid = true;
+        for (const path of [...discovered.keys()]) dropDiscovered(path);
+        if (!rosterOwned(gen, epoch)) return;
+        const wait = [200, 400, 800][tries - 1];
+        if (wait == null || !freshExp(gen.exp)) return;
+        ownTimer(gen, open, wait);
+      }
+    };
+    open();
   }
 
   function drop(gen) {
@@ -722,6 +822,90 @@ export function createRoom(deps) {
       notice: "This room is open. The host can read the media.",
     }),
   };
+}
+
+const ROSTER_CAP = 512 * 1024 + 1024;
+
+export function createRosterParser() {
+  return { text: "", snapshot: false, members: [], invalid: false };
+}
+
+function eligibleSuffix(value) {
+  if (typeof value !== "string" || value.length === 0) return false;
+  if (value.includes("%") || value.includes("\\")) return false;
+  if ([...value].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)) return false;
+  return value.split("/").every((segment) => segment && segment !== "." && segment !== ".." && !segment.startsWith("."));
+}
+
+export function consumeRoster(parser, chunk) {
+  if (parser.invalid) return [];
+  parser.text += chunk;
+  if (utf8.encode(parser.text).length > ROSTER_CAP) {
+    parser.invalid = true;
+    return [];
+  }
+  const frames = [];
+  while (!parser.invalid) {
+    const end = parser.text.indexOf("\n\n");
+    if (end < 0) break;
+    const raw = parser.text.slice(0, end);
+    parser.text = parser.text.slice(end + 2);
+    const lines = raw.split(/\r?\n/).filter((line) => line.length > 0 && !line.startsWith(":"));
+    let event = null;
+    const data = [];
+    for (const line of lines) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      else {
+        parser.invalid = true;
+        return [];
+      }
+    }
+    if (!event || data.length !== 1) {
+      parser.invalid = true;
+      return [];
+    }
+    let parsed;
+    try { parsed = JSON.parse(data[0]); } catch {
+      parser.invalid = true;
+      return [];
+    }
+    if (event === "snapshot") {
+      if (parser.snapshot || !Array.isArray(parsed) || parsed.length > 64) {
+        parser.invalid = true;
+        return [];
+      }
+      if (new Set(parsed).size !== parsed.length || parsed.some((item) => !eligibleSuffix(item))) {
+        parser.invalid = true;
+        return [];
+      }
+      parser.snapshot = true;
+      parser.members = parsed.slice();
+      frames.push({ event, data: parser.members.slice() });
+    } else if (event === "present" || event === "absent") {
+      if (!parser.snapshot || !eligibleSuffix(parsed)) {
+        parser.invalid = true;
+        return [];
+      }
+      if (event === "present" && !parser.members.includes(parsed)) {
+        if (parser.members.length >= 64) {
+          parser.invalid = true;
+          return [];
+        }
+        parser.members.push(parsed);
+      }
+      if (event === "absent") parser.members = parser.members.filter((item) => item !== parsed);
+      frames.push({ event, data: parsed });
+    } else if (event === "reset") {
+      parser.invalid = true;
+      frames.push({ event });
+      return frames;
+    } else {
+      parser.invalid = true;
+      return [];
+    }
+  }
+  return frames;
 }
 
 function safeJson(text) {

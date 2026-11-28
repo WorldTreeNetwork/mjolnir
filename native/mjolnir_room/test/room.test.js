@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compareAdmission, createRoom, validBroadcast } from "../src/room.js";
+import { compareAdmission, consumeRoster, createRoom, createRosterParser, validBroadcast } from "../src/room.js";
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 function b58encode(bytes) {
@@ -234,4 +234,24 @@ test("network failure is setup_failed with no camera", async () => {
   const h = world({ network: true });
   assert.equal((await h.room.join(mint())).error, "setup_failed");
   assert.equal(h.gum.length, 0);
+});
+
+test("roster parser applies a whole snapshot and rejects a delta before it", () => {
+  const parser = createRosterParser();
+  const early = consumeRoster(parser, "event: present\ndata: \"alice/cam\"\n\n");
+  assert.equal(early.length, 0);
+  assert.equal(parser.invalid, true);
+  const good = createRosterParser();
+  const split = "event: snapshot\ndata: [\"alice/cam.main\",\"bob/cäm\"]\n\n";
+  assert.deepEqual(consumeRoster(good, split.slice(0, 10)), []);
+  const frames = consumeRoster(good, split.slice(10));
+  assert.equal(frames[0].event, "snapshot");
+  assert.deepEqual(frames[0].data, ["alice/cam.main", "bob/cäm"]);
+  const gone = consumeRoster(good, "event: absent\ndata: \"alice/cam.main\"\n\n");
+  assert.equal(gone[0].data, "alice/cam.main");
+  assert.deepEqual(good.members, ["bob/cäm"]);
+  const hidden = createRosterParser();
+  consumeRoster(hidden, "event: snapshot\ndata: [\"alice/.hidden\"]\n\n");
+  assert.equal(hidden.invalid, true);
+  assert.deepEqual(hidden.members, []);
 });

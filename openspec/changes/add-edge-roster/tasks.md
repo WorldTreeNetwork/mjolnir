@@ -3,8 +3,8 @@
 - [x] Fresh independent advise of this amended contract before any roster route or room-page behavior.
 - [x] Spike `roster-scope` on the test origin: full root, sibling root, and a hidden segment. Recorded at `8759b6e7`. Not the pooled dial path.
 - [x] Spike `pooled-namespace`: memory MoQ session, relay-shaped `scope(root, patterns)` on the server publisher, fresh client origin. Local only.
-- [ ] After accept: `GET /roster` on the edge, the suffix filter, the generation ref and slot, and the spec scenarios. Tests live in `native/mjolnir_relay`.
-- [ ] After accept: room client reads the stream with `fetch` and the admitting bearer. No `EventSource`. Named-peer migration stays on the existing invitation paths. Admit each new suffix before a peer connection.
+- [x] After accept: `GET /roster` on the edge, the suffix filter, the generation ref and slot, and the spec scenarios. Tests live in `native/mjolnir_relay`. Local proof: `cargo test --test roster_http` and `--lib` (42).
+- [x] After accept: room client reads the stream with `fetch` and the admitting bearer. No `EventSource`. Named-peer migration stays on the existing invitation paths. Admit each new suffix before a peer connection. Parser coverage is `native/mjolnir_room/test/room.test.js`. A three-browser media run is not in this commit.
 
 ## Out of scope
 
@@ -31,7 +31,7 @@
 - [x] F3 remainder: retain the 64-member bound during live updates; enforce initial bounds during collection; distinguish snapshot JSON from framed bytes; charge complete live frames through flush and check prospective queue bytes. Exact correction in `reviews/2026-11-28-readvise-codex-3dff3f95.md`.
 - [x] F2 remainder: invalidate malformed JSON/event shape/order without partial snapshot application; generation-check async fetch/retry/admission/peer callbacks and cleanup, not only old stream bytes. Exact correction in that review. Existing fresh advise gates remain open; no further spike or pre-accept product tests requested.
 
-- [ ] Implement/test final membership/framing/client ownership rules: initial/live65th, exact framed queue boundaries and unflushed accounting, malformed JSON/shape/order atomically refused, stale asynchronous admission and peer cleanup after reconnect.
+- [x] Implement/test final membership/framing/client ownership rules: initial/live65th, exact framed queue boundaries and unflushed accounting, malformed JSON/shape/order atomically refused, stale asynchronous admission and peer cleanup after reconnect. Library bounds are in `roster` unit tests. The HTTP test covers join/leave within one second, hidden and narrow isolation, and the fifth slot. Parser rejection is in the room test. Browser three-participant playback remains for the code review.
 - [x] Fresh narrow verification of final membership/framing and parser/async ownership reconciliation.
 
 Acceptance: `reviews/2026-11-28-readvise-codex-0636478a.md`, exact contract `0636478add421bfb5ca9fd6141698ce66bb53024`. Contract review only; implementation tasks and PENDING disposition remain unchanged.

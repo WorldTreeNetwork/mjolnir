@@ -36,6 +36,7 @@ pub struct DeliveryContext {
 
 struct Ctx {
     tickets: Vec<Ticket>,
+    roster: Vec<Arc<crate::roster::Gate>>,
 }
 
 struct Ticket {
@@ -60,7 +61,7 @@ fn note_tickets(_n: usize) {}
 impl DeliveryContext {
     fn new() -> Self {
         Self {
-            inner: Arc::new(Mutex::new(Ctx { tickets: Vec::new() })),
+            inner: Arc::new(Mutex::new(Ctx { tickets: Vec::new(), roster: Vec::new() })),
         }
     }
 
@@ -145,9 +146,29 @@ impl DeliveryContext {
         }
     }
 
+    pub(crate) fn attach_roster(&self, gate: Arc<crate::roster::Gate>) {
+        self.inner.lock().expect("delivery").roster.push(gate);
+    }
+
     fn aborted(&self, cx: &Context<'_>) -> bool {
         let ctx = self.inner.lock().expect("delivery");
-        ctx.tickets.iter().any(|ticket| ticket.stop.poll(cx))
+        let roster = ctx.roster.iter().any(|gate| gate.stop.poll(cx) || gate.over_budget(std::time::Instant::now()));
+        let ticket = ctx.tickets.iter().any(|ticket| ticket.stop.poll(cx));
+        roster || ticket
+    }
+
+    fn note_roster_writable(&self, ready: bool) {
+        let ctx = self.inner.lock().expect("delivery");
+        for gate in &ctx.roster {
+            gate.note_writable(ready);
+        }
+    }
+
+    fn note_roster_flushed(&self) {
+        let ctx = self.inner.lock().expect("delivery");
+        for gate in &ctx.roster {
+            gate.flushed();
+        }
     }
 }
 
@@ -262,7 +283,9 @@ where
                 "pending answer invalidated",
             )));
         }
-        this.inner.poll_write(cx, buf)
+        let result = this.inner.poll_write(cx, buf);
+        this.ctx.note_roster_writable(matches!(result, Poll::Ready(Ok(_))));
+        result
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
@@ -274,6 +297,9 @@ where
             )));
         }
         let result = this.inner.poll_flush(cx);
+        if matches!(result, Poll::Ready(Ok(()))) {
+            this.ctx.note_roster_flushed();
+        }
         if this.ctx.aborted(cx) {
             return Poll::Ready(Err(std::io::Error::new(
                 std::io::ErrorKind::ConnectionAborted,
@@ -305,7 +331,9 @@ where
                 "pending answer invalidated",
             )));
         }
-        this.inner.poll_write_vectored(cx, bufs)
+        let result = this.inner.poll_write_vectored(cx, bufs);
+        this.ctx.note_roster_writable(matches!(result, Poll::Ready(Ok(_))));
+        result
     }
 
     fn is_write_vectored(&self) -> bool {
