@@ -25,3 +25,8 @@
 - [x] F1: Lite06 cold cursor on the memory fixture. `poll_synced` waits until that cursor reads its initial events. Empty set syncs with none. A two-second announce delay is still unsynced after one second. A closed cursor reporting ready is not a snapshot. Roster requires negotiated `moq-lite-05` or `moq-lite-06`. Sync is the immediate peer.
 - [x] F2: Reset is written only if immediately writable, then the stream ends, with no extra five seconds. EOF, read error, and truncated UTF-8 invalidate immediately. TCP read EOF ends SSE. Empty GET-body completion does not. Reconnect is three attempts and applies removals. Invitation-owned peers stay up.
 - [x] F3: Gateway identity, 4096 bytes and 32 segments. Snapshot 512 KiB and 64 members, refused before status 200. Delta JSON 8194 bytes. Parser 512 KiB plus 1024 bytes. Queue 32 frames and 256 KiB. Snapshot is a separate in-flight frame. One second is enqueue. Five seconds is the whole write and flush and the queue age. Vendor replay storage stays unbounded and separate.
+
+## Narrow re-review of 3dff3f95711fed05328da113174ae6f22874f7e8
+
+- [ ] F3 remainder: retain the 64-member bound during live updates; enforce initial bounds during collection; distinguish snapshot JSON from framed bytes; charge complete live frames through flush and check prospective queue bytes. Exact correction in `reviews/2026-11-28-readvise-codex-3dff3f95.md`.
+- [ ] F2 remainder: invalidate malformed JSON/event shape/order without partial snapshot application; generation-check async fetch/retry/admission/peer callbacks and cleanup, not only old stream bytes. Exact correction in that review. Existing fresh advise gates remain open; no further spike or pre-accept product tests requested.
