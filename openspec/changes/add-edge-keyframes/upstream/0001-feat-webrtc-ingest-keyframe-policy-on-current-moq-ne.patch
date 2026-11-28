@@ -1,18 +1,17 @@
-From 7da85d0c2bf0520713a920d9f849df67f80d435c Mon Sep 17 00:00:00 2001
+From e80370a9a654efe930cb7bc31841649d2d96d1f6 Mon Sep 17 00:00:00 2001
 From: Duke Jones <104690+dukejones@users.noreply.github.com>
-Date: Sat, 28 Nov 2026 12:59:01 -0800
+Date: Sat, 28 Nov 2026 13:13:11 -0800
 Subject: [PATCH] feat(webrtc): ingest keyframe policy on current moq-net
  Refresh
 
 Period, loss, startup, and step stay on a local gate. Eligible join uses
-Demand::refresh against Refresh { ratio, interval } on the video track.
-A level-ready refresh notifies once until the answering group is written.
-The watch task ends when the session drops. Queued joins are noted before
-a simultaneous period, then one flush. Policy off keeps Bridge::new.
-No WHEP requester and no viewer cause.
+Demand::refresh. A level-ready refresh notifies once until the answering
+group. The answer wait is armed before the answered set is read, so a
+notify_waiters in that gap is not lost. The watch ends when the session
+drops. Queued joins are noted before a simultaneous period, then one flush.
+Policy off keeps Bridge::new. No WHEP requester and no viewer cause.
 
-Prior scratch export 99adf8e9637792d7d875064aa86483970e7363bc plus
-63050d9eb7c2400568caabb4cb5da39cdf432e33, same tree, parent is the named base.
+Supersedes 7da85d0c2bf0520713a920d9f849df67f80d435c. Linear scratch 405062daaf7359dced0710e87f1bd66bcd1bbff5.
 ---
  rs/moq-webrtc/Cargo.toml         |   2 +-
  rs/moq-webrtc/src/codec/av1.rs   |  20 +-
@@ -26,8 +25,8 @@ Prior scratch export 99adf8e9637792d7d875064aa86483970e7363bc plus
  rs/moq-webrtc/src/keyframe.rs    | 713 +++++++++++++++++++++++++++++++
  rs/moq-webrtc/src/lib.rs         |   2 +
  rs/moq-webrtc/src/server/whip.rs |  13 +-
- rs/moq-webrtc/src/session.rs     | 515 +++++++++++++++++++++-
- 13 files changed, 1398 insertions(+), 19 deletions(-)
+ rs/moq-webrtc/src/session.rs     | 587 ++++++++++++++++++++++++-
+ 13 files changed, 1470 insertions(+), 19 deletions(-)
  create mode 100644 rs/moq-webrtc/src/keyframe.rs
 
 diff --git a/rs/moq-webrtc/Cargo.toml b/rs/moq-webrtc/Cargo.toml
@@ -1200,7 +1199,7 @@ index 0c1e0d4..86929c3 100644
  		Error::Moq(moq_net::Error::Unauthorized) => StatusCode::UNAUTHORIZED,
  		_ => StatusCode::INTERNAL_SERVER_ERROR,
 diff --git a/rs/moq-webrtc/src/session.rs b/rs/moq-webrtc/src/session.rs
-index 540a5df..a5485f5 100644
+index 540a5df..430f3c3 100644
 --- a/rs/moq-webrtc/src/session.rs
 +++ b/rs/moq-webrtc/src/session.rs
 @@ -10,14 +10,14 @@
@@ -1235,7 +1234,7 @@ index 540a5df..a5485f5 100644
  	/// Called once when the session ends other than by the peer's clean end, so the sink can
  	/// abort its tracks, the catalog included, with the real cause instead of a bare
  	/// `Error::Dropped`.
-@@ -121,12 +129,32 @@ pub struct Session {
+@@ -121,12 +129,35 @@ pub struct Session {
  	rate: Option<IngestRate>,
  	/// Which ingested frames may reach the sink. Unused by egress sessions.
  	ingest_order: IngestOrder,
@@ -1258,6 +1257,9 @@ index 540a5df..a5485f5 100644
 +	/// Lines whose newest group answered the outstanding refresh.
 +	join_answered: Arc<Mutex<HashSet<str0m::media::Mid>>>,
 +	join_answered_wake: Arc<Notify>,
++	/// Test hook: the watcher has armed its answer wait and has not looked yet.
++	#[cfg(test)]
++	answer_gap: Option<Arc<AnswerGap>>,
  }
  
  impl Session {
@@ -1268,7 +1270,7 @@ index 540a5df..a5485f5 100644
  		Ok(Self {
  			agent: crate::ice::Agent::new(rtc, socket)?,
  			role: MediaRole::Ingest(sink),
-@@ -137,6 +165,15 @@ impl Session {
+@@ -137,6 +168,17 @@ impl Session {
  			egress_clock: EgressClock::default(),
  			rate: None,
  			ingest_order: IngestOrder::default(),
@@ -1281,10 +1283,12 @@ index 540a5df..a5485f5 100644
 +			join_life: Arc::new(()),
 +			join_answered: Arc::new(Mutex::new(HashSet::new())),
 +			join_answered_wake: Arc::new(Notify::new()),
++			#[cfg(test)]
++			answer_gap: None,
  		})
  	}
  
-@@ -145,6 +182,7 @@ impl Session {
+@@ -145,6 +187,7 @@ impl Session {
  	pub fn egress(rtc: Rtc, socket: crate::ice::Socket, mut source: EgressSource) -> Result<Self> {
  		let writes_rx = source.take_writes();
  		let catalog_end = source.take_catalog_end();
@@ -1292,7 +1296,7 @@ index 540a5df..a5485f5 100644
  		Ok(Self {
  			agent: crate::ice::Agent::new(rtc, socket)?,
  			role: MediaRole::Egress(Box::new(source)),
-@@ -155,9 +193,36 @@ impl Session {
+@@ -155,9 +198,38 @@ impl Session {
  			egress_clock: EgressClock::default(),
  			rate: None,
  			ingest_order: IngestOrder::default(),
@@ -1305,6 +1309,8 @@ index 540a5df..a5485f5 100644
 +			join_life: Arc::new(()),
 +			join_answered: Arc::new(Mutex::new(HashSet::new())),
 +			join_answered_wake: Arc::new(Notify::new()),
++			#[cfg(test)]
++			answer_gap: None,
  		})
  	}
  
@@ -1329,7 +1335,7 @@ index 540a5df..a5485f5 100644
  	/// Meter an ingest against `limit`'s cap, following its updates, and steer the
  	/// publisher under it with REMB on every video line that negotiated it.
  	pub(crate) fn with_rate(mut self, mut limit: moq_net::bandwidth::Limit) -> Self {
-@@ -211,6 +276,7 @@ impl Session {
+@@ -211,6 +283,7 @@ impl Session {
  	async fn run_loop(&mut self) -> Result<()> {
  		loop {
  			let remb_at = self.rate.as_ref().and_then(IngestRate::remb_at);
@@ -1337,7 +1343,7 @@ index 540a5df..a5485f5 100644
  			tokio::select! {
  				// Egress writes get drained promptly; `Agent::next` is cancel safe.
  				biased;
-@@ -271,6 +337,15 @@ impl Session {
+@@ -271,6 +344,15 @@ impl Session {
  					}
  				} => self.send_remb(),
  
@@ -1353,7 +1359,7 @@ index 540a5df..a5485f5 100644
  				event = self.agent.next() => match event {
  					Ok(event) => {
  						self.handle_event(event)?;
-@@ -312,7 +387,9 @@ impl Session {
+@@ -312,7 +394,9 @@ impl Session {
  				// `ingest_clock` and `role` are disjoint fields, so the borrow checker lets
  				// us rebase the (random, per-track) RTP base and feed the sink in one
  				// block; egress sessions never get here so the clock stays untouched.
@@ -1364,7 +1370,7 @@ index 540a5df..a5485f5 100644
  					let arrival = Instant::from_std(data.network_time);
  					if let Some(rate) = &mut self.rate
  						&& let Err(cap) = rate.meter.charge(data.data.len(), arrival, Instant::now())
-@@ -365,8 +442,8 @@ impl Session {
+@@ -365,8 +449,8 @@ impl Session {
  				tracing::debug!(?mid, bps = estimate.as_u64(), "peer sent REMB");
  			}
  			Event::KeyframeRequest(req) => {
@@ -1375,7 +1381,7 @@ index 540a5df..a5485f5 100644
  				tracing::debug!(?req, "keyframe request from peer");
  			}
  			_ => {}
-@@ -425,6 +502,24 @@ impl Session {
+@@ -425,6 +509,26 @@ impl Session {
  				let video = kind == str0m::media::MediaKind::Video;
  				let pli = negotiated.iter().any(|params| params.fb_pli());
  				self.ingest_order.open(mid, video, pli, Instant::now());
@@ -1394,13 +1400,15 @@ index 540a5df..a5485f5 100644
 +							_life: Arc::clone(&self.join_life),
 +							answered: Arc::clone(&self.join_answered),
 +							answered_wake: Arc::clone(&self.join_answered_wake),
++							#[cfg(test)]
++							answer_gap: self.answer_gap.clone(),
 +						}));
 +					}
 +				}
  				// REMB only where the publisher negotiated it; str0m offers it on video alone.
  				if let Some(rate) = &mut self.rate
  					&& negotiated.iter().any(|params| params.fb_remb())
-@@ -510,6 +605,226 @@ impl IngestRate {
+@@ -510,6 +614,253 @@ impl IngestRate {
  	}
  }
  
@@ -1424,6 +1432,18 @@ index 540a5df..a5485f5 100644
 +	_life: Arc<()>,
 +	answered: Arc<Mutex<HashSet<str0m::media::Mid>>>,
 +	answered_wake: Arc<Notify>,
++	/// Armed, then the test answers, then the watcher looks.
++	#[cfg(test)]
++	answer_gap: Option<Arc<AnswerGap>>,
++}
++
++/// The watcher signals that its answer future exists. The test answers, then releases it.
++/// Only the first arm waits, so a later answer wait is the normal path.
++#[cfg(test)]
++struct AnswerGap {
++	armed: Notify,
++	release: Notify,
++	once: std::sync::atomic::AtomicBool,
 +}
 +
 +/// Notify once while refresh stays ready, then wait for a newer group or for
@@ -1438,6 +1458,8 @@ index 540a5df..a5485f5 100644
 +		_life,
 +		answered,
 +		answered_wake,
++		#[cfg(test)]
++		answer_gap,
 +	} = watch;
 +	loop {
 +		let ready = tokio::select! {
@@ -1455,6 +1477,19 @@ index 540a5df..a5485f5 100644
 +			}
 +		}
 +		loop {
++			// Arm before the predicate. notify_waiters does not store a permit
++			// for a future created after it runs.
++			let notified = answered_wake.notified();
++			tokio::pin!(notified);
++			#[cfg(test)]
++			if let Some(gap) = answer_gap.as_ref()
++				&& !gap.once.swap(true, std::sync::atomic::Ordering::Relaxed)
++			{
++				let release = gap.release.notified();
++				tokio::pin!(release);
++				gap.armed.notify_one();
++				release.await;
++			}
 +			if answered.lock().expect("answered set").remove(&mid) {
 +				break;
 +			}
@@ -1465,7 +1500,7 @@ index 540a5df..a5485f5 100644
 +						return;
 +					}
 +				}
-+				_ = answered_wake.notified() => {}
++				_ = notified => {}
 +			}
 +		}
 +	}
@@ -1627,7 +1662,7 @@ index 540a5df..a5485f5 100644
  /// Ask the publisher of `mid` for a keyframe with PLI.
  fn request_keyframe(
  	agent: &mut crate::ice::Agent,
-@@ -1362,6 +1677,196 @@ mod tests {
+@@ -1362,6 +1713,232 @@ mod tests {
  		assert_eq!(times(&mut clock, [200, 266, 233]), [100_000, 166_000, 133_000]);
  	}
  
@@ -1677,6 +1712,13 @@ index 540a5df..a5485f5 100644
 +		async fn open_line(
 +			refresh: moq_net::track::Refresh,
 +		) -> (Session, Arc<Mutex<moq_net::track::Producer>>, str0m::media::Mid) {
++			open_line_gap(refresh, None).await
++		}
++
++		async fn open_line_gap(
++			refresh: moq_net::track::Refresh,
++			answer_gap: Option<Arc<AnswerGap>>,
++		) -> (Session, Arc<Mutex<moq_net::track::Producer>>, str0m::media::Mid) {
 +			let now = Instant::now().into_std();
 +			let mut offerer = rtc_config().unwrap().build(now);
 +			let mut api = offerer.sdp_api();
@@ -1702,6 +1744,7 @@ index 540a5df..a5485f5 100644
 +			)
 +			.unwrap()
 +			.with_keyframes(crate::keyframe::Keyframes::trial());
++			session.answer_gap = answer_gap;
 +			session.handle_media(mid).unwrap();
 +			session.agent =
 +				crate::ice::Agent::new(rtc_config().unwrap().build(now), bind_udp().await.unwrap()).unwrap();
@@ -1739,6 +1782,34 @@ index 540a5df..a5485f5 100644
 +			drive(&mut session).await;
 +			assert_eq!(session.join_notes, 2, "a later eligible refresh notifies once more");
 +			assert_eq!(session.gates[&mid].held, 1, "the second ready ask is still one note");
++		}
++
++		/// The answer arrives after the wait future exists and before the set is read.
++		#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++		async fn an_answer_in_the_arm_gap_still_releases_the_next_join() {
++			let refresh = moq_net::track::Refresh::default().with_ratio(4);
++			let gap = Arc::new(AnswerGap {
++				armed: Notify::new(),
++				release: Notify::new(),
++				once: std::sync::atomic::AtomicBool::new(false),
++			});
++			let (mut session, track, mid) = open_line_gap(refresh, Some(Arc::clone(&gap))).await;
++			over_ratio(&track.lock().unwrap(), 1);
++			let _subscriber = track.lock().unwrap().subscribe(None);
++			gap.armed.notified().await;
++			drive(&mut session).await;
++			assert_eq!(session.join_notes, 1, "the first ready refresh was already queued");
++			over_ratio(&track.lock().unwrap(), 2);
++			session.note_answered(mid);
++			let _again = track.lock().unwrap().subscribe(None);
++			gap.release.notify_waiters();
++			drive(&mut session).await;
++			drive(&mut session).await;
++			assert_eq!(session.join_notes, 2, "the join after the gap is notified");
++			assert!(
++				!session.join_answered.lock().unwrap().contains(&mid),
++				"the answer is consumed, not left for a later wake"
++			);
 +		}
 +
 +		#[tokio::test]
