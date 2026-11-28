@@ -119,6 +119,21 @@ Host and container clocks both read `2026-11-28T22:23:47Z`. `SSL_CERT_FILE`, `GI
 
 The rerun installs Ubuntu `ca-certificates` in the container only, exports those three variables plus `CARGO_HTTP_CAINFO` to `/etc/ssl/certs/ca-certificates.crt`, sets Nix `ssl-cert-file` to that file, and sets Cargo `git-fetch-with-cli` so Git uses `GIT_SSL_CAINFO`. No `sslVerify` disable and no extra trust anchor.
 
+## Second devshell `just ci --all` (container `5d3e090acc59`)
+
+`docker wait` returned 1. Inspect was `exited 1`. Log: `/tmp/moq-nix-store/ci.log`. The first log is still `/tmp/moq-nix-store/ci-first-8365537e.log`. The container is not running.
+
+`ci: check cpp` passed in 334s. `ci: check rs` passed in 2219s. The uniffi SSL failure did not recur.
+
+The recipe still exited 1. Four named failures:
+
+- `ci: test rs` failed in 1298s. `moq-relay uring::tests::a_group_stopped_before_serving_joins` panicked at `rs/moq-relay/src/uring.rs:1124`: `io_uring setup failed` / `Operation not permitted (os error 1)`. The test names Docker's default seccomp as the block. 11785 other tests in that run had passed before nextest stopped. This is not a keyframe-port assertion.
+- `ci: test js` failed in 73s. `bun test` on `js/common/*.test.ts` returned exit 1 (`test-changed` line 74).
+- `ci: check flake` failed in 0s: `flake's NixOS VM tests need KVM, but /dev/kvm is missing`.
+- `ci: check cargo_nix` failed. The summary names it with the three above. No separate assertion text was on the summary lines.
+
+`ci: check go` passed in 308s. The container was removed only after it had exited. No second job was left running. U1 stays open: this is not a green `just ci --all`.
+
 ## What was run
 
 `cargo test -p moq-webrtc --lib -- --test-threads=8`
