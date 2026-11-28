@@ -30,7 +30,7 @@ Method. One Chromium publisher (156.0.8078.79) sends a looping fake capture into
 
 Against off, trial costs +41.662 kbps and +0.034953 share. Saturated costs +101.488 kbps and +0.103659 share.
 
-PSNR and SSIM for one capture of each policy are in `harness/logs/quality-2026-11-28.md` (off average 37.973669, trial 38.262225, saturated 38.227437). The scorer did not record unique frame indexes, `f.live` did not corroborate bitrate, and the three averages are not a statistical comparison. The byte-share table above is an earlier run.
+PSNR and SSIM for one capture of each policy, after dropping duplicate source indexes, are in `harness/logs/quality-2026-11-28.md`. Unique-index coverage over 240 decoded source frames: off 228/240 (PSNR average 37.956573), trial 235/240 (38.249578), saturated 235/240 (38.201497). `f.live` did not corroborate bitrate. The three averages are not a ranking. The byte-share table above is an earlier run.
 
 ### CI
 
@@ -43,5 +43,5 @@ Keep the behaviour only in the Mjolnir vendor fork at the pin. That is what ship
 ## Follow-ups
 
 - Run `just ci` on a Linux landing worker before anyone opens the PR.
-- Full `just ci` is still open (U1). Quality numbers exist for one capture each and are not a close of `.12.3` until the unique-index scorer has been applied to a saved mapping.
+- Full `just ci` is still open (U1). The unique-index rescore of the saved IVFs is in `harness/logs/quality-2026-11-28.md`. `.12.3` stays open. The draft is not an upstream publication.
 - Viewer-driven refresh is a separate change. It is not part of this patch and not part of the vendor drop.

@@ -1,29 +1,36 @@
-"""Alignment only. No PSNR/SSIM and no capture."""
+#!/usr/bin/env python3
+"""Denominator and truncation checks for the quality scorer."""
 
 import unittest
 
-from quality import align_pairs
+from quality import align_pairs, frame_count
 
 
 def frame(width, height, mark):
-    luma = bytearray(width * height)
-    # The counter crop is x=40,y=40,w=220,h=64. One byte in that rectangle is the mark.
-    luma[40 * width + 40] = mark
-    return bytes(luma) + bytes(width * height // 2)
+    data = bytearray(width * height)
+    start = 40 * width + 40
+    data[start : start + 8] = bytes([mark]) * 8
+    return bytes(data) + bytes(width * height // 2)
 
 
-class AlignTest(unittest.TestCase):
-    def test_unique_marks_pair_and_a_tie_is_dropped(self):
-        width, height = 320, 180
-        source = [frame(width, height, mark) for mark in (1, 2, 2)]
-        decoded = [frame(width, height, 2), frame(width, height, 1)]
-        pairs, ambiguous, enough = align_pairs(source, decoded, width, height, 1)
-        self.assertEqual([index for index, _ in pairs], [0])
-        self.assertEqual(ambiguous, 1)
-        self.assertTrue(enough)
-        _pairs, ambiguous, enough = align_pairs(source, decoded[:1], width, height, 2)
-        self.assertFalse(enough)
-        self.assertEqual(ambiguous, 1)
+class Denominator(unittest.TestCase):
+    def test_coverage_denominator_is_decoded_source_length(self):
+        source = [frame(320, 120, n) for n in (1, 2, 3, 4)]
+        decoded = [frame(320, 120, 2), frame(320, 120, 2)]
+        pairs, ambiguous, duplicates = align_pairs(source, decoded, 320, 120)
+        unique = len({index for index, _ in pairs})
+        self.assertEqual(len(source), 4)
+        self.assertEqual(unique, 1)
+        self.assertEqual(duplicates, [(1, 1)])
+        self.assertEqual(ambiguous, [])
+        self.assertNotEqual(len(pairs), len(source))
+
+    def test_partial_frame_is_not_dropped(self):
+        with self.assertRaises(SystemExit):
+            frame_count(100, 40)
+
+    def test_exact_multiple_counts_every_frame(self):
+        self.assertEqual(frame_count(240, 80), 3)
 
 
 if __name__ == "__main__":

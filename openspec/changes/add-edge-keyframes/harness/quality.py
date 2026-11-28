@@ -77,11 +77,23 @@ def decode(src: Path, dest: Path):
         raise SystemExit(f"ffmpeg decode {src} failed {proc.returncode}: {proc.stderr[-400:]}")
 
 
+def frame_count(nbytes: int, size: int):
+    """Full frames only. A trailing partial frame is an error, not a dropped frame."""
+    if size <= 0:
+        raise SystemExit(f"frame byte size {size} is not positive")
+    remainder = nbytes % size
+    if remainder:
+        raise SystemExit(
+            f"decoded size {nbytes} is not a multiple of frame bytes {size} "
+            f"(remainder {remainder}); partial frame not ignored"
+        )
+    return nbytes // size
+
+
 def frames(path: Path, size: int):
     data = path.read_bytes()
-    if len(data) % size:
-        raise SystemExit(f"{path} size {len(data)} is not a multiple of frame bytes {size}")
-    return [data[i : i + size] for i in range(0, len(data), size)]
+    count = frame_count(len(data), size)
+    return [data[i : i + size] for i in range(0, count * size, size)]
 
 
 def crop(frame: bytes, width: int, height: int):
@@ -97,7 +109,26 @@ def crop(frame: bytes, width: int, height: int):
 
 
 def mse(a: bytes, b: bytes) -> float:
-    return sum((x - y) * (x - y) for x, y in zip(a, b)) / len(a)
+    total = 0
+    for x, y in zip(a, b, strict=True):
+        diff = x - y
+        total += diff * diff
+    return total / len(a)
+
+
+def rank_crops(sample: bytes, templates: list):
+    """Best crop first. Equal scores keep the earlier source index."""
+    try:
+        import numpy as np
+    except ImportError:
+        np = None
+    if np is not None and templates:
+        table = np.stack([np.frombuffer(item, dtype=np.uint8) for item in templates]).astype(np.int32)
+        got = np.frombuffer(sample, dtype=np.uint8).astype(np.int32)
+        scores = ((table - got) ** 2).sum(axis=1) / table.shape[1]
+        order = np.argsort(scores, kind="stable")
+        return [(float(scores[index]), int(index)) for index in order]
+    return sorted((mse(sample, template), index) for index, template in enumerate(templates))
 
 
 def align_pairs(source, decoded, width, height):
@@ -112,7 +143,7 @@ def align_pairs(source, decoded, width, height):
     used = set()
     for decoded_index, frame in enumerate(decoded):
         sample = crop(frame, width, height)
-        ranked = sorted((mse(sample, template), index) for index, template in enumerate(templates))
+        ranked = rank_crops(sample, templates)
         best = ranked[0]
         second = ranked[1] if len(ranked) > 1 else None
         tied = second is not None and (
@@ -189,8 +220,15 @@ def main():
     capture_raw = args.work / "capture.yuv"
     decode(args.y4m, source_raw)
     decode(args.capture, capture_raw)
+    source_bytes = source_raw.stat().st_size
+    capture_bytes = capture_raw.stat().st_size
     source = frames(source_raw, size)
     decoded = frames(capture_raw, size)
+    print(
+        f"decoded_bytes source={source_bytes} capture={capture_bytes} "
+        f"frame_bytes={size} source_frames={len(source)} capture_frames={len(decoded)} "
+        f"probe_nb_frames={capture_probe['nb_frames']}"
+    )
     if not source or not decoded:
         print("quality_difference=missing reason=no-frames")
         return 2

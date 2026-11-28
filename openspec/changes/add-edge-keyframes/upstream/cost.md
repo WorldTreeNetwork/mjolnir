@@ -14,7 +14,7 @@ Counting. `harness raw` prints each video frame's payload size and MoQ group ind
 
 The counted lines are `harness/logs/trace/f-*-share.txt` and `f-*-groups.txt`. Gate lines are `f-*-gate.log`.
 
-A later capture, same fixture and cap, scored PSNR/SSIM in `harness/logs/quality-2026-11-28.md`. Averages: off 37.973669, trial 38.262225, saturated 38.227437. SSIM All: 0.982350, 0.983686, 0.984491. One capture each, no unique-index coverage, and no claim that the differences are a policy effect. Bitrate above is not from that capture.
+A later capture, same fixture and cap, was rescored with unique source indexes in `harness/logs/quality-2026-11-28.md`. Coverage is unique accepted source indexes over 240 decoded source frames: off 228/240, trial 235/240, saturated 235/240. PSNR averages on those unique pairs: off 37.956573, trial 38.249578, saturated 38.201497. SSIM All: 0.982308, 0.983651, 0.984397. Duplicate source indexes dropped: 3, 3, and 5. Ambiguous: 0. Saturated decoded to 240 full frames (remainder 0); `ffprobe -count_frames` 239 was a read count. One capture each. These three averages are not a ranking and not a claim of a policy effect. Bitrate above is not from that capture. The first scorer's higher averages counted duplicate source indexes and are labeled in that log.
 
 Against off, trial costs +41.662 kbps and +0.034953 share. Saturated costs +101.488 kbps and +0.103659 share. Saturated is the named floor hook. Its log line still carries the period cause bit; the 1 s cadence, against trial's 2 s cadence and off's silence, is what identifies it.
 

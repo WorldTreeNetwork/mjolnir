@@ -8,6 +8,8 @@ NAME=moq-ci-8365537e
 STORE=/tmp/moq-nix-store
 TREE=/tmp/moq-ci-8365537e
 NIXSRC=/tmp/nix-unpack/nix-2.31.2-x86_64-linux
+SECCOMP=/tmp/moq-seccomp-docker29.9.2-iouring.json
+LOGNAME=ci-r3.log
 if docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
   echo "already_present"
   docker ps -a --filter "name=^${NAME}$" --format '{{.Names}} {{.Status}}'
@@ -15,16 +17,20 @@ if docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
 fi
 test -f "$TREE/flake.nix"
 test -x "$NIXSRC/install"
+test -s "$SECCOMP"
+test -c /dev/kvm
 mkdir -p "$STORE"
 docker run -d --name "$NAME" \
   --cpus=2 --memory=8g --memory-swap=8g --blkio-weight=100 \
   --dns 1.1.1.1 \
+  --device /dev/kvm \
+  --security-opt "seccomp=$SECCOMP" \
   -v "$STORE:/nix" \
   -v "$TREE:/moq:ro" \
   -v "$NIXSRC:/nixsrc:ro" \
   -e NIX_CONFIG="$(printf '%s\n' 'build-users-group =' 'extra-experimental-features = nix-command flakes' 'ssl-cert-file = /etc/ssl/certs/ca-certificates.crt')" \
   ubuntu:24.04 \
-  bash -lc 'exec >> /nix/ci.log 2>&1
+  bash -lc 'exec >> /nix/ci-r3.log 2>&1
 set -eu
 date -u +"START %Y-%m-%dT%H:%M:%SZ"
 export DEBIAN_FRONTEND=noninteractive
@@ -51,4 +57,4 @@ cd /nix/src
 nix --version
 exec nix develop --accept-flake-config --command just ci --all
 '
-echo "started $NAME store=$STORE log=$STORE/ci.log"
+echo "started $NAME store=$STORE log=$STORE/$LOGNAME seccomp=$SECCOMP"
