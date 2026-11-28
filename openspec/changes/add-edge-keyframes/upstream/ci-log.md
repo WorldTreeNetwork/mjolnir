@@ -95,7 +95,17 @@ Inside a disposable container, as root, after `mkdir -m 0755 /nix` (the script c
 
 Exit 0. `nix (Nix) 2.31.2` from `/nix/store/i91hkfq9raq9qznwjrd59mlf1zb7nlpq-nix-2.31.2/bin/nix`. The profile script does not put that binary on `PATH` until it is sourced; call `/root/.nix-profile/bin/nix`.
 
-`nix develop` on the bind-mounted tree stopped before any fetch: `repository path '/moq' is not owned by current user`. A root-owned copy inside the container (`cp -r`, no host `chown`) got past that. It warned that flake `extra-substituters` is untrusted unless `--accept-flake-config` (that flag is what `install-nix-action` sets; this run did not pass it). The command then failed to resolve `https://cache.nixos.org/nix-cache-info` (`Resolving timed out after 15000 milliseconds`) and `timeout` exited 124. An alpine container on this host already got `bad address` for that name. A host Nix daemon would hit the same name. The missing piece is DNS for the Nix cache and the flake inputs, not a privileged daemon on Framework. Rust stays the private PATH prefix `/tmp/rust-1.98.1-root/bin` (rustc 1.98.1). Do not run `just ci` again until `nix develop` can enter the dev shell.
+`nix develop` on the bind-mounted tree stopped before any fetch: `repository path '/moq' is not owned by current user`. A root-owned copy inside the container (`cp -r`, no host `chown`) got past that. Without `--accept-flake-config` it ignored flake substituters, then failed to resolve `https://cache.nixos.org/nix-cache-info` and `timeout` exited 124.
+
+## DNS diagnosis (2026-11-28)
+
+Host `/etc/resolv.conf` is Tailscale: `nameserver 100.100.100.100` and `fd7a:115c:a1e0::53`. `getent hosts` for `cache.nixos.org`, `github.com`, `raw.githubusercontent.com`, and `static.rust-lang.org` each exited 124. Python `getaddrinfo` on the host did the same. The default container `resolv.conf` copies that nameserver and also times out.
+
+The host can open the cache once a name is supplied. `curl --resolve cache.nixos.org:443:151.101.41.91 https://cache.nixos.org/nix-cache-info` returned 200 (`content-type: text/x-nix-cache-info`, Fastly HIT). ICMP to `1.1.1.1`, `8.8.8.8`, `192.168.0.1`, and `100.100.100.100` all got a reply. The Mac, using `100.100.100.100` and `192.168.0.1`, resolves and fetches all four names (cache HTTPS 200).
+
+`docker run --dns 1.1.1.1` is container-only. Its `resolv.conf` is `nameserver 1.1.1.1`. `getent` then returned Fastly addresses for `cache.nixos.org`, `20.169.109.160` for `github.com`, and GitHub raw addresses. No host resolv.conf, firewall, or Docker daemon change.
+
+With that flag, `--accept-flake-config`, and a root-owned copy of `/tmp/moq-ci-8365537e`, `nix develop` unpacked the locked GitHub inputs and copied store paths from `https://cache.nixos.org` and `https://nix.moq.dev` (including `rust-std-1.98.1`). A 70 s budget exited 124 while still copying. The container was `--rm`, so that store is gone. `just ci` was not run. The next run needs a persisted container `/nix` (a `/tmp` volume, not a host daemon) and a quiet disk: this fetch left Framework load around 14 from btrfs and kcryptd. Rust for the host path stays `/tmp/rust-1.98.1-root/bin`. `CI_STRICT` stays set.
 
 ## What was run
 

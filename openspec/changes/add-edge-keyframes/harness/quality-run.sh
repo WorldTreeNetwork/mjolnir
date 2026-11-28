@@ -1,17 +1,33 @@
 #!/usr/bin/env bash
-# Three WHIP row-F captures (off, trial, saturated) then quality.py.
-# Refuses while another Chromium capture is already on this machine.
-# Does not start a browser, does not unset CI_STRICT, does not deploy.
-# Usage, on Framework, from this directory:
-#   LAN=10.x BIN=/tmp/kf-gate/debug ./quality-run.sh
-# Optional: P_ROOT=/tmp/kf-quality CHROMIUM_BIN=/usr/bin/chromium
+# Three comparable WHIP row-F captures (off, trial, saturated) then quality.py.
+# The source y4m is the same file Chromium fake-captures ($P/alice.y4m).
+# Idle chrome-devtools-mcp watchdogs are recorded and are not a block.
+# A busy Chromium capture or a high 1-minute load is a block.
+# Does not kill other people's Chrome. Does not unset CI_STRICT.
+# Usage, on Framework:
+#   LAN=10.x BIN=/tmp/kf-after/debug ./quality-run.sh
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-if pgrep -af "npm exec chrome" | grep -v "pgrep" >/dev/null \
-  || pgrep -af chrome-devtools | grep -v pgrep >/dev/null; then
-  echo "quality_blocked reason=chrome-devtools-or-npm-exec-chrome-already-running"
+note() { echo "$@"; }
+
+load1=$(awk '{print $1}' /proc/loadavg 2>/dev/null || echo 0)
+note "env load1=$load1 mem=$(free -h 2>/dev/null | awk 'NR==2{print $3"/"$2}')"
+if command -v nvidia-smi >/dev/null 2>&1; then
+  note "env gpu=$(nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader 2>/dev/null | head -1)"
+fi
+devtools=$(ps -eo pcpu,cmd | awk '/chrome-devtools-mcp/ && !/awk/ {c++; s+=$1} END {printf "%d procs cpu_sum=%.1f", c+0, s+0}')
+note "env idle_devtools=$devtools (not a block)"
+busy_chrome=$(ps -eo pcpu,cmd | awk '/\/usr\/bin\/chromium|chrome-headless-shell|playwright/ && !/awk/ && $1+0 > 10 {print}' | head -5)
+if [ -n "$busy_chrome" ]; then
+  echo "quality_blocked reason=busy-chromium"
+  echo "$busy_chrome"
   exit 3
 fi
+awk -v l="$load1" 'BEGIN { exit !(l+0 > 8) }' && {
+  echo "quality_blocked reason=load1=$load1"
+  exit 3
+}
+
 : "${LAN:?set LAN}"
 : "${BIN:?set BIN to the pinned harness debug dir}"
 export CHROMIUM_BIN=${CHROMIUM_BIN:-/usr/bin/chromium}
@@ -24,6 +40,9 @@ if [ ! -x "$BIN/harness" ] || [ ! -x "$BIN/edge" ]; then
   exit 3
 fi
 command -v ffmpeg >/dev/null || { echo "quality_blocked reason=ffmpeg-missing"; exit 3; }
+note "env lan=$LAN bin=$BIN harness=$HARNESS chromium=$CHROMIUM_BIN p_root=$P_ROOT"
+note "env chromium_version=$($CHROMIUM_BIN --version | head -1)"
+
 for policy in off trial saturated; do
   export KEYFRAME_POLICY=$policy
   export P="$P_ROOT/$policy"
@@ -42,6 +61,6 @@ for policy in off trial saturated; do
   fi
   python3 "$here/quality.py" --y4m "$P/alice.y4m" --capture "$cap" --work "$P/quality" \
     | tee "$P/quality.txt"
-  echo "policy=$policy quality_log=$P/quality.txt capture=$cap"
+  echo "policy=$policy quality_log=$P/quality.txt capture=$cap y4m=$P/alice.y4m"
 done
 echo QUALITY_RUN_DONE

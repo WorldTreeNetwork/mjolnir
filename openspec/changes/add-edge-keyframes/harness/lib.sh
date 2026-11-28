@@ -7,7 +7,8 @@ BIN=${BIN:-$(cd "$here/../../../../native/mjolnir_relay/target/debug" && pwd)}
 P=${P:-/tmp/mjolnir-rtc-private}
 LAN=${LAN:-$(ipconfig getifaddr en0 2>/dev/null || hostname -I | awk '{print $1}')}
 EDGE=http://127.0.0.1:8088
-PAGES=http://127.0.0.1:18124
+PAGES_PORT=${PAGES_PORT:-18124}
+PAGES=http://127.0.0.1:$PAGES_PORT
 
 pause() { perl -e "select(undef,undef,undef,$1)"; }
 wait_grep() { for _ in $(seq 1 120); do grep -q "$2" "$1" 2>/dev/null && return 0; pause 0.25; done; echo "timeout waiting for $2 in $1" >&2; return 1; }
@@ -26,7 +27,7 @@ start_edge() {  # extra args, e.g. --no-expiry-timer
 }
 stop_edge() { [ -f "$P/edge.pid" ] && kill "$(cat "$P/edge.pid")" 2>/dev/null; rm -f "$P/edge.pid"; pause 0.3; }
 start_pages() {
-  python3 -m http.server 18124 --bind 127.0.0.1 --directory "$here/pages" > "$P/pages.log" 2>&1 &
+  python3 -m http.server "$PAGES_PORT" --bind 127.0.0.1 --directory "$here/pages" > "$P/pages.log" 2>&1 &
   echo $! > "$P/pages.pid"; for _ in $(seq 1 40); do curl -sf "$PAGES/rtc.html" >/dev/null && return 0; pause 0.25; done
 }
 stop_all() {

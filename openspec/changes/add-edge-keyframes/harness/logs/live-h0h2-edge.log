@@ -1,0 +1,31 @@
+2026-11-28T22:05:46.625818Z  INFO moq_webrtc::server::mux: webrtc media mux listening candidates=[10.42.166.103:55332] bound=10.42.166.103:55332
+2026-11-28T22:05:46.625869Z  INFO edge: edge up media=10.42.166.103:55332 listen=127.0.0.1:8088
+2026-11-28T22:05:47.926484Z  WARN moq_tokio::tls: TLS server certificate verification is disabled; A man-in-the-middle attack is possible.
+2026-11-28T22:05:47.926591Z  WARN moq_sock::bind: UDP receive buffer is smaller than requested; raise `net.core.rmem_max` or expect packet loss under load wanted=8388608 granted=4194304
+2026-11-28T22:05:47.926600Z  WARN moq_sock::bind: UDP send buffer is smaller than requested; raise `net.core.wmem_max` or expect packet loss under load wanted=8388608 granted=4194304
+2026-11-28T22:05:47.927509Z  INFO moq_net::reconnect: connecting peer=https://127.0.0.1:45440
+2026-11-28T22:05:47.938400Z  INFO moq_tokio::client: connected version=moq-lite-06 transport=webtransport
+2026-11-28T22:05:47.938464Z  INFO moq_tokio::connection: connected peer=https://127.0.0.1:45440 transport=webtransport
+2026-11-28T22:05:47.957605Z  INFO moq_webrtc::server::whip: whip publish accepted broadcast=alice/cam instance=e0a42157deb348492c6a3c5ed8492812
+2026-11-28T22:05:47.957800Z  INFO edge: session accepted kind=Whip room=r1 broadcast=alice/cam id=50cb5ac0-8e10-4d9a-ad85-5b2f18b1397d ttl_ms=1799042 setup_ms=35
+2026-11-28T22:05:50.322449Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:05:51.323503Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:05:52.323511Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:05:53.323860Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:05:54.325877Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:05:55.327380Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:05:56.328736Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:05:57.329935Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:05:58.331428Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:05:59.355945Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:06:00.357199Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:06:01.358920Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:06:02.360771Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:06:03.391336Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:06:04.392216Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["step"] sent=true
+2026-11-28T22:06:06.513297Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-28T22:06:08.514632Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-28T22:06:10.515383Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-28T22:06:12.516142Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-28T22:06:14.517395Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-28T22:06:16.519015Z  INFO moq_webrtc::session: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
