@@ -255,3 +255,102 @@ test("roster parser applies a whole snapshot and rejects a delta before it", () 
   assert.equal(hidden.invalid, true);
   assert.deepEqual(hidden.members, []);
 });
+
+test("CRLF snapshot and a comment heartbeat stay valid", () => {
+  const parser = createRosterParser();
+  const wire = "event: snapshot\r\ndata: [\"bob/cam\"]\r\n\r\n: heartbeat\n\n";
+  let applied = [];
+  for (const ch of wire) applied = applied.concat(consumeRoster(parser, ch));
+  assert.equal(parser.invalid, false);
+  assert.equal(parser.snapshot, true);
+  assert.deepEqual(parser.members, ["bob/cam"]);
+  assert.equal(applied.length, 1);
+});
+
+test("overlong suffixes and C1 controls are not roster members", () => {
+  const over = createRosterParser();
+  consumeRoster(over, `event: snapshot\ndata: ${JSON.stringify(["x".repeat(4097)])}\n\n`);
+  assert.equal(over.invalid, true);
+  const c1 = createRosterParser();
+  consumeRoster(c1, `event: snapshot\ndata: ${JSON.stringify(["bob/\u0085cam"])}\n\n`);
+  assert.equal(c1.invalid, true);
+});
+
+function sseRoom(options = {}) {
+  const calls = [];
+  const pcs = [];
+  const timers = [];
+  const streams = [];
+  const room = createRoom({
+    origin: "http://127.0.0.1:9",
+    now: () => 1_700_000_000_000,
+    schedule(fn, ms) { const t = { fn, ms }; timers.push(t); return t; },
+    clear(t) { t.cleared = true; },
+    fetch: async (url, init) => {
+      calls.push({ url, init });
+      if (String(url).endsWith("/roster")) {
+        let controller;
+        const body = new ReadableStream({ start(c) { controller = c; } });
+        streams.push({ controller, signal: init.signal });
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+      }
+      if (String(url).endsWith("/admit")) {
+        const intent = JSON.parse(init.body);
+        if (options.admit) await options.admit(intent);
+        return new Response(JSON.stringify({ ...intent, root: openRoot, exp: 1_800_000_000 }), { status: 200, headers: { "cache-control": "no-store" } });
+      }
+      if (init.method === "DELETE") return new Response(null, { status: 204 });
+      return new Response("v=0\r\n", { status: 201, headers: { location: `/session/s${calls.length}`, "cache-control": "no-store" } });
+    },
+    async getUserMedia() { return { getTracks: () => [{ stop() {} }] }; },
+    createPeerConnection() {
+      const pc = { closed: false, connectionState: "new", addTrack() {}, addTransceiver() {}, addEventListener() {}, removeEventListener() {}, async createOffer() { return { type: "offer", sdp: "v=0" }; }, async setLocalDescription(d) { this.localDescription = d; }, async setRemoteDescription() { this.connectionState = "connected"; }, close() { this.closed = true; } };
+      pcs.push(pc);
+      return pc;
+    },
+  });
+  return { room, calls, pcs, timers, streams, send(text, index = 0) { streams[index].controller.enqueue(new TextEncoder().encode(text)); } };
+}
+
+const discoveredMint = { ...mint({ peerPaths: [] }), token: "tok-cara" };
+const sse = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+
+test("snapshot members are admitted and played", async () => {
+  const h = sseRoom();
+  await h.room.join(discoveredMint);
+  h.send(sse("snapshot", ["bob/cam"]));
+  await new Promise((r) => setImmediate(r));
+  const admits = h.calls.filter((c) => String(c.url).endsWith("/admit") && JSON.parse(c.init.body).broadcast === "bob/cam");
+  assert.equal(admits.length, 1);
+  assert.equal(h.pcs.length, 2);
+});
+
+test("a live present stores the admission before the peer connection", async () => {
+  const h = sseRoom();
+  await h.room.join(discoveredMint);
+  h.send(sse("snapshot", []) + sse("present", "bob/cam"));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h.pcs.length, 2);
+  assert.equal(h.room.status().peers["bob/cam"].failed, false);
+});
+
+test("roster reset aborts the old response", async () => {
+  const h = sseRoom();
+  await h.room.join(discoveredMint);
+  h.send(sse("snapshot", []) + sse("reset", {}));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h.streams[0].signal.aborted, true);
+});
+
+test("roster EOF schedules recovery while admission is still pending", async () => {
+  let release;
+  const wait = new Promise((r) => { release = r; });
+  const h = sseRoom({ admit: (intent) => (intent.operation === "subscribe" ? wait : undefined) });
+  await h.room.join(discoveredMint);
+  h.send(sse("snapshot", []) + sse("present", "bob/cam"));
+  await new Promise((r) => setImmediate(r));
+  h.streams[0].controller.close();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(h.timers.some((t) => t.ms === 200));
+  release();
+});

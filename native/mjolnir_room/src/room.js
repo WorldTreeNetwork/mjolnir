@@ -524,6 +524,7 @@ export function createRoom(deps) {
   function armPeerRetry(gen, broadcast, admission, delay) {
     const state = gen.peerState[broadcast];
     if (!state || state.failed || gen.retired || incumbent !== gen) return;
+    if (state.rosterEpoch != null && gen.rosterGen !== state.rosterEpoch) return;
     if (state.timer) return;
     const wait = delay || gen.retryMs;
     state.empty = true;
@@ -567,12 +568,17 @@ export function createRoom(deps) {
   async function playPeer(gen, broadcast, admission, delay) {
     if (gen.retired || incumbent !== gen) return;
     const state = gen.peerState[broadcast] || (gen.peerState[broadcast] = { failed: false });
+    if (state.rosterEpoch != null && gen.rosterGen !== state.rosterEpoch) return;
     if (state.failed || state.inflight) return;
     state.inflight = true;
     state.admission = admission;
     state.attempt = (state.attempt || 0) + 1;
     const result = await negotiate(gen, "whep", broadcast, admission);
     state.inflight = false;
+    if (state.rosterEpoch != null && gen.rosterGen !== state.rosterEpoch) {
+      discardAttempt(gen, result);
+      return;
+    }
     if (gen.retired || incumbent !== gen) {
       discardAttempt(gen, result);
       return;
@@ -690,19 +696,25 @@ export function createRoom(deps) {
   }
 
   function watchRoster(gen, mint) {
-    gen.rosterGen = (gen.rosterGen || 0) + 1;
-    const epoch = gen.rosterGen;
     const invited = new Set(mint.peerPaths);
     const discovered = new Map();
     let tries = 0;
     const open = () => {
-      if (!rosterOwned(gen, epoch)) return;
-      if (tries > 3) return;
+      gen.rosterGen = (gen.rosterGen || 0) + 1;
+      const epoch = gen.rosterGen;
+      if (incumbent !== gen || gen.retired || !freshExp(gen.exp)) return;
+      if (tries >= 3) return;
       tries += 1;
+      if (gen.rosterAbort) gen.rosterAbort.abort();
       const parser = createRosterParser();
       const ctrl = new AbortController();
       gen.rosterAbort = ctrl;
       const decoder = new TextDecoder("utf-8", { fatal: true });
+      const attemptLive = (path) => {
+        if (!rosterOwned(gen, epoch) || invited.has(path) || discovered.has(path)) return;
+        discovered.set(path, { epoch, pending: true });
+        void ensureDiscovered(path, epoch);
+      };
       request(`${origin}/roster`, {
         method: "GET",
         cache: "no-store",
@@ -713,66 +725,92 @@ export function createRoom(deps) {
         },
       }).then(async (response) => {
         if (!rosterOwned(gen, epoch)) return;
-        if (!response.ok || !response.body) return invalidate();
+        const ctype = response.headers.get("content-type") || "";
+        const cache = response.headers.get("cache-control") || "";
+        if (response.status !== 200 || !response.body || !ctype.includes("text/event-stream") || !/\bno-store\b/.test(cache)) {
+          return invalidate(epoch);
+        }
         const reader = response.body.getReader();
         try {
           while (rosterOwned(gen, epoch)) {
             const step = await reader.read();
             if (!rosterOwned(gen, epoch)) return;
-            if (step.done) return invalidate();
-            const text = decoder.decode(step.value, { stream: true });
+            if (step.done) return invalidate(epoch);
+            let text;
+            try { text = decoder.decode(step.value, { stream: true }); } catch { return invalidate(epoch); }
             const frames = consumeRoster(parser, text);
-            if (parser.invalid) return invalidate();
+            if (parser.invalid) return invalidate(epoch);
             for (const frame of frames) {
               if (!rosterOwned(gen, epoch)) return;
-              if (frame.event === "reset") return invalidate();
+              if (frame.event === "reset") return invalidate(epoch);
               if (frame.event === "snapshot") {
+                for (const path of frame.data) {
+                  if (!invited.has(path)) attemptLive(path);
+                }
                 for (const path of [...discovered.keys()]) {
-                  if (!parser.members.includes(path)) dropDiscovered(path);
+                  if (!parser.members.includes(path)) dropDiscovered(path, epoch);
                 }
               }
-              if (frame.event === "present" && !invited.has(frame.data)) await ensureDiscovered(frame.data);
-              if (frame.event === "absent") dropDiscovered(frame.data);
+              if (frame.event === "present" && !invited.has(frame.data)) attemptLive(frame.data);
+              if (frame.event === "absent") dropDiscovered(frame.data, epoch);
             }
           }
         } catch {
-          invalidate();
+          invalidate(epoch);
         }
-      }).catch(() => invalidate());
+      }).catch(() => invalidate(epoch));
 
-      async function ensureDiscovered(path) {
-        if (!rosterOwned(gen, epoch) || invited.has(path) || discovered.has(path)) return;
-        const attempt = epoch;
-        const admitted = await postAdmit(mint, "subscribe", path, attempt);
-        if (!rosterOwned(gen, epoch) || !parser.members.includes(path)) {
+      async function ensureDiscovered(path, owner) {
+        const admitted = await postAdmit(mint, "subscribe", path, owner);
+        const owned = discovered.get(path);
+        if (!rosterOwned(gen, owner) || !owned || owned.epoch !== owner || !parser.members.includes(path)) {
+          if (owned && owned.epoch === owner && owned.pending) discovered.delete(path);
           return;
         }
-        if (!admitted.ok) return;
-        gen.peerState[path] = { failed: false, attemptOwner: epoch };
-        discovered.set(path, { attempt });
+        if (!admitted.ok) {
+          discovered.delete(path);
+          return;
+        }
+        gen.admissions.set(`subscribe:${path}`, admitted);
+        const state = gen.peerState[path] || (gen.peerState[path] = { failed: false });
+        state.attemptOwner = owner;
+        state.rosterEpoch = owner;
+        owned.pending = false;
         await playPeer(gen, path, admitted, mint.retryMs);
       }
 
-      function dropDiscovered(path) {
+      function dropDiscovered(path, owner) {
         if (invited.has(path)) return;
         const owned = discovered.get(path);
+        if (!owned || owned.epoch !== owner) return;
         discovered.delete(path);
         const state = gen.peerState[path];
-        if (!owned || !state || state.attemptOwner !== epoch) return;
+        if (!state || state.attemptOwner !== owner) return;
+        if (state.timer) {
+          clear(state.timer);
+          state.timer = null;
+        }
         if (state.pc) closePc(gen, state.pc);
-        if (state.session) void deleteOne(state.session);
+        if (state.session) {
+          const session = state.session;
+          state.session = null;
+          gen.sessions = gen.sessions.filter((item) => item !== session);
+          void deleteOne(session);
+        }
         delete gen.peerState[path];
-        if (deps.onRemoteGone) deps.onRemoteGone(path, epoch);
+        gen.admissions.delete(`subscribe:${path}`);
+        if (deps.onRemoteGone) deps.onRemoteGone(path, owner);
         notify();
       }
 
-      function invalidate() {
-        if (gen.rosterGen !== epoch) return;
+      function invalidate(owner) {
+        if (gen.rosterGen !== owner) return;
+        ctrl.abort();
         parser.invalid = true;
-        for (const path of [...discovered.keys()]) dropDiscovered(path);
-        if (!rosterOwned(gen, epoch)) return;
+        for (const path of [...discovered.keys()]) dropDiscovered(path, owner);
+        if (incumbent !== gen || gen.retired || !freshExp(gen.exp)) return;
         const wait = [200, 400, 800][tries - 1];
-        if (wait == null || !freshExp(gen.exp)) return;
+        if (wait == null) return;
         ownTimer(gen, open, wait);
       }
     };
@@ -831,10 +869,15 @@ export function createRosterParser() {
 }
 
 function eligibleSuffix(value) {
-  if (typeof value !== "string" || value.length === 0) return false;
+  if (typeof value !== "string" || value.length === 0 || value.length > 4096) return false;
   if (value.includes("%") || value.includes("\\")) return false;
-  if ([...value].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)) return false;
-  return value.split("/").every((segment) => segment && segment !== "." && segment !== ".." && !segment.startsWith("."));
+  const parts = value.split("/");
+  if (parts.length > 32) return false;
+  if ([...value].some((ch) => {
+    const code = ch.charCodeAt(0);
+    return code < 32 || code === 127 || (code >= 128 && code <= 159);
+  })) return false;
+  return parts.every((segment) => segment && segment !== "." && segment !== ".." && !segment.startsWith("."));
 }
 
 export function consumeRoster(parser, chunk) {
@@ -846,11 +889,20 @@ export function consumeRoster(parser, chunk) {
   }
   const frames = [];
   while (!parser.invalid) {
-    const end = parser.text.indexOf("\n\n");
+    const lf = parser.text.indexOf("\n\n");
+    const crlf = parser.text.indexOf("\r\n\r\n");
+    let end = -1;
+    let width = 2;
+    if (lf >= 0 && (crlf < 0 || lf < crlf)) end = lf;
+    else if (crlf >= 0) {
+      end = crlf;
+      width = 4;
+    }
     if (end < 0) break;
     const raw = parser.text.slice(0, end);
-    parser.text = parser.text.slice(end + 2);
-    const lines = raw.split(/\r?\n/).filter((line) => line.length > 0 && !line.startsWith(":"));
+    parser.text = parser.text.slice(end + width);
+    const lines = raw.split(/\r?\n/).map((line) => line.replace(/\r$/, "")).filter((line) => line.length > 0 && !line.startsWith(":"));
+    if (lines.length === 0) continue;
     let event = null;
     const data = [];
     for (const line of lines) {

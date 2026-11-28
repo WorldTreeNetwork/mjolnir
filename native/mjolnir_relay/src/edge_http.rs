@@ -13,6 +13,7 @@
 //! advertise HTTP/2.
 
 use std::convert::Infallible;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -29,6 +30,27 @@ use crate::edge::Edge;
 
 const CHUNK: usize = 4096;
 
+/// Stops the hangup watcher and closes its duplicated fd when dropped.
+struct PeerWatch {
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    join: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl PeerWatch {
+    fn idle() -> Self {
+        Self { stop: None, join: None }
+    }
+}
+
+impl Drop for PeerWatch {
+    fn drop(&mut self) {
+        self.stop.take();
+        if let Some(join) = self.join.take() {
+            join.abort();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct DeliveryContext {
     inner: Arc<Mutex<Ctx>>,
@@ -37,6 +59,7 @@ pub struct DeliveryContext {
 struct Ctx {
     tickets: Vec<Ticket>,
     roster: Vec<Arc<crate::roster::Gate>>,
+    watch_armed: bool,
 }
 
 struct Ticket {
@@ -61,7 +84,11 @@ fn note_tickets(_n: usize) {}
 impl DeliveryContext {
     fn new() -> Self {
         Self {
-            inner: Arc::new(Mutex::new(Ctx { tickets: Vec::new(), roster: Vec::new() })),
+            inner: Arc::new(Mutex::new(Ctx {
+                tickets: Vec::new(),
+                roster: Vec::new(),
+                watch_armed: false,
+            })),
         }
     }
 
@@ -144,15 +171,65 @@ impl DeliveryContext {
         for ticket in pending {
             ticket.edge.cancel_delivery(&ticket.id, ticket.generation);
         }
+        self.trip_rosters();
+    }
+
+    fn trip_rosters(&self) {
+        let gates = self.inner.lock().expect("delivery").roster.clone();
+        for gate in gates {
+            gate.stop.trip();
+        }
+    }
+
+    /// Dup the accepted socket and watch `POLLHUP` only. `poll` does not read,
+    /// so a pipelined second request stays intact. The `File` owns the dup and
+    /// drops when this connection's task ends. A readable kqueue plus `recv`
+    /// reports a false EOF on macOS and would spin; this 50 ms poll does not.
+    fn arm_peer_close(&self, stream: &tokio::net::TcpStream) -> PeerWatch {
+        {
+            let mut ctx = self.inner.lock().expect("delivery");
+            if ctx.watch_armed {
+                return PeerWatch::idle();
+            }
+            ctx.watch_armed = true;
+        }
+        let dup = unsafe { libc::dup(stream.as_raw_fd()) };
+        if dup < 0 {
+            return PeerWatch::idle();
+        }
+        let file = unsafe { std::fs::File::from_raw_fd(dup) };
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let ctx = self.clone();
+        let join = tokio::spawn(async move {
+            let _owned = file;
+            loop {
+                tokio::select! {
+                    _ = &mut stop_rx => break,
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {
+                        let mut polled = libc::pollfd {
+                            fd: dup,
+                            events: libc::POLLHUP,
+                            revents: 0,
+                        };
+                        let ready = unsafe { libc::poll(&mut polled, 1, 0) };
+                        if ready > 0 && (polled.revents & libc::POLLHUP) != 0 {
+                            ctx.trip_rosters();
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        PeerWatch { stop: Some(stop_tx), join: Some(join) }
     }
 
     pub(crate) fn attach_roster(&self, gate: Arc<crate::roster::Gate>) {
         self.inner.lock().expect("delivery").roster.push(gate);
     }
 
-    fn aborted(&self, cx: &Context<'_>) -> bool {
+    fn aborted(&self, cx: &mut Context<'_>) -> bool {
         let ctx = self.inner.lock().expect("delivery");
-        let roster = ctx.roster.iter().any(|gate| gate.stop.poll(cx) || gate.over_budget(std::time::Instant::now()));
+        let roster = ctx.roster.iter().any(|gate| gate.stop.poll(cx) || gate.poll_expired(cx));
         let ticket = ctx.tickets.iter().any(|ticket| ticket.stop.poll(cx));
         roster || ticket
     }
@@ -348,6 +425,13 @@ where
     I: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
     let ctx = DeliveryContext::new();
+    serve_with_ctx(io, router, ctx).await
+}
+
+async fn serve_with_ctx<I>(io: I, router: Router, ctx: DeliveryContext) -> Result<(), hyper::Error>
+where
+    I: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+{
     let io = DeliveryIo::new(io, ctx.clone());
     let req_ctx = ctx.clone();
     let svc = service_fn(move |req: hyper::Request<Incoming>| {
@@ -376,9 +460,104 @@ pub async fn serve(listener: tokio::net::TcpListener, router: Router) -> std::io
         let (stream, _) = listener.accept().await?;
         let router = router.clone();
         tokio::spawn(async move {
-            if let Err(err) = serve_connection(stream, router).await {
+            let ctx = DeliveryContext::new();
+            let _watch = ctx.arm_peer_close(&stream);
+            if let Err(err) = serve_with_ctx(stream, router, ctx).await {
                 tracing::debug!(%err, "http/1 connection ended");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use std::pin::Pin;
+    use std::task::Poll;
+    use std::time::{Duration, Instant};
+
+    use tokio::io::{AsyncRead, AsyncWrite};
+
+    use super::*;
+
+    /// Pending forever, and it does not keep the waker. The deadline sleep is
+    /// the only wakeup.
+    struct HoldNoWaker;
+
+    impl AsyncRead for HoldNoWaker {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            _buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Poll::Pending
+        }
+    }
+
+    impl AsyncWrite for HoldNoWaker {
+        fn poll_write(self: Pin<&mut Self>, _cx: &mut std::task::Context<'_>, _buf: &[u8]) -> Poll<std::io::Result<usize>> {
+            Poll::Pending
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut std::task::Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Pending
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut std::task::Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn is_write_vectored(&self) -> bool {
+            true
+        }
+
+        fn poll_write_vectored(
+            self: Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            _bufs: &[std::io::IoSlice<'_>],
+        ) -> Poll<std::io::Result<usize>> {
+            Poll::Pending
+        }
+    }
+
+    fn armed_io() -> DeliveryIo<HoldNoWaker> {
+        let ctx = DeliveryContext::new();
+        let gate = crate::roster::gate(crate::edge::PendingStop::new_for_test());
+        gate.begin(Instant::now() - Duration::from_millis(4900));
+        ctx.attach_roster(gate);
+        DeliveryIo::new(HoldNoWaker, ctx)
+    }
+
+    #[tokio::test]
+    async fn blocked_scalar_write_wakes_at_the_enqueue_deadline() {
+        let mut io = armed_io();
+        let result = tokio::time::timeout(Duration::from_millis(400), std::future::poll_fn(|cx| {
+            Pin::new(&mut io).poll_write(cx, b"x")
+        }))
+        .await;
+        assert!(result.is_ok(), "scalar write stayed pending with no socket progress");
+        assert!(result.unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn blocked_vectored_write_wakes_at_the_enqueue_deadline() {
+        let mut io = armed_io();
+        let buf = [std::io::IoSlice::new(b"x")];
+        let result = tokio::time::timeout(Duration::from_millis(400), std::future::poll_fn(|cx| {
+            Pin::new(&mut io).poll_write_vectored(cx, &buf)
+        }))
+        .await;
+        assert!(result.is_ok(), "vectored write stayed pending with no socket progress");
+        assert!(result.unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn blocked_flush_wakes_at_the_enqueue_deadline() {
+        let mut io = armed_io();
+        let result = tokio::time::timeout(Duration::from_millis(400), std::future::poll_fn(|cx| {
+            Pin::new(&mut io).poll_flush(cx)
+        }))
+        .await;
+        assert!(result.is_ok(), "flush stayed pending with no socket progress");
+        assert!(result.unwrap().is_err());
     }
 }

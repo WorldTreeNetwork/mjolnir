@@ -14,3 +14,11 @@ Orchestrator decisions for the second send-back (`2026-11-28-readvise-codex-d3db
 - The client treats reset, EOF, a read error, and truncated UTF-8 as immediate loss of authority. A bounded reconnect (three attempts, 200/400/800 ms, stop at expiry) applies a new snapshot, including removals. Peer connections this roster generation created follow that set. Invitation-owned peer connections are not closed by roster invalidation.
 - Underlying TCP read EOF ends the SSE stream. Completion of the empty GET body does not.
 - The vendor origin replay buffer is unbounded and is not capped by these application limits, including while the HTTP sink is stalled.
+
+## 2026-11-28 — lite-06 restart is wire churn
+
+Root fact: moq-net `4a6f522` `rs/moq-net/tests/integration/instance.rs` `next_hop_lost` for `moq-lite-06` expects `RouteKind::Restart` and a new instance, not an in-place update. Repro on this tree: `native/mjolnir_relay/tests/roster_http.rs` `same_path_replacement_is_the_relay_restart` (higher-priority explicit instance of `alice/cam` while the old route is still announced, then the old route is dropped). Observed body: `event: absent` / `data: "alice/cam"` then `event: present` / `data: "alice/cam"`. Bob's session stays up.
+
+Steer: do not debounce and do not hide the pair. Local multi-instance coalescing (`spikes/finding.md` `replacement-while-covered events=[]`) stays a separate historical proof. Roster clients may temporarily remove and re-admit that path and recover on the new `present` in the current generation. This is churn, not seamless continuity. The original "same path replacement is not a leave" acceptance is not claimed for the lite-06 wire. Reversible by restoring that scenario if a later pin delivers an in-place update.
+
+Socket EOF: one `POLLHUP`-only `poll` on a dup of the accepted fd, owned by a `File` dropped when that connection task ends. It does not read, so pipelined bytes stay. It does not treat the empty GET body as socket EOF. A readable-kqueue plus `recv` false-EOF on macOS is why this is not level-triggered.

@@ -3,7 +3,7 @@
 //! `/admit` never dials.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Waker};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -106,6 +106,8 @@ pub struct Edge {
     snap: Mutex<Snapshot>,
     pool: Mutex<Pool>,
     dials: AtomicU64,
+    /// Roster `drive` tasks for this edge. Connection teardown must return this to zero.
+    roster_drives: AtomicUsize,
     draining: AtomicBool,
     allow_test_dial: AtomicBool,
     moq: Mutex<Option<crate::moq_session::MoqConfig>>,
@@ -196,20 +198,26 @@ enum Leg {
 /// Wakes the HTTP/1 connection that still owns this candidate's bytes.
 pub(crate) struct PendingStop {
     tripped: AtomicBool,
-    waker: Mutex<Option<Waker>>,
+    wakers: Mutex<Vec<Waker>>,
 }
 
 impl PendingStop {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             tripped: AtomicBool::new(false),
-            waker: Mutex::new(None),
+            wakers: Mutex::new(Vec::new()),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test() -> Arc<Self> {
+        Self::new()
     }
 
     pub(crate) fn trip(self: &Arc<Self>) {
         self.tripped.store(true, Ordering::SeqCst);
-        if let Some(waker) = self.waker.lock().expect("pending stop").take() {
+        let wakers = std::mem::take(&mut *self.wakers.lock().expect("pending stop"));
+        for waker in wakers {
             waker.wake();
         }
     }
@@ -218,7 +226,11 @@ impl PendingStop {
         if self.tripped.load(Ordering::SeqCst) {
             return true;
         }
-        *self.waker.lock().expect("pending stop") = Some(cx.waker().clone());
+        let mut wakers = self.wakers.lock().expect("pending stop");
+        if !wakers.iter().any(|waker| waker.will_wake(cx.waker())) {
+            wakers.push(cx.waker().clone());
+        }
+        drop(wakers);
         self.tripped.load(Ordering::SeqCst)
     }
 }
@@ -265,6 +277,21 @@ impl Drop for Reservation {
     }
 }
 
+struct RosterSeatGuard {
+    edge: Arc<Edge>,
+    token: String,
+    stop: Arc<PendingStop>,
+    armed: bool,
+}
+
+impl Drop for RosterSeatGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.edge.remove_roster_seat(&self.token, 0, &self.stop);
+        }
+    }
+}
+
 pub(crate) struct RosterLease {
     edge: Arc<Edge>,
     token: String,
@@ -275,13 +302,17 @@ pub(crate) struct RosterLease {
 
 impl Drop for RosterLease {
     fn drop(&mut self) {
+        // The body is gone. Trip before releasing the seat so `drive` leaves the
+        // select, aborts the heartbeat, and drops its `Edge` clone. A channel
+        // close is not that exit: `listed.next()` stays pending on a quiet room.
+        self.stop.trip();
         self.edge.remove_roster_seat(&self.token, self.generation, &self.stop);
         self.reservation.take();
     }
 }
 
 pub(crate) struct RosterWatch {
-    edge: Arc<Edge>,
+    pub(crate) edge: Arc<Edge>,
     token: String,
     generation: u64,
     stop: Arc<PendingStop>,
@@ -355,6 +386,7 @@ impl Edge {
                 roster_seats: HashMap::new(),
             }),
             dials: AtomicU64::new(0),
+            roster_drives: AtomicUsize::new(0),
             draining: AtomicBool::new(false),
             allow_test_dial: AtomicBool::new(false),
             moq: Mutex::new(None),
@@ -383,8 +415,38 @@ impl Edge {
         self.allow_test_dial.store(true, Ordering::SeqCst);
     }
 
+    #[cfg(test)]
+    pub fn test_slow_dial(&self, wait: Duration) {
+        self.enable_test_dial();
+        *self.test_dial_wait.lock().expect("wait") = wait;
+    }
+
+    #[cfg(test)]
+    pub fn test_roster_seats(&self, token: &str) -> usize {
+        self.pool.lock().expect("pool").roster_seats.get(token).map(Vec::len).unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub fn test_pending_dials(&self, token: &str) -> usize {
+        self.pool.lock().expect("pool").flights.get(token).map_or(0, |flight| {
+            1 + flight.waiters.lock().expect("waiters").len()
+        })
+    }
+
     pub fn dials(&self) -> u64 {
         self.dials.load(Ordering::SeqCst)
+    }
+
+    pub fn roster_drives(&self) -> usize {
+        self.roster_drives.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn enter_roster_drive(&self) {
+        self.roster_drives.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn leave_roster_drive(&self) {
+        self.roster_drives.fetch_sub(1, Ordering::SeqCst);
     }
 
     pub fn moq_paths(&self) -> Vec<String> {
@@ -1362,19 +1424,36 @@ impl Edge {
             return Err(AdmitError::BadToken);
         }
         let deadline = setup_deadline(exp)?;
-        let mut reservation = self.acquire(&pre.token, exp, &deadline).await?;
         let stop = PendingStop::new();
+        {
+            let mut pool = self.pool.lock().expect("pool");
+            let seats = pool.roster_seats.entry(pre.token.clone()).or_default();
+            if seats.len() >= 4 {
+                return Err(AdmitError::SetupFailed);
+            }
+            seats.push(RosterSeat { generation: 0, stop: Arc::clone(&stop) });
+        }
+        let mut seat = RosterSeatGuard {
+            edge: Arc::clone(self),
+            token: pre.token.clone(),
+            stop: Arc::clone(&stop),
+            armed: true,
+        };
+        let mut reservation = self.acquire(&pre.token, exp, &deadline).await?;
         let generation = reservation.generation;
         {
             let mut pool = self.pool.lock().expect("pool");
             let hold_ok = pool.holds.get(&pre.token).is_some_and(|hold| hold.generation == generation);
-            let seats = pool.roster_seats.entry(pre.token.clone()).or_default();
-            seats.retain(|seat| seat.generation == generation);
-            if !hold_ok || seats.len() >= 4 {
+            if let Some(seats) = pool.roster_seats.get_mut(&pre.token) {
+                if let Some(found) = seats.iter_mut().find(|seat| Arc::ptr_eq(&seat.stop, &stop)) {
+                    found.generation = generation;
+                }
+            }
+            if !hold_ok {
                 drop(pool);
+                seat.armed = false;
                 return Err(self.fail_roster(reservation, &pre.token, generation, stop));
             }
-            seats.push(RosterSeat { generation, stop: Arc::clone(&stop) });
         }
         let shared = {
             let pool = self.pool.lock().expect("pool");
@@ -1383,13 +1462,16 @@ impl Edge {
             })
         };
         let Some(shared) = shared else {
+            seat.armed = false;
             return Err(self.fail_roster(reservation, &pre.token, generation, stop));
         };
         if shared.dead() {
+            seat.armed = false;
             return Err(self.fail_roster(reservation, &pre.token, generation, stop));
         }
         let alpn = shared.connection().version().map(|version| version.alpn().to_string());
         if !alpn.as_deref().is_some_and(crate::roster::counted_alpn) {
+            seat.armed = false;
             return Err(self.fail_roster(reservation, &pre.token, generation, stop));
         }
         let patterns = pre.grant.subscribe.path.clone();
@@ -1398,6 +1480,7 @@ impl Edge {
         let initial = match crate::roster::initial_set(&mut listed, &pre.root, &allow_suffix).await {
             Ok(initial) => initial,
             Err(error) => {
+                seat.armed = false;
                 let _ = self.fail_roster(reservation, &pre.token, generation, stop);
                 return Err(error);
             }
@@ -1407,10 +1490,11 @@ impl Edge {
             || self.draining.load(Ordering::SeqCst)
             || !self.pool.lock().expect("pool").holds.get(&pre.token).is_some_and(|hold| hold.generation == generation);
         if stale {
+            seat.armed = false;
             let _ = self.fail_roster(reservation, &pre.token, generation, stop);
             return Err(AdmitError::SetupFailed);
         }
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let queue = Arc::new(Mutex::new(crate::roster::out_queue()));
         let gate = crate::roster::gate(Arc::clone(&stop));
         let watch = RosterWatch {
             edge: Arc::clone(self),
@@ -1427,6 +1511,7 @@ impl Edge {
             stop,
             reservation: Some(reservation),
         };
+        seat.armed = false;
         let root = pre.root.clone();
         let patterns = pre.grant.subscribe.path.clone();
         let allow_live: Arc<dyn Fn(&str) -> bool + Send + Sync> =
@@ -1439,11 +1524,11 @@ impl Edge {
             root,
             allow_live,
             watch,
-            tx,
+            Arc::clone(&queue),
             Arc::clone(&gate),
             initial,
         ));
-        Ok(crate::roster::RosterBody::from_parts(rx, lease, gate))
+        Ok(crate::roster::RosterBody::from_parts(queue, lease, gate))
     }
 
     fn fail_roster(
@@ -1462,7 +1547,7 @@ impl Edge {
     fn remove_roster_seat(&self, token: &str, generation: u64, stop: &Arc<PendingStop>) {
         let mut pool = self.pool.lock().expect("pool");
         if let Some(seats) = pool.roster_seats.get_mut(token) {
-            seats.retain(|seat| !(seat.generation == generation && Arc::ptr_eq(&seat.stop, stop)));
+            seats.retain(|seat| !Arc::ptr_eq(&seat.stop, stop));
             if seats.is_empty() {
                 pool.roster_seats.remove(token);
             }
@@ -3032,5 +3117,29 @@ mod tests {
         assert_eq!(edge.session_count(), 4);
         task.abort();
         let _ = task.await;
+    }
+
+    #[tokio::test]
+    async fn pending_roster_dials_reserve_four_seats() {
+        let (set, token, root) = mint_shaped_open();
+        let edge = Edge::new(set);
+        edge.test_slow_dial(Duration::from_secs(1));
+        let mut tasks = Vec::new();
+        for _ in 0..5 {
+            let edge = Arc::clone(&edge);
+            let token = token.clone();
+            let root = root.clone();
+            tasks.push(tokio::spawn(async move {
+                let _ = edge.open_roster(Some(&token), Some(&root), SystemTime::now(), &Default::default()).await;
+            }));
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let seats = edge.test_roster_seats(&token);
+        let pending = edge.test_pending_dials(&token);
+        for task in tasks {
+            task.abort();
+        }
+        assert_eq!(seats, 4, "pending={pending}");
+        assert!(pending <= 4, "pending={pending}");
     }
 }

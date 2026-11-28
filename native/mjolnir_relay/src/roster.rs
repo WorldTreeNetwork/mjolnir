@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::future::Future;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -90,7 +91,9 @@ fn data_frame(event: &str, json: &[u8]) -> Vec<u8> {
 pub(crate) struct Gate {
     pub stop: Arc<crate::edge::PendingStop>,
     inflight: Mutex<Option<Instant>>,
+    timer: Mutex<Option<Pin<Box<tokio::time::Sleep>>>>,
     writable: AtomicBool,
+    queue: Mutex<Option<Arc<Mutex<OutQueue>>>>,
 }
 
 impl Gate {
@@ -98,16 +101,34 @@ impl Gate {
         Arc::new(Self {
             stop,
             inflight: Mutex::new(None),
+            timer: Mutex::new(None),
             writable: AtomicBool::new(true),
+            queue: Mutex::new(None),
         })
     }
 
+    fn bind_queue(&self, queue: Arc<Mutex<OutQueue>>) {
+        *self.queue.lock().expect("roster queue") = Some(queue);
+    }
+
+    /// Arms the original enqueue deadline. A later frame must not move it later.
     pub(crate) fn begin(&self, enqueued: Instant) {
-        *self.inflight.lock().expect("roster inflight") = Some(enqueued);
+        let deadline = enqueued + WRITE_BUDGET;
+        let mut inflight = self.inflight.lock().expect("roster inflight");
+        let keep = inflight.is_some_and(|start| start + WRITE_BUDGET <= deadline);
+        if !keep {
+            *inflight = Some(enqueued);
+            *self.timer.lock().expect("roster timer") = Some(Box::pin(tokio::time::sleep_until(tokio::time::Instant::from_std(deadline))));
+        }
     }
 
     pub(crate) fn flushed(&self) {
         *self.inflight.lock().expect("roster inflight") = None;
+        *self.timer.lock().expect("roster timer") = None;
+        if let Some(queue) = self.queue.lock().expect("roster queue").clone() {
+            let mut queue = queue.lock().expect("out queue");
+            queue.ack_flush();
+        }
     }
 
     pub(crate) fn note_writable(&self, ready: bool) {
@@ -121,63 +142,154 @@ impl Gate {
             .is_some_and(|start| now.saturating_duration_since(start) > WRITE_BUDGET)
     }
 
+    /// Polls the armed deadline so a blocked write or flush is woken with no socket progress.
+    pub(crate) fn poll_expired(&self, cx: &mut Context<'_>) -> bool {
+        if self.over_budget(Instant::now()) {
+            return true;
+        }
+        let mut timer = self.timer.lock().expect("roster timer");
+        if let Some(sleep) = timer.as_mut() {
+            if sleep.as_mut().poll(cx).is_ready() {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(crate) fn immediately_writable(&self) -> bool {
         self.writable.load(Ordering::SeqCst)
     }
 }
 
-struct Queued {
+struct Held {
     bytes: Bytes,
     enqueued: Instant,
     charged: usize,
 }
 
-struct LiveQueue {
-    frames: VecDeque<Queued>,
+pub(crate) struct OutQueue {
+    snapshot: Option<Held>,
+    frames: VecDeque<Held>,
     bytes: usize,
+    /// Framed bytes handed to the socket and not yet flushed.
     unflushed: usize,
+    handed: bool,
+    heartbeat: bool,
+    reset: bool,
+    closed: bool,
+    waker: Option<std::task::Waker>,
 }
 
-impl LiveQueue {
+impl OutQueue {
     fn new() -> Self {
-        Self { frames: VecDeque::new(), bytes: 0, unflushed: 0 }
+        Self {
+            snapshot: None,
+            frames: VecDeque::new(),
+            bytes: 0,
+            unflushed: 0,
+            handed: false,
+            heartbeat: false,
+            reset: false,
+            closed: false,
+            waker: None,
+        }
     }
 
-    fn accept(&mut self, frame: Vec<u8>, json_len: usize) -> bool {
+    fn wake(&mut self) {
+        if let Some(waker) = self.waker.take() {
+            waker.wake();
+        }
+    }
+
+    fn accept_snapshot(&mut self, frame: Vec<u8>) -> bool {
+        if self.snapshot.is_some() || self.handed {
+            return false;
+        }
+        let charged = frame.len();
+        if charged > SNAPSHOT_JSON + SNAPSHOT_FRAMING {
+            return false;
+        }
+        self.bytes += charged;
+        self.snapshot = Some(Held { bytes: Bytes::from(frame), enqueued: Instant::now(), charged });
+        self.wake();
+        true
+    }
+
+    fn accept_live(&mut self, frame: Vec<u8>, json_len: usize) -> bool {
         if json_len > DELTA_JSON {
             return false;
         }
         let charged = frame.len();
-        if self.frames.len() + usize::from(self.unflushed > 0) >= QUEUE_FRAMES {
+        let held_frames = self.frames.len() + usize::from(self.handed);
+        if held_frames >= QUEUE_FRAMES {
             return false;
         }
         if self.bytes + self.unflushed + charged > QUEUE_BYTES {
             return false;
         }
         self.bytes += charged;
-        self.frames.push_back(Queued {
-            bytes: Bytes::from(frame),
-            enqueued: Instant::now(),
-            charged,
-        });
+        self.frames.push_back(Held { bytes: Bytes::from(frame), enqueued: Instant::now(), charged });
+        self.wake();
         true
     }
 
-    fn pop(&mut self) -> Option<Queued> {
-        let item = self.frames.pop_front()?;
-        self.bytes = self.bytes.saturating_sub(item.charged);
-        self.unflushed = item.charged;
-        Some(item)
+    fn note_heartbeat(&mut self) {
+        // A comment may follow a frame already handed to the socket. It must
+        // not wait behind, or replace, a live data frame that is still queued.
+        if self.snapshot.is_some() || !self.frames.is_empty() {
+            return;
+        }
+        self.heartbeat = true;
+        self.wake();
     }
 
-    fn flushed(&mut self) {
+    fn take_ready(&mut self) -> Option<(Bytes, Instant, bool)> {
+        if self.handed {
+            if self.heartbeat && self.snapshot.is_none() && self.frames.is_empty() {
+                self.heartbeat = false;
+                return Some((Bytes::from_static(b": heartbeat\n\n"), Instant::now(), false));
+            }
+            return None;
+        }
+        if let Some(held) = self.snapshot.take() {
+            self.bytes = self.bytes.saturating_sub(held.charged);
+            self.unflushed = held.charged;
+            self.handed = true;
+            return Some((held.bytes, held.enqueued, true));
+        }
+        if let Some(held) = self.frames.pop_front() {
+            self.bytes = self.bytes.saturating_sub(held.charged);
+            self.unflushed = held.charged;
+            self.handed = true;
+            return Some((held.bytes, held.enqueued, true));
+        }
+        if self.heartbeat {
+            self.heartbeat = false;
+            return Some((Bytes::from_static(b": heartbeat\n\n"), Instant::now(), false));
+        }
+        None
+    }
+
+    fn ack_flush(&mut self) {
         self.unflushed = 0;
+        self.handed = false;
+        self.wake();
+    }
+
+    fn oldest(&self) -> Option<Instant> {
+        let snap = self.snapshot.as_ref().map(|held| held.enqueued);
+        let live = self.frames.front().map(|held| held.enqueued);
+        match (snap, live) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
     }
 }
 
 pub struct RosterBody {
-    rx: tokio::sync::mpsc::UnboundedReceiver<Bytes>,
-    pending: Option<Bytes>,
+    queue: Arc<Mutex<OutQueue>>,
     lease: Option<crate::edge::RosterLease>,
     gate: Arc<Gate>,
     reset_sent: bool,
@@ -186,13 +298,13 @@ pub struct RosterBody {
 
 impl RosterBody {
     pub(crate) fn from_parts(
-        rx: tokio::sync::mpsc::UnboundedReceiver<Bytes>,
+        queue: Arc<Mutex<OutQueue>>,
         lease: crate::edge::RosterLease,
         gate: Arc<Gate>,
     ) -> Self {
+        gate.bind_queue(Arc::clone(&queue));
         Self {
-            rx,
-            pending: None,
+            queue,
             lease: Some(lease),
             gate,
             reset_sent: false,
@@ -226,8 +338,13 @@ impl http_body::Body for RosterBody {
         if this.ended {
             return Poll::Ready(None);
         }
-        if this.gate.stop.poll(cx) || this.gate.over_budget(Instant::now()) {
-            if !this.reset_sent && this.gate.immediately_writable() && this.pending.is_none() {
+        let expired = this.gate.poll_expired(cx);
+        let stop = this.gate.stop.poll(cx);
+        if stop || expired {
+            let queued = this.queue.lock().expect("out queue");
+            let idle = !queued.handed;
+            drop(queued);
+            if !this.reset_sent && this.gate.immediately_writable() && idle {
                 this.reset_sent = true;
                 return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(
                     b"event: reset\ndata: {}\n\n",
@@ -236,22 +353,26 @@ impl http_body::Body for RosterBody {
             this.end();
             return Poll::Ready(None);
         }
-        if let Some(bytes) = this.pending.clone() {
-            this.pending = None;
-            this.gate.begin(Instant::now());
+        let mut queued = this.queue.lock().expect("out queue");
+        if queued.handed && !queued.heartbeat {
+            queued.waker = Some(cx.waker().clone());
+            return Poll::Pending;
+        }
+        if let Some((bytes, enqueued, charged)) = queued.take_ready() {
+            queued.waker = Some(cx.waker().clone());
+            drop(queued);
+            if charged {
+                this.gate.begin(enqueued);
+            }
             return Poll::Ready(Some(Ok(Frame::data(bytes))));
         }
-        match this.rx.poll_recv(cx) {
-            Poll::Ready(Some(bytes)) => {
-                this.gate.begin(Instant::now());
-                Poll::Ready(Some(Ok(Frame::data(bytes))))
-            }
-            Poll::Ready(None) => {
-                this.end();
-                Poll::Ready(None)
-            }
-            Poll::Pending => Poll::Pending,
+        if queued.closed || queued.reset {
+            drop(queued);
+            this.end();
+            return Poll::Ready(None);
         }
+        queued.waker = Some(cx.waker().clone());
+        Poll::Pending
     }
 }
 
@@ -360,30 +481,54 @@ pub(crate) async fn drive(
     root: String,
     allow: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     lease: crate::edge::RosterWatch,
-    tx: tokio::sync::mpsc::UnboundedSender<Bytes>,
+    queue: Arc<Mutex<OutQueue>>,
     gate: Arc<Gate>,
     initial: BTreeSet<String>,
 ) {
     let mut set = initial;
-    let mut live = LiveQueue::new();
+    lease.edge.enter_roster_drive();
+    struct DriveGuard(std::sync::Arc<crate::edge::Edge>);
+    impl Drop for DriveGuard {
+        fn drop(&mut self) {
+            self.0.leave_roster_drive();
+        }
+    }
+    let _drive_guard = DriveGuard(std::sync::Arc::clone(&lease.edge));
     let Ok(json) = snapshot_json(&set) else {
         lease.fail();
         return;
     };
     let frame = data_frame("snapshot", &json);
-    if frame.len() > SNAPSHOT_JSON + SNAPSHOT_FRAMING {
+    if !queue.lock().expect("out queue").accept_snapshot(frame) {
         lease.fail();
         return;
     }
-    if tx.send(Bytes::from(frame)).is_err() {
-        return;
-    }
+    let stop = Arc::clone(&gate.stop);
+    let beat_queue = Arc::clone(&queue);
+    let beats = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            beat_queue.lock().expect("out queue").note_heartbeat();
+        }
+    });
     loop {
-        if lease.stale() || gate.stop.poll(&noop_cx()) {
+        if lease.stale() {
+            close_queue(&queue, &gate);
             break;
         }
+        let queued_age = queue.lock().expect("out queue").oldest().map(|start| WRITE_BUDGET.saturating_sub(start.elapsed()));
+        let age = tokio::time::sleep(queued_age.unwrap_or(Duration::from_secs(3600)));
+        tokio::pin!(age);
         tokio::select! {
             biased;
+            _ = stop_fired(&stop) => break,
+            _ = &mut age, if queued_age.is_some() => {
+                let expired = queue.lock().expect("out queue").oldest().is_some_and(|start| start.elapsed() > WRITE_BUDGET);
+                if expired {
+                    close_queue(&queue, &gate);
+                    break;
+                }
+            }
             event = listed.next() => {
                 let Some(event) = event else { break };
                 if listed.is_closed() {
@@ -398,11 +543,11 @@ pub(crate) async fn drive(
                 };
                 let adding = matches!(event, Event::Present(_)) && !set.contains(&prefix);
                 if adding && set.len() >= MEMBER_CAP {
-                    maybe_reset(&tx, &gate);
+                    close_queue(&queue, &gate);
                     break;
                 }
                 if !apply(&mut set, &event) {
-                    maybe_reset(&tx, &gate);
+                    close_queue(&queue, &gate);
                     break;
                 }
                 if matches!(event, Event::Unavailable(_) | Event::Available(_)) {
@@ -411,47 +556,51 @@ pub(crate) async fn drive(
                 let kind = if matches!(event, Event::Present(_)) { "present" } else { "absent" };
                 let Ok(json) = serde_json::to_vec(&prefix) else { break };
                 if json.len() > DELTA_JSON {
-                    maybe_reset(&tx, &gate);
+                    close_queue(&queue, &gate);
                     break;
                 }
                 let frame = data_frame(kind, &json);
-                if !live.accept(frame, json.len()) {
-                    maybe_reset(&tx, &gate);
+                if !queue.lock().expect("out queue").accept_live(frame, json.len()) {
+                    close_queue(&queue, &gate);
                     break;
-                }
-                while let Some(item) = live.pop() {
-                    if item.enqueued.elapsed() > WRITE_BUDGET {
-                        maybe_reset(&tx, &gate);
-                        return;
-                    }
-                    gate.begin(item.enqueued);
-                    if tx.send(item.bytes).is_err() {
-                        return;
-                    }
-                    live.flushed();
-                    gate.flushed();
                 }
             }
             _ = lease.cancelled() => break,
         }
     }
+    beats.abort();
+    queue.lock().expect("out queue").closed = true;
+    queue.lock().expect("out queue").wake();
 }
 
-fn maybe_reset(tx: &tokio::sync::mpsc::UnboundedSender<Bytes>, gate: &Gate) {
-    if gate.immediately_writable() {
-        let _ = tx.send(Bytes::from_static(b"event: reset\ndata: {}\n\n"));
+fn close_queue(queue: &Mutex<OutQueue>, gate: &Gate) {
+    let mut queued = queue.lock().expect("out queue");
+    if gate.immediately_writable() && !queued.handed {
+        queued.reset = true;
     }
+    queued.closed = true;
+    queued.wake();
+    drop(queued);
     gate.stop.trip();
 }
 
-fn noop_cx() -> Context<'static> {
-    // poll() only reads the flag; a noop waker is enough when not parking.
-    use std::task::Waker;
-    Context::from_waker(Waker::noop())
+async fn stop_fired(stop: &crate::edge::PendingStop) {
+    std::future::poll_fn(|cx| {
+        if stop.poll(cx) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
 }
 
 pub(crate) fn gate(stop: Arc<crate::edge::PendingStop>) -> Arc<Gate> {
     Gate::new(stop)
+}
+
+pub(crate) fn out_queue() -> OutQueue {
+    OutQueue::new()
 }
 
 pub(crate) async fn initial_set<F>(
@@ -488,6 +637,21 @@ mod tests {
         set.insert("overflow".into());
         assert!(set.len() == 65);
         assert!(set.len() > MEMBER_CAP);
+    }
+
+    #[tokio::test]
+    async fn armed_deadline_wakes_without_another_poll() {
+        let gate = gate(crate::edge::PendingStop::new_for_test());
+        gate.begin(Instant::now() - Duration::from_millis(4900));
+        let woke = tokio::time::timeout(Duration::from_millis(300), std::future::poll_fn(|cx| {
+            if gate.poll_expired(cx) {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        }))
+        .await;
+        assert!(woke.is_ok(), "deadline did not wake a pending poll");
     }
 
     #[test]

@@ -3710,6 +3710,7 @@ dependencies = [
  "iroh",
  "iroh-live",
  "kio",
+ "libc",
  "moq-auth",
  "moq-ext-access",
  "moq-net",

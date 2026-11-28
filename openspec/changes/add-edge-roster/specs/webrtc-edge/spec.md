@@ -36,11 +36,21 @@ The edge SHALL expose `GET /roster` for an open-room token. The request SHALL ca
 - WHEN `alice/cam` and `bob/cam` are both announced
 - THEN the snapshot lists `alice/cam` and does not list `bob/cam`
 
-#### Scenario: Same path replacement is not a leave
+#### Scenario: A local cursor coalesces instances
 
-- GIVEN `alice/cam` is present on the stream
-- WHEN a new instance announces the same path and the previous instance ends
-- THEN the stream does not emit `absent` while the path stays announced
+- GIVEN a local origin cursor that keeps one suffix present across instances
+- WHEN that cursor reports the suffix still present
+- THEN the roster set does not gain an `absent` from the coalescing itself
+
+#### Scenario: A lite-06 wire restart is absent then present
+
+- GIVEN `alice/cam` is present on an accepted roster stream and `bob/cam` is a live sibling the narrow grant does not list
+- WHEN moq-lite-06 delivers `RouteKind::Restart` for `alice/cam` (`absent` then `present` for that same suffix), including while the previous route was still announced
+- THEN the stream forwards that `absent` and the following `present`
+- AND the client may drop and re-admit that roster-owned path, recovering on the new `present` in the current generation
+- AND this is churn, not seamless continuity
+- AND the sibling publisher's own session stays up
+- AND a synthetic local-cursor run that records no leave is not this proof
 
 #### Scenario: Refusal and cleanup
 
