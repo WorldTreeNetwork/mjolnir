@@ -1,0 +1,10 @@
+[package]
+name = "roster-scope"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+moq-net = { git = "https://github.com/moq-dev/moq", rev = "4a6f52248", features = ["async"] }
+moq-tokio = { git = "https://github.com/moq-dev/moq", rev = "4a6f52248", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
