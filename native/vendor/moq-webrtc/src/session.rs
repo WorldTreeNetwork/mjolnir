@@ -1842,6 +1842,86 @@ mod tests {
 			assert!(crate::keyframe::cause_names(session.gates[&mid].causes()).contains(&"join"));
 		}
 
+		/// First usable video sample is a non-keyframe. The session path notes startup
+		/// and attempts PLI. The following keyframe cancels that hold. This does not
+		/// call `Gate::note`.
+		#[tokio::test]
+		async fn a_delta_before_the_first_keyframe_requests_startup_then_the_keyframe_cancels_it() {
+			let (mut session, _track, mid) = open_line().await;
+
+			let delta = media_sample(mid, false, 0);
+			assert!(!delta.is_keyframe(), "the first sample is a delta");
+			session.handle_event(Event::MediaData(delta)).unwrap();
+			let names = crate::keyframe::cause_names(session.gates[&mid].causes());
+			assert!(names.contains(&"startup"), "{names:?}");
+			assert_eq!(
+				session.gates[&mid].held, 1,
+				"PLI was attempted; the test agent has no receiver, so the send is held"
+			);
+			assert!(
+				session.gates[&mid].deadline().is_none(),
+				"the held startup request disarms the period until a keyframe"
+			);
+
+			let key = media_sample(mid, true, 3_000);
+			assert!(key.is_keyframe());
+			session.handle_event(Event::MediaData(key)).unwrap();
+			let after = crate::keyframe::cause_names(session.gates[&mid].causes());
+			assert!(after.is_empty(), "the keyframe cancels the held startup request: {after:?}");
+			assert!(
+				session.gates[&mid].deadline().is_some(),
+				"trial re-arms the period from the keyframe"
+			);
+			assert_eq!(session.gates[&mid].held, 1, "cancel does not send another PLI");
+
+			let later = media_sample(mid, false, 6_000);
+			session.handle_event(Event::MediaData(later)).unwrap();
+			let stayed = crate::keyframe::cause_names(session.gates[&mid].causes());
+			assert!(
+				!stayed.contains(&"startup"),
+				"a delta after the line has a keyframe is not startup: {stayed:?}"
+			);
+		}
+
+		fn media_sample(mid: str0m::media::Mid, keyframe: bool, ticks: u64) -> str0m::media::MediaData {
+			use str0m::format::{Codec, CodecExtra, CodecSpec, PayloadParams, Vp8CodecExtra};
+			use str0m::media::{ExtensionValues, MediaTime, Pt};
+			use str0m::rtp::SeqNo;
+
+			let seq = SeqNo::from(1u64);
+			str0m::media::MediaData {
+				mid,
+				pt: Pt::from(96u8),
+				rid: None,
+				params: PayloadParams::new(
+					Pt::from(96u8),
+					None,
+					CodecSpec {
+						codec: Codec::Vp8,
+						clock_rate: str0m::media::Frequency::NINETY_KHZ,
+						channels: None,
+						format: Default::default(),
+					},
+				),
+				time: MediaTime::from_90khz(ticks),
+				network_time: std::time::Instant::now(),
+				seq_range: seq..=seq,
+				contiguous: true,
+				data: Arc::from(&b"delta-or-key"[..]),
+				ext_vals: ExtensionValues::default(),
+				codec_extra: CodecExtra::Vp8(Vp8CodecExtra {
+					discardable: false,
+					sync: keyframe,
+					layer_index: 0,
+					picture_id: None,
+					tl0_picture_id: None,
+					is_keyframe: keyframe,
+				}),
+				last_sender_info: None,
+				audio_start_of_talk_spurt: false,
+			}
+		}
+
 		#[tokio::test]
 		async fn dropping_the_session_ends_the_watcher_while_the_producer_lives() {
 			let (session, track, _) = open_line().await;
