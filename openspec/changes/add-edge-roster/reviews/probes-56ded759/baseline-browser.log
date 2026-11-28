@@ -1,0 +1,64 @@
+
+> mjolnir-room@0.1.0 test
+> node --test test/room.test.js test/regressions.test.js
+
+✔ redirected admission does not open the camera (26.361ms)
+✔ expiry between admission and the camera does not open the camera (0.943958ms)
+✔ mutating the invitation after the call does not change the committed peers (1.725333ms)
+✔ leave releases the camera and peer connection while DELETE is still pending (1.316167ms)
+✔ createOffer rejection returns setup_failed and retires the candidate (0.399083ms)
+✔ a valid Location is deleted when applying the answer fails (0.426708ms)
+✔ a superseded candidate closes its peer connection before the old offer finishes (3.674542ms)
+✔ disconnected and failed schedule one retry and close the old peer connection (1.026167ms)
+✔ a peer network failure closes the peer connection instead of retaining it (0.891417ms)
+✔ gateway path grammar rejects escapes and excessive depth before a request (0.227625ms)
+✔ WHIP 200 does not commit (0.307042ms)
+✔ expiry during createOffer does not send the media POST (0.192458ms)
+✔ non-loopback http origins are refused (0.251709ms)
+✔ a rejected play shows recovery instead of playing (1.749917ms)
+✔ a new subscription attempt replaces the previous tracks (1.081042ms)
+✔ leaving clears the preview and a late camera does not restore it (1.357459ms)
+✔ a throwing peer connection constructor releases the candidate camera (0.642083ms)
+✔ a body read failure still deletes the allocated session (0.426958ms)
+✔ leave deletes a session whose body is still pending (0.617042ms)
+✔ retiring a generation settles ICE gathering without a browser event (0.444625ms)
+✔ canonical broadcast matches one gateway decode (0.134375ms)
+✔ an escaped path is admitted as its canonical text (0.371666ms)
+✔ a failed candidate does not stop a track the incumbent still owns (0.400416ms)
+✔ a redirected media response is not a successful join (0.174625ms)
+✔ the next generation does not keep the previous generation's video (0.483167ms)
+✔ a stale play completion does not hide recovery for the current attempt (1.263292ms)
+✔ an older leave does not overwrite a newer join (0.660541ms)
+✔ an expiry update clears the in-room status and the peer tile (0.552333ms)
+✔ late allocation after Leave deletes without waiting for SDP (0.788792ms)
+✔ Leave settles a pending SDP body and deletes its allocation (0.812667ms)
+✔ generation commit without new tracks retires the old remote view (0.654167ms)
+✔ detached tile events and playback completion cannot update replacement tile (0.74625ms)
+✔ SDP body wait is bounded before commit and releases camera (0.520958ms)
+✔ matching in-flight retry tracks survive another peer update (0.649667ms)
+✔ bad paths and a missing token do not fetch (0.966209ms)
+✔ typed gateway refusals and kind mismatch skip the camera (1.045542ms)
+✔ expired-on-arrival does not construct a peer connection (0.202375ms)
+✔ a committed join retries not_started and keeps the local track (3.821375ms)
+✔ whip refusal stops tracks and peer connections (0.38225ms)
+✔ a failed replacement leaves the incumbent session (0.769709ms)
+✔ a late camera from the superseded attempt is stopped (0.84425ms)
+✔ the previous expiry timer does not close the new generation (0.602042ms)
+✔ teardown deletes with the admitting bearer and refuses a foreign location (0.648791ms)
+✔ codec failure does not schedule a retry (0.328ms)
+✔ network failure is setup_failed with no camera (0.117875ms)
+✔ roster parser applies a whole snapshot and rejects a delta before it (0.3495ms)
+✔ CRLF snapshot and a comment heartbeat stay valid (0.122708ms)
+✔ overlong suffixes and C1 controls are not roster members (0.109458ms)
+✔ snapshot members are admitted and played (16.517375ms)
+✔ a live present stores the admission before the peer connection (1.273625ms)
+✔ roster reset aborts the old response (0.789291ms)
+✔ roster EOF schedules recovery while admission is still pending (1.235167ms)
+ℹ tests 52
+ℹ suites 0
+ℹ pass 52
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 130.762541

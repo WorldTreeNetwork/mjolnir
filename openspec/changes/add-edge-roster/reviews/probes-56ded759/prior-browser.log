@@ -1,0 +1,17 @@
+✔ CRLF snapshot is consumed incrementally (1.401792ms)
+✔ standalone heartbeat does not invalidate authority (0.109541ms)
+✔ overlength path rejected (0.081167ms)
+✔ C1 control rejected (0.066416ms)
+✔ snapshot member admitted and played (16.767708ms)
+✔ live present admission creates a peer (1.125417ms)
+✔ reset aborts old response before retry (0.822166ms)
+✔ EOF progresses while per-peer admission is pending (0.882583ms)
+✔ invitation-owned peer survives roster reset (0.742208ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 70.104625

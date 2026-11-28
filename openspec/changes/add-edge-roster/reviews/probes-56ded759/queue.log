@@ -1,0 +1,88 @@
+warning: method `causes` is never used
+   --> /tmp/roster-review-56ded759/native/vendor/moq-webrtc/src/keyframe.rs:277:9
+    |
+124 | impl Gate {
+    | --------- method in this implementation
+...
+277 |     pub fn causes(&self) -> u8 {
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `moq-webrtc` (lib) generated 1 warning
+warning: unused import: `HeaderMap`
+  --> src/roster.rs:15:18
+   |
+15 | use axum::http::{HeaderMap, HeaderValue, StatusCode};
+   |                  ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Op`
+  --> src/roster.rs:21:37
+   |
+21 | use crate::edge::{AdmitError, Edge, Op};
+   |                                     ^^
+
+warning: variable does not need to be mutable
+    --> src/edge.rs:1442:13
+     |
+1442 |         let mut reservation = self.acquire(&pre.token, exp, &deadline).await?;
+     |             ----^^^^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `generation`
+    --> src/edge.rs:1547:47
+     |
+1547 |     fn remove_roster_seat(&self, token: &str, generation: u64, stop: &Arc<PendingStop>) {
+     |                                               ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_generation`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `n`
+    --> src/edge.rs:2739:17
+     |
+2739 |             let n = me.flushes.fetch_add(1, Ordering::SeqCst);
+     |                 ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: struct `Opened` is never constructed
+   --> src/roster.rs:469:19
+    |
+469 | pub(crate) struct Opened {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `mjolnir-relay` (lib test) generated 6 warnings (run `cargo fix --lib -p mjolnir-relay --tests` to apply 5 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.39s
+     Running unittests src/lib.rs (native/mjolnir_relay/target/debug/deps/mjolnir_relay-271d2c139a1cb168)
+
+running 3 tests
+test roster::review_bounds_new::review_live_framed_bytes_and_unflushed_are_charged ... ok
+test roster::review_bounds_new::review_unflushed_snapshot_is_not_a_live_frame ... FAILED
+test roster::review_bounds_new::review_snapshot_is_separate_from_live_byte_budget ... FAILED
+
+failures:
+
+---- roster::review_bounds_new::review_unflushed_snapshot_is_not_a_live_frame stdout ----
+
+thread 'roster::review_bounds_new::review_unflushed_snapshot_is_not_a_live_frame' (6375807) panicked at src/roster.rs:680:19:
+live frame 31 rejected while only snapshot was handed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- roster::review_bounds_new::review_snapshot_is_separate_from_live_byte_budget stdout ----
+
+thread 'roster::review_bounds_new::review_snapshot_is_separate_from_live_byte_budget' (6375806) panicked at src/roster.rs:675:3:
+snapshot charged against live byte budget
+
+
+failures:
+    roster::review_bounds_new::review_snapshot_is_separate_from_live_byte_budget
+    roster::review_bounds_new::review_unflushed_snapshot_is_not_a_live_frame
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--lib`
