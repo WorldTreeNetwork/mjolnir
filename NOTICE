@@ -75,3 +75,12 @@ to these independently-licensed components.
 
 The component map (consumer vs server) lives in
 docs/philosophy/licensing-and-components.md.
+
+------------------------------------------------------------------------------
+Vendored third-party code
+------------------------------------------------------------------------------
+
+native/vendor/moq-webrtc is a copy of moq `rs/moq-webrtc`, licensed
+MIT OR Apache-2.0 (Copyright (c) 2023 Luke Curley and the moq authors).
+See native/vendor/moq-webrtc/VENDOR.md. The AGPL terms above do not
+replace that licence for this directory.

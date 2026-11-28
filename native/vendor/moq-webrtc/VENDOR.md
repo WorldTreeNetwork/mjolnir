@@ -4,7 +4,7 @@ Base: `https://github.com/moq-dev/moq` `rs/moq-webrtc` at `4a6f522483168ace39271
 
 Outbound licence: `MIT OR Apache-2.0`, matching upstream. Authorised by Duke Jones for World Tree Network Foundation on 2026-11-25 ("license matches upstream") on bead `mjolnir-rurh.12`.
 
-Tracking bead: `mjolnir-rurh.12`.
+Tracking bead: `mjolnir-rurh.17` (child of `mjolnir-rurh`). Ingest tests run again at each pin move. Only Duke or his named submitter pushes or opens the upstream PR.
 
 Drop condition: delete this directory, the harness `[patch]` line, and the `NOTICE` section when the moq pin contains this ingest behaviour (period, loss, eligible join) and the same ingest tests pass at that pin. Viewer-driven refresh is not part of the drop.
 

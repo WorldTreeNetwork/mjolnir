@@ -72,10 +72,12 @@ Withdrawn 2026-11-26 (relay-authorized media): P6 requester API, P6b egress bind
 
 ## Upstream (local preparation only)
 
-- [ ] U1. Port the ingest policy only (period, loss, eligible join) to upstream `main` as a patch series against a named commit, under `upstream/`, with the `just ci` log. No WHEP refresh and no requester. No push, no PR.
-- [ ] U2. `upstream/pr-draft.md` (Problem, Approach, Impact, Alternatives, Follow-ups), with `upstream/cost.md` included as its cost section. Depends on F-PR and U1; not started before both are checked.
-- [ ] U3. Tracking bead (child of `mjolnir-rurh`) with design D5's drop condition (ingest behaviour on the pin, not viewer refresh), the rule that the ingest tests run again at the pin move, and the rule that only Duke or his named submitter pushes or opens the PR. Linked from `VENDOR.md`.
-- [ ] U4. `NOTICE` gains a "Vendored third-party code" section (path, `MIT OR Apache-2.0`, Copyright (c) 2023 Luke Curley and the moq authors). `CLAUDE.md` gets one line pointing at `native/vendor/moq-webrtc/VENDOR.md`.
+- [ ] U1. Port the ingest policy only (period, loss, eligible join) to upstream `main` as a patch series against a named commit, under `upstream/`, with the `just ci` log. No WHEP refresh and no requester. No push, no PR. 2026-11-28: series is `upstream/0001-feat-webrtc-ingest-keyframe-policy-on-current-moq-ne.patch` on `d49d055e` (scratch `99adf8e`, not pushed). `upstream/ci-log.md` records lib tests 131/0 and crate clippy `--no-deps` clean. Prescribed `just ci` was not run (`ci-select`: `rust=true`). Box stays open.
+- [ ] U2. `upstream/pr-draft.md` (Problem, Approach, Impact, Alternatives, Follow-ups), with `upstream/cost.md` included as its cost section. Depends on F-PR and U1; not started before both are checked. 2026-11-28: draft is written and states missing quality and the missing `just ci` run. Box stays open until U1 is checked.
+- [x] U3. Tracking bead (child of `mjolnir-rurh`) with design D5's drop condition (ingest behaviour on the pin, not viewer refresh), the rule that the ingest tests run again at the pin move, and the rule that only Duke or his named submitter pushes or opens the PR. Linked from `VENDOR.md`. Bead `mjolnir-rurh.17`.
+- [x] U4. `NOTICE` gains a "Vendored third-party code" section (path, `MIT OR Apache-2.0`, Copyright (c) 2023 Luke Curley and the moq authors). `CLAUDE.md` gets one line pointing at `native/vendor/moq-webrtc/VENDOR.md`. Mirrored on `Agents.md`.
+
+Audit of H0, H2, and the stale open boxes: `upstream/evidence-audit.md`. H0 and H2 stay open. P1–P9 and K3–K4 stay unchecked; their artifacts were accepted earlier and were not re-run here.
 - [ ] Handoff note on `mjolnir-rurh.13`: the `[patch]` line; WHEP stays on the viewer's relay token; no pairing table and no in-process play; adopted defaults with F's numbers.
 
 ## ASK (answered by Duke 2026-11-25: "for contract, i agree with those - wtn fork, measure cost and include in the pr, license matches upstream")
