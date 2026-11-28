@@ -7,6 +7,7 @@
 # Usage, on Framework:
 #   LAN=10.x BIN=/tmp/kf-after/debug ./quality-run.sh
 set -u
+set -o pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 note() { echo "$@"; }
 
@@ -61,6 +62,6 @@ for policy in off trial saturated; do
   fi
   python3 "$here/quality.py" --y4m "$P/alice.y4m" --capture "$cap" --work "$P/quality" \
     | tee "$P/quality.txt"
-  echo "policy=$policy quality_log=$P/quality.txt capture=$cap y4m=$P/alice.y4m"
+  echo "quality_py_status=${PIPESTATUS[0]} policy=$policy quality_log=$P/quality.txt capture=$cap y4m=$P/alice.y4m"
 done
 echo QUALITY_RUN_DONE

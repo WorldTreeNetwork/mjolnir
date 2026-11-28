@@ -30,7 +30,7 @@ Method. One Chromium publisher (156.0.8078.79) sends a looping fake capture into
 
 Against off, trial costs +41.662 kbps and +0.034953 share. Saturated costs +101.488 kbps and +0.103659 share.
 
-Quality difference missing. PSNR and SSIM against the y4m were not measured (`.12.3`).
+PSNR and SSIM for one capture of each policy are in `harness/logs/quality-2026-11-28.md` (off average 37.973669, trial 38.262225, saturated 38.227437). The scorer did not record unique frame indexes, `f.live` did not corroborate bitrate, and the three averages are not a statistical comparison. The byte-share table above is an earlier run.
 
 ### CI
 
@@ -43,5 +43,5 @@ Keep the behaviour only in the Mjolnir vendor fork at the pin. That is what ship
 ## Follow-ups
 
 - Run `just ci` on a Linux landing worker before anyone opens the PR.
-- Measure quality (PSNR/SSIM). It is missing.
+- Full `just ci` is still open (U1). Quality numbers exist for one capture each and are not a close of `.12.3` until the unique-index scorer has been applied to a saved mapping.
 - Viewer-driven refresh is a separate change. It is not part of this patch and not part of the vendor drop.

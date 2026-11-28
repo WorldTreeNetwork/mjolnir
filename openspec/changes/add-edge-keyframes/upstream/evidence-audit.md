@@ -11,7 +11,7 @@ Scope is the current task list against accepted notes and logs. Historical revie
 - H0 and H2 stay open on the residuals above. No PSNR/SSIM. Idle `chrome-devtools-mcp` watchdogs were 0% CPU and were not killed. `quality-run.sh` now blocks only on a Chromium process above 10% CPU or load average above 8. Quality did not start: after the Nix fetch the 1-minute load was 14.38 (btrfs cleaner, kcryptd, Brave), then SSH to Framework timed out on Tailscale and both LAN addresses.
 - U1. Corrected patch series exists. Prescribed `just ci` outcome is in `ci-log.md`. Box stays open until that command is a landing-worker pass.
 - U2. `pr-draft.md` is written and states missing quality and the missing `just ci` run. The task says not to check it before U1 is checked, so the box stays open.
-- `.12.3`. PSNR/SSIM still missing. No Framework quality run. `cost.md` already says quality difference missing.
+- `.12.3`. One capture per policy is in `harness/logs/quality-2026-11-28.md` (ffmpeg status 0, 1280x720). The saved scorer did not record unique source indexes, so that file is not a close. `cost.md` bitrate is an earlier run. The scorer now returns ffmpeg's status and refuses a capture that is not the expected size (`quality.py`).
 
 ## Artifact present, checkbox never flipped, not re-proven here
 
