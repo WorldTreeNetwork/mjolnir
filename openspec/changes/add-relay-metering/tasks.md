@@ -1,16 +1,16 @@
 # Tasks
 
-Contract and feasibility only. Do not implement until a fresh review accepts this revision. Do not edit roster, page, or relay product while `fb9f7367` is in review. Do not fork moq from this node.
+Amended after review `2026-11-28-8c8ebe42-advise.md`. Do not edit relay product, roster, or page before this amendment is accepted. Do not move the production moq pin, edit `native/vendor`, or publish upstream. An isolated scratch probe is allowed after this text is accepted. Framework is not a metering machine.
 
 - [x] Read `mjolnir-rurh.4`, the mint, ADR 0019 full roots, and the live WHIP rail.
-- [x] Spike the pin `4a6f522483168ace392718d68b58a402533c897d`. Private `Meter` / `Scope` / `Delivery` do not compile outside the crate. Public `Bill::default().deliver` counts nothing. Recorded in `spikes/stats-hooks.md`. Probe: `spikes/hook-probe`.
-- [x] Parent trial numbers recorded, and left disabled: mint 120/min burst 120, sessions 64, pulls 48, ingress 32_000_000 bit/s, egress 64_000_000 bit/s, burst 2000 ms, room breakout 64.
-- [x] Parent overrun choice recorded: close the session whose own reserve fails. Accepted overshoot is 0 only with reserve and egress release. `N` plus one is withdrawn.
-- [x] Reconcile review `0f2cd346` (R1–R7) into the proposal, design, spec, and ADR 0021. Startup-only relay env. Bounded owner map with no eviction. Room collapse definition. Mint reserve and in-flight guard. Fetch is a pull. Datagram take is not an ack. Bounded snapshot export.
-- [ ] Fresh review of this revision's exact hash.
-- [ ] After accept: upstream observer on `Session::default` and `supervise` `on_end`, at a pinned moq rev. No `Registry`.
-- [ ] After that pin: compile the two-track, two-broadcast, cancel, two-reader, fetch, datagram, and peer-close fixture against the real hook.
-- [ ] Implement the mint bucket in `lib/mjolnir/relay/mint.ex` only, behind the flag.
-- [ ] Implement relay session, pull, and payload buckets on the accepted hook.
-- [ ] Fixture: `N` payload bytes, exact `N` ingress and `N` egress per reader, other tenant still joins, snapshot is the source.
-- [ ] Fold only after that fixture is green. No deploy in this node.
+- [x] Public pin probe. `Meter`, `Scope`, and `Delivery` are private. `Bill::default().deliver` counts nothing. `spikes/hook-probe`, `spikes/stats-hooks.md`.
+- [x] Parent trial numbers, disabled: success mint 120/min burst 120, sessions 64, pulls 48, ingress 32_000_000 bit/s, egress 64_000_000 bit/s, burst 2000 ms, room breakout 64.
+- [x] Separate failure-attempt budget, parent decision: 60/min per owner, burst 10, checked before key work. In-flight 4 per owner and 32 process-wide. Success quota is not the attempt budget.
+- [x] Owner cap 4096, no eviction, saturation until restart. Export does not free a slot.
+- [x] Export: 60 s, compact batches of at most 4 MiB, at most 2 pending snapshots, drop the older pending snapshot on backpressure, root detail bound 4096 bytes. Best-effort. Not a durable promise.
+- [x] Review `8e064cd5` boundary: reserve before model commit and before writer handoff; settle observed delivery once; refund only a confirmed remainder; FIN or drop is not "not delivered"; `is_tracked` must not hide a registry-free observer; datagram wire handoff and non-delegated take are separate and not both charged; WebTransport admission is a fallible context, not only an observer; subscribe and fetch share one pull; lock order and no callback under the datagram state lock. Zero overshoot means no accepted payload without a prior reservation. It is not proved on this pin.
+- [ ] Fresh review of this amendment's exact hash.
+- [ ] After accept, phase B: mint buckets and local Iroh session admission behind the disabled flag. Not bandwidth, pulls, or bytes. WebTransport admission still needs the embedder context.
+- [ ] After accept, phase C: isolated scratch probe of the hook. Two tracks, two broadcasts, mixed fetch/subscribe/datagram, two readers, known `N`, partial write, cancellation, FIN-drop, late settlement, oversized chunk, second tenant. No production pin.
+- [ ] Only after that probe: decide whether to carry the patch, then implement relay payload buckets.
+- [ ] Fixture reads a snapshot. Fold only after it is green. No deploy in this node.

@@ -10,7 +10,7 @@ A signed-in owner can mint without a rate limit, and a tenant can open sessions,
 
 The bead assumed counters would go to the typed log. ADR 0010 is an application syslog bus. A log line per byte is an unbounded series. This node does not use it as the store.
 
-Review `0f2cd346` of `5a9653cc` sent the contract back. The pin has no registry-free payload or pull hook. This revision records that proof and the smallest upstream observer. It does not implement the observer.
+Review `0f2cd346` of `5a9653cc` sent the contract back. Review of `8c8ebe42` accepted the negative public-hook proof and sent the boundary back. This revision names the reservation, settlement, datagram, admission, mint, and export rules from that review. It does not implement them. The positive hook is still unproved. An isolated scratch probe is allowed after this amendment is accepted. It is not a production pin change.
 
 ## What
 

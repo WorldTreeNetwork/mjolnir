@@ -32,7 +32,7 @@ The edge does not add a second session count or a second byte count for the conn
 
 The WHIP rail `INGEST_CAP_BPS` (2_500_000) stays a per-publisher safety rail. It is not the tenant meter.
 
-A producer datagram insert is ingress only. It is not a pull. `Consumer::poll_recv` is a local take. The contract calls that take egress for datagrams because this pin has no datagram acknowledgement. It is not an ack.
+A producer datagram insert is ingress only when that insert is the wire handoff. It is not a pull. Delegated datagrams are billed at the wire handoff that already meters them: reserve immediately before `send_datagram` / `emit_datagram`, commit only when that handoff says the transport took the datagram, and refund a rejected handoff once. The non-delegated `Consumer::poll_recv` path stays a separate local-take charge and is not an acknowledgement. One datagram is charged on one of those paths, never both. A local take is not used for a delegated datagram, because that would bill bytes the wire path can still drop. Streaming datagram variants use the same rule at their handoff. Oversized and full-queue drops at the wire boundary are not accepted payload.
 
 An in-flight fetch is a pull for its lifetime. Its payload uses the same frame reserve and settle path as a subscribe.
 
@@ -84,9 +84,7 @@ No `stats::Registry`. No `moq-stats`. No typed-log event per byte.
 
 A counter increment inside `spawn_web_decider` is not a reservation. That function grants `Consumer::fixed` and does not retain the session (`lib.rs` 158–197). `moq-relay` `supervise` owns the live WebTransport session (connection.rs 412–448). `session_bytes` there is `Session::stats` transport totals.
 
-The reservation is a guard installed when `supervise` begins, released by the proposed `on_end` callback once, on peer close, lease end, and drain. Handshake timeout, policy refusal, and cancellation before acceptance never take a slot. The same guard covers expiry because supervise already closes on `lease.ended`.
-
-Iroh owns setup and `run` locally (`iroh_sessions.rs` 91–175). The guard is taken after `decide_within` succeeds and the session handshake has returned, and is dropped on every `run` exit, including `session.abort` on shutdown or expiry. A policy rejection closes the handshake and does not take a slot.
+The reservation is the admission guard in the next section, not a counter in the decider and not a single `on_end` callback. Pending setup consumes a slot. A handshake that never reaches the reserve does not.
 
 Check-then-increment of the session count happens under the owner mutex inside that guard's constructor. Over `MJOLNIR_RELAY_MAX_SESSIONS`, refuse this connection with `tenant_limited`. Do not mark the token invalid. Other connections stay, including another tenant's and a shared origin. A refused setup is not inserted.
 
@@ -105,31 +103,65 @@ residue = min(capacity, residue + add)
 
 `bps * elapsed_ms` uses a widening or checked multiply. Elapsed time comes from a monotonic clock. A session never refills another session's bucket except through this shared owner residue.
 
-Reserve runs under that mutex before the model commits the bytes. A reserve that does not fit refuses the whole chunk, datagram, or frame. It does not write it, does not debit residue, and does add the refused size to the dropped counter. The session whose own reserve failed is then closed with `tenant_limited`. Other sessions of that owner stay up until one of their own reserves fails. New sessions and new pulls from that owner are refused while residue is 0. A frame larger than `capacity` fails its reserve, is not charged, and closes that session.
+The size unit is a chunk, because ingress commits chunks of a frame. Reserve runs before the chunk can enter the model or the writer handoff. A chunk larger than remaining credit, including a chunk larger than `capacity`, is rejected whole: residue unchanged, dropped counter increased by that chunk, and that session closed with `tenant_limited`. The caller does not wait for a reservation larger than capacity. Other sessions stay up until one of their own reserves fails. New sessions and new pulls are refused while residue is 0.
 
-Ingress overshoot of accepted bytes is 0, because `reserve_ingress` runs before `write_deferred` writes the chunk. Egress overshoot of settled bytes is 0 only because `reserve_egress` runs before the writer accepts the payload and `release_egress` returns reset or lost bytes that were reserved and not settled. `Delivery::deliver` alone can settle many queued frames in one acknowledgement, so an ack-only hook has no one-frame bound. This contract does not claim one. `settle_egress` debits nothing; the reserve already did. It adds the settled count to the cumulative. A settle after close is still recorded. It is not dropped on the floor and it is not double-charged.
+A frame larger than `capacity` is not promised to be wholly unwritten. Earlier chunks of that frame may already have been accepted. Later chunks reserve on their own. The spike must cover a valid large frame, partial acceptance then exhaustion, and one chunk larger than the burst.
 
-Discarded payload is not billed. Attempted bytes that never reserved are not billed.
+Zero overshoot means no accepted payload without a prior quota reservation. It is not a bound on UDP bytes and not a bound on bytes settled inside one wall-clock interval. The rate envelope is applied when the reserve is taken. A later acknowledgement can settle several earlier reservations in one burst. Acknowledgements do not pace bytes that were already handed to the transport.
 
-A known transfer of `N` payload bytes that completes without a close yields owner ingress `N` and, for each relay reader session, egress `N`. `N` plus one is not an allowance. The account is not the UDP size.
+Egress reserve happens before `coding/writer.rs` `poll_write` / `poll_flush` hand payload to the transport, or before the first byte of a frame range can enter either path. `Delivery::deliver` is later. `Billing::poll` treats Delivered, Sent, and a transport that reports only that it took the bytes, as observed delivery. That is not a claim of universal peer receipt. Settlement adds the observed byte count to the delivered cumulative exactly once and does not debit residue again. The reserve already took the credit.
 
-While the upstream observer does not exist, this bound is the contract the patch must meet. It is not a measured local result.
+For each reservation, `reserved = settled + terminally_released + outstanding`. Release returns only the unsettled remainder and clamps residue at capacity after a concurrent refill. It does not subtract from the settled cumulative. Outstanding reservations survive repeated Pending polls, partial writes, `with_version`, transfer into `Closing`, cancellation, and session closure. Each reservation belongs to one writer range, so multiplexed streams cannot settle or refund each other. A late observation keeps the accounting `Arc` after the session slot is released.
+
+`Closing::drop` only samples settlement. Dropping it does not reset a finished stream, and that stream can still deliver. `Writer::drop` samples and then resets. Neither drop is evidence that unobserved bytes were never delivered. A FIN or a drop does not refund by itself. The spike must show a terminal observation for late delivery, or the counter is defined as delivery observed at this transport boundary and any still-outstanding reservation is held until that observation or a confirmed reset of that same range. The implementation must not refund a range and later settle the same bytes.
+
+Ingress reserve happens before `write_deferred` calls `write_chunk`. The accepted-ingress cumulative is incremented only after `write_chunk` succeeds. A failed write refunds that reservation once. A reserve that returned true is not itself accepted model bytes.
+
+`is_tracked` must not drop a registry-free observer. Billing is enabled by an explicit registry-free predicate. The observer is attached through the existing origin and session path and does not construct a broadcast `Registry`.
+
+The callback receives a length, a direction or kind, and an already bound account. It receives no payload buffer, credential, track name, or query string. It does not log, write, await, or mutate the model or the session while a model lock is held. `datagram::push` runs under the datagram state lock, so the quota primitive is not called inside that lock. The lock order is: owner quota mutex, then model locks, never the reverse. The primitive is synchronous and non-reentrant. Session close is scheduled after those locks are released, through a weak handle. The observer must not hold a strong `Session` that holds the observer. Export copies the bounded rows, drops the mutex, and only then serializes.
+
+The cost of this hook is an unmeasured hypothesis. It is not established as one `Arc` and one virtual call at seven sites.
+
+A known transfer of `N` payload bytes that completes with every reservation settled and none released yields owner ingress `N` and, for each relay reader session, egress `N`. `N` plus one is not an allowance. The account is not the UDP size. Until the scratch spike proves the reservation boundary, this remains the contract, not a measured result.
+
+## Admission
+
+WebTransport does not become a tenant session inside `spawn_web_decider`, and one `on_end` callback on `supervise` is not sufficient. The hook is a fallible admission context at the verified-grant boundary: a registry-free observer plus an owned session reservation. Setup carries that context into supervision. The reservation is taken before SETUP OK. Pending setup counts against `MJOLNIR_RELAY_MAX_SESSIONS`. Setup timeout, cancellation, error, drain, and ordinary close release it once, from a `Drop` guard owned by the setup future, not from a callback placed on some branches. `supervise` still waits for the transport close and the end report. The session slot is released at that chosen point. It is not held until every observer `Arc` dies, because a late byte settlement may still hold an `Arc`.
+
+Iroh uses the same guard kind. It reserves after `decide_within` succeeds and holds the guard across `.ok()` and `run`. A policy rejection before that reserve takes no slot.
+
+A pull is a fallible check before an accepted subscribe or fetch is exposed. Per-operation guards aggregate. The session counts as one pull while any subscribe or any in-flight fetch is held, including a datagram subscription and a coalesced fetch. Ending the last subscribe does not free the pull while a fetch from that session is still open, and the reverse is also true. `Scope::subscribe` is infallible today and `Scope::fetch` has no end event. The proposed guard replaces that shape. Partial cancellation, failed setup, and a first subscribe racing a last cancellation take the same owner mutex.
 
 ## Mint order
 
-Today's `issue/1` order stands through owner resolution: principal, room segment, participant segment, ttl, kind, read env, configured, clamp ttl, owner. Limits-config failure is next, before `key_mode` and `load_key`: flag on and a required number missing, zero, or unparsable yields 503 `relay_unavailable`, no reserve, no key.
+Today's `issue/1` order stands through owner resolution: principal, room segment, participant segment, ttl, kind, read env, configured, clamp ttl, owner. Limits-config failure is next, before any quota or key work: flag on and a required number missing, zero, or unparsable yields 503 `relay_unavailable`, no reserve, no key.
 
-Otherwise reserve one success token under the owner mutex. If residue cannot spare it, 429 `mint_limited`, no key. If this owner's in-flight sign count is already `MJOLNIR_RELAY_MINT_INFLIGHT`, 503 `mint_busy`, and release the success token once. Otherwise increment in-flight, then `key_mode`, `load_key`, and `sign`.
+Two budgets are separate. The success budget is `MJOLNIR_RELAY_MINT_PER_MIN` (trial 120) per minute, burst equal to that number. The failure-attempt budget is `MJOLNIR_RELAY_MINT_FAIL_PER_MIN` (trial 60) per minute, burst `MJOLNIR_RELAY_MINT_FAIL_BURST` (trial 10). Both are checked before `key_mode` and `load_key`. A refusal from either budget is 429 `mint_limited` or 429 `mint_attempt_limited` and does not reserve the other budget.
 
-Signature success commits the token (it stays spent) and decrements in-flight once. Key read failure, sign failure, and caller cancellation release the success token once and decrement in-flight once. A second release is a no-op for that attempt. Release returns the token to residue. It does not add a second token if a refill ran during the attempt. The mutex that refills is the mutex that reserves and releases.
+In-flight sign work is also gated before the key read, atomically with the success token so a busy refusal does not reserve and then refund. Per owner the cap is `MJOLNIR_RELAY_MINT_INFLIGHT` (trial 4). Process-wide it is `MJOLNIR_RELAY_MINT_INFLIGHT_GLOBAL` (trial 32). Over either cap the response is 503 `mint_busy` and neither token nor attempt is consumed.
 
-A failed mint does not consume a success token. The in-flight cap is what stops a broken signer from unbounded key and sign work. Open and protected mints share the owner bucket. Existing 400, 403, and 503 answers that already fire before owner resolution still win, and they do not reserve.
+The attempt budget is taken only when key work starts. Success spends a success token and does not spend an attempt. Key-read failure, sign failure, and caller cancellation spend the attempt (already taken), release the success token once, and decrement in-flight once. A second release does not increase residue. Release returns only that reserved success token. A refill during the attempt does not add a second token. The same mutex refills, reserves, and releases.
+
+A monitored owner guard, not only the `issue/1` stack frame, holds the in-flight count. Caller death and process exit release it once. Putting the bucket in `mint.ex` does not remove that monitor.
+
+Open and protected mints share the owner. Existing 400, 403, and 503 answers before owner resolution still win and do not reserve.
+
+When a later mint call sees a new valid rate, residue is refilled at the old rate up to the transition instant, then clamped to the new capacity if the capacity fell, and outstanding success reservations are kept. Later refill uses the new rate. Fractional credit is the leftover numerator from `bps`-style integer division of the mint interval; it is not discarded and it is not rounded up into a whole token. Flag off stops new enforcement and does not delete rows or residue. Flag on again uses those rows. It does not allocate a fresh burst over a retained account. An in-flight completion applies its one reserved token against the capacity in force at completion, once. Shrinking `MJOLNIR_RELAY_MAX_OWNERS` or the in-flight caps does not evict. New owners and new attempts fail closed while the process is over the new cap. Attempts already in flight may finish.
+
+## Owner saturation
+
+`MJOLNIR_RELAY_MAX_OWNERS` trial 4096 is a reversible policy, not a measured capacity. A new owner is refused when the map is full. Existing owners keep their residue and cumulatives. Rows are not evicted. The map can stay full until process restart even if every row is idle. A 60 second export does not free a slot. Operator recovery is a planned restart: a new generation, every quota reset, and relay sessions interrupted. That is not idle eviction. A later epoch, if one is ever added, keeps active guards on the epoch that admitted them and must not hand a reconnect a silent fresh burst.
 
 ## Export
 
-One bounded snapshot, not a ledger. Every 60 seconds, and once more at process shutdown, write a structured snapshot: process generation (new on each start), units (bytes, counts), each live owner row's cumulatives and residue, `rooms_collapsed`, whether the owner map is full, and `export_failures`. The fixture reads this snapshot. After a room slot is reused, the owner cumulatives still hold that room's bytes. A snapshot taken before replacement is the last record of the old root. The slot itself shows only the new root.
+Best-effort snapshots, not a ledger and not a durable promise. Every 60 seconds the process copies bounded rows, drops the quota mutex, and then serializes. A final snapshot is attempted on orderly shutdown. A hard kill can lose it.
 
-Export failure increments `export_failures` and leaves memory unchanged. The typed log may carry a snapshot. It does not carry per-byte events. Snapshots omit credentials, query strings, JWTs, and signing material. Restart zeroes accounts, empties the maps, and changes the generation. The snapshot says so by being a new generation with empty totals.
+One snapshot is paged into compact batches of at most 4 MiB. At most two snapshots may be pending. On backpressure the older pending snapshot is dropped and `export_failures` increments. Memory totals are unchanged. The typed log may carry a batch. It does not carry per-byte events. Batches omit credentials, query strings, JWTs, signing material, and payload.
+
+Owner rows are always in the snapshot: cumulatives, residue, `rooms_collapsed`, and whether the owner map is full. Room detail is included only for slots still held, each with a slot generation and a root no longer than 4096 bytes. A longer root is omitted from detail and still billed on the owner. A room that is born and replaced between snapshots is absent from room detail. Owner totals still hold its bytes. The snapshot does not promise a complete room history. 4096 owners times 64 roots is not emitted as one unbounded row set.
+
+The fixture reads a completed snapshot when one was produced. Restart zeroes accounts, empties the maps, and changes the generation.
 
 ## Cleanup
 
@@ -138,6 +170,15 @@ Export failure increments `export_failures` and leaves memory unchanged. The typ
 - Restart zeroes everything.
 - Emergency key revoke still drops every session on the host. This node does not change that. End guards run as those sessions die.
 
+## Phases
+
+Architecture acceptance of this amended contract is not permission to edit relay product. The unavailable public API at pin `4a6f52248` stays proved. The positive hook is unproved.
+
+1. This amendment.
+2. After accept, mint accounting and local Iroh session admission may be implemented behind the disabled flag. They do not prove bandwidth, pulls, or bytes. WebTransport session admission still needs the embedder admission context.
+3. An isolated scratch patch of the dependency may be used to probe the hook. It is not a production pin move, not a `native/vendor` edit, and not an upstream publication. Whether that patch is carried long term is a later decision. The orchestrator allows the scratch probe. It does not allow product integration before the amended contract is accepted.
+4. Only a spike that proves the boundary may pin a dependency and implement relay payload buckets.
+
 ## Out of scope
 
-Implementing the observer, editing moq, relay product, roster, page, mint code, per-participant kick, a durable bill, Prometheus, changing `INGEST_CAP_BPS`, and TURN class `c2`.
+Relay product, roster, page, a production moq pin move, `native/vendor`, upstream publication, per-participant kick, a durable bill, Prometheus, changing `INGEST_CAP_BPS`, and TURN class `c2`.

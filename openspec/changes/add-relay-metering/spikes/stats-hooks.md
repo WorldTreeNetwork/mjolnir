@@ -67,3 +67,5 @@ WebTransport reservation cannot be a counter in `spawn_web_decider`. The smalles
 Cost if both patches land: the observer trait and the seven call sites above in moq-net, plus one callback argument in moq-relay `supervise`. No new authenticator, no registry, no per-byte log.
 
 Until those patches exist, the two-track fixture is not evidence. This file is the evidence that the pin does not provide the hook.
+
+Review of `8c8ebe42` keeps that negative result and tightens the hook the scratch probe must show. Reserve before `write_chunk` and before `poll_write` / `poll_flush`. Commit ingress only after the write succeeds. Settle observed delivery once per writer range. Refund only a confirmed remainder. Do not treat `Closing::drop` or `Writer::drop` as proof of non-delivery. Delegated datagrams bill at the wire handoff, not also at `poll_recv`. `is_tracked` must not discard a registry-free observer. Do not call the quota primitive under the datagram state lock. WebTransport needs an admission context from the verified grant, not only an `on_end` callback. The cost is unmeasured. The probe stays out of `native/vendor` and does not move the production pin.
