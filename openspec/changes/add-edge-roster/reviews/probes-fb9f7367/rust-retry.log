@@ -1,0 +1,511 @@
+    Blocking waiting for file lock on build directory
+warning: method `causes` is never used
+   --> /tmp/roster-review-fb9f7367.1XMAhw/native/vendor/moq-webrtc/src/keyframe.rs:277:9
+    |
+124 | impl Gate {
+    | --------- method in this implementation
+...
+277 |     pub fn causes(&self) -> u8 {
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `moq-webrtc` (lib) generated 1 warning
+   Compiling mjolnir-relay v0.1.0 (/tmp/roster-review-fb9f7367.1XMAhw/native/mjolnir_relay)
+warning: unused import: `HeaderMap`
+  --> src/roster.rs:15:18
+   |
+15 | use axum::http::{HeaderMap, HeaderValue, StatusCode};
+   |                  ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Op`
+  --> src/roster.rs:21:37
+   |
+21 | use crate::edge::{AdmitError, Edge, Op};
+   |                                     ^^
+
+warning: variable does not need to be mutable
+    --> src/edge.rs:1459:13
+     |
+1459 |         let mut reservation = self.acquire(&pre.token, exp, &deadline).await?;
+     |             ----^^^^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `generation`
+    --> src/edge.rs:1564:47
+     |
+1564 |     fn remove_roster_seat(&self, token: &str, generation: u64, stop: &Arc<PendingStop>) {
+     |                                               ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_generation`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Opened` is never constructed
+   --> src/roster.rs:471:19
+    |
+471 | pub(crate) struct Opened {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `mjolnir-relay` (lib) generated 5 warnings (run `cargo fix --lib -p mjolnir-relay` to apply 4 suggestions)
+warning: unused variable: `other`
+   --> tests/review_roster.rs:106:9
+    |
+106 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:125:9
+    |
+125 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:126:9
+    |
+126 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:183:9
+    |
+183 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:203:9
+    |
+203 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `published`
+   --> tests/review_roster.rs:207:9
+    |
+207 |     let published = mjolnir_relay::moq_session::dial(
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_published`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:251:9
+    |
+251 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:271:9
+    |
+271 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `published`
+   --> tests/review_roster.rs:275:9
+    |
+275 |     let published = mjolnir_relay::moq_session::dial(
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_published`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:327:9
+    |
+327 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:347:9
+    |
+347 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:404:9
+    |
+404 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:424:9
+    |
+424 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:476:9
+    |
+476 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:495:9
+    |
+495 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:496:9
+    |
+496 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `published`
+   --> tests/review_roster.rs:500:9
+    |
+500 |     let published = mjolnir_relay::moq_session::dial(
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_published`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:572:9
+    |
+572 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:630:9
+    |
+630 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:649:9
+    |
+649 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:650:9
+    |
+650 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:706:9
+    |
+706 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:725:9
+    |
+725 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:726:9
+    |
+726 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: `mjolnir-relay` (test "review_roster") generated 24 warnings (run `cargo fix --test "review_roster" -p mjolnir-relay` to apply 24 suggestions)
+warning: unused variable: `n`
+    --> src/edge.rs:2756:17
+     |
+2756 |             let n = me.flushes.fetch_add(1, Ordering::SeqCst);
+     |                 ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3298:9
+     |
+3298 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3317:9
+     |
+3317 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3318:9
+     |
+3318 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3377:9
+     |
+3377 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3396:9
+     |
+3396 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3397:9
+     |
+3397 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3458:9
+     |
+3458 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3477:9
+     |
+3477 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3478:9
+     |
+3478 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3537:9
+     |
+3537 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3556:9
+     |
+3556 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3557:9
+     |
+3557 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3616:9
+     |
+3616 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3635:9
+     |
+3635 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3636:9
+     |
+3636 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3697:9
+     |
+3697 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3716:9
+     |
+3716 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3717:9
+     |
+3717 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3776:9
+     |
+3776 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3795:9
+     |
+3795 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3796:9
+     |
+3796 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3855:9
+     |
+3855 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3874:9
+     |
+3874 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3875:9
+     |
+3875 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3936:9
+     |
+3936 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3955:9
+     |
+3955 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3956:9
+     |
+3956 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: function `read_until` is never used
+    --> src/edge.rs:3235:10
+     |
+3235 | async fn read_until(stream: &mut TcpStream, needle: &str, budget: Duration) -> String {
+     |          ^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Opened` is never constructed
+   --> src/roster.rs:471:19
+    |
+471 | pub(crate) struct Opened {
+    |                   ^^^^^^
+
+warning: `mjolnir-relay` (lib test) generated 34 warnings (4 duplicates) (run `cargo fix --lib -p mjolnir-relay --tests` to apply 28 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 15s
+     Running unittests src/lib.rs (native/mjolnir_relay/target/debug/deps/mjolnir_relay-9727deda66c6b34b)
+
+running 71 tests
+test edge::review_capacity::review_pending_dials_reserve_only_four_roster_slots ... ok
+test edge::tests::ack_expiry_removes_the_token_and_leaves_the_other ... ok
+test edge::tests::admit_open_mint_shape_does_not_dial_and_refuses_protected_and_wide ... ok
+test edge::tests::cancelled_waiter_does_not_stick_a_ref ... ok
+test edge::tests::candidate_timeout_keeps_the_other_token ... ok
+test edge::tests::concurrent_posts_share_one_dial_and_a_later_acquire_dials_again ... ok
+test edge::tests::configured_origins_are_an_exact_list ... ok
+test edge::tests::drain_during_dial_does_not_register ... ok
+test edge::tests::drain_is_not_cleared_by_a_good_reload ... ok
+test edge::tests::first_acquire_past_exp_is_bad_token ... ok
+test edge::tests::foreign_broadcast_header_mismatch_and_closed_admissions_do_not_dial ... ok
+test edge::tests::http_flush_ack_keeps_session_after_close_and_failures_do_not ... ok
+test edge::tests::http_single_decode_and_admit_envelope ... ok
+test edge::tests::invalidated_pending_wakes_held_write_and_flush_without_abort ... ok
+test edge::tests::last_release_aborts_before_the_slot_is_reusable ... ok
+test edge::review_cancel_matrix::review_matrix_scalar_drain ... ok
+test edge::tests::parser_rejects_encoded_slash_backslash_and_dot_segments ... ok
+test edge::review_cancel_matrix::review_matrix_vectored_death ... ok
+test edge::review_cancel_matrix::review_matrix_flush_death ... ok
+test edge::review_cancel_matrix::review_matrix_scalar_death ... ok
+test edge::review_cancel_matrix::review_matrix_flush_drain ... ok
+test edge::review_cancel_matrix::review_matrix_vectored_drain ... ok
+test edge::tests::roster_over_the_http1_adapter_is_not_missing ... ok
+test edge::tests::roster_route_answers_without_a_relay ... ok
+test edge::tests::pipelined_second_response_failure_keeps_the_first_ack ... ok
+test edge::tests::rejected_leader_keeps_waiter_reservation ... ok
+test edge::tests::paused_setup_bound_cancels_only_the_candidate_and_the_http_task ... ok
+test edge::tests::settled_tickets_do_not_accumulate_on_a_keepalive ... ok
+test edge::tests::ttl_ceiling_is_the_snapshot_value ... ok
+test edge::tests::pending_roster_dials_reserve_four_seats ... ok
+test edge::tests::untrusted_key_file_closes_admissions_and_keeps_old_keys ... ok
+test edge::tests::usable_video_rejects_port_zero_and_inactive ... ok
+test edge::tests::preexpiry_deadline_does_not_drop_incumbents ... ok
+test edge::tests::stale_deadline_drain_and_generation_do_not_start_at_ack ... ok
+test edge::tests::tombstone_horizon_reaps_without_another_delete ... ok
+test edge_http::deadline_tests::blocked_flush_wakes_when_the_roster_is_cancelled ... ok
+test edge::tests::stale_generation_cleanup_leaves_the_replacement ... ok
+test edge_http::deadline_tests::blocked_scalar_write_wakes_when_the_roster_is_cancelled ... ok
+test edge::tests::two_legs_one_token_one_dial_and_delete_matrix ... ok
+test edge::tests::last_release_closes_the_real_relay_connection ... ok
+test edge_http::deadline_tests::blocked_vectored_write_wakes_when_the_roster_is_cancelled ... ok
+test edge_http::review_probes::review_read_eof_has_no_direct_gate_signal ... ok
+test edge_http::review_watcher_new::review_watcher_drop_releases_dup_fds ... ok
+test roster::review_bounds_new::review_live_framed_bytes_and_unflushed_are_charged ... ok
+test roster::review_bounds_new::review_snapshot_is_separate_from_live_byte_budget ... ok
+test roster::review_bounds_new::review_unflushed_snapshot_is_not_a_live_frame ... ok
+test roster::tests::an_unflushed_snapshot_is_not_one_of_the_thirty_two_live_frames ... ok
+test edge_http::deadline_tests::blocked_flush_wakes_at_the_enqueue_deadline ... ok
+test roster::tests::delta_cap_holds_one_escaped_suffix ... ok
+test roster::tests::identity_keeps_inner_dot_and_utf8 ... ok
+test roster::tests::live_bytes_stay_charged_until_flush ... ok
+test roster::tests::sixty_fifth_member_does_not_fit ... ok
+test roster::tests::snapshot_budget_does_not_spend_the_live_byte_allowance ... ok
+test tests::a_key_file_that_becomes_readable_is_picked_up ... ok
+test tests::elixir_eddsa_token_verifies ... ok
+test tests::group_writable_key_file_is_refused ... ok
+test tests::key_directory_writable_by_others_is_refused ... ok
+test tests::loader_rejects_a_disallowed_algorithm ... ok
+test tests::loader_rejects_a_key_with_no_kid ... ok
+test tests::loader_rejects_a_private_key_an_empty_set_and_a_duplicate_kid ... ok
+test tests::refuses_missing_expiry_bad_owner_ticket_and_other_key ... ok
+test tests::room_rooted_token_isolates_rooms_and_participants_on_both_deciders ... ok
+test edge_http::deadline_tests::blocked_scalar_write_wakes_at_the_enqueue_deadline ... ok
+test edge_http::deadline_tests::blocked_vectored_write_wakes_at_the_enqueue_deadline ... ok
+test edge_http::review_probes::review_blocked_flush_wakes_at_deadline ... ok
+test edge_http::review_probes::review_blocked_scalar_write_wakes_at_deadline ... ok
+test edge_http::review_probes::review_blocked_vectored_write_wakes_at_deadline ... ok
+test roster::tests::armed_deadline_wakes_without_another_poll ... ok
+test edge::review_cancel_matrix::review_matrix_flush_expiry ... ok
+test edge::review_cancel_matrix::review_matrix_scalar_expiry ... ok
+test edge::review_cancel_matrix::review_matrix_vectored_expiry ... ok
+
+test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.79s
+
+     Running tests/review_roster.rs (native/mjolnir_relay/target/debug/deps/review_roster-cf3a7b73ca04621b)
+
+running 9 tests
+test review_slow_body_retains_at_most_32_live_frames ... ok
+test review_held_http1_write_stops_on_eof ... ok
+test review_held_http1_write_stops_on_drain ... ok
+test review_five_concurrent_requests_hold_four_refs ... ok
+test review_narrow_actual_members_and_replacement ... ok
+test review_dropping_roster_drops_driver_but_keeps_shared_media_ref ... ok
+test review_initial_65_refused_and_live_65_invalidates ... ok
+test review_full_auth_and_real_sibling_isolation ... ok
+test review_idle_stream_sends_heartbeat ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.86s
+
+     Running tests/roster_bounds.rs (native/mjolnir_relay/target/debug/deps/roster_bounds-4878c30db2cf5b5d)
+
+running 3 tests
+test live_sixty_fifth_member_ends_before_it_is_authority ... ok
+test stalled_reader_is_observed_for_eight_seconds ... ok
+test idle_roster_emits_a_heartbeat_within_sixteen_seconds ... FAILED
+
+failures:
+
+---- idle_roster_emits_a_heartbeat_within_sixteen_seconds stdout ----
+
+thread 'idle_roster_emits_a_heartbeat_within_sixteen_seconds' (6489424) panicked at tests/roster_bounds.rs:268:5:
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    idle_roster_emits_a_heartbeat_within_sixteen_seconds
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.18s
+
+error: test failed, to rerun pass `--test roster_bounds`
+     Running tests/roster_http.rs (native/mjolnir_relay/target/debug/deps/roster_http-1b27fa2c21ef7a78)
+
+running 3 tests
+test hangup_is_per_socket_and_pipeline_bytes_stay ... ok
+test roster_snapshot_leave_isolation_and_fifth_slot ... ok
+test same_path_replacement_is_the_relay_restart ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.10s
+
+error: 1 target failed:
+    `--test roster_bounds`

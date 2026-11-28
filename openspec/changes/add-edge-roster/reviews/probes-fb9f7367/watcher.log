@@ -1,0 +1,235 @@
+warning: method `causes` is never used
+   --> /tmp/roster-review-fb9f7367.1XMAhw/native/vendor/moq-webrtc/src/keyframe.rs:277:9
+    |
+124 | impl Gate {
+    | --------- method in this implementation
+...
+277 |     pub fn causes(&self) -> u8 {
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `moq-webrtc` (lib) generated 1 warning
+warning: unused import: `HeaderMap`
+  --> src/roster.rs:15:18
+   |
+15 | use axum::http::{HeaderMap, HeaderValue, StatusCode};
+   |                  ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Op`
+  --> src/roster.rs:21:37
+   |
+21 | use crate::edge::{AdmitError, Edge, Op};
+   |                                     ^^
+
+warning: variable does not need to be mutable
+    --> src/edge.rs:1459:13
+     |
+1459 |         let mut reservation = self.acquire(&pre.token, exp, &deadline).await?;
+     |             ----^^^^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `generation`
+    --> src/edge.rs:1564:47
+     |
+1564 |     fn remove_roster_seat(&self, token: &str, generation: u64, stop: &Arc<PendingStop>) {
+     |                                               ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_generation`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `n`
+    --> src/edge.rs:2756:17
+     |
+2756 |             let n = me.flushes.fetch_add(1, Ordering::SeqCst);
+     |                 ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3298:9
+     |
+3298 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3317:9
+     |
+3317 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3318:9
+     |
+3318 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3377:9
+     |
+3377 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3396:9
+     |
+3396 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3397:9
+     |
+3397 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3458:9
+     |
+3458 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3477:9
+     |
+3477 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3478:9
+     |
+3478 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3537:9
+     |
+3537 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3556:9
+     |
+3556 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3557:9
+     |
+3557 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3616:9
+     |
+3616 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3635:9
+     |
+3635 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3636:9
+     |
+3636 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3697:9
+     |
+3697 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3716:9
+     |
+3716 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3717:9
+     |
+3717 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3776:9
+     |
+3776 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3795:9
+     |
+3795 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3796:9
+     |
+3796 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3855:9
+     |
+3855 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3874:9
+     |
+3874 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3875:9
+     |
+3875 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+    --> src/edge.rs:3936:9
+     |
+3936 |     let other = format!("t/{other_owner}/~open/roster");
+     |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+    --> src/edge.rs:3955:9
+     |
+3955 |     let addr = listener.local_addr().unwrap();
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+    --> src/edge.rs:3956:9
+     |
+3956 |     let edge_refs = Arc::clone(&edge);
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: function `read_until` is never used
+    --> src/edge.rs:3235:10
+     |
+3235 | async fn read_until(stream: &mut TcpStream, needle: &str, budget: Duration) -> String {
+     |          ^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Opened` is never constructed
+   --> src/roster.rs:471:19
+    |
+471 | pub(crate) struct Opened {
+    |                   ^^^^^^
+
+warning: `mjolnir-relay` (lib test) generated 34 warnings (run `cargo fix --lib -p mjolnir-relay --tests` to apply 32 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.39s
+     Running unittests src/lib.rs (native/mjolnir_relay/target/debug/deps/mjolnir_relay-9727deda66c6b34b)
+
+running 1 test
+test edge_http::review_watcher_new::review_watcher_drop_releases_dup_fds ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 70 filtered out; finished in 0.02s
+

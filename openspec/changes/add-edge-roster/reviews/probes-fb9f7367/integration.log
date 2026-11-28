@@ -1,0 +1,77 @@
+warning: method `causes` is never used
+   --> /tmp/roster-review-fb9f7367.1XMAhw/native/vendor/moq-webrtc/src/keyframe.rs:277:9
+    |
+124 | impl Gate {
+    | --------- method in this implementation
+...
+277 |     pub fn causes(&self) -> u8 {
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `moq-webrtc` (lib) generated 1 warning
+warning: unused import: `HeaderMap`
+  --> src/roster.rs:15:18
+   |
+15 | use axum::http::{HeaderMap, HeaderValue, StatusCode};
+   |                  ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Op`
+  --> src/roster.rs:21:37
+   |
+21 | use crate::edge::{AdmitError, Edge, Op};
+   |                                     ^^
+
+warning: variable does not need to be mutable
+    --> src/edge.rs:1459:13
+     |
+1459 |         let mut reservation = self.acquire(&pre.token, exp, &deadline).await?;
+     |             ----^^^^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `generation`
+    --> src/edge.rs:1564:47
+     |
+1564 |     fn remove_roster_seat(&self, token: &str, generation: u64, stop: &Arc<PendingStop>) {
+     |                                               ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_generation`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Opened` is never constructed
+   --> src/roster.rs:471:19
+    |
+471 | pub(crate) struct Opened {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `mjolnir-relay` (lib) generated 5 warnings (run `cargo fix --lib -p mjolnir-relay` to apply 4 suggestions)
+   Compiling mjolnir-relay v0.1.0 (/tmp/roster-review-fb9f7367.1XMAhw/native/mjolnir_relay)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.95s
+     Running tests/edge_tls.rs (native/mjolnir_relay/target/debug/deps/edge_tls-5922c020ec23e17a)
+
+running 1 test
+test verified_root_dials_and_a_foreign_root_does_not ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+
+     Running tests/iroh_expiry.rs (native/mjolnir_relay/target/debug/deps/iroh_expiry-bc22dec14381ecb4)
+
+running 1 test
+test iroh_session_closes_when_the_token_expires ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.27s
+
+     Running tests/webtransport.rs (native/mjolnir_relay/target/debug/deps/webtransport-94533f6858f0b7bb)
+
+running 2 tests
+test moq_net_at_this_revision_takes_no_in_band_tokens ... ok
+test tokenless_webtransport_is_refused_and_sigterm_stops_a_second_session ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+

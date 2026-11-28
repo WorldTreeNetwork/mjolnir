@@ -1,0 +1,207 @@
+   Compiling moq-webrtc v0.3.12 (/tmp/roster-review-fb9f7367.1XMAhw/native/vendor/moq-webrtc)
+warning: method `causes` is never used
+   --> /tmp/roster-review-fb9f7367.1XMAhw/native/vendor/moq-webrtc/src/keyframe.rs:277:9
+    |
+124 | impl Gate {
+    | --------- method in this implementation
+...
+277 |     pub fn causes(&self) -> u8 {
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `moq-webrtc` (lib) generated 1 warning
+   Compiling mjolnir-relay v0.1.0 (/tmp/roster-review-fb9f7367.1XMAhw/native/mjolnir_relay)
+warning: unused import: `HeaderMap`
+  --> src/roster.rs:15:18
+   |
+15 | use axum::http::{HeaderMap, HeaderValue, StatusCode};
+   |                  ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Op`
+  --> src/roster.rs:21:37
+   |
+21 | use crate::edge::{AdmitError, Edge, Op};
+   |                                     ^^
+
+warning: variable does not need to be mutable
+    --> src/edge.rs:1459:13
+     |
+1459 |         let mut reservation = self.acquire(&pre.token, exp, &deadline).await?;
+     |             ----^^^^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `generation`
+    --> src/edge.rs:1564:47
+     |
+1564 |     fn remove_roster_seat(&self, token: &str, generation: u64, stop: &Arc<PendingStop>) {
+     |                                               ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_generation`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Opened` is never constructed
+   --> src/roster.rs:471:19
+    |
+471 | pub(crate) struct Opened {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `mjolnir-relay` (lib) generated 5 warnings (run `cargo fix --lib -p mjolnir-relay` to apply 4 suggestions)
+warning: unused variable: `other`
+   --> tests/review_roster.rs:106:9
+    |
+106 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:125:9
+    |
+125 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:126:9
+    |
+126 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:183:9
+    |
+183 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:203:9
+    |
+203 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `published`
+   --> tests/review_roster.rs:207:9
+    |
+207 |     let published = mjolnir_relay::moq_session::dial(
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_published`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:251:9
+    |
+251 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:271:9
+    |
+271 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `published`
+   --> tests/review_roster.rs:275:9
+    |
+275 |     let published = mjolnir_relay::moq_session::dial(
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_published`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:327:9
+    |
+327 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:347:9
+    |
+347 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:404:9
+    |
+404 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:424:9
+    |
+424 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:476:9
+    |
+476 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:495:9
+    |
+495 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:496:9
+    |
+496 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `published`
+   --> tests/review_roster.rs:500:9
+    |
+500 |     let published = mjolnir_relay::moq_session::dial(
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_published`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:572:9
+    |
+572 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:630:9
+    |
+630 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:649:9
+    |
+649 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:650:9
+    |
+650 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:706:9
+    |
+706 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:725:9
+    |
+725 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `edge_refs`
+   --> tests/review_roster.rs:726:9
+    |
+726 |     let edge_refs = Arc::clone(&edge);
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_edge_refs`
+
+rustc-LLVM ERROR: IO failure on output stream: No space left on device
+warning: `mjolnir-relay` (test "review_roster") generated 24 warnings (run `cargo fix --test "review_roster" -p mjolnir-relay` to apply 24 suggestions)
+error: could not compile `mjolnir-relay` (test "review_roster"); 24 warnings emitted
+
+Caused by:
+  process didn't exit successfully: `/Users/dukejones/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc --crate-name review_roster --edition=2021 tests/review_roster.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 -C split-debuginfo=unpacked --test --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=8a22a688d4e7fb7e -C extra-filename=-cf3a7b73ca04621b --out-dir /Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps -C incremental=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/incremental -L dependency=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps --extern anyhow=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libanyhow-aa65078f73108188.rlib --extern axum=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libaxum-ee71baa01c79c0b6.rlib --extern base64=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libbase64-e4532c73ad546e3b.rlib --extern bs58=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libbs58-944d9a6c9d8adbe8.rlib --extern bytes=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libbytes-b46eaed98c5e8b8a.rlib --extern hex=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libhex-ce021e0d3a439a1a.rlib --extern http_body=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libhttp_body-32dfc2a9ad9fdd51.rlib --extern http_body_util=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libhttp_body_util-a6ad1f2542bafbfa.rlib --extern hyper=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libhyper-260024f967b7bbce.rlib --extern hyper_util=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libhyper_util-02523d6fe805abcc.rlib --extern iroh=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libiroh-0c6d156b5d75e7ca.rlib --extern iroh_live=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libiroh_live-ab8c26698df79011.rlib --extern kio=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libkio-daeaf46c28257807.rlib --extern libc=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/liblibc-30e13b636e228b6a.rlib --extern mjolnir_relay=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libmjolnir_relay-bbf10c3709573df5.rlib --extern moq_auth=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libmoq_auth-13cc80203cf639cf.rlib --extern moq_ext_access=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libmoq_ext_access-45ce171c3007feb2.rlib --extern moq_net=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libmoq_net-f3f1cd4dbdc712e9.rlib --extern moq_pattern=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libmoq_pattern-fbf9492e907a5545.rlib --extern moq_relay=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libmoq_relay-d92708e2c88884e3.rlib --extern moq_tokio=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libmoq_tokio-7ba4a01474d39025.rlib --extern moq_transport_iroh=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libmoq_transport_iroh-003c19403d4b550d.rlib --extern moq_webrtc=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libmoq_webrtc-fe1c76740ffe3b46.rlib --extern pin_project_lite=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libpin_project_lite-6cb02fd955eb54d0.rlib --extern rcgen=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/librcgen-5ab0157a73292aeb.rlib --extern serde=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libserde-2d8b236bd96a3f7e.rlib --extern serde_json=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libserde_json-362e7366bb5c94f0.rlib --extern sha2=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libsha2-b711116c05ccc358.rlib --extern tempfile=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libtempfile-69598dacc234f776.rlib --extern tokio=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libtokio-b11e142ba486ef1f.rlib --extern tokio_util=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libtokio_util-6c8ebdace86fa724.rlib --extern tower=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libtower-76bc1a87c0a56bf2.rlib --extern tracing=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libtracing-e93abb539d7a8842.rlib --extern tracing_subscriber=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libtracing_subscriber-1b6b216b984a57a1.rlib --extern url=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/liburl-8e9be72182dffbd3.rlib --extern x509_parser=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/deps/libx509_parser-4803d2d19367aacc.rlib -L native=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/build/blake3-1274a69ba78837aa/out -L native=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/build/aws-lc-sys-2835047a0203d0d4/out -L native=/Users/dukejones/work/IdentiKey/mjolnir/native/mjolnir_relay/target/debug/build/ring-da34dbfec4c2d65f/out` (exit status: 101)

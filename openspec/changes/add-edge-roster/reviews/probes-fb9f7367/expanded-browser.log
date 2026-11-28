@@ -1,0 +1,50 @@
+✔ CRLF snapshot is consumed incrementally (1.34675ms)
+✔ standalone heartbeat does not invalidate authority (0.191833ms)
+✔ overlength path rejected (0.119375ms)
+✔ C1 control rejected (0.075333ms)
+✔ snapshot member admitted and played (17.33675ms)
+✔ live present admission creates a peer (1.104875ms)
+✔ reset aborts old response before retry (0.932792ms)
+✔ EOF progresses while per-peer admission is pending (1.345792ms)
+✔ invitation-owned peer survives roster reset (0.835458ms)
+✔ absent during held offer must prevent subsequent media POST (0.93125ms)
+✔ reset immediately retires held negotiation before retry timer fires (0.767625ms)
+✔ same-path replacement cannot adopt retired admission (0.675958ms)
+✔ old track callback cannot target same-path replacement attempt (0.775792ms)
+✔ UTF8 byte bound rejects a multibyte suffix above 4096 bytes (0.092042ms)
+✔ snapshot JSON cap is independent of parser framing allowance (0.31275ms)
+✔ delta JSON cap is independent of parser framing allowance (0.044792ms)
+✔ malformed order, shape, duplicate snapshot and duplicate members invalidate (0.084708ms)
+✔ EOF during incomplete UTF8 invalidates and aborts (1.302208ms)
+✖ old PC track callback cannot target a retry within the same path lease (1.24325ms)
+✔ full-root exact UTF8 byte and depth bounds, atomic snapshot validation (1.174833ms)
+✔ late answer headers clean only old session, replacement and invited peer survive (1.117083ms)
+✔ absence closes a pending PC synchronously and stale answer completion cannot replace the new peer (0.768584ms)
+✔ stale ICE event after absence cannot install or close replacement peer (0.757083ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 22
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 84.826708
+
+✖ failing tests:
+
+test at openspec/changes/add-edge-roster/reviews/probes-fb9f7367/browser.mjs:88:1
+✖ old PC track callback cannot target a retry within the same path lease (1.24325ms)
+  AssertionError [ERR_ASSERTION]: closed old PC emitted a stale track into replacement attempt
+  
+  2 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/openspec/changes/add-edge-roster/reviews/probes-fb9f7367/browser.mjs:95:9)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 2,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
