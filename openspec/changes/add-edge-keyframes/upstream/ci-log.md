@@ -105,7 +105,9 @@ The host can open the cache once a name is supplied. `curl --resolve cache.nixos
 
 `docker run --dns 1.1.1.1` is container-only. Its `resolv.conf` is `nameserver 1.1.1.1`. `getent` then returned Fastly addresses for `cache.nixos.org`, `20.169.109.160` for `github.com`, and GitHub raw addresses. No host resolv.conf, firewall, or Docker daemon change.
 
-With that flag, `--accept-flake-config`, and a root-owned copy of `/tmp/moq-ci-8365537e`, `nix develop` unpacked the locked GitHub inputs and copied store paths from `https://cache.nixos.org` and `https://nix.moq.dev` (including `rust-std-1.98.1`). A 70 s budget exited 124 while still copying. The container was `--rm`, so that store is gone. `just ci` was not run. The next run needs a persisted container `/nix` (a `/tmp` volume, not a host daemon) and a quiet disk: this fetch left Framework load around 14 from btrfs and kcryptd. Rust for the host path stays `/tmp/rust-1.98.1-root/bin`. `CI_STRICT` stays set.
+The first `--dns 1.1.1.1` develop copied store paths until a 70 s budget exited 124, and `--rm` discarded that store.
+
+The replacement is `upstream/nix-ci-container.sh`. It keeps `/nix` on `/tmp/moq-nix-store`, limits the container to 2 CPUs, 8 GiB, and blkio weight 100, and runs detached (`docker run -d`) so a dropped SSH session does not kill it. `HOME=/nix/home` and `USER=root` are required: `nix.sh` does nothing when `USER` is empty, and the profile is not `/root/.nix-profile`. Two starts exited before develop for that reason. The store was kept. The third start, container `f7b8871204b7`, was still `Up` at 22:12:30Z with `nix (Nix) 2.31.2` unpacking the locked inputs and copying from `cache.nixos.org`. Log: `/tmp/moq-nix-store/ci.log`. Command inside the shell: `nix develop --accept-flake-config --command just ci --all`. That run has not finished. `CI_STRICT` is set by the `just ci` recipe. Rust for a host-path run stays `/tmp/rust-1.98.1-root/bin`.
 
 ## What was run
 

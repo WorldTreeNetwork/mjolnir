@@ -1,0 +1,45 @@
+#!/bin/bash
+# Detached upstream CI in a disposable container. The Nix store is a task-owned
+# directory on the host tmpfs path /tmp/moq-nix-store, so a dropped SSH session
+# does not delete the download. Does not edit host DNS. Refuses to start a
+# second container of the same name.
+set -eu
+NAME=moq-ci-8365537e
+STORE=/tmp/moq-nix-store
+TREE=/tmp/moq-ci-8365537e
+NIXSRC=/tmp/nix-unpack/nix-2.31.2-x86_64-linux
+if docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
+  echo "already_present"
+  docker ps -a --filter "name=^${NAME}$" --format '{{.Names}} {{.Status}}'
+  exit 0
+fi
+test -f "$TREE/flake.nix"
+test -x "$NIXSRC/install"
+mkdir -p "$STORE"
+docker run -d --name "$NAME" \
+  --cpus=2 --memory=8g --memory-swap=8g --blkio-weight=100 \
+  --dns 1.1.1.1 \
+  -v "$STORE:/nix" \
+  -v "$TREE:/moq:ro" \
+  -v "$NIXSRC:/nixsrc:ro" \
+  -e NIX_CONFIG="$(printf '%s\n' 'build-users-group =' 'extra-experimental-features = nix-command flakes')" \
+  ubuntu:24.04 \
+  bash -lc 'exec >> /nix/ci.log 2>&1
+set -eu
+date -u +"START %Y-%m-%dT%H:%M:%SZ"
+mkdir -p /etc/nix /nix/src /nix/home
+printf "build-users-group =\nextra-experimental-features = nix-command flakes\n" > /etc/nix/nix.conf
+export HOME=/nix/home USER=root
+if ! [ -e "$HOME/.nix-profile/etc/profile.d/nix.sh" ]; then
+  (cd /nixsrc && ./install --no-daemon --yes --no-channel-add)
+fi
+. "$HOME/.nix-profile/etc/profile.d/nix.sh"
+export PATH="$HOME/.nix-profile/bin:$PATH"
+if ! [ -d /nix/src/.git ]; then
+  cp -a --no-preserve=ownership /moq/. /nix/src/
+fi
+cd /nix/src
+nix --version
+exec nix develop --accept-flake-config --command just ci --all
+'
+echo "started $NAME store=$STORE log=$STORE/ci.log"
