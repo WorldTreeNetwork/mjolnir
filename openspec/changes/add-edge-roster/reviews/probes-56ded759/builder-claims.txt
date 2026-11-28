@@ -1,0 +1,25 @@
+FACT: moq-lite-06 RouteKind::Restart emits absent then present for the same suffix while the old route is still up. Pin 4a6f522 instance.rs next_hop_lost. Repro: native/mjolnir_relay/tests/roster_http.rs same_path_replacement_is_the_relay_restart. Edge forwards both events. No debounce. A roster client may drop and re-admit that path and recover on the new present in the current generation. That is churn, not seamless continuity. The sibling publisher stays connected. The historical synthetic proof (spikes/finding.md replacement-while-covered events=[]) is a different case and is not this wire. The original no-leave acceptance is not universally proven.
+
+Steer: openspec/changes/add-edge-roster/steer.md 2026-11-28 lite-06 restart is wire churn. Socket EOF watcher is POLLHUP-only on a dup fd owned by File, per stream, no read. Empty GET body is not socket EOF. macOS readable+MSG_PEEK returned n=0 before the request and spun.
+
+Commit 56ded7592d68c09baa41a24b8a8bc50791f1bae6 on main, pushed. Bead stays open. Framework was not used. Slot stays released. No shared Brave was killed.
+
+Source sha256:
+roster.rs a30323a97aaa157c7b32c99e63814890f5e373dc3bb1444d07f9a13f687d28f0
+edge.rs 83958b980def9d9202debcb7131be47a766871b114899e65a6f69a3a7f4fb559
+edge_http.rs d9cad253c9862cb2c5a35d1c8d03af4bb42390e00f13c2d8a1c009be2da0fdd6
+room.js 791edb38271e49d0524936d2e24f10c04e8612c9d10cf9558b420acc269f99c0
+
+Sixteen findings, green on this tree:
+R1 queue through flush: roster_bounds live cap (presents <= 32) and the gate releases only on poll_flush Ready.
+R2 deadline: edge_http deadline_tests scalar write, vectored write, and flush, each woken with no socket progress. Stalled roster ends inside 8s.
+R3 snapshot and live admission: room.test.js snapshot members admitted and played; live present stores subscribe:path before the peer connection.
+R4 attempt identity: room generation tests (late camera stopped, previous timer does not close the new generation, teardown uses the admitting bearer).
+R5 parser: CRLF snapshot and comment heartbeat stay valid; overlong suffixes and C1 controls are not members. Wire status is 200 text/event-stream no-store.
+R6 seats and driver: pending dials reserve four seats; roster_snapshot_leave_isolation_and_fifth_slot returns roster_drives to 0 with the publisher still connected. Same-pool media is the publisher session, not a second claim of RTP playback.
+R7 heartbeat: idle_roster_emits_a_heartbeat_within_sixteen_seconds. Comment heartbeat does not invalidate the client.
+Replacement: same_path_replacement_is_the_relay_restart, bob stays connected. Contract narrowed in spec.md and design.md.
+Hangup: hangup_is_per_socket_and_pipeline_bytes_stay covers a wrong root then a roster on one socket, a sibling stream that still receives alice/extra, and the publisher session.
+Browser: three_browsers_discover_color_and_tone on local Brave. Discovered bob/cam left [201,51,118] right [31,160,156], audio peak 440 Hz rms 0.055, tracks audio+video live. Roster abort left invited alice connected. Alice leave went to width 0, caption waiting, bob still playing. Narrow and foreign saw no first-room tile. No hidden suffix.
+
+Relay suite on this commit: lib 47, roster_bounds 3, roster_http 3, plus the other crates' tests, 0 failed. Room npm 52 passed. Browser proof 1 passed in 24.59s.

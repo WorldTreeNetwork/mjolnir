@@ -1,0 +1,235 @@
+{
+  "steps": [
+    {
+      "name": "tiles",
+      "detail": {
+        "discovered": {
+          "path": "bob/cam",
+          "caption": "Playing.",
+          "width": 320
+        },
+        "invited": {
+          "path": "alice/cam",
+          "caption": "Playing.",
+          "width": 320
+        },
+        "all": [
+          {
+            "path": "alice/cam",
+            "caption": "Playing.",
+            "width": 320
+          },
+          {
+            "path": "bob/cam",
+            "caption": "Playing.",
+            "width": 320
+          }
+        ]
+      }
+    },
+    {
+      "name": "discovered-media",
+      "detail": {
+        "width": 320,
+        "height": 120,
+        "left": [
+          201,
+          51,
+          118,
+          255
+        ],
+        "right": [
+          31,
+          160,
+          156,
+          255
+        ],
+        "tracks": [
+          {
+            "kind": "audio",
+            "muted": false,
+            "enabled": true,
+            "readyState": "live"
+          },
+          {
+            "kind": "video",
+            "muted": false,
+            "enabled": true,
+            "readyState": "live"
+          }
+        ],
+        "mime": "video/webm;codecs=vp8,opus",
+        "bytes": 15156,
+        "elementMuted": false,
+        "playedTracks": [
+          "audio",
+          "video"
+        ],
+        "recState": "inactive",
+        "recError": "",
+        "rtp": [
+          {
+            "packets": 113,
+            "bytes": 9153,
+            "level": 0.05294961394085513,
+            "energy": 0.037283391847354165,
+            "seconds": 2.52999999999999,
+            "discarded": 0,
+            "lost": 0
+          },
+          {
+            "packets": 88,
+            "bytes": 7032,
+            "level": 0.0030518509475997192,
+            "energy": 0.009801564249687927,
+            "seconds": 2.06,
+            "discarded": 0,
+            "lost": 0
+          }
+        ],
+        "peak": 440,
+        "rms": 0.05543557382076072,
+        "samples": 43200
+      }
+    },
+    {
+      "name": "roster-abort",
+      "detail": {
+        "beforeAbort": [
+          {
+            "state": "connected",
+            "signaling": "stable"
+          },
+          {
+            "state": "connected",
+            "signaling": "stable"
+          },
+          {
+            "state": "connected",
+            "signaling": "stable"
+          }
+        ],
+        "during": [
+          {
+            "state": "connected",
+            "signaling": "stable"
+          },
+          {
+            "state": "connected",
+            "signaling": "stable"
+          },
+          {
+            "state": "connected",
+            "signaling": "stable"
+          }
+        ],
+        "invitedClosed": 0
+      }
+    },
+    {
+      "name": "invite-during-abort",
+      "detail": {
+        "inviteStill": true,
+        "tilesDuring": [
+          {
+            "path": "alice/cam",
+            "caption": "Playing.",
+            "width": 320
+          },
+          {
+            "path": "bob/cam",
+            "caption": "Playing.",
+            "width": 320
+          }
+        ]
+      }
+    },
+    {
+      "name": "roster-reconnect",
+      "detail": {
+        "bobBack": {
+          "path": "bob/cam",
+          "caption": "Playing.",
+          "width": 320
+        },
+        "tiles": [
+          {
+            "path": "alice/cam",
+            "caption": "Playing.",
+            "width": 320
+          },
+          {
+            "path": "bob/cam",
+            "caption": "Playing.",
+            "width": 320
+          }
+        ]
+      }
+    },
+    {
+      "name": "publisher-leave",
+      "detail": {
+        "afterLeave": [
+          {
+            "path": "alice/cam",
+            "caption": "Waiting — the other side must publish again.",
+            "width": 0
+          },
+          {
+            "path": "bob/cam",
+            "caption": "Playing.",
+            "width": 320
+          }
+        ],
+        "pcsBeforeLeave": 3,
+        "pcsAfterLeave": 3
+      }
+    },
+    {
+      "name": "renew",
+      "detail": {
+        "pcsBeforeRenew": 3,
+        "pcsAfterRenew": 5,
+        "status": "Replacing the connection…"
+      }
+    },
+    {
+      "name": "narrow",
+      "detail": {
+        "narrowTiles": []
+      }
+    },
+    {
+      "name": "cross-room",
+      "detail": {
+        "foreignTiles": [],
+        "foreignStatus": "In the room."
+      }
+    },
+    {
+      "name": "hidden",
+      "detail": {
+        "hidden": false,
+        "tiles": [
+          {
+            "path": "alice/cam",
+            "caption": "Waiting — the other side must publish again.",
+            "width": 0
+          },
+          {
+            "path": "bob/cam",
+            "caption": "Playing.",
+            "width": 320
+          },
+          {
+            "path": "narrow/cam",
+            "caption": "Playing.",
+            "width": 320
+          }
+        ]
+      }
+    }
+  ],
+  "limits": [],
+  "ok": true
+}
