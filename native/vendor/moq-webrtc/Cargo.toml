@@ -16,9 +16,17 @@ rust-version = "1.91"
 keywords = ["webrtc", "whip", "whep", "moq", "media"]
 categories = ["multimedia", "network-programming", "web-programming"]
 
+[[bin]]
+name = "kf-selftest"
+path = "src/bin/kf-selftest.rs"
+required-features = ["kf-selftest"]
+
 [features]
 default = ["server"]
 server = ["dep:axum"]
+# Harness observation only. Off unless kf-selftest asks for it.
+# Production builds do not enable this, and the gate behavior is unchanged.
+kf-selftest = ["dep:tracing-subscriber"]
 
 [dependencies]
 axum = { version = "0.8", optional = true, default-features = false, features = ["form", "http1", "json", "matched-path", "original-uri", "query", "tokio", "tracing"] }
@@ -35,6 +43,7 @@ str0m = { version = "0.25", default-features = false }
 thiserror = "2"
 tokio = { version = "1.48", features = ["full"] }
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", optional = true, default-features = false, features = ["fmt", "std", "ansi"] }
 url = "2"
 uuid = { version = "1.26", features = ["v4"] }
 

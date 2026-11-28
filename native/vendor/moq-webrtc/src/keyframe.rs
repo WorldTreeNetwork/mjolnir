@@ -64,6 +64,7 @@ impl Keyframes {
 
 /// Why a line wants a keyframe. A viewer PLI is not a cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "kf-selftest", allow(missing_docs))]
 pub enum Cause {
 	Startup,
 	Step,
@@ -112,6 +113,7 @@ pub struct Gate {
 
 /// What a due request did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "kf-selftest", allow(missing_docs))]
 pub enum Send {
 	/// The writer accepted the PLI. `causes` is the mask of everything since the previous send.
 	Sent { causes: u8 },
@@ -120,6 +122,7 @@ pub enum Send {
 }
 
 impl Gate {
+	#[cfg_attr(feature = "kf-selftest", allow(missing_docs))]
 	pub fn new(pli: bool) -> Self {
 		Self { pli, ..Self::default() }
 	}
@@ -138,6 +141,7 @@ impl Gate {
 		gate
 	}
 
+	#[cfg_attr(feature = "kf-selftest", allow(missing_docs))]
 	pub fn note(&mut self, cause: Cause, when: Instant, policy: &Keyframes) {
 		self.pending = true;
 		self.causes |= cause.bit();
@@ -251,6 +255,7 @@ impl Gate {
 		}
 	}
 
+	#[cfg_attr(feature = "kf-selftest", allow(missing_docs))]
 	pub fn deadline(&self) -> Option<Instant> {
 		self.deadline
 	}
@@ -355,6 +360,16 @@ impl JoinWatch {
 			false
 		}
 	}
+}
+
+/// The session's ingest PLI line. `flush_gate` is the production caller.
+pub fn log_gate(mid: &impl std::fmt::Debug, causes: u8, sent: bool) {
+	tracing::info!(?mid, causes = ?cause_names(causes), sent, "ingest keyframe gate");
+}
+
+/// The egress peer's PLI line. This is not an ingest cause and does not send.
+pub fn log_viewer_pli(req: &impl std::fmt::Debug) {
+	tracing::debug!(?req, "keyframe request from peer");
 }
 
 /// Causes on one send, for tests and the gate log.

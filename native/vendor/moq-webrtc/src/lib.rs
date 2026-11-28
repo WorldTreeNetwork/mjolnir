@@ -68,6 +68,8 @@ mod session;
 pub use client::Client;
 pub use error::*;
 pub use keyframe::Keyframes;
+#[cfg(feature = "kf-selftest")]
+pub use keyframe::{Cause, Gate, JoinWatch, Send, cause_names, log_gate, log_viewer_pli};
 pub use server::{Response, Server, whep, whip};
 
 #[cfg(all(test, feature = "server"))]

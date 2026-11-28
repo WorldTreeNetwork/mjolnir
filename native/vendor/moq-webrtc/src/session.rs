@@ -391,7 +391,7 @@ impl Session {
 			Event::KeyframeRequest(req) => {
 				// PLI / FIR from the egress peer. For v1 we just log and
 				// rely on the next natural keyframe from the MoQ source.
-				tracing::debug!(?req, "keyframe request from peer");
+				crate::keyframe::log_viewer_pli(&req);
 			}
 			_ => {}
 		}
@@ -582,12 +582,7 @@ impl Session {
 				crate::keyframe::Send::Sent { causes } => (causes, true),
 				crate::keyframe::Send::Held { causes } => (causes, false),
 			};
-			tracing::info!(
-				?mid,
-				causes = ?crate::keyframe::cause_names(causes),
-				sent,
-				"ingest keyframe gate"
-			);
+			crate::keyframe::log_gate(&mid, causes, sent);
 		}
 	}
 

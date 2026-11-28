@@ -1,0 +1,6 @@
+2026-11-28T21:34:17.997513Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid="video" causes=["startup"] sent=true
+2026-11-28T21:34:17.997553Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid="video" causes=["step"] sent=true
+2026-11-28T21:34:17.997565Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid="video" causes=["loss"] sent=true
+2026-11-28T21:34:17.997576Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid="video" causes=["join"] sent=true
+2026-11-28T21:34:17.997587Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid="video" causes=["period"] sent=true
+2026-11-28T21:34:17.997599Z DEBUG moq_webrtc::keyframe: keyframe request from peer req="peer-pli"

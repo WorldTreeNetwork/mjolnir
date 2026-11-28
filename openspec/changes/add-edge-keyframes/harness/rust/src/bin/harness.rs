@@ -527,9 +527,13 @@ async fn probe_selftest() -> anyhow::Result<()> {
             t0.elapsed().as_millis()
         );
     }
-    println!("join-cause PLIs from probe: {joins_from_probe}");
-    println!("patch-only gate logs: unavailable");
-    println!("probe-selftest ok renditions={}", opened.len());
+    if joins_from_probe != 0 {
+        anyhow::bail!("probe subscribed early and this path cannot count a real gate");
+    }
+    let _ = consumer;
+    anyhow::bail!(
+        "this command does not print a join count. The pinned gate observation is kf-selftest, writing harness/logs/selftest-common.log and selftest-patch.log"
+    );
     Ok(())
 }
 
