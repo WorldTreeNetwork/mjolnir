@@ -22,13 +22,22 @@ docker run -d --name "$NAME" \
   -v "$STORE:/nix" \
   -v "$TREE:/moq:ro" \
   -v "$NIXSRC:/nixsrc:ro" \
-  -e NIX_CONFIG="$(printf '%s\n' 'build-users-group =' 'extra-experimental-features = nix-command flakes')" \
+  -e NIX_CONFIG="$(printf '%s\n' 'build-users-group =' 'extra-experimental-features = nix-command flakes' 'ssl-cert-file = /etc/ssl/certs/ca-certificates.crt')" \
   ubuntu:24.04 \
   bash -lc 'exec >> /nix/ci.log 2>&1
 set -eu
 date -u +"START %Y-%m-%dT%H:%M:%SZ"
-mkdir -p /etc/nix /nix/src /nix/home
-printf "build-users-group =\nextra-experimental-features = nix-command flakes\n" > /etc/nix/nix.conf
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y ca-certificates
+test -s /etc/ssl/certs/ca-certificates.crt
+export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+export GIT_SSL_CAINFO="$SSL_CERT_FILE"
+export NIX_SSL_CERT_FILE="$SSL_CERT_FILE"
+export CARGO_HTTP_CAINFO="$SSL_CERT_FILE"
+mkdir -p /etc/nix /nix/src /nix/home /nix/home/.cargo
+printf "build-users-group =\nextra-experimental-features = nix-command flakes\nssl-cert-file = %s\n" "$SSL_CERT_FILE" > /etc/nix/nix.conf
+printf "[net]\ngit-fetch-with-cli = true\n" > /nix/home/.cargo/config.toml
 export HOME=/nix/home USER=root
 if ! [ -e "$HOME/.nix-profile/etc/profile.d/nix.sh" ]; then
   (cd /nixsrc && ./install --no-daemon --yes --no-channel-add)

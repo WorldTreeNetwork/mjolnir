@@ -107,7 +107,17 @@ The host can open the cache once a name is supplied. `curl --resolve cache.nixos
 
 The first `--dns 1.1.1.1` develop copied store paths until a 70 s budget exited 124, and `--rm` discarded that store.
 
-The replacement is `upstream/nix-ci-container.sh`. It keeps `/nix` on `/tmp/moq-nix-store`, limits the container to 2 CPUs, 8 GiB, and blkio weight 100, and runs detached (`docker run -d`) so a dropped SSH session does not kill it. `HOME=/nix/home` and `USER=root` are required: `nix.sh` does nothing when `USER` is empty, and the profile is not `/root/.nix-profile`. Two starts exited before develop for that reason. The store was kept. The third start, container `f7b8871204b7`, was still `Up` at 22:12:30Z with `nix (Nix) 2.31.2` unpacking the locked inputs and copying from `cache.nixos.org`. Log: `/tmp/moq-nix-store/ci.log`. Command inside the shell: `nix develop --accept-flake-config --command just ci --all`. That run has not finished. `CI_STRICT` is set by the `just ci` recipe. Rust for a host-path run stays `/tmp/rust-1.98.1-root/bin`.
+The replacement is `upstream/nix-ci-container.sh`. It keeps `/nix` on `/tmp/moq-nix-store`, limits the container to 2 CPUs, 8 GiB, and blkio weight 100, and runs detached (`docker run -d`) so a dropped SSH session does not kill it. `HOME=/nix/home` and `USER=root` are required: `nix.sh` does nothing when `USER` is empty, and the profile is not `/root/.nix-profile`. Two starts exited before develop for that reason. The store was kept. The third start, container `f7b8871204b7`, was still `Up` at 22:12:30Z with `nix (Nix) 2.31.2` unpacking the locked inputs and copying from `cache.nixos.org`. Log: `/tmp/moq-nix-store/ci.log`. Command inside the shell: `nix develop --accept-flake-config --command just ci --all`. `CI_STRICT` is set by the `just ci` recipe. Rust for a host-path run stays `/tmp/rust-1.98.1-root/bin`.
+
+## First devshell `just ci --all` (container `f7b8871204b7`)
+
+`docker wait` returned 101. `docker inspect` was `exited 101`. The full log is kept at `/tmp/moq-nix-store/ci-first-8365537e.log` (20182 lines). It is not deleted by the rerun.
+
+Host and container clocks both read `2026-11-28T22:23:47Z`. `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, and `NIX_SSL_CERT_FILE` were unset. `/etc/ssl/certs/ca-certificates.crt` was absent. The Nix store already held official `nss-cacert` bundles, and the image never pointed Git or Cargo at them.
+
+`ci: check cpp` failed in 3s. CMake `moq-ffi.cmake` ran Cargo, which could not fetch `https://github.com/kixelated/uniffi-rs?rev=35209f3` into `/nix/home/.cargo/git/db/uniffi-rs-4fd2ab83783d2143`. Cargo reported `the SSL certificate is invalid` (`class=Ssl (16)`). Verification was not turned off. The summary then lists `check rs_cross`, `py`, `dart`, `c`, `rs`, `cpp`, `obs_compile`, `cargo_nix`, `flake`, `kt`, `carla`, `bench`, `carla_bridge`, `go`, `tooling`, and `ts_paths` as failed, plus `test js`. Several earlier checks passed (`shell`, `nix`, `justfile`, `js` check in 552s).
+
+The rerun installs Ubuntu `ca-certificates` in the container only, exports those three variables plus `CARGO_HTTP_CAINFO` to `/etc/ssl/certs/ca-certificates.crt`, sets Nix `ssl-cert-file` to that file, and sets Cargo `git-fetch-with-cli` so Git uses `GIT_SSL_CAINFO`. No `sslVerify` disable and no extra trust anchor.
 
 ## What was run
 
