@@ -1,12 +1,18 @@
-From 99adf8e9637792d7d875064aa86483970e7363bc Mon Sep 17 00:00:00 2001
-From: Duke Jones <duke@worldtree.io>
-Date: Sat, 28 Nov 2026 12:32:46 -0800
+From 7da85d0c2bf0520713a920d9f849df67f80d435c Mon Sep 17 00:00:00 2001
+From: Duke Jones <104690+dukejones@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 12:59:01 -0800
 Subject: [PATCH] feat(webrtc): ingest keyframe policy on current moq-net
  Refresh
 
 Period, loss, startup, and step stay on a local gate. Eligible join uses
 Demand::refresh against Refresh { ratio, interval } on the video track.
-Policy off keeps Bridge::new. No WHEP requester and no viewer cause.
+A level-ready refresh notifies once until the answering group is written.
+The watch task ends when the session drops. Queued joins are noted before
+a simultaneous period, then one flush. Policy off keeps Bridge::new.
+No WHEP requester and no viewer cause.
+
+Prior scratch export 99adf8e9637792d7d875064aa86483970e7363bc plus
+63050d9eb7c2400568caabb4cb5da39cdf432e33, same tree, parent is the named base.
 ---
  rs/moq-webrtc/Cargo.toml         |   2 +-
  rs/moq-webrtc/src/codec/av1.rs   |  20 +-
@@ -17,11 +23,11 @@ Policy off keeps Bridge::new. No WHEP requester and no viewer cause.
  rs/moq-webrtc/src/codec/vp9.rs   |  14 +
  rs/moq-webrtc/src/error.rs       |   4 +
  rs/moq-webrtc/src/ingest.rs      |  53 ++-
- rs/moq-webrtc/src/keyframe.rs    | 712 +++++++++++++++++++++++++++++++
+ rs/moq-webrtc/src/keyframe.rs    | 713 +++++++++++++++++++++++++++++++
  rs/moq-webrtc/src/lib.rs         |   2 +
  rs/moq-webrtc/src/server/whip.rs |  13 +-
- rs/moq-webrtc/src/session.rs     | 233 +++++++++-
- 13 files changed, 1117 insertions(+), 17 deletions(-)
+ rs/moq-webrtc/src/session.rs     | 515 +++++++++++++++++++++-
+ 13 files changed, 1398 insertions(+), 19 deletions(-)
  create mode 100644 rs/moq-webrtc/src/keyframe.rs
 
 diff --git a/rs/moq-webrtc/Cargo.toml b/rs/moq-webrtc/Cargo.toml
@@ -405,10 +411,10 @@ index 01fbc15..f5bfd4a 100644
  	}
 diff --git a/rs/moq-webrtc/src/keyframe.rs b/rs/moq-webrtc/src/keyframe.rs
 new file mode 100644
-index 0000000..1aeaf45
+index 0000000..3ab4bc5
 --- /dev/null
 +++ b/rs/moq-webrtc/src/keyframe.rs
-@@ -0,0 +1,712 @@
+@@ -0,0 +1,713 @@
 +//! Ingest keyframe gate. One per video line. There is no viewer cause.
 +//!
 +//! A join is not decided here. The session sets [`moq_net::track::Refresh`] on each
@@ -436,7 +442,8 @@ index 0000000..1aeaf45
 +	pub on_loss: bool,
 +	/// A join past [`Self::ratio`] may add a join cause.
 +	pub on_join: bool,
-+	/// Groups ahead of the largest written that count as one join request.
++	/// How many times the delta bytes may outweigh the first frame before upstream
++	/// refresh asks. This is that byte ratio, not a distance in groups.
 +	pub ratio: u32,
 +	/// Test hook. When set, one ingest cause stays eligible at the floor across a
 +	/// keyframe. The default is false: a keyframe restarts the period. A one-second
@@ -1193,9 +1200,26 @@ index 0c1e0d4..86929c3 100644
  		Error::Moq(moq_net::Error::Unauthorized) => StatusCode::UNAUTHORIZED,
  		_ => StatusCode::INTERNAL_SERVER_ERROR,
 diff --git a/rs/moq-webrtc/src/session.rs b/rs/moq-webrtc/src/session.rs
-index 540a5df..a51443e 100644
+index 540a5df..a5485f5 100644
 --- a/rs/moq-webrtc/src/session.rs
 +++ b/rs/moq-webrtc/src/session.rs
+@@ -10,14 +10,14 @@
+ 
+ use std::collections::{HashMap, HashSet};
+ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+-use std::sync::Arc;
++use std::sync::{Arc, Mutex};
+ use std::time::Duration;
+ 
+ use kio::clock::Instant;
+ 
+ use str0m::{Candidate, Event, Rtc};
+ use tokio::net::UdpSocket;
+-use tokio::sync::mpsc;
++use tokio::sync::{Notify, mpsc};
+ 
+ use crate::egress::{EgressClock, EgressSource, Format, WriteRequest};
+ use crate::rate::{self, Meter};
 @@ -59,6 +59,14 @@ pub trait MediaSink: Send {
  	/// loop has already converted the timestamp to microseconds.
  	fn on_frame(&mut self, mid: str0m::media::Mid, frame: codec::Frame) -> Result<()>;
@@ -1211,7 +1235,7 @@ index 540a5df..a51443e 100644
  	/// Called once when the session ends other than by the peer's clean end, so the sink can
  	/// abort its tracks, the catalog included, with the real cause instead of a bare
  	/// `Error::Dropped`.
-@@ -121,12 +129,21 @@ pub struct Session {
+@@ -121,12 +129,32 @@ pub struct Session {
  	rate: Option<IngestRate>,
  	/// Which ingested frames may reach the sink. Unused by egress sessions.
  	ingest_order: IngestOrder,
@@ -1219,47 +1243,68 @@ index 540a5df..a51443e 100644
 +	keyframes: Option<crate::keyframe::Keyframes>,
 +	/// One gate per video line. Empty unless [`Self::keyframes`] is enabled.
 +	gates: HashMap<str0m::media::Mid, crate::keyframe::Gate>,
-+	/// Join wakes from [`moq_net::track::Demand::poll_refresh`]. The sender is
-+	/// dropped with the session, which ends the watch.
-+	demand_tx: mpsc::UnboundedSender<str0m::media::Mid>,
-+	demand_rx: mpsc::UnboundedReceiver<str0m::media::Mid>,
++	/// One outstanding refresh notification per line. The watcher inserts a mid
++	/// once while refresh stays ready, and waits for a newer group before it
++	/// may insert that mid again.
++	join_pending: Arc<Mutex<HashSet<str0m::media::Mid>>>,
++	join_wake: Arc<Notify>,
++	/// Dropped with the session. Each watcher ends when this sender drops.
++	join_cancel: tokio::sync::watch::Sender<()>,
++	/// How many join notifications the session has folded into a gate.
++	join_notes: u64,
++	/// Held by each watcher. Dropping the session ends the task, which drops
++	/// this, so a test can see the task is gone while the producer remains.
++	join_life: Arc<()>,
++	/// Lines whose newest group answered the outstanding refresh.
++	join_answered: Arc<Mutex<HashSet<str0m::media::Mid>>>,
++	join_answered_wake: Arc<Notify>,
  }
  
  impl Session {
  	/// Convenience for the ingest case (WHIP server, WHEP client). The socket's
  	/// `inbound` comes from the server mux, or [`crate::ice::reader`] for a 1:1 client socket.
  	pub fn ingest(rtc: Rtc, socket: crate::ice::Socket, sink: Box<dyn MediaSink>) -> Result<Self> {
-+		let (demand_tx, demand_rx) = mpsc::unbounded_channel();
++		let (join_pending, join_wake, join_cancel) = join_watch();
  		Ok(Self {
  			agent: crate::ice::Agent::new(rtc, socket)?,
  			role: MediaRole::Ingest(sink),
-@@ -137,6 +154,10 @@ impl Session {
+@@ -137,6 +165,15 @@ impl Session {
  			egress_clock: EgressClock::default(),
  			rate: None,
  			ingest_order: IngestOrder::default(),
 +			keyframes: None,
 +			gates: HashMap::new(),
-+			demand_tx,
-+			demand_rx,
++			join_pending,
++			join_wake,
++			join_cancel,
++			join_notes: 0,
++			join_life: Arc::new(()),
++			join_answered: Arc::new(Mutex::new(HashSet::new())),
++			join_answered_wake: Arc::new(Notify::new()),
  		})
  	}
  
-@@ -145,6 +166,7 @@ impl Session {
+@@ -145,6 +182,7 @@ impl Session {
  	pub fn egress(rtc: Rtc, socket: crate::ice::Socket, mut source: EgressSource) -> Result<Self> {
  		let writes_rx = source.take_writes();
  		let catalog_end = source.take_catalog_end();
-+		let (demand_tx, demand_rx) = mpsc::unbounded_channel();
++		let (join_pending, join_wake, join_cancel) = join_watch();
  		Ok(Self {
  			agent: crate::ice::Agent::new(rtc, socket)?,
  			role: MediaRole::Egress(Box::new(source)),
-@@ -155,9 +177,31 @@ impl Session {
+@@ -155,9 +193,36 @@ impl Session {
  			egress_clock: EgressClock::default(),
  			rate: None,
  			ingest_order: IngestOrder::default(),
 +			keyframes: None,
 +			gates: HashMap::new(),
-+			demand_tx,
-+			demand_rx,
++			join_pending,
++			join_wake,
++			join_cancel,
++			join_notes: 0,
++			join_life: Arc::new(()),
++			join_answered: Arc::new(Mutex::new(HashSet::new())),
++			join_answered_wake: Arc::new(Notify::new()),
  		})
  	}
  
@@ -1284,7 +1329,7 @@ index 540a5df..a51443e 100644
  	/// Meter an ingest against `limit`'s cap, following its updates, and steer the
  	/// publisher under it with REMB on every video line that negotiated it.
  	pub(crate) fn with_rate(mut self, mut limit: moq_net::bandwidth::Limit) -> Self {
-@@ -211,6 +255,7 @@ impl Session {
+@@ -211,6 +276,7 @@ impl Session {
  	async fn run_loop(&mut self) -> Result<()> {
  		loop {
  			let remb_at = self.rate.as_ref().and_then(IngestRate::remb_at);
@@ -1292,27 +1337,23 @@ index 540a5df..a51443e 100644
  			tokio::select! {
  				// Egress writes get drained promptly; `Agent::next` is cancel safe.
  				biased;
-@@ -271,6 +316,19 @@ impl Session {
+@@ -271,6 +337,15 @@ impl Session {
  					}
  				} => self.send_remb(),
  
++				_ = self.join_wake.notified() => self.service_gates(),
++
 +				_ = async {
 +					match gate_at {
 +						Some(at) => kio::clock::sleep_until(at).await,
 +						None => std::future::pending().await,
 +					}
-+				} => self.fire_gates(),
-+
-+				joined = self.demand_rx.recv() => {
-+					if let Some(mid) = joined {
-+						self.note_join(mid);
-+					}
-+				}
++				} => self.service_gates(),
 +
  				event = self.agent.next() => match event {
  					Ok(event) => {
  						self.handle_event(event)?;
-@@ -312,7 +370,9 @@ impl Session {
+@@ -312,7 +387,9 @@ impl Session {
  				// `ingest_clock` and `role` are disjoint fields, so the borrow checker lets
  				// us rebase the (random, per-track) RTP base and feed the sink in one
  				// block; egress sessions never get here so the clock stays untouched.
@@ -1323,7 +1364,7 @@ index 540a5df..a51443e 100644
  					let arrival = Instant::from_std(data.network_time);
  					if let Some(rate) = &mut self.rate
  						&& let Err(cap) = rate.meter.charge(data.data.len(), arrival, Instant::now())
-@@ -365,8 +425,8 @@ impl Session {
+@@ -365,8 +442,8 @@ impl Session {
  				tracing::debug!(?mid, bps = estimate.as_u64(), "peer sent REMB");
  			}
  			Event::KeyframeRequest(req) => {
@@ -1334,7 +1375,7 @@ index 540a5df..a51443e 100644
  				tracing::debug!(?req, "keyframe request from peer");
  			}
  			_ => {}
-@@ -425,6 +485,25 @@ impl Session {
+@@ -425,6 +502,24 @@ impl Session {
  				let video = kind == str0m::media::MediaKind::Video;
  				let pli = negotiated.iter().any(|params| params.fb_pli());
  				self.ingest_order.open(mid, video, pli, Instant::now());
@@ -1344,26 +1385,92 @@ index 540a5df..a51443e 100644
 +					if policy.on_join
 +						&& let Some(demand) = sink.take_video_demand(mid)
 +					{
-+						let tx = self.demand_tx.clone();
-+						tokio::spawn(async move {
-+							loop {
-+								if demand.refresh().await.is_err() {
-+									break;
-+								}
-+								if tx.send(mid).is_err() {
-+									break;
-+								}
-+							}
-+						});
++						tokio::spawn(watch_refresh(RefreshWatch {
++							demand,
++							mid,
++							pending: Arc::clone(&self.join_pending),
++							wake: Arc::clone(&self.join_wake),
++							cancel: self.join_cancel.subscribe(),
++							_life: Arc::clone(&self.join_life),
++							answered: Arc::clone(&self.join_answered),
++							answered_wake: Arc::clone(&self.join_answered_wake),
++						}));
 +					}
 +				}
  				// REMB only where the publisher negotiated it; str0m offers it on video alone.
  				if let Some(rate) = &mut self.rate
  					&& negotiated.iter().any(|params| params.fb_remb())
-@@ -510,6 +589,154 @@ impl IngestRate {
+@@ -510,6 +605,226 @@ impl IngestRate {
  	}
  }
  
++fn join_watch() -> (
++	Arc<Mutex<HashSet<str0m::media::Mid>>>,
++	Arc<Notify>,
++	tokio::sync::watch::Sender<()>,
++) {
++	let (cancel, _rx) = tokio::sync::watch::channel(());
++	(Arc::new(Mutex::new(HashSet::new())), Arc::new(Notify::new()), cancel)
++}
++
++/// One video line's refresh watch. The session owns `cancel`; dropping it ends the task.
++struct RefreshWatch {
++	demand: moq_net::track::Demand,
++	mid: str0m::media::Mid,
++	pending: Arc<Mutex<HashSet<str0m::media::Mid>>>,
++	wake: Arc<Notify>,
++	cancel: tokio::sync::watch::Receiver<()>,
++	/// Held so a test can see the task end after the session drops.
++	_life: Arc<()>,
++	answered: Arc<Mutex<HashSet<str0m::media::Mid>>>,
++	answered_wake: Arc<Notify>,
++}
++
++/// Notify once while refresh stays ready, then wait for a newer group or for
++/// the session to drop `cancel`. A level-ready refresh must not enqueue again.
++async fn watch_refresh(watch: RefreshWatch) {
++	let RefreshWatch {
++		demand,
++		mid,
++		pending,
++		wake,
++		mut cancel,
++		_life,
++		answered,
++		answered_wake,
++	} = watch;
++	loop {
++		let ready = tokio::select! {
++			biased;
++			end = cancel.changed() => end.is_ok(),
++			result = demand.refresh() => result.is_ok(),
++		};
++		if !ready {
++			break;
++		}
++		{
++			let mut set = pending.lock().expect("join set");
++			if set.insert(mid) {
++				wake.notify_one();
++			}
++		}
++		loop {
++			if answered.lock().expect("answered set").remove(&mid) {
++				break;
++			}
++			tokio::select! {
++				biased;
++				end = cancel.changed() => {
++					if end.is_err() {
++						return;
++					}
++				}
++				_ = answered_wake.notified() => {}
++			}
++		}
++	}
++}
++
 +fn pli_accepted(agent: &mut crate::ice::Agent, mid: str0m::media::Mid, rid: Option<str0m::media::Rid>) -> bool {
 +	let mut rtc = agent.rtc_mut();
 +	let Some(mut writer) = rtc.writer(mid) else {
@@ -1384,11 +1491,26 @@ index 540a5df..a51443e 100644
 +		crate::keyframe::earliest_deadline(self.gates.values().map(|gate| gate.deadline()))
 +	}
 +
-+	fn fire_gates(&mut self) {
++	/// The group just written answers an outstanding refresh on `mid`.
++	fn note_answered(&self, mid: str0m::media::Mid) {
++		self.join_answered.lock().expect("answered set").insert(mid);
++		self.join_answered_wake.notify_waiters();
++	}
++
++	/// Fold every queued join into its gate, then apply due timers, then send.
++	/// One flush sees both causes when they are ready together.
++	fn service_gates(&mut self) {
 +		let Some(policy) = self.keyframes else {
 +			return;
 +		};
 +		let now = Instant::now();
++		let joins: Vec<_> = self.join_pending.lock().expect("join set").drain().collect();
++		for mid in joins {
++			self.join_notes = self.join_notes.saturating_add(1);
++			if let Some(gate) = self.gates.get_mut(&mid) {
++				gate.note(crate::keyframe::Cause::Join, now, &policy);
++			}
++		}
 +		let mids: Vec<_> = self.gates.keys().copied().collect();
 +		for mid in mids {
 +			let due = self
@@ -1396,24 +1518,11 @@ index 540a5df..a51443e 100644
 +				.get(&mid)
 +				.and_then(|gate| gate.deadline())
 +				.is_some_and(|at| now >= at);
-+			if !due {
-+				continue;
-+			}
-+			if let Some(gate) = self.gates.get_mut(&mid) {
++			if due && let Some(gate) = self.gates.get_mut(&mid) {
 +				gate.on_timer(&policy, now);
 +			}
 +			self.flush_gate(policy, mid, None);
 +		}
-+	}
-+
-+	fn note_join(&mut self, mid: str0m::media::Mid) {
-+		let Some(policy) = self.keyframes else {
-+			return;
-+		};
-+		if let Some(gate) = self.gates.get_mut(&mid) {
-+			gate.note(crate::keyframe::Cause::Join, Instant::now(), &policy);
-+		}
-+		self.flush_gate(policy, mid, None);
 +	}
 +
 +	fn flush_gate(
@@ -1508,6 +1617,9 @@ index 540a5df..a51443e 100644
 +			}
 +			sink.on_frame(mid, codec::Frame { timestamp_us, payload })?;
 +		}
++		if keyframe {
++			self.note_answered(mid);
++		}
 +		Ok(())
 +	}
 +}
@@ -1515,6 +1627,203 @@ index 540a5df..a51443e 100644
  /// Ask the publisher of `mid` for a keyframe with PLI.
  fn request_keyframe(
  	agent: &mut crate::ice::Agent,
+@@ -1362,6 +1677,196 @@ mod tests {
+ 		assert_eq!(times(&mut clock, [200, 266, 233]), [100_000, 166_000, 133_000]);
+ 	}
+ 
++	mod refresh_watch {
++		use std::sync::{Arc, Mutex};
++		use std::time::Duration;
++
++		use super::*;
++
++		struct Sink {
++			track: Arc<Mutex<moq_net::track::Producer>>,
++		}
++
++		impl MediaSink for Sink {
++			fn on_track(
++				&mut self,
++				_: str0m::media::Mid,
++				_: str0m::media::MediaKind,
++				_: str0m::format::Codec,
++				_: Option<(u32, u32)>,
++			) -> Result<()> {
++				Ok(())
++			}
++			fn on_frame(&mut self, _: str0m::media::Mid, _: codec::Frame) -> Result<()> {
++				Ok(())
++			}
++			fn on_discontinuity(&mut self, _: str0m::media::Mid) -> Result<()> {
++				Ok(())
++			}
++			fn abort(&mut self, _: moq_net::Error) {}
++			fn finish(&mut self) -> Result<moq_net::broadcast::Producer> {
++				unreachable!("the watcher tests do not finish the session")
++			}
++			fn take_video_demand(&mut self, _: str0m::media::Mid) -> Option<moq_net::track::Demand> {
++				Some(self.track.lock().expect("track").demand())
++			}
++		}
++
++		fn over_ratio(track: &moq_net::track::Producer, start: u64) {
++			let mut group = track.create_group(start.into()).unwrap();
++			let time = moq_net::Timestamp::unscaled(start.max(1));
++			group.write_frame(time, &b"key"[..]).unwrap();
++			group.write_frame(time, vec![0u8; 13]).unwrap();
++			group.finish().unwrap();
++		}
++
++		async fn open_line(
++			refresh: moq_net::track::Refresh,
++		) -> (Session, Arc<Mutex<moq_net::track::Producer>>, str0m::media::Mid) {
++			let now = Instant::now().into_std();
++			let mut offerer = rtc_config().unwrap().build(now);
++			let mut api = offerer.sdp_api();
++			let mid = api.add_media(
++				str0m::media::MediaKind::Video,
++				str0m::media::Direction::SendOnly,
++				None,
++				None,
++				None,
++			);
++			let (offer, _) = api.apply().unwrap();
++			let mut rtc = rtc_config().unwrap().build(now);
++			rtc.sdp_api().accept_offer(offer).unwrap();
++			let broadcast = moq_net::broadcast::Info::new().produce();
++			let track = broadcast.unique_track("v", moq_net::track::Info::default().with_refresh(refresh));
++			let track = Arc::new(Mutex::new(track));
++			let mut session = Session::ingest(
++				rtc,
++				bind_udp().await.unwrap(),
++				Box::new(Sink {
++					track: Arc::clone(&track),
++				}),
++			)
++			.unwrap()
++			.with_keyframes(crate::keyframe::Keyframes::trial());
++			session.handle_media(mid).unwrap();
++			session.agent =
++				crate::ice::Agent::new(rtc_config().unwrap().build(now), bind_udp().await.unwrap()).unwrap();
++			(session, track, mid)
++		}
++
++		async fn drive(session: &mut Session) {
++			assert!(
++				kio::clock::timeout(Duration::from_millis(80), session.run_loop())
++					.await
++					.is_err()
++			);
++		}
++
++		#[tokio::test]
++		async fn a_level_ready_refresh_notifies_once_until_a_newer_group() {
++			let refresh = moq_net::track::Refresh::default().with_ratio(4);
++			let (mut session, track, mid) = open_line(refresh).await;
++			over_ratio(&track.lock().unwrap(), 1);
++			let _subscriber = track.lock().unwrap().subscribe(None);
++			drive(&mut session).await;
++			drive(&mut session).await;
++			assert_eq!(
++				session.join_notes, 1,
++				"a ready refresh is one notification, not a flood"
++			);
++			assert_eq!(session.gates[&mid].held, 1);
++			// The next group answers the outstanding refresh. A group written before the
++			// watcher polls a newer ask would answer that ask too, so this join stays ready.
++			over_ratio(&track.lock().unwrap(), 2);
++			session.note_answered(mid);
++			tokio::task::yield_now().await;
++			let _again = track.lock().unwrap().subscribe(None);
++			drive(&mut session).await;
++			drive(&mut session).await;
++			assert_eq!(session.join_notes, 2, "a later eligible refresh notifies once more");
++			assert_eq!(session.gates[&mid].held, 1, "the second ready ask is still one note");
++		}
++
++		#[tokio::test]
++		async fn dropping_the_session_ends_the_watcher_while_the_producer_lives() {
++			let refresh = moq_net::track::Refresh::default().with_ratio(4);
++			let (session, track, _) = open_line(refresh).await;
++			let weak = Arc::downgrade(&session.join_life);
++			drop(session);
++			tokio::task::yield_now().await;
++			tokio::task::yield_now().await;
++			assert!(weak.upgrade().is_none(), "the watcher stops when the session drops");
++			let _still = Arc::clone(&track);
++		}
++
++		#[tokio::test(start_paused = true)]
++		async fn a_queued_join_shares_the_simultaneous_period_send() {
++			let refresh = moq_net::track::Refresh::default()
++				.with_ratio(4)
++				.with_interval(Duration::from_secs(1));
++			let (mut session, track, mid) = open_line(refresh).await;
++			let policy = crate::keyframe::Keyframes::trial();
++			let opened = Instant::now();
++			let mut gate = crate::keyframe::Gate::open(&policy, opened, true);
++			gate.note(crate::keyframe::Cause::Startup, opened, &policy);
++			assert!(gate.poll_send(&policy, opened, true).is_some());
++			session.gates.insert(mid, gate);
++			over_ratio(&track.lock().unwrap(), 1);
++			let _subscriber = track.lock().unwrap().subscribe(None);
++			tokio::time::advance(policy.period).await;
++			tokio::task::yield_now().await;
++			assert!(
++				kio::clock::timeout(Duration::from_millis(1), session.run_loop())
++					.await
++					.is_err()
++			);
++			assert_eq!(
++				session.gates[&mid].held, 1,
++				"one attempt, not a second after another floor"
++			);
++			let names = crate::keyframe::cause_names(session.gates[&mid].causes());
++			assert!(names.contains(&"join"), "{names:?}");
++			assert!(names.contains(&"period"), "{names:?}");
++		}
++
++		#[tokio::test]
++		async fn a_disabled_policy_does_not_watch_refresh() {
++			let now = Instant::now().into_std();
++			let mut offerer = rtc_config().unwrap().build(now);
++			let mut api = offerer.sdp_api();
++			let mid = api.add_media(
++				str0m::media::MediaKind::Video,
++				str0m::media::Direction::SendOnly,
++				None,
++				None,
++				None,
++			);
++			let (offer, _) = api.apply().unwrap();
++			let mut rtc = rtc_config().unwrap().build(now);
++			rtc.sdp_api().accept_offer(offer).unwrap();
++			let broadcast = moq_net::broadcast::Info::new().produce();
++			let track = broadcast.unique_track(
++				"v",
++				moq_net::track::Info::default().with_refresh(moq_net::track::Refresh::default().with_ratio(4)),
++			);
++			let track = Arc::new(Mutex::new(track));
++			let mut session = Session::ingest(
++				rtc,
++				bind_udp().await.unwrap(),
++				Box::new(Sink {
++					track: Arc::clone(&track),
++				}),
++			)
++			.unwrap();
++			session.handle_media(mid).unwrap();
++			over_ratio(&track.lock().unwrap(), 1);
++			let _subscriber = track.lock().unwrap().subscribe(None);
++			drive(&mut session).await;
++			assert!(session.gates.is_empty());
++			assert_eq!(session.join_notes, 0);
++		}
++	}
++
+ 	fn sender_info(ssrc: u32, ntp_time: SystemTime, rtp_us: u64) -> SenderInfo {
+ 		SenderInfo {
+ 			ssrc: Ssrc::from(ssrc),
 -- 
 2.54.0 (Apple Git-157)
 

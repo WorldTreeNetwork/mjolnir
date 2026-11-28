@@ -1,6 +1,6 @@
 # PR draft (not opened)
 
-Base: `d49d055e53bebfd6a374ea6696f5e015d287c405`. Local commit `99adf8e9637792d7d875064aa86483970e7363bc`. Do not push. Only Duke or his named submitter opens this.
+Base: `d49d055e53bebfd6a374ea6696f5e015d287c405`. Corrected local commit `7da85d0c2bf0520713a920d9f849df67f80d435c` (tree `4b626b09f5865003b7b701e8498f011b83359300`). Prior export `99adf8e` is evidence only. Do not push. Only Duke or his named submitter opens this.
 
 ## Problem
 
@@ -8,7 +8,7 @@ WHIP ingest asks for a keyframe on startup and on a rendition step, then stays q
 
 ## Approach
 
-Optional ingest policy, default off. When enabled, video tracks are opened with `Refresh { ratio: Some(policy.ratio), interval: Some(policy.floor) }`. `Demand::refresh().await` is the join cause. Startup, step, period (default 2 s), and loss (`MediaData.contiguous == false` on a non-keyframe) stay on a local gate with a 1 s floor. One send carries every cause that is due. A disabled policy uses `Bridge::new` and the existing startup and step PLIs. Egress `Event::KeyframeRequest` stays log-and-drop. There is no viewer cause, no `Response::keyframes`, and no WHEP requester.
+Optional ingest policy, default off. When enabled, video tracks are opened with `Refresh { ratio: Some(policy.ratio), interval: Some(policy.floor) }`. A level-ready `Demand::refresh` notifies the session once and waits until the answering group is written; dropping the session cancels that task. Startup, step, period (default 2 s), and loss (`MediaData.contiguous == false` on a non-keyframe) stay on a local gate with a 1 s floor. Queued joins are noted before a simultaneous period, then one flush. A disabled policy uses `Bridge::new` and the existing startup and step PLIs. Egress `Event::KeyframeRequest` stays log-and-drop. There is no viewer cause, no `Response::keyframes`, and no WHEP requester.
 
 An enabled zero floor or zero period is `InvalidKeyframes` (HTTP 400).
 
@@ -34,7 +34,7 @@ Quality difference missing. PSNR and SSIM against the y4m were not measured (`.1
 
 ### CI
 
-Prescribed `just ci` was not run (`ci-select` reports `rust=true` against `origin/main`). Local substitute: `moq-webrtc` lib tests 131 passed, 0 failed; `cargo clippy -p moq-webrtc --all-targets --no-deps -- -D warnings` clean. See `ci-log.md`.
+Prescribed `just ci` on Framework exited 1: no Nix dev shell, and the host-toolchain path could not download rustc 1.98.1 (DNS). Local substitute on the corrected tree: `moq-webrtc` lib tests 135 passed, 0 failed; `cargo clippy -p moq-webrtc --all-targets --no-deps -- -D warnings` clean. See `ci-log.md`. The prior 131-test run was `99adf8e`.
 
 ## Alternatives
 
