@@ -1,0 +1,158 @@
+   Compiling moq-webrtc v0.3.12 (/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/roster-review-517e03d-gxy9cmor/native/vendor/moq-webrtc)
+warning: method `causes` is never used
+   --> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/roster-review-517e03d-gxy9cmor/native/vendor/moq-webrtc/src/keyframe.rs:272:9
+    |
+122 | impl Gate {
+    | --------- method in this implementation
+...
+272 |     pub fn causes(&self) -> u8 {
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling mjolnir-relay v0.1.0 (/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/roster-review-517e03d-gxy9cmor/native/mjolnir_relay)
+warning: unused import: `HeaderMap`
+  --> src/roster.rs:14:18
+   |
+14 | use axum::http::{HeaderMap, HeaderValue, StatusCode};
+   |                  ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Op`
+  --> src/roster.rs:20:37
+   |
+20 | use crate::edge::{AdmitError, Edge, Op};
+   |                                     ^^
+
+warning: variable does not need to be mutable
+    --> src/edge.rs:1365:13
+     |
+1365 |         let mut reservation = self.acquire(&pre.token, exp, &deadline).await?;
+     |             ----^^^^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Opened` is never constructed
+   --> src/roster.rs:348:19
+    |
+348 | pub(crate) struct Opened {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `moq-webrtc` (lib) generated 1 warning
+warning: unused variable: `n`
+    --> src/edge.rs:2654:17
+     |
+2654 |             let n = me.flushes.fetch_add(1, Ordering::SeqCst);
+     |                 ^ help: if this is intentional, prefix it with an underscore: `_n`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `mjolnir-relay` (lib) generated 4 warnings (run `cargo fix --lib -p mjolnir-relay` to apply 3 suggestions)
+warning: `mjolnir-relay` (lib test) generated 5 warnings (4 duplicates) (run `cargo fix --lib -p mjolnir-relay --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 29.17s
+     Running unittests src/lib.rs (native/mjolnir_relay/target/debug/deps/mjolnir_relay-934c90bc388ce7e5)
+
+running 42 tests
+test edge::tests::configured_origins_are_an_exact_list ... ok
+test edge::tests::first_acquire_past_exp_is_bad_token ... ok
+test edge::tests::foreign_broadcast_header_mismatch_and_closed_admissions_do_not_dial ... ok
+test edge::tests::drain_is_not_cleared_by_a_good_reload ... ok
+test edge::tests::admit_open_mint_shape_does_not_dial_and_refuses_protected_and_wide ... ok
+test edge::tests::last_release_aborts_before_the_slot_is_reusable ... ok
+test edge::tests::parser_rejects_encoded_slash_backslash_and_dot_segments ... ok
+test edge::tests::ack_expiry_removes_the_token_and_leaves_the_other ... ok
+test edge::tests::paused_setup_bound_cancels_only_the_candidate_and_the_http_task ... ok
+test edge::tests::invalidated_pending_wakes_held_write_and_flush_without_abort ... ok
+test edge::tests::http_single_decode_and_admit_envelope ... ok
+test edge::tests::roster_over_the_http1_adapter_is_not_missing ... ok
+test edge::tests::roster_route_answers_without_a_relay ... ok
+test edge::tests::candidate_timeout_keeps_the_other_token ... ok
+test edge::tests::pipelined_second_response_failure_keeps_the_first_ack ... ok
+test edge::tests::rejected_leader_keeps_waiter_reservation ... ok
+test edge::tests::settled_tickets_do_not_accumulate_on_a_keepalive ... ok
+test edge::tests::ttl_ceiling_is_the_snapshot_value ... ok
+test edge::tests::stale_deadline_drain_and_generation_do_not_start_at_ack ... ok
+test edge::tests::untrusted_key_file_closes_admissions_and_keeps_old_keys ... ok
+test edge::tests::usable_video_rejects_port_zero_and_inactive ... ok
+test roster::tests::delta_cap_holds_one_escaped_suffix ... ok
+test roster::tests::identity_keeps_inner_dot_and_utf8 ... ok
+test roster::tests::sixty_fifth_member_does_not_fit ... ok
+test tests::a_key_file_that_becomes_readable_is_picked_up ... ok
+test tests::elixir_eddsa_token_verifies ... ok
+test tests::group_writable_key_file_is_refused ... ok
+test tests::key_directory_writable_by_others_is_refused ... ok
+test edge::tests::last_release_closes_the_real_relay_connection ... ok
+test tests::loader_rejects_a_disallowed_algorithm ... ok
+test tests::loader_rejects_a_key_with_no_kid ... ok
+test tests::loader_rejects_a_private_key_an_empty_set_and_a_duplicate_kid ... ok
+test tests::refuses_missing_expiry_bad_owner_ticket_and_other_key ... ok
+test tests::room_rooted_token_isolates_rooms_and_participants_on_both_deciders ... ok
+test edge::tests::preexpiry_deadline_does_not_drop_incumbents ... ok
+test edge::tests::tombstone_horizon_reaps_without_another_delete ... ok
+test edge::tests::stale_generation_cleanup_leaves_the_replacement ... ok
+test edge::tests::concurrent_posts_share_one_dial_and_a_later_acquire_dials_again ... ok
+test edge::tests::two_legs_one_token_one_dial_and_delete_matrix ... ok
+test edge::tests::cancelled_waiter_does_not_stick_a_ref ... ok
+test edge::tests::http_flush_ack_keeps_session_after_close_and_failures_do_not ... ok
+test edge::tests::drain_during_dial_does_not_register ... ok
+
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+     Running unittests src/bin/mjolnir-edge.rs (native/mjolnir_relay/target/debug/deps/mjolnir_edge-0f8f62919fd7d6fc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (native/mjolnir_relay/target/debug/deps/mjolnir_relay-da1c9c650cb709ed)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/edge_tls.rs (native/mjolnir_relay/target/debug/deps/edge_tls-0dbd12dcc4cb6c53)
+
+running 1 test
+test verified_root_dials_and_a_foreign_root_does_not ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+
+     Running tests/iroh_expiry.rs (native/mjolnir_relay/target/debug/deps/iroh_expiry-a0e8026901ffc587)
+
+running 1 test
+test iroh_session_closes_when_the_token_expires ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.77s
+
+     Running tests/locator_lifecycle.rs (native/mjolnir_relay/target/debug/deps/locator_lifecycle-df14c96898dc41a2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/roster_http.rs (native/mjolnir_relay/target/debug/deps/roster_http-3b0f759401ef4421)
+
+running 1 test
+test roster_snapshot_leave_isolation_and_fifth_slot ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests/webtransport.rs (native/mjolnir_relay/target/debug/deps/webtransport-e6dc4be2a9b26492)
+
+running 2 tests
+test moq_net_at_this_revision_takes_no_in_band_tokens ... ok
+test tokenless_webtransport_is_refused_and_sigterm_stops_a_second_session ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+   Doc-tests mjolnir_relay
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,252 @@
+warning: method `causes` is never used
+   --> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/roster-review-517e03d-gxy9cmor/native/vendor/moq-webrtc/src/keyframe.rs:272:9
+    |
+122 | impl Gate {
+    | --------- method in this implementation
+...
+272 |     pub fn causes(&self) -> u8 {
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `moq-webrtc` (lib) generated 1 warning
+   Compiling mjolnir-relay v0.1.0 (/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/roster-review-517e03d-gxy9cmor/native/mjolnir_relay)
+warning: unused import: `HeaderMap`
+  --> src/roster.rs:14:18
+   |
+14 | use axum::http::{HeaderMap, HeaderValue, StatusCode};
+   |                  ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Op`
+  --> src/roster.rs:20:37
+   |
+20 | use crate::edge::{AdmitError, Edge, Op};
+   |                                     ^^
+
+warning: variable does not need to be mutable
+    --> src/edge.rs:1365:13
+     |
+1365 |         let mut reservation = self.acquire(&pre.token, exp, &deadline).await?;
+     |             ----^^^^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `n`
+    --> src/edge.rs:2654:17
+     |
+2654 |             let n = me.flushes.fetch_add(1, Ordering::SeqCst);
+     |                 ^ help: if this is intentional, prefix it with an underscore: `_n`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Opened` is never constructed
+   --> src/roster.rs:348:19
+    |
+348 | pub(crate) struct Opened {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `mjolnir-relay` (lib) generated 4 warnings (3 duplicates)
+warning: unused variable: `other`
+   --> tests/review_roster.rs:106:9
+    |
+106 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:125:9
+    |
+125 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:182:9
+    |
+182 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `published`
+   --> tests/review_roster.rs:205:9
+    |
+205 |     let published = mjolnir_relay::moq_session::dial(
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_published`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:249:9
+    |
+249 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `published`
+   --> tests/review_roster.rs:272:9
+    |
+272 |     let published = mjolnir_relay::moq_session::dial(
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_published`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:324:9
+    |
+324 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:400:9
+    |
+400 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:469:9
+    |
+469 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:488:9
+    |
+488 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `published`
+   --> tests/review_roster.rs:492:9
+    |
+492 |     let published = mjolnir_relay::moq_session::dial(
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_published`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:621:9
+    |
+621 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:640:9
+    |
+640 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: unused variable: `other`
+   --> tests/review_roster.rs:696:9
+    |
+696 |     let other = format!("t/{other_owner}/~open/roster");
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: unused variable: `addr`
+   --> tests/review_roster.rs:715:9
+    |
+715 |     let addr = listener.local_addr().unwrap();
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_addr`
+
+warning: `mjolnir-relay` (test "review_roster") generated 15 warnings (run `cargo fix --test "review_roster" -p mjolnir-relay` to apply 15 suggestions)
+warning: `mjolnir-relay` (lib test) generated 5 warnings (1 duplicate) (run `cargo fix --lib -p mjolnir-relay --tests` to apply 4 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.72s
+     Running unittests src/lib.rs (native/mjolnir_relay/target/debug/deps/mjolnir_relay-934c90bc388ce7e5)
+
+running 5 tests
+test edge_http::review_probes::review_read_eof_has_no_direct_gate_signal ... ok
+test edge::review_capacity::review_pending_dials_reserve_only_four_roster_slots ... FAILED
+test edge_http::review_probes::review_blocked_flush_wakes_at_deadline ... FAILED
+test edge_http::review_probes::review_blocked_scalar_write_wakes_at_deadline ... FAILED
+test edge_http::review_probes::review_blocked_vectored_write_wakes_at_deadline ... FAILED
+
+failures:
+
+---- edge::review_capacity::review_pending_dials_reserve_only_four_roster_slots stdout ----
+
+thread 'edge::review_capacity::review_pending_dials_reserve_only_four_roster_slots' (6153315) panicked at src/edge.rs:3059:3:
+5 pending dial clients, 0 reserved roster seats
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- edge_http::review_probes::review_blocked_flush_wakes_at_deadline stdout ----
+
+thread 'edge_http::review_probes::review_blocked_flush_wakes_at_deadline' (6153316) panicked at src/edge_http.rs:419:3:
+deadline did not wake blocked flush: Err(Elapsed(()))
+
+---- edge_http::review_probes::review_blocked_scalar_write_wakes_at_deadline stdout ----
+
+thread 'edge_http::review_probes::review_blocked_scalar_write_wakes_at_deadline' (6153317) panicked at src/edge_http.rs:403:3:
+deadline did not wake blocked write: Err(Elapsed(()))
+
+---- edge_http::review_probes::review_blocked_vectored_write_wakes_at_deadline stdout ----
+
+thread 'edge_http::review_probes::review_blocked_vectored_write_wakes_at_deadline' (6153318) panicked at src/edge_http.rs:411:3:
+deadline did not wake blocked write: Err(Elapsed(()))
+
+
+failures:
+    edge::review_capacity::review_pending_dials_reserve_only_four_roster_slots
+    edge_http::review_probes::review_blocked_flush_wakes_at_deadline
+    edge_http::review_probes::review_blocked_scalar_write_wakes_at_deadline
+    edge_http::review_probes::review_blocked_vectored_write_wakes_at_deadline
+
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.31s
+
+error: test failed, to rerun pass `--lib`
+     Running tests/review_roster.rs (native/mjolnir_relay/target/debug/deps/review_roster-7418a80b1fb4b575)
+
+running 9 tests
+test review_narrow_actual_members_and_replacement ... FAILED
+test review_five_concurrent_requests_hold_four_refs ... ok
+test review_held_http1_write_stops_on_eof ... ok
+test review_dropping_roster_drops_driver_but_keeps_shared_media_ref ... FAILED
+test review_held_http1_write_stops_on_drain ... ok
+test review_full_auth_and_real_sibling_isolation ... ok
+test review_initial_65_refused_and_live_65_invalidates ... ok
+test review_slow_body_retains_at_most_32_live_frames ... FAILED
+test review_idle_stream_sends_heartbeat ... FAILED
+
+failures:
+
+---- review_narrow_actual_members_and_replacement stdout ----
+
+thread 'review_narrow_actual_members_and_replacement' (6153404) panicked at tests/review_roster.rs:443:5:
+21
+event: absent
+data: "alice/cam"
+
+
+22
+event: present
+data: "alice/cam"
+
+
+
+
+---- review_dropping_roster_drops_driver_but_keeps_shared_media_ref stdout ----
+
+thread 'review_dropping_roster_drops_driver_but_keeps_shared_media_ref' (6153397) panicked at tests/review_roster.rs:519:5:
+assertion `left == right` failed: four dropped response bodies left driver Edge owners behind
+  left: 25
+ right: 21
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- review_slow_body_retains_at_most_32_live_frames stdout ----
+
+thread 'review_slow_body_retains_at_most_32_live_frames' (6153405) panicked at tests/review_roster.rs:157:5:
+retained 80 live frames without a single body poll or transport flush
+
+---- review_idle_stream_sends_heartbeat stdout ----
+
+thread 'review_idle_stream_sends_heartbeat' (6153402) panicked at tests/review_roster.rs:224:5:
+no heartbeat in 16 seconds
+
+
+failures:
+    review_dropping_roster_drops_driver_but_keeps_shared_media_ref
+    review_idle_stream_sends_heartbeat
+    review_narrow_actual_members_and_replacement
+    review_slow_body_retains_at_most_32_live_frames
+
+test result: FAILED. 5 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.81s
+
+error: test failed, to rerun pass `--test review_roster`
+error: 2 targets failed:
+    `--lib`
+    `--test review_roster`

@@ -1,0 +1,166 @@
+✖ CRLF snapshot is consumed incrementally (1.515667ms)
+✖ standalone heartbeat does not invalidate authority (0.258416ms)
+✖ overlength path rejected (0.388917ms)
+✖ C1 control rejected (0.1505ms)
+✖ snapshot member admitted and played (17.639125ms)
+✖ live present admission creates a peer (1.14075ms)
+✖ reset aborts old response before retry (1.055875ms)
+✖ EOF progresses while per-peer admission is pending (1.158625ms)
+✔ invitation-owned peer survives roster reset (1.257208ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 1
+ℹ fail 8
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 74.515833
+
+✖ failing tests:
+
+test at openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:26:1
+✖ CRLF snapshot is consumed incrementally (1.515667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:26:177)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.start (node:internal/test_runner/test:1242:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:27:1
+✖ standalone heartbeat does not invalidate authority (0.258416ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:27:173)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:28:1
+✖ overlength path rejected (0.388917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:28:128)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:29:1
+✖ C1 control rejected (0.1505ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:29:122)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:30:1
+✖ snapshot member admitted and played (17.639125ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:30:154)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:31:1
+✖ live present admission creates a peer (1.14075ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:31:288)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:32:1
+✖ reset aborts old response before retry (1.055875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:32:166)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:33:1
+✖ EOF progresses while per-peer admission is pending (1.158625ms)
+  AssertionError [ERR_ASSERTION]: EOF must invalidate without waiting for the admission request
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/openspec/changes/add-edge-roster/reviews/probes-517e03d/browser.mjs:33:396)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
