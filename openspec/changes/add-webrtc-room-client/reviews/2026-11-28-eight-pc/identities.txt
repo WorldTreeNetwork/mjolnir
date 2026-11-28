@@ -1,0 +1,8 @@
+platform framework
+git_host b3be2ae02c483cd2af07125de3f5b38378426de4
+chromium Chromium 156.0.8078.79 Arch Linux
+57a21527cd79204d23354337b957ec7efc1240d6f2ba0bf4b4e71f9b9900e343  /tmp/mj13-4bd-tgt/release/mjolnir-edge
+9c24f67c28fc612644d8ccf90ed833895b205089cddb1e30800d8c89ee72e344  /tmp/mj13-4bd-tgt/release/mjolnir-relay
+y4m b'YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg XYSCSS=420JPEG\nFRAME\nhhhhhhhhhhhhhhh'
+wav 1 48000 960000
+thresholds 20s 1280x720 frames>=300 freeze_delta=0 audio_energy pcs=8

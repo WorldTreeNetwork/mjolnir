@@ -1,0 +1,4 @@
+freeze 2
+freeze 5
+freeze 6
+node_rc=2
