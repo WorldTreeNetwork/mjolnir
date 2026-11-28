@@ -15,13 +15,13 @@
 ## Send-back a5bae08c, amended here
 
 - [x] R1: One mapping. The pooled subscriber prefix is the suffix. No second full-root scope. Every segment that starts with `.` is dropped, including a literal-head grant. No percent-decode. JSON `data`.
-- [x] R2: One cursor until `poll_synced` or one second, then snapshot, then deltas. Past 64 paths, 2048 bytes, or 32 queued frames after status 200: `event: reset` and end. The vendor replay allocation stays unbounded inside that second.
-- [x] R3: No subscribe overlap is unauthorized. A narrow pattern is a filtered roster. Four slots include pending. The generation releases the pool ref and the slot once. SSE cancel survives the first flush, wakes a held HTTP/1 write, and leaves media sessions up. Read EOF is the half-close. A write has 5 seconds.
+- [x] R2: One cursor until `poll_synced` or one second, then snapshot, then deltas. Superseded in part by the F3 sizes below. The vendor replay allocation stays unbounded inside that second.
+- [x] R3: No subscribe overlap is unauthorized. A narrow pattern is a filtered roster. Four slots include pending. The generation releases the pool ref and the slot once. SSE cancel survives the first flush, wakes a held HTTP/1 write and flush, and leaves media sessions up. TCP read EOF ends the stream. An empty GET body does not. A frame has five seconds from enqueue through write and flush.
 - [x] R4: `no-store`, explicit-origin GET CORS, `text/event-stream`, JSON snapshot and delta, incremental UTF-8 parser, fresh snapshot on reconnect and `reset`, generation-owned fetch, `/admit` before each peer connection.
 - [ ] Fresh advise of this amendment. The reviews under `reviews/` stay as written.
 
-## Fresh send-back on d3db6e2c
+## Fresh send-back on d3db6e2c, reconciled here
 
-- [ ] F1: Minimal Lite06 cold-cursor namespace/sync proof using the existing memory fixture; pin immediate-peer sync, closed/dead/precommit checks, and unsupported negotiated-version policy. See `reviews/2026-11-28-readvise-codex-d3db6e2c.md`.
-- [ ] F2: Reconcile best-effort reset with unconditional end; EOF/read-error invalidation, malformed/truncated browser frames, snapshot removals, bounded retries/expiry, and socket EOF versus empty GET-body completion.
-- [ ] F3: Reconcile 512-byte eligible suffixes versus existing 4096-byte admission, 2048-byte aggregate frames, initial/live 64-path limits, queue accounting/lag, and absolute whole-frame write-plus-flush deadline versus one-second update promise. Preserve the unbounded vendor-origin qualification.
+- [x] F1: Lite06 cold cursor on the memory fixture. `poll_synced` waits until that cursor reads its initial events. Empty set syncs with none. A two-second announce delay is still unsynced after one second. A closed cursor reporting ready is not a snapshot. Roster requires negotiated `moq-lite-05` or `moq-lite-06`. Sync is the immediate peer.
+- [x] F2: Reset is written only if immediately writable, then the stream ends, with no extra five seconds. EOF, read error, and truncated UTF-8 invalidate immediately. TCP read EOF ends SSE. Empty GET-body completion does not. Reconnect is three attempts and applies removals. Invitation-owned peers stay up.
+- [x] F3: Gateway identity, 4096 bytes and 32 segments. Snapshot 512 KiB and 64 members, refused before status 200. Delta JSON 8194 bytes. Parser 512 KiB plus 1024 bytes. Queue 32 frames and 256 KiB. Snapshot is a separate in-flight frame. One second is enqueue. Five seconds is the whole write and flush and the queue age. Vendor replay storage stays unbounded and separate.

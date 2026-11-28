@@ -66,3 +66,23 @@ sse-json data: "alice/cam\n\nevent: present\ndata: bob/cam"\n\n
 ```
 
 The pooled subscriber prefix is the suffix. A second full-root scope is empty. The every-segment filter is still required: the scoped origin lists a literal-head dot segment even though this publisher did not forward it.
+
+The Lite07 lines above wait on a quiet interval. They are not `poll_synced` proof. The Lite06 run below is. The roster cursor is a separate `announced()` on the same origin. The dial watch stays retained with `with_hidden(true)`. `poll_synced` is `kio::Waiter::noop()`. The delayed case sets memory-transport latency to 2 seconds and does not probe. Identity checks use the gateway bounds: interior dots and UTF-8 stay, a full path over 4096 bytes is dropped, and the percent-encoded spelling is dropped.
+
+```
+accept-inner-dot kept
+accept-utf8 kept
+accept-over-4096 dropped
+lite06-cold watch-retained true synced-before false
+lite06-cold reads 2 synced-after true closed false present alice/cam | present bob/cam
+lite06-relative true
+lite06-narrow watch-retained true synced-before false
+lite06-narrow reads 1 synced-after true closed false present alice/cam
+lite06-narrow-only-alice true
+lite06-empty watch-retained true synced-before false
+lite06-empty reads 0 synced-after true closed false empty
+lite06-empty-events 0
+lite06-delayed synced-at-open false closed false
+lite06-delayed synced-after-1s false closed false
+lite06-closed synced true closed true
+```

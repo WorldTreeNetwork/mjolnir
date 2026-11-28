@@ -82,22 +82,29 @@ fn percent_decode_once(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// Gateway identity, not a second alphabet. Hidden segments and encoded or
+/// control aliases are out. A dot inside a segment stays.
 fn accept_suffix(raw: &str) -> bool {
-    if raw.is_empty() || raw.len() > 512 || raw.contains('%') || raw.contains('\\') {
+    if raw.is_empty() || raw.contains('%') || raw.contains('\\') {
         return false;
     }
-    if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+    if raw.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    let full = format!("{ROOT}/{raw}");
+    if full.len() > 4096 || full.split('/').count() > 32 {
         return false;
     }
     raw.split('/').all(|segment| {
-        !segment.is_empty()
-            && segment != "."
-            && segment != ".."
-            && !segment.starts_with('.')
-            && segment
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        !segment.is_empty() && segment != "." && segment != ".." && !segment.starts_with('.')
     })
+}
+
+fn synced(listed: &moq_net::announce::Consumer) -> bool {
+    matches!(
+        listed.poll_synced(&kio::Waiter::noop()),
+        std::task::Poll::Ready(())
+    )
 }
 
 fn sse_data(suffix: &str) -> String {
@@ -154,7 +161,7 @@ fn show(lines: &[String]) -> String {
     }
 }
 
-async fn dial(patterns: &str) -> Held {
+async fn dial_version(alpn: &str, patterns: &str, run_server: bool, latency: Duration, probe: bool) -> Held {
     let cluster = spawn_origin();
     let routes = vec![
         publish(&cluster, &format!("{ROOT}/alice/cam")),
@@ -171,9 +178,10 @@ async fn dial(patterns: &str) -> Held {
         .unwrap_or_else(|err| panic!("scope {patterns}: {err}"));
     println!("server-scope {patterns} {}", show(&names(&scoped).await));
     let client_origin = spawn_origin();
-    let version: Version = ALPN.parse().expect("version");
+    let version: Version = alpn.parse().expect("version");
     let mut transport = moq_net::transport::memory::Config::default();
     transport.protocol = Some(version.alpn().to_string());
+    transport.latency = latency;
     let (client_io, server_io) = moq_net::transport::memory::pair(transport);
     let dial = Client::new()
         .with_versions(version.into())
@@ -195,28 +203,162 @@ async fn dial(patterns: &str) -> Held {
             .accept(now, server_io)
             .await
             .expect("server handshake");
-        drop(kio::clock::sim::spawn(moq_net::time::run(driver)));
+        if run_server {
+            drop(kio::clock::sim::spawn(moq_net::time::run(driver)));
+        }
         session
     };
     let (client_session, server_session) = join_ready(client_half, server_half).await;
 
-    let mut probe = client_origin.consume().announced();
+    let mut probe_cursor = client_origin.consume().announced();
     let mut saw = false;
+    if !probe {
+        return Held {
+            origin: client_origin,
+            _session: (client_session, server_session),
+            _routes: routes,
+        };
+    }
     for _ in 0..40 {
-        match kio::clock::timeout(Duration::from_millis(50), probe.next()).await {
+        match kio::clock::timeout(Duration::from_millis(50), probe_cursor.next()).await {
             Ok(Some(_)) => saw = true,
             Ok(None) => break,
             Err(_) if saw => break,
             Err(_) => {}
         }
     }
-    if !saw && !patterns.contains(".hidden") {
-        panic!("no announcement crossed the session for {patterns}");
+    if probe && run_server && !saw && !patterns.contains(".hidden") {
+        panic!("no announcement crossed the session for {patterns} on {alpn}");
     }
     Held {
         origin: client_origin,
         _session: (client_session, server_session),
         _routes: routes,
+    }
+}
+
+async fn dial(patterns: &str) -> Held {
+    dial_version(ALPN, patterns, true, Duration::ZERO, true).await
+}
+
+/// Cold roster cursor on Lite06. The dial-shaped watch is the hidden consumer
+/// held for the whole read. Sync is `poll_synced` after this cursor has read
+/// its own initial events, not a quiet interval.
+async fn cold(origin: &moq_net::origin::Producer, label: &str) -> Vec<String> {
+    let watch = origin.consume().with_hidden(true).announced();
+    let mut roster = origin.consume().announced();
+    println!(
+        "{label} watch-retained {} synced-before {}",
+        !watch.is_closed(),
+        synced(&roster)
+    );
+    let mut lines = Vec::new();
+    let mut reads = 0u32;
+    while !synced(&roster) && !roster.is_closed() && reads < 32 {
+        match kio::clock::timeout(Duration::from_millis(50), roster.next()).await {
+            Ok(Some(event)) => lines.push(format!("{} {}", kind(&event), prefix(&event))),
+            Ok(None) | Err(_) => break,
+        }
+        reads += 1;
+    }
+    lines.sort();
+    println!(
+        "{label} reads {reads} synced-after {} closed {} {}",
+        synced(&roster),
+        roster.is_closed(),
+        show(&lines)
+    );
+    lines
+}
+
+async fn lite06() {
+    let full = dial_version("moq-lite-06", "**", true, Duration::ZERO, true).await;
+    let lines = cold(&full.origin, "lite06-cold").await;
+    let relative = lines.iter().all(|line| !line.contains(ROOT));
+    println!("lite06-relative {relative}");
+    let narrow = cold(
+        &dial_version("moq-lite-06", "alice/**", true, Duration::ZERO, true)
+            .await
+            .origin,
+        "lite06-narrow",
+    )
+    .await;
+    println!(
+        "lite06-narrow-only-alice {}",
+        narrow == vec!["present alice/cam".to_string()]
+    );
+
+    let quiet = dial_empty().await;
+    let empty_lines = cold(&quiet.origin, "lite06-empty").await;
+    println!("lite06-empty-events {}", empty_lines.len());
+
+    let stalled = dial_version("moq-lite-06", "**", true, Duration::from_secs(2), false).await;
+    let _watch = stalled.origin.consume().with_hidden(true).announced();
+    let roster = stalled.origin.consume().announced();
+    println!(
+        "lite06-delayed synced-at-open {} closed {}",
+        synced(&roster),
+        roster.is_closed()
+    );
+    kio::clock::sleep(Duration::from_secs(1)).await;
+    println!(
+        "lite06-delayed synced-after-1s {} closed {}",
+        synced(&roster),
+        roster.is_closed()
+    );
+
+    let live = dial_version("moq-lite-06", "**", true, Duration::ZERO, true).await;
+    let mut ending = live.origin.consume().announced();
+    while !synced(&ending) && !ending.is_closed() {
+        if kio::clock::timeout(Duration::from_millis(50), ending.next())
+            .await
+            .ok()
+            .flatten()
+            .is_none()
+        {
+            break;
+        }
+    }
+    drop(live);
+    kio::clock::sleep(Duration::from_millis(50)).await;
+    println!(
+        "lite06-closed synced {} closed {}",
+        synced(&ending),
+        ending.is_closed()
+    );
+}
+
+async fn dial_empty() -> Held {
+    let cluster = spawn_origin();
+    let client_origin = spawn_origin();
+    let version: Version = "moq-lite-06".parse().expect("version");
+    let patterns = Patterns::from(Pattern::all());
+    let scoped = cluster.scope(ROOT, &patterns).expect("scope");
+    let mut transport = moq_net::transport::memory::Config::default();
+    transport.protocol = Some(version.alpn().to_string());
+    let (client_io, server_io) = moq_net::transport::memory::pair(transport);
+    let dial = Client::new()
+        .with_versions(version.into())
+        .with_subscriber(client_origin.clone());
+    let serve = Server::new()
+        .with_versions(version.into())
+        .with_publisher(scoped.consume());
+    let now = kio::clock::now();
+    let client_half = async {
+        let (session, driver) = dial.connect(now, client_io).await.expect("empty client");
+        drop(kio::clock::sim::spawn(moq_net::time::run(driver)));
+        session
+    };
+    let server_half = async {
+        let (session, driver) = serve.accept(now, server_io).await.expect("empty server");
+        drop(kio::clock::sim::spawn(moq_net::time::run(driver)));
+        session
+    };
+    let (client_session, server_session) = join_ready(client_half, server_half).await;
+    Held {
+        origin: client_origin,
+        _session: (client_session, server_session),
+        _routes: Vec::new(),
     }
 }
 
@@ -283,5 +425,19 @@ fn main() {
         let raw = format!("data: {evil}\n\n");
         println!("sse-raw-field-breaks {}", raw.matches("\n\n").count());
         println!("sse-json {}", sse_data(evil).replace('\n', "\\n"));
+        println!(
+            "accept-inner-dot {}",
+            if accept_suffix("alice/cam.main") { "kept" } else { "dropped" }
+        );
+        println!(
+            "accept-utf8 {}",
+            if accept_suffix("alice/cäm") { "kept" } else { "dropped" }
+        );
+        let wide = "a".repeat(4090);
+        println!(
+            "accept-over-4096 {}",
+            if accept_suffix(&wide) { "kept" } else { "dropped" }
+        );
+        lite06().await;
     });
 }
