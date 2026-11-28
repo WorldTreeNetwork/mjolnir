@@ -1,0 +1,48 @@
+✖ current pre-ICE retry accepted, detached/old callbacks rejected: invited=false (17.882208ms)
+✖ current pre-ICE retry accepted, detached/old callbacks rejected: invited=true (1.3035ms)
+✔ new lease with attempt counter reset safe: reset=false (2.405209ms)
+✔ new lease with attempt counter reset safe: reset=true (1.535709ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 2
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 72.644958
+
+✖ failing tests:
+
+test at ../../../../../private/tmp/roster-review-330b11df/narrow.mjs:28:37
+✖ current pre-ICE retry accepted, detached/old callbacks rejected: invited=false (17.882208ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (file:///private/tmp/roster-review-330b11df/narrow.mjs:33:46)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at ../../../../../private/tmp/roster-review-330b11df/narrow.mjs:28:37
+✖ current pre-ICE retry accepted, detached/old callbacks rejected: invited=true (1.3035ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (file:///private/tmp/roster-review-330b11df/narrow.mjs:33:46)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

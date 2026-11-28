@@ -1,0 +1,12 @@
+✔ current pre-ICE retry accepted, detached/old callbacks rejected: invited=false (18.005625ms)
+✔ current pre-ICE retry accepted, detached/old callbacks rejected: invited=true (1.640375ms)
+✔ new lease with attempt counter reset safe: reset=false (1.5665ms)
+✔ new lease with attempt counter reset safe: reset=true (1.384584ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 72.23975

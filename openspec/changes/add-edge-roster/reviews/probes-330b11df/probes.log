@@ -1,0 +1,31 @@
+✔ CRLF snapshot is consumed incrementally (1.17625ms)
+✔ standalone heartbeat does not invalidate authority (0.112334ms)
+✔ overlength path rejected (0.122959ms)
+✔ C1 control rejected (0.075417ms)
+✔ snapshot member admitted and played (17.829583ms)
+✔ live present admission creates a peer (1.17525ms)
+✔ reset aborts old response before retry (1.065292ms)
+✔ EOF progresses while per-peer admission is pending (1.803333ms)
+✔ invitation-owned peer survives roster reset (1.045375ms)
+✔ absent during held offer must prevent subsequent media POST (1.252125ms)
+✔ reset immediately retires held negotiation before retry timer fires (0.917541ms)
+✔ same-path replacement cannot adopt retired admission (0.947958ms)
+✔ old track callback cannot target same-path replacement attempt (1.109709ms)
+✔ UTF8 byte bound rejects a multibyte suffix above 4096 bytes (0.09575ms)
+✔ snapshot JSON cap is independent of parser framing allowance (0.349584ms)
+✔ delta JSON cap is independent of parser framing allowance (0.045083ms)
+✔ malformed order, shape, duplicate snapshot and duplicate members invalidate (0.086542ms)
+✔ EOF during incomplete UTF8 invalidates and aborts (1.281916ms)
+✔ old PC track callback cannot target a retry within the same path lease (0.936833ms)
+✔ full-root exact UTF8 byte and depth bounds, atomic snapshot validation (1.161084ms)
+✔ late answer headers clean only old session, replacement and invited peer survive (1.179834ms)
+✔ absence closes a pending PC synchronously and stale answer completion cannot replace the new peer (1.129375ms)
+✔ stale ICE event after absence cannot install or close replacement peer (0.875792ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 89.970042
