@@ -1,0 +1,6 @@
+98f8ae3147d4d848f067c0e4cc636ad9138d1b480159768f69deabad40b79854  native/mjolnir_relay/src/roster.rs
+42e083e9c30cf1372816dc64002701dd7a61ff21ef0905b9699db3d128cfaff1  native/mjolnir_relay/src/edge.rs
+6fd8f4b82cb37fb3fd6de98644315239165cc8773b536026d927113139359969  native/mjolnir_relay/src/edge_http.rs
+2671ebf687aad34accd1599402dfeeb659cdee8468bc21beb44b442c61b9aef8  native/mjolnir_room/src/room.js
+631f0c3d9f004b74c4af6a2d51a7265145df265b628c0fc2e5b2946f5653cd92  native/mjolnir_relay/tests/roster_browse.rs
+dfbfa364bfed756a820a9f32a38d8affbf8aabb0a9d59fd3378e4b0314969810  openspec/changes/add-edge-roster/reviews/2026-11-28-roster-browse/driver.mjs
