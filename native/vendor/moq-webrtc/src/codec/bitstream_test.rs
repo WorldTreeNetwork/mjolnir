@@ -1,3 +1,4 @@
+// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
 //! Bitstream-shape tests that don't need a live WebRTC peer.
 //!
 //! The H.264 Annex-B -> AVCC conversion is provided by `moq_mux::codec::h264`,
@@ -68,6 +69,88 @@ async fn h264_annexb_frame_publishes_catalog_entry() {
 	assert!(h264.inline, "WHIP path uses Avc3 (inline SPS/PPS)");
 	assert_eq!(h264.profile, sps[1], "profile_idc from SPS");
 	assert_eq!(h264.level, sps[3], "level_idc from SPS");
+}
+
+/// Copied from moq-mux `codec::h264::fixtures` at pin `4a6f52248`. Those constants are
+/// `pub(crate)` and are not reachable from this crate. `SPS_FIELD` is the scan/profile/level
+/// change that `a_declared_reorder_depth_holds_for_the_track` mints as a new track.
+const SPS_IPB: &[u8] = &[
+	0x67, 0x64, 0x00, 0x0a, 0xac, 0xe4, 0x10, 0x9b, 0x01, 0x10, 0x00, 0x00, 0x03, 0x00, 0x10, 0x00, 0x00, 0x03, 0x03,
+	0x28, 0xf1, 0x22, 0x51, 0x20,
+];
+const SPS_FIELD: &[u8] = &[
+	0x67, 0xf4, 0x00, 0x15, 0x91, 0x9d, 0x02, 0x82, 0x1f, 0x89, 0xc0, 0x44, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00,
+	0x03, 0x00, 0xca, 0x7c, 0x50, 0xaa, 0x80,
+];
+const PPS_IPB: &[u8] = &[0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0];
+const IDR: &[u8] = &[0x65, 0x88, 0x84, 0x21];
+
+/// Avc3 ingest line, not a browser and not simulcast. `SPS_IPB` then `SPS_FIELD` through
+/// [`codec::h264::Bridge::push`]. The field SPS changes profile, level, and scan, so the
+/// catalog mints a new name. The probe subscribes only after that track's first group and
+/// feeds the real demand sample to [`crate::JoinWatch`]. The first reading is the baseline.
+#[tokio::test(start_paused = true)]
+async fn field_sps_mints_a_rendition_and_the_join_watch_does_not_fire_on_attach() {
+	let broadcast = moq_net::broadcast::Info::new();
+	let mut producer = broadcast.produce();
+	let catalog = moq_mux::catalog::Producer::new(&mut producer, moq_mux::catalog::Config::default()).expect("catalog");
+	let mut bridge = codec::h264::Bridge::opening(producer, catalog.clone(), Some(1)).expect("bridge");
+
+	let push = |bridge: &mut codec::h264::Bridge, us: u64, sps: &[u8]| {
+		Bridge::push(
+			bridge,
+			Frame {
+				timestamp_us: us,
+				payload: annexb(&[sps, PPS_IPB, IDR]),
+			},
+		)
+		.expect("push");
+	};
+	push(&mut bridge, 0, SPS_IPB);
+	let (opening, _) = bridge.published();
+	let opening = opening.to_string();
+	let before = catalog.snapshot();
+	assert_eq!(before.video.renditions.len(), 1);
+	let previous = before.video.renditions[&opening].clone();
+	let opening_group = bridge.published().1.largest().map(|position| position.group);
+	assert!(opening_group.is_some(), "the first keyframe opens a group");
+
+	push(&mut bridge, 80_000, SPS_FIELD);
+	let (minted, track) = bridge.published();
+	assert_ne!(minted, opening);
+	assert_eq!(minted, format!("{opening}/1"));
+	let after = catalog.snapshot();
+	let minted_config = &after.video.renditions[minted];
+	assert!(
+		!previous.same_identity(minted_config),
+		"field SPS is a different decoder identity"
+	);
+	let hang::catalog::VideoCodec::H264(h264) = &after.video.renditions[minted].codec else {
+		panic!("minted rendition stays H.264 avc3");
+	};
+	assert!(h264.inline, "WHIP line stays avc3");
+	assert_eq!(h264.profile, SPS_FIELD[1]);
+	let group = track.largest().map(|position| position.group);
+	assert!(group.is_some(), "the minted track has its first group before the probe attaches");
+
+	// Attach after that group. Holding the subscriber is the demand. No Gate::note.
+	let _probe = track.subscribe(None);
+	let wanted = track.demand().wanted();
+	let largest = track.largest().map(|position| position.group);
+	assert_eq!(largest, group);
+	assert!(wanted.is_some(), "the probe is a real subscriber");
+
+	let mut watch = crate::keyframe::JoinWatch::default();
+	let policy = crate::Keyframes {
+		enabled: true,
+		on_join: true,
+		..crate::Keyframes::default()
+	};
+	assert!(
+		!watch.observe(&policy, wanted, largest),
+		"the first sample after attach is the baseline"
+	);
+	assert!(!watch.observe(&policy, wanted, largest), "the same sample does not fire");
 }
 
 #[tokio::test(start_paused = true)]

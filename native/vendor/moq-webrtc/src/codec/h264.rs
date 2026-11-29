@@ -70,3 +70,12 @@ impl codec::Bridge for Bridge {
 		Some(self.demand.clone())
 	}
 }
+
+impl Bridge {
+	/// The importer's current track. A decoder-identity change replaces that producer.
+	/// [`join_sample`](codec::Bridge::join_sample) stays on the opening clone.
+	#[cfg(test)]
+	pub(crate) fn published(&self) -> (&str, &moq_net::track::Producer) {
+		(self.import.name(), self.import.track())
+	}
+}
