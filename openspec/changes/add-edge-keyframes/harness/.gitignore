@@ -26,3 +26,4 @@ verify.json
 !logs/overcap-ce5ec678-85597088/*.log
 !logs/overcap-ce5ec678-ctrl/*.log
 !logs/overcap-ce5ec678-hang/*.log
+!logs/overcap-ce5ec678-hang-rerun/*.log

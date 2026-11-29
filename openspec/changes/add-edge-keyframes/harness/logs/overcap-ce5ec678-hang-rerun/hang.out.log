@@ -1,0 +1,7 @@
+{"step":"publish","location":"present","error":null,"connectMs":291}
+{"step":"ready","ready":true,"frames":[70,116],"stamps":[4229136,5762021],"toneHz":[null,439.453125]}
+t_ms=0 unix=1795986016 hog_exp=1795986609 hog_ttl_left=593 control_exp=1795986609 control_ttl_left=593 deadline_ms=110000
+t_ms=83 hog_session=bdad0b61-2f2a-4f89-a1f0-c7faa9a89594
+t_ms=27017 cap_lines=1
+{"step":"postcap","capLines":1,"frames":[931,991],"stamps":[32962316,34962630],"moved":true}
+t_ms=29173 cap_at_ms=27017 cap_lines=1 postcap=ok hog_whip=bdad0b61-2f2a-4f89-a1f0-c7faa9a89594 control_whip=7d11ed5e-c129-4637-8f77-c3d4943f0898 delete_hog_as_control=403 delete_hog_as_hog=204 delete_control_as_control=204 delete_control_as_hog=403 hog_client_finished=false edge_alive=true limit=cap_line_names_no_broadcast_and_delete_204_matches_a_tombstone

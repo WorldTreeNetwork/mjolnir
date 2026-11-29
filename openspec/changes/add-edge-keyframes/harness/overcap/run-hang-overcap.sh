@@ -36,13 +36,19 @@ src = pathlib.Path("/tmp/mj134-hang")
 dst = pathlib.Path("/tmp/mj134-hang-keep")
 dst.mkdir(exist_ok=True)
 redact = re.compile(r"eyJ[A-Za-z0-9_\-]+")
-names = ["edge.log", "relay.log", "out/hang.out", "vite.log", "fp.log", "pages.log"]
+names = ["edge.log", "relay.log", "out/hang.out", "out/hang.err", "vite.log", "fp.log", "pages.log"]
 for name in names:
     path = src / name
     if path.is_file():
         text = redact.sub("[redacted]", path.read_text(errors="replace"))
         (dst / path.name).write_text(text)
 PY
+  if [ -f "$P/node.pid" ]; then
+    np=$(cat "$P/node.pid")
+    kill -TERM -"$np" 2>/dev/null || kill "$np" 2>/dev/null || true
+    sleep 0.3
+    kill -KILL -"$np" 2>/dev/null || true
+  fi
   for f in edge relay pages vite fp; do
     if [ -f "$P/$f.pid" ]; then
       pid=$(cat "$P/$f.pid")
@@ -56,7 +62,7 @@ PY
   rm -f /tmp/mj132-slot-held
   echo "released $(date -u +%FT%TZ) hang-overcap" > /tmp/mj132-slot-released
 }
-trap release_slot EXIT
+trap release_slot EXIT TERM INT
 if [ ! -s "$P/mint/current.jwk" ]; then
   "$RELAY_BIN" --write-mint-key "$P/mint/current.jwk" hang-overcap > "$P/keys/relay-keys.json"
   chmod 600 "$P/mint/current.jwk"
@@ -164,4 +170,8 @@ export HOG_TOKEN_FILE=$P/hog.tok CONTROL_TOKEN_FILE=$P/alice.tok
 export HOG_EXP=$(cat "$P/hog.exp") CONTROL_EXP=$(cat "$P/alice.exp")
 export DEADLINE_SECS=${DEADLINE_SECS:-60} POSTCAP_FILE=$P/postcap EDGE_BIN
 export CHROMIUM_BIN=${CHROMIUM_BIN:-/usr/bin/chromium}
-node "$HW/hang-overcap.mjs" | tee "$P/out/hang.out"
+# Own process group so the slot trap can stop this node, Chromium, and the hog.
+set -m
+node "$HW/hang-overcap.mjs" > "$P/out/hang.out" 2> "$P/out/hang.err" &
+echo $! > "$P/node.pid"
+wait "$(cat "$P/node.pid")"

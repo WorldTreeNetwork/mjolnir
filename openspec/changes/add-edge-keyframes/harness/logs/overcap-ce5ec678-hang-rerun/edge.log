@@ -1,0 +1,36 @@
+2026-11-29T21:00:09.149273Z  INFO moq_webrtc::server::mux: webrtc media mux listening candidates=[127.0.0.1:24716] bound=127.0.0.1:24716
+2026-11-29T21:00:09.149325Z  INFO mjolnir_edge: edge admission listening on 127.0.0.1:18486
+2026-11-29T21:00:10.543311Z  WARN moq_sock::bind: UDP receive buffer is smaller than requested; raise `net.core.rmem_max` or expect packet loss under load wanted=8388608 granted=4194304
+2026-11-29T21:00:10.543341Z  WARN moq_sock::bind: UDP send buffer is smaller than requested; raise `net.core.wmem_max` or expect packet loss under load wanted=8388608 granted=4194304
+2026-11-29T21:00:10.543533Z  INFO moq_net::reconnect: connecting peer=https://mj134-hang.test:19486
+2026-11-29T21:00:10.547485Z  INFO moq_tokio::client: connected version=moq-lite-06 transport=webtransport
+2026-11-29T21:00:10.547510Z  INFO moq_tokio::connection: connected peer=https://mj134-hang.test:19486 transport=webtransport
+2026-11-29T21:00:10.549990Z  INFO moq_webrtc::server::whip: whip publish accepted broadcast=alice/cam instance=4f29c800cb132bbf80747ae3632921d4 cap=2500000
+2026-11-29T21:00:12.920861Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:13.922026Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["join"] sent=true
+2026-11-29T21:00:15.998696Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:16.066390Z  WARN moq_mux::catalog::interval: a track's groups are longer than the declared join interval; HLS lists them as overruns interval=2.066977s declared=1.006478s
+2026-11-29T21:00:16.843499Z  INFO moq_net::reconnect: connecting peer=https://mj134-hang.test:19486
+2026-11-29T21:00:16.845137Z  INFO moq_tokio::client: connected version=moq-lite-06 transport=webtransport
+2026-11-29T21:00:16.845161Z  INFO moq_tokio::connection: connected peer=https://mj134-hang.test:19486 transport=webtransport
+2026-11-29T21:00:16.847216Z  INFO moq_webrtc::server::whip: whip publish accepted broadcast=hog/cam instance=3ad677c847dfff60b46fd80f6dc76607 cap=2500000
+2026-11-29T21:00:18.067462Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:20.177936Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:22.236036Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:24.347296Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:26.478283Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:28.582271Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:30.714362Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:32.840624Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:34.942185Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:37.044501Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:39.148870Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:41.279999Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:43.414793Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:43.808325Z  WARN moq_webrtc::session: ingest exceeded its cap plus burst; closing cap=2500000
+2026-11-29T21:00:43.810903Z  WARN moq_webrtc::session: session ended err=media exceeded the 2500000 bps cap plus burst role="whip server"
+2026-11-29T21:00:43.823637Z  INFO mjolnir_relay::edge: session finished sessions=1 runners=1 links=1
+2026-11-29T21:00:43.824159Z  WARN moq_net::lite::session: session error err=no error
+2026-11-29T21:00:45.540982Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T21:00:45.974823Z  INFO mjolnir_relay::edge: session finished sessions=0 runners=0 links=0
+2026-11-29T21:00:45.975558Z  WARN moq_net::lite::session: session error err=no error
