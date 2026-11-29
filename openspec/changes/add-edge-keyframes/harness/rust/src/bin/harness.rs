@@ -19,7 +19,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn cert_pair(dir: &Path) -> (PathBuf, PathBuf) {
     let key = rcgen::KeyPair::generate().unwrap();
-    let params = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap();
+    let mut params = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap();
+    params.subject_alt_names.push(rcgen::SanType::IpAddress(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
+    // WebTransport serverCertificateHashes refuses a pin whose cert lives longer than 14 days.
+    params.not_before = rcgen::date_time_ymd(2026, 11, 20);
+    params.not_after = rcgen::date_time_ymd(2026, 12, 3);
     let cert = params.self_signed(&key).unwrap();
     let cert_path = dir.join("relay.pem");
     let key_path = dir.join("relay-tls-key.pem");

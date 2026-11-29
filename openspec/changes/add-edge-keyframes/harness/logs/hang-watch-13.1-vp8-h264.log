@@ -1,0 +1,111 @@
+pin=/Users/dukejones/.cargo/git/checkouts/moq-71b39088639cef96/4a6f522 rustc=rustc 1.96.0 (ac68faa20 2026-05-25) bun=1.3.14 date=2026-11-29T04:50:12Z
+bin=/Users/dukejones/work/IdentiKey/mjolnir/openspec/changes/add-edge-keyframes/harness/rust/target/debug chromium=/Applications/Brave Browser.app/Contents/MacOS/Brave Browser
+fp=fingerprint ab161ef106582bd30c1f4d0c16b87aabdad327d58d4838025a317a41fae0e2c2 on 127.0.0.1:50594
+claims {'root': 't/cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN/cam', 'publish': ['alice/**'], 'subscribe': ['**'], 'exp': 1795928413, 'iat': 1795927813}
+vite=200
+=== VP8 ===
+(node:63164) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"step":"publish","codec":"VP8","browser":"brave","location":"/session/b249041a-e024-4678-a266-20cfea14e0ad","postMs":21,"connectMs":255,"answerCodecs":["VP8","opus"]}
+watch debug [vite] connecting...
+watch debug [vite] connected.
+watch error Permissions policy violation: unload is not allowed in this document.
+watch warning Failed to create WebGPU Context Provider
+watch debug http://127.0.0.1:50594 performing an insecure fingerprint fetch; use https:// in production
+watch debug [video] rendering with Canvas2D: no adapter
+watch error Failed to load resource: the server responded with a status of 404 (Not Found)
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch debug http://127.0.0.1:50594 connected via WebTransport
+watch debug http://127.0.0.1:50594 negotiated ALPN: moq-lite-06
+watch debug announced: prefix=alice/cam
+watch debug announce: prefix=
+watch debug announced: broadcast=alice/cam active=true instance=cd9bb1f599997754dc2d7fb77e16c52e
+watch debug subscribe start: id=0 broadcast=alice/cam track=catalog.json
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch debug subscribe ok: id=0 broadcast=alice/cam track=catalog.json
+watch debug received catalog hang alice/cam {video: Object, audio: Object, sync: Object}
+watch debug subscribe start: id=1 broadcast=alice/cam track=1.opus
+watch debug subscribe start: id=2 broadcast=alice/cam track=0.vp8
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch debug subscribe ok: id=1 broadcast=alice/cam track=1.opus
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch debug subscribe ok: id=2 broadcast=alice/cam track=0.vp8
+watch debug subscribe update: id=2 broadcast=alice/cam track=0.vp8
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch warning skipping missing groups: track=1.opus 1180000 -> 1400000
+watch debug subscribe update: id=2 broadcast=alice/cam track=0.vp8
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch debug subscribe update: id=2 broadcast=alice/cam track=0.vp8
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch warning skipping missing groups: track=1.opus 1400001 -> 2380137
+watch warning skipping missing groups: track=1.opus 2640138 -> 3120137
+watch error Failed to load resource: the server responded with a status of 404 (Not Found)
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+{"step":"late-join","codec":"VP8","samples":[{"catalog":["0.vp8"],"videoFrames":18,"audioFrames":0,"painted":null,"media":"","audioState":"running","picture":{"w":640,"h":360,"left":[1,1,0],"right":[1,1,0]}},{"catalog":["0.vp8"],"videoFrames":143,"audioFrames":0,"painted":4713338,"media":"4713.338ms","audioState":"running","toneHz":439.453125,"picture":{"w":1280,"h":720,"left":[1,216,3],"right":[254,38,253]}}],"moved":true}
+watch debug received catalog hang alice/cam {video: Object, audio: Object, sync: Object}
+watch debug subscribe update: id=2 broadcast=alice/cam track=0.vp8
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch debug subscribe update: id=2 broadcast=alice/cam track=0.vp8
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+{"step":"catalog","codec":"VP8","shifted":{"settings":{"aspectRatio":1.7777777777777777,"deviceId":"74bb5178745265428504d3f60bdbee49593fcde5417d182fc142dacd6bc0df04","frameRate":30,"groupId":"4baea26ceaa5d1fab3dab4f4bc184c0784886969ff3c18ab4882b1b8d2d7777b","height":360,"resizeMode":"crop-and-scale","width":640}},"after":{"catalog":["0.vp8"],"videoFrames":233,"audioFrames":0,"painted":7746974,"media":"7746.974ms","audioState":"running","toneHz":439.453125,"picture":{"w":640,"h":360,"left":[1,216,5],"right":[254,38,253]}}}
+=== H264 ===
+(node:63328) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"step":"publish","codec":"H264","browser":"brave","location":"/session/75cad605-e38a-4de6-acab-298a22b266a4","postMs":20,"connectMs":2,"answerCodecs":["H264","H264","H264","H264","H264","H264","opus"]}
+watch debug [vite] connecting...
+watch debug [vite] connected.
+watch error Permissions policy violation: unload is not allowed in this document.
+watch warning Failed to create WebGPU Context Provider
+watch debug http://127.0.0.1:50594 performing an insecure fingerprint fetch; use https:// in production
+watch debug [video] rendering with Canvas2D: no adapter
+watch error Failed to load resource: the server responded with a status of 404 (Not Found)
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch debug http://127.0.0.1:50594 connected via WebTransport
+watch debug http://127.0.0.1:50594 negotiated ALPN: moq-lite-06
+watch debug announced: prefix=alice/cam
+watch debug announce: prefix=
+watch debug announced: broadcast=alice/cam active=true instance=6f1fb2ba4d1ebd1ef555189fffb0c0e8
+watch debug subscribe start: id=0 broadcast=alice/cam track=catalog.json
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch debug subscribe ok: id=0 broadcast=alice/cam track=catalog.json
+watch debug received catalog hang alice/cam {video: Object, audio: Object, sync: Object}
+watch debug subscribe start: id=1 broadcast=alice/cam track=1.opus
+watch debug subscribe start: id=2 broadcast=alice/cam track=0.avc3
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch debug subscribe ok: id=1 broadcast=alice/cam track=1.opus
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch debug subscribe ok: id=2 broadcast=alice/cam track=0.avc3
+watch debug subscribe update: id=2 broadcast=alice/cam track=0.avc3
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+watch debug subscribe update: id=2 broadcast=alice/cam track=0.avc3
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch warning skipping missing groups: track=1.opus 1180001 -> 1720000
+watch debug subscribe update: id=2 broadcast=alice/cam track=0.avc3
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch warning skipping missing groups: track=1.opus 1720001 -> 2000000
+watch warning skipping missing groups: track=1.opus 2320001 -> 2345013
+watch error Failed to load resource: the server responded with a status of 404 (Not Found)
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+{"step":"late-join","codec":"H264","samples":[{"catalog":["0.avc3"],"videoFrames":26,"audioFrames":0,"painted":null,"media":"","audioState":"running","picture":{"w":640,"h":360,"left":[0,0,0],"right":[0,0,0]}},{"catalog":["0.avc3"],"videoFrames":112,"audioFrames":0,"painted":4691504,"media":"4691.504ms","audioState":"running","toneHz":439.453125,"picture":{"w":1280,"h":720,"left":[0,216,2],"right":[255,38,252]}}],"moved":true}
+watch debug received catalog hang alice/cam {video: Object, audio: Object, sync: Object}
+watch debug subscribe start: id=3 broadcast=alice/cam track=0.avc3/1
+watch debug subscribe close: id=2 broadcast=alice/cam track=0.avc3
+watch debug subscribe ok: id=3 broadcast=alice/cam track=0.avc3/1
+watch debug subscribe update: id=3 broadcast=alice/cam track=0.avc3/1
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch debug subscribe update: id=3 broadcast=alice/cam track=0.avc3/1
+watch debug subscribe update: id=1 broadcast=alice/cam track=1.opus
+watch warning Canvas2D: Multiple readback operations using getImageData are faster with the willReadFrequently attribute set to true. See: https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
+{"step":"catalog","codec":"H264","shifted":{"settings":{"aspectRatio":1.7777777777777777,"deviceId":"3da6b889ca6abb39197a3b7dea2150c82bf4ff2dfabed8c69cdd0298513d9376","frameRate":30,"groupId":"11fa61f5aa37564f6d412d89775b971d7c40731a79be4f9b44873a5861aeaecf","height":360,"resizeMode":"crop-and-scale","width":640}},"after":{"catalog":["0.avc3/1"],"videoFrames":202,"audioFrames":0,"painted":7721929,"media":"7721.929ms","audioState":"running","toneHz":439.453125,"picture":{"w":640,"h":360,"left":[0,216,2],"right":[255,38,252]}}}
+done
