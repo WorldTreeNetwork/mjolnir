@@ -1,0 +1,8 @@
+t_ms=0 unix=1795969568 hog_exp=1795970168 hog_ttl_left=600 control_exp=1795970168 control_ttl_left=600 deadline_ms=40000
+t_ms=42479 cap_at_ms=28860 seq_at_cap=0 fresh=None seq_before_delete=0 seq_after_delete=0 hog_whip= control_whip= control_whep= delete_hog_as_control=0 delete_hog_as_hog=0 delete_control_as_control=0 hog_client_finished=false control_client_running_before_delete=true cap_lines=1 edge_alive=true edge_alive_after=true
+[2m2026-11-29T16:26:51.253046Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0m0.opus
+[2m2026-11-29T16:26:51.253046Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0m0.opus
+[2m2026-11-29T16:26:51.253969Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0mcatalog.json
+[2m2026-11-29T16:26:51.253978Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0mcatalog
+[2m2026-11-29T16:26:51.258877Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0mcatalog.json
+[2m2026-11-29T16:26:51.258895Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0mcatalog

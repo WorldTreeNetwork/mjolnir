@@ -22,3 +22,4 @@ verify.json
 !logs/*.log
 !logs/trace/*.log
 !logs/overcap-ce5ec678/*.log
+!logs/overcap-ce5ec678-2e2a729e/*.log
