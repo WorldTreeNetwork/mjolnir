@@ -22,6 +22,35 @@ On `root@45.76.77.97`, no mutation:
 are until a separate relay approval. The `.13.1` proof used a disposable
 relay, not this process.
 
+## Test candidate `3a20ef70` (not an install)
+
+Full SHA `3a20ef70dd0b68bea474401d761a88497e65375b`. It contains
+`34e078d`. Built 2026-11-29 in disposable container `mj132-rel` on
+Framework, image `ubuntu:24.04` id `sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b`,
+Ubuntu 24.04.5, glibc `2.39-0ubuntu8.9`. Rust 1.95.0 (`59807616e`,
+2026-04-14) from the host rustup toolchain, mounted read-only.
+`cargo build --release --locked --offline`, `CARGO_BUILD_JOBS=1`.
+`build-essential`, `pkg-config`, `libssl-dev`, and `ca-certificates`
+were installed inside that container only. The container exited 0.
+The live UDP 443 relay was not replaced.
+
+| binary | sha256 | Build ID |
+| --- | --- | --- |
+| `mjolnir-edge` | `ce5ec678f24f8eacd9264401f348e8c82812d4ce65baca11c61ca57612d49ddf` | `9f240ec1a7028548fec698bdef9baa065ed28f19` |
+| `mjolnir-relay` | `782217a0fdb9f2c3fb6a5ec9f57a70d9475761ae9e614110c7ca6254c8d9b80a` | `423c50af44fa14c105a4cdf473be727f1c383b8c` |
+
+Mint open-room Chromium playback against those hashes is in
+`openspec/changes/add-edge-keyframes/harness/logs/hang-watch-13.2-candidate.json`.
+Both answers carried `b=TIAS:2250000`. That is the sender
+recommendation at 90% of the 2_500_000 bit/s cap. The edge log recorded
+`cap=2500000` and no `RateLimited`. The vendor tests
+`a_capped_whip_publisher_is_steered_by_remb` and
+`a_whip_publisher_past_its_cap_plus_burst_is_closed` passed in the same
+Ubuntu image on this tree (8 kbit/s cap, 100 ms burst, test profile,
+not the release `mjolnir-edge` process). The hard close at the product
+cap plus the default 1 s burst was not observed. Framework slot for
+this pass is released. `mj132-rel` is gone.
+
 ## Hashes that are not the deploy candidate
 
 | artifact | sha256 | why it is not current |
@@ -59,8 +88,10 @@ Defaults keep it off the public internet:
 | `MJOLNIR_EDGE_MEDIA` | unset until the media address is chosen. |
 | `MJOLNIR_EDGE_MAX_TTL` | same ceiling as `MJOLNIR_RELAY_TOKEN_MAX_TTL` (3600 if that line is absent). |
 
-There is no systemd unit in this repo for `mjolnir-edge`. Writing one
-is part of the approval, not this prep. Do not `systemctl enable` it.
+A disabled reviewable unit is in `scripts/systemd/mjolnir-edge.service`.
+Authoring that file is preparation. It has no `[Install]` section.
+Copying it onto a host, `systemctl enable`, a public bind, DNS, and
+certificate creation are not authorized by this prep.
 
 Mint stays the controller path in `docs/runbooks/edge-relay.md`:
 `POST /api/relay/rooms/:room/participants/:participant/token` with

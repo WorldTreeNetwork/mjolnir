@@ -77,7 +77,7 @@ window.publish = async (b, vcodec, tok) => {
   const connectMs = await connected(pc);
   window.pcs['pub:' + b] = pc; watchEnd('pub:' + b, pc);
   log('published', b, 'connect', connectMs);
-  return { location: r.location, postMs: r.postMs, connectMs, answerCodecs: codecsIn(r.answer) };
+  return { location: r.location, postMs: r.postMs, connectMs, answerCodecs: codecsIn(r.answer), answerTias: answerTias(r.answer) };
 };
 
 // Three simulcast layers on one video line (rids f/h/q), as a conferencing client would send.
@@ -115,6 +115,11 @@ window.play = async (b, vcodec, tok) => {
   log('playing', b, 'connect', connectMs, 'presented', presented);
   return { location: r.location, postMs: r.postMs, connectMs, firstPresentedMs: presented, answerCodecs: codecsIn(r.answer) };
 };
+
+function answerTias(sdp) {
+  const m = String(sdp || '').match(/b=TIAS:(\d+)/);
+  return m ? Number(m[1]) : null;
+}
 
 function codecsIn(sdp) {
   return [...sdp.matchAll(/a=rtpmap:\d+ ([^/\r\n]+)/g)].map(m => m[1]).filter(c => !/rtx|red|ulpfec/i.test(c));

@@ -1,0 +1,24 @@
+# Reviewable unit only. Do not copy this file onto a host, and do not
+# systemctl enable or start it. There is no [Install] section on purpose.
+# Bind stays loopback. A public address, DNS name, or certificate is a
+# later approval. See docs/runbooks/edge-gateway-rollout.md.
+
+[Unit]
+Description=Mjolnir WebRTC edge (loopback, not installed by this file)
+Documentation=file:///opt/mjolnir/docs/runbooks/edge-gateway-rollout.md
+After=network-online.target
+
+[Service]
+Type=simple
+User=mjolnir-edge
+Group=mjolnir-edge
+ExecStart=/usr/local/bin/mjolnir-edge
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+Environment=MJOLNIR_EDGE_BIND=127.0.0.1:8444
+Environment=MJOLNIR_EDGE_KEYS=/etc/mjolnir-relay/relay-keys.json
+# MJOLNIR_EDGE_RELAY, MJOLNIR_EDGE_ORIGINS, and MJOLNIR_EDGE_TLS_ROOT
+# are set in a drop-in after a named compatibility test. Do not put a
+# public bind here.

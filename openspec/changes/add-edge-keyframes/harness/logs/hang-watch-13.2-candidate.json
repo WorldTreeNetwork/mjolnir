@@ -1,0 +1,47 @@
+{
+  "candidate": "3a20ef70dd0b68bea474401d761a88497e65375b",
+  "approved_install": false,
+  "image": "ubuntu:24.04",
+  "image_id": "sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b",
+  "glibc": "2.39-0ubuntu8.9",
+  "rustc": "1.95.0 (59807616e 2026-04-14)",
+  "cargo": "build --release --locked --offline",
+  "jobs": 1,
+  "build_exit": 0,
+  "edge_sha256": "ce5ec678f24f8eacd9264401f348e8c82812d4ce65baca11c61ca57612d49ddf",
+  "edge_build_id": "9f240ec1a7028548fec698bdef9baa065ed28f19",
+  "relay_sha256": "782217a0fdb9f2c3fb6a5ec9f57a70d9475761ae9e614110c7ca6254c8d9b80a",
+  "relay_build_id": "423c50af44fa14c105a4cdf473be727f1c383b8c",
+  "handshake": "moq-lite-06 webtransport peer https://mj132-proof.test:19471",
+  "mint": "kind=open root_len=55 publish=alice/**",
+  "cap_log": 2500000,
+  "answer_tias": 2250000,
+  "tias_is": "sender recommendation at 0.9 of the cap",
+  "product_rate_limited_observed": false,
+  "vendor_tests": {
+    "profile": "test, not the release edge process",
+    "a_capped_whip_publisher_is_steered_by_remb": "ok",
+    "a_whip_publisher_past_its_cap_plus_burst_is_closed": "ok",
+    "cap_bps": 8000,
+    "burst": "100ms",
+    "exit": 0
+  },
+  "private_edge_log_sha256": "26045021bda7710b5429410f702e679b724a9192bfaa97c7e97f3acb82ff68a8",
+  "private_tee_sha256": "1db6dd6480ed58ca081ff387ca243953f3c81140cab6160dd77547c05c48413d",
+  "bearer_prefix_count": 0,
+  "vp8": {
+    "answerTias": 2250000,
+    "late_join_frames": [30, 76],
+    "moved": true,
+    "first_sample": "unpainted 640x360",
+    "painted": "1280x720 frames 76 tone 439.453125 left [0,217,3] right [255,40,254]",
+    "after": "same codec vp8, 640x360, frames 166, tone 439.453125"
+  },
+  "h264": {
+    "answerTias": 2250000,
+    "late_join_frames": [11, 56],
+    "moved": false,
+    "note": "11 to 56 advanced time and tone 439.453125; pixel delta stayed inside the harness threshold of 8",
+    "after": "track 0.avc3/1 codec avc3.42c01f was avc3.42c020, 640x360, frames 146, tone 439.453125, right [165,31,255]"
+  }
+}

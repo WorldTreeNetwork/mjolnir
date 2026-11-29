@@ -77,9 +77,9 @@ Exact product `4bd94d1d5187f7d293eea72a3852ef3e36222fc5`; `reviews/2026-11-27-co
 Historical reviews above stay as written. `34e078d` and later relay edits are not in the `57a21527` edge binary. Prep: `docs/runbooks/edge-gateway-rollout.md`. `.13.1` is closed on Chromium WebCodecs only.
 
 - [x] Product Mint `kind=open` root `t/<owner>/~open/<room>`, header `x-mjolnir-root`, Chromium `/usr/bin/chromium` WebCodecs, VP8 and H.264 late join, picture motion and 439.45 Hz tone. Evidence `a6dceef5` and `hang-watch-13.1-product.json`. Debug bins from `ed203461`, not a release build and not installed.
-- [ ] Release `mjolnir-edge` / relay rebuilt from a commit that contains `34e078d`, then the same Mint open-room checks on those release hashes. `57a21527` and the debug `10e63295` / `7d892889` bins do not close this.
-- [ ] Ubuntu 24.04 build of that same release commit. Older container logs are earlier hashes.
-- [ ] Ingest over-cap termination, not only the accept log `cap=2500000`. Filed `mjolnir-rurh.13.4`.
+- [x] Release `mjolnir-edge` / relay from test candidate `3a20ef70dd0b68bea474401d761a88497e65375b` (contains `34e078d`), then Mint open-room Chromium checks on those hashes. Edge `ce5ec678f24f8eacd9264401f348e8c82812d4ce65baca11c61ca57612d49ddf`, relay `782217a0fdb9f2c3fb6a5ec9f57a70d9475761ae9e614110c7ca6254c8d9b80a`. Evidence `hang-watch-13.2-candidate.json`. Not an install. `57a21527` and the debug bins do not satisfy this line.
+- [x] Ubuntu 24.04 build of that same commit. Image `562111b88caa`, glibc `2.39-0ubuntu8.9`, Rust 1.95.0, `--release --locked --offline`, one job, container exit 0.
+- [ ] Ingest over-cap termination on the release edge process. Accept log `cap=2500000` and answer `b=TIAS:2250000` are the 90% sender recommendation. Vendor tests `a_capped_whip_publisher_is_steered_by_remb` and `a_whip_publisher_past_its_cap_plus_burst_is_closed` passed on this tree at an 8 kbit/s cap and 100 ms burst. No product-process `RateLimited` close at 2_500_000 bit/s plus the 1 s burst was observed. Filed `mjolnir-rurh.13.4`. Do not treat TIAS as the hard bound.
 - [ ] Live install. Read-only check 2026-11-29: no `mjolnir-edge` unit or binary; relay UDP 443 stays the existing hash `1178ab38…`. No approval to replace it.
 - [ ] Upstream `just ci --all` (`.12.1.1`). Hook phase C is not integrated.
 - [ ] Safari on a physical phone (`.15.1`) and three networks (`.15.2`). Eight-PC (`.15.3`) is a separate closed local measurement and is not those gates.
