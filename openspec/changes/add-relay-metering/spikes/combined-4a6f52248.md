@@ -11,7 +11,7 @@ Apply onto a copy of that tree, in order. The hook patch uses `a/` and `b/` path
 | 1 | `moq-4a6f52248-hook.patch` | `2ab51db523f33dcbdc801c804ef3a272c79dc6f52eef2c9b8ef0d3fb2fe9e852` | `-p1` (bytes unchanged from `0707ff5a`) |
 | 2 | `moq-4a6f52248-wt-setup.patch` | `fe2153490aefe42f2b24e6ed6c16acbf531fd129a291a26c509c2a93bd151c1e` | `-p0` |
 | 3 | `moq-4a6f52248-fanout.patch` | `f8bcd9873461ecf7984b5985940a07af88b7f4fa8e12af0a58112d9629cc9873` | `-p0` |
-| 4 | `moq-4a6f52248-refusal.patch` | `81aa1982a09883ae59624aca78277634f39dd5bfd2878c42b5596d2871b7032b` | `-p0` |
+| 4 | `moq-4a6f52248-refusal.patch` | `30bccd69fd22fe0d52cceda5152b9be8e07764462ba0b05bf786d0042f0984ac` | `-p0` |
 
 The setup patch applies without the permit patch. The fanout test does not: its book implements `Reserve` from the permit patch. `cluster.rs` and `lib.rs` are in both later patches; apply setup first.
 
@@ -141,10 +141,18 @@ eve connection-task abort elapsed=420.697µs branches=[] bob=1
 - Wide protected roots (`t/alice/extra/room`, `t/alice/a/b/c`) share `alice`. `t/~open/room`, a trailing extra open segment, `t/alice`, and a non-`t` root return none. Two overlapping `Slots::reserve` calls at max 1 admit one owner; `bob` is independent. This is not a JWT verifier. The setup decider is still the fixed grant.
 - Not run: product EdDSA assess, mixed Iroh and WebTransport on one owner, partial fetch cancel, a real `send_datagram` `Err`, multi-chunk partial accept, canonicalization refund-once, buffered scatter cancel, and a late observation after the session slot is released. Helper writer probes in the permit patch were not repeated.
 
-## Refusal patch, not yet run
+## Refusal fixture run
 
-`moq-4a6f52248-refusal.patch` applies after the three patches above. The hook file hash is unchanged. The delta edits `model/track.rs` and one `hook_spike` assertion because a fetch refusal returned `Error::Cancel`, and `Error::retry` treats `Cancel` as `Retry::Same`. `model/resume.rs` then waits for the route to move, so `fetch_group` hangs after `begin_pull` has already returned false and taken no pull. `Fetching::poll_answer` now returns `Error::Unauthorized` when `pull_refused` is set. That stream code is not retryable, and `From<&Error> for StreamError` sends `StreamError::Unauthorized`, which leaves the session up.
+`moq-4a6f52248-refusal.patch` applies after the three patches above. The hook file hash is unchanged. `Fetching::poll_answer` returns `Error::Unauthorized` when `pull_refused` is set. `81aa1982` did not compile into this run: a scaleless frame timestamp has to be the group key, and a cold fetch of a group behind a later live edge returns `Stream(Old)`.
 
-The fanout regression requires that error (`Unauthorized` or `Stream(Unauthorized)`), unchanged ingress and egress maps, and no new session-pull edge. It then clears the refusal and reads `fetch_group(0)` on that same session, and requires the new account's edges to be exactly `[true]` while the session is still held. Subscribe-then-fetch and fetch-then-subscribe each `recv_group` and `read_frame` on the subscribe. `subscribe(None)` alone does not open a pull. Each phase records the edges before its reads, takes the one new account, and requires that account's flags to be `[true]` while both operations have been read, still `[true]` after the first operation is dropped, and `[true, false]` after the last operation is dropped. The session and the subscriber origin stay alive until that end edge is observed. Known-N requires every account's value to be exactly N, not only the sum.
+Framework `dorje@100.121.90.25`, clean `git archive` of `4a6f522483168ace392718d68b58a402533c897d` at `/tmp/moq-refusal-a1ea`, then the four patches in the table. rustc 1.98.1 `(48a229cea 2026-09-01)` from `/tmp/rust-1.98.1-root/bin` (not `cargo +1.98.1`). `CARGO_TARGET_DIR=/tmp/moq-hook-target`, `CARGO_BUILD_JOBS=1`, offline, one cargo process.
 
-Packaging holds the Framework build slot. This patch was applied cleanly on a local pin copy and was not compiled. No full-gate claim.
+```text
+cargo test -p moq-relay --offline --features spike-fixture --test fanout -- --test-threads=1 --nocapture fetch_refusal_exposes_nothing_and_last_pull_drops
+```
+
+`CARGO_STATUS=0`. `fetch_refusal_exposes_nothing_and_last_pull_drops ... ok`. 1 passed; 4 filtered out; finished in 0.88s. Log line `fetch refusal=unauthorized`.
+
+Subscribe-then-fetch on `live` reads the subscribe (`recv_group` then `read_frame`) and the fetch. The new account is `[true]` while both are held, still `[true]` after the fetch drop, and `[true, false]` after the subscribe drop, with the session and subscriber origin still held. Fetch-then-subscribe is a separate broadcast, `live-b`, because a later cold fetch on `live` was `Stream(Old)`. Both reads overlap as `[true]`. Dropping the subscribe then makes that account `[true, false]` while the fetch handle and the session are still held. Dropping the fetch afterwards adds no edge. The relay pull did not stay open on the fetch handle alone. Refusal is `live-c`: `fetch_group(0)` returns Unauthorized, the edge list and byte maps stay unchanged, then the same session reads `fetch_group(0)` after `refuse_pulls` is cleared and the new account is `[true]`.
+
+Slot marker after the run: `/tmp/mj132-slot-released`. `/tmp/moq-refusal-a1ea` was removed. `/tmp/moq-hook-target` was kept. No cargo or rustc process was left. This is not a full-gate claim. The other fanout tests were filtered out.

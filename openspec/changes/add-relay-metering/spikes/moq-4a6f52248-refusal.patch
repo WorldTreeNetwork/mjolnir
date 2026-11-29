@@ -24,7 +24,7 @@
  	let events = owner.events();
  	assert!(events.contains(&(egress.account(), true)));
 --- rs/moq-relay/tests/fanout.rs	2026-11-28 22:00:10.159659203 -0800
-+++ rs/moq-relay/tests/fanout.rs	2026-11-28 22:08:31.036693792 -0800
++++ rs/moq-relay/tests/fanout.rs	2026-11-29 07:17:01.671217441 -0800
 @@ -4,7 +4,7 @@
  //! `Session::observer`. The test never calls `settle`. Ingress is the model's
  //! commit. Egress is the wire writer's delivery. Slots are the setup guard.
@@ -75,7 +75,7 @@
 +		.append_group(moq_net::Timestamp::unscaled(key))
 +		.expect("group");
 +	group
-+		.write_frame(moq_net::Timestamp::unscaled(0), PAYLOAD.as_slice())
++		.write_frame(moq_net::Timestamp::unscaled(key), PAYLOAD.as_slice())
 +		.expect("frame");
 +	group.finish().expect("finish");
 +}
@@ -107,7 +107,7 @@
  	let subscriber = moq_tokio::origin::spawn();
  	let subscribed = subscriber.consume();
  	let session = kio::clock::timeout(
-@@ -578,42 +606,126 @@
+@@ -578,42 +606,142 @@
  		.expect("closed")
  		.expect("broadcast");
  	let track = announced.track("video").expect("track");
@@ -169,6 +169,17 @@
  	drop(session);
  	drop(subscribed);
 +
++	// A cold fetch of a group behind a later live edge is Stream(Old). This order uses a new broadcast.
++	let broadcast_b = publisher
++		.route("live-b", moq_net::origin::RouteOptions::default())
++		.expect("broadcast b");
++	let published_b = broadcast_b.broadcast().create_track("video", None).expect("track b");
++	let mut open = published_b
++		.append_group(moq_net::Timestamp::unscaled(0))
++		.expect("group b");
++	open
++		.write_frame(moq_net::Timestamp::unscaled(0), PAYLOAD.as_slice())
++		.expect("frame b0");
 +	let subscriber = moq_tokio::origin::spawn();
 +	let subscribed = subscriber.consume();
 +	let session = kio::clock::timeout(
@@ -178,7 +189,7 @@
 +	.await
 +	.expect("reverse reader")
 +	.expect("reverse reader session");
-+	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live-b", None).unwrap().available())
 +		.await
 +		.expect("announce")
 +		.expect("closed")
@@ -199,7 +210,7 @@
 +		.await
 +		.expect("reverse subscribe timeout")
 +		.expect("reverse subscribe");
-+	write_group(&published, 2);
++	write_group(&published_b, 1);
 +	let mut got = kio::clock::timeout(TIMEOUT, groups.recv_group())
 +		.await
 +		.expect("reverse group timeout")
@@ -226,8 +237,8 @@
 +	let after_subscribe = book.edges();
 +	assert_eq!(
 +		held_flags(&after_subscribe, account),
-+		vec![true],
-+		"dropping the subscribe while the fetch is live ended account {account}: {after_subscribe:?}"
++		vec![true, false],
++		"subscribe drop did not end account {account} while the fetch handle and session were still held: {after_subscribe:?}"
  	);
 -	assert!(
 -		edges_after_fetch.iter().filter(|(_, held)| *held).count()
@@ -236,22 +247,34 @@
 +	drop(fetch_frame);
 +	drop(fetched);
 +	tokio::time::sleep(Duration::from_millis(200)).await;
-+	let after_fetch = book.edges();
 +	assert_eq!(
-+		held_flags(&after_fetch, account),
++		held_flags(&book.edges(), account),
 +		vec![true, false],
-+		"the fetch drop alone did not end account {account} before the session closed: {after_fetch:?}"
++		"dropping the fetch after the subscribe added an edge for account {account}"
  	);
++	open.finish().expect("finish b");
 +	drop(session);
 +	drop(subscribed);
  
++	let broadcast_c = publisher
++		.route("live-c", moq_net::origin::RouteOptions::default())
++		.expect("broadcast c");
++	let published_c = broadcast_c.broadcast().create_track("video", None).expect("track c");
++	write_group(&published_c, 0);
  	book.refuse_pulls.store(true, Ordering::SeqCst);
 -	let before_edges = book.edges().len();
 -	let (before_in, before_out) = book.totals();
  	let subscriber = moq_tokio::origin::spawn();
  	let subscribed = subscriber.consume();
  	let session = kio::clock::timeout(
-@@ -629,16 +741,44 @@
+@@ -623,22 +751,50 @@
+ 	.await
+ 	.expect("second reader")
+ 	.expect("second reader session");
+-	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live-c", None).unwrap().available())
+ 		.await
+ 		.expect("announce")
  		.expect("closed")
  		.expect("broadcast");
  	let track = announced.track("video").expect("track");
