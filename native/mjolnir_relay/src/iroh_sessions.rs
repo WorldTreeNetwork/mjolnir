@@ -259,6 +259,7 @@ fn admit_reason(error: &AdmitError) -> &'static str {
     match error {
         AdmitError::Closed => "relay_unavailable",
         AdmitError::SessionsFull => "tenant_limited",
+        AdmitError::OwnersFull => "relay_unavailable",
         AdmitError::BadRoot => "root is not t/<owner id>",
         AdmitError::Phase => "relay_unavailable",
     }

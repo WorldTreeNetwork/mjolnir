@@ -26,20 +26,28 @@ pub enum Mode {
 pub struct Limits {
     pub mode: Mode,
     pub max_sessions: usize,
+    /// Configured owner rows. `1..=4096` when sessions are enforced. Rows are
+    /// retained until process restart. A full map refuses a new owner.
+    pub max_owners: usize,
 }
 
 impl Limits {
     pub fn off() -> Self {
-        Self { mode: Mode::Off, max_sessions: 0 }
+        Self { mode: Mode::Off, max_sessions: 0, max_owners: 0 }
     }
 
-    pub fn from_values(limits: Option<&str>, phase: Option<&str>, max_sessions: Option<&str>) -> Self {
+    pub fn from_values(
+        limits: Option<&str>,
+        phase: Option<&str>,
+        max_sessions: Option<&str>,
+        max_owners: Option<&str>,
+    ) -> Self {
         match limits {
-            Some("true") if phase == Some("mint_iroh") => match positive(max_sessions) {
-                Some(max_sessions) => Self { mode: Mode::Sessions, max_sessions },
-                None => Self { mode: Mode::FailClosed, max_sessions: 0 },
+            Some("true") if phase == Some("mint_iroh") => match (positive(max_sessions), owner_cap(max_owners)) {
+                (Some(max_sessions), Some(max_owners)) => Self { mode: Mode::Sessions, max_sessions, max_owners },
+                _ => Self { mode: Mode::FailClosed, max_sessions: 0, max_owners: 0 },
             },
-            Some("true") => Self { mode: Mode::FailClosed, max_sessions: 0 },
+            Some("true") => Self { mode: Mode::FailClosed, max_sessions: 0, max_owners: 0 },
             _ => Self::off(),
         }
     }
@@ -49,6 +57,7 @@ impl Limits {
             std::env::var("MJOLNIR_RELAY_LIMITS").ok().as_deref(),
             std::env::var("MJOLNIR_RELAY_LIMITS_PHASE").ok().as_deref(),
             std::env::var("MJOLNIR_RELAY_MAX_SESSIONS").ok().as_deref(),
+            std::env::var("MJOLNIR_RELAY_MAX_OWNERS").ok().as_deref(),
         )
     }
 }
@@ -56,6 +65,11 @@ impl Limits {
 fn positive(raw: Option<&str>) -> Option<usize> {
     let n: usize = raw?.parse().ok()?;
     (n > 0).then_some(n)
+}
+
+fn owner_cap(raw: Option<&str>) -> Option<usize> {
+    let n: usize = raw?.parse().ok()?;
+    (1..=4096).contains(&n).then_some(n)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +92,7 @@ pub enum AdmitError {
     Closed,
     BadRoot,
     SessionsFull,
+    OwnersFull,
     Phase,
 }
 
@@ -143,6 +158,11 @@ impl Admission {
         }
         let (owner, _kind) = owner_of_root(root)?;
         let max_sessions = state.limits.max_sessions;
+        let max_owners = state.limits.max_owners;
+        let known = state.owners.contains_key(&owner);
+        if !known && state.owners.len() >= max_owners {
+            return Err(AdmitError::OwnersFull);
+        }
         let row = state.owners.entry(owner.clone()).or_default();
         if row.pending + row.sessions >= max_sessions {
             return Err(AdmitError::SessionsFull);
@@ -245,25 +265,35 @@ mod tests {
     }
 
     fn sessions(max: usize) -> Arc<Admission> {
-        Admission::new(Limits { mode: Mode::Sessions, max_sessions: max })
+        Admission::new(Limits { mode: Mode::Sessions, max_sessions: max, max_owners: 4096 })
     }
 
     #[test]
     fn phase_mint_iroh_is_the_only_enforcing_phase() {
-        assert_eq!(Limits::from_values(None, None, None), Limits::off());
+        assert_eq!(Limits::from_values(None, None, None, None), Limits::off());
         assert_eq!(
-            Limits::from_values(Some("true"), Some("mint_iroh"), Some("64")),
-            Limits { mode: Mode::Sessions, max_sessions: 64 }
+            Limits::from_values(Some("true"), Some("mint_iroh"), Some("64"), Some("4096")),
+            Limits { mode: Mode::Sessions, max_sessions: 64, max_owners: 4096 }
         );
-        assert_eq!(Limits::from_values(Some("true"), Some("mint_iroh"), None).mode, Mode::FailClosed);
-        assert_eq!(Limits::from_values(Some("true"), Some("mint_iroh"), Some("0")).mode, Mode::FailClosed);
-        assert_eq!(Limits::from_values(Some("true"), None, Some("64")).mode, Mode::FailClosed);
-        assert_eq!(Limits::from_values(Some("true"), Some("full"), Some("64")).mode, Mode::FailClosed);
         assert_eq!(
-            Limits::from_values(Some("true"), Some("iroh_sessions"), Some("64")).mode,
+            Limits::from_values(Some("true"), Some("mint_iroh"), Some("64"), Some("1")).max_owners,
+            1
+        );
+        for owners in [None, Some("0"), Some("4097"), Some("oops")] {
+            assert_eq!(
+                Limits::from_values(Some("true"), Some("mint_iroh"), Some("64"), owners).mode,
+                Mode::FailClosed
+            );
+        }
+        assert_eq!(Limits::from_values(Some("true"), Some("mint_iroh"), None, Some("64")).mode, Mode::FailClosed);
+        assert_eq!(Limits::from_values(Some("true"), Some("mint_iroh"), Some("0"), Some("64")).mode, Mode::FailClosed);
+        assert_eq!(Limits::from_values(Some("true"), None, Some("64"), Some("64")).mode, Mode::FailClosed);
+        assert_eq!(Limits::from_values(Some("true"), Some("full"), Some("64"), Some("64")).mode, Mode::FailClosed);
+        assert_eq!(
+            Limits::from_values(Some("true"), Some("iroh_sessions"), Some("64"), Some("64")).mode,
             Mode::FailClosed
         );
-        assert_eq!(Limits::from_values(Some("false"), Some("mint_iroh"), Some("64")), Limits::off());
+        assert_eq!(Limits::from_values(Some("false"), Some("mint_iroh"), Some("64"), Some("64")), Limits::off());
     }
 
     #[test]
@@ -330,8 +360,36 @@ mod tests {
 
     #[test]
     fn bare_true_refuses_and_off_does_not_count() {
-        let closed = Admission::new(Limits { mode: Mode::FailClosed, max_sessions: 64 });
+        let closed = Admission::new(Limits { mode: Mode::FailClosed, max_sessions: 64, max_owners: 0 });
         assert_eq!(closed.decide(&root(0x11, "open")).err(), Some(AdmitError::Closed));
+        let capped = Admission::new(Limits { mode: Mode::Sessions, max_sessions: 4, max_owners: 1 });
+        let mut first = capped.decide(&root(0x11, "prot")).unwrap();
+        first.setup().unwrap();
+        first.ok().unwrap();
+        first.run().unwrap();
+        assert_eq!(capped.decide(&root(0x22, "open")).err(), Some(AdmitError::OwnersFull));
+        first.drain();
+        assert_eq!(capped.counts(&owner(0x11)).sessions, 0);
+        assert_eq!(capped.decide(&root(0x22, "open")).err(), Some(AdmitError::OwnersFull));
+        let mut again = capped.decide(&root(0x11, "open")).unwrap();
+        again.setup().unwrap();
+        drop(again);
+
+        let full = Admission::new(Limits { mode: Mode::Sessions, max_sessions: 1, max_owners: 4096 });
+        let mut held = Vec::new();
+        for n in 0..4096u32 {
+            let mut bytes = [0u8; 32];
+            bytes[..4].copy_from_slice(&n.to_le_bytes());
+            let id = bs58::encode(bytes).into_string();
+            held.push(full.decide(&format!("t/{id}")).unwrap());
+        }
+        let mut extra = [0u8; 32];
+        extra[4] = 1;
+        let extra = bs58::encode(extra).into_string();
+        assert_eq!(full.decide(&format!("t/{extra}")).err(), Some(AdmitError::OwnersFull));
+        drop(held);
+        assert_eq!(full.decide(&format!("t/{extra}")).err(), Some(AdmitError::OwnersFull));
+
         let off = Admission::new(Limits::off());
         let mut guard = off.decide("not-a-root").unwrap();
         guard.setup().unwrap();

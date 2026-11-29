@@ -69,7 +69,11 @@ async fn one_live_session_blocks_the_same_owner_and_not_the_other() {
     let relay_id = endpoint.id();
     let router = mjolnir_relay::IrohSessions::new(cluster)
         .with_policy(policy)
-        .with_limits(mjolnir_relay::Limits { mode: mjolnir_relay::Mode::Sessions, max_sessions: 1 })
+        .with_limits(mjolnir_relay::Limits {
+            mode: mjolnir_relay::Mode::Sessions,
+            max_sessions: 1,
+            max_owners: 4096,
+        })
         .mount(iroh::protocol::Router::builder(endpoint))
         .spawn();
 

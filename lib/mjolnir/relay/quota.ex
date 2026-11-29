@@ -35,7 +35,7 @@ defmodule Mjolnir.Relay.Quota do
   def start_link(opts \\ []) do
     GenServer.start_link(
       __MODULE__,
-      %{owners: %{}, global: 0, config: nil, open: %{}, clock: nil, last: 0},
+      %{owners: %{}, global: 0, config: nil, open: %{}, clock: nil, last: nil},
       Keyword.put_new(opts, :name, __MODULE__)
     )
   end
@@ -289,12 +289,17 @@ defmodule Mjolnir.Relay.Quota do
   end
 
   def handle_call({:observe, now}, _from, state) when is_integer(now) do
-    clock = max(state.clock || 0, now)
+    clock =
+      case state.clock do
+        n when is_integer(n) -> max(n, now)
+        _ -> now
+      end
+
     {:reply, clock, %{state | clock: clock}}
   end
 
   def handle_call(:clear_clock, _from, state) do
-    {:reply, :ok, %{state | clock: nil}}
+    {:reply, :ok, %{state | clock: nil, last: nil}}
   end
 
   @impl true
@@ -326,7 +331,12 @@ defmodule Mjolnir.Relay.Quota do
         _ -> System.monotonic_time(:millisecond)
       end
 
-    now = max(sample, state.last)
+    now =
+      case state.last do
+        n when is_integer(n) -> max(sample, n)
+        _ -> sample
+      end
+
     {%{state | last: now}, now}
   end
 end

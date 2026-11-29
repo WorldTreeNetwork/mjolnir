@@ -152,4 +152,69 @@ defmodule Mjolnir.Relay.QuotaRepairTest do
     Quota.settle(ticket, :ok)
     assert Map.has_key?(:sys.get_state(Quota).owners, "retain-owner")
   end
+
+  test "a fresh gate stamps the real monotonic clock, including a negative one" do
+    Quota.clear_clock()
+    before = System.monotonic_time(:millisecond)
+    {:ok, ticket} = Quota.checkout(env(), "clock-owner")
+    after_ms = System.monotonic_time(:millisecond)
+    last = :sys.get_state(Quota).last
+    assert is_integer(last)
+    assert last >= before and last <= after_ms
+    Quota.settle(ticket, :ok)
+
+    if after_ms < 0 do
+      assert last < 0
+    end
+  end
+
+  test "a negative injected clock refills and clear_clock returns to the real clock" do
+    Quota.clear_clock()
+    Quota.observe(-2_000_000)
+    limited =
+      env()
+      |> Map.put("MJOLNIR_RELAY_MINT_FAIL_BURST", "1")
+      |> Map.put("MJOLNIR_RELAY_MINT_FAIL_PER_MIN", "120")
+
+    {:ok, ticket} = Quota.checkout(limited, "neg-owner")
+    Quota.settle(ticket, :error)
+    assert {:error, 429, "mint_attempt_limited"} = Quota.checkout(limited, "neg-owner")
+    assert :sys.get_state(Quota).last == -2_000_000
+
+    Quota.observe(-2_000_000 + 600)
+    assert {:ok, ticket} = Quota.checkout(limited, "neg-owner")
+    Quota.settle(ticket, :ok)
+    assert :sys.get_state(Quota).last == -2_000_000 + 600
+
+    Quota.clear_clock()
+    before = System.monotonic_time(:millisecond)
+    {:ok, ticket} = Quota.checkout(limited, "neg-owner")
+    after_ms = System.monotonic_time(:millisecond)
+    last = :sys.get_state(Quota).last
+    assert last >= before and last <= after_ms
+    Quota.settle(ticket, :ok)
+  end
+
+  test "a real wait refills an attempt across off and invalid config" do
+    Quota.clear_clock()
+    limited =
+      env()
+      |> Map.put("MJOLNIR_RELAY_MINT_FAIL_BURST", "1")
+      |> Map.put("MJOLNIR_RELAY_MINT_FAIL_PER_MIN", "120")
+
+    {:ok, ticket} = Quota.checkout(limited, "timer-owner")
+    Quota.settle(ticket, :error)
+    assert {:error, 429, "mint_attempt_limited"} = Quota.checkout(limited, "timer-owner")
+    assert :off = Quota.checkout(%{}, "timer-owner")
+
+    assert {:error, 503, "relay_unavailable"} =
+             Quota.checkout(Map.put(limited, "MJOLNIR_RELAY_MAX_OWNERS", "4097"), "timer-owner")
+
+    Process.sleep(650)
+
+    assert {:ok, ticket} = Quota.checkout(limited, "timer-owner")
+    Quota.settle(ticket, :ok)
+    assert Map.has_key?(:sys.get_state(Quota).owners, "timer-owner")
+    assert :sys.get_state(Quota).last != 0
+  end
 end
