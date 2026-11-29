@@ -112,6 +112,10 @@ defmodule Mjolnir.Application do
         maybe_runner_children() ++
         maybe_jwks_strategy() ++
         [
+          # Relay mint quota. Independent of the request that first admits.
+          # A caller exit releases that caller's reservation and leaves the map.
+          Mjolnir.Relay.Quota,
+
           # In-flight browser logins against IdentiKey Connect (mjolnir-wrug.3)
           Mjolnir.Auth.Login,
 

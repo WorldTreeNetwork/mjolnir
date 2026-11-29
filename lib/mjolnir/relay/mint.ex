@@ -7,55 +7,73 @@ defmodule Mjolnir.Relay.Mint do
   @default_ttl 3600
 
   def issue(caller, room, participant, body, opts \\ []) do
-    with :ok <- principal(caller),
-         :ok <- segment(room),
-         :ok <- segment(participant),
-         {:ok, asked} <- ttl_field(body),
-         {:ok, kind} <- kind_field(body),
-         {:ok, env} <- read_env(opts),
-         :ok <- configured(env),
-         {:ok, ttl} <- clamp_ttl(asked, env.ceiling),
-         {:ok, owner} <- owner(caller.sub),
-         :ok <- admit(env, owner),
-         :ok <- key_mode(opts),
-         {:ok, jwk, kid} <- load_key(opts) do
-      now = System.system_time(:second)
-      exp = now + ttl
-      jti = jti()
-      root = root_for(owner, room, kind)
-      publish = "#{participant}/**"
+    try do
+      with :ok <- principal(caller),
+           :ok <- segment(room),
+           :ok <- segment(participant),
+           {:ok, asked} <- ttl_field(body),
+           {:ok, kind} <- kind_field(body),
+           {:ok, env} <- read_env(opts),
+           :ok <- configured(env),
+           {:ok, ttl} <- clamp_ttl(asked, env.ceiling),
+           {:ok, owner} <- owner(caller.sub),
+           :ok <- admit(env, owner),
+           :ok <- key_mode(opts),
+           {:ok, jwk, kid} <- load_key(opts) do
+        now = System.system_time(:second)
+        exp = now + ttl
+        jti = jti()
+        root = root_for(owner, room, kind)
+        publish = "#{participant}/**"
 
-      case sign(jwk, kid, root, publish, now, exp, jti) do
-        token when is_binary(token) ->
-          Mjolnir.Relay.Quota.settle(Process.delete(:relay_mint_ticket), :ok)
-          Logger.info(
-            "relay mint sub=#{caller.sub} owner=#{owner} room=#{room} participant=#{participant} kind=#{kind} jti=#{jti} exp=#{exp}"
-          )
+        case sign(jwk, kid, root, publish, now, exp, jti) do
+          token when is_binary(token) ->
+            settle(:ok)
 
-          {:ok,
-           %{
-             token: token,
-             expires: exp,
-             root: root,
-             publish: publish,
-             subscribe: "**",
-             relay_host: env.host,
-             kind: Atom.to_string(kind)
-           }}
+            Logger.info(
+              "relay mint sub=#{caller.sub} owner=#{owner} room=#{room} participant=#{participant} kind=#{kind} jti=#{jti} exp=#{exp}"
+            )
 
-        _ ->
-          Mjolnir.Relay.Quota.settle(Process.delete(:relay_mint_ticket), :error)
-          {:error, 503, "relay_unavailable"}
+            {:ok,
+             %{
+               token: token,
+               expires: exp,
+               root: root,
+               publish: publish,
+               subscribe: "**",
+               relay_host: env.host,
+               kind: Atom.to_string(kind)
+             }}
+
+          _ ->
+            settle(:error)
+            {:error, 503, "relay_unavailable"}
+        end
+      else
+        {:error, status, _code} = error when status in [400, 403] ->
+          error
+
+        other ->
+          settle(:error)
+          other
       end
+    rescue
+      exception ->
+        settle(:error)
+        reraise exception, __STACKTRACE__
+    catch
+      kind, reason ->
+        settle(:error)
+        :erlang.raise(kind, reason, __STACKTRACE__)
     end
-    |> settle_open()
   end
 
-  defp settle_open(result) do
+  defp settle(outcome) do
     if ticket = Process.delete(:relay_mint_ticket) do
-      Mjolnir.Relay.Quota.settle(ticket, :error)
+      Mjolnir.Relay.Quota.settle(ticket, outcome)
     end
-    result
+
+    :ok
   end
 
   def principal(%{kind: :user, scopes: scopes}) when is_binary(scopes) do
@@ -107,10 +125,13 @@ defmodule Mjolnir.Relay.Mint do
 
   defp admit(env, owner) do
     case Mjolnir.Relay.Quota.checkout(env, owner) do
-      :off -> :ok
+      :off ->
+        :ok
+
       {:ok, ticket} ->
         Process.put(:relay_mint_ticket, ticket)
         :ok
+
       {:error, status, code} ->
         {:error, status, code}
     end
@@ -220,7 +241,7 @@ defmodule Mjolnir.Relay.Mint do
     path = key_path(opts)
 
     with {:ok, raw} <- File.read(path),
-         {:ok, map} <- Jason.decode(raw),
+         {:ok, map} when is_map(map) <- Jason.decode(raw),
          true <- map["kty"] == "OKP" and map["crv"] == "Ed25519" and map["alg"] == "EdDSA",
          kid when is_binary(kid) <- map["kid"],
          true <- Regex.match?(~r/\A[A-Za-z0-9_-]{1,128}\z/, kid),

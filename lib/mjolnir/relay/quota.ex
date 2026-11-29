@@ -1,10 +1,11 @@
 defmodule Mjolnir.Relay.Quota do
   @moduledoc false
 
-  # Mint gates for phase A. Payload, pulls, and WebTransport admission are not
-  # enforced here. `MJOLNIR_RELAY_LIMITS=true` without
-  # `MJOLNIR_RELAY_LIMITS_PHASE=mint_iroh` refuses new mints, so a full-flag
-  # process does not pretend those dimensions are metered. Unset limits stay off.
+  # Mint gates for the `mint_iroh` phase. That phase also caps Iroh sessions
+  # in the relay process. Payload, pulls, and WebTransport stay unsupported.
+  # `MJOLNIR_RELAY_LIMITS=true` without `MJOLNIR_RELAY_LIMITS_PHASE=mint_iroh`
+  # refuses new mints. Unset limits stay off. The server is supervised with
+  # the application. A request does not start it and cannot take it down.
   use GenServer
 
   @required ~w(
@@ -22,17 +23,36 @@ defmodule Mjolnir.Relay.Quota do
     MJOLNIR_RELAY_ROOM_BREAKOUT
   )
 
+  def child_spec(opts) do
+    %{
+      id: __MODULE__,
+      start: {__MODULE__, :start_link, [opts]},
+      restart: :permanent,
+      type: :worker
+    }
+  end
+
   def start_link(opts \\ []) do
-    GenServer.start_link(__MODULE__, %{owners: %{}, global: 0, config: nil}, Keyword.put_new(opts, :name, __MODULE__))
+    GenServer.start_link(
+      __MODULE__,
+      %{owners: %{}, global: 0, config: nil, open: %{}, clock: nil, last: 0},
+      Keyword.put_new(opts, :name, __MODULE__)
+    )
   end
 
   def checkout(env, owner, caller \\ self()) do
     case config(env) do
-      :off -> :off
-      {:error, status, code} -> {:error, status, code}
+      :off ->
+        :off
+
+      {:error, status, code} ->
+        {:error, status, code}
+
       {:ok, cfg} ->
-        pid = ensure!()
-        GenServer.call(pid, {:gate, owner, caller, now(), cfg})
+        case Process.whereis(__MODULE__) do
+          pid when is_pid(pid) -> GenServer.call(pid, {:gate, owner, caller, cfg})
+          nil -> {:error, 503, "relay_unavailable"}
+        end
     end
   end
 
@@ -42,6 +62,17 @@ defmodule Mjolnir.Relay.Quota do
   end
 
   def settle(_, _), do: :ok
+
+  @doc false
+  def observe(now) when is_integer(now) do
+    GenServer.call(__MODULE__, {:observe, now})
+  end
+
+  @doc false
+  def clear_clock do
+    if pid = Process.whereis(__MODULE__), do: GenServer.call(pid, :clear_clock)
+    :ok
+  end
 
   def config(%{raw: raw}) when is_map(raw), do: config(raw)
 
@@ -55,9 +86,14 @@ defmodule Mjolnir.Relay.Quota do
 
   defp classify(limits, map) do
     cond do
-      limits != "true" -> :off
-      Map.get(map, "MJOLNIR_RELAY_LIMITS_PHASE") != "mint_iroh" -> {:error, 503, "relay_unavailable"}
-      true -> parse(map)
+      limits != "true" ->
+        :off
+
+      Map.get(map, "MJOLNIR_RELAY_LIMITS_PHASE") != "mint_iroh" ->
+        {:error, 503, "relay_unavailable"}
+
+      true ->
+        parse(map)
     end
   end
 
@@ -71,14 +107,21 @@ defmodule Mjolnir.Relay.Quota do
       end)
 
     cond do
-      ints == :bad -> {:error, 503, "relay_unavailable"}
-      ints["MJOLNIR_RELAY_MAX_OWNERS"] > 4096 -> {:error, 503, "relay_unavailable"}
+      ints == :bad ->
+        {:error, 503, "relay_unavailable"}
+
+      ints["MJOLNIR_RELAY_MAX_OWNERS"] > 4096 ->
+        {:error, 503, "relay_unavailable"}
+
       burst_bytes(ints["MJOLNIR_RELAY_INGRESS_BPS"], ints["MJOLNIR_RELAY_BURST_MS"]) < 1 ->
         {:error, 503, "relay_unavailable"}
+
       burst_bytes(ints["MJOLNIR_RELAY_EGRESS_BPS"], ints["MJOLNIR_RELAY_BURST_MS"]) < 1 ->
         {:error, 503, "relay_unavailable"}
+
       true ->
         owners = ints["MJOLNIR_RELAY_MAX_OWNERS"]
+
         {:ok,
          %{
            per_min: ints["MJOLNIR_RELAY_MINT_PER_MIN"],
@@ -106,7 +149,8 @@ defmodule Mjolnir.Relay.Quota do
 
       true ->
         row = Map.get(state.owners, owner, fresh(cfg, now))
-        row = refill(row, cfg, now)
+        row = refill(row, now)
+
         cond do
           row.success < 1 ->
             {{:error, 429, "mint_limited"}, put_row(state, owner, row)}
@@ -118,23 +162,39 @@ defmodule Mjolnir.Relay.Quota do
             {{:error, 503, "mint_busy"}, put_row(state, owner, row)}
 
           true ->
-            row = %{row | success: row.success - 1, attempt: row.attempt - 1, inflight: row.inflight + 1}
+            row = %{
+              row
+              | success: row.success - 1,
+                attempt: row.attempt - 1,
+                inflight: row.inflight + 1
+            }
+
             {{:ok, row}, %{put_row(state, owner, row) | global: state.global + 1}}
         end
     end
   end
 
   def finish(state, owner, now, cfg, outcome) do
-    row = refill(Map.fetch!(state.owners, owner), cfg, now)
-    row =
-      case outcome do
-        :ok -> %{row | attempt: min(row.attempt_burst, row.attempt + 1)}
-        :error -> %{row | success: min(row.success_burst, row.success + 1)}
-        :cancel ->
-          %{row | attempt: min(row.attempt_burst, row.attempt + 1), success: min(row.success_burst, row.success + 1)}
-      end
-    row = %{row | inflight: row.inflight - 1}
-    {%{put_row(state, owner, row) | global: state.global - 1}, :ok}
+    state = adopt(state, cfg, now)
+
+    case state.owners do
+      %{^owner => row} ->
+        row = refill(row, now)
+        row = apply_outcome(row, outcome)
+        row = %{row | inflight: max(row.inflight - 1, 0)}
+        {%{put_row(state, owner, row) | global: max(state.global - 1, 0)}, :ok}
+
+      _ ->
+        {state, :ok}
+    end
+  end
+
+  defp apply_outcome(row, :ok) do
+    %{row | attempt: min(row.attempt_burst, row.attempt + 1)}
+  end
+
+  defp apply_outcome(row, outcome) when outcome in [:error, :cancel] do
+    %{row | success: min(row.success_burst, row.success + 1)}
   end
 
   defp fresh(cfg, now) do
@@ -142,65 +202,71 @@ defmodule Mjolnir.Relay.Quota do
       success: cfg.per_min,
       success_burst: cfg.per_min,
       success_rate: cfg.per_min,
+      success_numer: 0,
       attempt: cfg.fail_burst,
       attempt_burst: cfg.fail_burst,
       attempt_rate: cfg.fail_per_min,
+      attempt_numer: 0,
       inflight: 0,
       at: now
     }
   end
 
   defp adopt(state, cfg, now) do
-    owners =
-      Map.new(state.owners, fn {owner, row} ->
-        {owner, clamp(refill(row, cfg, now), cfg)}
-      end)
+    if state.config == cfg do
+      state
+    else
+      owners =
+        Map.new(state.owners, fn {owner, row} ->
+          {owner, clamp(refill(row, now), cfg)}
+        end)
 
-    %{state | owners: owners, config: cfg}
+      %{state | owners: owners, config: cfg}
+    end
   end
 
   defp clamp(row, cfg) do
-    %{row | success: min(row.success, cfg.per_min), success_burst: cfg.per_min, success_rate: cfg.per_min,
-      attempt: min(row.attempt, cfg.fail_burst), attempt_burst: cfg.fail_burst, attempt_rate: cfg.fail_per_min}
-  end
-
-  defp refill(row, cfg, now) do
-    elapsed = max(now - row.at, 0)
     %{
       row
-      | success: min(row.success_burst, row.success + div(row.success_rate * elapsed, 60_000)),
-        attempt: min(row.attempt_burst, row.attempt + div(row.attempt_rate * elapsed, 60_000)),
-        at: now,
+      | success: min(row.success, cfg.per_min),
         success_burst: cfg.per_min,
         success_rate: cfg.per_min,
+        attempt: min(row.attempt, cfg.fail_burst),
         attempt_burst: cfg.fail_burst,
         attempt_rate: cfg.fail_per_min
     }
   end
 
-  defp put_row(state, owner, row), do: %{state | owners: Map.put(state.owners, owner, row)}
+  defp refill(row, now) do
+    now = max(now, row.at)
+    elapsed = now - row.at
+    success_numer = row.success_numer + row.success_rate * elapsed
+    attempt_numer = row.attempt_numer + row.attempt_rate * elapsed
 
-  defp now, do: System.monotonic_time(:millisecond)
-
-  defp ensure! do
-    case Process.whereis(__MODULE__) do
-      pid when is_pid(pid) -> pid
-      nil ->
-        {:ok, pid} = start_link()
-        pid
-    end
+    %{
+      row
+      | success: min(row.success_burst, row.success + div(success_numer, 60_000)),
+        attempt: min(row.attempt_burst, row.attempt + div(attempt_numer, 60_000)),
+        success_numer: rem(success_numer, 60_000),
+        attempt_numer: rem(attempt_numer, 60_000),
+        at: now
+    }
   end
 
-  @impl true
-  def init(state), do: {:ok, Map.put(state, :open, %{})}
+  defp put_row(state, owner, row), do: %{state | owners: Map.put(state.owners, owner, row)}
 
   @impl true
-  def handle_call({:gate, owner, caller, now, cfg}, _from, state) do
+  def init(state), do: {:ok, state}
+
+  @impl true
+  def handle_call({:gate, owner, caller, cfg}, _from, state) do
+    {state, now} = stamp(state)
+
     case decide(state, owner, now, cfg) do
       {{:ok, _row}, state} ->
         ref = Process.monitor(caller)
         ticket = make_ref()
-        open = Map.put(state.open, ticket, %{ref: ref, owner: owner, cfg: cfg})
+        open = Map.put(state.open, ticket, %{ref: ref, owner: owner})
         {:reply, {:ok, ticket}, %{state | open: open}}
 
       {error, state} ->
@@ -209,26 +275,58 @@ defmodule Mjolnir.Relay.Quota do
   end
 
   def handle_call({:settle, ticket, outcome}, _from, state) do
+    {state, now} = stamp(state)
+
     case Map.pop(state.open, ticket) do
       {nil, _} ->
         {:reply, :ok, state}
 
-      {%{ref: ref, owner: owner, cfg: cfg}, open} ->
+      {%{ref: ref, owner: owner}, open} ->
         Process.demonitor(ref, [:flush])
-        {state, _} = finish(%{state | open: open}, owner, now(), cfg, outcome)
+        {state, _} = finish(%{state | open: open}, owner, now, state.config, outcome)
         {:reply, :ok, state}
     end
   end
 
+  def handle_call({:observe, now}, _from, state) when is_integer(now) do
+    clock = max(state.clock || 0, now)
+    {:reply, clock, %{state | clock: clock}}
+  end
+
+  def handle_call(:clear_clock, _from, state) do
+    {:reply, :ok, %{state | clock: nil}}
+  end
+
   @impl true
   def handle_info({:DOWN, ref, :process, _, _}, state) do
+    {state, now} = stamp(state)
+
     case Enum.find(state.open, fn {_ticket, row} -> row.ref == ref end) do
-      {ticket, %{owner: owner, cfg: cfg}} ->
-        {state, _} = finish(%{state | open: Map.delete(state.open, ticket)}, owner, now(), cfg, :cancel)
+      {ticket, %{owner: owner}} ->
+        {state, _} =
+          finish(
+            %{state | open: Map.delete(state.open, ticket)},
+            owner,
+            now,
+            state.config,
+            :cancel
+          )
+
         {:noreply, state}
 
       nil ->
         {:noreply, state}
     end
+  end
+
+  defp stamp(state) do
+    sample =
+      case state.clock do
+        n when is_integer(n) -> n
+        _ -> System.monotonic_time(:millisecond)
+      end
+
+    now = max(sample, state.last)
+    {%{state | last: now}, now}
   end
 end

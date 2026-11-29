@@ -365,4 +365,47 @@ defmodule Mjolnir.Relay.MintTest do
     assert_received {:token, token}
     refute log =~ token
   end
+
+  test "a signed mint is verifiable and a bad key shape releases the reservation", ctx do
+    write_limits(ctx)
+
+    assert {:ok, minted} =
+             Mjolnir.Relay.Mint.issue(ctx.caller.("relay:join"), "r", "p", %{}, opts(ctx))
+
+    raw = File.read!(ctx.key) |> Jason.decode!()
+    key = JOSE.JWK.from_map(raw)
+    assert {true, _, _} = JOSE.JWT.verify_strict(key, ["EdDSA"], minted.token)
+    assert :sys.get_state(Mjolnir.Relay.Quota).global == 0
+    assert Process.get(:relay_mint_ticket) == nil
+
+    File.write!(ctx.key, "42")
+
+    assert {:error, 503, "relay_unavailable"} =
+             Mjolnir.Relay.Mint.issue(ctx.caller.("relay:join"), "r", "p", %{}, opts(ctx))
+
+    assert :sys.get_state(Mjolnir.Relay.Quota).global == 0
+    assert Process.get(:relay_mint_ticket) == nil
+
+    assert {:error, 403, "forbidden"} =
+             Mjolnir.Relay.Mint.issue(ctx.caller.(""), "r", "p", %{}, opts(ctx))
+
+    assert {:error, 400, "bad_segment"} =
+             Mjolnir.Relay.Mint.issue(ctx.caller.("relay:join"), "bad/room", "p", %{}, opts(ctx))
+  end
+
+  defp write_limits(ctx) do
+    keys =
+      ~w(MINT_PER_MIN MINT_FAIL_PER_MIN MINT_FAIL_BURST MINT_INFLIGHT MINT_INFLIGHT_GLOBAL MAX_OWNERS MAX_SESSIONS MAX_PULLS INGRESS_BPS EGRESS_BPS BURST_MS ROOM_BREAKOUT)
+      |> Enum.map_join("\n", &"MJOLNIR_RELAY_#{&1}=120")
+
+    File.write!(ctx.env, """
+    MJOLNIR_RELAY_ENABLED=true
+    MJOLNIR_RELAY_HOST=relay.test
+    MJOLNIR_RELAY_LIMITS=true
+    MJOLNIR_RELAY_LIMITS_PHASE=mint_iroh
+    #{keys}
+    MJOLNIR_RELAY_MINT_FAIL_BURST=2
+    MJOLNIR_RELAY_BURST_MS=8000
+    """)
+  end
 end
