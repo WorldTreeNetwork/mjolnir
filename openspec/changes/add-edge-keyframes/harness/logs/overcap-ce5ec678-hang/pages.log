@@ -1,0 +1,4 @@
+127.0.0.1 - - [29/Nov/2026 12:53:46] "GET /rtc.html?edge=http%3A%2F%2F127.0.0.1%3A18486&room=cam HTTP/1.1" 200 -
+127.0.0.1 - - [29/Nov/2026 12:53:46] "GET /rtc.js HTTP/1.1" 200 -
+127.0.0.1 - - [29/Nov/2026 12:53:46] code 404, message File not found
+127.0.0.1 - - [29/Nov/2026 12:53:46] "GET /favicon.ico HTTP/1.1" 404 -

@@ -1,0 +1,2 @@
+fingerprint 56953acba926489cc141ff692bc684cb46356436b8d96af26e578b305e35aeba on 127.0.0.1:19486
+fingerprint "GET /certificate.sha256 HTTP/1.1" 200 -

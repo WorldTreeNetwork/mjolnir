@@ -29,6 +29,20 @@ rm -f /tmp/mj132-slot-released
 echo "held $(date -u +%FT%TZ) hang-overcap" > /tmp/mj132-slot-held
 mkdir -p "$P/tls" "$P/state" "$P/keys" "$P/mint" "$P/out"
 release_slot() {
+  mkdir -p /tmp/mj134-hang-keep
+  python3 - <<'PY' || true
+import pathlib, re
+src = pathlib.Path("/tmp/mj134-hang")
+dst = pathlib.Path("/tmp/mj134-hang-keep")
+dst.mkdir(exist_ok=True)
+redact = re.compile(r"eyJ[A-Za-z0-9_\-]+")
+names = ["edge.log", "relay.log", "out/hang.out", "vite.log", "fp.log", "pages.log"]
+for name in names:
+    path = src / name
+    if path.is_file():
+        text = redact.sub("[redacted]", path.read_text(errors="replace"))
+        (dst / path.name).write_text(text)
+PY
   for f in edge relay pages vite fp; do
     if [ -f "$P/$f.pid" ]; then
       pid=$(cat "$P/$f.pid")
@@ -97,6 +111,10 @@ export MJOLNIR_RELAY_KEYS_ACTIVE=$P/keys.active MJOLNIR_RELAY_STATE_DIR=$P/state
 export MJOLNIR_RELAY_LOCATOR=$P/locator.json MJOLNIR_RELAY_TOKEN_MAX_TTL=3600
 "$RELAY_BIN" > "$P/relay.log" 2>&1 &
 echo $! > "$P/relay.pid"
+echo "127.0.0.1:$RELAY_PORT" > "$P/relay.txt"
+cp -f "$P/tls/cert.pem" "$P/relay.pem"
+python3 "$HW/fingerprint.py" "$P" > "$P/fp.log" 2>&1 &
+echo $! > "$P/fp.pid"
 export MJOLNIR_EDGE_KEYS=$P/keys/relay-keys.json
 export MJOLNIR_EDGE_RELAY=https://$HOST:$RELAY_PORT
 export MJOLNIR_EDGE_TLS_ROOT=$P/tls/cert.pem
@@ -122,11 +140,22 @@ if [ ! -s "$P/alice.y4m" ]; then
 fi
 python3 -m http.server 18126 --bind 127.0.0.1 --directory "$SRC/openspec/changes/add-edge-keyframes/harness/pages" > "$P/pages.log" 2>&1 &
 echo $! > "$P/pages.pid"
+# ~/.local/share/vite-plus/bin/node is earlier on PATH and does not start.
+export PATH="/usr/bin:${PATH}"
+PIN_JS=${MOQ_PIN_JS:-$HOME/.cargo/git/checkouts/moq-71b39088639cef96/4a6f522/js}
+export MOQ_PIN_JS=$PIN_JS
+if [ ! -e "$HW/node_modules/vite" ]; then
+  ln -sfn /tmp/mj131-linux/node_modules "$HW/node_modules"
+fi
 VITE_BIN=${VITE_BIN:-/tmp/mj131-linux/node_modules/.bin/vite}
 (cd "$HW" && "$VITE_BIN" --host 127.0.0.1 --port 18125 --strictPort) > "$P/vite.log" 2>&1 &
 echo $! > "$P/vite.pid"
-for _ in $(seq 1 40); do curl -sf -o /dev/null http://127.0.0.1:18125/ && break; sleep 0.25; done
-curl -sf -o /dev/null http://127.0.0.1:18125/
+for _ in $(seq 1 120); do curl -sf -o /dev/null http://127.0.0.1:18125/ && break; sleep 0.25; done
+if ! curl -sf -o /dev/null http://127.0.0.1:18125/; then
+  echo VITE_DOWN
+  cat "$P/vite.log" || true
+  exit 7
+fi
 export P EDGE=http://127.0.0.1:$EDGE_PORT PAGES=http://127.0.0.1:18126 WATCH=http://127.0.0.1:18125
 export ROOT=$(cat "$P/root") RELAY_HOST=$HOST RELAY_PORT
 export PUB_TOKEN=$P/alice.tok WATCH_TOKEN=$P/watch.tok

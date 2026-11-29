@@ -1,0 +1,10 @@
+2026-11-29T20:53:45.528358Z  INFO moq_webrtc::server::mux: webrtc media mux listening candidates=[127.0.0.1:24716] bound=127.0.0.1:24716
+2026-11-29T20:53:45.528404Z  INFO mjolnir_edge: edge admission listening on 127.0.0.1:18486
+2026-11-29T20:53:47.117078Z  WARN moq_sock::bind: UDP receive buffer is smaller than requested; raise `net.core.rmem_max` or expect packet loss under load wanted=8388608 granted=4194304
+2026-11-29T20:53:47.117113Z  WARN moq_sock::bind: UDP send buffer is smaller than requested; raise `net.core.wmem_max` or expect packet loss under load wanted=8388608 granted=4194304
+2026-11-29T20:53:47.117347Z  INFO moq_net::reconnect: connecting peer=https://mj134-hang.test:19486
+2026-11-29T20:53:47.121353Z  INFO moq_tokio::client: connected version=moq-lite-06 transport=webtransport
+2026-11-29T20:53:47.121383Z  INFO moq_tokio::connection: connected peer=https://mj134-hang.test:19486 transport=webtransport
+2026-11-29T20:53:47.126489Z  INFO moq_webrtc::server::whip: whip publish accepted broadcast=alice/cam instance=8507e25035e06bfde2acde5b9c151608 cap=2500000
+2026-11-29T20:53:49.215511Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["period"] sent=true
+2026-11-29T20:53:50.216073Z  INFO moq_webrtc::keyframe: ingest keyframe gate mid=Mid(0) causes=["join"] sent=true

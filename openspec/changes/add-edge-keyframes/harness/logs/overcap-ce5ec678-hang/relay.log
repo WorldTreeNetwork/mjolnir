@@ -1,0 +1,10 @@
+2026-11-29T20:53:45.527771Z  WARN moq_sock::bind: UDP receive buffer is smaller than requested; raise `net.core.rmem_max` or expect packet loss under load wanted=8388608 granted=4194304
+2026-11-29T20:53:45.527793Z  WARN moq_sock::bind: UDP send buffer is smaller than requested; raise `net.core.wmem_max` or expect packet loss under load wanted=8388608 granted=4194304
+2026-11-29T20:53:45.527950Z  INFO moq_relay::cluster: cluster initialized hop_id=2085881793732230
+2026-11-29T20:53:45.528010Z  INFO moq_relay::relay: listening addr=127.0.0.1:19486 kind="quic"
+iroh endpoint: 05d332c9602de1339ebb595b26c231b52fa31a8124ed556d4bd312eedd809116
+2026-11-29T20:53:45.532798Z  INFO moq_relay::cluster: no cluster peers configured; running standalone
+2026-11-29T20:53:47.121750Z  INFO conn{id=0 remote=127.0.0.1:45233 session="94349fbc132fcf02f9f52dce8ab3518e"}: moq_relay::cluster: session accepted transport=webtransport request.role=None tier= root=Path("t/cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN/~open/cam") publish=Some(Patterns([Pattern("alice/**")])) subscribe=Some(Patterns([Pattern("**")]))
+2026-11-29T20:53:47.122674Z  INFO conn{id=0 remote=127.0.0.1:45233 session="94349fbc132fcf02f9f52dce8ab3518e"}: moq_relay::connection: negotiated version=moq-lite-06 transport=webtransport
+2026-11-29T20:53:50.023831Z  INFO conn{id=1 remote=127.0.0.1:39648 session="4629db168b616fd65b0c3615e65eaac0"}: moq_relay::cluster: session accepted transport=webtransport request.role=None tier= root=Path("t/cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN/~open/cam") publish=Some(Patterns([Pattern("watch/**")])) subscribe=Some(Patterns([Pattern("**")]))
+2026-11-29T20:53:50.024031Z  INFO conn{id=1 remote=127.0.0.1:39648 session="4629db168b616fd65b0c3615e65eaac0"}: moq_relay::connection: negotiated version=moq-lite-06 transport=webtransport
