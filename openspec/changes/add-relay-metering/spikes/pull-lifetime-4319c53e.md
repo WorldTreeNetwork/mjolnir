@@ -102,4 +102,16 @@ The refusal patch is now `f3032ea53b1cd0b1a316c859813f4ddd33b305c25e898c182bb653
 
 A subscribe and a fetch are separate consumers (`subscribe` and `fetch_group`). Nothing in this path refuses two readers of one open group, so the overlap stays on that group. Independent tracks are not required for session coalescing. If a later run shows `subscribe(None)` will not deliver the already-open group, that is an API limit to record then, and the fallback is two tracks on the same session. This patch does not take that fallback.
 
-`Error::Old` from the group-1 run stays the evidence of live-edge cleanup. This fixture does not try to keep a read pending after a successor. Last-pull acceptance is the same: the last still-pending operation emits `[true, false]` before the session drops. Packaging holds Framework. This tree has not been compiled.
+`Error::Old` from the group-1 run stays the evidence of live-edge cleanup. This fixture does not try to keep a read pending after a successor. Last-pull acceptance is the same: the last still-pending operation emits `[true, false]` before the session drops.
+
+## Framework run of `dc817e91`
+
+Slot taken `2026-11-29T18:35Z`, released after the run. Tree `/tmp/moq-refusal-dc81` was a `git archive` of `4a6f522483168ace392718d68b58a402533c897d`. The four patches above were applied with no extra edits. rustc/cargo 1.98.1, `CARGO_TARGET_DIR=/tmp/moq-hook-target`, `CARGO_BUILD_JOBS=1`, offline, one cargo process.
+
+```text
+cargo test -p moq-relay --offline --features spike-fixture --test fanout -- --test-threads=1 --nocapture fetch_refusal_exposes_nothing_and_last_pull_drops
+```
+
+`CARGO_STATUS=0`. `fetch_refusal_exposes_nothing_and_last_pull_drops ... ok`. 1 passed, 4 filtered, 2.20s. Compile of the test profile finished in 55.85s. Binary `/tmp/moq-hook-target/debug/deps/fanout-23fe6c820d7a5f2a`. Log lines: `fetch refusal=unauthorized` and `fetch cases=subscribe_then_fetch,same_open_group_fetch_last,same_open_group_subscribe_last,refusal_then_same_session_fetch`. Host log `/tmp/mj132-same-group-dc81.log`.
+
+The strict pending-read asserts were the ones in the patch. Both drop orders and the same-session fetch after `Unauthorized` ran. No product edit. Tree removed. Target kept. No cargo or rustc left. This is the same-open-group fixture, not a full gate.
