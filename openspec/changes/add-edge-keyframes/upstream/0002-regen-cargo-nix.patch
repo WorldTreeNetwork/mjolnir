@@ -1,0 +1,24 @@
+From 7bdae500f1eb97c392d0e56d9cc895c59fc0b6c5 Mon Sep 17 00:00:00 2001
+From: d0rje <duke.dorje@gmail.com>
+Date: Sat, 28 Nov 2026 16:30:42 -0800
+Subject: [PATCH] Regenerate nix/Cargo.nix for the moq-net async feature.
+
+---
+ nix/Cargo.nix | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/nix/Cargo.nix b/nix/Cargo.nix
+index cd19a01..5f0e01d 100644
+--- a/nix/Cargo.nix
++++ b/nix/Cargo.nix
+@@ -23361,6 +23361,7 @@ rec {
+           {
+             name = "moq-net";
+             packageId = "moq-net";
++            features = [ "async" ];
+           }
+           {
+             name = "moq-tokio";
+-- 
+2.56.0
+

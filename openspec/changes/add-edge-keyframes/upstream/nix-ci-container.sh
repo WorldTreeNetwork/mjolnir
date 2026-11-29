@@ -10,7 +10,7 @@ STORE=/tmp/moq-nix-store
 TREE=/tmp/moq-ci-8365537e
 NIXSRC=/tmp/nix-unpack/nix-2.31.2-x86_64-linux
 SECCOMP=/tmp/moq-seccomp-docker29.9.2-iouring.json
-LOGNAME=ci-r3.log
+LOGNAME=ci-r4.log
 if docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
   echo "already_present"
   docker ps -a --filter "name=^${NAME}$" --format '{{.Names}} {{.Status}}'
@@ -32,7 +32,7 @@ docker run -d --name "$NAME" \
   -v "$HERE/ci-full-preflight.sh:/opt/ci-full-preflight.sh:ro" \
   -e NIX_CONFIG="$(printf '%s\n' 'build-users-group =' 'extra-experimental-features = nix-command flakes' 'ssl-cert-file = /etc/ssl/certs/ca-certificates.crt')" \
   ubuntu:24.04 \
-  bash -lc 'exec >> /nix/ci-r3.log 2>&1
+  bash -lc 'exec >> /nix/ci-r4.log 2>&1
 set -eu
 date -u +"START %Y-%m-%dT%H:%M:%SZ"
 export DEBIAN_FRONTEND=noninteractive

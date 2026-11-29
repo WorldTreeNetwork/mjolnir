@@ -72,7 +72,15 @@ Whole `just ci --all` remains exit 1. Isolated passes do not erase that full-run
 
 `nix/Cargo.nix` was not regenerated. The export commit stays `8365537e`, tree `2033974d`, patch SHA-256 `8475ccfab38f9e728e33c8e7ab19f24a23d8146ac8bba829204abb4416ee0fc3`. This Mac has no Nix and about 2.4 GiB free, so a new store was not created. `regen-cargo-nix.sh` refuses unless `RUN_REGEN=1`, then runs `nix develop --accept-flake-config --command just rs cargo-nix` in the scratch. That is the prescribed generator. It does not change runtime code and does not push.
 
-`ci-status-test.sh` passed locally: a failing command records `BAD_STATUS=1`, a missing command records `MISSING_STATUS=127`, and the report continues. The next JS control uses that capture, `/usr/bin/git`, separate `cp -a` trees, and `bun install --frozen-lockfile` in each tree. A vite path outside that tree is a failed control, not a classification. The flake `modules.cer` drv is still not built on the base. io_uring stays accepted. Full CI stays exit 1 until a full run passes.
+`ci-status-test.sh` passed locally: a failing command records `BAD_STATUS=1`, a missing command records `MISSING_STATUS=127`, and the report continues. io_uring stays accepted.
+
+## Regen and r4 (2026-11-29)
+
+`just rs cargo-nix` in the scratch added one line to `nix/Cargo.nix`: `moq-net` `features = [ "async" ]`. Scratch commit `7bdae500f1eb97c392d0e56d9cc895c59fc0b6c5`, tree `7e3712eca9000316576381f2141dfbd217f8007e`, parent `63466e51`. Patch SHA-256 `1241e66c3eed3f4b8ff14e2d3ac7c512c725471a65ae76799aeabbc217905268`. The previous export `8365537e` / tree `2033974d` / patch `8475ccfa…` is kept. Not pushed upstream.
+
+JS control on that tree and a real `d49d055e` checkout (not a worktree). Same `bun.lock` SHA-256 `89dd8ff5177a200e2165f16ee45814c0d03e2bdfeb2648e65f8255b5d4f82061`. Both `bun install --frozen-lockfile` status 0. Vite resolved inside each copy (`…/node_modules/vite/dist/node/index.js`). Both runs of `js/common/worklet.test.ts` failed `connect ECONNREFUSED 127.0.0.1` (`afterConnect`). Port and base. That failure is preexisting. Status file `/tmp/moq-nix-store/ci-narrow-status.txt`.
+
+Full `just ci --all` container `moq-ci-8365537e` on tree `7e3712ec`, preflight git `2.56.0` from the devshell, rustc `1.98.1`, bun `1.4.4`. `docker wait` exit 1. Whole run 3899s. Log `/tmp/moq-nix-store/ci-r4.log`. `check cargo_nix` passed in 14s. Failures: `test js` (the same worklet connect), `test rs` `moq-mux container::mkv::import_test::laced_opus_frames` panic `one frame per packet` at `import_test.rs:1186` after 4447 passed (fail-fast; that file is not in the port diff), `check flake` again `modules.cer` copied onto itself in nixpkgs `linux-6.18.64-modules`. U1 stays open. No owned container is running. The Framework slot is released.
 
 `just ci-select` on the earlier scratch tree:
 
