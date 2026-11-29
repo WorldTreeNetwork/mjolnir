@@ -1,0 +1,1043 @@
+diff --git a/rs/moq-net/Cargo.toml b/rs/moq-net/Cargo.toml
+index 1141e1a03..b311fc2df 100644
+--- a/rs/moq-net/Cargo.toml
++++ b/rs/moq-net/Cargo.toml
+@@ -21,6 +21,8 @@ default = []
+ # poll methods. Off by default: enable it where you connect, accept, or `.await`. The poll
+ # methods and explicit-time model drivers stay available without it.
+ async = ["dep:futures", "kio/async", "kio/runtime"]
++# Scratch-only. Builds `hook_stream`, which drives a registry-free observer. Not a product feature.
++hook-spike = ["async"]
+ 
+ # Exposes the wire codecs to the `fuzz/` harness and the announce, codec, path, varint, frame, and canonical storage benches,
+ # session views of an origin to the viewers bench, the lite publisher's run loop to the
+@@ -36,6 +38,10 @@ relay = []
+ # peer without MoQ Solicit. Meant for dev-dependencies. Off by default and left out of docs.rs.
+ test-support = []
+ 
++[[bin]]
++name = "hook_stream"
++required-features = ["hook-spike"]
++
+ [dependencies]
+ arrayvec = "0.7"
+ bytes = { workspace = true }
+diff --git a/rs/moq-net/src/bin/hook_stream.rs b/rs/moq-net/src/bin/hook_stream.rs
+new file mode 100644
+index 000000000..81fc02951
+--- /dev/null
++++ b/rs/moq-net/src/bin/hook_stream.rs
+@@ -0,0 +1,3 @@
++fn main() {
++	moq_net::hook_spike::run();
++}
+diff --git a/rs/moq-net/src/coding/writer.rs b/rs/moq-net/src/coding/writer.rs
+index 4765f3b29..76d3a639d 100644
+--- a/rs/moq-net/src/coding/writer.rs
++++ b/rs/moq-net/src/coding/writer.rs
+@@ -53,11 +53,12 @@ impl<S: crate::transport::poll::SendStream, V: StreamCodes> Writer<S, V> {
+ 	///
+ 	/// It asks the transport nothing: this runs per frame on every subscriber stream, and the
+ 	/// serve loop's next park, close or drop bills what was delivered by then.
+-	pub(crate) fn frame(&mut self, size: u64) {
++	pub(crate) fn frame(&mut self, size: u64) -> bool {
+ 		let start = self.written + (self.buffer.len() - self.flushed) as u64;
+ 		if let Some(billing) = &mut self.billing {
+-			billing.delivery.frame(start, size);
++			return billing.delivery.reserve_frame(start, size);
+ 		}
++		true
+ 	}
+ 
+ 	/// Mint an offset to ask the transport about once a write ends a frame, so a reset still
+@@ -142,6 +143,9 @@ impl<S: crate::transport::poll::SendStream, V: StreamCodes> Writer<S, V> {
+ 					self.ask();
+ 				}
+ 				Err(err) => {
++					if let Some(billing) = &mut self.billing {
++						billing.delivery.release_unwritten(self.written);
++					}
+ 					self.buffer.clear();
+ 					self.flushed = 0;
+ 					return Poll::Ready(Err(self.version.transport_error(err)));
+diff --git a/rs/moq-net/src/hook_spike.rs b/rs/moq-net/src/hook_spike.rs
+new file mode 100644
+index 000000000..35f8c8b22
+--- /dev/null
++++ b/rs/moq-net/src/hook_spike.rs
+@@ -0,0 +1,339 @@
++//! Registry-free observer driven through the model and one send stream.
++//!
++//! This is not a meter. It counts only the paths `run` calls.
++
++use std::collections::HashMap;
++use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
++use std::sync::{Arc, Mutex};
++use std::task::Poll;
++
++use bytes::Bytes;
++
++use crate::coding::Writer;
++use crate::stats::{Flow, Reserve, Session};
++use crate::transport::poll::{Acked, SendStream};
++use crate::{Error, Timestamp, broadcast, datagram};
++
++/// Run the spike. Panics on a missed count.
++pub fn run() {
++	let a = Ledger::new(32);
++	let b = Ledger::new(10_000);
++	let ingress = Session::observer(a.clone());
++	let egress = Session::observer(b.clone());
++	let room = crate::Path::new("room").expect("room");
++	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(ingress.ingress(&room));
++	let consumer = producer.consume().with_stats(egress.egress(&room));
++
++	let missing = consumer.track("missing");
++	assert!(matches!(missing, Err(Error::NotFound)), "missing track was routed");
++	assert_eq!(b.pulls(), 0, "a refused name must not open a pull");
++
++	let mut video = producer.create_track("video", None).expect("video");
++	let mut audio = producer.create_track("audio", None).expect("audio");
++	let video_read = consumer.track("video").expect("video consumer");
++	let audio_read = consumer.track("audio").expect("audio consumer");
++
++	let video_sub = video_read.subscribe(None);
++	let audio_sub = audio_read.subscribe(None);
++	let video_live = video_sub.poll_ok(&kio::Waiter::noop());
++	let audio_live = audio_sub.poll_ok(&kio::Waiter::noop());
++	assert!(video_live.is_ready(), "video subscribe did not resolve");
++	assert!(audio_live.is_ready(), "audio subscribe did not resolve");
++	let video_live = match video_live {
++		Poll::Ready(value) => value.expect("video subscribe"),
++		Poll::Pending => unreachable!(),
++	};
++	let audio_live = match audio_live {
++		Poll::Ready(value) => value.expect("audio subscribe"),
++		Poll::Pending => unreachable!(),
++	};
++	assert_eq!(b.pulls(), 2, "two confirmed subscribes");
++	drop(audio_live);
++	assert_eq!(b.pulls(), 1, "one subscribe still held");
++	drop(video_live);
++	drop(video_sub);
++	drop(audio_sub);
++	assert_eq!(b.pulls(), 0, "both subscribes ended");
++	assert_eq!(a.pulls(), 0, "ingress owner has no pull");
++
++	let too_big = vec![9u8; 33];
++	let refused = video.write_frame(Timestamp::unscaled(0), Bytes::from(too_big));
++	assert!(matches!(refused, Err(Error::Cancel)), "oversize: {refused:?}");
++	assert_eq!(a.committed(), 0, "refused chunk committed nothing");
++	assert_eq!(a.released(), 0, "refused reserve must not stick");
++
++	video
++		.write_frame(Timestamp::unscaled(1), Bytes::from(vec![1u8; 16]))
++		.expect("video 16");
++	audio
++		.write_frame(Timestamp::unscaled(0), Bytes::from(vec![2u8; 16]))
++		.expect("audio 16");
++	assert_eq!(a.committed(), 32, "two tracks, one owner, payload only");
++	assert_eq!(b.committed(), 0, "reader owner did not take the ingress");
++
++	let mut fetch = video_read.fetch_group(1, None);
++	let fetched = kio::Task::poll(&mut *fetch, &kio::Waiter::noop());
++	assert!(fetched.is_ready(), "fetch did not resolve");
++	let fetched = match fetched {
++		Poll::Ready(value) => value.expect("fetch group 1"),
++		Poll::Pending => unreachable!(),
++	};
++	assert_eq!(b.pulls(), 1, "fetch holds one pull");
++	drop(fetched);
++	drop(fetch);
++	assert_eq!(b.pulls(), 0, "fetch pull ends with the group and the fetch");
++
++	let mut datagrams = producer
++		.create_datagrams("side", datagram::Info::default())
++		.expect("datagrams");
++	let reader = consumer.datagrams("side").expect("datagram reader");
++	datagrams
++		.append(Timestamp::unscaled(0), Bytes::from(vec![3u8; 8]))
++		.expect("datagram 8");
++	assert_eq!(a.committed(), 40, "datagram commit is ingress owner, sequence 0");
++	let mut reader = reader;
++	let got = match reader.poll_recv(&kio::Waiter::noop()) {
++		Poll::Ready(value) => value.expect("recv").expect("one datagram"),
++		Poll::Pending => panic!("datagram was not buffered"),
++	};
++	assert_eq!(got.payload.len(), 8);
++	assert_eq!(b.committed(), 8, "reader datagram commit is the other owner");
++
++	let other_path = crate::Path::new("other").expect("other");
++	let other = broadcast::Producer::new(broadcast::Info::new()).with_stats(egress.ingress(&other_path));
++	let mut other_track = other.create_track("only-b", None).expect("other");
++	other_track
++		.write_frame(Timestamp::unscaled(0), Bytes::from(vec![4u8; 4]))
++		.expect("owner b ingress");
++	assert_eq!(a.committed(), 40, "owner b ingress stays off owner a");
++	assert_eq!(b.committed(), 12, "owner b ingress 4 plus datagram 8");
++
++	cancel_unwritten(&b);
++	assert_eq!(b.released(), 40, "failed write releases the reserved frame");
++	assert_eq!(b.settled(), 0, "failed write settles nothing");
++
++	let settled_before = b.settled();
++	let released_before = b.released();
++	late_fin(&b);
++	assert_eq!(b.settled(), settled_before, "drop without an ack is not delivery");
++	assert_eq!(b.released(), released_before, "FIN or drop does not refund");
++
++	ack_forty(&b);
++	assert_eq!(b.settled(), settled_before + 40, "acked prefix settles once");
++
++	println!(
++		"hook-spike pin=4a6f52248 owner_a_committed={} owner_b_committed={} owner_b_settled={} owner_b_released={} pulls={}",
++		a.committed(),
++		b.committed(),
++		b.settled(),
++		b.released(),
++		b.pulls()
++	);
++}
++
++fn cancel_unwritten(owner: &Arc<Ledger>) {
++	let mut writer = Writer::new(Pipe::fail(), crate::lite::Version::Lite05);
++	writer.bill(owner_meter(owner));
++	assert!(writer.frame(40), "reserve the frame before the write");
++	writer.buffer_raw(&[5u8; 40]);
++	let flushed = writer.poll_flush(&kio::Waiter::noop());
++	assert!(matches!(flushed, Poll::Ready(Err(_))), "cancel: {flushed:?}");
++}
++
++fn late_fin(owner: &Arc<Ledger>) {
++	let mut writer = Writer::new(Pipe::hold(), crate::lite::Version::Lite05);
++	writer.bill(owner_meter(owner));
++	assert!(writer.frame(40));
++	writer.buffer_raw(&[6u8; 40]);
++	assert!(matches!(
++		writer.poll_flush(&kio::Waiter::noop()),
++		Poll::Ready(Ok(()))
++	));
++	writer.poll_settle(&kio::Waiter::noop());
++	drop(writer);
++}
++
++fn ack_forty(owner: &Arc<Ledger>) {
++	let mut writer = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
++	writer.bill(owner_meter(owner));
++	assert!(writer.frame(40));
++	writer.buffer_raw(&[7u8; 40]);
++	assert!(matches!(
++		writer.poll_flush(&kio::Waiter::noop()),
++		Poll::Ready(Ok(()))
++	));
++	writer.poll_settle(&kio::Waiter::noop());
++}
++
++fn owner_meter(owner: &Arc<Ledger>) -> crate::stats::Meter {
++	let wire = crate::Path::new("wire").expect("wire");
++	Session::observer(owner.clone()).egress(&wire).meter()
++}
++
++struct Ledger {
++	cap: u64,
++	held: Mutex<HashMap<(u64, u8), u64>>,
++	committed: AtomicU64,
++	settled: AtomicU64,
++	released: AtomicU64,
++	pulls: AtomicI64,
++}
++
++impl Ledger {
++	fn new(cap: u64) -> Arc<Self> {
++		Arc::new(Self {
++			cap,
++			held: Mutex::new(HashMap::new()),
++			committed: AtomicU64::new(0),
++			settled: AtomicU64::new(0),
++			released: AtomicU64::new(0),
++			pulls: AtomicI64::new(0),
++		})
++	}
++
++	fn committed(&self) -> u64 {
++		self.committed.load(Ordering::SeqCst)
++	}
++	fn settled(&self) -> u64 {
++		self.settled.load(Ordering::SeqCst)
++	}
++	fn released(&self) -> u64 {
++		self.released.load(Ordering::SeqCst)
++	}
++	fn pulls(&self) -> i64 {
++		self.pulls.load(Ordering::SeqCst)
++	}
++
++	fn flow(flow: Flow) -> u8 {
++		match flow {
++			Flow::Ingress => 0,
++			Flow::Egress => 1,
++			Flow::Datagram => 2,
++		}
++	}
++}
++
++impl Reserve for Ledger {
++	fn reserve(&self, range: u64, len: u64, flow: Flow) -> bool {
++		if len > self.cap {
++			return false;
++		}
++		let mut held = self.held.lock().expect("ledger");
++		let used = held.values().copied().sum::<u64>();
++		if used.saturating_add(len) > self.cap {
++			return false;
++		}
++		*held.entry((range, Self::flow(flow))).or_default() += len;
++		true
++	}
++
++	fn commit(&self, range: u64, len: u64, flow: Flow) {
++		let mut held = self.held.lock().expect("ledger");
++		let left = held.entry((range, Self::flow(flow))).or_default();
++		*left = left.saturating_sub(len);
++		if *left == 0 {
++			held.remove(&(range, Self::flow(flow)));
++		}
++		self.committed.fetch_add(len, Ordering::SeqCst);
++	}
++
++	fn settle(&self, range: u64, len: u64, flow: Flow) {
++		let mut held = self.held.lock().expect("ledger");
++		let left = held.entry((range, Self::flow(flow))).or_default();
++		*left = left.saturating_sub(len);
++		if *left == 0 {
++			held.remove(&(range, Self::flow(flow)));
++		}
++		self.settled.fetch_add(len, Ordering::SeqCst);
++	}
++
++	fn release(&self, range: u64, len: u64, flow: Flow) {
++		let mut held = self.held.lock().expect("ledger");
++		let left = held.entry((range, Self::flow(flow))).or_default();
++		*left = left.saturating_sub(len);
++		if *left == 0 {
++			held.remove(&(range, Self::flow(flow)));
++		}
++		self.released.fetch_add(len, Ordering::SeqCst);
++	}
++
++	fn begin_pull(&self) {
++		self.pulls.fetch_add(1, Ordering::SeqCst);
++	}
++
++	fn end_pull(&self) {
++		self.pulls.fetch_sub(1, Ordering::SeqCst);
++	}
++}
++
++#[derive(Clone, Copy)]
++enum PipeKind {
++	Fail,
++	Hold,
++	Ack,
++}
++
++struct Pipe {
++	kind: PipeKind,
++}
++
++impl Pipe {
++	fn fail() -> Self {
++		Self { kind: PipeKind::Fail }
++	}
++	fn hold() -> Self {
++		Self { kind: PipeKind::Hold }
++	}
++	fn ack() -> Self {
++		Self { kind: PipeKind::Ack }
++	}
++}
++
++#[derive(Debug, Clone, thiserror::Error)]
++#[error("pipe closed")]
++struct PipeError;
++
++impl crate::transport::Error for PipeError {
++	fn session_error(&self) -> Option<(u32, String)> {
++		None
++	}
++}
++
++impl SendStream for Pipe {
++	type Error = PipeError;
++	type Group = crate::transport::poll::Ungrouped;
++	type Offset = ();
++
++	fn offset(&self) -> Self::Offset {}
++
++	fn poll_acked(&self, _: &kio::Waiter, _: &Self::Offset) -> Poll<Result<Acked, Self::Error>> {
++		match self.kind {
++			PipeKind::Ack => Poll::Ready(Ok(Acked::Delivered)),
++			PipeKind::Hold => Poll::Pending,
++			PipeKind::Fail => Poll::Ready(Err(PipeError)),
++		}
++	}
++
++	fn poll_write(&mut self, _: &kio::Waiter, buf: &[u8]) -> Poll<Result<usize, Self::Error>> {
++		match self.kind {
++			PipeKind::Fail => Poll::Ready(Err(PipeError)),
++			PipeKind::Hold | PipeKind::Ack => Poll::Ready(Ok(buf.len())),
++		}
++	}
++
++	fn set_priority(&mut self, _: i64) {}
++
++	fn set_group(&mut self, group: &Self::Group) {
++		match *group {}
++	}
++
++	fn finish(&mut self) -> Result<(), Self::Error> {
++		Ok(())
++	}
++
++	fn reset(&mut self, _: u32) {}
++
++	fn poll_closed(&self, _: &kio::Waiter) -> Poll<Result<(), Self::Error>> {
++		Poll::Ready(Ok(()))
++	}
++}
+diff --git a/rs/moq-net/src/ietf/publisher.rs b/rs/moq-net/src/ietf/publisher.rs
+index 4bb8b07bc..fc9a36dce 100644
+--- a/rs/moq-net/src/ietf/publisher.rs
++++ b/rs/moq-net/src/ietf/publisher.rs
+@@ -7092,6 +7092,11 @@ impl TrackServe {
+ 					return;
+ 				}
+ 			};
++			let n = datagram.payload.len() as u64;
++			let meter = forward.stats.meter();
++			if !meter.reserve(datagram.sequence, n, crate::stats::Flow::Datagram) {
++				return;
++			}
+ 			let sent = emit_datagram(
+ 				&self.session,
+ 				self.version,
+@@ -7104,7 +7109,10 @@ impl TrackServe {
+ 				&datagram,
+ 			);
+ 			if sent {
+-				forward.stats.meter().datagram(datagram.payload.len() as u64);
++				meter.datagram(n);
++				meter.commit(datagram.sequence, n, crate::stats::Flow::Datagram);
++			} else {
++				meter.release(datagram.sequence, n, crate::stats::Flow::Datagram);
+ 			}
+ 		}
+ 	}
+diff --git a/rs/moq-net/src/lib.rs b/rs/moq-net/src/lib.rs
+index b9f9565a2..21c9a5898 100644
+--- a/rs/moq-net/src/lib.rs
++++ b/rs/moq-net/src/lib.rs
+@@ -136,6 +136,8 @@ pub mod server;
+ #[cfg(feature = "async")]
+ pub mod session;
+ pub mod stats;
++#[cfg(feature = "hook-spike")]
++pub mod hook_spike;
+ pub mod time;
+ pub mod transport;
+ 
+diff --git a/rs/moq-net/src/model/broadcast.rs b/rs/moq-net/src/model/broadcast.rs
+index 9f091cef2..b2f2c4e0b 100644
+--- a/rs/moq-net/src/model/broadcast.rs
++++ b/rs/moq-net/src/model/broadcast.rs
+@@ -266,7 +266,7 @@ impl Producer {
+ 
+ 	/// Attach an ingress stats scope, inherited by the tracks created on this
+ 	/// broadcast. Set by a tagged `origin::Producer` at `route`.
+-	pub(super) fn with_stats(mut self, scope: stats::Scope) -> Self {
++	pub(crate) fn with_stats(mut self, scope: stats::Scope) -> Self {
+ 		self.stats = scope;
+ 		self
+ 	}
+@@ -999,7 +999,7 @@ impl Clone for Consumer {
+ impl Consumer {
+ 	/// Attach an egress stats scope, inherited by the tracks subscribed through this
+ 	/// handle. Set by a tagged `origin::Consumer` at the broadcast handoff.
+-	pub(super) fn with_stats(mut self, scope: stats::Scope) -> Self {
++	pub(crate) fn with_stats(mut self, scope: stats::Scope) -> Self {
+ 		self.stats = scope;
+ 		self
+ 	}
+diff --git a/rs/moq-net/src/model/datagram.rs b/rs/moq-net/src/model/datagram.rs
+index fe4002396..0cf711187 100644
+--- a/rs/moq-net/src/model/datagram.rs
++++ b/rs/moq-net/src/model/datagram.rs
+@@ -302,19 +302,19 @@ impl Producer {
+ 	/// is [`Error::TimestampMismatch`]. Keep payloads well under the 1200-byte minimum path
+ 	/// MTU: a hop drops a datagram that does not fit.
+ 	pub fn append<B: crate::IntoBytes>(&mut self, timestamp: Timestamp, payload: B) -> Result<u64> {
+-		let mut state = self.state.lock();
+-		let sequence = match timestamp.scale() {
+-			Some(_) => state.next.ok_or(crate::coding::BoundsExceeded)?,
+-			None => timestamp.value(),
++		let payload = payload.into_bytes();
++		let sequence = {
++			let state = self.state.lock();
++			match timestamp.scale() {
++				Some(_) => state.next.ok_or(crate::coding::BoundsExceeded)?,
++				None => timestamp.value(),
++			}
+ 		};
+-		self.push(
+-			&mut state,
+-			Datagram {
+-				sequence,
+-				timestamp,
+-				payload: payload.into_bytes(),
+-			},
+-		)?;
++		self.accept(Datagram {
++			sequence,
++			timestamp,
++			payload,
++		})?;
+ 		Ok(sequence)
+ 	}
+ 
+@@ -323,8 +323,31 @@ impl Producer {
+ 	/// [`Self::append`] continues past the highest sequence inserted. Nothing checks the
+ 	/// sequence otherwise: datagrams are unordered, so a repeat or an older one is delivered.
+ 	pub fn insert(&mut self, datagram: Datagram) -> Result<()> {
++		self.accept(datagram)
++	}
++
++	/// Reserve outside the state lock, then accept. A refused reserve leaves the track unchanged.
++	fn accept(&mut self, datagram: Datagram) -> Result<()> {
++		let n = datagram.payload.len() as u64;
++		let range = datagram.sequence;
++		let meter = self.stats.meter();
++		if !meter.reserve(range, n, crate::stats::Flow::Datagram) {
++			return Err(Error::Cancel);
++		}
+ 		let mut state = self.state.lock();
+-		self.push(&mut state, datagram)
++		match self.push(&mut state, datagram) {
++			Ok(()) => {
++				drop(state);
++				meter.datagram(n);
++				meter.commit(range, n, crate::stats::Flow::Datagram);
++				Ok(())
++			}
++			Err(err) => {
++				drop(state);
++				meter.release(range, n, crate::stats::Flow::Datagram);
++				Err(err)
++			}
++		}
+ 	}
+ 
+ 	fn push(&self, state: &mut State, mut datagram: Datagram) -> Result<()> {
+@@ -337,7 +360,6 @@ impl Producer {
+ 		if datagram.timestamp.scale().is_none() && datagram.timestamp.value() != datagram.sequence {
+ 			return Err(Error::TimestampMismatch);
+ 		}
+-		self.stats.meter().datagram(datagram.payload.len() as u64);
+ 		state.push(datagram);
+ 		Ok(())
+ 	}
+@@ -627,7 +649,14 @@ impl Consumer {
+ 		drop(state);
+ 		self.cursor = index + 1;
+ 		if !self.delegated {
+-			self.stats.meter().datagram(datagram.payload.len() as u64);
++			let n = datagram.payload.len() as u64;
++			let meter = self.stats.meter();
++			// The datagram is already out of the buffer. Reserve still runs outside the lock.
++			// A refusal does not commit; the payload is returned because it cannot be put back.
++			if meter.reserve(datagram.sequence, n, crate::stats::Flow::Datagram) {
++				meter.datagram(n);
++				meter.commit(datagram.sequence, n, crate::stats::Flow::Datagram);
++			}
+ 		}
+ 		Poll::Ready(Ok(Some(datagram)))
+ 	}
+diff --git a/rs/moq-net/src/model/frame.rs b/rs/moq-net/src/model/frame.rs
+index 89ef4065f..b3426ca2d 100644
+--- a/rs/moq-net/src/model/frame.rs
++++ b/rs/moq-net/src/model/frame.rs
+@@ -1377,9 +1377,22 @@ impl Producer {
+ 		if len > self.remaining() {
+ 			return Err(Error::WrongSize);
+ 		}
+-		// Ingress payload: count the chunk's bytes as they're written.
+-		self.stats.bytes(len as u64);
+-		self.buf.write_chunk(chunk)
++		let range = self.buf.written(Ordering::Acquire) as u64;
++		if !self.stats.reserve(range, len as u64, crate::stats::Flow::Ingress) {
++			return Err(Error::Cancel);
++		}
++		match self.buf.write_chunk(chunk) {
++			Ok(()) => {
++				// Stats stay a counter. The hook commits only after the chunk lands.
++				self.stats.bytes(len as u64);
++				self.stats.commit(range, len as u64, crate::stats::Flow::Ingress);
++				Ok(())
++			}
++			Err(err) => {
++				self.stats.release(range, len as u64, crate::stats::Flow::Ingress);
++				Err(err)
++			}
++		}
+ 	}
+ 
+ 	/// Poll until the group's writer may take more of this frame from upstream, at most
+diff --git a/rs/moq-net/src/model/group.rs b/rs/moq-net/src/model/group.rs
+index 585ecf929..564fcc263 100644
+--- a/rs/moq-net/src/model/group.rs
++++ b/rs/moq-net/src/model/group.rs
+@@ -1826,6 +1826,10 @@ impl Producer {
+ 		if !state.trim(size) {
+ 			return Err(self.abort_too_large(state));
+ 		}
++		let range = state.next_index as u64;
++		if !self.stats.reserve(range, size, crate::stats::Flow::Ingress) {
++			return Err(Error::Cancel);
++		}
+ 		let inflated = if state.flate.is_some() { inflated } else { 0 };
+ 		let frame = Cached {
+ 			timestamp,
+@@ -1837,6 +1841,7 @@ impl Producer {
+ 		if state.content.is_some()
+ 			&& let Err(err) = state.canonicalize(state.next_index, &mut entry)
+ 		{
++			self.stats.release(range, size, crate::stats::Flow::Ingress);
+ 			return Err(self.abort_conflict(state, err));
+ 		}
+ 		let now = state.commit(entry);
+@@ -1861,9 +1866,10 @@ impl Producer {
+ 			self.handle.cache.wakes().presented(timestamp);
+ 		}
+ 
+-		// Ingress payload: one whole frame written.
++		// Ingress payload: one whole frame written. The hook commits only after `commit`.
+ 		self.stats.frames(1);
+ 		self.stats.bytes(size);
++		self.stats.commit(range, size, crate::stats::Flow::Ingress);
+ 		Ok(())
+ 	}
+ 
+diff --git a/rs/moq-net/src/model/track.rs b/rs/moq-net/src/model/track.rs
+index 2da1a0835..948e1b5e4 100644
+--- a/rs/moq-net/src/model/track.rs
++++ b/rs/moq-net/src/model/track.rs
+@@ -6640,6 +6640,7 @@ impl Consumer {
+ 				hit: Some(Box::new(group)),
+ 				stats: self.stats.clone(),
+ 				resume: None,
++				pull: self.stats.pull(),
+ 			});
+ 		}
+ 
+@@ -6660,6 +6661,7 @@ impl Consumer {
+ 				result: None,
+ 				hit: None,
+ 				stats: self.stats.clone(),
++				pull: self.stats.pull(),
+ 				resume: Some(Box::new(resume.fetch_group(
+ 					key,
+ 					FetchOptions {
+@@ -6952,7 +6954,7 @@ impl Subscribing {
+ 			info,
+ 			inner,
+ 			stats: self.stats.clone(),
+-			_stats_sub: self.stats.subscribe(),
++			_stats_sub: self.stats.pulling(),
+ 			largest: Reported::default(),
+ 			parks: false,
+ 		}))
+@@ -7086,6 +7088,8 @@ pub struct Fetching {
+ 	stats: stats::Scope,
+ 	// A front's logical track: fetched from whichever route serves it. Boxed: rare.
+ 	resume: Option<Box<super::resume::Fetching>>,
++	// Held until this fetch and every meter it handed out are dropped.
++	pull: Option<Arc<stats::Pull>>,
+ }
+ 
+ impl Fetching {
+@@ -7126,6 +7130,7 @@ impl Fetching {
+ 			max_delay: request.options.max_delay,
+ 			judges_drift: true,
+ 			result,
++			pull: stats.pull(),
+ 			hit,
+ 			stats,
+ 			resume: None,
+@@ -7180,7 +7185,7 @@ impl Fetching {
+ 		}
+ 		if let Some(resume) = &mut self.resume {
+ 			let group = ready!(kio::Task::poll(&mut **resume, waiter))?;
+-			return Poll::Ready(Ok(group.with_meter(self.stats.meter())));
++			return Poll::Ready(Ok(group.with_meter(self.stats.meter().with_pull(self.pull.clone()))));
+ 		}
+ 		let (state, fills, key, frame_start, result) = (
+ 			&self.state,
+@@ -7214,7 +7219,7 @@ impl Fetching {
+ 			group
+ 				.with_range(frame_start..)
+ 				.with_end(self.frame_end)
+-				.with_meter(self.stats.meter())
++				.with_meter(self.stats.meter().with_pull(self.pull.clone()))
+ 				.with_expiry(expiry.clone())
+ 		};
+ 		if let Some(group) = &self.hit {
+diff --git a/rs/moq-net/src/stats.rs b/rs/moq-net/src/stats.rs
+index e386215fb..8408551ea 100644
+--- a/rs/moq-net/src/stats.rs
++++ b/rs/moq-net/src/stats.rs
+@@ -1058,7 +1058,7 @@ impl Registry {
+ 	pub(crate) fn publisher_meter(&self, path: impl Into<Path>, tier: &Tier) -> Meter {
+ 		Meter {
+ 			counters: self.entry(path).map(|entry| entry.tier(tier)),
+-			traffic: None,
++			tail: None,
+ 			side: Side::Publisher,
+ 			delegated: false,
+ 		}
+@@ -1334,6 +1334,7 @@ impl Handle {
+ 			presence.bytes().join(traffic.clone(), (0, 0), sample);
+ 		}
+ 		Session {
++			hook: None,
+ 			inner: Some(SendCell::new(Arc::new(SessionInner {
+ 				registry: self.stats.clone(),
+ 				connected: matches!(context, Context::Session),
+@@ -1463,6 +1464,60 @@ impl Side {
+ /// [`Session::default`] is the no-op context (disabled registry / untagged caller):
+ /// every bump reached through it is silently dropped, so a handle can hold one
+ /// unconditionally instead of threading an `Option`.
++/// Which way a registry-free reservation moves. The hook sees this, a range id, and a
++/// length. It does not see payload, a track name, or a credential.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Flow {
++	/// A model write accepted into a group or frame.
++	Ingress,
++	/// A wire writer handing bytes to a send stream.
++	Egress,
++	/// One datagram, keyed by its sequence.
++	Datagram,
++}
++
++/// Synchronous reserve-before-commit observer.
++///
++/// Object-safe and `&self` only. It must not hold the [`Session`] that holds it: the
++/// session stores `Arc<dyn Reserve>`, and a hook that stores that session would cycle.
++/// Calls run outside the model lock. A `false` reserve rejects the whole chunk.
++pub trait Reserve: Send + Sync {
++	/// Hold `len` bytes at `range` before the model or the stream accepts them.
++	fn reserve(&self, range: u64, len: u64, flow: Flow) -> bool;
++	/// The reserved range was accepted. `bytes` on the stats counters stays separate.
++	fn commit(&self, range: u64, len: u64, flow: Flow);
++	/// `len` bytes of an already-reserved egress range were delivered. Same range id.
++	fn settle(&self, range: u64, len: u64, flow: Flow);
++	/// `len` bytes of `range` will not be sent. Not used for FIN or drop.
++	fn release(&self, range: u64, len: u64, flow: Flow);
++	/// A subscribe was confirmed, or a fetch was opened.
++	fn begin_pull(&self);
++	/// That subscribe or fetch guard dropped.
++	fn end_pull(&self);
++}
++
++/// One confirmed subscribe or in-flight fetch. The last clone ends the pull.
++pub(crate) struct Pull {
++	hook: Arc<dyn Reserve>,
++}
++
++impl Pull {
++	fn begin(hook: Arc<dyn Reserve>) -> Arc<Self> {
++		hook.begin_pull();
++		Arc::new(Self { hook })
++	}
++}
++
++impl Drop for Pull {
++	fn drop(&mut self) {
++		self.hook.end_pull();
++	}
++}
++
++/// Per-session traffic context.
++///
++/// [`Session::observer`] counts through a [`Reserve`] hook and opens no registry row.
++/// [`Session::default`] still drops every bump.
+ #[derive(Clone, Default)]
+ pub struct Session {
+ 	/// `None` for the no-op context (disabled registry or a `default()` handle).
+@@ -1471,6 +1526,8 @@ pub struct Session {
+ 	/// holding a context would repeat that recursive Send proof; [`SendCell`]
+ 	/// checks it once here.
+ 	inner: Option<SendCell<Arc<SessionInner>>>,
++	/// Registry-free observer. `inner` stays `None`, so this does not open a stats row.
++	hook: Option<Arc<dyn Reserve>>,
+ }
+ 
+ /// Which peak a [`Session::hold`] raises.
+@@ -1537,6 +1594,14 @@ struct Viewer {
+ }
+ 
+ impl Session {
++	/// A session that counts only through `hook`. No registry row is created.
++	pub fn observer(hook: Arc<dyn Reserve>) -> Self {
++		Self {
++			inner: None,
++			hook: Some(hook),
++		}
++	}
++
+ 	#[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
+ 	pub(crate) fn control(&self, class: Message, bytes: usize, received: bool) {
+ 		let Some(inner) = &self.inner else { return };
+@@ -1682,7 +1747,16 @@ impl Session {
+ 
+ 	fn scope(&self, path: impl Into<Path>, side: Side) -> Scope {
+ 		let Some(inner) = &self.inner else {
+-			return Scope::default();
++			if self.hook.is_none() {
++				return Scope::default();
++			}
++			return Scope {
++				session: self.clone(),
++				resolved: None,
++				side,
++				path: path.into(),
++				billed: false,
++			};
+ 		};
+ 		let path = path.into();
+ 		let resolved = inner.resolve(&path);
+@@ -1778,10 +1852,30 @@ impl Drop for SessionInner {
+ 
+ /// Payload bump handle carried by the group and frame model handles. Cheap to
+ /// clone (an `Option<Arc>` plus a `Side`); empty when the broadcast is untracked.
++/// Traffic atomics plus an optional hook. One `Arc` so [`Meter`] stays the same width
++/// as the registry-only meter (`group::Consumer` is capped at 184 bytes).
++struct MeterTail {
++	traffic: Option<Arc<SessionTraffic>>,
++	hook: Option<Arc<dyn Reserve>>,
++	/// Kept alive with the meter. The last clone drops the fetch pull. Not read by name.
++	#[allow(dead_code)]
++	pull: Option<Arc<Pull>>,
++}
++
++impl MeterTail {
++	fn new(traffic: Option<Arc<SessionTraffic>>, hook: Option<Arc<dyn Reserve>>, pull: Option<Arc<Pull>>) -> Option<Arc<Self>> {
++		if traffic.is_none() && hook.is_none() && pull.is_none() {
++			None
++		} else {
++			Some(Arc::new(Self { traffic, hook, pull }))
++		}
++	}
++}
++
+ #[derive(Clone, Default)]
+ pub(crate) struct Meter {
+ 	counters: Option<Arc<TierCounters>>,
+-	traffic: Option<Arc<SessionTraffic>>,
++	tail: Option<Arc<MeterTail>>,
+ 	side: Side,
+ 	/// Set once a wire writer took over the payload counts, see [`Self::delegate`].
+ 	delegated: bool,
+@@ -1812,6 +1906,61 @@ impl Meter {
+ 		}
+ 	}
+ 
++	fn hook(&self) -> Option<&Arc<dyn Reserve>> {
++		self.tail.as_ref().and_then(|tail| tail.hook.as_ref())
++	}
++
++	/// Attach a fetch guard without growing [`Meter`]. The last meter clone ends it.
++	pub(crate) fn with_pull(mut self, pull: Option<Arc<Pull>>) -> Self {
++		let Some(pull) = pull else {
++			return self;
++		};
++		let (traffic, hook) = match &self.tail {
++			Some(tail) => (tail.traffic.clone(), tail.hook.clone()),
++			None => (None, None),
++		};
++		self.tail = MeterTail::new(traffic, hook, Some(pull));
++		self
++	}
++
++	/// Reserve before a fallible accept. A delegated meter already handed the hook off.
++	pub(crate) fn reserve(&self, range: u64, len: u64, flow: Flow) -> bool {
++		if len == 0 || self.delegated {
++			return true;
++		}
++		match self.hook() {
++			Some(hook) => hook.reserve(range, len, flow),
++			None => true,
++		}
++	}
++
++	pub(crate) fn commit(&self, range: u64, len: u64, flow: Flow) {
++		if len == 0 || self.delegated {
++			return;
++		}
++		if let Some(hook) = self.hook() {
++			hook.commit(range, len, flow);
++		}
++	}
++
++	pub(crate) fn settle(&self, range: u64, len: u64, flow: Flow) {
++		if len == 0 || self.delegated {
++			return;
++		}
++		if let Some(hook) = self.hook() {
++			hook.settle(range, len, flow);
++		}
++	}
++
++	pub(crate) fn release(&self, range: u64, len: u64, flow: Flow) {
++		if len == 0 || self.delegated {
++			return;
++		}
++		if let Some(hook) = self.hook() {
++			hook.release(range, len, flow);
++		}
++	}
++
+ 	/// Bump `groups` once (a group delivered/consumed on this side).
+ 	pub(crate) fn group(&self) {
+ 		if let Some(counters) = self.counters() {
+@@ -1845,7 +1994,7 @@ impl Meter {
+ 	/// handle was tagged. A caller holding a count that has to land exactly once can
+ 	/// keep it rather than drop it into an untagged meter.
+ 	pub(crate) fn is_tracked(&self) -> bool {
+-		self.counters.is_some()
++		self.counters.is_some() || self.hook().is_some()
+ 	}
+ 
+ 	/// Bump `inflated` by `n`, bytes a plain read inflated from a compressed group.
+@@ -1874,13 +2023,14 @@ impl Meter {
+ 	}
+ 
+ 	fn session_bytes(&self, n: u64) {
+-		if let Some(traffic) = &self.traffic {
+-			match self.side {
+-				Side::Publisher => &traffic.sent,
+-				Side::Subscriber => &traffic.received,
+-			}
+-			.fetch_add(n, Ordering::Relaxed);
++		let Some(traffic) = self.tail.as_ref().and_then(|tail| tail.traffic.as_ref()) else {
++			return;
++		};
++		match self.side {
++			Side::Publisher => &traffic.sent,
++			Side::Subscriber => &traffic.received,
+ 		}
++		.fetch_add(n, Ordering::Relaxed);
+ 	}
+ }
+ 
+@@ -1913,6 +2063,15 @@ impl Delivery {
+ 		self.frames.push_back((start, start + size));
+ 	}
+ 
++	/// Reserve `size` at `start`, then record the frame. `false` records nothing.
++	pub(crate) fn reserve_frame(&mut self, start: u64, size: u64) -> bool {
++		if !self.meter.reserve(start, size, Flow::Egress) {
++			return false;
++		}
++		self.frame(start, size);
++		true
++	}
++
+ 	/// Whether a frame's payload the stream took before offset `written` waits on delivery.
+ 	pub(crate) fn waiting(&self, written: u64) -> bool {
+ 		!self.frames.is_empty() && self.through < written
+@@ -1939,7 +2098,12 @@ impl Delivery {
+ 		}
+ 		let (mut bytes, mut frames) = (0, 0);
+ 		while let Some(&(start, end)) = self.frames.front() {
+-			bytes += end.min(through).saturating_sub(start.max(self.through));
++			let covered = end.min(through).saturating_sub(start.max(self.through));
++			if covered > 0 {
++				// Range id is the frame start. A later prefix of the same frame settles again.
++				self.meter.settle(start, covered, Flow::Egress);
++			}
++			bytes += covered;
+ 			if end > through {
+ 				break;
+ 			}
+@@ -1950,6 +2114,23 @@ impl Delivery {
+ 		self.meter.frames(frames);
+ 		self.meter.bytes(bytes);
+ 	}
++
++	/// Give back the part of each reserved frame the stream has not taken.
++	/// Bytes already written stay reserved until delivery or a reset that does not refund.
++	pub(crate) fn release_unwritten(&mut self, written: u64) {
++		let pending = std::mem::take(&mut self.frames);
++		for (start, end) in pending {
++			if end <= written {
++				self.frames.push_back((start, end));
++				continue;
++			}
++			let tail = end.saturating_sub(start.max(written));
++			self.meter.release(start, tail, Flow::Egress);
++			if start < written {
++				self.frames.push_back((start, written));
++			}
++		}
++	}
+ }
+ 
+ /// The payload of a track a reader counts as it delivers it onward, rather than as it reads it.
+@@ -2054,12 +2235,17 @@ impl Scope {
+ 			.map(|inner| inner.traffic.clone());
+ 		Meter {
+ 			counters,
+-			traffic,
++			tail: MeterTail::new(traffic, self.session.hook.clone(), None),
+ 			side: self.side,
+ 			delegated: self.billed,
+ 		}
+ 	}
+ 
++	/// A fetch or subscribe guard for this scope's hook. `None` when there is no hook.
++	pub(crate) fn pull(&self) -> Option<Arc<Pull>> {
++		self.session.hook.clone().map(Pull::begin)
++	}
++
+ 	/// Hand the payload counts of the meters this scope hands out from now on to the returned
+ 	/// [`Bill`].
+ 	pub(crate) fn bill(&mut self) -> Bill {
+@@ -2095,9 +2281,20 @@ impl Scope {
+ 			counters,
+ 			side: self.side,
+ 			viewer,
++			pull: None,
+ 		}
+ 	}
+ 
++	/// [`Self::subscribe`] plus the registry-free pull guard.
++	///
++	/// A publisher's track also opens a [`Subscription`] for its whole life. That is not a
++	/// reader pull, so only the confirmed subscribe path uses this.
++	pub(crate) fn pulling(&self) -> Subscription {
++		let mut guard = self.subscribe();
++		guard.pull = self.pull();
++		guard
++	}
++
+ 	/// Bump the `fetches` counter once (a coalesced group fetch served).
+ 	pub(crate) fn fetch(&self) {
+ 		if let Some(counters) = self.counters() {
+@@ -2134,6 +2331,8 @@ pub(crate) struct Subscription {
+ 	side: Side,
+ 	/// `Some((session, path))` on the egress side, to release the viewer refcount.
+ 	viewer: Option<(Session, Path)>,
++	/// Confirmed subscribe. Dropped with the guard, including after the stats counters are absent.
++	pull: Option<Arc<Pull>>,
+ }
+ 
+ impl Drop for Subscription {
