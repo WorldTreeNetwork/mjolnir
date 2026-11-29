@@ -69,13 +69,23 @@ Raw trace: `harness/logs/h264-whip-sps-read.log`. Test binary `target/debug/deps
 
 `demand_watch` stayed 10 passed. `whip_and_whep_round_trip_opus` passed. No relay binary rebuild, no deploy.
 
-`.12.4` stays open for the parent. This fixture is the neutral fixed-range read and the positive live read on the same public origin API. The relay half is the pin's own hop test, cited below. It was not re-run here.
+`.12.4` stays open for the parent. This fixture is the neutral fixed-range read and the positive live read on the same public origin API. The hop below was executed on the pin. It is a kio mock transport, not live QUIC, and it is not this WHIP process.
 
-## Relay hop, cited from the pin (not re-run)
+## Relay hop, executed on the pin
+
+Transport is `connect_mock` in `moq-net/tests/integration/support/harness.rs`: a `MockSession` pair whose ALPN string is the requested version. Not live QUIC. Not `mjolnir_relay`.
+
+Run, from the pin checkout `4a6f522483168ace392718d68b58a402533c897d`, rustc 1.96.0 (`ac68faa20` 2026-05-25):
+
+```
+CARGO_BUILD_JOBS=1 cargo test -p moq-net-tests --test integration refresh::ratio_joins_cross_two_relays -- --exact --test-threads=1 --nocapture
+```
+
+Result: `running 1 test`, `test refresh::ratio_joins_cross_two_relays ... ok`, `1 passed; 0 failed`, 44 filtered out, 0.02s. Binary `target/debug/deps/integration-87f5b78c3b4a1807`. Raw log: `harness/logs/ratio-joins-cross-two-relays.log`. A shorter `--exact` name ran 0 tests and is not this result.
 
 Default wire cannot carry refresh. `lite/version.rs` `has_refresh` is false for lite-01 through lite-06. `lite/track.rs` `refresh_is_lite07_only` round-trips `TrackInfo.refresh` as `None` on lite-06. A later join while an upstream subscription stays open therefore sends no wanted group.
 
-`rs/moq-net-tests/tests/integration/refresh.rs` `ratio_joins_cross_two_relays` (pin `4a6f522483168ace392718d68b58a402533c897d`) is the disposable two-hop proof. For both `"moq-lite-06"` and `"moq-lite-07-wip"` it reads frames, it does not stop at ALPN:
+`rs/moq-net-tests/tests/integration/refresh.rs` `ratio_joins_cross_two_relays` is that one test. It loops `"moq-lite-06"` and `"moq-lite-07-wip"` and reads frames:
 
 - The far `info().refresh` is `Some(1)` only when the name is `moq-lite-07-wip`, else `None`.
 - The first reader `recv_group`s a 3-byte frame and a 3-byte frame.

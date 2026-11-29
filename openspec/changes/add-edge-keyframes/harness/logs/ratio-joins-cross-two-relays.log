@@ -1,0 +1,22 @@
+# pin 4a6f522483168ace392718d68b58a402533c897d
+# rustc 1.96.0 (ac68faa20 2026-05-25)
+# transport: moq-net MockSession via connect_mock (kio sim). Not live QUIC. Not mjolnir_relay.
+# A first invocation with --exact ratio_joins_cross_two_relays ran 0 tests (45 filtered out) and is not this result.
+#
+# cd ~/.cargo/git/checkouts/moq-71b39088639cef96/4a6f522
+# CARGO_BUILD_JOBS=1 cargo test -p moq-net-tests --test integration refresh::ratio_joins_cross_two_relays -- --exact --test-threads=1 --nocapture
+#
+# Finished `test` profile [unoptimized + debuginfo] target(s) in 0.28s
+# Running tests/integration/main.rs (target/debug/deps/integration-87f5b78c3b4a1807)
+#
+# running 1 test
+# test refresh::ratio_joins_cross_two_relays ... ok
+#
+# test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; finished in 0.02s
+# exit 0
+#
+# That one test loops "moq-lite-06" then "moq-lite-07-wip".
+# Both: first recv_group reads 3 then 3 bytes; under-ratio second read leaves wanted Some(0);
+# first reader then reads the extra byte; eight later subscribe+recv_group while the first is held.
+# lite-07 wanted_changed reaches Some(1). lite-06 wanted stays Some(0).
+# Far info().refresh is Some(1) only for moq-lite-07-wip.
