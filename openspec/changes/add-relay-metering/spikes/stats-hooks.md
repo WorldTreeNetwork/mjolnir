@@ -43,29 +43,8 @@ A throwaway bin that named `Meter`, `Scope`, and `Delivery` was type-checked aga
 
 `main.rs` `settings` (30–57) reads process environment once. Watchers in that file watch keys and certificates. They do not watch `relay.env`.
 
-## Smallest upstream instrumentation
+## Superseded instrumentation sketch
 
-Not implemented. Do not fork moq in this repository until a review accepts the contract and the pin.
-
-Add an optional observer on `stats::Session` that `Session::default` can carry with no `Registry` and no broadcast row. One `Arc` and one virtual call per chunk, datagram, subscribe, or fetch. No path map inside moq.
-
-```text
-reserve_ingress(bytes) -> bool   before write_deferred commits the chunk
-reserve_egress(bytes) -> bool    before the writer accepts payload for this peer
-settle_egress(bytes)              from Delivery::deliver, settled bytes only
-release_egress(bytes)             reset or lost offsets that were reserved and not delivered
-reserve_datagram(bytes) -> bool   before Producer::push inserts
-datagram_taken(bytes)             Consumer::poll_recv local take; not an ack
-begin_pull(kind) -> bool          first subscribe or first fetch on this session
-end_pull(kind)                    last subscribe or last fetch on this session
-```
-
-`false` from a reserve or `begin_pull` means moq does not commit that chunk, datagram, subscribe, or fetch. Closing the session stays the relay's job, through `Session::abort` on a session it holds, or through the supervise end hook below. A refused subscribe or fetch does not abort the publisher.
-
-WebTransport reservation cannot be a counter in `spawn_web_decider`. The smallest moq-relay change is one `on_end: Box<dyn FnOnce()>` argument to `supervise`, invoked once on `session.closed`, `lease.ended`, and shutdown, beside the existing `lease.close`. The relay reserves only when that guard is installed, which is after acceptance. Handshake refusal and cancellation before acceptance never reserve. Iroh already owns `run`; a local guard around `run` needs no Iroh fork.
-
-Cost if both patches land: the observer trait and the seven call sites above in moq-net, plus one callback argument in moq-relay `supervise`. No new authenticator, no registry, no per-byte log.
-
-Until those patches exist, the two-track fixture is not evidence. This file is the evidence that the pin does not provide the hook.
+The original seven-site/on_end callback sketch is withdrawn and is NOT implementation guidance. The negative compiler proof above remains valid. The authoritative proposed boundaries and costs are in ../design.md: pre-send reservations, terminal settlement, separate publisher datagram ingress and reader egress, setup-owned admission context, registry-independent enablement, and explicit lock order. The positive hook spike remains unimplemented; no measured constant cost is claimed.
 
 Review of `8c8ebe42` keeps that negative result and tightens the hook the scratch probe must show. Reserve before `write_chunk` and before `poll_write` / `poll_flush`. Commit ingress only after the write succeeds. Settle observed delivery once per writer range. Refund only a confirmed remainder. Do not treat `Closing::drop` or `Writer::drop` as proof of non-delivery. Delegated datagrams bill at the wire handoff, not also at `poll_recv`. `is_tracked` must not discard a registry-free observer. Do not call the quota primitive under the datagram state lock. WebTransport needs an admission context from the verified grant, not only an `on_end` callback. The cost is unmeasured. The probe stays out of `native/vendor` and does not move the production pin.

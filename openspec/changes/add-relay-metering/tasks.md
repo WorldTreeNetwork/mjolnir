@@ -14,3 +14,6 @@ Amended after review `2026-11-28-8c8ebe42-advise.md`. Do not edit relay product,
 - [ ] After accept, phase C: isolated scratch probe of the hook. Two tracks, two broadcasts, mixed fetch/subscribe/datagram, two readers, known `N`, partial write, cancellation, FIN-drop, late settlement, oversized chunk, second tenant. No production pin.
 - [ ] Only after that probe: decide whether to carry the patch, then implement relay payload buckets.
 - [ ] Fixture reads a snapshot. Fold only after it is green. No deploy in this node.
+
+- [ ] Fresh review of datagram ingress, dual-bucket outcomes/transitions, whole-export bounds and removal of superseded hook sketch.
+- [ ] Include accepted boundary cases in staged implementation tests; positive hook spike remains mandatory before payload/pull product work.
