@@ -16,4 +16,4 @@ HOG_EXP=<unix> CONTROL_EXP=<unix> DEADLINE_SECS=40 \
 /tmp/mj134-overcap-target/release/overcap-publisher
 ```
 
-Keep the edge log, the publisher stdout/stderr, and the `recv t_ms= seq=` lines. Redact bearers. Do not infer an overshoot from how many frames the publisher imported. Stop at the first 2 s of new control sequence numbers after the single cap line; the process then DELETEs the control session and checks that the sequence stops.
+Keep the edge log, the publisher stdout/stderr, and the `recv t_ms= seq=` lines. Redact bearers. Do not infer an overshoot from how many frames the publisher imported. The process starts the control WHIP, waits until that session id exists and the receiver has read a sequence (at most 12 s, and at most one retry of a `not_started` 409), then starts the hog. `codec_unavailable` is not retried. Stop at the first 2 s of new control sequence numbers after the single cap line; the process then DELETEs the control session and checks that the sequence stops. `hog_client_finished` is printed. The pinned client may not surface the RTP close inside the deadline, so that flag is not a pass condition.

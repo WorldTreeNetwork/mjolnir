@@ -1,11 +1,15 @@
 //! One bounded over-cap run against release edge `ce5ec678`. Not started here.
 //!
-//! A loopback proxy adds `Authorization` and `x-mjolnir-root`. The hog WHIP
-//! publisher sends 1000-byte `0xfc` frames every 2 ms. The control publisher
-//! sends 200-byte frames every 20 ms whose first bytes are `OC` plus a `u64`
-//! sequence. A WHEP pull of `control/cam` is the receiver: a new sequence
-//! read back from track `0.opus` is delivery. Local import counts, a live
-//! task, and UDP writes are not.
+//! A loopback proxy adds `Authorization` and `x-mjolnir-root`. The control
+//! publisher starts first and sends 200-byte Opus frames every 20 ms. Byte 0
+//! stays the TOC `0xfc` (fullband, 20 ms, stereo, one frame). Bytes 1..11 are
+//! `OC` plus a big-endian `u64` sequence. A WHEP pull of `control/cam` is the
+//! receiver. It starts only after the control session id exists, retries a
+//! `not_started` 409 at most once, and refuses `codec_unavailable`. The hog
+//! starts only after that receiver has read a sequence. A new sequence on
+//! track `0.opus` is delivery. Local import counts, a live task, and UDP
+//! writes are not. The pinned client may not surface the hog RTP close inside
+//! the deadline, so the hog task ending is recorded and not required.
 //!
 //! The run refuses tokens with under 180 s left at start. It has one deadline
 //! (`DEADLINE_SECS`, default 40) and stops once the control receiver has made
@@ -32,6 +36,8 @@ const HOG_STEP: Duration = Duration::from_millis(2);
 const CONTROL_STEP: Duration = Duration::from_millis(20);
 const MIN_TTL: u64 = 180;
 const POST_CLOSE: Duration = Duration::from_secs(2);
+const PRE_HOG: Duration = Duration::from_secs(12);
+const OPUS_TOC: u8 = 0xfc;
 
 struct Sessions(Mutex<Vec<String>>);
 
@@ -71,26 +77,32 @@ async fn main() {
     tokio::spawn(serve_proxy(proxy, edge.clone(), root, hog_token.clone(), control_token.clone(), sessions.clone(), started));
 
     let delivered = Arc::new(AtomicU64::new(0));
+    let saw = Arc::new(AtomicBool::new(false));
     let receiver_log = Arc::new(Mutex::new(String::new()));
     let stop = Arc::new(AtomicBool::new(false));
+    let control = spawn_publisher(format!("http://{proxy_addr}/whip/cam/control/cam"), CONTROL_BYTES, CONTROL_STEP, false);
+    let control_ready = wait_pred(started, deadline, PRE_HOG, || session_ids(&sessions).1.is_empty()).await;
     let receiver = spawn_receiver(
         format!("http://{proxy_addr}/whep/cam/control/cam"),
         delivered.clone(),
+        saw.clone(),
         receiver_log.clone(),
         stop.clone(),
+        sessions.clone(),
         started,
         deadline,
     );
+    let delivered_ready = wait_pred(started, deadline, PRE_HOG, || !saw.load(Ordering::SeqCst)).await;
+    let seq_before_hog = delivered.load(Ordering::SeqCst);
+    let whep_before_hog = last_whep_error(&sessions);
+    assert!(control_ready, "control session id missing before hog");
+    assert!(delivered_ready, "no control delivery before hog ({whep_before_hog})");
     let hog = spawn_publisher(format!("http://{proxy_addr}/whip/cam/hog/cam"), HOG_BYTES, HOG_STEP, true);
-    let control = spawn_publisher(format!("http://{proxy_addr}/whip/cam/control/cam"), CONTROL_BYTES, CONTROL_STEP, false);
 
     let cap_at = wait_cap(&edge_log, started, deadline).await;
     let edge_alive = kill_alive(edge_pid);
     let seq_at_cap = delivered.load(Ordering::SeqCst);
-    let fresh = wait_fresh(delivered.clone(), seq_at_cap, started, deadline).await;
-    while !hog.is_finished() && started.elapsed() < deadline {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    let fresh = wait_fresh(delivered.clone(), saw.clone(), seq_at_cap, started, deadline).await;
     let seq_before_delete = delivered.load(Ordering::SeqCst);
     let control_running = !control.is_finished();
     let hog_ended = hog.is_finished();
@@ -106,7 +118,7 @@ async fn main() {
     let log = std::fs::read_to_string(&edge_log).unwrap_or_default();
     let cap_lines = log.matches("ingest exceeded its cap plus burst").count();
     println!(
-        "t_ms={} cap_at_ms={} seq_at_cap={seq_at_cap} fresh={fresh:?} seq_before_delete={seq_before_delete} seq_after_delete={seq_after_delete} hog_whip={hog_id} control_whip={control_id} control_whep={whep_id} delete_hog_as_control={hog_by_control} delete_hog_as_hog={hog_by_hog} delete_control_as_control={control_by_control} hog_client_finished={hog_ended} control_client_running_before_delete={control_running} cap_lines={cap_lines} edge_alive={edge_alive} edge_alive_after={}",
+        "t_ms={} cap_at_ms={} seq_before_hog={seq_before_hog} seq_at_cap={seq_at_cap} fresh={fresh:?} seq_before_delete={seq_before_delete} seq_after_delete={seq_after_delete} hog_whip={hog_id} control_whip={control_id} control_whep={whep_id} whep_error={whep_before_hog} delete_hog_as_control={hog_by_control} delete_hog_as_hog={hog_by_hog} delete_control_as_control={control_by_control} hog_client_finished={hog_ended} control_client_running_before_delete={control_running} cap_lines={cap_lines} edge_alive={edge_alive} edge_alive_after={}",
         started.elapsed().as_millis(),
         cap_at.map(|t| t.as_millis().to_string()).unwrap_or_else(|| "none".into()),
         kill_alive(edge_pid),
@@ -114,7 +126,6 @@ async fn main() {
     eprintln!("RECEIVER\n{}", receiver_log.lock().expect("log"));
     assert!(cap_at.is_some() && cap_lines == 1, "expected one cap close");
     assert!(edge_alive && kill_alive(edge_pid), "edge process died");
-    assert!(hog_ended, "hog publish had not ended");
     assert!(control_running, "control publish was already finished");
     assert_eq!(hog_by_control, 403, "hog session id was not distinct from the control token");
     assert_eq!(hog_by_hog, 204, "hog session id did not belong to the hog token");
@@ -154,7 +165,19 @@ async fn wait_cap(path: &str, started: Instant, deadline: Duration) -> Option<Du
     }
 }
 
-async fn wait_fresh(delivered: Arc<AtomicU64>, seq_at_cap: u64, started: Instant, deadline: Duration) -> Option<(u64, u64)> {
+async fn wait_pred(started: Instant, deadline: Duration, limit: Duration, mut waiting: impl FnMut() -> bool) -> bool {
+    loop {
+        if !waiting() {
+            return true;
+        }
+        if started.elapsed() >= deadline || started.elapsed() >= limit {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn wait_fresh(delivered: Arc<AtomicU64>, saw: Arc<AtomicBool>, seq_at_cap: u64, started: Instant, deadline: Duration) -> Option<(u64, u64)> {
     let mark = Instant::now();
     let mut last_seq = seq_at_cap;
     let mut last_change = Instant::now();
@@ -168,10 +191,22 @@ async fn wait_fresh(delivered: Arc<AtomicU64>, seq_at_cap: u64, started: Instant
             last_seq = seq;
             last_change = Instant::now();
         }
-        if mark.elapsed() >= POST_CLOSE && seq > seq_at_cap && last_change.elapsed() < Duration::from_millis(500) {
+        if mark.elapsed() >= POST_CLOSE && saw.load(Ordering::SeqCst) && seq > seq_at_cap && last_change.elapsed() < Duration::from_millis(500) {
             return Some((seq_at_cap, seq));
         }
     }
+}
+
+fn last_whep_error(sessions: &Sessions) -> String {
+    sessions
+        .0
+        .lock()
+        .expect("sessions")
+        .iter()
+        .rev()
+        .find_map(|line| line.split(" whep_error=").nth(1))
+        .unwrap_or("none")
+        .to_string()
 }
 
 fn session_ids(sessions: &Sessions) -> (String, String, String) {
@@ -206,6 +241,18 @@ fn spawn_publisher(url: String, frame_len: usize, step: Duration, stop_when_publ
         let origin = moq_tokio::origin::spawn();
         let route = origin.route("source", moq_net::origin::RouteOptions::default()).expect("route");
         let catalog = moq_mux::catalog::Producer::new(&mut route.broadcast().clone(), Default::default()).expect("catalog");
+        // The pinned WHEP offer always includes video. An audio-only catalog
+        // answers that line with a rejected port, and the edge returns 409
+        // codec_unavailable. A VP8 hint publishes the rendition before any
+        // frame, so the answer can accept video. This task sends no video.
+        let _video = if !stop_when_publish_ends {
+            let name = route.broadcast().unique_name(".vp8");
+            let request = route.broadcast().reserve_track(name).expect("vp8 track");
+            let init = moq_mux::import::VideoInit::new(moq_mux::import::VideoFormat::Vp8, Bytes::new());
+            Some(moq_mux::import::Track::video(request, catalog.reserve(), init).expect("vp8 catalog"))
+        } else {
+            None
+        };
         let track = route.broadcast().unique_track(".opus", catalog.track_info(hang::catalog::PRIORITY.audio)).expect("track");
         let config = moq_mux::codec::opus::Config::new(48_000, 2);
         let mut import = moq_mux::codec::opus::Import::new(track, catalog.reserve(), config.into()).expect("import");
@@ -224,12 +271,9 @@ fn spawn_publisher(url: String, frame_len: usize, step: Duration, stop_when_publ
                     let payload = if stop_when_publish_ends {
                         Bytes::from(vec![0xfc; frame_len])
                     } else {
-                        let mut body = vec![0x11; frame_len];
-                        body[0] = b'O';
-                        body[1] = b'C';
-                        body[2..10].copy_from_slice(&seq.to_be_bytes());
+                        let payload = control_payload(frame_len, seq);
                         seq = seq.saturating_add(1);
-                        Bytes::from(body)
+                        Bytes::from(payload)
                     };
                     if import.decode(payload, moq_net::Timestamp::from_micros(pts).ok()).is_err() {
                         return;
@@ -247,11 +291,39 @@ fn spawn_publisher(url: String, frame_len: usize, step: Duration, stop_when_publ
     })
 }
 
+fn control_payload(frame_len: usize, seq: u64) -> Vec<u8> {
+    let mut body = vec![0x11; frame_len];
+    body[0] = OPUS_TOC;
+    body[1] = b'O';
+    body[2] = b'C';
+    body[3..11].copy_from_slice(&seq.to_be_bytes());
+    body
+}
+
+fn opus_toc_ok(byte: u8) -> bool {
+    (byte >> 3) == 31 && (byte & 0b11) == 0
+}
+
+fn whep_error(status_line: &str, body: &str) -> Option<&'static str> {
+    if status_line.split_whitespace().nth(1) != Some("409") {
+        return None;
+    }
+    if body.contains("\"codec_unavailable\"") {
+        Some("codec_unavailable")
+    } else if body.contains("\"not_started\"") {
+        Some("not_started")
+    } else {
+        Some("other")
+    }
+}
+
 fn spawn_receiver(
     url: String,
     delivered: Arc<AtomicU64>,
+    saw: Arc<AtomicBool>,
     log: Arc<Mutex<String>>,
     stop: Arc<AtomicBool>,
+    sessions: Arc<Sessions>,
     started: Instant,
     deadline: Duration,
 ) -> tokio::task::JoinHandle<()> {
@@ -259,9 +331,17 @@ fn spawn_receiver(
         let mut broadcast = moq_net::broadcast::Info::new().produce();
         let catalog = moq_mux::catalog::Producer::new(&mut broadcast, Default::default()).expect("catalog");
         let consumer = broadcast.consume();
-        let client = moq_webrtc::client::Client::new(Default::default()).expect("client");
-        let url = url.parse().expect("url");
-        let mut pull = tokio::spawn(async move { client.pull(url, &broadcast, &catalog).await });
+        let mut attempts = 0u32;
+        let mut pull = tokio::spawn({
+            let url = url.clone();
+            let broadcast = broadcast.clone();
+            let catalog = catalog.clone();
+            async move {
+                let client = moq_webrtc::client::Client::new(Default::default()).expect("client");
+                client.pull(url.parse().expect("url"), &broadcast, &catalog).await
+            }
+        });
+        attempts += 1;
         let mut track = None;
         let mut highest: Option<u64> = None;
         loop {
@@ -274,7 +354,21 @@ fn spawn_receiver(
                 }
             }
             tokio::select! {
-                _ = &mut pull => return,
+                _ = &mut pull => {
+                    let err = last_whep_error(&sessions);
+                    if err == "not_started" && attempts < 2 && started.elapsed() < deadline {
+                        attempts += 1;
+                        let url = url.clone();
+                        let broadcast = broadcast.clone();
+                        let catalog = catalog.clone();
+                        pull = tokio::spawn(async move {
+                            let client = moq_webrtc::client::Client::new(Default::default()).expect("client");
+                            client.pull(url.parse().expect("url"), &broadcast, &catalog).await
+                        });
+                        continue;
+                    }
+                    return;
+                }
                 _ = tokio::time::sleep(Duration::from_millis(20)) => {
                     let Some(sub) = track.as_mut() else { continue };
                     let Ok(Some(mut group)) = tokio::time::timeout(Duration::from_millis(20), sub.recv_group()).await.unwrap_or(Ok(None)) else {
@@ -284,6 +378,7 @@ fn spawn_receiver(
                         if let Some(seq) = sequence(&frame.payload) {
                             if highest.map(|seen| seq > seen).unwrap_or(true) {
                                 highest = Some(seq);
+                                saw.store(true, Ordering::SeqCst);
                                 delivered.store(seq, Ordering::SeqCst);
                                 let line = format!("t_ms={} seq={seq}\n", started.elapsed().as_millis());
                                 log.lock().expect("log").push_str(&line);
@@ -319,6 +414,12 @@ async fn serve_proxy(listener: TcpListener, edge: String, root: String, hog_toke
             let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
             let upstream = forward(&edge, &path, token, &root, body).await;
             let status = upstream.lines().next().unwrap_or("").to_string();
+            let response_body = upstream.split("\r\n\r\n").nth(1).unwrap_or("");
+            if let Some(err) = whep_error(&status, response_body) {
+                let line = format!("t_ms={} whep_error={err}", started.elapsed().as_millis());
+                eprintln!("{line}");
+                sessions.0.lock().expect("sessions").push(line);
+            }
             let location = header(&upstream, "location").unwrap_or("");
             let location = location.split('?').next().unwrap_or("").trim();
             if location.starts_with("/session/") && !location.contains("eyJ") {
@@ -347,6 +448,26 @@ fn header<'a>(response: &'a str, name: &str) -> Option<&'a str> {
 fn response_location_follows_status_line() {
     assert_eq!(header("HTTP/1.1 201 Created\r\ncontent-length: 0\r\nLocation: /session/test\r\n\r\n", "location"), Some("/session/test"));
     assert_eq!(header("HTTP/1.1 409 Conflict\r\ncontent-length: 0\r\n\r\n", "location"), None);
+}
+
+#[test]
+fn control_sequence_keeps_the_opus_toc() {
+    let frame = control_payload(CONTROL_BYTES, 0);
+    assert_eq!(frame.len(), CONTROL_BYTES);
+    assert!(opus_toc_ok(frame[0]));
+    assert_eq!(&frame[1..3], b"OC");
+    assert_eq!(sequence(&frame), Some(0));
+    let later = control_payload(CONTROL_BYTES, 42);
+    assert!(opus_toc_ok(later[0]));
+    assert_eq!(sequence(&later), Some(42));
+}
+
+#[test]
+fn whep_409_distinguishes_not_started_from_codec() {
+    assert_eq!(whep_error("HTTP/1.1 409 Conflict", r#"{"error":"not_started"}"#), Some("not_started"));
+    assert_eq!(whep_error("HTTP/1.1 409 Conflict", r#"{"error":"codec_unavailable"}"#), Some("codec_unavailable"));
+    assert_eq!(whep_error("HTTP/1.1 409 Conflict", r#"{"error":"other"}"#), Some("other"));
+    assert_eq!(whep_error("HTTP/1.1 201 Created", r#"{"error":"not_started"}"#), None);
 }
 
 async fn read_http(sock: &mut tokio::net::TcpStream) -> String {
