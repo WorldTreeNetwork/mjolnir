@@ -1,0 +1,20 @@
+source bca4ee733a097b359d6507980e8f13543844d269 plus this working tree
+binary sha256 615d7f0ea0b10419b88190abcb6759336e0a31cf2f5df409fcc9d398cdf995af
+binary target/debug/deps/moq_webrtc-b4f819dde6f15901
+test tests::a_whip_sps_identity_mints_and_the_later_probe_joins_once
+result ok 2.30s
+
+whip-sps catalog-open ["0.avc3"]
+whip-sps catalog-field ["0.avc3/1"]
+whip-sps stimulus SPS_FIELD minted 0.avc3/1
+whip-sps group Position { group: 90000, frame: 0 } refresh Some(4)
+whip-sps group-after-delta Position { group: 90000, frame: 1 }
+whip-sps frame-bytes [52, 4106]
+2026-11-29T04:15:03.226952Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::keyframe: ingest keyframe gate mid=Mid(Md5) causes=["period"] sent=true
+2026-11-29T04:15:03.227568Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::keyframe: keyframe request from peer req=KeyframeRequest { mid: Mid(Md5), rid: None, kind: Pli }
+
+SDP did not block SPS_FIELD (profile 0xf4). The compatible SPS_EXTENDED_SAR fallback did not run.
+Fixed-range read of group 90000 frame 0 logged no join.
+After the 4106-byte delta (past ratio 4 on the 52-byte first frame), origin subscribe(None) logged no join.
+The trial period sampled the gate as causes=["period"] only.
+Not a browser. Bridge::published was not the read.

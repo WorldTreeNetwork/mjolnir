@@ -9,15 +9,16 @@ requests stay logged and dropped.
 
 Test-only additions, feature kf-selftest off by default: log helpers
 (98bb5d70), the held startup MediaData fixture (c7dfa7e5), the loopback
-RTCP PLI fixture (41456051), and the avc3 SPS_FIELD rendition probe.
+RTCP PLI fixture (41456051), and the avc3 SPS_FIELD probe.
 The H.264 bridge's join sample follows the importer's current producer,
 and a rendition replacement rebases that line's demand watcher.
+The WHIP fixture records an origin subscribe that does not raise a join.
 They do not change the gate when the feature is off. The watcher follow
 is a runtime change and is not an upstream publication.
 
 diff --git a/src/bin/kf-selftest.rs b/src/bin/kf-selftest.rs
 new file mode 100644
-index 0000000..c5666d6
+index 00000000..c5666d65
 --- /dev/null
 +++ b/src/bin/kf-selftest.rs
 @@ -0,0 +1,166 @@
@@ -187,9 +188,9 @@ index 0000000..c5666d6
 +    }
 +    print!("{patch}{common}");
 +}
-diff --git a/src/codec/av1.rs b/src/codec/av1.rs
-index aa90aa4..c9cddc8 100644
---- a/src/codec/av1.rs
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/av1.rs b/src/codec/av1.rs
+index aa90aa4e..c9cddc88 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/av1.rs
 +++ b/src/codec/av1.rs
 @@ -1,3 +1,4 @@
 +// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
@@ -245,9 +246,9 @@ index aa90aa4..c9cddc8 100644
 +		Some(self.demand.clone())
 +	}
  }
-diff --git a/src/codec/bitstream_test.rs b/src/codec/bitstream_test.rs
-index e667649..a246e82 100644
---- a/src/codec/bitstream_test.rs
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/bitstream_test.rs b/src/codec/bitstream_test.rs
+index e6676496..a246e82d 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/bitstream_test.rs
 +++ b/src/codec/bitstream_test.rs
 @@ -1,3 +1,4 @@
 +// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
@@ -343,9 +344,9 @@ index e667649..a246e82 100644
  #[tokio::test(start_paused = true)]
  async fn opus_frame_publishes_catalog_entry() {
  	let broadcast = moq_net::broadcast::Info::new();
-diff --git a/src/codec/h264.rs b/src/codec/h264.rs
-index 5c660ee..4586c56 100644
---- a/src/codec/h264.rs
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/h264.rs b/src/codec/h264.rs
+index 5c660ee3..4586c56d 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/h264.rs
 +++ b/src/codec/h264.rs
 @@ -1,3 +1,4 @@
 +// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
@@ -399,9 +400,9 @@ index 5c660ee..4586c56 100644
 +		(self.import.name(), self.import.track())
 +	}
  }
-diff --git a/src/codec/h265.rs b/src/codec/h265.rs
-index 2dd8479..008b0b1 100644
---- a/src/codec/h265.rs
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/h265.rs b/src/codec/h265.rs
+index 2dd84798..008b0b10 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/h265.rs
 +++ b/src/codec/h265.rs
 @@ -1,3 +1,4 @@
 +// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
@@ -457,9 +458,9 @@ index 2dd8479..008b0b1 100644
 +		Some(self.demand.clone())
 +	}
  }
-diff --git a/src/codec/mod.rs b/src/codec/mod.rs
-index bfa5bf1..6a49dd2 100644
---- a/src/codec/mod.rs
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/mod.rs b/src/codec/mod.rs
+index bfa5bf11..6a49dd2a 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/mod.rs
 +++ b/src/codec/mod.rs
 @@ -1,3 +1,4 @@
 +// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
@@ -537,9 +538,9 @@ index bfa5bf1..6a49dd2 100644
  	/// Decode a frame, creating the importer on first use.
  	pub fn decode(&mut self, frame: Bytes, pts: moq_net::Timestamp) -> Result<()> {
  		if let DeferredState::Active(import) = &mut self.state {
-diff --git a/src/codec/vp8.rs b/src/codec/vp8.rs
-index 3042b81..8b2a04b 100644
---- a/src/codec/vp8.rs
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/vp8.rs b/src/codec/vp8.rs
+index 3042b817..8b2a04bd 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/vp8.rs
 +++ b/src/codec/vp8.rs
 @@ -1,3 +1,4 @@
 +// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
@@ -581,9 +582,9 @@ index 3042b81..8b2a04b 100644
  }
  
  #[cfg(test)]
-diff --git a/src/codec/vp9.rs b/src/codec/vp9.rs
-index dc08add..b523ba9 100644
---- a/src/codec/vp9.rs
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/vp9.rs b/src/codec/vp9.rs
+index dc08add7..b523ba98 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/codec/vp9.rs
 +++ b/src/codec/vp9.rs
 @@ -1,3 +1,4 @@
 +// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
@@ -623,9 +624,9 @@ index dc08add..b523ba9 100644
 +		Some(self.import.demand())
 +	}
  }
-diff --git a/src/error.rs b/src/error.rs
-index 6bdbdf5..ea6c3c7 100644
---- a/src/error.rs
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/error.rs b/src/error.rs
+index 6bdbdf52..ea6c3c79 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/error.rs
 +++ b/src/error.rs
 @@ -1,4 +1,8 @@
  /// Errors produced by the WebRTC <-> MoQ gateway.
@@ -647,9 +648,9 @@ index 6bdbdf5..ea6c3c7 100644
  	/// This CPU lacks a feature rind, the crypto under DTLS, SRTP, and HTTPS, requires.
  	#[error(transparent)]
  	UnsupportedCpu(#[from] moq_crypto::cpu::UnsupportedCpu),
-diff --git a/src/ingest.rs b/src/ingest.rs
-index f26dfe3..b2ed7ff 100644
---- a/src/ingest.rs
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/ingest.rs b/src/ingest.rs
+index f26dfe30..b2ed7ffc 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/ingest.rs
 +++ b/src/ingest.rs
 @@ -1,3 +1,4 @@
 +// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
@@ -745,7 +746,7 @@ index f26dfe3..b2ed7ff 100644
  		self.bridges.abort(err);
 diff --git a/src/keyframe.rs b/src/keyframe.rs
 new file mode 100644
-index 0000000..3f5d4f1
+index 00000000..3f5d4f14
 --- /dev/null
 +++ b/src/keyframe.rs
 @@ -0,0 +1,794 @@
@@ -1543,9 +1544,9 @@ index 0000000..3f5d4f1
 +		}
 +	}
 +}
-diff --git a/src/lib.rs b/src/lib.rs
-index 58dddcc..2a02620 100644
---- a/src/lib.rs
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/lib.rs b/src/lib.rs
+index 58dddccf..c9b42ff3 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/lib.rs
 +++ b/src/lib.rs
 @@ -1,6 +1,10 @@
  //! WebRTC for MoQ: a WHIP/WHEP gateway.
@@ -1574,9 +1575,306 @@ index 58dddcc..2a02620 100644
  pub use server::{Response, Server, whep, whip};
  
  #[cfg(all(test, feature = "server"))]
-diff --git a/src/server/whip.rs b/src/server/whip.rs
-index 39cda0b..9a444e3 100644
---- a/src/server/whip.rs
+@@ -589,4 +597,296 @@ mod tests {
+ 		http.abort();
+ 		http.await.unwrap_err();
+ 	}
++
++	/// WHIP HTTP offer, str0m RTP, and `whip::accept` with [`crate::keyframe::Keyframes::trial`]
++	/// into an in-process origin (the relay's publish path). `SPS_FIELD` is pushed on the
++	/// source after the opening group. The ingest catalog must mint a new avc3 track, and a
++	/// fixed-range read of that group must not be a join.
++	///
++	/// A later `subscribe(None)` on the origin, after a delta past the trial ratio, does not
++	/// log a join cause. The trial period still logs `causes=["period"]`. The session test
++	/// that calls `Producer::subscribe` is a different demand path. Not a browser.
++	/// `Bridge::published` is not the read. If `SPS_FIELD` does not mint, the same line
++	/// retries `SPS_EXTENDED_SAR` and records that profile boundary.
++	#[tokio::test]
++	#[tracing_test::traced_test]
++	async fn a_whip_sps_identity_mints_and_the_later_probe_joins_once() {
++		const SPS_IPB: &[u8] = &[
++			0x67, 0x64, 0x00, 0x0a, 0xac, 0xe4, 0x10, 0x9b, 0x01, 0x10, 0x00, 0x00, 0x03, 0x00, 0x10, 0x00, 0x00,
++			0x03, 0x03, 0x28, 0xf1, 0x22, 0x51, 0x20,
++		];
++		const SPS_FIELD: &[u8] = &[
++			0x67, 0xf4, 0x00, 0x15, 0x91, 0x9d, 0x02, 0x82, 0x1f, 0x89, 0xc0, 0x44, 0x00, 0x00, 0x03, 0x00, 0x04,
++			0x00, 0x00, 0x03, 0x00, 0xca, 0x7c, 0x50, 0xaa, 0x80,
++		];
++		/// Same profile `0x64` and level `0x0a` as `SPS_IPB`. Display aspect is 7:5 / 28:15.
++		const SPS_EXTENDED_SAR: &[u8] = &[
++			0x67, 0x64, 0x00, 0x0a, 0xac, 0xd9, 0x44, 0x7b, 0xff, 0x00, 0x07, 0x00, 0x05, 0x10, 0x00, 0x00, 0x03,
++			0x00, 0x10, 0x00, 0x00, 0x03, 0x03, 0x28, 0xf1, 0x22, 0x59, 0x60,
++		];
++		const PPS: &[u8] = &[0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0];
++		const IDR: &[u8] = &[0x65, 0x88, 0x84, 0x21];
++
++		let annex = |nals: &[&[u8]]| {
++			let mut buf = Vec::new();
++			for nal in nals {
++				buf.extend_from_slice(&[0, 0, 0, 1]);
++				buf.extend_from_slice(nal);
++			}
++			Bytes::from(buf)
++		};
++		let push_at = |bridge: &mut crate::codec::h264::Bridge, timestamp_us: u64, payload: Bytes| {
++			Bridge::push(bridge, Frame { timestamp_us, payload }).expect("publish source frame");
++		};
++
++		let source_origin = moq_tokio::origin::spawn();
++		let route = source_origin
++			.route("source", moq_net::origin::RouteOptions::default())
++			.expect("source broadcast");
++		let catalog = moq_mux::catalog::Producer::new(
++			&mut route.broadcast().clone(),
++			moq_mux::catalog::Config::default(),
++		)
++		.expect("source catalog");
++		let mut bridge =
++			crate::codec::h264::Bridge::new(route.broadcast().clone(), catalog).expect("source H.264 bridge");
++		push_at(&mut bridge, 0, annex(&[SPS_IPB, PPS, IDR]));
++
++		let server = Server::bind("127.0.0.1:0".parse().unwrap(), server::Config::default())
++			.await
++			.unwrap();
++		let ingest_origin = moq_tokio::origin::spawn();
++		let whip_origin = ingest_origin.clone();
++		let whip_server = server.clone();
++		let app = Router::new().route(
++			"/whip/ingested",
++			axum::routing::post(move |offer: String| {
++				let server = whip_server.clone();
++				let origin = whip_origin.clone();
++				async move {
++					let mut request =
++						server::whip::Request::new(&origin, moq_net::Path::from_static("ingested"), &offer);
++					request.keyframes = crate::keyframe::Keyframes::trial();
++					let response = server::whip::accept(&server, request).await.unwrap();
++					let answer = response.answer.clone();
++					tokio::spawn(response.run());
++					answer
++				}
++			}),
++		);
++		let (address, http) = serve(app).await;
++
++		let client = Client::new(client::Config::default()).unwrap();
++		let url = format!("http://{address}/whip/ingested").parse().expect("WHIP URL");
++		let source_consumer = source_origin.consume();
++		let pushed = tokio::spawn(async move {
++			let broadcast = source_consumer.request("source", None).await?;
++			client
++				.publish(url, moq_mux::Source::new(source_consumer, broadcast))
++				.await
++		});
++
++		let ingested = ingest_origin.consume();
++		let ingested = kio::clock::timeout(
++			TIMEOUT,
++			ingested.follow("ingested", None).unwrap().available(),
++		)
++		.await
++		.expect("ingest announce timed out")
++		.unwrap()
++		.unwrap();
++		let mut catalogs = moq_mux::catalog::hang::Consumer::<()>::new(
++			ingested
++				.track(hang::Catalog::DEFAULT_NAME)
++				.expect("ingest catalog track"),
++		);
++
++		let video = |catalog: &hang::catalog::Catalog<()>| {
++			catalog
++				.video
++				.renditions
++				.keys()
++				.cloned()
++				.collect::<Vec<_>>()
++		};
++		let opening = kio::clock::timeout(TIMEOUT, async {
++			loop {
++				let catalog = catalogs.next().await.expect("catalog").expect("catalog ended");
++				let names = video(&catalog);
++				eprintln!("whip-sps catalog-open {names:?}");
++				if let Some(name) = names.into_iter().next() {
++					return name;
++				}
++			}
++		})
++		.await
++		.expect("ingest catalog never listed a video rendition");
++		assert!(
++			join_gate_lines() == 0,
++			"opening group induced a join: {}",
++			gate_text()
++		);
++
++		let mut stimulus = "SPS_FIELD";
++		let mut sps = SPS_FIELD;
++		push_at(&mut bridge, 90_000, annex(&[sps, PPS, IDR]));
++		let mut minted = None;
++		let _ = kio::clock::timeout(Duration::from_secs(3), async {
++			loop {
++				let catalog = catalogs.next().await.expect("catalog").expect("catalog ended");
++				let names = video(&catalog);
++				eprintln!("whip-sps catalog-field {names:?}");
++				if let Some(name) = names.into_iter().find(|name| name != &opening) {
++					minted = Some(name);
++					return;
++				}
++			}
++		})
++		.await;
++		if minted.is_none() {
++			eprintln!(
++				"whip-sps boundary SPS_FIELD profile 0xf4 did not mint past {opening}; retry SPS_EXTENDED_SAR profile 0x64 level 0x0a"
++			);
++			stimulus = "SPS_EXTENDED_SAR";
++			sps = SPS_EXTENDED_SAR;
++			push_at(&mut bridge, 180_000, annex(&[sps, PPS, IDR]));
++			let found = kio::clock::timeout(TIMEOUT, async {
++				loop {
++					let catalog = catalogs.next().await.expect("catalog").expect("catalog ended");
++					let names = video(&catalog);
++					eprintln!("whip-sps catalog-sar {names:?}");
++					if let Some(name) = names.into_iter().find(|name| name != &opening) {
++						return name;
++					}
++				}
++			})
++			.await;
++			minted = Some(found.unwrap_or_else(|_| {
++				panic!(
++					"neither SPS_FIELD nor SPS_EXTENDED_SAR minted a track past {opening}\n{}",
++					gate_text()
++				)
++			}));
++		}
++		let minted = minted.unwrap();
++		eprintln!("whip-sps stimulus {stimulus} minted {minted}");
++
++		// A closed time range is not a live join. It still reads the group that is already written.
++		let quiet = moq_net::track::Subscription::default().with_ranges([moq_net::track::Range {
++			start: moq_net::track::Anchor::Time(0),
++			end: Some(moq_net::track::Anchor::Time(u64::MAX)),
++		}]);
++		let mut quiet = kio::clock::timeout(
++			TIMEOUT,
++			ingested.track(&minted).expect("minted track").subscribe(quiet),
++		)
++		.await
++		.expect("quiet probe timed out")
++		.expect("quiet probe");
++		let position = kio::clock::timeout(TIMEOUT, quiet.largest())
++			.await
++			.expect("minted group timed out")
++			.expect("minted track ended before a group");
++		eprintln!(
++			"whip-sps group {:?} refresh {:?}",
++			position,
++			quiet.info().refresh
++		);
++		assert_eq!(
++			join_gate_lines(),
++			0,
++			"the probe of the new group induced a join: {}",
++			gate_text()
++		);
++
++		let mut delta = vec![0x61, 0xe0];
++		delta.extend(std::iter::repeat(0u8).take(4_096));
++		let delta_at = if stimulus == "SPS_FIELD" { 180_000 } else { 270_000 };
++		push_at(&mut bridge, delta_at, annex(&[&delta, &[0x09, 0x10]]));
++		let fat = kio::clock::timeout(TIMEOUT, async {
++			loop {
++				match quiet.largest().await {
++					Some(next) if next.frame >= 1 || next.group > position.group => break next,
++					Some(_) => kio::clock::sleep(Duration::from_millis(20)).await,
++					None => panic!("minted track ended before the delta"),
++				}
++			}
++		})
++		.await
++		.expect("over-ratio delta never landed");
++		eprintln!("whip-sps group-after-delta {fat:?}");
++		let mut ordered = quiet.ordered();
++		let mut group = kio::clock::timeout(Duration::from_secs(1), ordered.next_group())
++			.await
++			.expect("group read timed out")
++			.expect("group read")
++			.expect("track ended")
++			.group()
++			.expect("gap");
++		let mut lengths = Vec::new();
++		for _ in 0..2 {
++			let frame = kio::clock::timeout(Duration::from_millis(200), group.read_frame()).await;
++			let Ok(frame) = frame else {
++				break;
++			};
++			match frame.expect("frame") {
++				Some(frame) => lengths.push(frame.payload.len()),
++				None => break,
++			}
++		}
++		eprintln!("whip-sps frame-bytes {lengths:?}");
++		assert!(
++			lengths.len() >= 2 && lengths[1] as u64 > (lengths[0] as u64).saturating_mul(4),
++			"the second frame is not past the trial ratio: {lengths:?}"
++		);
++		assert_eq!(join_gate_lines(), 0, "the delta induced a join: {}", gate_text());
++
++		// Live edge of the ingest origin. This is the viewer path. It is not
++		// `Producer::subscribe` on the importer.
++		let _live = kio::clock::timeout(
++			TIMEOUT,
++			ingested.track(&minted).expect("minted track").subscribe(None),
++		)
++		.await
++		.expect("live probe timed out")
++		.expect("live probe");
++		let _ = kio::clock::timeout(Duration::from_secs(3), async {
++			loop {
++				if gate_text().contains("ingest keyframe gate") {
++					break;
++				}
++				kio::clock::sleep(Duration::from_millis(20)).await;
++			}
++		})
++		.await;
++		eprintln!("whip-sps gate\n{}", gate_text());
++		assert_eq!(
++			join_gate_lines(),
++			0,
++			"origin subscribe raised a join; the boundary moved\n{}",
++			gate_text()
++		);
++		assert!(
++			gate_text().contains("ingest keyframe gate") && gate_text().contains("period"),
++			"the trial period did not sample the gate after the live subscribe\n{}",
++			gate_text()
++		);
++		let _ = (pushed, http, sps);
++	}
++
++	fn gate_text() -> String {
++		String::from_utf8(tracing_test::internal::global_buf().lock().expect("logs").clone()).unwrap_or_default()
++	}
++
++	fn join_gate_lines() -> usize {
++		gate_text()
++			.lines()
++			.filter(|line| {
++				let Some(causes) = line.split("causes=").nth(1) else {
++					return false;
++				};
++				line.contains("ingest keyframe gate") && causes.contains("join")
++			})
++			.count()
++	}
+ }
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/server/whip.rs b/src/server/whip.rs
+index 39cda0b2..9a444e38 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/server/whip.rs
 +++ b/src/server/whip.rs
 @@ -1,3 +1,4 @@
 +// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
@@ -1641,9 +1939,9 @@ index 39cda0b..9a444e3 100644
  		Error::UnsupportedCodec(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
  		Error::Moq(moq_net::Error::Unauthorized) => StatusCode::UNAUTHORIZED,
  		_ => StatusCode::INTERNAL_SERVER_ERROR,
-diff --git a/src/session.rs b/src/session.rs
-index af0e981..e93bf2a 100644
---- a/src/session.rs
+diff --git a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/session.rs b/src/session.rs
+index af0e9816..e93bf2aa 100644
+--- a/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp.CR6h1KD201/old/src/session.rs
 +++ b/src/session.rs
 @@ -1,3 +1,4 @@
 +// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.

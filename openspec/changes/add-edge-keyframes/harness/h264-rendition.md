@@ -44,4 +44,16 @@ The probe above calls `JoinWatch` itself through test-only `Bridge::published`. 
 
 `session::tests::demand_watch::a_field_sps_moves_the_join_watch_onto_the_new_track` pushes `SPS_IPB` then `SPS_FIELD` through `handle_event` and `Bridge::push`. Before this follow, the minted subscribe left `held == 0` (`harness/logs/h264-field-watch-red.log`). After it, that test is `ok` among `demand_watch` 10 passed (`harness/logs/h264-field-watch-green.log`): the new rendition's first sample holds 0, a subscribe on the retained opening producer stays 0, one later over-ratio subscribe on the minted producer holds 1 and names `join`, and a second drive stays 1. The parked writer, the attach baseline, and dropping the session stayed `ok`.
 
-This is a runtime change. It is not adopted, and the gateway was not rebuilt. It needs a fresh independent code review. `.12.4` stays open. No SDP, simulcast, or protocol change.
+Code review `722e8f3f` accepted that follow. `.12.4` stays open. The session test is not the live WHIP probe.
+
+## WHIP origin probe (2026-11-29)
+
+`tests::a_whip_sps_identity_mints_and_the_later_probe_joins_once` extends the existing HTTP WHIP fixture. `Client::publish` posts an SDP offer. str0m sends RTP. `whip::accept` runs with `Keyframes::trial()` into an in-process origin, the same accept the relay calls. Not a browser. `Bridge::published` is not the read.
+
+`SPS_FIELD` (profile `0xf4`) crossed that path. SDP did not block it, so `SPS_EXTENDED_SAR` was not needed. The ingest catalog went from `0.avc3` to `0.avc3/1`. The minted group is `Position { group: 90000, frame: 0 }` with `refresh Some(4)`. A fixed-range subscribe logged no join. A later delta landed as frame 1, 4106 bytes against a 52-byte first frame, which is past ratio 4. `subscribe(None)` on that origin track still logged no join. The trial period then logged `ingest keyframe gate` with `causes=["period"]` and `sent=true`.
+
+Raw trace: `harness/logs/h264-whip-sps.log`. Test binary `target/debug/deps/moq_webrtc-b4f819dde6f15901`, SHA-256 `615d7f0ea0b10419b88190abcb6759336e0a31cf2f5df409fcc9d398cdf995af`. Source at the run was `bca4ee733a097b359d6507980e8f13543844d269` plus this fixture.
+
+`demand_watch` stayed 10 passed. `whip_and_whep_round_trip_opus` passed. No relay binary rebuild, no deploy.
+
+The boundary: an origin consumer's live subscribe does not raise the ingest gate's join cause, including at the period sample that reads `join_samples` again. `session::tests::demand_watch::a_field_sps_moves_the_join_watch_onto_the_new_track` still fires once, and that probe is `Producer::subscribe` on the importer. `.12.4` stays open.
