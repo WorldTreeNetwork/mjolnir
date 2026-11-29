@@ -50,7 +50,23 @@ Failed stages:
 - `ci: check flake` in 189s. NixOS VM test build died on `linux-6.18.64-modules`: `cp: '.../modules.cer' and 'modules.cer' are the same file`, builder exit 1, then the github-runner and internet/other/router/startup VM drvs could not build. This is not the earlier missing `/dev/kvm` message.
 - `ci: test js` in 132s. Same worklet test: `(fail) the dev server serves hosted worklets where builds emit them` [391.25ms], `connect ECONNREFUSED 127.0.0.1:38291` at `afterConnect (node:net:2001:39)`. The sibling test in that file passed. Not run on base `d49d055e` in this image, so it is not classified as preexisting.
 
-`ci: check cpp` passed (43s). `ci: check rs` passed (93s). U1 stays open. The container is exited. The Framework slot is free.
+`ci: check cpp` passed (43s). `ci: check rs` passed (93s). U1 stays open.
+
+## Narrow controls (2026-11-29)
+
+Container `moq-ci-narrow` exited 0 on its own. It is not running. `moq-ci-8365537e` is also exited. `docker ps --filter name=moq-ci` prints no running container. No owned CI is active. Framework load at release was `1.70, 4.64, 7.15`. Shared Brave was not changed. Log `/tmp/moq-nix-store/ci-narrow.log`. Same image, Nix store, CA env, `--cpus=2`, `--device /dev/kvm`, and the same seccomp file as the third full run.
+
+Versions from that shell: rustc `1.98.1 (48a229cea 2026-09-01)`, cargo `1.98.1 (797e8a9bc 2026-08-05)`, bun `1.4.4 (38afee6c8)`, Nix `2.31.2`. Port tree `63466e51` / `2033974d` (same tree as export `8365537e`). Base `d49d055e` / `cb40f4dc`. `git` is not on the devshell PATH, so the script's `EXIT:` lines are all `127` and are not the test status. The nextest summary lines are the status.
+
+| check | port | base | class |
+| --- | --- | --- | --- |
+| `bun --no-env-file test js/common/worklet.test.ts` | fail, `ECONNREFUSED 127.0.0.1:40543`, sibling test passed, 44.53 ms | invalid: `Cannot find package 'vite'` (base copy had no `node_modules`) | reproduced on the port tree; not classified preexisting |
+| `moq-cli` `publish::tests::ts_passthrough_crosses_a_relay_through_a_flagged_jump`, nextest profile `ci`, one test | PASS 0.521s | PASS 0.630s | not reproduced in isolation on either tree |
+| `moq-relay` `uring::tests::a_group_stopped_before_serving_joins` | PASS 0.062s | PASS 0.063s | seccomp allow is sufficient; full CI never reached this test |
+| `nix/Cargo.nix` | not regenerated this pass | n/a | port-caused: only manifest change is `rs/moq-webrtc/Cargo.toml` adding `features = ["async"]` on `moq-net`. `Cargo.lock` and `flake.lock` are unchanged. `sh/rs/cargo-nix.sh --check` regenerates from manifests, so this feature makes the committed plan stale. Regeneration not run while 8PC wants the host |
+| flake `modules.cer` | not re-run | not run | same `flake.lock` as base. Failure text is nixpkgs `linux-6.18.64-modules` `cp` of `modules.cer` onto itself. Not proven preexisting until that drv is built from the base tree |
+
+Whole `just ci --all` remains exit 1. No fourth full run. No further Framework compile until the 8PC window, including its 20s warmup, has finished.
 
 `just ci-select` on the earlier scratch tree:
 
