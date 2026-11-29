@@ -1,6 +1,6 @@
 diff -ruN rs/moq-relay/src/cluster.rs rs/moq-relay/src/cluster.rs
---- rs/moq-relay/src/cluster.rs	2026-11-28 21:26:20.439873352 -0800
-+++ rs/moq-relay/src/cluster.rs	2026-11-28 21:26:20.442364280 -0800
+--- rs/moq-relay/src/cluster.rs	2026-11-28 21:48:15.664061674 -0800
++++ rs/moq-relay/src/cluster.rs	2026-11-28 21:48:15.666285848 -0800
 @@ -1645,10 +1645,11 @@
  			)));
  		}
@@ -9,17 +9,17 @@ diff -ruN rs/moq-relay/src/cluster.rs rs/moq-relay/src/cluster.rs
 -			.stats
 -			.tier(token.tier.clone())
 -			.session(moq_net::stats::SessionInfo::new(&token.label));
-+		let stats = crate::observe::session(
++		let stats = crate::observe::session(|| {
 +			self.stats
 +				.tier(token.tier.clone())
-+				.session(moq_net::stats::SessionInfo::new(&token.label)),
-+		);
++				.session(moq_net::stats::SessionInfo::new(&token.label))
++		});
  		tracing::info!(transport = %request.transport, ?request.role, tier = %token.tier, root = ?token.root,
  			publish = ?publisher.as_ref().map(origin::Producer::allowed),
  			subscribe = ?subscriber.as_ref().map(origin::Producer::allowed),
 diff -ruN rs/moq-relay/src/lib.rs rs/moq-relay/src/lib.rs
---- rs/moq-relay/src/lib.rs	2026-11-28 21:26:20.451114154 -0800
-+++ rs/moq-relay/src/lib.rs	2026-11-28 21:26:20.453444207 -0800
+--- rs/moq-relay/src/lib.rs	2026-11-28 21:48:15.675322756 -0800
++++ rs/moq-relay/src/lib.rs	2026-11-28 21:48:15.677429056 -0800
 @@ -32,7 +32,9 @@
  pub mod runtime;
  pub mod session;
@@ -27,13 +27,13 @@ diff -ruN rs/moq-relay/src/lib.rs rs/moq-relay/src/lib.rs
 +mod observe;
  mod slots;
 +pub use observe::install as install_observer;
+ pub use slots::{Guard, canonical_owner, count as slot_count};
+ #[cfg(feature = "spike-fixture")]
  pub use slots::{
- 	Guard, HOLD, SetupBranch, arm_hold, canonical_owner, capture_connections, clear_setup, count as slot_count,
- 	disarm_hold, setup_branches, take_connection, wait_for_hold, waiting as slot_waiting,
 diff -ruN rs/moq-relay/src/observe.rs rs/moq-relay/src/observe.rs
 --- rs/moq-relay/src/observe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ rs/moq-relay/src/observe.rs	2026-11-28 21:26:20.458038311 -0800
-@@ -0,0 +1,27 @@
++++ rs/moq-relay/src/observe.rs	2026-11-28 21:48:15.681995989 -0800
+@@ -0,0 +1,28 @@
 +//! Registry-free observer attachment.
 +//!
 +//! A test installs one [`Reserve`] book. Each admitted session then gets
@@ -54,17 +54,18 @@ diff -ruN rs/moq-relay/src/observe.rs rs/moq-relay/src/observe.rs
 +	*installed().lock().expect("observer") = Some(hook);
 +}
 +
-+/// `fallback` when no book is installed. Otherwise a new observer session on that book.
-+pub(crate) fn session(fallback: Session) -> Session {
++/// `fallback` runs only when no book is installed. A book never builds the registry session
++/// it would then drop.
++pub(crate) fn session(fallback: impl FnOnce() -> Session) -> Session {
 +	match installed().lock().expect("observer").clone() {
 +		Some(hook) => Session::observer(hook),
-+		None => fallback,
++		None => fallback(),
 +	}
 +}
 diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 --- rs/moq-relay/tests/fanout.rs	1969-12-31 16:00:00.000000000 -0800
-+++ rs/moq-relay/tests/fanout.rs	2026-11-28 21:26:20.460449656 -0800
-@@ -0,0 +1,480 @@
++++ rs/moq-relay/tests/fanout.rs	2026-11-28 21:51:02.779043537 -0800
+@@ -0,0 +1,731 @@
 +//! One publisher group, two reader sessions, through a disposable relay.
 +//!
 +//! The book is installed before admission. `cluster::scope` hands each session
@@ -72,6 +73,7 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +//! commit. Egress is the wire writer's delivery. Slots are the setup guard.
 +
 +use std::collections::BTreeMap;
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 +use std::sync::{Arc, Mutex};
 +use std::time::Duration;
 +
@@ -111,6 +113,12 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +struct Book {
 +	issuer: PermitIssuer,
 +	inner: Mutex<Inner>,
++	/// Fetch and subscribe admission. False refuses before the operation is exposed.
++	refuse_pulls: AtomicBool,
++	/// `u64::MAX` allows every datagram-egress reserve. Any other value is how many may proceed.
++	egress_budget: AtomicU64,
++	pull_edges: Mutex<Vec<(u64, bool)>>,
++	egress_releases: AtomicU64,
 +}
 +
 +impl Book {
@@ -132,7 +140,15 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +					datagram_egress: BTreeMap::new(),
 +				},
 +			}),
++			refuse_pulls: AtomicBool::new(false),
++			egress_budget: AtomicU64::new(u64::MAX),
++			pull_edges: Mutex::new(Vec::new()),
++			egress_releases: AtomicU64::new(0),
 +		})
++	}
++
++	fn edges(&self) -> Vec<(u64, bool)> {
++		self.pull_edges.lock().expect("edges").clone()
 +	}
 +
 +	fn same(issuer: IssuerId, live: &Live, receipt: &Receipt) -> bool {
@@ -190,6 +206,24 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +	}
 +
 +	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		if flow == Flow::DatagramEgress {
++			let budget = self.egress_budget.load(Ordering::SeqCst);
++			if budget != u64::MAX {
++				loop {
++					let current = self.egress_budget.load(Ordering::SeqCst);
++					if current == 0 {
++						return None;
++					}
++					if self
++						.egress_budget
++						.compare_exchange(current, current - 1, Ordering::SeqCst, Ordering::SeqCst)
++						.is_ok()
++					{
++						break;
++					}
++				}
++			}
++		}
 +		let mut inner = self.inner.lock().expect("book");
 +		let index = inner.slots.iter().position(|slot| !slot.retired && slot.live.is_none())?;
 +		let generation = inner.slots[index].generation;
@@ -231,14 +265,21 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +	}
 +
 +	fn release(&self, notice: Notice) {
++		if notice.receipt().flow() == Flow::DatagramEgress {
++			self.egress_releases.fetch_add(1, Ordering::SeqCst);
++		}
 +		let _ = self.accept(&notice);
 +	}
 +
 +	fn begin_pull(&self, _account: u64) -> bool {
-+		true
++		!self.refuse_pulls.load(Ordering::SeqCst)
 +	}
 +
 +	fn end_pull(&self, _account: u64) {}
++
++	fn session_pull(&self, account: u64, held: bool) {
++		self.pull_edges.lock().expect("edges").push((account, held));
++	}
 +}
 +
 +fn client() -> moq_tokio::Client {
@@ -351,8 +392,10 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +	let (ingress, egress) = book.totals();
 +	eprintln!("fanout ingress={ingress:?} egress={egress:?}");
 +	assert!(ready.is_ok(), "settlement did not reach one ingress and two egress of {n}");
-+	assert_eq!(ingress.values().filter(|v| **v == n).count(), 1);
-+	assert_eq!(egress.values().filter(|v| **v == n).count(), 2);
++	assert_eq!(ingress.len(), 1);
++	assert_eq!(egress.len(), 2);
++	assert_eq!(ingress.values().copied().sum::<u64>(), n);
++	assert_eq!(egress.values().copied().sum::<u64>(), n * 2);
 +	assert!(ingress.keys().all(|account| !egress.contains_key(account)));
 +	drop(waiting);
 +	drop(held);
@@ -442,6 +485,10 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +	let (ingress, egress) = book.totals();
 +	eprintln!("fetch ingress={ingress:?} egress={egress:?}");
 +	assert!(ready.is_ok(), "fetch did not settle one ingress and one egress of {n}");
++	assert_eq!(ingress.len(), 1);
++	assert_eq!(egress.len(), 1);
++	assert_eq!(ingress.values().copied().sum::<u64>(), n);
++	assert_eq!(egress.values().copied().sum::<u64>(), n);
 +	drop(fetched);
 +	drop(session);
 +	drop(subscribed);
@@ -524,6 +571,10 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +	let (ingress, egress) = book.datagrams();
 +	eprintln!("datagram ingress={ingress:?} egress={egress:?}");
 +	assert!(ready.is_ok(), "datagram handoff did not commit 8 once and 8 on each reader");
++	assert_eq!(ingress.len(), 1);
++	assert_eq!(egress.len(), 2);
++	assert_eq!(ingress.values().copied().sum::<u64>(), 8);
++	assert_eq!(egress.values().copied().sum::<u64>(), 16);
 +	let (stream_in, stream_out) = book.totals();
 +	assert!(stream_in.is_empty() && stream_out.is_empty(), "datagram bytes landed on the stream maps");
 +
@@ -531,15 +582,216 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +	let huge = vec![0u8; 65536];
 +	let refused = grams.append(moq_net::Timestamp::unscaled(1), huge);
 +	eprintln!("datagram oversize={refused:?}");
-+	assert!(refused.is_err(), "u16::MAX+1 was accepted");
-+	assert_eq!(book.datagrams(), before, "oversize commit or delivery");
++	match refused {
++		Err(moq_net::Error::FrameTooLarge) => {}
++		other => panic!("client model did not refuse FrameTooLarge: {other:?}"),
++	}
++	assert_eq!(
++		book.datagrams(),
++		before,
++		"publisher client has no relay book; this is not a relay refund"
++	);
 +	let wide = vec![0u8; 4000];
 +	let wire = grams.append(moq_net::Timestamp::unscaled(2), wide);
-+	eprintln!("datagram wire-wide={wire:?}");
++	eprintln!("datagram wire-wide={wire:?} note=sequence-not-queue");
 +	tokio::task::yield_now().await;
 +	let after = book.datagrams();
 +	assert_eq!(after.1, before.1, "wide datagram committed egress");
-+	eprintln!("datagram cases=same_name_two_readers,oversize_release,no_second_take");
++	eprintln!(
++		"datagram cases=same_name_two_readers,client_model_too_large,wire_wider_than_max_not_queue,no_second_take"
++	);
++	drop(readers);
++	drop(publish);
++	drop(publisher);
++	running.abort();
++}
++
++#[tokio::test]
++async fn fetch_refusal_exposes_nothing_and_last_pull_drops() {
++	let book = Book::new(64);
++	install_observer(book.clone());
++	let (relay, addr) = load().await;
++	let running = tokio::spawn(async move { relay.run().await });
++	let root = "t/refuse/studio";
++	let publisher = moq_tokio::origin::spawn();
++	let broadcast = publisher
++		.route("live", moq_net::origin::RouteOptions::default())
++		.expect("broadcast");
++	let track = broadcast.broadcast().create_track("video", None).expect("track");
++	let publish = kio::clock::timeout(
++		TIMEOUT,
++		client().with_publisher(&publisher).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("publisher")
++	.expect("publisher session");
++	let mut group = track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
++	group
++		.write_frame(moq_net::Timestamp::unscaled(0), PAYLOAD.as_slice())
++		.expect("frame");
++	group.finish().expect("finish");
++
++	let subscriber = moq_tokio::origin::spawn();
++	let subscribed = subscriber.consume();
++	let session = kio::clock::timeout(
++		TIMEOUT,
++		client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("reader")
++	.expect("reader session");
++	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++		.await
++		.expect("announce")
++		.expect("closed")
++		.expect("broadcast");
++	let track = announced.track("video").expect("track");
++	let subscribed_track = kio::clock::timeout(TIMEOUT, track.subscribe(None))
++		.await
++		.expect("subscribe timeout")
++		.expect("subscribe");
++	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(0, None))
++		.await
++		.expect("fetch timeout")
++		.expect("fetch");
++	let _frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
++		.await
++		.expect("frame timeout")
++		.expect("frame err")
++		.expect("frame");
++	let edges_while_both = book.edges();
++	drop(fetched);
++	tokio::time::sleep(Duration::from_millis(200)).await;
++	let edges_after_fetch = book.edges();
++	drop(subscribed_track);
++	drop(session);
++	drop(subscribed);
++	tokio::time::sleep(Duration::from_millis(200)).await;
++	let edges_after_subscribe = book.edges();
++	eprintln!("pull edges both={edges_while_both:?} after_fetch={edges_after_fetch:?} after_subscribe={edges_after_subscribe:?}");
++	assert!(
++		edges_while_both.iter().any(|(_, held)| *held),
++		"a live subscribe or fetch did not open a session pull"
++	);
++	assert!(
++		edges_after_fetch.iter().filter(|(_, held)| *held).count()
++			>= edges_after_fetch.iter().filter(|(_, held)| !*held).count(),
++		"dropping the fetch while the subscribe is live must not finish every session pull"
++	);
++
++	book.refuse_pulls.store(true, Ordering::SeqCst);
++	let before_edges = book.edges().len();
++	let (before_in, before_out) = book.totals();
++	let subscriber = moq_tokio::origin::spawn();
++	let subscribed = subscriber.consume();
++	let session = kio::clock::timeout(
++		TIMEOUT,
++		client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("second reader")
++	.expect("second reader session");
++	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++		.await
++		.expect("announce")
++		.expect("closed")
++		.expect("broadcast");
++	let track = announced.track("video").expect("track");
++	let refused = kio::clock::timeout(Duration::from_millis(1000), track.fetch_group(0, None)).await;
++	match refused {
++		Ok(Err(_)) => eprintln!("fetch refusal=Err"),
++		Ok(Ok(_)) => panic!("refused fetch was exposed"),
++		Err(_) => eprintln!("fetch refusal=timeout begin_pull false did not return"),
++	}
++	assert_eq!(book.totals().0, before_in);
++	assert_eq!(book.totals().1, before_out);
++	assert_eq!(book.edges().len(), before_edges, "a refused fetch took a session pull");
++	eprintln!("fetch cases=last_drop_keeps_subscribe,begin_pull_false_no_new_edge");
++	drop(session);
++	drop(subscribed);
++	drop(publish);
++	drop(publisher);
++	running.abort();
++}
++
++#[tokio::test]
++async fn datagram_second_egress_reserve_refuses_without_refunding_ingress() {
++	let book = Book::new(64);
++	book.egress_budget.store(1, Ordering::SeqCst);
++	install_observer(book.clone());
++	let (relay, addr) = load().await;
++	let running = tokio::spawn(async move { relay.run().await });
++	let root = "t/gramcap/studio";
++	let publisher = moq_tokio::origin::spawn();
++	let broadcast = publisher
++		.route("live", moq_net::origin::RouteOptions::default())
++		.expect("broadcast");
++	let mut grams = broadcast
++		.broadcast()
++		.create_datagrams("audio", moq_net::datagram::Info::default())
++		.expect("datagrams");
++	let publish = kio::clock::timeout(
++		TIMEOUT,
++		client().with_publisher(&publisher).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("publisher")
++	.expect("publisher session");
++	let mut readers = Vec::new();
++	for _ in 0..2 {
++		let subscriber = moq_tokio::origin::spawn();
++		let subscribed = subscriber.consume();
++		let session = kio::clock::timeout(
++			TIMEOUT,
++			client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++		)
++		.await
++		.expect("reader")
++		.expect("reader session");
++		let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++			.await
++			.expect("announce")
++			.expect("closed")
++			.expect("broadcast");
++		let mut live = announced.datagrams("audio").expect("datagram track");
++		kio::clock::timeout(TIMEOUT, live.info()).await.expect("subscribe").expect("info");
++		readers.push((session, subscribed, live));
++	}
++	let payload = [0x22u8; 8];
++	grams
++		.append(moq_net::Timestamp::unscaled(0), payload.as_slice())
++		.expect("append");
++	let mut got = 0;
++	let mut missed = 0;
++	for (_, _, live) in &mut readers {
++		match kio::clock::timeout(Duration::from_millis(800), live.recv()).await {
++			Ok(Ok(Some(frame))) => {
++				assert_eq!(frame.payload.as_ref(), payload.as_slice());
++				got += 1;
++			}
++			other => {
++				eprintln!("datagram second-reader={other:?}");
++				missed += 1;
++			}
++		}
++	}
++	let (ingress, egress) = book.datagrams();
++	eprintln!(
++		"datagram cap ingress={ingress:?} egress={egress:?} got={got} missed={missed} releases={}",
++		book.egress_releases.load(Ordering::SeqCst)
++	);
++	assert_eq!(got, 1, "one reader was handed the datagram");
++	assert_eq!(missed, 1, "the other reader was not handed the datagram");
++	assert_eq!(ingress.len(), 1);
++	assert_eq!(ingress.values().copied().sum::<u64>(), 8);
++	assert_eq!(egress.len(), 1);
++	assert_eq!(egress.values().copied().sum::<u64>(), 8);
++	assert_eq!(
++		book.egress_releases.load(Ordering::SeqCst),
++		0,
++		"reserve refusal is not a send_datagram Err release"
++	);
++	eprintln!("datagram cases=one_egress_reserve,second_reader_no_handoff,ingress_stays,not_a_queue_error");
 +	drop(readers);
 +	drop(publish);
 +	drop(publisher);

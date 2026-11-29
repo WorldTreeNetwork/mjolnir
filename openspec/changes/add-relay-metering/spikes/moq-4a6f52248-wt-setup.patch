@@ -1,6 +1,34 @@
+diff -ruN rs/moq-relay/Cargo.toml rs/moq-relay/Cargo.toml
+--- rs/moq-relay/Cargo.toml	2026-11-28 21:48:29.792923299 -0800
++++ rs/moq-relay/Cargo.toml	2026-11-28 21:48:29.795803101 -0800
+@@ -41,6 +41,9 @@
+ # them on a simulated QUIC host.
+ test-support = ["kio/sim", "moq-tokio/test-support"]
+ jemalloc = ["moq-tokio/jemalloc"]
++# Setup-branch trace, connection-task capture, and the hold gate. Off unless a
++# fixture names it. Integration tests do not turn on cfg(test) for this library.
++spike-fixture = []
+ 
+ [dependencies]
+ anyhow = { workspace = true, features = ["backtrace"] }
+@@ -146,6 +149,14 @@
+ [target.'cfg(unix)'.dev-dependencies]
+ libc = "0.2"
+ 
++[[test]]
++name = "wt_setup"
++required-features = ["spike-fixture"]
++
++[[test]]
++name = "fanout"
++required-features = ["spike-fixture"]
++
+ [[bench]]
+ name = "http_idle"
+ harness = false
 diff -ruN rs/moq-relay/src/auth/refresh.rs rs/moq-relay/src/auth/refresh.rs
---- rs/moq-relay/src/auth/refresh.rs	2026-11-28 21:26:20.312011259 -0800
-+++ rs/moq-relay/src/auth/refresh.rs	2026-11-28 21:26:20.318112204 -0800
+--- rs/moq-relay/src/auth/refresh.rs	2026-11-28 21:48:29.811186449 -0800
++++ rs/moq-relay/src/auth/refresh.rs	2026-11-28 21:48:29.814836420 -0800
 @@ -1152,6 +1152,7 @@
  				lease,
  				crate::shutdown::Observer::disabled().serve(),
@@ -19,8 +47,8 @@ diff -ruN rs/moq-relay/src/auth/refresh.rs rs/moq-relay/src/auth/refresh.rs
  		assert_eq!(owner.closed().await.0, lease::Reason::Refused);
  	}
 diff -ruN rs/moq-relay/src/cluster.rs rs/moq-relay/src/cluster.rs
---- rs/moq-relay/src/cluster.rs	2026-11-28 21:26:20.325012486 -0800
-+++ rs/moq-relay/src/cluster.rs	2026-11-28 21:26:20.331485016 -0800
+--- rs/moq-relay/src/cluster.rs	2026-11-28 21:48:29.826547463 -0800
++++ rs/moq-relay/src/cluster.rs	2026-11-28 21:48:29.831829899 -0800
 @@ -1364,6 +1364,9 @@
  	/// runtime so `/metrics` sees every refusal on the node.
  	pub(crate) refusals: crate::refusals::Refusals,
@@ -61,8 +89,8 @@ diff -ruN rs/moq-relay/src/cluster.rs rs/moq-relay/src/cluster.rs
  	///
  	/// Waits on the decider for as long as the caller does; the caller owns the
 diff -ruN rs/moq-relay/src/connection.rs rs/moq-relay/src/connection.rs
---- rs/moq-relay/src/connection.rs	2026-11-28 21:26:20.338065338 -0800
-+++ rs/moq-relay/src/connection.rs	2026-11-28 21:26:20.345557040 -0800
+--- rs/moq-relay/src/connection.rs	2026-11-28 21:48:29.842026602 -0800
++++ rs/moq-relay/src/connection.rs	2026-11-28 21:48:29.848750252 -0800
 @@ -142,6 +142,20 @@
  			stats,
  		} = admitted;
@@ -93,7 +121,7 @@ diff -ruN rs/moq-relay/src/connection.rs rs/moq-relay/src/connection.rs
  		let serving = lifecycle.shutdown.serve();
  		// Bounded too: a peer that stalls the SETUP reply must not outlive the relay.
  		// Abandoning the reply refuses the session with the timeout code, which its stats count.
-@@ -174,11 +188,29 @@
+@@ -174,11 +188,32 @@
  			let shutdown = lifecycle.shutdown.clone();
  			lifecycle.on(shared.as_ref(), async move { shutdown.expired().await })
  		};
@@ -101,6 +129,7 @@ diff -ruN rs/moq-relay/src/connection.rs rs/moq-relay/src/connection.rs
 +		// gate is one arm of that select, so drain and expiry drop `slot` without
 +		// a manual notify. With the gate off, this is drain against `request.ok`.
 +		let mut expired = std::pin::pin!(expired);
++		#[cfg(feature = "spike-fixture")]
 +		if crate::slots::hold_enabled() {
 +			tokio::select! {
 +				biased;
@@ -115,17 +144,19 @@ diff -ruN rs/moq-relay/src/connection.rs rs/moq-relay/src/connection.rs
 -			reply = request.ok() => reply?,
 +			_ = &mut expired => anyhow::bail!("the SETUP reply was still pending at the drain deadline"),
 +			reply = request.ok() => {
++				#[cfg(feature = "spike-fixture")]
 +				if reply.is_err() {
 +					crate::slots::note_setup(crate::slots::SetupBranch::OkErr);
 +				}
 +				reply?
 +			}
  		};
++		#[cfg(feature = "spike-fixture")]
 +		crate::slots::note_setup(crate::slots::SetupBranch::Supervised);
  
  		tracing::info!(version = %session.version(), %transport, "negotiated");
  		// Joined rather than awaited in turn, for a driver that runs only when polled. A
-@@ -186,7 +218,7 @@
+@@ -186,7 +221,7 @@
  		// Mapped, not awaited in an async block, which would hold a second copy of the
  		// session's state beside the one `supervise` holds.
  		Ok(
@@ -134,7 +165,7 @@ diff -ruN rs/moq-relay/src/connection.rs rs/moq-relay/src/connection.rs
  				.map(|(result, driven)| {
  					driven?;
  					result
-@@ -414,7 +446,9 @@
+@@ -414,7 +449,9 @@
  	lease: auth::Lease,
  	mut serving: crate::shutdown::Serving,
  	registration: Option<crate::session::Registration>,
@@ -145,37 +176,42 @@ diff -ruN rs/moq-relay/src/connection.rs rs/moq-relay/src/connection.rs
  	let mut shutdown = serving.shutdown.clone();
  	let reported = lease.reported();
 diff -ruN rs/moq-relay/src/lib.rs rs/moq-relay/src/lib.rs
---- rs/moq-relay/src/lib.rs	2026-11-28 21:26:20.353656744 -0800
-+++ rs/moq-relay/src/lib.rs	2026-11-28 21:26:20.360622193 -0800
-@@ -32,6 +32,11 @@
+--- rs/moq-relay/src/lib.rs	2026-11-28 21:48:29.860861087 -0800
++++ rs/moq-relay/src/lib.rs	2026-11-28 21:48:29.863741431 -0800
+@@ -32,6 +32,13 @@
  pub mod runtime;
  pub mod session;
  pub mod shutdown;
 +mod slots;
++pub use slots::{Guard, canonical_owner, count as slot_count};
++#[cfg(feature = "spike-fixture")]
 +pub use slots::{
-+	Guard, HOLD, SetupBranch, arm_hold, canonical_owner, capture_connections, clear_setup, count as slot_count,
-+	disarm_hold, setup_branches, take_connection, wait_for_hold, waiting as slot_waiting,
++	HOLD, SetupBranch, arm_hold, capture_connections, clear_setup, disarm_hold, record_branches, setup_branches,
++	take_connection, wait_for_hold, waiting as slot_waiting, Slots,
 +};
  #[cfg(feature = "test-support")]
  pub mod sim;
  pub mod stats;
 diff -ruN rs/moq-relay/src/relay.rs rs/moq-relay/src/relay.rs
---- rs/moq-relay/src/relay.rs	2026-11-28 21:26:20.367756768 -0800
-+++ rs/moq-relay/src/relay.rs	2026-11-28 21:26:20.374637008 -0800
-@@ -953,7 +953,8 @@
+--- rs/moq-relay/src/relay.rs	2026-11-28 21:48:29.875751350 -0800
++++ rs/moq-relay/src/relay.rs	2026-11-28 21:48:29.880103240 -0800
+@@ -953,7 +953,11 @@
  		.with_id(cluster.next_connection_id())
  		.with_shutdown(shutdown.clone())
  		.with_sessions(sessions.clone());
 -	tokio::spawn(conn.run());
 +	let task = tokio::spawn(conn.run());
++	#[cfg(feature = "spike-fixture")]
 +	crate::slots::retain_connection(task);
++	#[cfg(not(feature = "spike-fixture"))]
++	drop(task);
  }
  
  #[cfg(test)]
 diff -ruN rs/moq-relay/src/slots.rs rs/moq-relay/src/slots.rs
 --- rs/moq-relay/src/slots.rs	1969-12-31 16:00:00.000000000 -0800
-+++ rs/moq-relay/src/slots.rs	2026-11-28 21:26:20.381167413 -0800
-@@ -0,0 +1,182 @@
++++ rs/moq-relay/src/slots.rs	2026-11-28 21:48:29.893922874 -0800
+@@ -0,0 +1,228 @@
 +//! Scratch session slots. One live setup or session per owner, up to the cap.
 +//! Not a payload meter. The guard is reserved after a verified grant and dropped
 +//! on every exit before SETUP OK, and when supervision ends.
@@ -184,29 +220,131 @@ diff -ruN rs/moq-relay/src/slots.rs rs/moq-relay/src/slots.rs
 +use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 +use std::sync::{Arc, Mutex};
 +
-+/// Test gate read from `MOQ_RELAY_SPIKE_HOLD=1` at [`Slots::from_env`], or armed
-+/// by [`arm_hold`]. While it is on, `start` selects it together with the drain
-+/// deadline and [`moq_net`] handshake expiry. Either deadline ends the select and
-+/// drops the guard. Notifying the gate is only how a test lets `request.ok` run.
-+pub static HOLD: tokio::sync::Notify = tokio::sync::Notify::const_new();
-+static HOLD_ON: AtomicBool = AtomicBool::new(false);
-+static WAITING: AtomicBool = AtomicBool::new(false);
-+
-+/// Whether the setup select includes the test gate.
++/// Whether the setup select includes the test gate. False unless `spike-fixture` is on.
 +pub fn hold_enabled() -> bool {
-+	HOLD_ON.load(Ordering::SeqCst)
++	#[cfg(feature = "spike-fixture")]
++	{
++		HOLD_ON.load(Ordering::SeqCst)
++	}
++	#[cfg(not(feature = "spike-fixture"))]
++	{
++		false
++	}
 +}
 +
-+/// Include the test gate in the next setup select.
-+pub fn arm_hold() {
-+	HOLD_ON.store(true, Ordering::SeqCst);
++#[cfg(feature = "spike-fixture")]
++mod fixture {
++	use super::*;
++
++	/// Test gate. Notifying it lets `request.ok` run. Compiled only with `spike-fixture`.
++	pub static HOLD: tokio::sync::Notify = tokio::sync::Notify::const_new();
++	pub static HOLD_ON: AtomicBool = AtomicBool::new(false);
++	static WAITING: AtomicBool = AtomicBool::new(false);
++	static RECORD: AtomicBool = AtomicBool::new(false);
++
++	const BRANCH_CAP: usize = 8;
++	const CONN_CAP: usize = 4;
++
++	pub fn arm_hold() {
++		HOLD_ON.store(true, Ordering::SeqCst);
++		WAITING.store(false, Ordering::SeqCst);
++	}
++
++	pub fn disarm_hold() {
++		HOLD_ON.store(false, Ordering::SeqCst);
++		WAITING.store(false, Ordering::SeqCst);
++		HOLD.notify_waiters();
++	}
++
++	pub fn waiting() -> bool {
++		WAITING.load(Ordering::SeqCst)
++	}
++
++	pub async fn wait_for_hold() {
++		let waited = kio::clock::timeout(std::time::Duration::from_secs(2), async {
++			while !WAITING.load(Ordering::SeqCst) {
++				tokio::task::yield_now().await;
++			}
++		})
++		.await;
++		assert!(waited.is_ok(), "setup gate was not reached");
++	}
++
++	struct ClearWait;
++	impl Drop for ClearWait {
++		fn drop(&mut self) {
++			WAITING.store(false, Ordering::SeqCst);
++		}
++	}
++
++	pub async fn hold_gate() {
++		let _clear = ClearWait;
++		WAITING.store(true, Ordering::SeqCst);
++		HOLD.notified().await;
++	}
++
++	#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++	pub enum SetupBranch {
++		OkErr,
++		Supervised,
++	}
++
++	static BRANCHES: Mutex<Vec<SetupBranch>> = Mutex::new(Vec::new());
++
++	pub fn record_branches(on: bool) {
++		RECORD.store(on, Ordering::SeqCst);
++		if !on {
++			BRANCHES.lock().expect("branches").clear();
++		}
++	}
++
++	pub fn clear_setup() {
++		BRANCHES.lock().expect("branches").clear();
++	}
++
++	pub fn note_setup(branch: SetupBranch) {
++		if !RECORD.load(Ordering::SeqCst) {
++			return;
++		}
++		let mut branches = BRANCHES.lock().expect("branches");
++		if branches.len() < BRANCH_CAP {
++			branches.push(branch);
++		}
++	}
++
++	pub fn setup_branches() -> Vec<SetupBranch> {
++		BRANCHES.lock().expect("branches").clone()
++	}
++
++	static CAPTURE_CONN: AtomicBool = AtomicBool::new(false);
++	static CONNS: Mutex<Vec<tokio::task::JoinHandle<()>>> = Mutex::new(Vec::new());
++
++	pub fn capture_connections(on: bool) {
++		CAPTURE_CONN.store(on, Ordering::SeqCst);
++		CONNS.lock().expect("conns").clear();
++	}
++
++	pub fn retain_connection(task: tokio::task::JoinHandle<()>) {
++		if !CAPTURE_CONN.load(Ordering::SeqCst) {
++			return;
++		}
++		let mut conns = CONNS.lock().expect("conns");
++		if conns.len() >= CONN_CAP {
++			return;
++		}
++		conns.push(task);
++	}
++
++	pub fn take_connection() -> Option<tokio::task::JoinHandle<()>> {
++		CONNS.lock().expect("conns").pop()
++	}
 +}
 +
-+/// Take the test gate out of the setup select and wake a parked gate.
-+pub fn disarm_hold() {
-+	HOLD_ON.store(false, Ordering::SeqCst);
-+	HOLD.notify_waiters();
-+}
++#[cfg(feature = "spike-fixture")]
++pub use fixture::{
++	HOLD, HOLD_ON, SetupBranch, arm_hold, capture_connections, clear_setup, disarm_hold, hold_gate, note_setup,
++	record_branches, retain_connection, setup_branches, take_connection, wait_for_hold, waiting,
++};
 +
 +/// Owner segment of a verified root. Protected `t/<owner>/<room>` and open
 +/// `t/<owner>/~open/<room>` are the same owner. Anything else is not a tenant root.
@@ -215,76 +353,19 @@ diff -ruN rs/moq-relay/src/slots.rs rs/moq-relay/src/slots.rs
 +/// does not verify a JWT. Callers that pass `t/alice/...` are a simulation.
 +pub fn canonical_owner(root: &str) -> Option<String> {
 +	let parts: Vec<&str> = root.split('/').filter(|part| !part.is_empty()).collect();
-+	match parts.as_slice() {
-+		["t", owner, _room] if *owner != "~open" && !owner.is_empty() => Some((*owner).to_string()),
-+		["t", owner, "~open", _room] if *owner != "~open" && !owner.is_empty() => Some((*owner).to_string()),
-+		_ => None,
++	// A wider protected root still bills the owner segment. Open is exactly four
++	// parts. Anything else, including `t/~open/...` and a root with no room, is closed.
++	let owner = match parts.as_slice() {
++		["t", owner, _room] if *owner != "~open" => *owner,
++		["t", owner, "~open", _room] if *owner != "~open" => *owner,
++		["t", owner, mid, _, ..] if *owner != "~open" && *mid != "~open" => *owner,
++		_ => return None,
++	};
++	if owner.is_empty() {
++		None
++	} else {
++		Some(owner.to_string())
 +	}
-+}
-+
-+/// True while a setup select is parked on the test gate.
-+pub fn waiting() -> bool {
-+	WAITING.load(Ordering::SeqCst)
-+}
-+
-+/// Yield until a setup select is parked on the test gate.
-+pub async fn wait_for_hold() {
-+	while !WAITING.load(Ordering::SeqCst) {
-+		tokio::task::yield_now().await;
-+	}
-+}
-+
-+/// Resolves when the test gate is notified. The caller selects this with the
-+/// drain and handshake deadlines; dropping this future does not release a slot.
-+pub(crate) async fn hold_gate() {
-+	WAITING.store(true, Ordering::SeqCst);
-+	HOLD.notified().await;
-+	WAITING.store(false, Ordering::SeqCst);
-+}
-+
-+/// What `request.ok` did. Count changes are not this record.
-+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-+pub enum SetupBranch {
-+	/// `request.ok` returned `Err`. Supervision did not start.
-+	OkErr,
-+	/// `request.ok` returned `Ok` and the supervision future was built.
-+	Supervised,
-+}
-+
-+static BRANCHES: Mutex<Vec<SetupBranch>> = Mutex::new(Vec::new());
-+
-+/// Drop recorded setup branches.
-+pub fn clear_setup() {
-+	BRANCHES.lock().expect("branches").clear();
-+}
-+
-+pub(crate) fn note_setup(branch: SetupBranch) {
-+	BRANCHES.lock().expect("branches").push(branch);
-+}
-+
-+/// Branches recorded since [`clear_setup`].
-+pub fn setup_branches() -> Vec<SetupBranch> {
-+	BRANCHES.lock().expect("branches").clone()
-+}
-+
-+static CAPTURE_CONN: AtomicBool = AtomicBool::new(false);
-+static CONNS: Mutex<Vec<tokio::task::JoinHandle<()>>> = Mutex::new(Vec::new());
-+
-+/// Keep the next accepted connection tasks so a test can abort one of them.
-+pub fn capture_connections(on: bool) {
-+	CAPTURE_CONN.store(on, Ordering::SeqCst);
-+	CONNS.lock().expect("conns").clear();
-+}
-+
-+pub(crate) fn retain_connection(task: tokio::task::JoinHandle<()>) {
-+	if CAPTURE_CONN.load(Ordering::SeqCst) {
-+		CONNS.lock().expect("conns").push(task);
-+	}
-+}
-+
-+/// The most recently accepted captured connection task.
-+pub fn take_connection() -> Option<tokio::task::JoinHandle<()>> {
-+	CONNS.lock().expect("conns").pop()
 +}
 +
 +pub struct Slots {
@@ -294,6 +375,7 @@ diff -ruN rs/moq-relay/src/slots.rs rs/moq-relay/src/slots.rs
 +
 +impl Slots {
 +	pub fn from_env() -> Arc<Self> {
++		#[cfg(feature = "spike-fixture")]
 +		if std::env::var("MOQ_RELAY_SPIKE_HOLD").ok().as_deref() == Some("1") {
 +			HOLD_ON.store(true, Ordering::SeqCst);
 +		}
@@ -359,8 +441,8 @@ diff -ruN rs/moq-relay/src/slots.rs rs/moq-relay/src/slots.rs
 +	LIVE.get().and_then(|weak| weak.upgrade()).map(|slots| slots.count(owner)).unwrap_or(0)
 +}
 diff -ruN rs/moq-relay/tests/integration/auth_lifetime.rs rs/moq-relay/tests/integration/auth_lifetime.rs
---- rs/moq-relay/tests/integration/auth_lifetime.rs	2026-11-28 21:26:20.389246659 -0800
-+++ rs/moq-relay/tests/integration/auth_lifetime.rs	2026-11-28 21:26:20.396150066 -0800
+--- rs/moq-relay/tests/integration/auth_lifetime.rs	2026-11-28 21:48:29.907312256 -0800
++++ rs/moq-relay/tests/integration/auth_lifetime.rs	2026-11-28 21:48:29.912228149 -0800
 @@ -1255,6 +1255,7 @@
  			lease,
  			observer.serve(),
@@ -379,8 +461,8 @@ diff -ruN rs/moq-relay/tests/integration/auth_lifetime.rs rs/moq-relay/tests/int
  	clock.advance(EXPIRES - Duration::from_nanos(1));
 diff -ruN rs/moq-relay/tests/wt_setup.rs rs/moq-relay/tests/wt_setup.rs
 --- rs/moq-relay/tests/wt_setup.rs	1969-12-31 16:00:00.000000000 -0800
-+++ rs/moq-relay/tests/wt_setup.rs	2026-11-28 21:26:20.403224182 -0800
-@@ -0,0 +1,321 @@
++++ rs/moq-relay/tests/wt_setup.rs	2026-11-28 21:51:29.339492593 -0800
+@@ -0,0 +1,358 @@
 +//! Real WebTransport clients through `connection::start`: the slot is taken only
 +//! after a verified grant and before `request.ok`, and it is released on cancel,
 +//! handshake timeout, and session close. A second owner is a different root.
@@ -516,6 +598,7 @@ diff -ruN rs/moq-relay/tests/wt_setup.rs rs/moq-relay/tests/wt_setup.rs
 +	let running = tokio::spawn(async move { relay.run().await });
 +	let started = std::time::Instant::now();
 +	let mark = |event: &str| eprintln!("wt-setup t={:?} {event}", started.elapsed());
++	moq_relay::record_branches(true);
 +	eprintln!("wt-setup identity=simulation decider=fixed-grant verifier=none roots=t/<label>");
 +
 +	// No grant yet. The handshake deadline closes the dial before reserve.
@@ -701,4 +784,40 @@ diff -ruN rs/moq-relay/tests/wt_setup.rs rs/moq-relay/tests/wt_setup.rs
 +	decider_2.abort();
 +	running.abort();
 +	eprintln!("wt-setup cases=pregrant,post_reserve_timeout,established_cap,request_ok_branch,connection_abort,drain");
++}
++
++#[test]
++fn wide_root_shares_owner_and_malformed_is_closed() {
++	use std::sync::{Arc, Barrier};
++
++	assert_eq!(moq_relay::canonical_owner("t/alice/studio").as_deref(), Some("alice"));
++	assert_eq!(moq_relay::canonical_owner("t/alice/~open/room").as_deref(), Some("alice"));
++	assert_eq!(moq_relay::canonical_owner("t/alice/extra/room").as_deref(), Some("alice"));
++	assert_eq!(moq_relay::canonical_owner("t/alice/a/b/c").as_deref(), Some("alice"));
++	assert!(moq_relay::canonical_owner("t/~open/room").is_none());
++	assert!(moq_relay::canonical_owner("t/alice/~open/room/more").is_none());
++	assert!(moq_relay::canonical_owner("t/alice").is_none());
++	assert!(moq_relay::canonical_owner("x/alice/studio").is_none());
++	assert!(moq_relay::canonical_owner("").is_none());
++
++	let slots = moq_relay::Slots::from_env();
++	slots.set_max(1);
++	let gate = Arc::new(Barrier::new(2));
++	let hold = Arc::new(Barrier::new(2));
++	let mut joins = Vec::new();
++	for _ in 0..2 {
++		let slots = slots.clone();
++		let gate = gate.clone();
++		let hold = hold.clone();
++		joins.push(std::thread::spawn(move || {
++			gate.wait();
++			let reserved = slots.reserve("alice".into());
++			hold.wait();
++			reserved.is_ok()
++		}));
++	}
++	let admitted = joins.into_iter().map(|join| join.join().expect("join")).filter(|ok| *ok).count();
++	assert_eq!(admitted, 1, "one owner cap admits one racer");
++	assert!(slots.reserve("bob".into()).is_ok(), "a second owner is independent");
++	eprintln!("wt-setup cases=wide_root,malformed_closed,owner_lock");
 +}

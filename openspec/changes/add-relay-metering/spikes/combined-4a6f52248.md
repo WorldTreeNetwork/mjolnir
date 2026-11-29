@@ -4,13 +4,13 @@ Scratch only. Production pin `3cf09e91171880528a06fd3836a34c7b67bd509c` is uncha
 
 Base: `4a6f522483168ace392718d68b58a402533c897d`.
 
-Apply with `patch -p0`, in order, onto a copy of that tree:
+Apply onto a copy of that tree, in order. The hook patch uses `a/` and `b/` paths, so its strip is `-p1`. The other two are `-p0`.
 
-| order | patch | sha256 | prior mjolnir commit |
+| order | patch | sha256 | strip |
 | --- | --- | --- | --- |
-| 1 | `moq-4a6f52248-hook.patch` | `2ab51db523f33dcbdc801c804ef3a272c79dc6f52eef2c9b8ef0d3fb2fe9e852` | `0707ff5a9814c13bb4aea452e152a32695935904` (bytes unchanged) |
-| 2 | `moq-4a6f52248-wt-setup.patch` | `77cb5e8830ed7aa6df87a235987e7ad7f657473ba206fea18d7ba8c1e2efd92e` | replaces `de7fae334df4b0ab4315a94b29997c2ac8f0592a` |
-| 3 | `moq-4a6f52248-fanout.patch` | `4c68570ad3a1bc3279476a1c235e3167663e4adf80d8b4cf4090bdd8e9e207ec` | replaces `f5827f5e31e3de34af474408f8d284712168e8c9` |
+| 1 | `moq-4a6f52248-hook.patch` | `2ab51db523f33dcbdc801c804ef3a272c79dc6f52eef2c9b8ef0d3fb2fe9e852` | `-p1` (bytes unchanged from `0707ff5a`) |
+| 2 | `moq-4a6f52248-wt-setup.patch` | `fe2153490aefe42f2b24e6ed6c16acbf531fd129a291a26c509c2a93bd151c1e` | `-p0` |
+| 3 | `moq-4a6f52248-fanout.patch` | `f8bcd9873461ecf7984b5985940a07af88b7f4fa8e12af0a58112d9629cc9873` | `-p0` |
 
 The setup patch applies without the permit patch. The fanout test does not: its book implements `Reserve` from the permit patch. `cluster.rs` and `lib.rs` are in both later patches; apply setup first.
 
@@ -37,8 +37,9 @@ Permit, unchanged:
 - `rs/moq-net/src/model/track.rs`
 - `rs/moq-net/src/stats.rs`
 
-Setup guard:
+Setup guard (`spike-fixture` is off unless the test names it; `rs/moq-relay/Cargo.toml` carries that feature and the two `required-features` targets):
 
+- `rs/moq-relay/Cargo.toml`
 - `rs/moq-relay/src/auth/refresh.rs`
 - `rs/moq-relay/src/cluster.rs`
 - `rs/moq-relay/src/connection.rs`
@@ -55,7 +56,13 @@ Fanout, fetch, and datagram, applied on top of the setup files:
 - `rs/moq-relay/src/observe.rs`
 - `rs/moq-relay/tests/fanout.rs`
 
-No other driver is required. `relay.rs` retains the accepted connection `JoinHandle` only while `capture_connections` is on. `connection.rs` records `SetupBranch::OkErr` only when `request.ok` returns `Err`, and `SetupBranch::Supervised` only after that call returns `Ok`, before `supervise`.
+The hook patch also adds `rs/hook-ext/Cargo.toml`, `rs/hook-ext/src/main.rs`, and the `hook-ext` entry in `Cargo.lock`. A tree that omits those three is not this inventory. The run below was `git archive` of `4a6f52248` plus the three patches, including those files.
+
+`observe::session` takes a closure. The registry `session()` call runs only when no book is installed. `Session::observer` does not replace a registry row that was already built.
+
+Branch capture, the hold gate, and `note_setup` compile only with `--features spike-fixture`. Recording stays off until `record_branches(true)`. The branch vec is capped at 8 and the captured connection vec at 4. Dropping the hold future clears `WAITING`. `wait_for_hold` gives up after 2 seconds. `arm_hold` and `disarm_hold` clear `WAITING`.
+
+`relay.rs` retains the accepted connection `JoinHandle` only while that feature is on and `capture_connections` is on. Otherwise the handle is dropped, which detaches the task. `connection.rs` records `SetupBranch::OkErr` only when `request.ok` returns `Err`, and `SetupBranch::Supervised` only after that call returns `Ok`, before `supervise`, and only while recording is on.
 
 ## Identity
 
@@ -63,14 +70,15 @@ No other driver is required. `relay.rs` retains the accepted connection `JoinHan
 
 ## Framework run
 
-`dorje@100.121.90.25`, rustc 1.98.1, `CARGO_TARGET_DIR=/tmp/moq-hook-target`, `CARGO_BUILD_JOBS=1`, offline, `--test-threads=1`. One cargo process. Exit 0.
+`dorje@100.121.90.25`, tree `/tmp/moq-repro-4a6f522` (clean archive plus the three patches, `rs/hook-ext/Cargo.toml` present), rustc 1.98.1, `CARGO_TARGET_DIR=/tmp/moq-hook-target`, `CARGO_BUILD_JOBS=1`, offline, `--features spike-fixture`, `--test-threads=1`. One cargo process. Exit 0.
 
 ```text
 datagram negotiated=Some(Version(Lite(Lite06)))
 datagram ingress={1: 8} egress={2: 8, 3: 8}
 datagram oversize=Err(FrameTooLarge)
 datagram wire-wide=Ok(2)
-datagram cases=same_name_two_readers,oversize_release,no_second_take
+datagram cases=same_name_two_readers,client_model_too_large,wire_wider_than_max_not_queue,no_second_take
+datagram wire-wide=Ok(2) note=sequence-not-queue
 fetch ingress={4: 32} egress={5: 32}
 fetch cases=one_group_fetch
 fanout ingress={6: 32} egress={7: 32, 8: 32}
@@ -101,9 +109,33 @@ Dave is a second relay whose listen and client version lists are only `moq-lite-
 
 Eve aborts the `JoinHandle` retained from `tokio::spawn(conn.run())` for that accept. The relay `run` task was still unfinished. Branches stayed empty, so `request.ok` had not been entered. Eve's slot dropped in 228µs and Bob stayed 1. The later drain is a different relay and still drops Bob with Carol.
 
+## Later Framework run
+
+Same command, same target, one job, exit 0. Fanout 5 passed in 2.51s. `wt_setup` 2 passed in 1.15s.
+
+```
+datagram negotiated=Some(Version(Lite(Lite06)))
+datagram ingress={1: 8} egress={2: 8, 3: 8}
+datagram oversize=Err(FrameTooLarge)
+datagram wire-wide=Ok(2) note=sequence-not-queue
+datagram second-reader=Err(Elapsed)
+datagram cap ingress={4: 8} egress={6: 8} got=1 missed=1 releases=0
+pull edges both=[(8, true)] after_fetch=[(8, true)] after_subscribe=[(8, true), (8, false)]
+fetch refusal=timeout begin_pull false did not return
+fetch ingress={10: 32} egress={11: 32}
+fanout ingress={12: 32} egress={13: 32, 14: 32}
+fanout book-alive ingress={12: 32} egress={13: 32, 14: 32}
+wt-setup cases=wide_root,malformed_closed,owner_lock
+dave request.ok Err version=moq-lite-02 elapsed=1.132448ms branch=OkErr bob=1
+eve connection-task abort elapsed=420.697µs branches=[] bob=1
+```
+
 ## Coverage that this run does not claim
 
-- IETF drafts were not negotiated. Datagrams ran on lite-06, which is the version the publisher printed.
-- Fetch refusal, partial cancel, and mixed subscribe/fetch occupancy were not added. The fetch that ran is one group, ingress 32 once, egress 32 once.
-- A 65536-byte datagram append returned `FrameTooLarge` and the datagram maps stayed `{1: 8}` and `{2: 8, 3: 8}`. A 4000-byte append returned `Ok(2)` and the datagram egress map did not gain an entry. Stream ingress and stream egress stayed empty for that test. The second datagram read timed out at 50ms.
-- Owner roots are the simulation above, not a product JWT.
+- IETF drafts were not negotiated. Datagrams ran on lite-06. `spikes/lite06-profile-steer.md` is not in the relay binary. Flag-off negotiation is unchanged. No Iroh session negotiated lite-06. Product mint/Iroh at `3cf09e91171880528a06fd3836a34c7b67bd509c` was not edited. Keeping lite-06-only did not require an API change in this spike.
+- Known-N, fetch, and the successful datagram assert map length and the sum of the lengths. This run: known-N `{12: 32}` / `{13: 32, 14: 32}`, fetch `{10: 32}` / `{11: 32}`, datagram `{1: 8}` / `{2: 8, 3: 8}`.
+- `FrameTooLarge` on 65536 bytes is the publisher client model. `Ok(2)` on 4000 bytes is sequence 2. Neither is `send_datagram` returning `Err`.
+- One datagram-egress reserve was allowed and the second reader timed out. Ingress stayed `{4: 8}`, egress stayed one entry of 8, and datagram-egress releases stayed 0. That is a reserve refusal, not a queue error and not an ingress refund.
+- Subscribe then fetch kept one session-pull edge open. After the subscribe drop the same account recorded `(8, false)`. `begin_pull` returning false did not make the next fetch return within 1s, and it added no pull edge. That is not a proven fetch Cancel.
+- Wide protected roots (`t/alice/extra/room`, `t/alice/a/b/c`) share `alice`. `t/~open/room`, a trailing extra open segment, `t/alice`, and a non-`t` root return none. Two overlapping `Slots::reserve` calls at max 1 admit one owner; `bob` is independent. This is not a JWT verifier. The setup decider is still the fixed grant.
+- Not run: product EdDSA assess, mixed Iroh and WebTransport on one owner, partial fetch cancel, fetch-then-subscribe as the last drop, a real `send_datagram` `Err`, multi-chunk partial accept, canonicalization refund-once, buffered scatter cancel, and a late observation after the session slot is released. Helper writer probes in the permit patch were not repeated.
