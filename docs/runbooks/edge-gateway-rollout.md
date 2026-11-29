@@ -124,9 +124,11 @@ approve whether the edge dials the live relay or a new one, approve a
 public bind and origin list, and approve any certificate or DNS name.
 
 Recorded, not an install: Ubuntu 24.04 release pair from `3a20ef70`
-(edge `ce5ec678`, relay `782217a0`), Mint open-room Chromium on those
-hashes, and the 2026-11-29 over-cap close on that same edge
-(`overcap-ce5ec678.json`). `mjolnir-rurh.13.4` is not closed here.
+(edge `ce5ec678`, relay `782217a0`) and Mint open-room Chromium on
+those hashes. The 2026-11-29 edge log shows one cap close
+(`overcap-ce5ec678/`). It does not identify the leg by span, and it
+does not show the control leg still being served. `mjolnir-rurh.13.4`
+is not closed here.
 Upstream `just ci --all` (`.12.1.1`), Safari on a phone (`.15.1`), and
 three networks (`.15.2`) stay open and are not edge install steps.
 Hook phase C is scratch and is not in this tree.

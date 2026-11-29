@@ -1,0 +1,7 @@
+[2m2026-11-29T16:03:44.267386Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0m0.opus
+[2m2026-11-29T16:03:44.272276Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0mcatalog.json
+[2m2026-11-29T16:03:44.272314Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0mcatalog
+hog_result="Ok(Ok(()))" hog_frames=16837 hog_payload_bytes=16837000 control_frames_at_close=2465 control_frames_after=2666 control_delta=201 cap_lines=1 cap_lines_after=1 rate_limited_mentions=0 edge_alive=true edge_alive_after=true udp_small=80 udp_large=0 udp_sample=240,240,240,240,240,240 udp_small_later=78 udp_large_later=0 udp_sample_later=240,240,240,240,240,240
+[2m2026-11-29T16:03:48.525993Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0m0.opus
+[2m2026-11-29T16:03:48.526638Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0mcatalog.json
+[2m2026-11-29T16:03:48.526644Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0mcatalog

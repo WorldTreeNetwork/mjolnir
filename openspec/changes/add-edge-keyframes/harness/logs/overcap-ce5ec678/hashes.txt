@@ -1,0 +1,4 @@
+ce5ec678f24f8eacd9264401f348e8c82812d4ce65baca11c61ca57612d49ddf  /tmp/mj132-target/release/mjolnir-edge
+782217a0fdb9f2c3fb6a5ec9f57a70d9475761ae9e614110c7ca6254c8d9b80a  /tmp/mj132-target/release/mjolnir-relay
+/tmp/mj132-target/release/mjolnir-edge: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, BuildID[sha1]=9f240ec1a7028548fec698bdef9baa065ed28f19, not stripped
+    Build ID: 9f240ec1a7028548fec698bdef9baa065ed28f19

@@ -1,0 +1,2 @@
+proxy /whip/cam/control/cam body_bytes=1209 upstream=HTTP/1.1 201 Created
+proxy /whip/cam/hog/cam body_bytes=1211 upstream=HTTP/1.1 201 Created

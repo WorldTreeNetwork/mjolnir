@@ -33,20 +33,25 @@
   "termination": {
     "log": "2026-11-29T16:03:20.256638Z WARN moq_webrtc::session: ingest exceeded its cap plus burst; closing cap=2500000",
     "session": "2026-11-29T16:03:20.259136Z WARN moq_webrtc::session: session ended err=media exceeded the 2500000 bps cap plus burst role=whip server",
+    "span_identity": "absent on both lines. Instance ids exist only on the two accept lines.",
     "cap_lines": 1,
     "edge_pid_alive_after": true,
     "hog_client": "Ok(Ok(()))",
     "hog_payload_bytes_imported": 16837000,
-    "codec_reject": "no egress write rejected line"
+    "hog_payload_bytes_imported_means": "16837 successful local Import::decode calls times 1000 bytes. The loop counts before RTP leaves the client. It is not an edge ingress counter. 16837 steps of 2 ms is 33.674 s of local imports. Accept hog/cam at 16:02:52.236878Z to session ended at 16:03:20.259136Z is 28.022 s. No meter byte total was logged, so no overshoot amount is claimed.",
+    "codec_reject": "no client log line 'egress write rejected'. That is absence of a warn, not a delivered-byte count."
   },
   "control_after_close": {
     "frame_delta": 201,
+    "frame_delta_means": "local control importer only",
     "udp_payload_length": 240,
     "udp_small_120_to_700": 80,
     "udp_large_at_least_900": 0,
     "later_window_small": 78,
-    "later_window_large": 0
+    "later_window_large": 0,
+    "udp_means": "tcpdump ran after the hog client returned at 16:03:44Z. The edge had already logged sessions=0 at 16:03:33.299669Z. Packets on UDP 24711 after that are client transmits, not proof the edge was still serving control."
   },
+  "pool_after_cap": "16:03:20.270887Z session finished sessions=1 runners=1 links=1. One session object remained at that instant. 16:03:33.299885Z expired token dropped legs=1 sessions=0, same millisecond as connection closed err=cancelled.",
   "publisher_exit": 0,
   "installed": false
 }
