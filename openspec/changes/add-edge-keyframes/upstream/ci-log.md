@@ -82,6 +82,16 @@ JS control on that tree and a real `d49d055e` checkout (not a worktree). Same `b
 
 Full `just ci --all` container `moq-ci-8365537e` on tree `7e3712ec`, preflight git `2.56.0` from the devshell, rustc `1.98.1`, bun `1.4.4`. `docker wait` exit 1. Whole run 3899s. Log `/tmp/moq-nix-store/ci-r4.log`. `check cargo_nix` passed in 14s. Failures: `test js` (the same worklet connect), `test rs` `moq-mux container::mkv::import_test::laced_opus_frames` panic `one frame per packet` at `import_test.rs:1186` after 4447 passed (fail-fast; that file is not in the port diff), `check flake` again `modules.cer` copied onto itself in nixpkgs `linux-6.18.64-modules`. U1 stays open. No owned container is running. The Framework slot is released.
 
+## Classification held during the 8PC window
+
+JS control, second run, real base checkout `/tmp/moq-base-d49-clone` at `d49d055e` / `cb40f4dc`. Port `/tmp/moq-ci-8365537e` at `7bdae500` / `7e3712ec`. bun `1.4.4 (38afee6c8)`. Same lock `89dd8ff5177a200e2165f16ee45814c0d03e2bdfeb2648e65f8255b5d4f82061`. Install status 0 both. Vite `/nix/work/port/node_modules/vite/dist/node/index.js` and `/nix/work/base/node_modules/vite/dist/node/index.js`.
+
+Port `js/common/worklet.test.ts`: pass on the lazy-blob test, fail `the dev server serves hosted worklets where builds emit them` in 54.84 ms, `ECONNREFUSED 127.0.0.1:33723`, `afterConnect (node:net:2001:39)`, `WORKLET_PORT_STATUS=1`. Base: same test names, fail in 53.48 ms, `ECONNREFUSED 127.0.0.1:36963`, `WORKLET_BASE_STATUS=1`. Preexisting.
+
+`0002-regen-cargo-nix.patch` applied on `63466e51` (tree `2033974d`) and reversed. The only change is `nix/Cargo.nix` `features = [ "async" ]` on `moq-net`. Tree returned to `2033974d`. Runtime files unchanged. `check cargo_nix` on `7bdae500` passed. Not an upstream push.
+
+`laced_opus_frames` is not classified. It is absent from the port diff, and that is not a baseline run. `after-slot-targets.sh` holds the one-test command for both trees. `modules.cer` was not instantiated from `d49d055e`. Both port runs hit the same nixpkgs output `ms6rscmzsqnir7klaldcx77av70gs5s6-linux-6.18.64-modules`. No further full `just ci` until those two controls exist. No unrelated upstream edit.
+
 `just ci-select` on the earlier scratch tree:
 
 ```
