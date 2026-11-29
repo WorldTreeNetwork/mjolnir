@@ -66,7 +66,13 @@ Versions from that shell: rustc `1.98.1 (48a229cea 2026-09-01)`, cargo `1.98.1 (
 | `nix/Cargo.nix` | not regenerated this pass | n/a | port-caused: only manifest change is `rs/moq-webrtc/Cargo.toml` adding `features = ["async"]` on `moq-net`. `Cargo.lock` and `flake.lock` are unchanged. `sh/rs/cargo-nix.sh --check` regenerates from manifests, so this feature makes the committed plan stale. Regeneration not run while 8PC wants the host |
 | flake `modules.cer` | not re-run | not run | same `flake.lock` as base. Failure text is nixpkgs `linux-6.18.64-modules` `cp` of `modules.cer` onto itself. Not proven preexisting until that drv is built from the base tree |
 
-Whole `just ci --all` remains exit 1. No fourth full run. No further Framework compile until the 8PC window, including its 20s warmup, has finished.
+Whole `just ci --all` remains exit 1. Isolated passes do not erase that full-run failure. No fourth full run has been started.
+
+## Prepared, not executed (Framework exclusive for 8PC)
+
+`nix/Cargo.nix` was not regenerated. The export commit stays `8365537e`, tree `2033974d`, patch SHA-256 `8475ccfab38f9e728e33c8e7ab19f24a23d8146ac8bba829204abb4416ee0fc3`. This Mac has no Nix and about 2.4 GiB free, so a new store was not created. `regen-cargo-nix.sh` refuses unless `RUN_REGEN=1`, then runs `nix develop --accept-flake-config --command just rs cargo-nix` in the scratch. That is the prescribed generator. It does not change runtime code and does not push.
+
+`ci-status-test.sh` passed locally: a failing command records `BAD_STATUS=1`, a missing command records `MISSING_STATUS=127`, and the report continues. The next JS control uses that capture, `/usr/bin/git`, separate `cp -a` trees, and `bun install --frozen-lockfile` in each tree. A vite path outside that tree is a failed control, not a classification. The flake `modules.cer` drv is still not built on the base. io_uring stays accepted. Full CI stays exit 1 until a full run passes.
 
 `just ci-select` on the earlier scratch tree:
 
