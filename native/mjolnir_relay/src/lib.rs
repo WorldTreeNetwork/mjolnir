@@ -22,6 +22,7 @@ use x509_parser::prelude::*;
 
 pub const DEFAULT_MAX_TTL: Duration = Duration::from_secs(3600);
 
+pub use admission::{Limits, Mode};
 pub use iroh_sessions::IrohSessions;
 
 #[derive(Debug)]

@@ -40,6 +40,8 @@ An in-flight fetch is a pull for its lifetime. Its payload uses the same frame r
 
 Off unless `MJOLNIR_RELAY_LIMITS` is exactly `true`. With the flag on, every name in this table is a required positive integer. Missing, zero, or unparsable refuses new work. It does not mean unlimited.
 
+`MJOLNIR_RELAY_LIMITS_PHASE=mint_iroh` is the only partial phase. It applies mint buckets and Iroh session admission together. Pending Iroh handshakes and live Iroh sessions share `MJOLNIR_RELAY_MAX_SESSIONS` for one canonical owner, open and protected roots included. WebTransport admission, pulls, and payload buckets are not enforced in this phase, and the periodic snapshot is still deferred, so `mjolnir-rurh.4` stays open. `LIMITS=true` with the phase omitted, `full`, or any other string fails closed for new mints and new Iroh sessions. It does not turn the unimplemented dimensions on, and it does not leave them unlimited. The product default remains the flag unset.
+
 | Env | Trial value | Meaning |
 |---|---|---|
 | `MJOLNIR_RELAY_MINT_PER_MIN` | 120 | success tokens per minute per owner; burst equal to that number |

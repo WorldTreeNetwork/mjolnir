@@ -7,6 +7,8 @@
 
 use std::{sync::Arc, time::Duration};
 
+use crate::admission::{AdmitError, Admission, Guard, Limits};
+
 use iroh::{
     endpoint::Connection,
     protocol::{AcceptError, ProtocolHandler, RouterBuilder},
@@ -27,6 +29,7 @@ const CLOSE_GRACE: Duration = Duration::from_secs(1);
 pub struct IrohSessions {
     cluster: Cluster,
     policy: Arc<dyn DynPolicy<iroh::EndpointId>>,
+    admission: Arc<Admission>,
     shutdown: CancellationToken,
 }
 
@@ -35,6 +38,7 @@ impl Clone for IrohSessions {
         Self {
             cluster: self.cluster.clone(),
             policy: Arc::clone(&self.policy),
+            admission: Arc::clone(&self.admission),
             shutdown: self.shutdown.clone(),
         }
     }
@@ -54,8 +58,17 @@ impl IrohSessions {
             cluster,
             // Replaced before mount. A session that arrives first is refused.
             policy: Arc::new(Closed),
+            // Off until the process reads relay.env. Tests pass an explicit limit.
+            admission: Admission::new(Limits::off()),
             shutdown: CancellationToken::new(),
         }
+    }
+
+    /// Installs the process session limit. Default is off.
+    #[must_use]
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.admission = Admission::new(limits);
+        self
     }
 
     /// Returns this handler with `policy` deciding sessions.
@@ -83,8 +96,9 @@ impl IrohSessions {
             session,
             driver,
             authorization,
+            mut guard,
         } = self.admit(connection).await?;
-        self.run(session, driver, &authorization).await;
+        self.run(session, driver, &authorization, &mut guard).await;
         Ok(())
     }
 
@@ -117,33 +131,65 @@ impl IrohSessions {
                     return Err(AcceptError::from_err(rejection));
                 }
             };
+        let billed = billable_root(&authorization.grant);
+        let mut guard = match self.admission.decide(&billed) {
+            Ok(guard) => guard,
+            Err(error) => return refuse(handshake, &error),
+        };
+        if let Err(error) = guard.setup() {
+            return refuse(handshake, &error);
+        }
         let grant = &authorization.grant;
-        let publish = self
+        let publish = match self
             .cluster
             .origin
             .scope("", &grant.publish)
-            .map_err(AcceptError::from_err)?;
-        let serving = self
-            .cluster
-            .origin
-            .consume()
-            .scope("", &grant.subscribe)
-            .map_err(AcceptError::from_err)?;
-        let (session, driver) = tokio::time::timeout(
+        {
+            Ok(scope) => scope,
+            Err(error) => {
+                guard.cancel();
+                return Err(AcceptError::from_err(error));
+            }
+        };
+        let serving = match self.cluster.origin.consume().scope("", &grant.subscribe) {
+            Ok(scope) => scope,
+            Err(error) => {
+                guard.cancel();
+                return Err(AcceptError::from_err(error));
+            }
+        };
+        let (session, driver) = match tokio::time::timeout(
             moq_transport_iroh::HANDSHAKE_TIMEOUT,
-            handshake
-                .with_publisher(serving)
-                .with_subscriber(publish)
-                .ok(),
+            handshake.with_publisher(serving).with_subscriber(publish).ok(),
         )
         .await
-        .map_err(|_| AcceptError::from_err(moq_net::Error::Timeout))?
-        .map_err(AcceptError::from_err)?;
+        {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(error)) => {
+                guard.cancel();
+                return Err(AcceptError::from_err(error));
+            }
+            Err(_) => {
+                guard.cancel();
+                return Err(AcceptError::from_err(moq_net::Error::Timeout));
+            }
+        };
+        if let Err(error) = guard.ok() {
+            session.abort(moq_net::Error::Cancel);
+            guard.cancel();
+            return refuse_after(error);
+        }
+        if let Err(error) = guard.run() {
+            session.abort(moq_net::Error::Cancel);
+            guard.cancel();
+            return refuse_after(error);
+        }
         info!(%path, grant = ?authorization.grant, expires = ?authorization.expires, "iroh client admitted");
         Ok(Admitted {
             session,
             driver,
             authorization,
+            guard,
         })
     }
 
@@ -152,6 +198,7 @@ impl IrohSessions {
         session: moq_net::Session,
         driver: moq_net::Driver,
         authorization: &Authorization,
+        guard: &mut Guard,
     ) {
         let run = moq_net::time::run(driver);
         tokio::pin!(run);
@@ -160,11 +207,16 @@ impl IrohSessions {
         let close = tokio::select! {
             err = &mut run => {
                 debug!(error = %err, "iroh session ended");
+                guard.drain();
                 return;
             }
-            () = self.shutdown.cancelled() => moq_net::Error::Cancel,
+            () = self.shutdown.cancelled() => {
+                guard.cancel();
+                moq_net::Error::Cancel
+            }
             () = &mut expiry => {
                 info!("the iroh client's authorization expired, closing its session");
+                guard.expire();
                 moq_net::Error::Expired
             }
         };
@@ -175,10 +227,48 @@ impl IrohSessions {
     }
 }
 
+fn refuse(
+    handshake: moq_net::server::Handshake,
+    error: &AdmitError,
+) -> Result<Admitted, AcceptError> {
+    let rejection = moq_ext_access::policy::Rejection::new(admit_reason(error));
+    handshake.close(rejection.code().clone());
+    Err(AcceptError::from_err(rejection))
+}
+
+fn refuse_after(error: AdmitError) -> Result<Admitted, AcceptError> {
+    Err(AcceptError::from_err(moq_ext_access::policy::Rejection::new(admit_reason(&error))))
+}
+
+fn billable_root(grant: &moq_ext_access::Grant) -> String {
+    let mut found = String::new();
+    for pattern in grant.subscribe.iter().chain(grant.publish.iter()) {
+        let text = pattern.to_string();
+        let trimmed = text.trim_end_matches("/**").trim_end_matches('*');
+        if crate::admission::owner_of_root(trimmed).is_ok() {
+            return trimmed.to_string();
+        }
+        if found.is_empty() && trimmed.starts_with("t/") {
+            found = trimmed.to_string();
+        }
+    }
+    found
+}
+
+fn admit_reason(error: &AdmitError) -> &'static str {
+    match error {
+        AdmitError::Closed => "relay_unavailable",
+        AdmitError::SessionsFull => "tenant_limited",
+        AdmitError::BadRoot => "root is not t/<owner id>",
+        AdmitError::Phase => "relay_unavailable",
+    }
+}
+
 struct Admitted {
     session: moq_net::Session,
     driver: moq_net::Driver,
     authorization: Authorization,
+    guard: Guard,
 }
 
 async fn expiry(authorization: &Authorization) {

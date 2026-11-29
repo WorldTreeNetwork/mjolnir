@@ -281,6 +281,7 @@ async fn mount_iroh(
     println!("iroh endpoint: {}", endpoint.id());
     let router = IrohSessions::new(relay.cluster().clone())
         .with_policy(policy)
+        .with_limits(mjolnir_relay::Limits::from_env())
         .mount(iroh::protocol::Router::builder(endpoint))
         .spawn();
     Ok(router)

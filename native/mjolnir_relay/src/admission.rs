@@ -1,23 +1,61 @@
-//! Local Iroh session admission. Not installed on the accept path.
+//! Iroh session admission for the `mint_iroh` phase.
 //!
-//! `MJOLNIR_RELAY_LIMITS` unset is off. `phase=mint_iroh` is the mint phase and
-//! does not enable this guard. Bare `LIMITS=true` fails closed. `phase=iroh_sessions`
-//! caps pending reserves and admitted sessions per owner. It does not meter
-//! WebTransport, payload, or pulls.
+//! Operator flags, same strings as the mint server:
+//! - `MJOLNIR_RELAY_LIMITS` unset or not exactly `true`: off. Sessions are not counted.
+//! - `true` and `MJOLNIR_RELAY_LIMITS_PHASE=mint_iroh`: mint limits and this session cap.
+//!   Pending handshakes and live sessions share `MJOLNIR_RELAY_MAX_SESSIONS`.
+//! - `true` with any other phase, including `full` or `iroh_sessions`: fail closed.
+//!
+//! WebTransport, payload, and pulls are not enforced here. There is no separate
+//! pending budget. The handshake timeout already bounds how long a setup sits
+//! in the pending count. That count is part of the tenant session total.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::canonical_owner;
 
-const MAX_SESSIONS: usize = 64;
-const MAX_PENDING: usize = 4;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Off,
     FailClosed,
     Sessions,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub mode: Mode,
+    pub max_sessions: usize,
+}
+
+impl Limits {
+    pub fn off() -> Self {
+        Self { mode: Mode::Off, max_sessions: 0 }
+    }
+
+    pub fn from_values(limits: Option<&str>, phase: Option<&str>, max_sessions: Option<&str>) -> Self {
+        match limits {
+            Some("true") if phase == Some("mint_iroh") => match positive(max_sessions) {
+                Some(max_sessions) => Self { mode: Mode::Sessions, max_sessions },
+                None => Self { mode: Mode::FailClosed, max_sessions: 0 },
+            },
+            Some("true") => Self { mode: Mode::FailClosed, max_sessions: 0 },
+            _ => Self::off(),
+        }
+    }
+
+    pub fn from_env() -> Self {
+        Self::from_values(
+            std::env::var("MJOLNIR_RELAY_LIMITS").ok().as_deref(),
+            std::env::var("MJOLNIR_RELAY_LIMITS_PHASE").ok().as_deref(),
+            std::env::var("MJOLNIR_RELAY_MAX_SESSIONS").ok().as_deref(),
+        )
+    }
+}
+
+fn positive(raw: Option<&str>) -> Option<usize> {
+    let n: usize = raw?.parse().ok()?;
+    (n > 0).then_some(n)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,20 +77,8 @@ pub enum RootKind {
 pub enum AdmitError {
     Closed,
     BadRoot,
-    PendingFull,
     SessionsFull,
     Phase,
-}
-
-pub fn mode_from_env(limits: Option<&str>, phase: Option<&str>) -> Mode {
-    match limits {
-        Some("true") => match phase {
-            Some("mint_iroh") => Mode::Off,
-            Some("iroh_sessions") => Mode::Sessions,
-            _ => Mode::FailClosed,
-        },
-        _ => Mode::Off,
-    }
 }
 
 pub fn owner_of_root(root: &str) -> Result<(String, RootKind), AdmitError> {
@@ -64,25 +90,26 @@ pub fn owner_of_root(root: &str) -> Result<(String, RootKind), AdmitError> {
     if !canonical_owner(owner) {
         return Err(AdmitError::BadRoot);
     }
-    match parts.next() {
-        Some("~open") if parts.next().is_some() && parts.next().is_none() => {
-            Ok((owner.to_string(), RootKind::Open))
-        }
-        Some(seg) if seg != "~open" && parts.next().is_none() => {
-            Ok((owner.to_string(), RootKind::Protected))
-        }
-        _ => Err(AdmitError::BadRoot),
+    let kind = match parts.next() {
+        Some("~open") => RootKind::Open,
+        Some(seg) if !seg.is_empty() && seg != "." && seg != ".." => RootKind::Protected,
+        None => RootKind::Protected,
+        Some(_) => return Err(AdmitError::BadRoot),
+    };
+    if parts.any(|seg| seg.is_empty() || seg == "." || seg == "..") {
+        return Err(AdmitError::BadRoot);
     }
+    Ok((owner.to_string(), kind))
 }
 
-#[derive(Default)]
-struct Counts {
-    pending: usize,
-    sessions: usize,
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Counts {
+    pub pending: usize,
+    pub sessions: usize,
 }
 
 struct State {
-    mode: Mode,
+    limits: Limits,
     owners: HashMap<String, Counts>,
 }
 
@@ -97,40 +124,32 @@ pub struct Guard {
 }
 
 impl Admission {
-    pub fn new(mode: Mode) -> Arc<Self> {
-        Arc::new(Self {
-            state: Mutex::new(State {
-                mode,
-                owners: HashMap::new(),
-            }),
-        })
+    pub fn new(limits: Limits) -> Arc<Self> {
+        Arc::new(Self { state: Mutex::new(State { limits, owners: HashMap::new() }) })
     }
 
-    /// Decide. Reserves one pending slot for this owner, or returns a no-op guard when off.
+    pub fn counts(&self, owner: &str) -> Counts {
+        self.state.lock().expect("admission").owners.get(owner).copied().unwrap_or_default()
+    }
+
+    /// Reserve one slot against pending+live for this owner.
     pub fn decide(self: &Arc<Self>, root: &str) -> Result<Guard, AdmitError> {
         let mut state = self.state.lock().expect("admission");
-        if state.mode == Mode::Off {
-            return Ok(Guard {
-                admission: Arc::clone(self),
-                owner: None,
-                phase: Phase::Pending,
-            });
+        if state.limits.mode == Mode::Off {
+            return Ok(Guard { admission: Arc::clone(self), owner: None, phase: Phase::Pending });
         }
-        if state.mode == Mode::FailClosed {
+        if state.limits.mode == Mode::FailClosed {
             return Err(AdmitError::Closed);
         }
         let (owner, _kind) = owner_of_root(root)?;
+        let max_sessions = state.limits.max_sessions;
         let row = state.owners.entry(owner.clone()).or_default();
-        if row.pending >= MAX_PENDING || row.pending + row.sessions >= MAX_SESSIONS {
-            return Err(AdmitError::PendingFull);
+        if row.pending + row.sessions >= max_sessions {
+            return Err(AdmitError::SessionsFull);
         }
         row.pending += 1;
         drop(state);
-        Ok(Guard {
-            admission: Arc::clone(self),
-            owner: Some(owner),
-            phase: Phase::Pending,
-        })
+        Ok(Guard { admission: Arc::clone(self), owner: Some(owner), phase: Phase::Pending })
     }
 
     fn release_owner(&self, owner: &str, phase: Phase) {
@@ -138,9 +157,7 @@ impl Admission {
             return;
         }
         let mut state = self.state.lock().expect("admission");
-        let Some(row) = state.owners.get_mut(owner) else {
-            return;
-        };
+        let Some(row) = state.owners.get_mut(owner) else { return };
         match phase {
             Phase::Pending | Phase::Setup => row.pending = row.pending.saturating_sub(1),
             Phase::Admitted | Phase::Running => row.sessions = row.sessions.saturating_sub(1),
@@ -165,8 +182,8 @@ impl Guard {
         let owner = self.owner.clone().expect("owner");
         let mut state = self.admission.state.lock().expect("admission");
         let row = state.owners.get_mut(&owner).ok_or(AdmitError::Phase)?;
-        if row.sessions >= MAX_SESSIONS || row.pending == 0 {
-            return Err(AdmitError::SessionsFull);
+        if row.pending == 0 {
+            return Err(AdmitError::Phase);
         }
         row.pending -= 1;
         row.sessions += 1;
@@ -218,114 +235,108 @@ impl Drop for Guard {
 mod tests {
     use super::*;
 
-    fn owner() -> String {
-        // 32 bytes, canonical base58, from the relay tests' shape: use a known id via encode
-        bs58::encode([0x11u8; 32]).into_string()
+    fn owner(byte: u8) -> String {
+        bs58::encode([byte; 32]).into_string()
     }
 
-    fn root(kind: &str) -> String {
-        let id = owner();
-        if kind == "open" {
-            format!("t/{id}/~open/room")
-        } else {
-            format!("t/{id}/room")
-        }
+    fn root(byte: u8, kind: &str) -> String {
+        let id = owner(byte);
+        if kind == "open" { format!("t/{id}/~open/room") } else { format!("t/{id}/room") }
     }
 
-    #[test]
-    fn phase_names_do_not_install_each_other() {
-        assert_eq!(mode_from_env(None, None), Mode::Off);
-        assert_eq!(
-            mode_from_env(Some("false"), Some("iroh_sessions")),
-            Mode::Off
-        );
-        assert_eq!(mode_from_env(Some("true"), Some("mint_iroh")), Mode::Off);
-        assert_eq!(mode_from_env(Some("true"), None), Mode::FailClosed);
-        assert_eq!(mode_from_env(Some("true"), Some("full")), Mode::FailClosed);
-        assert_eq!(
-            mode_from_env(Some("true"), Some("iroh_sessions")),
-            Mode::Sessions
-        );
+    fn sessions(max: usize) -> Arc<Admission> {
+        Admission::new(Limits { mode: Mode::Sessions, max_sessions: max })
     }
 
     #[test]
-    fn both_root_kinds_share_one_owner() {
-        let (a, ka) = owner_of_root(&root("open")).unwrap();
-        let (b, kb) = owner_of_root(&root("prot")).unwrap();
+    fn phase_mint_iroh_is_the_only_enforcing_phase() {
+        assert_eq!(Limits::from_values(None, None, None), Limits::off());
+        assert_eq!(
+            Limits::from_values(Some("true"), Some("mint_iroh"), Some("64")),
+            Limits { mode: Mode::Sessions, max_sessions: 64 }
+        );
+        assert_eq!(Limits::from_values(Some("true"), Some("mint_iroh"), None).mode, Mode::FailClosed);
+        assert_eq!(Limits::from_values(Some("true"), Some("mint_iroh"), Some("0")).mode, Mode::FailClosed);
+        assert_eq!(Limits::from_values(Some("true"), None, Some("64")).mode, Mode::FailClosed);
+        assert_eq!(Limits::from_values(Some("true"), Some("full"), Some("64")).mode, Mode::FailClosed);
+        assert_eq!(
+            Limits::from_values(Some("true"), Some("iroh_sessions"), Some("64")).mode,
+            Mode::FailClosed
+        );
+        assert_eq!(Limits::from_values(Some("false"), Some("mint_iroh"), Some("64")), Limits::off());
+    }
+
+    #[test]
+    fn both_roots_share_one_owner_and_another_owner_is_separate() {
+        let (a, kind_a) = owner_of_root(&root(0x11, "open")).unwrap();
+        let (b, kind_b) = owner_of_root(&root(0x11, "prot")).unwrap();
         assert_eq!(a, b);
-        assert_eq!(ka, RootKind::Open);
-        assert_eq!(kb, RootKind::Protected);
-        assert!(owner_of_root("t/not-an-owner/room").is_err());
+        assert_eq!(kind_a, RootKind::Open);
+        assert_eq!(kind_b, RootKind::Protected);
+        let adm = sessions(2);
+        let mut open = adm.decide(&root(0x11, "open")).unwrap();
+        open.setup().unwrap();
+        open.ok().unwrap();
+        open.run().unwrap();
+        let mut other = adm.decide(&root(0x22, "prot")).unwrap();
+        other.setup().unwrap();
+        assert_eq!(adm.counts(&owner(0x11)).sessions, 1);
+        assert_eq!(adm.counts(&owner(0x22)).pending, 1);
+        assert_eq!(adm.counts(&owner(0x11)).pending, 0);
+        other.cancel();
+        assert_eq!(adm.counts(&owner(0x22)).pending, 0);
+        assert_eq!(adm.counts(&owner(0x11)).sessions, 1);
     }
 
     #[test]
-    fn lifetime_reserves_once_and_drop_releases_once() {
-        let adm = Admission::new(Mode::Sessions);
-        let mut guard = adm.decide(&root("open")).unwrap();
-        assert_eq!(adm.state.lock().unwrap().owners[&owner()].pending, 1);
-        guard.setup().unwrap();
-        guard.ok().unwrap();
-        assert_eq!(adm.state.lock().unwrap().owners[&owner()].pending, 0);
-        assert_eq!(adm.state.lock().unwrap().owners[&owner()].sessions, 1);
-        guard.run().unwrap();
-        guard.release();
-        guard.release();
-        let row = &adm.state.lock().unwrap().owners[&owner()];
-        assert_eq!(row.sessions, 0);
-        assert_eq!(row.pending, 0);
-    }
-
-    #[test]
-    fn cancel_expiry_and_drain_release_before_ok() {
-        let adm = Admission::new(Mode::Sessions);
-        let mut pending = adm.decide(&root("prot")).unwrap();
+    fn pending_and_live_share_the_configured_total() {
+        let adm = sessions(2);
+        let mut pending = adm.decide(&root(0x11, "open")).unwrap();
+        pending.setup().unwrap();
+        let mut live = adm.decide(&root(0x11, "prot")).unwrap();
+        live.setup().unwrap();
+        live.ok().unwrap();
+        live.run().unwrap();
+        assert_eq!(adm.decide(&root(0x11, "open")).err(), Some(AdmitError::SessionsFull));
+        let row = adm.counts(&owner(0x11));
+        assert_eq!(row.pending + row.sessions, 2);
         pending.cancel();
-        assert_eq!(adm.state.lock().unwrap().owners[&owner()].pending, 0);
-        let mut mid = adm.decide(&root("open")).unwrap();
-        mid.setup().unwrap();
-        mid.expire();
-        assert_eq!(adm.state.lock().unwrap().owners[&owner()].pending, 0);
-        let mut running = adm.decide(&root("prot")).unwrap();
+        let mut again = adm.decide(&root(0x11, "open")).unwrap();
+        again.setup().unwrap();
+        again.ok().unwrap();
+        drop(live);
+        drop(again);
+        let row = adm.counts(&owner(0x11));
+        assert_eq!(row.pending, 0);
+        assert_eq!(row.sessions, 0);
+    }
+
+    #[test]
+    fn cancel_expiry_and_drain_release_once() {
+        let adm = sessions(4);
+        let mut guard = adm.decide(&root(0x11, "prot")).unwrap();
+        guard.setup().unwrap();
+        guard.expire();
+        guard.expire();
+        assert_eq!(adm.counts(&owner(0x11)).pending, 0);
+        let mut running = adm.decide(&root(0x11, "open")).unwrap();
         running.setup().unwrap();
         running.ok().unwrap();
         running.run().unwrap();
         running.drain();
         drop(running);
-        assert_eq!(adm.state.lock().unwrap().owners[&owner()].sessions, 0);
-    }
-
-    #[test]
-    fn pending_cap_and_other_owner() {
-        let adm = Admission::new(Mode::Sessions);
-        let mut held = Vec::new();
-        for _ in 0..MAX_PENDING {
-            held.push(adm.decide(&root("open")).unwrap());
-        }
-        assert_eq!(
-            adm.decide(&root("open")).err(),
-            Some(AdmitError::PendingFull)
-        );
-        let other = bs58::encode([0x22u8; 32]).into_string();
-        let other_root = format!("t/{other}/room");
-        let mut theirs = adm.decide(&other_root).unwrap();
-        theirs.setup().unwrap();
-        theirs.ok().unwrap();
-        assert_eq!(adm.state.lock().unwrap().owners[&other].sessions, 1);
-        assert_eq!(
-            adm.state.lock().unwrap().owners[&owner()].pending,
-            MAX_PENDING
-        );
+        assert_eq!(adm.counts(&owner(0x11)).sessions, 0);
     }
 
     #[test]
     fn bare_true_refuses_and_off_does_not_count() {
-        let closed = Admission::new(Mode::FailClosed);
-        assert_eq!(closed.decide(&root("open")).err(), Some(AdmitError::Closed));
-        let off = Admission::new(Mode::Off);
+        let closed = Admission::new(Limits { mode: Mode::FailClosed, max_sessions: 64 });
+        assert_eq!(closed.decide(&root(0x11, "open")).err(), Some(AdmitError::Closed));
+        let off = Admission::new(Limits::off());
         let mut guard = off.decide("not-a-root").unwrap();
         guard.setup().unwrap();
         guard.ok().unwrap();
         guard.run().unwrap();
-        assert!(off.state.lock().unwrap().owners.is_empty());
+        assert_eq!(off.counts("not-a-root"), Counts::default());
     }
 }
