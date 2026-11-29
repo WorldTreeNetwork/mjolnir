@@ -1,0 +1,7 @@
+p1 frames=847 over_viewer_window_s=23 fps=36.83 native-ingress
+p2 frames=847 over_viewer_window_s=23 fps=36.83 native-ingress
+p3 frames=847 over_viewer_window_s=23 fps=36.83 native-ingress
+p4 frames=847 over_viewer_window_s=23 fps=36.83 native-ingress
+p5 frames=847 over_viewer_window_s=23 fps=36.83 native-ingress
+p6 frames=847 over_viewer_window_s=23 fps=36.83 native-ingress
+p7 frames=847 over_viewer_window_s=23 fps=36.83 native-ingress

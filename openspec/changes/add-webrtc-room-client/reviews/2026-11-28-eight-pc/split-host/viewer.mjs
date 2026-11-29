@@ -92,7 +92,15 @@ const view = readToken("view");
 const browser = await chromium.launch({
   executablePath: env.CHROMIUM || "/usr/bin/chromium",
   headless: true,
-  args: ["--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--no-first-run"],
+  args: [
+    "--use-fake-ui-for-media-stream",
+    "--use-fake-device-for-media-stream",
+    `--use-file-for-fake-video-capture=${env.Y4M}`,
+    `--use-file-for-fake-audio-capture=${env.WAV}`,
+    "--autoplay-policy=no-user-gesture-required",
+    "--no-first-run",
+    "--no-default-browser-check",
+  ],
 });
 const page = await browser.newPage();
 await page.addInitScript(hook);

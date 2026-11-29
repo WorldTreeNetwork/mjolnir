@@ -1,0 +1,2 @@
+samples=20 pcs=8 inbound_video=7
+node_rc=0

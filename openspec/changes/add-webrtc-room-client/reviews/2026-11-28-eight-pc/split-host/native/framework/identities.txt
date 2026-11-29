@@ -1,0 +1,15 @@
+platform framework
+ingress native-moq-vp8 paced preencode
+not_whip_scalability
+git_host b3be2ae02c483cd2af07125de3f5b38378426de4
+chromium Chromium 156.0.8078.79 Arch Linux
+57a21527cd79204d23354337b957ec7efc1240d6f2ba0bf4b4e71f9b9900e343  /tmp/mj13-4bd-tgt/release/mjolnir-edge
+9c24f67c28fc612644d8ccf90ed833895b205089cddb1e30800d8c89ee72e344  /tmp/mj13-4bd-tgt/release/mjolnir-relay
+6798aa3c8465381ef52243de509665d7a33a90744ade53cf02fd04bbeabb6b27  /tmp/kf-h1/debug/harness
+aec857fbd7e62f370413229302a9a4ab32b51d9603593b06296603d04dce87b4  /tmp/eight-pc-native-run/counter-pub.mkv
+codec_name=vp8
+width=1280
+height=720
+r_frame_rate=30/1
+codec_name=opus
+r_frame_rate=0/0
