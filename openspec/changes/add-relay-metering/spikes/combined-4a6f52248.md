@@ -12,7 +12,7 @@ Apply onto a copy of that tree, in order. The hook patch uses `a/` and `b/` path
 | 2 | `moq-4a6f52248-wt-setup.patch` | `fe2153490aefe42f2b24e6ed6c16acbf531fd129a291a26c509c2a93bd151c1e` | `-p0` |
 | 3 | `moq-4a6f52248-fanout.patch` | `f8bcd9873461ecf7984b5985940a07af88b7f4fa8e12af0a58112d9629cc9873` | `-p0` |
 | 4 | `moq-4a6f52248-refusal.patch` | `f3032ea53b1cd0b1a316c859813f4ddd33b305c25e898c182bb6530d44806c81` | `-p0` |
-| 5 | `moq-4a6f52248-datagram-send.patch` | `089d4cb37d3a7064928cc10ec172eba94172ccb9101dc05be0e3f54d16c5dc8a` | `-p0` |
+| 5 | `moq-4a6f52248-datagram-send.patch` | `c6cc42dae3e937dbe9ec48a693ff1c44d72c00993c245dffa265b27b12cc30c6` | `-p0` |
 
 Row 5 is the datagram send-failure fixture. It does not replace row 4. Boundary: `spikes/datagram-send-fault.md`. Not compiled. Hook hash is unchanged.
 

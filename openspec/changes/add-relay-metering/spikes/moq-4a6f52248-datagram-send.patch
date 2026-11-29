@@ -1,7 +1,7 @@
 diff -ruN rs/moq-net/src/lite/publisher.rs rs/moq-net/src/lite/publisher.rs
---- rs/moq-net/src/lite/publisher.rs	2026-11-29 12:02:16.170369436 -0800
-+++ rs/moq-net/src/lite/publisher.rs	2026-11-29 12:02:16.173686313 -0800
-@@ -9944,6 +9944,225 @@
+--- rs/moq-net/src/lite/publisher.rs	2026-11-29 12:11:45.262628066 -0800
++++ rs/moq-net/src/lite/publisher.rs	2026-11-29 12:11:45.265657901 -0800
+@@ -9944,6 +9944,242 @@
  	use crate::{broadcast, coding::Encode};
  	use futures::FutureExt;
  
@@ -13,8 +13,8 @@ diff -ruN rs/moq-net/src/lite/publisher.rs rs/moq-net/src/lite/publisher.rs
 +	/// `max_datagram_size` returns `Ok` before `reserve`. `Error::FrameTooLarge`
 +	/// and `Producer::append`'s `Ok(sequence)` are not this arm.
 +	#[cfg(feature = "hook-spike")]
-+	#[test]
-+	fn datagram_send_releases_unsent_once() {
++	#[kio::test]
++	async fn datagram_send_releases_unsent_once() {
 +		use std::sync::{Arc, Mutex};
 +
 +		use crate::stats::{Flow, Notice, Permit, PermitIssuer, Receipt, Reserve, Session};
@@ -154,7 +154,7 @@ diff -ruN rs/moq-net/src/lite/publisher.rs rs/moq-net/src/lite/publisher.rs
 +		);
 +		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), 0);
 +
-+		let version = crate::Version::lite(crate::lite::Version::Lite06);
++		let version = Version::Lite06;
 +		let wide_send = send_on(version, ScriptedSession::new(Vec::new()).with_datagrams(0), wide_scope);
 +		assert!(wide_send.send(wide_datagram).is_ok());
 +		assert_eq!(wide_book.committed(wide.account(), Flow::DatagramEgress), 0);
@@ -192,6 +192,23 @@ diff -ruN rs/moq-net/src/lite/publisher.rs rs/moq-net/src/lite/publisher.rs
 +		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
 +		assert_eq!(fail_book.released(failed.account(), Flow::DatagramEgress), vec![N]);
 +
++		drop(fail_send);
++		drop(ok_send);
++		drop(wide_send);
++		drop(fail_reader);
++		drop(ok_reader);
++		drop(wide_reader);
++		drop(grams);
++		assert_eq!(
++			fail_book.released(failed.account(), Flow::DatagramEgress),
++			vec![N],
++			"dropping the sender and readers does not release the unsent datagram again"
++		);
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), N);
++		assert!(ok_book.released(unaffected.account(), Flow::DatagramEgress).is_empty());
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++
 +		fn take_datagram(reader: &mut datagram::Consumer) -> datagram::Datagram {
 +			match reader.poll_recv(&kio::Waiter::noop()) {
 +				Poll::Ready(Ok(Some(datagram))) => datagram,
@@ -201,7 +218,7 @@ diff -ruN rs/moq-net/src/lite/publisher.rs rs/moq-net/src/lite/publisher.rs
 +			}
 +		}
 +
-+		fn send_on(version: crate::Version, session: ScriptedSession, stats: crate::stats::Scope) -> DatagramSend {
++		fn send_on(version: Version, session: ScriptedSession, stats: crate::stats::Scope) -> DatagramSend {
 +			let origin = crate::origin::Config::new(std::num::NonZeroU64::new(1).unwrap()).produce();
 +			let peer_setup = crate::lite::PeerSetup::new(false, crate::transport::Address::Setup);
 +			peer_setup.set(crate::lite::Setup::default()).unwrap();
@@ -228,8 +245,8 @@ diff -ruN rs/moq-net/src/lite/publisher.rs rs/moq-net/src/lite/publisher.rs
  	/// the caller assigned it, on the data plane and not just the announce filter.
  	/// Otherwise it can subscribe its way back to content that already flowed through
 diff -ruN rs/moq-net/src/lite/test_transport.rs rs/moq-net/src/lite/test_transport.rs
---- rs/moq-net/src/lite/test_transport.rs	2026-11-29 12:02:16.171067395 -0800
-+++ rs/moq-net/src/lite/test_transport.rs	2026-11-29 12:02:16.174540189 -0800
+--- rs/moq-net/src/lite/test_transport.rs	2026-11-29 12:11:45.263185774 -0800
++++ rs/moq-net/src/lite/test_transport.rs	2026-11-29 12:11:45.266196068 -0800
 @@ -79,6 +79,9 @@
  	orders: Arc<Mutex<Vec<(usize, i64)>>>,
  	/// Set by [`Self::fail_writes`].
