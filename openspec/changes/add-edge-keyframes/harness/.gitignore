@@ -21,3 +21,4 @@ verify.json
 # Evidence transcripts are committed (the root ignores *.log).
 !logs/*.log
 !logs/trace/*.log
+!logs/overcap-ce5ec678/*.log
