@@ -335,13 +335,18 @@ async fn serve_proxy(listener: TcpListener, edge: String, root: String, hog_toke
 
 fn header<'a>(response: &'a str, name: &str) -> Option<&'a str> {
     let headers = response.split("\r\n\r\n").next()?;
-    for line in headers.lines() {
-        let (key, value) = line.split_once(':')?;
+    for (key, value) in headers.lines().skip(1).filter_map(|line| line.split_once(':')) {
         if key.eq_ignore_ascii_case(name) {
             return Some(value.trim());
         }
     }
     None
+}
+
+#[test]
+fn response_location_follows_status_line() {
+    assert_eq!(header("HTTP/1.1 201 Created\r\ncontent-length: 0\r\nLocation: /session/test\r\n\r\n", "location"), Some("/session/test"));
+    assert_eq!(header("HTTP/1.1 409 Conflict\r\ncontent-length: 0\r\n\r\n", "location"), None);
 }
 
 async fn read_http(sock: &mut tokio::net::TcpStream) -> String {
