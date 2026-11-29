@@ -1,8 +1,8 @@
-# Control delivery first. Hog stays off.
+# Withdrawn as the control. See CONTROL.md.
 
-`CONTROL_ONLY` defaults on. The process returns after the control receiver's sequence counter moves. It starts the hog only when `CONTROL_ONLY=0`, and only after that counter has moved.
+The Rust WHIP/WHEP control in this crate is not the proof. `cc39a277` still exited 101 with `delivered=false seq=0` and two kept bodies `{"error":"not_started"}`. That does not accept or reject the cap. The next control is the Chromium WHIP plus pinned Hang watch from `18b78ac8`, with its own reader token. The hog stays this native sender. Do not run it until that watch shows moving decoded frames. Framework is the meter's for the datagram fault test.
 
-`Client::publish` offers whatever the local catalog lists. The edge does not copy that catalog. Ingest creates a VP8 rendition when a keyframe arrives (`DeferredVideo::decode`). `whep::resolve` waits 5 s for the remote catalog and the edge answers `{"error":"not_started"}`. The control publisher therefore decodes the 10-byte 320×240 keyframe from the vendor test before it dials, and repeats it once a second. That is 80 bit/s of video plus the 80 kbit/s Opus control track, under the 2.5 Mbit/s cap. Non-2xx responses keep `status=` and `body=` (a body containing `eyJ` is `[redacted]`).
+# One later full run. Not started until control delivery is recorded.
 
 # One later full run. Not started until control delivery is recorded.
 
@@ -22,4 +22,4 @@ HOG_EXP=<unix> CONTROL_EXP=<unix> DEADLINE_SECS=40 \
 /tmp/mj134-overcap-target/release/overcap-publisher
 ```
 
-Keep the edge log, the publisher stdout/stderr, and the `recv t_ms= seq=` lines. Redact bearers. Do not infer an overshoot from how many frames the publisher imported. The process starts the control WHIP, waits until that session id exists and the receiver has stored a sequence (at most 12 s). A WHEP body containing `"not_started"` or `"codec_unavailable"` is kept whole (`status=` and `body=`) and retried at most four times inside the deadline, because the first keyframe can land after the first 5 s catalog wait. Stop at the first 2 s of new control sequence numbers after the single cap line; the process then DELETEs the control session and checks that the sequence stops. `hog_client_finished` is printed. The pinned client may not surface the RTP close inside the deadline, so that flag is not a pass condition. That full run stays off until a control-only run has recorded `delivered=true` and a moving `seq`.
+Keep the edge log, the publisher stdout/stderr, and the `recv t_ms= seq=` lines. Redact bearers. Do not infer an overshoot from how many frames the publisher imported. The process starts the control WHIP, waits until that session id exists and the receiver has stored a sequence (at most 12 s). A WHEP body containing `"not_started"` or `"codec_unavailable"` is kept whole (`status=` and `body=`) and retried at most four times inside the deadline, because the first keyframe can land after the first 5 s catalog wait. Stop at the first 2 s of new control sequence numbers after the single cap line; the process then DELETEs the control session and checks that the sequence stops. `hog_client_finished` is printed. The pinned client may not surface the RTP close inside the deadline, so that flag is not a pass condition. That Rust receiver is not the acceptance control. The full run stays off until the Hang watch in CONTROL.md has recorded increasing decoded frames.
