@@ -42,14 +42,13 @@ The live UDP 443 relay was not replaced.
 Mint open-room Chromium playback against those hashes is in
 `openspec/changes/add-edge-keyframes/harness/logs/hang-watch-13.2-candidate.json`.
 Both answers carried `b=TIAS:2250000`. That is the sender
-recommendation at 90% of the 2_500_000 bit/s cap. The edge log recorded
-`cap=2500000` and no `RateLimited`. The vendor tests
+recommendation at 90% of the 2_500_000 bit/s cap. The vendor tests
 `a_capped_whip_publisher_is_steered_by_remb` and
 `a_whip_publisher_past_its_cap_plus_burst_is_closed` passed in the same
 Ubuntu image on this tree (8 kbit/s cap, 100 ms burst, test profile,
-not the release `mjolnir-edge` process). The hard close at the product
-cap plus the default 1 s burst was not observed. Framework slot for
-this pass is released. `mj132-rel` is gone.
+not the release `mjolnir-edge` process). The product-cap close on the
+release process is the `.13.4` record below, not those vendor tests.
+Framework slot for the build pass is released. `mj132-rel` is gone.
 
 ## Hashes that are not the deploy candidate
 
@@ -117,18 +116,56 @@ started is "do not start it". If a later approval starts one:
 4. Restore the previous `mjolnir-edge` binary only if one had been
    installed. Today there is no previous edge binary.
 
-## Gates still open
+## `.13.4` close (bounded, not an install)
 
-Human, before any copy to the server: approve the release commit,
-approve whether the edge dials the live relay or a new one, approve a
-public bind and origin list, and approve any certificate or DNS name.
+Parent closed `mjolnir-rurh.13.4` on the raw logs in
+`openspec/changes/add-edge-keyframes/harness/logs/overcap-ce5ec678-hang-rerun/`
+(`99a12252`). Edge binary unchanged:
+`ce5ec678f24f8eacd9264401f348e8c82812d4ce65baca11c61ca57612d49ddf`.
 
-Recorded, not an install: Ubuntu 24.04 release pair from `3a20ef70`
-(edge `ce5ec678`, relay `782217a0`) and Mint open-room Chromium on
-those hashes. The 2026-11-29 edge log shows one cap close
-(`overcap-ce5ec678/`). It does not identify the leg by span, and it
-does not show the control leg still being served. `mjolnir-rurh.13.4`
-is not closed here.
-Upstream `just ci --all` (`.12.1.1`), Safari on a phone (`.15.1`), and
-three networks (`.15.2`) stay open and are not edge install steps.
-Hook phase C is scratch and is not in this tree.
+The setup had two WHIP legs on that process. `alice/cam` was Chromium
+video plus tone. `hog/cam` was the native sender, audio only. One log
+line at `2026-11-29T21:00:43.808325Z` closed a session for cap
+`2500000` plus burst. The edge pool went from two WHIP runners to one.
+The same Hang page, sampled at that line and again 2s later, moved
+video frames `931` to `991` and painted timestamps `32962316` to
+`34962630`. A video keyframe `period` was logged at `21:00:45.540982Z`,
+after the close. The edge process was still alive. Token `exp` was
+`1795986609`, hundreds of seconds after the run.
+
+Hog isolation is that two-leg shape: the only video publisher was the
+control leg, the hog published audio only, video frames and a video
+period continued after the single close, and the runner count dropped
+by one. The cap line does not name a broadcast, instance, or span.
+`DELETE` `204` matches a live session or a tombstone, so it is not the
+attribution. No ingress counter was read, so no overshoot figure is
+claimed. Those two limits are recorded. They are not further blockers
+for `.13.4`. No further over-cap run is authorized from this prep.
+
+## Release readiness (candidate only, not approval)
+
+`mjolnir-rurh.13.2` stays open. This section does not approve a copy,
+a public bind, DNS, or a certificate.
+
+| item | value |
+| --- | --- |
+| Test candidate | `3a20ef70dd0b68bea474401d761a88497e65375b` (contains `34e078d`) |
+| `mjolnir-edge` | `ce5ec678f24f8eacd9264401f348e8c82812d4ce65baca11c61ca57612d49ddf`, Build ID `9f240ec1a7028548fec698bdef9baa065ed28f19` |
+| Disposable `mjolnir-relay` | `782217a0fdb9f2c3fb6a5ec9f57a70d9475761ae9e614110c7ca6254c8d9b80a`, Build ID `423c50af44fa14c105a4cdf473be727f1c383b8c` |
+| Playback | `hang-watch-13.2-candidate.json` |
+| Over-cap isolation | `overcap-ce5ec678-hang-rerun/`, parent close of `.13.4` |
+| Live relay (do not replace) | `1178ab385edc16567d9c7a37bf3bf5bf3029c3c9f7bf0af888d8d207027c57d2` |
+
+Recorded and not an install: Ubuntu 24.04 release pair of that
+candidate, Mint open-room Chromium on those hashes, and the bounded
+cap isolation above.
+
+Still a human gate before any copy to `45.76.77.97`: approve the
+release commit, approve whether the edge dials the live relay or a new
+one, approve a public bind and origin list, and approve any certificate
+or DNS name. `mjolnir-rurh.13.2` is that approval, and it is open.
+
+Still a platform gate, not an edge install step: upstream `just ci
+--all` (`.12.1.1`), Safari on a phone (`.15.1`), and three networks
+(`.15.2`). Hook phase C is scratch and is not in this tree. No
+`mjolnir-edge` unit is installed.

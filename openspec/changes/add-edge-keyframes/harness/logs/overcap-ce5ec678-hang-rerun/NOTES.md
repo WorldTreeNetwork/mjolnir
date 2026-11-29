@@ -1,6 +1,6 @@
 # ce5ec678 Hang+hog rerun after the painted-readiness gate
 
-One run of `fe52db48` plus the slot runner. `RUN=1`, `HOG_WAIT_MS=70000`, `DEADLINE_SECS=110`, outer `timeout --foreground 220`. Script exit 0. Edge not rebuilt. `.13.4` stays open: the cap line still names no broadcast, and there is no ingress byte counter.
+One run of `fe52db48` plus the slot runner. `RUN=1`, `HOG_WAIT_MS=70000`, `DEADLINE_SECS=110`, outer `timeout --foreground 220`. Script exit 0. Edge not rebuilt. Parent closed `.13.4` on these logs: two WHIP legs to one runner, control video still moving after the close. The cap line still names no broadcast, and there is no ingress byte counter. Those limits are not further blockers. Isolation is the two-leg setup (control video, hog audio only), not the unnamed line and not `DELETE` `204`. No further over-cap run.
 
 ## Runtime
 
