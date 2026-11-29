@@ -1,0 +1,441 @@
+diff -ruN rs/moq-relay/src/cluster.rs rs/moq-relay/src/cluster.rs
+--- rs/moq-relay/src/cluster.rs	2026-11-28 21:12:34.959423594 -0800
++++ rs/moq-relay/src/cluster.rs	2026-11-28 21:12:34.961708229 -0800
+@@ -1645,10 +1645,11 @@
+ 			)));
+ 		}
+ 
+-		let stats = self
+-			.stats
+-			.tier(token.tier.clone())
+-			.session(moq_net::stats::SessionInfo::new(&token.label));
++		let stats = crate::observe::session(
++			self.stats
++				.tier(token.tier.clone())
++				.session(moq_net::stats::SessionInfo::new(&token.label)),
++		);
+ 		tracing::info!(transport = %request.transport, ?request.role, tier = %token.tier, root = ?token.root,
+ 			publish = ?publisher.as_ref().map(origin::Producer::allowed),
+ 			subscribe = ?subscriber.as_ref().map(origin::Producer::allowed),
+diff -ruN rs/moq-relay/src/lib.rs rs/moq-relay/src/lib.rs
+--- rs/moq-relay/src/lib.rs	2026-11-28 21:12:34.973126032 -0800
++++ rs/moq-relay/src/lib.rs	2026-11-28 21:12:34.976173880 -0800
+@@ -32,7 +32,9 @@
+ pub mod runtime;
+ pub mod session;
+ pub mod shutdown;
++mod observe;
+ mod slots;
++pub use observe::install as install_observer;
+ pub use slots::{
+ 	Guard, HOLD, arm_hold, canonical_owner, count as slot_count, disarm_hold, wait_for_hold, waiting as slot_waiting,
+ };
+diff -ruN rs/moq-relay/src/observe.rs rs/moq-relay/src/observe.rs
+--- rs/moq-relay/src/observe.rs	1969-12-31 16:00:00.000000000 -0800
++++ rs/moq-relay/src/observe.rs	2026-11-28 21:12:34.985841258 -0800
+@@ -0,0 +1,27 @@
++//! Registry-free observer attachment.
++//!
++//! A test installs one [`Reserve`] book. Each admitted session then gets
++//! [`moq_net::stats::Session::observer`] instead of a registry row. The setup
++//! guard does not read this, and an unset book leaves the registry session alone.
++
++use std::sync::{Arc, Mutex, OnceLock};
++
++use moq_net::stats::{Reserve, Session};
++
++fn installed() -> &'static Mutex<Option<Arc<dyn Reserve>>> {
++	static CELL: OnceLock<Mutex<Option<Arc<dyn Reserve>>>> = OnceLock::new();
++	CELL.get_or_init(|| Mutex::new(None))
++}
++
++/// Every later admitted session observes `hook`. No registry row is opened for those sessions.
++pub fn install(hook: Arc<dyn Reserve>) {
++	*installed().lock().expect("observer") = Some(hook);
++}
++
++/// `fallback` when no book is installed. Otherwise a new observer session on that book.
++pub(crate) fn session(fallback: Session) -> Session {
++	match installed().lock().expect("observer").clone() {
++		Some(hook) => Session::observer(hook),
++		None => fallback,
++	}
++}
+diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
+--- rs/moq-relay/tests/fanout.rs	1969-12-31 16:00:00.000000000 -0800
++++ rs/moq-relay/tests/fanout.rs	2026-11-28 21:12:34.994631716 -0800
+@@ -0,0 +1,374 @@
++//! One publisher group, two reader sessions, through a disposable relay.
++//!
++//! The book is installed before admission. `cluster::scope` hands each session
++//! `Session::observer`. The test never calls `settle`. Ingress is the model's
++//! commit. Egress is the wire writer's delivery. Slots are the setup guard.
++
++use std::collections::BTreeMap;
++use std::sync::{Arc, Mutex};
++use std::time::Duration;
++
++use moq_net::stats::{Flow, IssuerId, Notice, Permit, PermitIssuer, Receipt, Reserve};
++use moq_relay::{Config, Relay, install_observer};
++
++const TIMEOUT: Duration = Duration::from_secs(8);
++const PAYLOAD: [u8; 32] = [0xA5; 32];
++
++struct Live {
++	generation: u64,
++	account: u64,
++	range: u64,
++	flow: Flow,
++	reserved: u64,
++	remaining: u64,
++}
++
++struct Slot {
++	generation: u64,
++	retired: bool,
++	live: Option<Live>,
++}
++
++struct Totals {
++	ingress_commit: BTreeMap<u64, u64>,
++	egress_settle: BTreeMap<u64, u64>,
++}
++
++struct Inner {
++	slots: Vec<Slot>,
++	totals: Totals,
++}
++
++struct Book {
++	issuer: PermitIssuer,
++	inner: Mutex<Inner>,
++}
++
++impl Book {
++	fn new(slots: usize) -> Arc<Self> {
++		Arc::new(Self {
++			issuer: PermitIssuer::new(),
++			inner: Mutex::new(Inner {
++				slots: (0..slots)
++					.map(|_| Slot {
++						generation: 1,
++						retired: false,
++						live: None,
++					})
++					.collect(),
++				totals: Totals {
++					ingress_commit: BTreeMap::new(),
++					egress_settle: BTreeMap::new(),
++				},
++			}),
++		})
++	}
++
++	fn same(issuer: IssuerId, live: &Live, receipt: &Receipt) -> bool {
++		receipt.issuer() == issuer
++			&& live.generation == receipt.generation()
++			&& live.account == receipt.account()
++			&& live.range == receipt.range()
++			&& live.flow == receipt.flow()
++			&& live.reserved == receipt.len()
++	}
++
++	fn accept(&self, notice: &Notice) -> bool {
++		let issuer = self.issuer.id();
++		let receipt = notice.receipt();
++		if receipt.issuer() != issuer {
++			return false;
++		}
++		let mut inner = self.inner.lock().expect("book");
++		let Some(slot) = inner.slots.get_mut(receipt.slot() as usize) else {
++			return false;
++		};
++		let Some(live) = slot.live.as_mut() else {
++			return false;
++		};
++		if !Self::same(issuer, live, receipt) || notice.amount() > live.remaining {
++			return false;
++		}
++		live.remaining -= notice.amount();
++		let done = live.remaining == 0;
++		if done {
++			let index = receipt.slot() as usize;
++			inner.slots[index].live = None;
++			match inner.slots[index].generation.checked_add(1) {
++				Some(next) => inner.slots[index].generation = next,
++				None => inner.slots[index].retired = true,
++			}
++		}
++		true
++	}
++
++	fn totals(&self) -> (BTreeMap<u64, u64>, BTreeMap<u64, u64>) {
++		let inner = self.inner.lock().expect("book");
++		(inner.totals.ingress_commit.clone(), inner.totals.egress_settle.clone())
++	}
++}
++
++impl Reserve for Book {
++	fn issuer(&self) -> IssuerId {
++		self.issuer.id()
++	}
++
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		let mut inner = self.inner.lock().expect("book");
++		let index = inner.slots.iter().position(|slot| !slot.retired && slot.live.is_none())?;
++		let generation = inner.slots[index].generation;
++		inner.slots[index].live = Some(Live {
++			generation,
++			account,
++			range,
++			flow,
++			reserved: len,
++			remaining: len,
++		});
++		drop(inner);
++		Some(self.issuer.issue(index as u32, generation, account, range, len, flow))
++	}
++
++	fn commit(&self, notice: Notice) {
++		if !self.accept(&notice) {
++			return;
++		}
++		if notice.receipt().flow() == Flow::Ingress {
++			let mut inner = self.inner.lock().expect("book");
++			*inner.totals.ingress_commit.entry(notice.receipt().account()).or_default() += notice.amount();
++		}
++	}
++
++	fn settle(&self, notice: Notice) {
++		if !self.accept(&notice) {
++			return;
++		}
++		if notice.receipt().flow() == Flow::Egress {
++			let mut inner = self.inner.lock().expect("book");
++			*inner.totals.egress_settle.entry(notice.receipt().account()).or_default() += notice.amount();
++		}
++	}
++
++	fn release(&self, notice: Notice) {
++		let _ = self.accept(&notice);
++	}
++
++	fn begin_pull(&self, _account: u64) -> bool {
++		true
++	}
++
++	fn end_pull(&self, _account: u64) {}
++}
++
++fn client() -> moq_tokio::Client {
++	let mut config = moq_tokio::connect::Config::default();
++	config.tls.insecure = Some(true);
++	config.bind = Some("127.0.0.1:0".parse().expect("bind"));
++	config.websocket.enabled = Some(false);
++	config.init(Default::default()).expect("client").with_reconnect(false)
++}
++
++async fn load() -> (Relay, std::net::SocketAddr) {
++	let _ = rind_rustls::default_provider().unwrap().install_default();
++	let mut config = Config::default();
++	config.listen.bind = Some("127.0.0.1:0".parse().unwrap());
++	config.listen.tls.generate = vec!["localhost".into()];
++	config.auth.public = vec![moq_auth::Pattern::all()];
++	let relay = Relay::load(config).await.expect("load").with_signals(false);
++	let addr = relay.quic_addr().expect("quic");
++	(relay, addr)
++}
++
++fn url(addr: std::net::SocketAddr, root: &str) -> url::Url {
++	format!("https://{addr}/{root}").parse().unwrap()
++}
++
++#[tokio::test]
++async fn one_group_two_reader_sessions_settle_known_n() {
++	let book = Book::new(64);
++	install_observer(book.clone());
++	let (relay, addr) = load().await;
++	let cluster = relay.cluster().clone();
++	let running = tokio::spawn(async move { relay.run().await });
++
++	let n = PAYLOAD.len() as u64;
++	let root = "t/fan/studio";
++	let publisher = moq_tokio::origin::spawn();
++	let broadcast = publisher
++		.route("live", moq_net::origin::RouteOptions::default())
++		.expect("broadcast");
++	let track = broadcast.broadcast().create_track("video", None).expect("track");
++	let publish = kio::clock::timeout(
++		TIMEOUT,
++		client().with_publisher(&publisher).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("publisher timed out")
++	.expect("publisher");
++
++	let mut readers = Vec::new();
++	let mut held = Vec::new();
++	let mut waiting = Vec::new();
++	for _ in 0..2 {
++		let subscriber = moq_tokio::origin::spawn();
++		let subscribed = subscriber.consume();
++		let session = kio::clock::timeout(
++			TIMEOUT,
++			client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++		)
++		.await
++		.expect("reader timed out")
++		.expect("reader");
++		let broadcast = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++			.await
++			.expect("announce timeout")
++			.expect("announce closed")
++			.expect("announce");
++		let track = broadcast.track("video").expect("track");
++		let groups = kio::clock::timeout(TIMEOUT, track.subscribe(None))
++			.await
++			.expect("subscribe timeout")
++			.expect("subscribe");
++		readers.push(session);
++		held.push(subscribed);
++		waiting.push(groups);
++	}
++	assert_eq!(cluster.slot_count("fan"), 3, "three sessions, one owner slot key");
++
++	let mut group = track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
++	group
++		.write_frame(moq_net::Timestamp::unscaled(0), PAYLOAD.as_slice())
++		.expect("frame");
++	group.finish().expect("finish");
++
++	for groups in &mut waiting {
++		let mut got = kio::clock::timeout(TIMEOUT, groups.recv_group())
++			.await
++			.expect("group timeout")
++			.expect("group err")
++			.expect("group");
++		let frame = kio::clock::timeout(TIMEOUT, got.read_frame())
++			.await
++			.expect("frame timeout")
++			.expect("frame err")
++			.expect("frame");
++		assert_eq!(frame.payload.as_ref(), PAYLOAD.as_slice());
++	}
++
++	let ready = kio::clock::timeout(TIMEOUT, async {
++		loop {
++			let (ingress, egress) = book.totals();
++			let ingress_n = ingress.values().filter(|v| **v == n).count();
++			let egress_n = egress.values().filter(|v| **v == n).count();
++			if ingress_n == 1 && egress_n == 2 {
++				break;
++			}
++			tokio::task::yield_now().await;
++		}
++	})
++	.await;
++	let (ingress, egress) = book.totals();
++	eprintln!("fanout ingress={ingress:?} egress={egress:?}");
++	assert!(ready.is_ok(), "settlement did not reach one ingress and two egress of {n}");
++	assert_eq!(ingress.values().filter(|v| **v == n).count(), 1);
++	assert_eq!(egress.values().filter(|v| **v == n).count(), 2);
++	assert!(ingress.keys().all(|account| !egress.contains_key(account)));
++	drop(waiting);
++	drop(held);
++	drop(readers);
++	drop(publish);
++	drop(publisher);
++	let slots_gone = kio::clock::timeout(TIMEOUT, async {
++		while cluster.slot_count("fan") != 0 {
++			tokio::task::yield_now().await;
++		}
++	})
++	.await;
++	assert!(slots_gone.is_ok(), "session slots did not release");
++	tokio::task::yield_now().await;
++	let (after_ingress, after_egress) = book.totals();
++	assert_eq!(after_ingress, ingress);
++	assert_eq!(after_egress, egress);
++	eprintln!("fanout book-alive ingress={after_ingress:?} egress={after_egress:?}");
++	eprintln!("fanout cases=known_n_two_sessions");
++
++	running.abort();
++	let _ = book.totals();
++}
++
++#[tokio::test]
++async fn one_fetch_settles_egress_once() {
++	let book = Book::new(64);
++	install_observer(book.clone());
++	let (relay, addr) = load().await;
++	let running = tokio::spawn(async move { relay.run().await });
++	let n = PAYLOAD.len() as u64;
++	let root = "t/fetch/studio";
++	let publisher = moq_tokio::origin::spawn();
++	let broadcast = publisher
++		.route("live", moq_net::origin::RouteOptions::default())
++		.expect("broadcast");
++	let track = broadcast.broadcast().create_track("video", None).expect("track");
++	let publish = kio::clock::timeout(
++		TIMEOUT,
++		client().with_publisher(&publisher).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("publisher")
++	.expect("publisher session");
++	let mut group = track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
++	group
++		.write_frame(moq_net::Timestamp::unscaled(0), PAYLOAD.as_slice())
++		.expect("frame");
++	group.finish().expect("finish");
++
++	let subscriber = moq_tokio::origin::spawn();
++	let subscribed = subscriber.consume();
++	let session = kio::clock::timeout(
++		TIMEOUT,
++		client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("reader")
++	.expect("reader session");
++	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++		.await
++		.expect("announce")
++		.expect("closed")
++		.expect("broadcast");
++	let track = announced.track("video").expect("track");
++	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(0, None))
++		.await
++		.expect("fetch timeout")
++		.expect("fetch");
++	let frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
++		.await
++		.expect("frame timeout")
++		.expect("frame err")
++		.expect("frame");
++	assert_eq!(frame.payload.as_ref(), PAYLOAD.as_slice());
++
++	let ready = kio::clock::timeout(TIMEOUT, async {
++		loop {
++			let (ingress, egress) = book.totals();
++			if ingress.values().filter(|v| **v == n).count() == 1 && egress.values().filter(|v| **v == n).count() == 1 {
++				break;
++			}
++			tokio::task::yield_now().await;
++		}
++	})
++	.await;
++	let (ingress, egress) = book.totals();
++	eprintln!("fetch ingress={ingress:?} egress={egress:?}");
++	assert!(ready.is_ok(), "fetch did not settle one ingress and one egress of {n}");
++	drop(fetched);
++	drop(session);
++	drop(subscribed);
++	drop(publish);
++	drop(publisher);
++	let (after_ingress, after_egress) = book.totals();
++	assert_eq!(after_ingress, ingress);
++	assert_eq!(after_egress, egress);
++	eprintln!("fetch cases=one_group_fetch");
++	running.abort();
++}
