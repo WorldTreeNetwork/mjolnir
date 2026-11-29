@@ -1,0 +1,185 @@
+diff -ruN rs/moq-net/src/hook_spike.rs rs/moq-net/src/hook_spike.rs
+--- rs/moq-net/src/hook_spike.rs	2026-11-29 13:00:04.134896209 -0800
++++ rs/moq-net/src/hook_spike.rs	2026-11-29 13:00:04.137904758 -0800
+@@ -442,6 +442,74 @@
+ 	assert_eq!(owner.settled(), 40, "dropping the terminal does not erase the cumulative");
+ }
+ 
++/// Two writer frames, then a third reserve that quota refuses, then a scripted
++/// write error. The unwritten tail is released once. Written bytes stay unsettled
++/// until the terminal observes delivery, including after the session handle is dropped.
++///
++/// Not canonicalization and not a scatter/gather cancel. The budget pipe is fault
++/// injection, not a live QUIC window.
++#[cfg(test)]
++#[test]
++fn multi_chunk_remainder() {
++	let owner = Ledger::new(30, 4);
++	let session = Session::observer(owner.clone());
++	let account = session.account();
++	let ack = Arc::new(AtomicU8::new(0));
++	let mut writer = Writer::new(Pipe::budget(18, ack.clone()), crate::lite::Version::Lite05);
++	writer.bill(session.hook_meter());
++
++	assert!(writer.frame(10), "first chunk reserves");
++	writer.buffer_raw(&[1u8; 10]);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	assert_eq!(writer.written(), 10);
++
++	assert!(writer.frame(20), "second chunk reserves");
++	assert!(!writer.frame(4), "third chunk is quota exhaustion");
++	assert_eq!(owner.released(), 0, "a refused reserve releases nothing");
++	assert!(owner.refused().contains(&account));
++	assert_eq!(owner.settled(), 0);
++	assert_eq!(owner.committed(), 0, "reserve is not a commit");
++
++	writer.buffer_raw(&[2u8; 20]);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Err(_))));
++	assert_eq!(writer.written(), 18);
++	assert_eq!(owner.released(), 12, "only the unwritten tail of the second chunk");
++	assert_eq!(owner.settled(), 0, "bytes the stream took are not delivered yet");
++	assert_eq!(owner.committed(), 0);
++	assert_eq!(
++		owner.held(),
++		vec![
++			(0, Flow::Egress, 10, 10),
++			(10, Flow::Egress, 20, 8),
++		]
++	);
++
++	let mut terminal = writer.into_terminal();
++	assert_eq!(owner.released(), 12, "moving to the terminal does not release the tail again");
++	assert!(terminal.poll(&kio::Waiter::noop()).is_pending());
++	assert_eq!(owner.settled(), 0);
++	assert_eq!(owner.active(), 2);
++
++	drop(session);
++	assert_eq!(owner.active(), 2, "the session handle is gone and the terminal still holds both rows");
++	assert_eq!(owner.settled(), 0);
++	assert_eq!(owner.released(), 12);
++
++	ack.store(1, Ordering::SeqCst);
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
++	assert_eq!(owner.settled(), 18, "settles the written 10 and the written 8, not the released 12");
++	assert_eq!(owner.released(), 12);
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
++	assert_eq!(owner.settled(), 18, "a repeated observation does not settle again");
++	assert_eq!(owner.released(), 12, "a repeated observation does not release again");
++	assert!(owner.held().is_empty());
++	owner.assert_settled_books();
++	drop(terminal);
++	assert_eq!(owner.settled(), 18);
++	assert_eq!(owner.released(), 12);
++	assert_eq!(owner.debt(), 0);
++}
++
+ fn pull_admission() {
+ 	let owner = Ledger::new(10_000, 1);
+ 	let room = crate::Path::new("pulls").expect("pulls");
+@@ -869,6 +937,17 @@
+ 	fn events(&self) -> Vec<(u64, bool)> {
+ 		self.accounts.book.lock().expect("book").events.clone()
+ 	}
++	/// Live observation rows: range, flow, reserved length, unreported remainder.
++	fn held(&self) -> Vec<(u64, Flow, u64, u64)> {
++		let book = self.accounts.book.lock().expect("book");
++		book.observation
++			.iter()
++			.filter_map(|slot| {
++				let live = slot.live.as_ref()?;
++				Some((live.range, live.flow, live.reserved, live.remaining))
++			})
++			.collect()
++	}
+ 	fn flow_committed(&self, flow: Flow) -> u64 {
+ 		let book = self.accounts.book.lock().expect("book");
+ 		match flow {
+@@ -1080,37 +1159,43 @@
+ struct Pipe {
+ 	kind: PipeKind,
+ 	partial_used: bool,
++	/// Bytes this pipe will still accept. `None` keeps the kind's own write rule.
++	/// A later write at zero returns an error. This is a scripted seam, not a live queue.
++	budget: Option<usize>,
++	/// Acknowledgement gate for [`Self::budget`]. `0` pending, `1` delivered.
++	budget_ack: Option<Arc<AtomicU8>>,
+ }
+ 
+ impl Pipe {
+-	fn record() -> Self {
++	fn make(kind: PipeKind) -> Self {
+ 		Self {
+-			kind: PipeKind::Record,
++			kind,
+ 			partial_used: false,
++			budget: None,
++			budget_ack: None,
+ 		}
+ 	}
++	fn record() -> Self {
++		Self::make(PipeKind::Record)
++	}
+ 	fn hold() -> Self {
+-		Self {
+-			kind: PipeKind::Hold,
+-			partial_used: false,
+-		}
++		Self::make(PipeKind::Hold)
+ 	}
+ 	fn ack() -> Self {
+-		Self {
+-			kind: PipeKind::Ack,
+-			partial_used: false,
+-		}
++		Self::make(PipeKind::Ack)
+ 	}
+ 	fn partial(n: usize) -> Self {
+-		Self {
+-			kind: PipeKind::Partial(n),
+-			partial_used: false,
+-		}
++		Self::make(PipeKind::Partial(n))
+ 	}
+ 	fn gate(flag: Arc<AtomicU8>) -> Self {
++		Self::make(PipeKind::Gate(flag))
++	}
++	/// Accept `bytes` across writes, then fail. Acknowledgements wait on `ack`.
++	fn budget(bytes: usize, ack: Arc<AtomicU8>) -> Self {
+ 		Self {
+-			kind: PipeKind::Gate(flag),
+-			partial_used: false,
++			budget: Some(bytes),
++			budget_ack: Some(ack),
++			..Self::make(PipeKind::Hold)
+ 		}
+ 	}
+ }
+@@ -1133,6 +1218,13 @@
+ 	fn offset(&self) -> Self::Offset {}
+ 
+ 	fn poll_acked(&self, _: &kio::Waiter, _: &Self::Offset) -> Poll<Result<Acked, Self::Error>> {
++		if let Some(flag) = &self.budget_ack {
++			return match flag.load(Ordering::SeqCst) {
++				0 => Poll::Pending,
++				1 => Poll::Ready(Ok(Acked::Delivered)),
++				_ => Poll::Ready(Err(PipeError)),
++			};
++		}
+ 		match &self.kind {
+ 			PipeKind::Ack => Poll::Ready(Ok(Acked::Delivered)),
+ 			PipeKind::Hold | PipeKind::Partial(_) => Poll::Pending,
+@@ -1146,6 +1238,14 @@
+ 	}
+ 
+ 	fn poll_write(&mut self, _: &kio::Waiter, buf: &[u8]) -> Poll<Result<usize, Self::Error>> {
++		if let Some(left) = self.budget.as_mut() {
++			if *left == 0 {
++				return Poll::Ready(Err(PipeError));
++			}
++			let n = (*left).min(buf.len());
++			*left -= n;
++			return Poll::Ready(Ok(n));
++		}
+ 		match self.kind {
+ 			PipeKind::Partial(n) if !self.partial_used => {
+ 				self.partial_used = true;
