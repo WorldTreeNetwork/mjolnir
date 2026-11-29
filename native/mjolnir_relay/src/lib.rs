@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod admission;
+#[cfg(test)]
+mod assess_tenant;
 mod iroh_sessions;
 pub mod edge;
 pub mod edge_http;
