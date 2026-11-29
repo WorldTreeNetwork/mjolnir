@@ -2,7 +2,7 @@
 
 Tree `2033974d06b1e6f91beb650c1b6fe8284ea31e93`. Export `8365537e9a97ba6e7ed92d24d047e83980cc242c`. Patch SHA-256 `8475ccfab38f9e728e33c8e7ab19f24a23d8146ac8bba829204abb4416ee0fc3`. U1 stays open. `just ci --all` is not green.
 
-Logs kept on Framework: `/tmp/moq-nix-store/ci-first-8365537e.log` (exit 101, missing CA) and `/tmp/moq-nix-store/ci.log` (exit 1, after Ubuntu `ca-certificates`). No CI container is running. Do not start another until the 8PC lane releases the host.
+Logs kept on Framework: `/tmp/moq-nix-store/ci-first-8365537e.log` (exit 101, missing CA), `/tmp/moq-nix-store/ci.log` (exit 1, after Ubuntu `ca-certificates`), and `/tmp/moq-nix-store/ci-r3.log` (exit 1, kvm device plus the three io_uring allows). Container `moq-ci-8365537e` is exited. The slot is free. The third run is not green: stale `nix/Cargo.nix`, `ts_passthrough_crosses_a_relay_through_a_flagged_jump`, flake `modules.cer` cp, and the same worklet `ECONNREFUSED`. Detail is in `ci-log.md`. The io_uring test did not run. The worklet failure is still not a baseline comparison.
 
 ## JS
 

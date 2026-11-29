@@ -39,6 +39,19 @@ error: found no rs/ crates under the CARLA bridge
 
 U1 stays open. This is not a landing-worker pass and not a `ci-select` waiver.
 
+## Isolated Nix run of `8365537e` (2026-11-28)
+
+Container `d97b68f1bc25317a4c9947129d6eb7f2d601e07c127f229a9b8809f25c2e4fac`, name `moq-ci-8365537e`. `docker wait` returned exit 1. Status `exited 1`. Whole run 687 wall seconds. Log `/tmp/moq-nix-store/ci-r3.log` (22627 lines). Earlier logs `ci-first-8365537e.log` and `ci.log` were kept. Flags: `--cpus=2 --memory=8g --memory-swap=8g --blkio-weight=100 --dns 1.1.1.1 --device /dev/kvm`, seccomp file `upstream/seccomp-docker29.9.2-iouring.json` (moby profiles seccomp v0.2.4 SHA-256 `785b2429264afba4d594320337cb17f144f3c7d51585f9805eef72e28f4f9334`, plus one `SCMP_ACT_ALLOW` group for `io_uring_setup`, `io_uring_enter`, `io_uring_register`). Same CA-fixed Nix env. No `--privileged`. Recipe line: `error: recipe ci failed on line 121 with exit code 1`.
+
+Failed stages:
+
+- `ci: check cargo_nix` in 9s. `nix/Cargo.nix is stale for Cargo.lock and the manifests; run just rs cargo-nix`.
+- `ci: test rs` in 47s. nextest fail-fast. First failure `moq-cli::bin/moq publish::tests::ts_passthrough_crosses_a_relay_through_a_flagged_jump` at `rs/moq-cli/src/publish.rs:2094`: `moq-lite-06: both copies crossed`. Summary at that point: 1792 passed, 1 failed, 171 skipped, 12350 not run. The io_uring test did not run, so this log does not show whether the added syscalls are enough.
+- `ci: check flake` in 189s. NixOS VM test build died on `linux-6.18.64-modules`: `cp: '.../modules.cer' and 'modules.cer' are the same file`, builder exit 1, then the github-runner and internet/other/router/startup VM drvs could not build. This is not the earlier missing `/dev/kvm` message.
+- `ci: test js` in 132s. Same worklet test: `(fail) the dev server serves hosted worklets where builds emit them` [391.25ms], `connect ECONNREFUSED 127.0.0.1:38291` at `afterConnect (node:net:2001:39)`. The sibling test in that file passed. Not run on base `d49d055e` in this image, so it is not classified as preexisting.
+
+`ci: check cpp` passed (43s). `ci: check rs` passed (93s). U1 stays open. The container is exited. The Framework slot is free.
+
 `just ci-select` on the earlier scratch tree:
 
 ```
