@@ -1,6 +1,8 @@
-# Hook spike at moq `4a6f52248` (linear permit)
+# Hook spike at moq `4a6f52248` (issuer-scoped permit)
 
-`Permit` is moved, not `Clone` and not `Copy`. There is no process-wide set of historical ids. The account book is an `Arc` (`Accounts`) held by the process owner. A `Session` or `Reserve` adapter is disposable. Completed ingress and egress land in fixed totals. Only live observations occupy a slot, and the slot cap is separate from the byte residue. Abandoning a terminal adds the remaining bytes to one aggregate debt, removes that slot, and does not refund or settle. A later callback for the old generation does not change the reused slot. Refill restores residue only. Debt is that one aggregate: a finished reservation is not kept.
+`Permit` is moved, not `Clone` and not `Copy`. A [`PermitIssuer`](the public factory) is an opaque `Arc` owned by the account book. `issue` stamps issuer, account, range, length, flow, slot, and generation. A `Receipt` is that identity only. It is not a capability: repeat settle, release, and park require a `Notice` taken from the permit's private remainder. The meter accepts a notice only when the issuer is the hooked book and the session account matches. A foreign notice is dropped and refunds neither book. The book checks the same tuple plus the slot generation against the live reservation. There is no process-wide set of historical ids and no signature. Generation uses `checked_add`. `u64::MAX` retires the slot. It does not become 0.
+
+The account book is process-owned. A `Session` or `Reserve` adapter is disposable. Completed ingress and egress land in fixed totals. Only live observations occupy a slot, and the slot cap is separate from the byte residue. Abandoning a terminal adds the remaining bytes to one aggregate debt, removes that slot, and does not refund or settle. Debt is that aggregate. The process book keeps it after every adapter is dropped. A later callback for the old generation does not change the reused slot. Refill restores residue only. A finished reservation is not a retained row.
 
 Scratch only. Production pin, `native/vendor`, mint, and Iroh admission at `3cf09e91171880528a06fd3836a34c7b67bd509c` are unchanged. The shared checkout `~/.cargo/git/checkouts/moq-71b39088639cef96/4a6f522` was not edited. The patch is `moq-4a6f52248-hook.patch` against that pin. Apply it to a copy, then from that copy:
 
@@ -13,15 +15,27 @@ cargo run --offline -p hook-ext
 
 Do not set `CARGO_INCREMENTAL=0`. That rebuilds from zlib and filled the disk on the previous review. `CARGO_TARGET_DIR` is the existing relay target. Do not cargo-clean it and do not start a second target. The clone for this run was `/tmp/moq-hook-4a6f522`. The 176a9fc9 rerun was incremental, one job, offline, on the existing relay target. Free space was 3.3 GiB before and 3.0 GiB after. `hook_stream` finished in about 12s. `hook-ext` finished in about 1s. Both exited 0.
 
+Framework `dorje@100.121.90.25`, rustc 1.98.1 already installed, `CARGO_TARGET_DIR=/tmp/moq-hook-target`, one job. Mac disk was left alone. Feature-off test:
+
 ```text
+test stats::tests::unhooked_delivery_counts_covered_bytes ... ok
+```
+
+`hook_stream` and `hook-ext` both exited 0:
+
+```text
+bounded slots=2 cycles=8 debt=100 settled=18 active=0 stale_generation_ignored=1
+same_slot stale_ignored=1 generation_max_retired=1 foreign_unrefunded=1
 hook-spike pin=4a6f52248 matrix=asserted completed_debt=0
 unresolved_drop_debt stays debt; it is not settled known-N
 gated: webtransport setup is moq-relay connection ownership, not the web decider
 gated: ietf fetch state machine and live QUIC datagram send are patched, not driven
 batched write_frames is cfg(test) and is not a relay path
-bounded slots=2 cycles=8 debt=100 settled=18 active=0 stale_generation_ignored=1
-hook-ext settled=48 book_survived=1 slots=4
+hook-ext foreign_unrefunded=1 repeat_boundary=1 wrong_length_refused=1
+hook-ext settled=48 book_survived=1 slots=4 external_reserve=1
 ```
+
+Clean apply of the standalone patch onto an empty archive of `4a6f52248` exited 0. `diff -rq` against the edited tree was empty. The patch contains all 18 source files, including `hook_spike.rs`, `hook_stream.rs`, and `hook-ext`.
 
 `completed_debt=0` is only the known-N books (publisher, reader A, reader B, and the two later independent writers). It is not the drop-reset case. That case keeps 40 bytes of unresolved debt. The binary does not call `Reserve::settle` to clear it.
 
@@ -31,7 +45,7 @@ Warnings that do not fail either binary: unused `Delivery::frame`, unused `Scope
 
 The writer or the model accept is the only owner of a `Permit`. Observers borrow a `Receipt`. The owner's private remainder is what a second settle can still report; spending it does not consult a historical id set. Slots are `(account, generation)` inside the cap. A full cap returns no permit and does not touch residue. Reuse bumps the generation. A receipt from the previous occupant is ignored.
 
-`rs/hook-ext` holds `Accounts` and passes `Accounts::adapter()`. `run_external` settles 40 through a real `Writer` and `Terminal`. Dropping the adapter leaves `settled=40`. A second adapter on the same book settles 8 more (`settled=48`). The external crate does not construct `Writer` (`lite` is private).
+`rs/hook-ext` implements `Reserve` itself with `PermitIssuer`. It does not import `hook_spike::Accounts`. `run_external` settles 40 through a real `Writer` and `Terminal`. Dropping the adapter leaves `settled=40` on that external book. A second adapter on the same book settles 8 more (`settled=48`). The external crate does not construct `Writer` (`lite` is private). The in-crate `Accounts` driver remains for the matrix.
 
 Rate credit is `residue`, capped at the burst. Reserve deducts once. Release of an unwritten tail returns that remainder. Settlement adds the cumulative and does not deduct residue again. Abandoned bytes add to the aggregate debt and do not shrink the cap. `refill` raises residue only. Dropping the session while a `Terminal` still holds the permit leaves that slot and the residue. A later ack settles once. A failed ack returns `Ready(false)` on the next poll as well.
 
@@ -39,7 +53,9 @@ This is still not one relay group fanned to two readers, and it is not a WebTran
 
 `Writer::into_terminal` releases the unwritten tail, then keeps the stream and the billing. `Terminal::poll` is what observes a later acknowledgement. `Ready(true)` means the written prefix was delivered and settled inside `Delivery::deliver`. `Ready(false)` means acknowledgement ended; the remainder is parked. Drop of a `Terminal` parks whatever is still open and does not reset the stream.
 
-Plain `Writer` drop still resets the stream. It cannot observe a later ACK. Bytes the stream never took are released. Bytes it already took are parked. That parked remainder is unresolved debt. The ledger row is the memory. It lives as long as the observer keeps the row. The transport state does not survive the reset, so a later ACK, taken, or close of that writer cannot be observed. This is not settled known-N. Parent review of that bound is still required. The gate path above is the one that keeps the transport and settles from it.
+Plain `Writer` drop still resets the stream. It cannot observe a later ACK. Bytes the stream never took are released. Bytes it already took are parked. That parked remainder is added to the aggregate debt and the slot is removed. The process book keeps the aggregate after the session and the adapter are dropped. There is no per-reservation row for the life of the process. The transport state does not survive the reset, so a later ACK, taken, or close of that writer cannot be observed. This is not settled known-N. The gate path above is the one that keeps the transport and settles from it.
+
+An unhooked `Delivery` still adds covered payload bytes to the registry counters. `Permit::untracked().remaining` is 0, so quota notices stay empty. The feature-off test is `unhooked_delivery_counts_covered_bytes` (known N = 40).
 
 ## Matrix `hook_stream` asserted
 

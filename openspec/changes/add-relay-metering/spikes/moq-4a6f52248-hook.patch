@@ -38,31 +38,294 @@ index 000000000..3f3790945
 +moq-net = { path = "../moq-net", features = ["hook-spike"] }
 diff --git a/rs/hook-ext/src/main.rs b/rs/hook-ext/src/main.rs
 new file mode 100644
-index 000000000..306e17ffb
+index 000000000..b273d822c
 --- /dev/null
 +++ b/rs/hook-ext/src/main.rs
-@@ -0,0 +1,22 @@
-+//! An application crate. It holds the process account book and hands the relay a
-+//! disposable adapter. The permit itself is not `Clone`: the writer owns it.
+@@ -0,0 +1,285 @@
++//! External account book. It implements [`Reserve`] with the public issuer API.
++//! It does not import `hook_spike::Accounts`.
 +
-+use moq_net::hook_spike::{probe_delivered, run_external, Accounts};
++use std::sync::{Arc, Mutex};
++
++use moq_net::hook_spike::{probe_delivered, run_external};
++use moq_net::stats::{Flow, IssuerId, Notice, Permit, PermitIssuer, Receipt, Reserve};
++
++struct Live {
++	generation: u64,
++	account: u64,
++	range: u64,
++	flow: Flow,
++	reserved: u64,
++	remaining: u64,
++}
++
++struct Slot {
++	generation: u64,
++	retired: bool,
++	live: Option<Live>,
++}
++
++struct Inner {
++	residue: u64,
++	cap: u64,
++	slots: Vec<Slot>,
++	settled: u64,
++	debt: u64,
++}
++
++struct Book {
++	issuer: PermitIssuer,
++	inner: Mutex<Inner>,
++}
++
++impl Book {
++	fn new(cap: u64, slots: usize) -> Arc<Self> {
++		Arc::new(Self {
++			issuer: PermitIssuer::new(),
++			inner: Mutex::new(Inner {
++				residue: cap,
++				cap,
++				slots: (0..slots)
++					.map(|_| Slot {
++						generation: 1,
++						retired: false,
++						live: None,
++					})
++					.collect(),
++				settled: 0,
++				debt: 0,
++			}),
++		})
++	}
++
++	fn settled(&self) -> u64 {
++		self.inner.lock().expect("book").settled
++	}
++	fn residue(&self) -> u64 {
++		self.inner.lock().expect("book").residue
++	}
++	fn debt(&self) -> u64 {
++		self.inner.lock().expect("book").debt
++	}
++	fn active(&self) -> usize {
++		self.inner.lock().expect("book").slots.iter().filter(|slot| slot.live.is_some()).count()
++	}
++
++	fn same(issuer: IssuerId, live: &Live, receipt: &Receipt) -> bool {
++		receipt.issuer() == issuer
++			&& live.generation == receipt.generation()
++			&& live.account == receipt.account()
++			&& live.range == receipt.range()
++			&& live.flow == receipt.flow()
++			&& live.reserved == receipt.len()
++	}
++
++	fn advance(slot: &mut Slot) {
++		slot.live = None;
++		match slot.generation.checked_add(1) {
++			Some(next) => slot.generation = next,
++			None => slot.retired = true,
++		}
++	}
++
++	fn accept(&self, notice: &Notice) -> bool {
++		let issuer = self.issuer.id();
++		let receipt = notice.receipt();
++		if receipt.issuer() != issuer {
++			return false;
++		}
++		let mut inner = self.inner.lock().expect("book");
++		let Some(slot) = inner.slots.get_mut(receipt.slot() as usize) else {
++			return false;
++		};
++		let Some(live) = slot.live.as_mut() else {
++			return false;
++		};
++		if !Self::same(issuer, live, receipt) || notice.amount() > live.remaining {
++			return false;
++		}
++		live.remaining -= notice.amount();
++		let done = live.remaining == 0;
++		inner.settled += notice.amount();
++		if done {
++			let index = receipt.slot() as usize;
++			Self::advance(&mut inner.slots[index]);
++		}
++		true
++	}
++}
++
++impl Reserve for Book {
++	fn issuer(&self) -> IssuerId {
++		self.issuer.id()
++	}
++
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		let mut inner = self.inner.lock().expect("book");
++		if len > inner.residue {
++			return None;
++		}
++		let index = inner.slots.iter().position(|slot| !slot.retired && slot.live.is_none())?;
++		let generation = inner.slots[index].generation;
++		inner.residue -= len;
++		inner.slots[index].live = Some(Live {
++			generation,
++			account,
++			range,
++			flow,
++			reserved: len,
++			remaining: len,
++		});
++		drop(inner);
++		Some(self.issuer.issue(index as u32, generation, account, range, len, flow))
++	}
++
++	fn commit(&self, notice: Notice) {
++		let _ = self.accept(&notice);
++	}
++	fn settle(&self, notice: Notice) {
++		let _ = self.accept(&notice);
++	}
++	fn release(&self, notice: Notice) {
++		let issuer = self.issuer.id();
++		let receipt = notice.receipt();
++		if receipt.issuer() != issuer {
++			return;
++		}
++		let mut inner = self.inner.lock().expect("book");
++		let amount = notice.amount();
++		let index = receipt.slot() as usize;
++		let (refund, done) = {
++			let Some(slot) = inner.slots.get_mut(index) else {
++				return;
++			};
++			let Some(live) = slot.live.as_mut() else {
++				return;
++			};
++			if !Self::same(issuer, live, receipt) || amount > live.remaining {
++				return;
++			}
++			live.remaining -= amount;
++			(amount, live.remaining == 0)
++		};
++		inner.residue = inner.cap.min(inner.residue.saturating_add(refund));
++		if done {
++			Self::advance(&mut inner.slots[index]);
++		}
++	}
++	fn park(&self, notice: Notice) {
++		let issuer = self.issuer.id();
++		let receipt = notice.receipt();
++		if receipt.issuer() != issuer {
++			return;
++		}
++		let mut inner = self.inner.lock().expect("book");
++		let Some(slot) = inner.slots.get_mut(receipt.slot() as usize) else {
++			return;
++		};
++		let Some(live) = slot.live.as_ref() else {
++			return;
++		};
++		if !Self::same(issuer, live, receipt) {
++			return;
++		}
++		let remaining = live.remaining;
++		let index = receipt.slot() as usize;
++		Self::advance(&mut inner.slots[index]);
++		inner.debt = inner.debt.saturating_add(remaining);
++	}
++	fn begin_pull(&self, _account: u64) -> bool {
++		true
++	}
++	fn end_pull(&self, _account: u64) {}
++}
++
++fn foreign_boundaries() {
++	let home = Book::new(1_000, 2);
++	let other = Book::new(1_000, 2);
++	let mut home_permit = home.reserve(7, 10, 20, Flow::Egress).expect("home");
++	let mut other_permit = other.reserve(7, 99, 20, Flow::Ingress).expect("other");
++	assert_eq!(home_permit.receipt().account(), other_permit.receipt().account());
++	assert_ne!(home_permit.receipt().issuer(), other_permit.receipt().issuer());
++	assert_ne!(home_permit.receipt().range(), other_permit.receipt().range());
++	assert_ne!(home_permit.receipt().flow(), other_permit.receipt().flow());
++
++	let home_residue = home.residue();
++	let other_residue = other.residue();
++	let forwarded = home_permit.notice(10).expect("forwarded slice");
++	other.settle(forwarded);
++	other.release(home_permit.notice(10).expect("rest"));
++	assert!(home_permit.notice(1).is_none(), "repeated notice cannot rebuild a spent remainder");
++	assert_eq!(home.residue(), home_residue, "foreign delivery does not refund the issuer");
++	assert_eq!(other.residue(), other_residue, "foreign delivery does not refund the receiver");
++	assert_eq!(other.settled(), 0);
++	assert_eq!(home.settled(), 0);
++	assert_eq!(other.debt(), 0);
++
++	let copied = *other_permit.receipt();
++	let first = other_permit.notice(4).expect("first slice");
++	assert!(other.settle_ok(first));
++	assert_eq!(other.settled(), 4);
++	let second = other_permit.notice(4).expect("second slice");
++	assert!(other.settle_ok(second));
++	assert_eq!(other.settled(), 8, "a later slice is a new notice, not a replay");
++	assert_eq!(other_permit.remaining(), 12);
++	assert_eq!(copied, *other_permit.receipt(), "the copied receipt did not move the reservation");
++	assert!(other_permit.notice(13).is_none(), "a notice longer than the remainder is refused");
++	assert_eq!(other_permit.remaining(), 12, "a refused notice does not spend");
++	let rest = other_permit.notice(12).expect("rest");
++	assert!(other.settle_ok(rest));
++	assert!(other_permit.notice(1).is_none());
++	assert_eq!(other.settled(), 20);
++	assert_eq!(other.active(), 0);
++
++	let mut parked = other.reserve(7, 3, 8, Flow::Egress).expect("park");
++	let stale = *parked.receipt();
++	let abandon = parked.notice(8).expect("abandon");
++	other.park(abandon);
++	assert_eq!(other.debt(), 8);
++	assert_eq!(other.residue(), other_residue - 8, "park does not refund the abandoned bytes");
++	let mut reused = other.reserve(7, 4, 8, Flow::Ingress).expect("reuse");
++	assert_eq!(reused.receipt().slot(), stale.slot());
++	assert_ne!(reused.receipt().generation(), stale.generation());
++	let settled = other.settled();
++	let debt = other.debt();
++	let residue = other.residue();
++	// The stale receipt cannot build a notice. A notice from the new permit is a different identity.
++	let live = reused.notice(8).expect("live");
++	assert_ne!(live.receipt().generation(), stale.generation());
++	drop(live);
++	assert_eq!(other.settled(), settled);
++	assert_eq!(other.debt(), debt);
++	assert_eq!(other.residue(), residue);
++	println!("hook-ext foreign_unrefunded=1 repeat_boundary=1 wrong_length_refused=1");
++}
++
++trait SettleOk {
++	fn settle_ok(&self, notice: Notice) -> bool;
++}
++
++impl SettleOk for Book {
++	fn settle_ok(&self, notice: Notice) -> bool {
++		self.accept(&notice)
++	}
++}
 +
 +fn main() {
-+	let book = Accounts::new(10_000, 4);
-+	let adapter = book.adapter();
++	foreign_boundaries();
++	let book = Book::new(10_000, 4);
++	let adapter: Arc<dyn Reserve> = book.clone();
 +	run_external(adapter.clone());
 +	drop(adapter);
 +	assert_eq!(book.settled(), 40, "dropping the adapter leaves the settled total");
 +	assert_eq!(book.debt(), 0);
 +	assert_eq!(book.active(), 0);
-+
-+	let again = book.adapter();
++	let again: Arc<dyn Reserve> = book.clone();
 +	assert!(probe_delivered(again.clone(), 8));
 +	drop(again);
 +	assert_eq!(book.settled(), 48, "a new adapter charges the same book");
 +	assert_eq!(book.debt(), 0);
-+
-+	println!("hook-ext settled=48 book_survived=1 slots=4");
++	println!("hook-ext settled=48 book_survived=1 slots=4 external_reserve=1");
 +}
 diff --git a/rs/moq-net/Cargo.toml b/rs/moq-net/Cargo.toml
 index 1141e1a03..b311fc2df 100644
@@ -257,10 +520,10 @@ index 4765f3b29..ef6ab6234 100644
  			//
 diff --git a/rs/moq-net/src/hook_spike.rs b/rs/moq-net/src/hook_spike.rs
 new file mode 100644
-index 000000000..3fe694644
+index 000000000..7de188427
 --- /dev/null
 +++ b/rs/moq-net/src/hook_spike.rs
-@@ -0,0 +1,1054 @@
+@@ -0,0 +1,1174 @@
 +//! Registry-free observer. Asserts permit identity. Not a meter.
 +
 +use std::collections::HashMap;
@@ -271,7 +534,7 @@ index 000000000..3fe694644
 +use bytes::Bytes;
 +
 +use crate::coding::Writer;
-+use crate::stats::{Flow, Permit, Receipt, Reserve, Session};
++use crate::stats::{Flow, IssuerId, Notice, Permit, PermitIssuer, Receipt, Reserve, Session};
 +use crate::transport::poll::{Acked, SendStream};
 +use crate::{Error, Timestamp, broadcast, datagram};
 +
@@ -287,12 +550,72 @@ index 000000000..3fe694644
 +	pull_admission();
 +	datagram_directions();
 +	bounded_accounts();
++	same_slot_and_exhausted();
 +	assert_eq!(debt, 0, "completed transfer left debt");
 +	println!("hook-spike pin=4a6f52248 matrix=asserted completed_debt={debt}");
 +	println!("unresolved_drop_debt stays debt; it is not settled known-N");
 +	println!("gated: webtransport setup is moq-relay connection ownership, not the web decider");
 +	println!("gated: ietf fetch state machine and live QUIC datagram send are patched, not driven");
 +	println!("batched write_frames is cfg(test) and is not a relay path");
++}
++
++/// Same slot is reused at a new generation. A stale receipt cannot settle, release, or park it.
++/// Generation `u64::MAX` retires the slot instead of wrapping to 0.
++fn same_slot_and_exhausted() {
++	let book = Accounts::new(1_000, 1);
++	let mut permit = book.open(7, 10, 20, Flow::Egress).expect("slot");
++	let stale = *permit.receipt();
++	let notice = permit.notice(20).expect("full release");
++	assert!(permit.notice(1).is_none(), "the private remainder was taken once");
++	book.release_notice(notice);
++	assert_eq!(book.active(), 0);
++	assert_eq!(book.residue(), 1_000);
++
++	let mut again = book.open(7, 99, 20, Flow::Ingress).expect("same slot");
++	assert_eq!(again.receipt().slot(), stale.slot());
++	assert_ne!(again.receipt().generation(), stale.generation());
++	assert_ne!(again.receipt().range(), stale.range());
++	assert_ne!(again.receipt().flow(), stale.flow());
++	let settled = book.settled();
++	let residue = book.residue();
++	let debt = book.debt();
++	book.settle_receipt(&stale, 20);
++	book.release_receipt(&stale, 20);
++	book.park_receipt(&stale);
++	book.settle_receipt(again.receipt(), 21);
++	assert_eq!(book.settled(), settled, "stale settle and a too-long settle do not count");
++	assert_eq!(book.residue(), residue, "stale release does not refund");
++	assert_eq!(book.debt(), debt, "stale park does not add debt");
++	assert_eq!(again.remaining(), 20);
++	assert_eq!(book.active(), 1);
++	let live = again.notice(20).expect("live notice");
++	book.settle_notice(live);
++	assert_eq!(book.settled(), settled + 20);
++	assert!(again.notice(1).is_none());
++
++	let foreign_book = Accounts::new(1_000, 1);
++	let session = Session::observer(foreign_book.adapter());
++	let mut foreign = book.open(session.account(), 10, 20, Flow::Egress).expect("foreign permit");
++	let before_home = book.residue();
++	let before_other = foreign_book.residue();
++	session.hook_meter().settle(&mut foreign, 10);
++	session.hook_meter().release(&mut foreign, 10);
++	session.hook_meter().park(&mut foreign);
++	assert_eq!(foreign.remaining(), 20, "a foreign meter does not spend the permit");
++	assert_eq!(book.residue(), before_home, "foreign reject does not refund the issuer");
++	assert_eq!(foreign_book.residue(), before_other, "foreign reject does not refund the other book");
++	assert_eq!(foreign_book.settled(), 0);
++	drop(foreign);
++
++	let exhausted = Accounts::new(1_000, 1);
++	exhausted.force_slot(0, u64::MAX);
++	let mut last = exhausted.open(1, 1, 5, Flow::Egress).expect("max generation");
++	assert_eq!(last.receipt().generation(), u64::MAX);
++	let done = last.notice(5).expect("release max");
++	exhausted.release_notice(done);
++	assert_eq!(exhausted.residue(), 1_000);
++	assert!(exhausted.open(1, 1, 5, Flow::Egress).is_none(), "an exhausted slot is not generation 0");
++	println!("same_slot stale_ignored=1 generation_max_retired=1 foreign_unrefunded=1");
 +}
 +
 +fn hold_terminal(book_adapter: &Arc<dyn Reserve>, gate: &Arc<AtomicU8>, len: usize) -> crate::coding::Terminal<Pipe> {
@@ -803,11 +1126,13 @@ index 000000000..3fe694644
 +	account: u64,
 +	range: u64,
 +	flow: Flow,
++	reserved: u64,
 +	remaining: u64,
 +}
 +
 +struct Obs {
 +	generation: u64,
++	retired: bool,
 +	live: Option<Live>,
 +}
 +
@@ -828,6 +1153,7 @@ index 000000000..3fe694644
 +	egress: u64,
 +	datagram_ingress: u64,
 +	datagram_egress: u64,
++	issuer: IssuerId,
 +}
 +
 +/// Process-owned account book. Clone shares the same `Arc`. Dropping a [`Session`]
@@ -836,6 +1162,7 @@ index 000000000..3fe694644
 +pub struct Accounts {
 +	cap: u64,
 +	max_sessions: usize,
++	issuer: PermitIssuer,
 +	book: Arc<Mutex<Book>>,
 +}
 +
@@ -857,9 +1184,11 @@ index 000000000..3fe694644
 +	}
 +
 +	fn with_pulls(cap: u64, max_slots: usize, max_sessions: usize) -> Self {
++		let issuer = PermitIssuer::new();
 +		Self {
 +			cap,
 +			max_sessions,
++			issuer: issuer.clone(),
 +			book: Arc::new(Mutex::new(Book {
 +				ops: HashMap::new(),
 +				pulls: Vec::new(),
@@ -870,6 +1199,7 @@ index 000000000..3fe694644
 +				observation: (0..max_slots)
 +					.map(|_| Obs {
 +						generation: 1,
++						retired: false,
 +						live: None,
 +					})
 +					.collect(),
@@ -881,8 +1211,13 @@ index 000000000..3fe694644
 +				egress: 0,
 +				datagram_ingress: 0,
 +				datagram_egress: 0,
++				issuer: issuer.id(),
 +			})),
 +		}
++	}
++
++	pub fn issuer(&self) -> IssuerId {
++		self.issuer.id()
 +	}
 +
 +	/// Disposable observer. Dropping it leaves this book in place.
@@ -909,6 +1244,7 @@ index 000000000..3fe694644
 +		book.residue = book.cap.min(book.residue.saturating_add(credit));
 +	}
 +	pub fn receipts(&self) -> Vec<Receipt> {
++		let issuer = self.issuer.id();
 +		let book = self.book.lock().expect("book");
 +		book.observation
 +			.iter()
@@ -916,12 +1252,13 @@ index 000000000..3fe694644
 +			.filter_map(|(index, slot)| {
 +				let live = slot.live.as_ref()?;
 +				Some(Receipt::observed(
++					issuer,
 +					index as u32,
 +					live.generation,
 +					live.account,
 +					live.range,
 +					live.flow,
-+					live.remaining,
++					live.reserved,
 +				))
 +			})
 +			.collect()
@@ -932,7 +1269,7 @@ index 000000000..3fe694644
 +		if len > book.residue {
 +			return None;
 +		}
-+		let index = book.observation.iter().position(|slot| slot.live.is_none())?;
++		let index = book.observation.iter().position(|slot| !slot.retired && slot.live.is_none())?;
 +		let generation = book.observation[index].generation;
 +		book.residue -= len;
 +		book.observation[index].live = Some(Live {
@@ -940,14 +1277,29 @@ index 000000000..3fe694644
 +			account,
 +			range,
 +			flow,
++			reserved: len,
 +			remaining: len,
 +		});
-+		Some(Permit::mint(index as u32, generation, account, range, len, flow))
++		Some(self.issuer.issue(index as u32, generation, account, range, len, flow))
 +	}
 +
-+	fn commit(&self, receipt: &Receipt, len: u64) {
-+		self.bump(receipt, len, Kind::Commit);
++	fn apply(&self, notice: Notice, kind: Kind) {
++		self.bump(notice.receipt(), notice.amount(), kind);
 +	}
++	fn commit(&self, notice: Notice) {
++		self.apply(notice, Kind::Commit);
++	}
++	fn settle_notice(&self, notice: Notice) {
++		self.apply(notice, Kind::Settle);
++	}
++	fn release_notice(&self, notice: Notice) {
++		self.apply(notice, Kind::Release);
++	}
++	fn park_notice(&self, notice: Notice) {
++		let mut book = self.book.lock().expect("book");
++		book.abandon(notice.receipt());
++	}
++
 +	fn settle_receipt(&self, receipt: &Receipt, len: u64) {
 +		self.bump(receipt, len, Kind::Settle);
 +	}
@@ -958,6 +1310,14 @@ index 000000000..3fe694644
 +		let mut book = self.book.lock().expect("book");
 +		book.abandon(receipt);
 +	}
++
++	fn force_slot(&self, index: usize, generation: u64) {
++		let mut book = self.book.lock().expect("book");
++		let slot = &mut book.observation[index];
++		assert!(slot.live.is_none());
++		slot.generation = generation;
++		slot.retired = false;
++	}
 +}
 +
 +struct Adapter {
@@ -965,20 +1325,23 @@ index 000000000..3fe694644
 +}
 +
 +impl Reserve for Adapter {
++	fn issuer(&self) -> IssuerId {
++		self.accounts.issuer()
++	}
 +	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
 +		self.accounts.open(account, range, len, flow)
 +	}
-+	fn commit(&self, receipt: &Receipt, len: u64) {
-+		self.accounts.commit(receipt, len);
++	fn commit(&self, notice: Notice) {
++		self.accounts.commit(notice);
 +	}
-+	fn settle(&self, receipt: &Receipt, len: u64) {
-+		self.accounts.settle_receipt(receipt, len);
++	fn settle(&self, notice: Notice) {
++		self.accounts.settle_notice(notice);
 +	}
-+	fn release(&self, receipt: &Receipt, len: u64) {
-+		self.accounts.release_receipt(receipt, len);
++	fn release(&self, notice: Notice) {
++		self.accounts.release_notice(notice);
 +	}
-+	fn park(&self, receipt: &Receipt) {
-+		self.accounts.park_receipt(receipt);
++	fn park(&self, notice: Notice) {
++		self.accounts.park_notice(notice);
 +	}
 +	fn begin_pull(&self, _account: u64) -> bool {
 +		true
@@ -1067,6 +1430,9 @@ index 000000000..3fe694644
 +}
 +
 +impl Reserve for Ledger {
++	fn issuer(&self) -> IssuerId {
++		self.accounts.issuer()
++	}
 +	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
 +		self.guard();
 +		let result = (|| {
@@ -1079,24 +1445,24 @@ index 000000000..3fe694644
 +		result
 +	}
 +
-+	fn commit(&self, receipt: &Receipt, len: u64) {
++	fn commit(&self, notice: Notice) {
 +		self.guard();
-+		self.accounts.commit(receipt, len);
++		self.accounts.commit(notice);
 +		self.unguard();
 +	}
-+	fn settle(&self, receipt: &Receipt, len: u64) {
++	fn settle(&self, notice: Notice) {
 +		self.guard();
-+		self.accounts.settle_receipt(receipt, len);
++		self.accounts.settle_notice(notice);
 +		self.unguard();
 +	}
-+	fn release(&self, receipt: &Receipt, len: u64) {
++	fn release(&self, notice: Notice) {
 +		self.guard();
-+		self.accounts.release_receipt(receipt, len);
++		self.accounts.release_notice(notice);
 +		self.unguard();
 +	}
-+	fn park(&self, receipt: &Receipt) {
++	fn park(&self, notice: Notice) {
 +		self.guard();
-+		self.accounts.park_receipt(receipt);
++		self.accounts.park_notice(notice);
 +		self.unguard();
 +	}
 +	fn refuse(&self, account: u64) {
@@ -1149,23 +1515,41 @@ index 000000000..3fe694644
 +}
 +
 +impl Book {
++	fn same(issuer: IssuerId, live: &Live, receipt: &Receipt) -> bool {
++		receipt.issuer() == issuer
++			&& live.generation == receipt.generation()
++			&& live.account == receipt.account()
++			&& live.range == receipt.range()
++			&& live.flow == receipt.flow()
++			&& live.reserved == receipt.len()
++	}
++
++	fn advance(slot: &mut Obs) {
++		slot.live = None;
++		match slot.generation.checked_add(1) {
++			Some(next) => slot.generation = next,
++			None => slot.retired = true,
++		}
++	}
++
 +	fn abandon(&mut self, receipt: &Receipt) {
++		let issuer = self.issuer;
 +		let Some(slot) = self.observation.get_mut(receipt.slot() as usize) else {
 +			return;
 +		};
 +		let Some(live) = slot.live.as_ref() else {
 +			return;
 +		};
-+		if live.generation != receipt.generation() || live.account != receipt.account() {
++		if !Self::same(issuer, live, receipt) {
 +			return;
 +		}
 +		let remaining = live.remaining;
-+		slot.live = None;
-+		slot.generation = slot.generation.wrapping_add(1);
++		Self::advance(slot);
 +		self.debt = self.debt.saturating_add(remaining);
 +	}
 +
 +	fn bump(&mut self, receipt: &Receipt, len: u64, kind: Kind) -> bool {
++		let issuer = self.issuer;
 +		let index = receipt.slot() as usize;
 +		let (flow, done) = {
 +			let Some(slot) = self.observation.get_mut(index) else {
@@ -1174,7 +1558,7 @@ index 000000000..3fe694644
 +			let Some(live) = slot.live.as_mut() else {
 +				return false;
 +			};
-+			if live.generation != receipt.generation() || live.account != receipt.account() || len > live.remaining {
++			if !Self::same(issuer, live, receipt) || len > live.remaining {
 +				return false;
 +			}
 +			live.remaining -= len;
@@ -1197,8 +1581,7 @@ index 000000000..3fe694644
 +			}
 +		}
 +		if done {
-+			self.observation[index].live = None;
-+			self.observation[index].generation = self.observation[index].generation.wrapping_add(1);
++			Self::advance(&mut self.observation[index]);
 +		}
 +		true
 +	}
@@ -1329,7 +1712,7 @@ index b665c7a9f..9d68d2286 100644
  #[cfg(feature = "async")]
  mod request_stream;
 diff --git a/rs/moq-net/src/ietf/publisher.rs b/rs/moq-net/src/ietf/publisher.rs
-index 4bb8b07bc..7278d2135 100644
+index 4bb8b07bc..1875ded74 100644
 --- a/rs/moq-net/src/ietf/publisher.rs
 +++ b/rs/moq-net/src/ietf/publisher.rs
 @@ -7092,6 +7092,12 @@ impl TrackServe {
@@ -1338,7 +1721,7 @@ index 4bb8b07bc..7278d2135 100644
  			};
 +			let n = datagram.payload.len() as u64;
 +			let meter = forward.stats.meter();
-+			let Some(permit) = meter.reserve(datagram.sequence, n, crate::stats::Flow::DatagramEgress) else {
++			let Some(mut permit) = meter.reserve(datagram.sequence, n, crate::stats::Flow::DatagramEgress) else {
 +				meter.refuse();
 +				return;
 +			};
@@ -1351,9 +1734,9 @@ index 4bb8b07bc..7278d2135 100644
  			if sent {
 -				forward.stats.meter().datagram(datagram.payload.len() as u64);
 +				meter.datagram(n);
-+				meter.commit(permit.receipt(), n);
++				meter.commit(&mut permit, n);
 +			} else {
-+				meter.release(permit.receipt(), n);
++				meter.release(&mut permit, n);
  			}
  		}
  	}
@@ -1445,7 +1828,7 @@ index ab1c5e051..c1be9b9f4 100644
  pub use publisher::CoverageBench;
  #[cfg(feature = "async")]
 diff --git a/rs/moq-net/src/lite/publisher.rs b/rs/moq-net/src/lite/publisher.rs
-index 51dd6d76a..ca6d52b34 100644
+index 51dd6d76a..5fc4d41b8 100644
 --- a/rs/moq-net/src/lite/publisher.rs
 +++ b/rs/moq-net/src/lite/publisher.rs
 @@ -2868,8 +2868,17 @@ impl DatagramSend {
@@ -1454,16 +1837,16 @@ index 51dd6d76a..ca6d52b34 100644
  		};
 +		let n = size as u64;
 +		let meter = self.stats.meter();
-+		let Some(permit) = meter.reserve(sequence, n, crate::stats::Flow::DatagramEgress) else {
++		let Some(mut permit) = meter.reserve(sequence, n, crate::stats::Flow::DatagramEgress) else {
 +			meter.refuse();
 +			return Err(Error::Cancel);
 +		};
  		if self.session.send_datagram(body, options).is_ok() {
 -			self.stats.meter().datagram(size as u64);
 +			meter.datagram(n);
-+			meter.commit(permit.receipt(), n);
++			meter.commit(&mut permit, n);
 +		} else {
-+			meter.release(permit.receipt(), n);
++			meter.release(&mut permit, n);
  		}
  		Ok(())
  	}
@@ -1522,7 +1905,7 @@ index 9f091cef2..b2f2c4e0b 100644
  		self
  	}
 diff --git a/rs/moq-net/src/model/datagram.rs b/rs/moq-net/src/model/datagram.rs
-index fe4002396..ead7a0e12 100644
+index fe4002396..f0771eec7 100644
 --- a/rs/moq-net/src/model/datagram.rs
 +++ b/rs/moq-net/src/model/datagram.rs
 @@ -302,19 +302,19 @@ impl Producer {
@@ -1569,7 +1952,7 @@ index fe4002396..ead7a0e12 100644
 +		let n = datagram.payload.len() as u64;
 +		let range = datagram.sequence;
 +		let meter = self.stats.meter();
-+		let Some(permit) = meter.reserve(range, n, crate::stats::Flow::DatagramIngress) else {
++		let Some(mut permit) = meter.reserve(range, n, crate::stats::Flow::DatagramIngress) else {
 +			meter.refuse();
 +			return Err(Error::Cancel);
 +		};
@@ -1581,13 +1964,13 @@ index fe4002396..ead7a0e12 100644
 +				drop(state);
 +				drop(_model);
 +				meter.datagram(n);
-+				meter.commit(permit.receipt(), n);
++				meter.commit(&mut permit, n);
 +				Ok(())
 +			}
 +			Err(err) => {
 +				drop(state);
 +				drop(_model);
-+				meter.release(permit.receipt(), n);
++				meter.release(&mut permit, n);
 +				Err(err)
 +			}
 +		}
@@ -1621,13 +2004,13 @@ index fe4002396..ead7a0e12 100644
 -			self.stats.meter().datagram(datagram.payload.len() as u64);
 +			let n = datagram.payload.len() as u64;
 +			let meter = self.stats.meter();
-+			let Some(permit) = meter.reserve(datagram.sequence, n, crate::stats::Flow::DatagramEgress) else {
++			let Some(mut permit) = meter.reserve(datagram.sequence, n, crate::stats::Flow::DatagramEgress) else {
 +				meter.refuse();
 +				return Poll::Ready(Err(Error::Cancel));
 +			};
 +			self.cursor = index + 1;
 +			meter.datagram(n);
-+			meter.commit(permit.receipt(), n);
++			meter.commit(&mut permit, n);
 +			return Poll::Ready(Ok(Some(datagram)));
  		}
 +		self.cursor = index + 1;
@@ -1635,7 +2018,7 @@ index fe4002396..ead7a0e12 100644
  	}
  
 diff --git a/rs/moq-net/src/model/frame.rs b/rs/moq-net/src/model/frame.rs
-index 89ef4065f..03845c2de 100644
+index 89ef4065f..62daa74b3 100644
 --- a/rs/moq-net/src/model/frame.rs
 +++ b/rs/moq-net/src/model/frame.rs
 @@ -1377,9 +1377,28 @@ impl Producer {
@@ -1646,24 +2029,24 @@ index 89ef4065f..03845c2de 100644
 -		self.stats.bytes(len as u64);
 -		self.buf.write_chunk(chunk)
 +		let range = self.buf.written(Ordering::Acquire) as u64;
-+		let Some(permit) = self.stats.reserve(range, len as u64, crate::stats::Flow::Ingress) else {
++		let Some(mut permit) = self.stats.reserve(range, len as u64, crate::stats::Flow::Ingress) else {
 +			self.stats.refuse();
 +			return Err(Error::Cancel);
 +		};
 +		#[cfg(feature = "hook-spike")]
 +		if crate::stats::take_chunk_fault() {
-+			self.stats.release(permit.receipt(), len as u64);
++			self.stats.release(&mut permit, len as u64);
 +			return Err(Error::ProtocolViolation);
 +		}
 +		match self.buf.write_chunk(chunk) {
 +			Ok(()) => {
 +				// Stats stay a counter. The hook commits only after the chunk lands.
 +				self.stats.bytes(len as u64);
-+				self.stats.commit(permit.receipt(), len as u64);
++				self.stats.commit(&mut permit, len as u64);
 +				Ok(())
 +			}
 +			Err(err) => {
-+				self.stats.release(permit.receipt(), len as u64);
++				self.stats.release(&mut permit, len as u64);
 +				Err(err)
 +			}
 +		}
@@ -1671,7 +2054,7 @@ index 89ef4065f..03845c2de 100644
  
  	/// Poll until the group's writer may take more of this frame from upstream, at most
 diff --git a/rs/moq-net/src/model/group.rs b/rs/moq-net/src/model/group.rs
-index 585ecf929..1d911e984 100644
+index 585ecf929..6c9715a46 100644
 --- a/rs/moq-net/src/model/group.rs
 +++ b/rs/moq-net/src/model/group.rs
 @@ -1818,6 +1818,7 @@ impl Producer {
@@ -1690,7 +2073,7 @@ index 585ecf929..1d911e984 100644
 +		drop(state);
 +		drop(track);
 +		drop(_model);
-+		let Some(permit) = self.stats.reserve(range, size, crate::stats::Flow::Ingress) else {
++		let Some(mut permit) = self.stats.reserve(range, size, crate::stats::Flow::Ingress) else {
 +			self.stats.refuse();
 +			return Err(Error::Cancel);
 +		};
@@ -1699,14 +2082,14 @@ index 585ecf929..1d911e984 100644
 +			Ok(state) => state,
 +			Err(err) => {
 +				drop(_model);
-+				self.stats.release(permit.receipt(), size);
++				self.stats.release(&mut permit, size);
 +				return Err(err);
 +			}
 +		};
 +		if state.next_index as u64 != range || state.outcome.frames().is_some() {
 +			drop(state);
 +			drop(_model);
-+			self.stats.release(permit.receipt(), size);
++			self.stats.release(&mut permit, size);
 +			return Err(Error::Cancel);
 +		}
  		let inflated = if state.flate.is_some() { inflated } else { 0 };
@@ -1723,7 +2106,7 @@ index 585ecf929..1d911e984 100644
 -			return Err(self.abort_conflict(state, err));
 +			let err = self.abort_conflict(state, err);
 +			drop(_model);
-+			self.stats.release(permit.receipt(), size);
++			self.stats.release(&mut permit, size);
 +			return Err(err);
  		}
  		let now = state.commit(entry);
@@ -1752,7 +2135,7 @@ index 585ecf929..1d911e984 100644
 -		// Ingress payload: one whole frame written.
  		self.stats.frames(1);
  		self.stats.bytes(size);
-+		self.stats.commit(permit.receipt(), size);
++		self.stats.commit(&mut permit, size);
  		Ok(())
  	}
  
@@ -1907,7 +2290,7 @@ index 2da1a0835..f3616e63b 100644
  		match kio::Task::poll(&mut fetching, waiter) {
  			Poll::Pending => {
 diff --git a/rs/moq-net/src/stats.rs b/rs/moq-net/src/stats.rs
-index e386215fb..d6139fced 100644
+index e386215fb..c37c97472 100644
 --- a/rs/moq-net/src/stats.rs
 +++ b/rs/moq-net/src/stats.rs
 @@ -1058,7 +1058,7 @@ impl Registry {
@@ -1929,7 +2312,7 @@ index e386215fb..d6139fced 100644
  			inner: Some(SendCell::new(Arc::new(SessionInner {
  				registry: self.stats.clone(),
  				connected: matches!(context, Context::Session),
-@@ -1463,6 +1466,231 @@ impl Side {
+@@ -1463,6 +1466,320 @@ impl Side {
  /// [`Session::default`] is the no-op context (disabled registry / untagged caller):
  /// every bump reached through it is silently dropped, so a handle can hold one
  /// unconditionally instead of threading an `Option`.
@@ -1946,10 +2329,63 @@ index e386215fb..d6139fced 100644
 +	DatagramEgress,
 +}
 +
-+/// Immutable facts an observer may copy for bookkeeping. A receipt cannot reserve,
-+/// settle, or free a slot. The live ticket is addressed by account, slot, and generation.
++/// Identity of one [`PermitIssuer`]. Copied onto each permit that issuer stamps.
++/// Equality is the issuer allocation. It is not a signature and not a historical id.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++pub struct IssuerId(usize);
++
++/// Opaque issuer owned by an account book. The private `Arc` is the identity.
++/// Issuing a [`Permit`] does not reserve quota; the book that owns this issuer does.
++#[derive(Clone, Debug)]
++pub struct PermitIssuer {
++	seal: Arc<IssuerSeal>,
++}
++
++#[derive(Debug)]
++struct IssuerSeal;
++
++impl PermitIssuer {
++	/// A new issuer. Two books do not share one.
++	pub fn new() -> Self {
++		Self { seal: Arc::new(IssuerSeal) }
++	}
++
++	/// The id stamped on permits from [`Self::issue`].
++	pub fn id(&self) -> IssuerId {
++		IssuerId(Arc::as_ptr(&self.seal) as usize)
++	}
++
++	/// Move-only permit for one live slot. `generation` is that slot's current generation.
++	pub fn issue(&self, slot: u32, generation: u64, account: u64, range: u64, len: u64, flow: Flow) -> Permit {
++		Permit {
++			receipt: Receipt {
++				issuer: self.id(),
++				slot,
++				generation,
++				tracked: true,
++				account,
++				range,
++				flow,
++				len,
++			},
++			remaining: len,
++		}
++	}
++}
++
++impl Default for PermitIssuer {
++	fn default() -> Self {
++		Self::new()
++	}
++}
++
++/// Immutable identity an observer may copy. A receipt is not a capability: it cannot
++/// reserve, settle, release, or park. Repeat callbacks need a [`Notice`] taken from
++/// the permit that owns the private remainder. A public callback that only sees a
++/// receipt is not safe against a hostile plugin.
 +#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 +pub struct Receipt {
++	issuer: IssuerId,
 +	slot: u32,
 +	generation: u64,
 +	tracked: bool,
@@ -1960,8 +2396,17 @@ index e386215fb..d6139fced 100644
 +}
 +
 +impl Receipt {
-+	pub(crate) fn observed(slot: u32, generation: u64, account: u64, range: u64, flow: Flow, len: u64) -> Self {
++	pub(crate) fn observed(
++		issuer: IssuerId,
++		slot: u32,
++		generation: u64,
++		account: u64,
++		range: u64,
++		flow: Flow,
++		len: u64,
++	) -> Self {
 +		Self {
++			issuer,
 +			slot,
 +			generation,
 +			tracked: true,
@@ -1970,6 +2415,11 @@ index e386215fb..d6139fced 100644
 +			flow,
 +			len,
 +		}
++	}
++
++	/// Issuer that stamped this identity. A foreign book must not honor it.
++	pub fn issuer(&self) -> IssuerId {
++		self.issuer
 +	}
 +
 +	pub fn account(&self) -> u64 {
@@ -1992,7 +2442,8 @@ index e386215fb..d6139fced 100644
 +		self.generation
 +	}
 +
-+	pub(crate) fn slot(&self) -> u32 {
++	/// Observation slot this identity names.
++	pub fn slot(&self) -> u32 {
 +		self.slot
 +	}
 +
@@ -2015,6 +2466,7 @@ index e386215fb..d6139fced 100644
 +	pub(crate) fn untracked() -> Self {
 +		Self {
 +			receipt: Receipt {
++				issuer: IssuerId(0),
 +				slot: 0,
 +				generation: 0,
 +				tracked: false,
@@ -2027,38 +2479,49 @@ index e386215fb..d6139fced 100644
 +		}
 +	}
 +
-+	/// Mint a tracked permit for one live observation slot.
-+	/// The account book is the only caller. There is no public id constructor.
-+	pub(crate) fn mint(slot: u32, generation: u64, account: u64, range: u64, len: u64, flow: Flow) -> Self {
-+		Self {
-+			receipt: Receipt {
-+				slot,
-+				generation,
-+				tracked: true,
-+				account,
-+				range,
-+				flow,
-+				len,
-+			},
-+			remaining: len,
-+		}
-+	}
-+
-+	/// Bookkeeping view. Cloning the receipt does not clone the permit.
++	/// Bookkeeping view. Copying the receipt does not copy the permit or its remainder.
 +	pub fn receipt(&self) -> &Receipt {
 +		&self.receipt
 +	}
 +
-+	/// Spend up to `len` of this owner's private remainder. The returned amount is
-+	/// what a settle, release, or park may report. Further calls see the reduced remainder.
-+	pub(crate) fn spend(&mut self, len: u64) -> u64 {
-+		let take = len.min(self.remaining);
-+		self.remaining -= take;
-+		take
++	/// Bytes this owner has not yet turned into a [`Notice`].
++	pub fn remaining(&self) -> u64 {
++		self.remaining
 +	}
 +
-+	pub(crate) fn remaining(&self) -> u64 {
-+		self.remaining
++	/// Consume up to `len` of the private remainder as one notice.
++	/// `None` when nothing remains. The same bytes cannot be noticed twice.
++	/// A [`Receipt`] has no constructor for this.
++	pub fn notice(&mut self, len: u64) -> Option<Notice> {
++		if len == 0 || len > self.remaining {
++			return None;
++		}
++		self.remaining -= len;
++		Some(Notice {
++			receipt: self.receipt,
++			amount: len,
++		})
++	}
++}
++
++/// One consumed slice of a [`Permit`]. Not [`Clone`]. Deliver it to the issuer
++/// that stamped it. A copied [`Receipt`] is not this value. Handing it to a
++/// foreign book drops it and refunds nothing.
++#[derive(Debug)]
++pub struct Notice {
++	receipt: Receipt,
++	amount: u64,
++}
++
++impl Notice {
++	/// Identity of the reservation this slice was taken from.
++	pub fn receipt(&self) -> &Receipt {
++		&self.receipt
++	}
++
++	/// Bytes this slice reports. Never more than the permit still held when it was taken.
++	pub fn amount(&self) -> u64 {
++		self.amount
 +	}
 +}
 +
@@ -2104,17 +2567,26 @@ index e386215fb..d6139fced 100644
 +///
 +/// Object-safe and `&self` only. It must not hold the [`Session`] that holds it.
 +/// Calls run outside the model lock. A `None` reserve rejects the whole chunk.
-+pub trait Reserve: Send + Sync {
++///
++/// A [`Notice`] is the capability. A [`Receipt`] is not authorization to call
++/// these again. The meter accepts a notice only when its issuer is [`Self::issuer`]
++/// and the session account matches. A foreign notice is dropped with no refund.
++/// The book still checks issuer, account, range, flow, length, slot, and generation
++/// against the live reservation. A hostile plugin that holds only a receipt cannot
++/// build a notice.
++pub trait Reserve: Send + Sync + std::panic::RefUnwindSafe {
++	/// Issuer this book stamps onto permits. Notices from any other issuer are foreign.
++	fn issuer(&self) -> IssuerId;
 +	/// Hold `len` bytes. `None` refuses. The returned permit moves to the caller.
 +	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit>;
 +	/// The reserved permit was accepted into the model.
-+	fn commit(&self, receipt: &Receipt, len: u64);
-+	/// `len` bytes of this permit were delivered.
-+	fn settle(&self, receipt: &Receipt, len: u64);
-+	/// `len` bytes of this permit will not be sent. Not used for FIN or drop.
-+	fn release(&self, receipt: &Receipt, len: u64);
++	fn commit(&self, notice: Notice);
++	/// Bytes of this permit were delivered.
++	fn settle(&self, notice: Notice);
++	/// Bytes of this permit will not be sent. Not used for FIN or drop.
++	fn release(&self, notice: Notice);
 +	/// The observer is abandoning the remainder. Not a refund and not a settle.
-+	fn park(&self, _receipt: &Receipt) {}
++	fn park(&self, _notice: Notice) {}
 +	/// A reserve just refused `account`, after the model locks were dropped.
 +	fn refuse(&self, _account: u64) {}
 +	/// One subscribe or fetch wants a slot. False refuses before exposure.
@@ -2161,7 +2633,7 @@ index e386215fb..d6139fced 100644
  #[derive(Clone, Default)]
  pub struct Session {
  	/// `None` for the no-op context (disabled registry or a `default()` handle).
-@@ -1471,6 +1699,12 @@ pub struct Session {
+@@ -1471,6 +1788,12 @@ pub struct Session {
  	/// holding a context would repeat that recursive Send proof; [`SendCell`]
  	/// checks it once here.
  	inner: Option<SendCell<Arc<SessionInner>>>,
@@ -2174,7 +2646,7 @@ index e386215fb..d6139fced 100644
  }
  
  /// Which peak a [`Session::hold`] raises.
-@@ -1537,6 +1771,28 @@ struct Viewer {
+@@ -1537,6 +1860,28 @@ struct Viewer {
  }
  
  impl Session {
@@ -2203,7 +2675,7 @@ index e386215fb..d6139fced 100644
  	#[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
  	pub(crate) fn control(&self, class: Message, bytes: usize, received: bool) {
  		let Some(inner) = &self.inner else { return };
-@@ -1682,7 +1938,16 @@ impl Session {
+@@ -1682,7 +2027,16 @@ impl Session {
  
  	fn scope(&self, path: impl Into<Path>, side: Side) -> Scope {
  		let Some(inner) = &self.inner else {
@@ -2221,7 +2693,7 @@ index e386215fb..d6139fced 100644
  		};
  		let path = path.into();
  		let resolved = inner.resolve(&path);
-@@ -1778,10 +2043,41 @@ impl Drop for SessionInner {
+@@ -1778,15 +2132,53 @@ impl Drop for SessionInner {
  
  /// Payload bump handle carried by the group and frame model handles. Cheap to
  /// clone (an `Option<Arc>` plus a `Side`); empty when the broadcast is untracked.
@@ -2265,7 +2737,19 @@ index e386215fb..d6139fced 100644
  	side: Side,
  	/// Set once a wire writer took over the payload counts, see [`Self::delegate`].
  	delegated: bool,
-@@ -1812,6 +2108,81 @@ impl Meter {
+ }
+ 
++enum Forward {
++	Commit,
++	Settle,
++	Release,
++	Park,
++}
++
+ impl Meter {
+ 	fn counters(&self) -> Option<&Counters> {
+ 		self.counters.as_ref().map(|c| self.side.counters(c))
+@@ -1812,6 +2204,93 @@ impl Meter {
  		}
  	}
  
@@ -2298,40 +2782,52 @@ index e386215fb..d6139fced 100644
 +		self.hook().unwrap().reserve(self.account(), range, len, flow)
 +	}
 +
-+	pub(crate) fn commit(&self, receipt: &Receipt, len: u64) {
-+		if len == 0 || !receipt.tracked() || self.delegated {
++	/// True when this meter may hand `len` of `receipt` to its hook.
++	/// A mismatch returns false and the caller must not refund.
++	fn accepts(&self, hook: &Arc<dyn Reserve>, receipt: &Receipt, len: u64) -> bool {
++		receipt.tracked()
++			&& len > 0
++			&& len <= receipt.len()
++			&& receipt.issuer() == hook.issuer()
++			&& receipt.account() == self.account()
++	}
++
++	fn forward(&self, permit: &mut Permit, len: u64, kind: Forward) {
++		if len == 0 || self.delegated || !permit.receipt().tracked() {
 +			return;
 +		}
-+		if let Some(hook) = self.hook() {
-+			hook.commit(receipt, len);
++		let Some(hook) = self.hook().cloned() else {
++			return;
++		};
++		if !self.accepts(&hook, permit.receipt(), len) {
++			return;
++		}
++		let Some(notice) = permit.notice(len) else {
++			return;
++		};
++		match kind {
++			Forward::Commit => hook.commit(notice),
++			Forward::Settle => hook.settle(notice),
++			Forward::Release => hook.release(notice),
++			Forward::Park => hook.park(notice),
 +		}
 +	}
 +
-+	pub(crate) fn settle(&self, receipt: &Receipt, len: u64) {
-+		if len == 0 || !receipt.tracked() || self.delegated {
-+			return;
-+		}
-+		if let Some(hook) = self.hook() {
-+			hook.settle(receipt, len);
-+		}
++	pub(crate) fn commit(&self, permit: &mut Permit, len: u64) {
++		self.forward(permit, len, Forward::Commit);
 +	}
 +
-+	pub(crate) fn release(&self, receipt: &Receipt, len: u64) {
-+		if len == 0 || !receipt.tracked() || self.delegated {
-+			return;
-+		}
-+		if let Some(hook) = self.hook() {
-+			hook.release(receipt, len);
-+		}
++	pub(crate) fn settle(&self, permit: &mut Permit, len: u64) {
++		self.forward(permit, len, Forward::Settle);
 +	}
 +
-+	pub(crate) fn park(&self, receipt: &Receipt) {
-+		if !receipt.tracked() || self.delegated {
-+			return;
-+		}
-+		if let Some(hook) = self.hook() {
-+			hook.park(receipt);
-+		}
++	pub(crate) fn release(&self, permit: &mut Permit, len: u64) {
++		self.forward(permit, len, Forward::Release);
++	}
++
++	pub(crate) fn park(&self, permit: &mut Permit) {
++		let left = permit.remaining();
++		self.forward(permit, left, Forward::Park);
 +	}
 +
 +	/// Tell the hook a reserve was refused. Call only after dropping model locks.
@@ -2347,7 +2843,7 @@ index e386215fb..d6139fced 100644
  	/// Bump `groups` once (a group delivered/consumed on this side).
  	pub(crate) fn group(&self) {
  		if let Some(counters) = self.counters() {
-@@ -1845,7 +2216,7 @@ impl Meter {
+@@ -1845,7 +2324,7 @@ impl Meter {
  	/// handle was tagged. A caller holding a count that has to land exactly once can
  	/// keep it rather than drop it into an untagged meter.
  	pub(crate) fn is_tracked(&self) -> bool {
@@ -2356,7 +2852,7 @@ index e386215fb..d6139fced 100644
  	}
  
  	/// Bump `inflated` by `n`, bytes a plain read inflated from a compressed group.
-@@ -1874,13 +2245,14 @@ impl Meter {
+@@ -1874,13 +2353,14 @@ impl Meter {
  	}
  
  	fn session_bytes(&self, n: u64) {
@@ -2377,7 +2873,7 @@ index e386215fb..d6139fced 100644
  	}
  }
  
-@@ -1890,10 +2262,16 @@ impl Meter {
+@@ -1890,10 +2370,16 @@ impl Meter {
  /// Offsets are the stream's. A frame's bytes count as they are delivered, and the frame once
  /// its last byte is.
  #[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
@@ -2396,7 +2892,7 @@ index e386215fb..d6139fced 100644
  	/// The stream offset billed through.
  	through: u64,
  }
-@@ -1910,7 +2288,25 @@ impl Delivery {
+@@ -1910,7 +2396,25 @@ impl Delivery {
  
  	/// A frame whose payload is the stream's `start..start + size`, after every earlier one.
  	pub(crate) fn frame(&mut self, start: u64, size: u64) {
@@ -2423,7 +2919,7 @@ index e386215fb..d6139fced 100644
  	}
  
  	/// Whether a frame's payload the stream took before offset `written` waits on delivery.
-@@ -1928,8 +2324,8 @@ impl Delivery {
+@@ -1928,8 +2432,8 @@ impl Delivery {
  		self.frames
  			.iter()
  			.rev()
@@ -2434,7 +2930,7 @@ index e386215fb..d6139fced 100644
  	}
  
  	/// Bill the payload before stream offset `through`, which never goes back.
-@@ -1938,9 +2334,14 @@ impl Delivery {
+@@ -1938,9 +2442,12 @@ impl Delivery {
  			return;
  		}
  		let (mut bytes, mut frames) = (0, 0);
@@ -2443,16 +2939,14 @@ index e386215fb..d6139fced 100644
 -			if end > through {
 +		while let Some(frame) = self.frames.front_mut() {
 +			let covered = frame.end.min(through).saturating_sub(frame.start.max(self.through));
-+			let spent = frame.permit.spend(covered);
-+			if spent > 0 {
-+				self.meter.settle(frame.permit.receipt(), spent);
-+			}
-+			bytes += spent;
++			// Covered payload is the registry counter. Quota spend is separate and may be zero.
++			bytes += covered;
++			self.meter.settle(&mut frame.permit, covered);
 +			if frame.end > through {
  				break;
  			}
  			frames += 1;
-@@ -1950,6 +2351,38 @@ impl Delivery {
+@@ -1950,6 +2457,31 @@ impl Delivery {
  		self.meter.frames(frames);
  		self.meter.bytes(bytes);
  	}
@@ -2467,10 +2961,7 @@ index e386215fb..d6139fced 100644
 +				continue;
 +			}
 +			let tail = frame.end.saturating_sub(frame.start.max(written));
-+			let spent = frame.permit.spend(tail);
-+			if spent > 0 {
-+				self.meter.release(frame.permit.receipt(), spent);
-+			}
++			self.meter.release(&mut frame.permit, tail);
 +			if frame.start < written {
 +				frame.end = written;
 +				self.frames.push_back(frame);
@@ -2481,17 +2972,13 @@ index e386215fb..d6139fced 100644
 +	/// Keep every unsettled remainder addressable. Drop does not refund it.
 +	pub(crate) fn park(&mut self) {
 +		for mut frame in self.frames.drain(..) {
-+			let left = frame.permit.remaining();
-+			if left > 0 {
-+				let _spent = frame.permit.spend(left);
-+				self.meter.park(frame.permit.receipt());
-+			}
++			self.meter.park(&mut frame.permit);
 +		}
 +	}
  }
  
  /// The payload of a track a reader counts as it delivers it onward, rather than as it reads it.
-@@ -1980,6 +2413,16 @@ impl Bill {
+@@ -1980,6 +2512,16 @@ impl Bill {
  	}
  }
  
@@ -2508,7 +2995,7 @@ index e386215fb..d6139fced 100644
  /// A per-`(broadcast, side)` scope, carried by the broadcast and track model
  /// handles. Created by a tagged origin at the broadcast handoff; hands out
  /// [`Meter`]s for the payload path and RAII guards for the subscription / announce
-@@ -2054,12 +2497,39 @@ impl Scope {
+@@ -2054,12 +2596,39 @@ impl Scope {
  			.map(|inner| inner.traffic.clone());
  		Meter {
  			counters,
@@ -2549,7 +3036,7 @@ index e386215fb..d6139fced 100644
  	/// Hand the payload counts of the meters this scope hands out from now on to the returned
  	/// [`Bill`].
  	pub(crate) fn bill(&mut self) -> Bill {
-@@ -2095,9 +2565,19 @@ impl Scope {
+@@ -2095,9 +2664,19 @@ impl Scope {
  			counters,
  			side: self.side,
  			viewer,
@@ -2569,7 +3056,7 @@ index e386215fb..d6139fced 100644
  	/// Bump the `fetches` counter once (a coalesced group fetch served).
  	pub(crate) fn fetch(&self) {
  		if let Some(counters) = self.counters() {
-@@ -2134,6 +2614,8 @@ pub(crate) struct Subscription {
+@@ -2134,6 +2713,8 @@ pub(crate) struct Subscription {
  	side: Side,
  	/// `Some((session, path))` on the egress side, to release the viewer refcount.
  	viewer: Option<(Session, Path)>,
@@ -2578,3 +3065,27 @@ index e386215fb..d6139fced 100644
  }
  
  impl Drop for Subscription {
+@@ -2394,6 +2975,23 @@ mod tests {
+ 		assert_eq!(regional_counters.subscriber.bytes.load(Relaxed), 7);
+ 	}
+ 
++	/// Feature-off baseline. An unhooked meter still counts covered payload.
++	/// `Permit::untracked` has no quota remainder.
++	#[test]
++	fn unhooked_delivery_counts_covered_bytes() {
++		assert_eq!(Permit::untracked().remaining(), 0);
++		let stats = test_stats();
++		let session = stats
++			.tier(Tier::default())
++			.session(SessionInfo::new(crate::Path::from_static("root")));
++		let mut delivery = Delivery::new(session.egress(crate::Path::from_static("demo/known")).meter());
++		delivery.frame(0, 40);
++		delivery.deliver(40);
++		let counters = tier_counters(&stats, "demo/known", &Tier::default());
++		assert_eq!(counters.publisher.bytes.load(Relaxed), 40);
++		assert_eq!(counters.publisher.frames.load(Relaxed), 1);
++	}
++
+ 	/// Each label's sessions row carries the most any one of its sessions held against each
+ 	/// cap, which a slot released does not lower and a rollup does not sum.
+ 	#[test]
