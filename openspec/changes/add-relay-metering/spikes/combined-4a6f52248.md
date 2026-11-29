@@ -11,7 +11,7 @@ Apply onto a copy of that tree, in order. The hook patch uses `a/` and `b/` path
 | 1 | `moq-4a6f52248-hook.patch` | `2ab51db523f33dcbdc801c804ef3a272c79dc6f52eef2c9b8ef0d3fb2fe9e852` | `-p1` (bytes unchanged from `0707ff5a`) |
 | 2 | `moq-4a6f52248-wt-setup.patch` | `fe2153490aefe42f2b24e6ed6c16acbf531fd129a291a26c509c2a93bd151c1e` | `-p0` |
 | 3 | `moq-4a6f52248-fanout.patch` | `f8bcd9873461ecf7984b5985940a07af88b7f4fa8e12af0a58112d9629cc9873` | `-p0` |
-| 4 | `moq-4a6f52248-refusal.patch` | `45cbfa98262eda78df1a02dea2a0614e9a70e4d2f2fdb4bb9111243e6523fcb2` | `-p0` |
+| 4 | `moq-4a6f52248-refusal.patch` | `81aa1982a09883ae59624aca78277634f39dd5bfd2878c42b5596d2871b7032b` | `-p0` |
 
 The setup patch applies without the permit patch. The fanout test does not: its book implements `Reserve` from the permit patch. `cluster.rs` and `lib.rs` are in both later patches; apply setup first.
 
@@ -145,6 +145,6 @@ eve connection-task abort elapsed=420.697µs branches=[] bob=1
 
 `moq-4a6f52248-refusal.patch` applies after the three patches above. The hook file hash is unchanged. The delta edits `model/track.rs` and one `hook_spike` assertion because a fetch refusal returned `Error::Cancel`, and `Error::retry` treats `Cancel` as `Retry::Same`. `model/resume.rs` then waits for the route to move, so `fetch_group` hangs after `begin_pull` has already returned false and taken no pull. `Fetching::poll_answer` now returns `Error::Unauthorized` when `pull_refused` is set. That stream code is not retryable, and `From<&Error> for StreamError` sends `StreamError::Unauthorized`, which leaves the session up.
 
-The fanout regression requires that error (`Unauthorized` or `Stream(Unauthorized)`), unchanged ingress and egress maps, and no new session-pull edge. It also runs fetch-then-subscribe and drops the subscribe first. Known-N now requires every account's value to be exactly N, not only the sum.
+The fanout regression requires that error (`Unauthorized` or `Stream(Unauthorized)`), unchanged ingress and egress maps, and no new session-pull edge. It then clears the refusal and reads `fetch_group(0)` on that same session, and requires the new account's edges to be exactly `[true]` while the session is still held. Subscribe-then-fetch and fetch-then-subscribe each `recv_group` and `read_frame` on the subscribe. `subscribe(None)` alone does not open a pull. Each phase records the edges before its reads, takes the one new account, and requires that account's flags to be `[true]` while both operations have been read, still `[true]` after the first operation is dropped, and `[true, false]` after the last operation is dropped. The session and the subscriber origin stay alive until that end edge is observed. Known-N requires every account's value to be exactly N, not only the sum.
 
 Packaging holds the Framework build slot. This patch was applied cleanly on a local pin copy and was not compiled. No full-gate claim.

@@ -1,18 +1,5 @@
-diff -ruN rs/moq-net/src/hook_spike.rs rs/moq-net/src/hook_spike.rs
---- rs/moq-net/src/hook_spike.rs	2026-11-28 22:00:10.186492633 -0800
-+++ rs/moq-net/src/hook_spike.rs	2026-11-28 22:00:10.188867142 -0800
-@@ -480,7 +480,7 @@
- 	owner.fail_pulls.store(true, Ordering::SeqCst);
- 	let mut refused = read.fetch_group(0, None);
- 	let refused = kio::Task::poll(&mut *refused, &kio::Waiter::noop());
--	assert!(matches!(refused, Poll::Ready(Err(Error::Cancel))));
-+	assert!(matches!(refused, Poll::Ready(Err(Error::Unauthorized))));
- 	assert_eq!(owner.slots(), 0, "a refused fetch exposes nothing and holds nothing");
- 	let events = owner.events();
- 	assert!(events.contains(&(egress.account(), true)));
-diff -ruN rs/moq-net/src/model/track.rs rs/moq-net/src/model/track.rs
---- rs/moq-net/src/model/track.rs	2026-11-28 22:00:10.174821466 -0800
-+++ rs/moq-net/src/model/track.rs	2026-11-28 22:00:10.177999353 -0800
+--- rs/moq-net/src/model/track.rs	2026-11-28 22:00:10.130779181 -0800
++++ rs/moq-net/src/model/track.rs	2026-11-28 21:59:49.295270654 -0800
 @@ -7201,7 +7201,10 @@
  impl Fetching {
  	fn poll_answer(&mut self, waiter: &kio::Waiter) -> Poll<Result<group::Consumer>> {
@@ -25,9 +12,28 @@ diff -ruN rs/moq-net/src/model/track.rs rs/moq-net/src/model/track.rs
  		}
  		// Made before a front took its logical track, which caches nothing: the serving
  		// route answers instead.
-diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
---- rs/moq-relay/tests/fanout.rs	2026-11-28 22:00:10.197510798 -0800
-+++ rs/moq-relay/tests/fanout.rs	2026-11-28 22:00:10.199889432 -0800
+--- rs/moq-net/src/hook_spike.rs	2026-11-28 22:00:10.073335556 -0800
++++ rs/moq-net/src/hook_spike.rs	2026-11-28 21:59:49.287088166 -0800
+@@ -480,7 +480,7 @@
+ 	owner.fail_pulls.store(true, Ordering::SeqCst);
+ 	let mut refused = read.fetch_group(0, None);
+ 	let refused = kio::Task::poll(&mut *refused, &kio::Waiter::noop());
+-	assert!(matches!(refused, Poll::Ready(Err(Error::Cancel))));
++	assert!(matches!(refused, Poll::Ready(Err(Error::Unauthorized))));
+ 	assert_eq!(owner.slots(), 0, "a refused fetch exposes nothing and holds nothing");
+ 	let events = owner.events();
+ 	assert!(events.contains(&(egress.account(), true)));
+--- rs/moq-relay/tests/fanout.rs	2026-11-28 22:00:10.159659203 -0800
++++ rs/moq-relay/tests/fanout.rs	2026-11-28 22:08:31.036693792 -0800
+@@ -4,7 +4,7 @@
+ //! `Session::observer`. The test never calls `settle`. Ingress is the model's
+ //! commit. Egress is the wire writer's delivery. Slots are the setup guard.
+ 
+-use std::collections::BTreeMap;
++use std::collections::{BTreeMap, BTreeSet};
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex};
+ use std::time::Duration;
 @@ -326,8 +326,8 @@
  	assert!(ready.is_ok(), "settlement did not reach one ingress and two egress of {n}");
  	assert_eq!(ingress.len(), 1);
@@ -39,10 +45,130 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
  	assert!(ingress.keys().all(|account| !egress.contains_key(account)));
  	drop(waiting);
  	drop(held);
-@@ -611,6 +611,56 @@
- 		"dropping the fetch while the subscribe is live must not finish every session pull"
- 	);
+@@ -538,6 +538,37 @@
+ 	running.abort();
+ }
  
++fn held_flags(edges: &[(u64, bool)], account: u64) -> Vec<bool> {
++	edges.iter().filter(|(id, _)| *id == account).map(|(_, held)| *held).collect()
++}
++
++fn sole_new_account(before: &[(u64, bool)], after: &[(u64, bool)]) -> u64 {
++	let prior: BTreeSet<u64> = before.iter().map(|(id, _)| *id).collect();
++	let mut fresh: Vec<u64> = after
++		.iter()
++		.map(|(id, _)| *id)
++		.filter(|id| !prior.contains(id))
++		.collect();
++	fresh.sort_unstable();
++	fresh.dedup();
++	assert_eq!(
++		fresh.len(),
++		1,
++		"expected one new pull account, before={before:?} after={after:?}"
++	);
++	fresh[0]
++}
++
++fn write_group(track: &moq_net::track::Producer, key: u64) {
++	let mut group = track
++		.append_group(moq_net::Timestamp::unscaled(key))
++		.expect("group");
++	group
++		.write_frame(moq_net::Timestamp::unscaled(0), PAYLOAD.as_slice())
++		.expect("frame");
++	group.finish().expect("finish");
++}
++
+ #[tokio::test]
+ async fn fetch_refusal_exposes_nothing_and_last_pull_drops() {
+ 	let book = Book::new(64);
+@@ -549,7 +580,7 @@
+ 	let broadcast = publisher
+ 		.route("live", moq_net::origin::RouteOptions::default())
+ 		.expect("broadcast");
+-	let track = broadcast.broadcast().create_track("video", None).expect("track");
++	let published = broadcast.broadcast().create_track("video", None).expect("track");
+ 	let publish = kio::clock::timeout(
+ 		TIMEOUT,
+ 		client().with_publisher(&publisher).connect(url(addr, root)).established(),
+@@ -557,12 +588,9 @@
+ 	.await
+ 	.expect("publisher")
+ 	.expect("publisher session");
+-	let mut group = track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
+-	group
+-		.write_frame(moq_net::Timestamp::unscaled(0), PAYLOAD.as_slice())
+-		.expect("frame");
+-	group.finish().expect("finish");
++	write_group(&published, 0);
+ 
++	// subscribe(None) returns before a pull exists. The group read is what opens it.
+ 	let subscriber = moq_tokio::origin::spawn();
+ 	let subscribed = subscriber.consume();
+ 	let session = kio::clock::timeout(
+@@ -578,42 +606,126 @@
+ 		.expect("closed")
+ 		.expect("broadcast");
+ 	let track = announced.track("video").expect("track");
+-	let subscribed_track = kio::clock::timeout(TIMEOUT, track.subscribe(None))
++	let before = book.edges();
++	let mut groups = kio::clock::timeout(TIMEOUT, track.subscribe(None))
+ 		.await
+ 		.expect("subscribe timeout")
+ 		.expect("subscribe");
+-	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(0, None))
++	write_group(&published, 1);
++	let mut got = kio::clock::timeout(TIMEOUT, groups.recv_group())
++		.await
++		.expect("group timeout")
++		.expect("group err")
++		.expect("group");
++	let sub_frame = kio::clock::timeout(TIMEOUT, got.read_frame())
++		.await
++		.expect("subscribe frame timeout")
++		.expect("subscribe frame err")
++		.expect("subscribe frame");
++	assert_eq!(sub_frame.payload.as_ref(), PAYLOAD.as_slice());
++	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(1, None))
+ 		.await
+ 		.expect("fetch timeout")
+ 		.expect("fetch");
+-	let _frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
++	let fetch_frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
+ 		.await
+ 		.expect("frame timeout")
+ 		.expect("frame err")
+ 		.expect("frame");
+-	let edges_while_both = book.edges();
++	assert_eq!(fetch_frame.payload.as_ref(), PAYLOAD.as_slice());
++	let both = book.edges();
++	let account = sole_new_account(&before, &both);
++	assert_eq!(held_flags(&both, account), vec![true], "both live pulls are one session edge");
++	drop(fetch_frame);
+ 	drop(fetched);
+ 	tokio::time::sleep(Duration::from_millis(200)).await;
+-	let edges_after_fetch = book.edges();
+-	drop(subscribed_track);
++	let after_fetch = book.edges();
++	assert_eq!(
++		held_flags(&after_fetch, account),
++		vec![true],
++		"dropping the fetch while the subscribe is still reading ended account {account}: {after_fetch:?}"
++	);
++	drop(sub_frame);
++	drop(got);
++	drop(groups);
++	tokio::time::sleep(Duration::from_millis(200)).await;
++	let after_subscribe = book.edges();
++	assert_eq!(
++		held_flags(&after_subscribe, account),
++		vec![true, false],
++		"the subscribe drop alone did not end account {account} before the session closed: {after_subscribe:?}"
++	);
+ 	drop(session);
+ 	drop(subscribed);
++
 +	let subscriber = moq_tokio::origin::spawn();
 +	let subscribed = subscriber.consume();
 +	let session = kio::clock::timeout(
@@ -58,51 +184,82 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +		.expect("closed")
 +		.expect("broadcast");
 +	let track = announced.track("video").expect("track");
++	let before = book.edges();
 +	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(0, None))
 +		.await
 +		.expect("reverse fetch timeout")
 +		.expect("reverse fetch");
-+	let _frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
++	let fetch_frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
 +		.await
 +		.expect("reverse frame timeout")
 +		.expect("reverse frame err")
 +		.expect("reverse frame");
-+	let subscribed_track = kio::clock::timeout(TIMEOUT, track.subscribe(None))
++	assert_eq!(fetch_frame.payload.as_ref(), PAYLOAD.as_slice());
++	let mut groups = kio::clock::timeout(TIMEOUT, track.subscribe(None))
 +		.await
 +		.expect("reverse subscribe timeout")
 +		.expect("reverse subscribe");
-+	let edges_while_both = book.edges();
-+	drop(subscribed_track);
-+	tokio::time::sleep(Duration::from_millis(200)).await;
-+	let edges_after_subscribe = book.edges();
++	write_group(&published, 2);
++	let mut got = kio::clock::timeout(TIMEOUT, groups.recv_group())
++		.await
++		.expect("reverse group timeout")
++		.expect("reverse group err")
++		.expect("reverse group");
++	let sub_frame = kio::clock::timeout(TIMEOUT, got.read_frame())
++		.await
++		.expect("reverse subscribe frame timeout")
++		.expect("reverse subscribe frame err")
++		.expect("reverse subscribe frame");
++	assert_eq!(sub_frame.payload.as_ref(), PAYLOAD.as_slice());
++	let both = book.edges();
++	let account = sole_new_account(&before, &both);
++	assert_eq!(held_flags(&both, account), vec![true], "fetch and a read subscribe share one edge");
++	drop(sub_frame);
++	drop(got);
++	drop(groups);
+ 	tokio::time::sleep(Duration::from_millis(200)).await;
+-	let edges_after_subscribe = book.edges();
+-	eprintln!("pull edges both={edges_while_both:?} after_fetch={edges_after_fetch:?} after_subscribe={edges_after_subscribe:?}");
+-	assert!(
+-		edges_while_both.iter().any(|(_, held)| *held),
+-		"a live subscribe or fetch did not open a session pull"
++	let after_subscribe = book.edges();
++	assert_eq!(
++		held_flags(&after_subscribe, account),
++		vec![true],
++		"dropping the subscribe while the fetch is live ended account {account}: {after_subscribe:?}"
+ 	);
+-	assert!(
+-		edges_after_fetch.iter().filter(|(_, held)| *held).count()
+-			>= edges_after_fetch.iter().filter(|(_, held)| !*held).count(),
+-		"dropping the fetch while the subscribe is live must not finish every session pull"
++	drop(fetch_frame);
 +	drop(fetched);
++	tokio::time::sleep(Duration::from_millis(200)).await;
++	let after_fetch = book.edges();
++	assert_eq!(
++		held_flags(&after_fetch, account),
++		vec![true, false],
++		"the fetch drop alone did not end account {account} before the session closed: {after_fetch:?}"
+ 	);
 +	drop(session);
 +	drop(subscribed);
-+	tokio::time::sleep(Duration::from_millis(200)).await;
-+	let edges_after_fetch = book.edges();
-+	eprintln!(
-+		"pull reverse both={edges_while_both:?} after_subscribe={edges_after_subscribe:?} after_fetch={edges_after_fetch:?}"
-+	);
-+	assert!(
-+		edges_after_subscribe.iter().filter(|(_, held)| *held).count()
-+			>= edges_after_subscribe.iter().filter(|(_, held)| !*held).count(),
-+		"dropping the subscribe while the fetch is live must not finish every session pull"
-+	);
-+	assert!(
-+		edges_after_fetch.iter().any(|(_, held)| !*held),
-+		"dropping the fetch last did not end the session pull"
-+	);
-+
+ 
  	book.refuse_pulls.store(true, Ordering::SeqCst);
- 	let before_edges = book.edges().len();
- 	let (before_in, before_out) = book.totals();
-@@ -629,16 +679,22 @@
+-	let before_edges = book.edges().len();
+-	let (before_in, before_out) = book.totals();
+ 	let subscriber = moq_tokio::origin::spawn();
+ 	let subscribed = subscriber.consume();
+ 	let session = kio::clock::timeout(
+@@ -629,16 +741,44 @@
  		.expect("closed")
  		.expect("broadcast");
  	let track = announced.track("video").expect("track");
 -	let refused = kio::clock::timeout(Duration::from_millis(1000), track.fetch_group(0, None)).await;
 -	match refused {
 -		Ok(Err(_)) => eprintln!("fetch refusal=Err"),
++	let before_edges = book.edges();
++	let (before_in, before_out) = book.totals();
 +	let refused = kio::clock::timeout(Duration::from_secs(2), track.fetch_group(0, None)).await;
 +	let err = match refused {
 +		Ok(Err(err)) => err,
@@ -119,9 +276,30 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +	eprintln!("fetch refusal={err}");
  	assert_eq!(book.totals().0, before_in);
  	assert_eq!(book.totals().1, before_out);
- 	assert_eq!(book.edges().len(), before_edges, "a refused fetch took a session pull");
+-	assert_eq!(book.edges().len(), before_edges, "a refused fetch took a session pull");
 -	eprintln!("fetch cases=last_drop_keeps_subscribe,begin_pull_false_no_new_edge");
-+	eprintln!("fetch cases=subscribe_then_fetch,fetch_then_subscribe,refusal_unauthorized_no_occupancy");
++	assert_eq!(book.edges(), before_edges, "a refused fetch took a session pull");
++	book.refuse_pulls.store(false, Ordering::SeqCst);
++	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(0, None))
++		.await
++		.expect("permitted fetch timeout")
++		.expect("permitted fetch");
++	let frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
++		.await
++		.expect("permitted frame timeout")
++		.expect("permitted frame err")
++		.expect("permitted frame");
++	assert_eq!(frame.payload.as_ref(), PAYLOAD.as_slice());
++	let permitted = book.edges();
++	let account = sole_new_account(&before_edges, &permitted);
++	assert_eq!(
++		held_flags(&permitted, account),
++		vec![true],
++		"the same session did not open a pull after the refusal was cleared: {permitted:?}"
++	);
++	eprintln!("fetch cases=subscribe_then_fetch,fetch_then_subscribe,refusal_then_same_session_fetch");
++	drop(frame);
++	drop(fetched);
  	drop(session);
  	drop(subscribed);
  	drop(publish);
