@@ -10,7 +10,10 @@ requests stay logged and dropped.
 Test-only additions, feature kf-selftest off by default: log helpers
 (98bb5d70), the held startup MediaData fixture (c7dfa7e5), the loopback
 RTCP PLI fixture (41456051), and the avc3 SPS_FIELD rendition probe.
-They do not change the gate when the feature is off.
+The H.264 bridge's join sample follows the importer's current producer,
+and a rendition replacement rebases that line's demand watcher.
+They do not change the gate when the feature is off. The watcher follow
+is a runtime change and is not an upstream publication.
 
 diff --git a/src/bin/kf-selftest.rs b/src/bin/kf-selftest.rs
 new file mode 100644
@@ -341,7 +344,7 @@ index e667649..a246e82 100644
  async fn opus_frame_publishes_catalog_entry() {
  	let broadcast = moq_net::broadcast::Info::new();
 diff --git a/src/codec/h264.rs b/src/codec/h264.rs
-index 5c660ee..1c58824 100644
+index 5c660ee..4586c56 100644
 --- a/src/codec/h264.rs
 +++ b/src/codec/h264.rs
 @@ -1,3 +1,4 @@
@@ -349,19 +352,13 @@ index 5c660ee..1c58824 100644
  //! H.264 bridge.
  //!
  //! str0m hands us reassembled Annex-B frames (start-code prefixed NALs with
-@@ -10,14 +11,31 @@ use crate::{Result, codec};
- pub struct Bridge {
- 	split: moq_mux::codec::h264::Split,
- 	import: moq_mux::codec::h264::Import,
-+	track: moq_net::track::Producer,
-+	demand: moq_net::track::Demand,
+@@ -13,8 +14,22 @@ pub struct Bridge {
  }
  
  impl Bridge {
 +	#[allow(dead_code)] // Pin constructor. Ingest calls `opening` so a refresh ratio can be set.
  	pub fn new(broadcast: moq_net::broadcast::Producer, catalog: moq_mux::catalog::Producer) -> Result<Self> {
 -		let track = broadcast.unique_track(".avc3", catalog.track_info(hang::catalog::PRIORITY.video))?;
--		let import = moq_mux::codec::h264::Import::new(track, catalog.reserve(), Default::default())?;
 +		Self::opening(broadcast, catalog, None)
 +	}
 +
@@ -376,31 +373,27 @@ index 5c660ee..1c58824 100644
 +			info = info.with_refresh(Some(ratio));
 +		}
 +		let track = broadcast.unique_track(".avc3", info)?;
-+		let demand = track.demand();
-+		let import = moq_mux::codec::h264::Import::new(track.clone(), catalog.reserve(), Default::default())?;
+ 		let import = moq_mux::codec::h264::Import::new(track, catalog.reserve(), Default::default())?;
  		let split = moq_mux::codec::h264::Split::new();
--		Ok(Self { split, import })
-+		Ok(Self { split, import, track, demand })
- 	}
- }
- 
-@@ -43,4 +61,21 @@ impl codec::Bridge for Bridge {
+ 		Ok(Self { split, import })
+@@ -43,4 +58,22 @@ impl codec::Bridge for Bridge {
  	fn abort(self: Box<Self>, err: moq_net::Error) {
  		self.import.abort(err);
  	}
 +
 +	fn join_sample(&self) -> Option<(Option<u64>, Option<u64>)> {
-+		Some((self.demand.wanted(), self.track.largest().map(|position| position.group)))
++		let largest = self.import.track().largest().map(|position| position.group);
++		Some((self.import.demand().wanted(), largest))
 +	}
 +
 +	fn demand(&self) -> Option<moq_net::track::Demand> {
-+		Some(self.demand.clone())
++		Some(self.import.demand())
 +	}
 +}
 +
 +impl Bridge {
-+	/// The importer's current track. A decoder-identity change replaces that producer.
-+	/// [`join_sample`](codec::Bridge::join_sample) stays on the opening clone.
++	/// The importer's current track, for a test that reads the name. Production
++	/// [`join_sample`](codec::Bridge::join_sample) reads that same producer.
 +	#[cfg(test)]
 +	pub(crate) fn published(&self) -> (&str, &moq_net::track::Producer) {
 +		(self.import.name(), self.import.track())
@@ -1649,7 +1642,7 @@ index 39cda0b..9a444e3 100644
  		Error::Moq(moq_net::Error::Unauthorized) => StatusCode::UNAUTHORIZED,
  		_ => StatusCode::INTERNAL_SERVER_ERROR,
 diff --git a/src/session.rs b/src/session.rs
-index af0e981..b82e645 100644
+index af0e981..e93bf2a 100644
 --- a/src/session.rs
 +++ b/src/session.rs
 @@ -1,3 +1,4 @@
@@ -1674,7 +1667,7 @@ index af0e981..b82e645 100644
  	/// Called once when the peer ends the session cleanly after its final media: finish
  	/// every track and return the broadcast. The finished tracks stay servable while the sink
  	/// is held.
-@@ -122,12 +133,20 @@ pub struct Session {
+@@ -122,12 +133,24 @@ pub struct Session {
  	rate: Option<IngestRate>,
  	/// Which ingested frames may reach the sink. Unused by egress sessions.
  	ingest_order: IngestOrder,
@@ -1685,6 +1678,10 @@ index af0e981..b82e645 100644
 +	/// Join demand, watched outside the select so a change wakes this loop.
 +	demand_tx: mpsc::UnboundedSender<()>,
 +	demand_rx: mpsc::UnboundedReceiver<()>,
++	/// One watcher per video line. A rendition replacement aborts the previous task.
++	demand_tasks: HashMap<str0m::media::Mid, tokio::task::JoinHandle<()>>,
++	/// Track name the watcher was attached to. A new name rebases [`Self::joins`].
++	demand_names: HashMap<str0m::media::Mid, String>,
  }
  
  impl Session {
@@ -1695,7 +1692,7 @@ index af0e981..b82e645 100644
  		Ok(Self {
  			agent: crate::ice::Agent::new(rtc, socket)?,
  			role: MediaRole::Ingest(sink),
-@@ -138,6 +157,11 @@ impl Session {
+@@ -138,6 +161,13 @@ impl Session {
  			egress_clock: EgressClock::default(),
  			rate: None,
  			ingest_order: IngestOrder::default(),
@@ -1704,10 +1701,12 @@ index af0e981..b82e645 100644
 +			joins: HashMap::new(),
 +			demand_tx,
 +			demand_rx,
++			demand_tasks: HashMap::new(),
++			demand_names: HashMap::new(),
  		})
  	}
  
-@@ -146,6 +170,7 @@ impl Session {
+@@ -146,6 +176,7 @@ impl Session {
  	pub fn egress(rtc: Rtc, socket: crate::ice::Socket, mut source: EgressSource) -> Result<Self> {
  		let writes_rx = source.take_writes();
  		let catalog_end = source.take_catalog_end();
@@ -1715,7 +1714,7 @@ index af0e981..b82e645 100644
  		Ok(Self {
  			agent: crate::ice::Agent::new(rtc, socket)?,
  			role: MediaRole::Egress(Box::new(source)),
-@@ -156,9 +181,20 @@ impl Session {
+@@ -156,9 +187,22 @@ impl Session {
  			egress_clock: EgressClock::default(),
  			rate: None,
  			ingest_order: IngestOrder::default(),
@@ -1724,6 +1723,8 @@ index af0e981..b82e645 100644
 +			joins: HashMap::new(),
 +			demand_tx,
 +			demand_rx,
++			demand_tasks: HashMap::new(),
++			demand_names: HashMap::new(),
  		})
  	}
  
@@ -1736,7 +1737,7 @@ index af0e981..b82e645 100644
  	/// Meter an ingest against `limit`'s cap, following its updates, and steer the
  	/// publisher under it with REMB on every video line that negotiated it.
  	pub(crate) fn with_rate(mut self, mut limit: moq_net::bandwidth::Limit) -> Self {
-@@ -211,6 +247,7 @@ impl Session {
+@@ -211,6 +255,7 @@ impl Session {
  	async fn run_loop(&mut self) -> Result<()> {
  		loop {
  			let remb_at = self.rate.as_ref().and_then(IngestRate::remb_at);
@@ -1744,7 +1745,7 @@ index af0e981..b82e645 100644
  			tokio::select! {
  				// Egress writes get drained promptly; `Agent::next` is cancel safe.
  				biased;
-@@ -255,12 +292,25 @@ impl Session {
+@@ -255,12 +300,25 @@ impl Session {
  					rate.next_remb = Instant::now();
  				}
  
@@ -1772,7 +1773,7 @@ index af0e981..b82e645 100644
  
  				event = self.agent.next() => match event {
  					Ok(event) => self.handle_event(event)?,
-@@ -279,6 +329,10 @@ impl Session {
+@@ -279,6 +337,10 @@ impl Session {
  			}
  			Event::MediaAdded(added) => self.handle_media(added.mid)?,
  			Event::MediaData(data) => {
@@ -1783,7 +1784,7 @@ index af0e981..b82e645 100644
  				// `ingest_clock` and `role` are disjoint fields, so the borrow checker lets
  				// us rebase the (random, per-track) RTP base and feed the sink in one
  				// block; egress sessions never get here so the clock stays untouched.
-@@ -337,7 +391,7 @@ impl Session {
+@@ -337,7 +399,7 @@ impl Session {
  			Event::KeyframeRequest(req) => {
  				// PLI / FIR from the egress peer. For v1 we just log and
  				// rely on the next natural keyframe from the MoQ source.
@@ -1792,7 +1793,7 @@ index af0e981..b82e645 100644
  			}
  			_ => {}
  		}
-@@ -395,6 +449,13 @@ impl Session {
+@@ -395,6 +457,13 @@ impl Session {
  				let video = kind == str0m::media::MediaKind::Video;
  				let pli = negotiated.iter().any(|params| params.fb_pli());
  				self.ingest_order.open(mid, video, pli, Instant::now());
@@ -1806,7 +1807,7 @@ index af0e981..b82e645 100644
  				// REMB only where the publisher negotiated it; str0m offers it on video alone.
  				if let Some(rate) = &mut self.rate
  					&& negotiated.iter().any(|params| params.fb_remb())
-@@ -419,6 +480,176 @@ impl Session {
+@@ -419,6 +488,200 @@ impl Session {
  		Ok(())
  	}
  
@@ -1839,7 +1840,21 @@ index af0e981..b82e645 100644
 +	/// Sample this line's demand before any watcher notification can be queued.
 +	/// A later call is a rendition replacement: the new first sample is that
 +	/// track's baseline, and a new watcher follows the new demand.
++	fn rendition_moved(&mut self, mid: str0m::media::Mid) -> bool {
++		let current = match &mut self.role {
++			MediaRole::Ingest(sink) => sink.demand(mid).map(|demand| demand.name().to_string()),
++			MediaRole::Egress(_) => None,
++		};
++		let Some(current) = current else {
++			return false;
++		};
++		self.demand_names.get(&mid).map(String::as_str) != Some(current.as_str())
++	}
++
 +	fn attach_demand(&mut self, mid: str0m::media::Mid, policy: crate::keyframe::Keyframes) {
++		if let Some(task) = self.demand_tasks.remove(&mid) {
++			task.abort();
++		}
 +		let (wanted, largest) = match &mut self.role {
 +			MediaRole::Ingest(sink) => sink
 +				.join_samples()
@@ -1856,10 +1871,12 @@ index af0e981..b82e645 100644
 +			MediaRole::Ingest(sink) => sink.demand(mid),
 +			MediaRole::Egress(_) => None,
 +		}) else {
++			self.demand_names.remove(&mid);
 +			return;
 +		};
++		self.demand_names.insert(mid, demand.name().to_string());
 +		let tx = self.demand_tx.clone();
-+		tokio::spawn(watch_demand(demand, tx));
++		self.demand_tasks.insert(mid, tokio::spawn(watch_demand(demand, tx)));
 +	}
 +
 +	fn drain_joins(&mut self) {
@@ -1880,6 +1897,10 @@ index af0e981..b82e645 100644
 +			MediaRole::Egress(_) => return,
 +		};
 +		for (mid, wanted, largest) in samples {
++			if self.rendition_moved(mid) {
++				self.attach_demand(mid, policy);
++				continue;
++			}
 +			let request = self.joins.entry(mid).or_default().observe(&policy, wanted, largest);
 +			if request {
 +				if let Some(gate) = self.gates.get_mut(&mid) {
@@ -1977,13 +1998,17 @@ index af0e981..b82e645 100644
 +			}
 +			sink.on_frame(mid, codec::Frame { timestamp_us, payload })?;
 +		}
++		if self.keyframes.is_some() && self.rendition_moved(mid) {
++			let policy = self.keyframes.expect("checked");
++			self.attach_demand(mid, policy);
++		}
 +		Ok(())
 +	}
 +
  	/// Ask the publisher for at most the steered rate on every video line that negotiated
  	/// REMB, and schedule the next repeat.
  	fn send_remb(&mut self) {
-@@ -471,6 +702,21 @@ impl IngestRate {
+@@ -471,6 +734,21 @@ impl IngestRate {
  }
  
  /// Ask the publisher of `mid` for a keyframe with PLI.
@@ -2005,7 +2030,7 @@ index af0e981..b82e645 100644
  fn request_keyframe(
  	agent: &mut crate::ice::Agent,
  	mid: str0m::media::Mid,
-@@ -768,6 +1014,30 @@ pub(crate) fn end(role: &str, result: Result<()>) -> Result<()> {
+@@ -768,6 +1046,30 @@ pub(crate) fn end(role: &str, result: Result<()>) -> Result<()> {
  	result
  }
  
@@ -2036,7 +2061,7 @@ index af0e981..b82e645 100644
  /// Convert a str0m [`MediaTime`](str0m::media::MediaTime) to microseconds.
  fn media_time_to_micros(time: &str0m::media::MediaTime) -> u64 {
  	// MediaTime stores `numer / denom` seconds; cast through i128 so the
-@@ -808,7 +1078,18 @@ impl Bridges {
+@@ -808,7 +1110,18 @@ impl Bridges {
  		Ok(())
  	}
  
@@ -2056,7 +2081,7 @@ index af0e981..b82e645 100644
  	pub fn discontinuity(&mut self, mid: str0m::media::Mid) -> Result<()> {
  		if let Some(bridge) = self.inner.get_mut(&mid) {
  			bridge.discontinuity()?;
-@@ -1322,6 +1603,578 @@ mod tests {
+@@ -1322,6 +1635,726 @@ mod tests {
  		assert_eq!(times(&mut clock, [200, 266, 233]), [100_000, 166_000, 133_000]);
  	}
  
@@ -2521,6 +2546,154 @@ index af0e981..b82e645 100644
 +				!stayed.contains(&"startup"),
 +				"a delta after the line has a keyframe is not startup: {stayed:?}"
 +			);
++		}
++
++		/// Production path: Annex-B `SPS_IPB` then `SPS_FIELD` through `codec::h264::Bridge`,
++		/// then `join_sample` and this session's demand watcher. Not a browser, not SDP,
++		/// and not the test-only `published` accessor.
++		#[tokio::test]
++		async fn a_field_sps_moves_the_join_watch_onto_the_new_track() {
++			const SPS_IPB: &[u8] = &[
++				0x67, 0x64, 0x00, 0x0a, 0xac, 0xe4, 0x10, 0x9b, 0x01, 0x10, 0x00, 0x00, 0x03, 0x00, 0x10, 0x00, 0x00,
++				0x03, 0x03, 0x28, 0xf1, 0x22, 0x51, 0x20,
++			];
++			const SPS_FIELD: &[u8] = &[
++				0x67, 0xf4, 0x00, 0x15, 0x91, 0x9d, 0x02, 0x82, 0x1f, 0x89, 0xc0, 0x44, 0x00, 0x00, 0x03, 0x00, 0x04,
++				0x00, 0x00, 0x03, 0x00, 0xca, 0x7c, 0x50, 0xaa, 0x80,
++			];
++			const PPS: &[u8] = &[0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0];
++			const IDR: &[u8] = &[0x65, 0x88, 0x84, 0x21];
++
++			let annex = |nals: &[&[u8]]| {
++				let mut buf = Vec::new();
++				for nal in nals {
++					buf.extend_from_slice(&[0, 0, 0, 1]);
++					buf.extend_from_slice(nal);
++				}
++				buf
++			};
++
++			let info = moq_net::broadcast::Info::new();
++			let mut produced = info.produce();
++			let catalog =
++				moq_mux::catalog::Producer::new(&mut produced, moq_mux::catalog::Config::default()).unwrap();
++			let bridge = codec::h264::Bridge::opening(produced, catalog.clone(), Some(1)).unwrap();
++			let bridge = Arc::new(Mutex::new(bridge));
++
++			struct H264Sink {
++				bridge: Arc<Mutex<codec::h264::Bridge>>,
++				mid: str0m::media::Mid,
++			}
++			impl MediaSink for H264Sink {
++				fn on_track(
++					&mut self,
++					_: str0m::media::Mid,
++					_: str0m::media::MediaKind,
++					_: str0m::format::Codec,
++					_: Option<(u32, u32)>,
++				) -> Result<()> {
++					Ok(())
++				}
++				fn on_frame(&mut self, _: str0m::media::Mid, frame: codec::Frame) -> Result<()> {
++					codec::Bridge::push(&mut *self.bridge.lock().expect("bridge"), frame)
++				}
++				fn on_discontinuity(&mut self, _: str0m::media::Mid) -> Result<()> {
++					Ok(())
++				}
++				fn abort(&mut self, _: moq_net::Error) {}
++				fn finish(&mut self) -> Result<moq_net::broadcast::Producer> {
++					unreachable!("the rendition watch does not finish")
++				}
++				fn demand(&mut self, _: str0m::media::Mid) -> Option<moq_net::track::Demand> {
++					codec::Bridge::demand(&*self.bridge.lock().expect("bridge"))
++				}
++				fn join_samples(&mut self) -> Vec<(str0m::media::Mid, Option<u64>, Option<u64>)> {
++					let sample = codec::Bridge::join_sample(&*self.bridge.lock().expect("bridge"));
++					sample
++						.map(|(wanted, largest)| (self.mid, wanted, largest))
++						.into_iter()
++						.collect()
++				}
++			}
++
++			let now = Instant::now().into_std();
++			let mut offerer = rtc_config().unwrap().build(now);
++			let mut api = offerer.sdp_api();
++			let mid = api.add_media(
++				str0m::media::MediaKind::Video,
++				str0m::media::Direction::SendOnly,
++				None,
++				None,
++				None,
++			);
++			let (offer, _) = api.apply().unwrap();
++			let mut rtc = rtc_config().unwrap().build(now);
++			rtc.sdp_api().accept_offer(offer).unwrap();
++			let mut session = Session::ingest(
++				rtc,
++				bind_udp().await.unwrap(),
++				Box::new(H264Sink {
++					bridge: bridge.clone(),
++					mid,
++				}),
++			)
++				.unwrap()
++				.with_keyframes(crate::keyframe::Keyframes::trial());
++			session.handle_media(mid).unwrap();
++			session.agent = crate::ice::Agent::new(rtc_config().unwrap().build(now), bind_udp().await.unwrap()).unwrap();
++
++			let push = |session: &mut Session, keyframe: bool, ticks: u64, payload: Vec<u8>| {
++				let mut event = media_sample(mid, keyframe, ticks);
++				event.data = Arc::from(payload);
++				session.handle_event(Event::MediaData(event)).unwrap();
++			};
++			push(&mut session, true, 0, annex(&[SPS_IPB, PPS, IDR]));
++			let opening = catalog.snapshot().video.renditions.keys().next().unwrap().clone();
++			let (wanted, largest) = codec::Bridge::join_sample(&*bridge.lock().expect("bridge")).unwrap();
++			assert!(largest.is_some(), "opening group {wanted:?} {largest:?}");
++			let opening_track = bridge.lock().expect("bridge").published().1.clone();
++
++			push(&mut session, true, 9_000, annex(&[SPS_FIELD, PPS, IDR]));
++			let minted = catalog
++				.snapshot()
++				.video
++				.renditions
++				.keys()
++				.next()
++				.unwrap()
++				.clone();
++			assert_ne!(minted, opening);
++			let (wanted, largest) = codec::Bridge::join_sample(&*bridge.lock().expect("bridge")).unwrap();
++			assert!(largest.is_some(), "minted group is the sample join_sample reports");
++			let _ = (wanted, largest);
++			drive(&mut session).await;
++			assert_eq!(session.gates[&mid].held, 0, "the new rendition's first sample is the baseline");
++
++			let _old = opening_track.subscribe(None);
++			tokio::task::yield_now().await;
++			drive(&mut session).await;
++			assert_eq!(
++				session.gates[&mid].held, 0,
++				"demand on the opening track does not request a join"
++			);
++
++			let mut delta = vec![0x61, 0xe0];
++			delta.extend(std::iter::repeat(0u8).take(512));
++			push(&mut session, false, 18_000, annex(&[&delta, &[0x09, 0x10]]));
++			// Producer::subscribe joins the live edge. A broadcast consumer's pending
++			// subscribe does not, so this uses the importer's current producer.
++			let minted_track = bridge.lock().expect("bridge").published().1.clone();
++			let _probe = minted_track.subscribe(None);
++			tokio::task::yield_now().await;
++			drive(&mut session).await;
++			let (wanted, largest) = codec::Bridge::join_sample(&*bridge.lock().expect("bridge")).unwrap();
++			assert_eq!(
++				session.gates[&mid].held, 1,
++				"one over-ratio join on {minted} wanted {wanted:?} largest {largest:?}"
++			);
++			assert!(crate::keyframe::cause_names(session.gates[&mid].causes()).contains(&"join"));
++			drive(&mut session).await;
++			assert_eq!(session.gates[&mid].held, 1, "the same join does not fire again");
 +		}
 +
 +		fn media_sample(mid: str0m::media::Mid, keyframe: bool, ticks: u64) -> str0m::media::MediaData {

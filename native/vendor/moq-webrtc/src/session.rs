@@ -140,6 +140,10 @@ pub struct Session {
 	/// Join demand, watched outside the select so a change wakes this loop.
 	demand_tx: mpsc::UnboundedSender<()>,
 	demand_rx: mpsc::UnboundedReceiver<()>,
+	/// One watcher per video line. A rendition replacement aborts the previous task.
+	demand_tasks: HashMap<str0m::media::Mid, tokio::task::JoinHandle<()>>,
+	/// Track name the watcher was attached to. A new name rebases [`Self::joins`].
+	demand_names: HashMap<str0m::media::Mid, String>,
 }
 
 impl Session {
@@ -162,6 +166,8 @@ impl Session {
 			joins: HashMap::new(),
 			demand_tx,
 			demand_rx,
+			demand_tasks: HashMap::new(),
+			demand_names: HashMap::new(),
 		})
 	}
 
@@ -186,6 +192,8 @@ impl Session {
 			joins: HashMap::new(),
 			demand_tx,
 			demand_rx,
+			demand_tasks: HashMap::new(),
+			demand_names: HashMap::new(),
 		})
 	}
 
@@ -509,7 +517,21 @@ impl Session {
 	/// Sample this line's demand before any watcher notification can be queued.
 	/// A later call is a rendition replacement: the new first sample is that
 	/// track's baseline, and a new watcher follows the new demand.
+	fn rendition_moved(&mut self, mid: str0m::media::Mid) -> bool {
+		let current = match &mut self.role {
+			MediaRole::Ingest(sink) => sink.demand(mid).map(|demand| demand.name().to_string()),
+			MediaRole::Egress(_) => None,
+		};
+		let Some(current) = current else {
+			return false;
+		};
+		self.demand_names.get(&mid).map(String::as_str) != Some(current.as_str())
+	}
+
 	fn attach_demand(&mut self, mid: str0m::media::Mid, policy: crate::keyframe::Keyframes) {
+		if let Some(task) = self.demand_tasks.remove(&mid) {
+			task.abort();
+		}
 		let (wanted, largest) = match &mut self.role {
 			MediaRole::Ingest(sink) => sink
 				.join_samples()
@@ -526,10 +548,12 @@ impl Session {
 			MediaRole::Ingest(sink) => sink.demand(mid),
 			MediaRole::Egress(_) => None,
 		}) else {
+			self.demand_names.remove(&mid);
 			return;
 		};
+		self.demand_names.insert(mid, demand.name().to_string());
 		let tx = self.demand_tx.clone();
-		tokio::spawn(watch_demand(demand, tx));
+		self.demand_tasks.insert(mid, tokio::spawn(watch_demand(demand, tx)));
 	}
 
 	fn drain_joins(&mut self) {
@@ -550,6 +574,10 @@ impl Session {
 			MediaRole::Egress(_) => return,
 		};
 		for (mid, wanted, largest) in samples {
+			if self.rendition_moved(mid) {
+				self.attach_demand(mid, policy);
+				continue;
+			}
 			let request = self.joins.entry(mid).or_default().observe(&policy, wanted, largest);
 			if request {
 				if let Some(gate) = self.gates.get_mut(&mid) {
@@ -646,6 +674,10 @@ impl Session {
 				sink.on_discontinuity(mid)?;
 			}
 			sink.on_frame(mid, codec::Frame { timestamp_us, payload })?;
+		}
+		if self.keyframes.is_some() && self.rendition_moved(mid) {
+			let policy = self.keyframes.expect("checked");
+			self.attach_demand(mid, policy);
 		}
 		Ok(())
 	}
@@ -2064,6 +2096,154 @@ mod tests {
 				!stayed.contains(&"startup"),
 				"a delta after the line has a keyframe is not startup: {stayed:?}"
 			);
+		}
+
+		/// Production path: Annex-B `SPS_IPB` then `SPS_FIELD` through `codec::h264::Bridge`,
+		/// then `join_sample` and this session's demand watcher. Not a browser, not SDP,
+		/// and not the test-only `published` accessor.
+		#[tokio::test]
+		async fn a_field_sps_moves_the_join_watch_onto_the_new_track() {
+			const SPS_IPB: &[u8] = &[
+				0x67, 0x64, 0x00, 0x0a, 0xac, 0xe4, 0x10, 0x9b, 0x01, 0x10, 0x00, 0x00, 0x03, 0x00, 0x10, 0x00, 0x00,
+				0x03, 0x03, 0x28, 0xf1, 0x22, 0x51, 0x20,
+			];
+			const SPS_FIELD: &[u8] = &[
+				0x67, 0xf4, 0x00, 0x15, 0x91, 0x9d, 0x02, 0x82, 0x1f, 0x89, 0xc0, 0x44, 0x00, 0x00, 0x03, 0x00, 0x04,
+				0x00, 0x00, 0x03, 0x00, 0xca, 0x7c, 0x50, 0xaa, 0x80,
+			];
+			const PPS: &[u8] = &[0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0];
+			const IDR: &[u8] = &[0x65, 0x88, 0x84, 0x21];
+
+			let annex = |nals: &[&[u8]]| {
+				let mut buf = Vec::new();
+				for nal in nals {
+					buf.extend_from_slice(&[0, 0, 0, 1]);
+					buf.extend_from_slice(nal);
+				}
+				buf
+			};
+
+			let info = moq_net::broadcast::Info::new();
+			let mut produced = info.produce();
+			let catalog =
+				moq_mux::catalog::Producer::new(&mut produced, moq_mux::catalog::Config::default()).unwrap();
+			let bridge = codec::h264::Bridge::opening(produced, catalog.clone(), Some(1)).unwrap();
+			let bridge = Arc::new(Mutex::new(bridge));
+
+			struct H264Sink {
+				bridge: Arc<Mutex<codec::h264::Bridge>>,
+				mid: str0m::media::Mid,
+			}
+			impl MediaSink for H264Sink {
+				fn on_track(
+					&mut self,
+					_: str0m::media::Mid,
+					_: str0m::media::MediaKind,
+					_: str0m::format::Codec,
+					_: Option<(u32, u32)>,
+				) -> Result<()> {
+					Ok(())
+				}
+				fn on_frame(&mut self, _: str0m::media::Mid, frame: codec::Frame) -> Result<()> {
+					codec::Bridge::push(&mut *self.bridge.lock().expect("bridge"), frame)
+				}
+				fn on_discontinuity(&mut self, _: str0m::media::Mid) -> Result<()> {
+					Ok(())
+				}
+				fn abort(&mut self, _: moq_net::Error) {}
+				fn finish(&mut self) -> Result<moq_net::broadcast::Producer> {
+					unreachable!("the rendition watch does not finish")
+				}
+				fn demand(&mut self, _: str0m::media::Mid) -> Option<moq_net::track::Demand> {
+					codec::Bridge::demand(&*self.bridge.lock().expect("bridge"))
+				}
+				fn join_samples(&mut self) -> Vec<(str0m::media::Mid, Option<u64>, Option<u64>)> {
+					let sample = codec::Bridge::join_sample(&*self.bridge.lock().expect("bridge"));
+					sample
+						.map(|(wanted, largest)| (self.mid, wanted, largest))
+						.into_iter()
+						.collect()
+				}
+			}
+
+			let now = Instant::now().into_std();
+			let mut offerer = rtc_config().unwrap().build(now);
+			let mut api = offerer.sdp_api();
+			let mid = api.add_media(
+				str0m::media::MediaKind::Video,
+				str0m::media::Direction::SendOnly,
+				None,
+				None,
+				None,
+			);
+			let (offer, _) = api.apply().unwrap();
+			let mut rtc = rtc_config().unwrap().build(now);
+			rtc.sdp_api().accept_offer(offer).unwrap();
+			let mut session = Session::ingest(
+				rtc,
+				bind_udp().await.unwrap(),
+				Box::new(H264Sink {
+					bridge: bridge.clone(),
+					mid,
+				}),
+			)
+				.unwrap()
+				.with_keyframes(crate::keyframe::Keyframes::trial());
+			session.handle_media(mid).unwrap();
+			session.agent = crate::ice::Agent::new(rtc_config().unwrap().build(now), bind_udp().await.unwrap()).unwrap();
+
+			let push = |session: &mut Session, keyframe: bool, ticks: u64, payload: Vec<u8>| {
+				let mut event = media_sample(mid, keyframe, ticks);
+				event.data = Arc::from(payload);
+				session.handle_event(Event::MediaData(event)).unwrap();
+			};
+			push(&mut session, true, 0, annex(&[SPS_IPB, PPS, IDR]));
+			let opening = catalog.snapshot().video.renditions.keys().next().unwrap().clone();
+			let (wanted, largest) = codec::Bridge::join_sample(&*bridge.lock().expect("bridge")).unwrap();
+			assert!(largest.is_some(), "opening group {wanted:?} {largest:?}");
+			let opening_track = bridge.lock().expect("bridge").published().1.clone();
+
+			push(&mut session, true, 9_000, annex(&[SPS_FIELD, PPS, IDR]));
+			let minted = catalog
+				.snapshot()
+				.video
+				.renditions
+				.keys()
+				.next()
+				.unwrap()
+				.clone();
+			assert_ne!(minted, opening);
+			let (wanted, largest) = codec::Bridge::join_sample(&*bridge.lock().expect("bridge")).unwrap();
+			assert!(largest.is_some(), "minted group is the sample join_sample reports");
+			let _ = (wanted, largest);
+			drive(&mut session).await;
+			assert_eq!(session.gates[&mid].held, 0, "the new rendition's first sample is the baseline");
+
+			let _old = opening_track.subscribe(None);
+			tokio::task::yield_now().await;
+			drive(&mut session).await;
+			assert_eq!(
+				session.gates[&mid].held, 0,
+				"demand on the opening track does not request a join"
+			);
+
+			let mut delta = vec![0x61, 0xe0];
+			delta.extend(std::iter::repeat(0u8).take(512));
+			push(&mut session, false, 18_000, annex(&[&delta, &[0x09, 0x10]]));
+			// Producer::subscribe joins the live edge. A broadcast consumer's pending
+			// subscribe does not, so this uses the importer's current producer.
+			let minted_track = bridge.lock().expect("bridge").published().1.clone();
+			let _probe = minted_track.subscribe(None);
+			tokio::task::yield_now().await;
+			drive(&mut session).await;
+			let (wanted, largest) = codec::Bridge::join_sample(&*bridge.lock().expect("bridge")).unwrap();
+			assert_eq!(
+				session.gates[&mid].held, 1,
+				"one over-ratio join on {minted} wanted {wanted:?} largest {largest:?}"
+			);
+			assert!(crate::keyframe::cause_names(session.gates[&mid].causes()).contains(&"join"));
+			drive(&mut session).await;
+			assert_eq!(session.gates[&mid].held, 1, "the same join does not fire again");
 		}
 
 		fn media_sample(mid: str0m::media::Mid, keyframe: bool, ticks: u64) -> str0m::media::MediaData {

@@ -11,8 +11,6 @@ use crate::{Result, codec};
 pub struct Bridge {
 	split: moq_mux::codec::h264::Split,
 	import: moq_mux::codec::h264::Import,
-	track: moq_net::track::Producer,
-	demand: moq_net::track::Demand,
 }
 
 impl Bridge {
@@ -32,10 +30,9 @@ impl Bridge {
 			info = info.with_refresh(Some(ratio));
 		}
 		let track = broadcast.unique_track(".avc3", info)?;
-		let demand = track.demand();
-		let import = moq_mux::codec::h264::Import::new(track.clone(), catalog.reserve(), Default::default())?;
+		let import = moq_mux::codec::h264::Import::new(track, catalog.reserve(), Default::default())?;
 		let split = moq_mux::codec::h264::Split::new();
-		Ok(Self { split, import, track, demand })
+		Ok(Self { split, import })
 	}
 }
 
@@ -63,17 +60,18 @@ impl codec::Bridge for Bridge {
 	}
 
 	fn join_sample(&self) -> Option<(Option<u64>, Option<u64>)> {
-		Some((self.demand.wanted(), self.track.largest().map(|position| position.group)))
+		let largest = self.import.track().largest().map(|position| position.group);
+		Some((self.import.demand().wanted(), largest))
 	}
 
 	fn demand(&self) -> Option<moq_net::track::Demand> {
-		Some(self.demand.clone())
+		Some(self.import.demand())
 	}
 }
 
 impl Bridge {
-	/// The importer's current track. A decoder-identity change replaces that producer.
-	/// [`join_sample`](codec::Bridge::join_sample) stays on the opening clone.
+	/// The importer's current track, for a test that reads the name. Production
+	/// [`join_sample`](codec::Bridge::join_sample) reads that same producer.
 	#[cfg(test)]
 	pub(crate) fn published(&self) -> (&str, &moq_net::track::Producer) {
 		(self.import.name(), self.import.track())

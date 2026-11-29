@@ -1,0 +1,24 @@
+   Compiling moq-webrtc v0.3.12 (/Users/dukejones/work/IdentiKey/mjolnir/native/vendor/moq-webrtc)
+    Building [=======================> ] 371/372: moq_webrtc(test)                Finished `test` profile [unoptimized + debuginfo] target(s) in 7.62s
+     Running unittests src/lib.rs (target/debug/deps/moq_webrtc-b4f819dde6f15901)
+
+running 1 test
+test session::tests::demand_watch::a_field_sps_moves_the_join_watch_onto_the_new_track ... FAILED
+
+failures:
+
+---- session::tests::demand_watch::a_field_sps_moves_the_join_watch_onto_the_new_track stdout ----
+
+thread 'session::tests::demand_watch::a_field_sps_moves_the_join_watch_onto_the_new_track' (7278103) panicked at src/session.rs:2204:13:
+assertion `left == right` failed: one over-ratio join on the minted track
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    session::tests::demand_watch::a_field_sps_moves_the_join_watch_onto_the_new_track
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 128 filtered out; finished in 0.18s
+
+error: test failed, to rerun pass `--lib`

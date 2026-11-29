@@ -1,0 +1,17 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.22s
+     Running unittests src/lib.rs (target/debug/deps/moq_webrtc-b4f819dde6f15901)
+
+running 10 tests
+test session::tests::demand_watch::a_delta_before_the_first_keyframe_requests_startup_then_the_keyframe_cancels_it ... ok
+test session::tests::demand_watch::a_field_sps_moves_the_join_watch_onto_the_new_track ... ok
+test session::tests::demand_watch::a_join_before_the_watcher_polls_uses_the_attach_baseline ... ok
+test session::tests::demand_watch::a_join_while_parked_does_not_touch_the_writer ... ok
+test session::tests::demand_watch::a_keyless_first_delta_emits_an_rtcp_pli_on_the_socket ... ok
+test session::tests::demand_watch::a_queued_join_is_decided_before_the_simultaneous_period ... ok
+test session::tests::demand_watch::dropping_the_session_ends_the_watcher_while_the_producer_lives ... ok
+test session::tests::demand_watch::queued_notifications_still_see_the_attach_baseline ... ok
+test session::tests::demand_watch::replacing_the_track_rebases_before_the_next_join ... ok
+test session::tests::demand_watch::unchanged_and_under_ratio_demand_do_not_ask ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 119 filtered out; finished in 1.51s
+

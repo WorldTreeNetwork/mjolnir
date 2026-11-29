@@ -36,4 +36,12 @@ What it showed:
 
 `Bridge::push` does not read SDP. `session` enables H.264 with `enable_h264(true)` and does not pin `profile-level-id`. This fixture is the post-reassembly ingest line. It does not show an SDP offer rejecting a field SPS.
 
-`Bridge::join_sample` still reads the producer and demand captured in `opening`. The session's `observe_joins` therefore stays on the opening track. The probe above reads `Import`'s current producer (`Bridge::published`, test-only). That wiring was not changed.
+The probe above calls `JoinWatch` itself through test-only `Bridge::published`. It is not the session watcher and not an on-wire or browser proof.
+
+## Production follow (not yet reviewed)
+
+`Bridge::join_sample` and `Bridge::demand` read `Import`'s current producer. After `on_frame`, and again before a join is counted, a changed `Demand::name` aborts that line's watcher, takes the new sample as the `JoinWatch` baseline, and spawns the watcher on the new demand. Later demand on the opening producer does not wake that task.
+
+`session::tests::demand_watch::a_field_sps_moves_the_join_watch_onto_the_new_track` pushes `SPS_IPB` then `SPS_FIELD` through `handle_event` and `Bridge::push`. Before this follow, the minted subscribe left `held == 0` (`harness/logs/h264-field-watch-red.log`). After it, that test is `ok` among `demand_watch` 10 passed (`harness/logs/h264-field-watch-green.log`): the new rendition's first sample holds 0, a subscribe on the retained opening producer stays 0, one later over-ratio subscribe on the minted producer holds 1 and names `join`, and a second drive stays 1. The parked writer, the attach baseline, and dropping the session stayed `ok`.
+
+This is a runtime change. It is not adopted, and the gateway was not rebuilt. It needs a fresh independent code review. `.12.4` stays open. No SDP, simulcast, or protocol change.
