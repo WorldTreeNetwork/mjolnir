@@ -82,3 +82,24 @@ Measured on `live-b`, account 3, phase 1 already `(2, true), (2, false)`:
 The subscribe drop was the last relay `Pull`. The fetch guard had already ended. The client handle was still in scope. The second read was not pending when that happened: publishing group 1 made it `Error::Old`. While group 0 was still the only group, the read did stay pending and the session edge stayed open. The strict assert rejected `Err(Old)`. It was not edited to expect `[true, false]`.
 
 `/tmp/moq-refusal-2e8d` was removed. `/tmp/moq-hook-target` was kept. No cargo or rustc process was left. Product tree was not edited. This is not a passing fixture and not a full gate.
+
+## Why group 1 made the read `Old`
+
+`50c5f0e` did not prove the guard dropped while group 0 was still the live edge. It proved the experiment ended the edge.
+
+`Subscriber::recv_group` documents the rule: the default [`Delay::max`] is [`Duration::ZERO`], which takes the live edge and writes the rest off. The budget stays on a group already handed out. If that group stalls while newer data advances, its pending frame read ends with `Error::Old` (`track.rs` around the `recv_group` docs, and again on the ordered cursor). `TrackState::poll_drifted` is that check. A successor a full budget behind the edge convicts the older key. With a zero budget, the successor's arrival is enough. `TrackState::evict_group` aborts the cached group with `Error::Old` so a consumer still reading does not park forever. `Fetching::poll_answer` returns that same `Error::Old` when `judges_drift` is set and `poll_drifted` is true.
+
+So opening group 1 is terminal cleanup of group 0. The second read is no longer an outstanding pull. The later `(3, false)` on subscribe drop is consistent with that cleanup already having released the fetch `Pull` while the subscribe still held the session. It is not a measurement of a fetch that was still pending.
+
+## Same open group, not a successor
+
+The refusal patch is now `f3032ea53b1cd0b1a316c859813f4ddd33b305c25e898c182bb6530d44806c81`. Not compiled. Hook hash unchanged. `pin!` is inside a block so `drop(fetched)` is outside the borrow (`E0505`). `live-d` hoists the subscribe bindings out of that block (`E0382`). Those are the compile fixes. The pending-read asserts are unchanged.
+
+`live-b` and `live-d` no longer append group 1. Each writes frame 0 of group 0 and leaves the producer unfinished. The fetch reads frame 0 and parks `read_frame` on frame 1. The subscribe then `recv_group`s and reads frame 0 of that same group. `holds_open` still requires the second fetch read to be pending before the overlap assert and again before the first drop. No successor is published, so the zero-delay rule has nothing to convict.
+
+- `live-b`: drop the subscribe first. The account must stay `[true]` while frame 1 is still pending. Dropping that pending read is `[true, false]`, before the session closes.
+- `live-d`: drop the pending fetch first. The account must stay `[true]` while the subscribe is held. The subscribe drop is `[true, false]`, before the session closes.
+
+A subscribe and a fetch are separate consumers (`subscribe` and `fetch_group`). Nothing in this path refuses two readers of one open group, so the overlap stays on that group. Independent tracks are not required for session coalescing. If a later run shows `subscribe(None)` will not deliver the already-open group, that is an API limit to record then, and the fallback is two tracks on the same session. This patch does not take that fallback.
+
+`Error::Old` from the group-1 run stays the evidence of live-edge cleanup. This fixture does not try to keep a read pending after a successor. Last-pull acceptance is the same: the last still-pending operation emits `[true, false]` before the session drops. Packaging holds Framework. This tree has not been compiled.

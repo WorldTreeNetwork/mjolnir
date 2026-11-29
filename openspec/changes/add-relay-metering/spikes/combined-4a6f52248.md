@@ -11,7 +11,7 @@ Apply onto a copy of that tree, in order. The hook patch uses `a/` and `b/` path
 | 1 | `moq-4a6f52248-hook.patch` | `2ab51db523f33dcbdc801c804ef3a272c79dc6f52eef2c9b8ef0d3fb2fe9e852` | `-p1` (bytes unchanged from `0707ff5a`) |
 | 2 | `moq-4a6f52248-wt-setup.patch` | `fe2153490aefe42f2b24e6ed6c16acbf531fd129a291a26c509c2a93bd151c1e` | `-p0` |
 | 3 | `moq-4a6f52248-fanout.patch` | `f8bcd9873461ecf7984b5985940a07af88b7f4fa8e12af0a58112d9629cc9873` | `-p0` |
-| 4 | `moq-4a6f52248-refusal.patch` | `a2e31ad85910e5b87f08827951fbf706fd8715cc7caf96d37e5aa2a64df53faf` | `-p0` |
+| 4 | `moq-4a6f52248-refusal.patch` | `f3032ea53b1cd0b1a316c859813f4ddd33b305c25e898c182bb6530d44806c81` | `-p0` |
 
 The setup patch applies without the permit patch. The fanout test does not: its book implements `Reserve` from the permit patch. `cluster.rs` and `lib.rs` are in both later patches; apply setup first.
 
@@ -157,4 +157,4 @@ Subscribe-then-fetch on `live` reads the subscribe (`recv_group` then `read_fram
 
 Slot marker after the run: `/tmp/mj132-slot-released`. `/tmp/moq-refusal-a1ea` was removed. `/tmp/moq-hook-target` was kept. No cargo or rustc process was left. This is not a full-gate claim. The other fanout tests were filtered out.
 
-The refusal patch is now `a2e31ad85910e5b87f08827951fbf706fd8715cc7caf96d37e5aa2a64df53faf`. It keeps the `live` and `live-c` cases. `live-b` and `live-d` pin a second `read_frame` on an unwritten frame and require it still pending when the first operation is dropped. Those two orders have not been compiled. Packaging holds Framework.
+The refusal patch is now `f3032ea53b1cd0b1a316c859813f4ddd33b305c25e898c182bb6530d44806c81`. It keeps the `live` and `live-c` cases. `live-b` and `live-d` stay on one unfinished group 0: the fetch parks on an unwritten second frame, and the subscribe reads frame 0 of that same group. They do not append a successor. `pin!` is scoped so the fetch handle can drop after the pending read. Not compiled. Packaging holds Framework. The `Err(Old)` from publishing group 1 remains live-edge cleanup, recorded in `spikes/pull-lifetime-4319c53e.md`.
