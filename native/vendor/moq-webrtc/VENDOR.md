@@ -19,5 +19,6 @@ Drop condition: delete this directory, the harness `[patch]` line, and the `NOTI
 | Empty `[workspace]` added | `cargo test` here does not climb into `native/` |
 | `LICENSE-MIT` and `LICENSE-APACHE` copied from the moq root | The crate directory has none |
 | `Cargo.lock` committed from the K1b resolution | Later builds use `--locked` |
+| Feature `kf-selftest` (off by default) and `src/bin/kf-selftest.rs` | Harness logs only. Production builds do not enable it. The gate behaviour is unchanged |
 
-`src/`, `CHANGELOG.md`, `MIGRATE.md`, and `clippy.toml` start byte-identical to the pin. The ingest patch is `patches/0001-edge-keyframes.patch` once P9 exports it.
+`src/`, `CHANGELOG.md`, `MIGRATE.md`, and `clippy.toml` match the pin once `patches/0001-edge-keyframes.patch` is reversed. The patch carries the runtime gate and the test-only additions from `98bb5d70`, `c7dfa7e5`, and `41456051`. SHA-256 `2af7ba82032eac3a609c1fd07cfccd7ec4bd0f3a9e6738fdc38af814161cc76f`. Reversing it makes `src/` match the pin (`scripts/check-vendored-moq-webrtc.sh`). It is not an upstream publication.

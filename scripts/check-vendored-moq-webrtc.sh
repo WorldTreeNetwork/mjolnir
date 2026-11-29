@@ -63,8 +63,14 @@ manifest = tomllib.loads((vendor/"Cargo.toml").read_text())
 pkg = manifest["package"]
 if pkg.get("version") != "0.3.12" or pkg.get("rust-version") != "1.91":
     errors.append("version or rust-version")
-if manifest.get("features") != {"default": ["server"], "server": ["dep:axum"]}:
+if manifest.get("features") != {
+    "default": ["server"],
+    "server": ["dep:axum"],
+    "kf-selftest": ["dep:tracing-subscriber"],
+}:
     errors.append("features table")
+if manifest["features"]["default"] != ["server"]:
+    errors.append("kf-selftest must stay off by default")
 if "lints" in manifest or "workspace-hack" in manifest.get("dev-dependencies", {}):
     errors.append("lints or workspace-hack still present")
 deps = manifest["dependencies"]

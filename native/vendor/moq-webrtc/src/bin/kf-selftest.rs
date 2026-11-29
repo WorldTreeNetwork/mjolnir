@@ -1,3 +1,4 @@
+// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
 //! Feature `kf-selftest` only. Drives the pinned gate and `JoinWatch` and
 //! writes the harness logs. Not linked into the gateway.
 

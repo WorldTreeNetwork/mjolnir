@@ -5,10 +5,186 @@ Subject: [PATCH] Add the ingest keyframe gate on the vendored pin
 
 Policy stays off unless whip::Request enables it. When on, startup, step,
 period, loss, and join share one floor and one PLI. Viewer keyframe
-requests stay logged and dropped. A held cause is armed at the floor,
-a line without PLI arms no timer, and join follows moq-net demand.
+requests stay logged and dropped.
+
+Test-only additions, feature kf-selftest off by default: log helpers
+(98bb5d70), the held startup MediaData fixture (c7dfa7e5), and the
+loopback RTCP PLI fixture (41456051). They do not change the gate when
+the feature is off.
 
 ---
+diff --git a/src/bin/kf-selftest.rs b/src/bin/kf-selftest.rs
+new file mode 100644
+index 0000000..c5666d6
+--- /dev/null
++++ b/src/bin/kf-selftest.rs
+@@ -0,0 +1,166 @@
++// Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
++//! Feature `kf-selftest` only. Drives the pinned gate and `JoinWatch` and
++//! writes the harness logs. Not linked into the gateway.
++
++use std::io::Write;
++use std::sync::{Arc, Mutex};
++
++use moq_webrtc::{Cause, Gate, JoinWatch, Keyframes, Send, cause_names, log_gate, log_viewer_pli};
++
++struct Shared(Arc<Mutex<Vec<u8>>>);
++
++impl Write for Shared {
++    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
++        self.0.lock().expect("log").extend_from_slice(buf);
++        Ok(buf.len())
++    }
++
++    fn flush(&mut self) -> std::io::Result<()> {
++        Ok(())
++    }
++}
++
++impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Shared {
++    type Writer = Shared;
++
++    fn make_writer(&'a self) -> Self::Writer {
++        Self(Arc::clone(&self.0))
++    }
++}
++
++fn send_one(gate: &mut Gate, policy: &Keyframes, now: kio::clock::Instant) -> Send {
++    assert!(gate.ready(policy, now), "the cause is due");
++    gate.poll_send(policy, now, true)
++        .expect("the writer accepts")
++}
++
++fn main() {
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    if args.len() != 2 {
++        eprintln!("usage: kf-selftest <selftest-patch.log> <selftest-common.log>");
++        std::process::exit(2);
++    }
++    let trace = Arc::new(Mutex::new(Vec::<u8>::new()));
++    let subscriber = tracing_subscriber::fmt()
++        .with_max_level(tracing::Level::DEBUG)
++        .with_ansi(false)
++        .with_writer(Shared(Arc::clone(&trace)))
++        .finish();
++    tracing::subscriber::set_global_default(subscriber).expect("tracing");
++
++    let policy = Keyframes::trial();
++    let now = kio::clock::Instant::now();
++    for (label, cause) in [
++        ("startup", Cause::Startup),
++        ("step", Cause::Step),
++        ("loss", Cause::Loss),
++        ("join", Cause::Join),
++    ] {
++        let mut gate = Gate::new(true);
++        gate.note(cause, now, &policy);
++        let send = send_one(&mut gate, &policy, now);
++        let Send::Sent { causes } = send else {
++            panic!("{label} was held");
++        };
++        assert_eq!(cause_names(causes), [label]);
++        log_gate(&"video", causes, true);
++    }
++
++    let mut period = Gate::open(&policy, now, true);
++    let due = period.deadline().expect("period armed");
++    period.on_timer(&policy, due);
++    let Send::Sent { causes } = send_one(&mut period, &policy, due) else {
++        panic!("period was held");
++    };
++    assert_eq!(cause_names(causes), ["period"]);
++    log_gate(&"video", causes, true);
++
++    let before_viewer = trace.lock().expect("log").len();
++    log_viewer_pli(&"peer-pli");
++    let owned = trace.lock().expect("log");
++    let viewer = String::from_utf8_lossy(&owned[before_viewer..]);
++    assert!(viewer.contains("keyframe request from peer"), "{viewer}");
++    assert!(!viewer.contains("ingest keyframe gate"), "{viewer}");
++    drop(owned);
++
++    let patch = String::from_utf8(trace.lock().expect("log").clone()).expect("utf8");
++    for name in ["startup", "step", "period", "loss", "join"] {
++        assert!(patch.contains(name), "missing {name} in {patch}");
++    }
++    assert!(!patch.contains("requester"), "{patch}");
++    std::fs::write(&args[0], &patch).expect("patch log");
++
++    let mut common = String::new();
++    let mut probe_joins = 0u64;
++    let broadcast = moq_net::broadcast::Info::new().produce();
++    for (name, moment) in [("0.vp8", "group-exists"), ("1.vp8", "rendition-change")] {
++        let track = broadcast
++            .unique_track(name, moq_net::track::Info::default().with_refresh(Some(4)))
++            .unwrap();
++        let mut watch = JoinWatch::default();
++        let largest = track.largest().map(|position| position.group);
++        let announced = watch.observe(&policy, track.demand().wanted(), largest);
++        assert!(!announced, "announcement is not a join");
++        common.push_str(&format!(
++			"probe track={name} at=announcement decision=hold wanted={:?} largest={largest:?} join={announced}\n",
++			track.demand().wanted()
++		));
++        let mut group = track
++            .create_group(moq_net::group::Info { start: 1 })
++            .unwrap();
++        group
++            .write_frame(moq_net::Timestamp::unscaled(1), &b"key"[..])
++            .unwrap();
++        group.finish().unwrap();
++        let largest = track.largest().map(|position| position.group);
++        let before = watch.observe(&policy, track.demand().wanted(), largest);
++        assert!(!before, "a group with no subscriber is not a join");
++        common.push_str(&format!(
++			"probe track={name} at={moment} decision=open-after-group wanted={:?} largest={largest:?} join={before}\n",
++			track.demand().wanted()
++		));
++        let _reader = track.subscribe(None);
++        let wanted = track.demand().wanted();
++        let fired = watch.observe(&policy, wanted, largest);
++        if fired {
++            probe_joins += 1;
++        }
++        common.push_str(&format!(
++			"probe track={name} subscribed-after-group wanted={wanted:?} largest={largest:?} join={fired}\n"
++		));
++    }
++
++    let control = broadcast
++        .unique_track(
++            "control",
++            moq_net::track::Info::default().with_refresh(Some(4)),
++        )
++        .unwrap();
++    let mut group = control
++        .create_group(moq_net::group::Info { start: 1 })
++        .unwrap();
++    group
++        .write_frame(moq_net::Timestamp::unscaled(1), &b"key"[..])
++        .unwrap();
++    group
++        .write_frame(moq_net::Timestamp::unscaled(1), vec![0u8; 13])
++        .unwrap();
++    group.finish().unwrap();
++    let largest = control.largest().map(|position| position.group);
++    let mut watch = JoinWatch::default();
++    assert!(!watch.observe(&policy, control.demand().wanted(), largest));
++    let _reader = control.subscribe(None);
++    let wanted = control.demand().wanted();
++    let control_fired = watch.observe(&policy, wanted, largest);
++    common.push_str(&format!(
++        "control over-ratio wanted={wanted:?} largest={largest:?} join={control_fired}\n"
++    ));
++    common.push_str(&format!("join-cause PLIs from probe: {probe_joins}\n"));
++    common.push_str("probe-selftest ok\n");
++    std::fs::write(&args[1], &common).expect("common log");
++    if probe_joins != 0 || !control_fired {
++        eprintln!("{common}");
++        std::process::exit(1);
++    }
++    print!("{patch}{common}");
++}
 diff --git a/src/codec/av1.rs b/src/codec/av1.rs
 index aa90aa4..c9cddc8 100644
 --- a/src/codec/av1.rs
@@ -468,12 +644,12 @@ index f26dfe3..b2ed7ff 100644
  	fn abort(&mut self, err: moq_net::Error) {
  		self.catalog.clone().abort(err.clone());
  		self.bridges.abort(err);
-diff --git a/new/src/keyframe.rs b/src/keyframe.rs
+diff --git a/src/keyframe.rs b/src/keyframe.rs
 new file mode 100644
-index 0000000..7c8760f
+index 0000000..3f5d4f1
 --- /dev/null
 +++ b/src/keyframe.rs
-@@ -0,0 +1,779 @@
+@@ -0,0 +1,794 @@
 +//! Ingest keyframe gate. One per video line. There is no viewer cause.
 +//!
 +//! Modified by the Mjolnir contributors for World Tree Network Foundation in 2026.
@@ -540,6 +716,7 @@ index 0000000..7c8760f
 +
 +/// Why a line wants a keyframe. A viewer PLI is not a cause.
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[cfg_attr(feature = "kf-selftest", allow(missing_docs))]
 +pub enum Cause {
 +	Startup,
 +	Step,
@@ -588,6 +765,7 @@ index 0000000..7c8760f
 +
 +/// What a due request did.
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[cfg_attr(feature = "kf-selftest", allow(missing_docs))]
 +pub enum Send {
 +	/// The writer accepted the PLI. `causes` is the mask of everything since the previous send.
 +	Sent { causes: u8 },
@@ -596,6 +774,7 @@ index 0000000..7c8760f
 +}
 +
 +impl Gate {
++	#[cfg_attr(feature = "kf-selftest", allow(missing_docs))]
 +	pub fn new(pli: bool) -> Self {
 +		Self { pli, ..Self::default() }
 +	}
@@ -614,6 +793,7 @@ index 0000000..7c8760f
 +		gate
 +	}
 +
++	#[cfg_attr(feature = "kf-selftest", allow(missing_docs))]
 +	pub fn note(&mut self, cause: Cause, when: Instant, policy: &Keyframes) {
 +		self.pending = true;
 +		self.causes |= cause.bit();
@@ -727,6 +907,7 @@ index 0000000..7c8760f
 +		}
 +	}
 +
++	#[cfg_attr(feature = "kf-selftest", allow(missing_docs))]
 +	pub fn deadline(&self) -> Option<Instant> {
 +		self.deadline
 +	}
@@ -831,6 +1012,16 @@ index 0000000..7c8760f
 +			false
 +		}
 +	}
++}
++
++/// The session's ingest PLI line. `flush_gate` is the production caller.
++pub fn log_gate(mid: &impl std::fmt::Debug, causes: u8, sent: bool) {
++	tracing::info!(?mid, causes = ?cause_names(causes), sent, "ingest keyframe gate");
++}
++
++/// The egress peer's PLI line. This is not an ingest cause and does not send.
++pub fn log_viewer_pli(req: &impl std::fmt::Debug) {
++	tracing::debug!(?req, "keyframe request from peer");
 +}
 +
 +/// Causes on one send, for tests and the gate log.
@@ -1254,7 +1445,7 @@ index 0000000..7c8760f
 +	}
 +}
 diff --git a/src/lib.rs b/src/lib.rs
-index 58dddcc..0b09b73 100644
+index 58dddcc..2a02620 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -1,6 +1,10 @@
@@ -1268,7 +1459,7 @@ index 58dddcc..0b09b73 100644
  //! [`moq_net`] broadcasts. The crate is split along two orthogonal axes
  //! so all four combinations can land independently:
  //!
-@@ -57,6 +61,7 @@ mod egress;
+@@ -57,11 +61,15 @@ mod egress;
  mod error;
  mod ice;
  mod ingest;
@@ -1276,6 +1467,14 @@ index 58dddcc..0b09b73 100644
  mod sdp;
  mod session;
  
+ pub use client::Client;
+ pub use error::*;
++pub use keyframe::Keyframes;
++#[cfg(feature = "kf-selftest")]
++pub use keyframe::{Cause, Gate, JoinWatch, Send, cause_names, log_gate, log_viewer_pli};
+ pub use server::{Response, Server, whep, whip};
+ 
+ #[cfg(all(test, feature = "server"))]
 diff --git a/src/server/whip.rs b/src/server/whip.rs
 index 39cda0b..9a444e3 100644
 --- a/src/server/whip.rs
@@ -1344,7 +1543,7 @@ index 39cda0b..9a444e3 100644
  		Error::Moq(moq_net::Error::Unauthorized) => StatusCode::UNAUTHORIZED,
  		_ => StatusCode::INTERNAL_SERVER_ERROR,
 diff --git a/src/session.rs b/src/session.rs
-index af0e981..16b1580 100644
+index af0e981..b82e645 100644
 --- a/src/session.rs
 +++ b/src/session.rs
 @@ -1,3 +1,4 @@
@@ -1478,6 +1677,15 @@ index af0e981..16b1580 100644
  				// `ingest_clock` and `role` are disjoint fields, so the borrow checker lets
  				// us rebase the (random, per-track) RTP base and feed the sink in one
  				// block; egress sessions never get here so the clock stays untouched.
+@@ -337,7 +391,7 @@ impl Session {
+ 			Event::KeyframeRequest(req) => {
+ 				// PLI / FIR from the egress peer. For v1 we just log and
+ 				// rely on the next natural keyframe from the MoQ source.
+-				tracing::debug!(?req, "keyframe request from peer");
++				crate::keyframe::log_viewer_pli(&req);
+ 			}
+ 			_ => {}
+ 		}
 @@ -395,6 +449,13 @@ impl Session {
  				let video = kind == str0m::media::MediaKind::Video;
  				let pli = negotiated.iter().any(|params| params.fb_pli());
@@ -1492,7 +1700,7 @@ index af0e981..16b1580 100644
  				// REMB only where the publisher negotiated it; str0m offers it on video alone.
  				if let Some(rate) = &mut self.rate
  					&& negotiated.iter().any(|params| params.fb_remb())
-@@ -419,6 +480,181 @@ impl Session {
+@@ -419,6 +480,176 @@ impl Session {
  		Ok(())
  	}
  
@@ -1598,12 +1806,7 @@ index af0e981..16b1580 100644
 +				crate::keyframe::Send::Sent { causes } => (causes, true),
 +				crate::keyframe::Send::Held { causes } => (causes, false),
 +			};
-+			tracing::info!(
-+				?mid,
-+				causes = ?crate::keyframe::cause_names(causes),
-+				sent,
-+				"ingest keyframe gate"
-+			);
++			crate::keyframe::log_gate(&mid, causes, sent);
 +		}
 +	}
 +
@@ -1674,7 +1877,7 @@ index af0e981..16b1580 100644
  	/// Ask the publisher for at most the steered rate on every video line that negotiated
  	/// REMB, and schedule the next repeat.
  	fn send_remb(&mut self) {
-@@ -471,6 +707,21 @@ impl IngestRate {
+@@ -471,6 +702,21 @@ impl IngestRate {
  }
  
  /// Ask the publisher of `mid` for a keyframe with PLI.
@@ -1696,7 +1899,7 @@ index af0e981..16b1580 100644
  fn request_keyframe(
  	agent: &mut crate::ice::Agent,
  	mid: str0m::media::Mid,
-@@ -768,6 +1019,30 @@ pub(crate) fn end(role: &str, result: Result<()>) -> Result<()> {
+@@ -768,6 +1014,30 @@ pub(crate) fn end(role: &str, result: Result<()>) -> Result<()> {
  	result
  }
  
@@ -1727,7 +1930,7 @@ index af0e981..16b1580 100644
  /// Convert a str0m [`MediaTime`](str0m::media::MediaTime) to microseconds.
  fn media_time_to_micros(time: &str0m::media::MediaTime) -> u64 {
  	// MediaTime stores `numer / denom` seconds; cast through i128 so the
-@@ -808,7 +1083,18 @@ impl Bridges {
+@@ -808,7 +1078,18 @@ impl Bridges {
  		Ok(())
  	}
  
@@ -1747,7 +1950,7 @@ index af0e981..16b1580 100644
  	pub fn discontinuity(&mut self, mid: str0m::media::Mid) -> Result<()> {
  		if let Some(bridge) = self.inner.get_mut(&mid) {
  			bridge.discontinuity()?;
-@@ -1322,6 +1608,262 @@ mod tests {
+@@ -1322,6 +1603,578 @@ mod tests {
  		assert_eq!(times(&mut clock, [200, 266, 233]), [100_000, 166_000, 133_000]);
  	}
  
@@ -1990,6 +2193,269 @@ index af0e981..16b1580 100644
 +			assert!(crate::keyframe::cause_names(session.gates[&mid].causes()).contains(&"join"));
 +		}
 +
++		/// A real publisher socket sends a VP8 interframe first. The session admits it
++		/// through `handle_event` (no `Gate::note`) and the answerer's writer emits an
++		/// RTCP PLI, which the publisher reads off the UDP socket before any keyframe.
++		#[tokio::test]
++		async fn a_keyless_first_delta_emits_an_rtcp_pli_on_the_socket() {
++			use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
++			use std::sync::Mutex as StdMutex;
++
++			use str0m::media::{Direction, MediaKind};
++			use str0m::{IceConnectionState, Input, Output};
++
++			const DELTA: u8 = 1;
++			const PLI: u8 = 2;
++			const KEY: u8 = 3;
++
++			let phase = Arc::new(AtomicU8::new(0));
++			let pli_count = Arc::new(AtomicU64::new(0));
++			let first_keyframe = Arc::new(AtomicBool::new(false));
++			let held_after_delta = Arc::new(AtomicU64::new(u64::MAX));
++			let pub_sock = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
++			let pub_addr = pub_sock.local_addr().unwrap();
++			let now = std::time::Instant::now();
++			let mut offerer = rtc_config().unwrap().build(now);
++			offerer
++				.add_local_candidate(Candidate::host(pub_addr, "udp").unwrap())
++				.unwrap();
++			let mut api = offerer.sdp_api();
++			let mid = api.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
++			let (offer, pending) = api.apply().unwrap();
++
++			let ing_sock = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
++			let ing_addr = ing_sock.local_addr().unwrap();
++			let mut answerer = rtc_config().unwrap().build(now);
++			answerer
++				.add_local_candidate(Candidate::host(ing_addr, "udp").unwrap())
++				.unwrap();
++			let answer = answerer.sdp_api().accept_offer(offer).unwrap();
++			offerer.sdp_api().accept_answer(pending, answer).unwrap();
++
++			let socket = crate::ice::Socket::new(
++				ing_sock.clone(),
++				vec![ing_addr],
++				crate::ice::reader(ing_sock.clone()),
++			)
++			.unwrap();
++			let broadcast = moq_net::broadcast::Info::new().produce();
++			let track = broadcast
++				.unique_track("v", moq_net::track::Info::default().with_refresh(Some(4)))
++				.unwrap();
++			let track = Arc::new(StdMutex::new(track));
++			let mut session = Session::ingest(
++				answerer,
++				socket,
++				Box::new(Sink {
++					track: track.clone(),
++					mid,
++				}),
++			)
++			.unwrap()
++			.with_keyframes(crate::keyframe::Keyframes::trial());
++			session.handle_media(mid).unwrap();
++			assert!(
++				session.gates[&mid].deadline().is_some(),
++				"trial arms a period only when the line negotiated PLI"
++			);
++
++			let phase_pub = phase.clone();
++			let pli_pub = pli_count.clone();
++			let publisher = tokio::spawn(async move {
++				let mut buf = vec![0u8; 2048];
++				let mut delta_written = false;
++				let mut key_written = false;
++				loop {
++					if phase_pub.load(Ordering::SeqCst) == KEY && key_written {
++						tokio::time::sleep(Duration::from_millis(200)).await;
++						return;
++					}
++					let timeout = match offerer.poll_output() {
++						Ok(Output::Timeout(at)) => at,
++						Ok(Output::Transmit(tx)) => {
++							let _ = pub_sock.send_to(&tx.contents, tx.destination).await;
++							continue;
++						}
++						Ok(Output::Event(event)) => {
++							if let Event::IceConnectionStateChange(IceConnectionState::Connected) = &event {
++								delta_written = write_vp8(&mut offerer, mid, 0, false) || delta_written;
++								if delta_written {
++									phase_pub.store(DELTA, Ordering::SeqCst);
++								}
++							}
++							continue;
++						}
++						Err(err) => panic!("publisher poll: {err}"),
++					};
++					tokio::select! {
++						read = pub_sock.recv_from(&mut buf) => {
++							let (n, from) = read.unwrap();
++							if packet_has_pli(&buf[..n]) {
++								let seen = pli_pub.fetch_add(1, Ordering::SeqCst);
++								if seen == 0 {
++									phase_pub.store(PLI, Ordering::SeqCst);
++								}
++							}
++							let recv = str0m::net::Receive::new(
++								str0m::net::Protocol::Udp,
++								from,
++								pub_addr,
++								&buf[..n],
++							)
++							.unwrap();
++							offerer
++								.handle_input(Input::Receive(std::time::Instant::now(), recv))
++								.unwrap();
++						}
++						_ = tokio::time::sleep_until(tokio::time::Instant::from_std(timeout)) => {
++							offerer.handle_input(Input::Timeout(std::time::Instant::now())).unwrap();
++							if !delta_written {
++								delta_written = write_vp8(&mut offerer, mid, 0, false);
++								if delta_written {
++									phase_pub.store(DELTA, Ordering::SeqCst);
++								}
++							} else if pli_pub.load(Ordering::SeqCst) > 0 && !key_written {
++								key_written = write_vp8(&mut offerer, mid, 3_000, true);
++								if key_written {
++									phase_pub.store(KEY, Ordering::SeqCst);
++								}
++							}
++						}
++					}
++				}
++			});
++
++			let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
++			let mut saw_delta = false;
++			loop {
++				if tokio::time::Instant::now() > deadline {
++					break;
++				}
++				tokio::select! {
++					event = session.agent.next() => {
++						let event = event.expect("ingest agent");
++						let sample = match &event {
++							Event::MediaData(data) => Some((data.is_keyframe(), data.mid)),
++							_ => None,
++						};
++						session.handle_event(event).unwrap();
++						if let Some((keyframe, sample_mid)) = sample {
++							assert_eq!(sample_mid, mid);
++							if !saw_delta {
++								assert!(!keyframe, "the first MediaData must be the keyless delta");
++								saw_delta = true;
++								first_keyframe.store(false, Ordering::SeqCst);
++								held_after_delta.store(session.gates[&mid].held, Ordering::SeqCst);
++							}
++						}
++					}
++					_ = tokio::time::sleep(Duration::from_millis(20)) => {
++						if phase.load(Ordering::SeqCst) == KEY && saw_delta {
++							break;
++						}
++					}
++				}
++			}
++			publisher.await.unwrap();
++			let pli = pli_count.load(Ordering::SeqCst);
++			let held = held_after_delta.load(Ordering::SeqCst);
++			assert!(saw_delta, "no MediaData reached Session::handle_event");
++			assert_eq!(held, 0, "the writer must accept the startup PLI, not hold it");
++			assert!(pli >= 1, "the publisher socket saw no RTCP PLI");
++			assert_eq!(
++				session.gates[&mid].held, 0,
++				"the later keyframe must not be a second held request"
++			);
++			assert!(
++				!crate::keyframe::cause_names(session.gates[&mid].causes()).contains(&"startup"),
++				"the keyframe clears the startup cause"
++			);
++			eprintln!(
++				"startup-pli-wire pli_packets={pli} held_after_delta={held} first_keyframe={}",
++				first_keyframe.load(Ordering::SeqCst)
++			);
++		}
++
++		/// First usable video sample is a non-keyframe. The session path notes startup
++		/// and attempts PLI. The following keyframe cancels that hold. This does not
++		/// call `Gate::note`.
++		#[tokio::test]
++		async fn a_delta_before_the_first_keyframe_requests_startup_then_the_keyframe_cancels_it() {
++			let (mut session, _track, mid) = open_line().await;
++
++			let delta = media_sample(mid, false, 0);
++			assert!(!delta.is_keyframe(), "the first sample is a delta");
++			session.handle_event(Event::MediaData(delta)).unwrap();
++			let names = crate::keyframe::cause_names(session.gates[&mid].causes());
++			assert!(names.contains(&"startup"), "{names:?}");
++			assert_eq!(
++				session.gates[&mid].held, 1,
++				"PLI was attempted; the test agent has no receiver, so the send is held"
++			);
++			assert!(
++				session.gates[&mid].deadline().is_none(),
++				"the held startup request disarms the period until a keyframe"
++			);
++
++			let key = media_sample(mid, true, 3_000);
++			assert!(key.is_keyframe());
++			session.handle_event(Event::MediaData(key)).unwrap();
++			let after = crate::keyframe::cause_names(session.gates[&mid].causes());
++			assert!(after.is_empty(), "the keyframe cancels the held startup request: {after:?}");
++			assert!(
++				session.gates[&mid].deadline().is_some(),
++				"trial re-arms the period from the keyframe"
++			);
++			assert_eq!(session.gates[&mid].held, 1, "cancel does not send another PLI");
++
++			let later = media_sample(mid, false, 6_000);
++			session.handle_event(Event::MediaData(later)).unwrap();
++			let stayed = crate::keyframe::cause_names(session.gates[&mid].causes());
++			assert!(
++				!stayed.contains(&"startup"),
++				"a delta after the line has a keyframe is not startup: {stayed:?}"
++			);
++		}
++
++		fn media_sample(mid: str0m::media::Mid, keyframe: bool, ticks: u64) -> str0m::media::MediaData {
++			use str0m::format::{Codec, CodecExtra, CodecSpec, PayloadParams, Vp8CodecExtra};
++			use str0m::media::{ExtensionValues, MediaTime, Pt};
++			use str0m::rtp::SeqNo;
++
++			let seq = SeqNo::from(1u64);
++			str0m::media::MediaData {
++				mid,
++				pt: Pt::from(96u8),
++				rid: None,
++				params: PayloadParams::new(
++					Pt::from(96u8),
++					None,
++					CodecSpec {
++						codec: Codec::Vp8,
++						clock_rate: str0m::media::Frequency::NINETY_KHZ,
++						channels: None,
++						format: Default::default(),
++					},
++				),
++				time: MediaTime::from_90khz(ticks),
++				network_time: std::time::Instant::now(),
++				seq_range: seq..=seq,
++				contiguous: true,
++				data: Arc::from(&b"delta-or-key"[..]),
++				ext_vals: ExtensionValues::default(),
++				codec_extra: CodecExtra::Vp8(Vp8CodecExtra {
++					discardable: false,
++					sync: keyframe,
++					layer_index: 0,
++					picture_id: None,
++					tl0_picture_id: None,
++					is_keyframe: keyframe,
++				}),
++				last_sender_info: None,
++				audio_start_of_talk_spurt: false,
++			}
++		}
++
 +		#[tokio::test]
 +		async fn dropping_the_session_ends_the_watcher_while_the_producer_lives() {
 +			let (session, track, _) = open_line().await;
@@ -2004,6 +2470,59 @@ index af0e981..16b1580 100644
 +			let track = track.lock().unwrap();
 +			assert!(track.demand().wanted().is_none() || track.largest().is_none());
 +			let _still_alive = track.clone();
++		}
++
++		fn write_vp8(rtc: &mut Rtc, mid: str0m::media::Mid, ticks: u64, keyframe: bool) -> bool {
++			use str0m::format::Codec;
++			use str0m::media::MediaTime;
++			let Some(params) = rtc
++				.codec_config()
++				.params()
++				.iter()
++				.copied()
++				.find(|params| params.spec().codec == Codec::Vp8)
++			else {
++				return false;
++			};
++			let Some(writer) = rtc.writer(mid) else {
++				return false;
++			};
++			let Some(pt) = writer.match_params(params) else {
++				return false;
++			};
++			let tag = if keyframe { 0x00 } else { 0x01 };
++			writer
++				.write(
++					pt,
++					std::time::Instant::now(),
++					MediaTime::from_90khz(ticks),
++					&[tag, 0x11, 0x22][..],
++				)
++				.is_ok()
++		}
++
++		/// RTCP PLI is payload type 206, FMT 1. A compound packet may carry it after a report.
++		fn packet_has_pli(buf: &[u8]) -> bool {
++			let mut index = 0;
++			while index + 4 <= buf.len() {
++				let version = buf[index] >> 6;
++				let fmt = buf[index] & 0x1f;
++				let pt = buf[index + 1];
++				let words = u16::from_be_bytes([buf[index + 2], buf[index + 3]]) as usize + 1;
++				let len = words.saturating_mul(4);
++				if version != 2 || len < 4 || index + len > buf.len() {
++					return false;
++				}
++				if pt == 206 && fmt == 1 {
++					return true;
++				}
++				// RTP uses the same version bit and a payload type below the RTCP range.
++				if pt < 192 {
++					return false;
++				}
++				index += len;
++			}
++			false
 +		}
 +	}
 +
