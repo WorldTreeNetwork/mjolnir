@@ -1842,6 +1842,189 @@ mod tests {
 			assert!(crate::keyframe::cause_names(session.gates[&mid].causes()).contains(&"join"));
 		}
 
+		/// A real publisher socket sends a VP8 interframe first. The session admits it
+		/// through `handle_event` (no `Gate::note`) and the answerer's writer emits an
+		/// RTCP PLI, which the publisher reads off the UDP socket before any keyframe.
+		#[tokio::test]
+		async fn a_keyless_first_delta_emits_an_rtcp_pli_on_the_socket() {
+			use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+			use std::sync::Mutex as StdMutex;
+
+			use str0m::media::{Direction, MediaKind};
+			use str0m::{IceConnectionState, Input, Output};
+
+			const DELTA: u8 = 1;
+			const PLI: u8 = 2;
+			const KEY: u8 = 3;
+
+			let phase = Arc::new(AtomicU8::new(0));
+			let pli_count = Arc::new(AtomicU64::new(0));
+			let first_keyframe = Arc::new(AtomicBool::new(false));
+			let held_after_delta = Arc::new(AtomicU64::new(u64::MAX));
+			let pub_sock = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+			let pub_addr = pub_sock.local_addr().unwrap();
+			let now = std::time::Instant::now();
+			let mut offerer = rtc_config().unwrap().build(now);
+			offerer
+				.add_local_candidate(Candidate::host(pub_addr, "udp").unwrap())
+				.unwrap();
+			let mut api = offerer.sdp_api();
+			let mid = api.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+			let (offer, pending) = api.apply().unwrap();
+
+			let ing_sock = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+			let ing_addr = ing_sock.local_addr().unwrap();
+			let mut answerer = rtc_config().unwrap().build(now);
+			answerer
+				.add_local_candidate(Candidate::host(ing_addr, "udp").unwrap())
+				.unwrap();
+			let answer = answerer.sdp_api().accept_offer(offer).unwrap();
+			offerer.sdp_api().accept_answer(pending, answer).unwrap();
+
+			let socket = crate::ice::Socket::new(
+				ing_sock.clone(),
+				vec![ing_addr],
+				crate::ice::reader(ing_sock.clone()),
+			)
+			.unwrap();
+			let broadcast = moq_net::broadcast::Info::new().produce();
+			let track = broadcast
+				.unique_track("v", moq_net::track::Info::default().with_refresh(Some(4)))
+				.unwrap();
+			let track = Arc::new(StdMutex::new(track));
+			let mut session = Session::ingest(
+				answerer,
+				socket,
+				Box::new(Sink {
+					track: track.clone(),
+					mid,
+				}),
+			)
+			.unwrap()
+			.with_keyframes(crate::keyframe::Keyframes::trial());
+			session.handle_media(mid).unwrap();
+			assert!(
+				session.gates[&mid].deadline().is_some(),
+				"trial arms a period only when the line negotiated PLI"
+			);
+
+			let phase_pub = phase.clone();
+			let pli_pub = pli_count.clone();
+			let publisher = tokio::spawn(async move {
+				let mut buf = vec![0u8; 2048];
+				let mut delta_written = false;
+				let mut key_written = false;
+				loop {
+					if phase_pub.load(Ordering::SeqCst) == KEY && key_written {
+						tokio::time::sleep(Duration::from_millis(200)).await;
+						return;
+					}
+					let timeout = match offerer.poll_output() {
+						Ok(Output::Timeout(at)) => at,
+						Ok(Output::Transmit(tx)) => {
+							let _ = pub_sock.send_to(&tx.contents, tx.destination).await;
+							continue;
+						}
+						Ok(Output::Event(event)) => {
+							if let Event::IceConnectionStateChange(IceConnectionState::Connected) = &event {
+								delta_written = write_vp8(&mut offerer, mid, 0, false) || delta_written;
+								if delta_written {
+									phase_pub.store(DELTA, Ordering::SeqCst);
+								}
+							}
+							continue;
+						}
+						Err(err) => panic!("publisher poll: {err}"),
+					};
+					tokio::select! {
+						read = pub_sock.recv_from(&mut buf) => {
+							let (n, from) = read.unwrap();
+							if packet_has_pli(&buf[..n]) {
+								let seen = pli_pub.fetch_add(1, Ordering::SeqCst);
+								if seen == 0 {
+									phase_pub.store(PLI, Ordering::SeqCst);
+								}
+							}
+							let recv = str0m::net::Receive::new(
+								str0m::net::Protocol::Udp,
+								from,
+								pub_addr,
+								&buf[..n],
+							)
+							.unwrap();
+							offerer
+								.handle_input(Input::Receive(std::time::Instant::now(), recv))
+								.unwrap();
+						}
+						_ = tokio::time::sleep_until(tokio::time::Instant::from_std(timeout)) => {
+							offerer.handle_input(Input::Timeout(std::time::Instant::now())).unwrap();
+							if !delta_written {
+								delta_written = write_vp8(&mut offerer, mid, 0, false);
+								if delta_written {
+									phase_pub.store(DELTA, Ordering::SeqCst);
+								}
+							} else if pli_pub.load(Ordering::SeqCst) > 0 && !key_written {
+								key_written = write_vp8(&mut offerer, mid, 3_000, true);
+								if key_written {
+									phase_pub.store(KEY, Ordering::SeqCst);
+								}
+							}
+						}
+					}
+				}
+			});
+
+			let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+			let mut saw_delta = false;
+			loop {
+				if tokio::time::Instant::now() > deadline {
+					break;
+				}
+				tokio::select! {
+					event = session.agent.next() => {
+						let event = event.expect("ingest agent");
+						let sample = match &event {
+							Event::MediaData(data) => Some((data.is_keyframe(), data.mid)),
+							_ => None,
+						};
+						session.handle_event(event).unwrap();
+						if let Some((keyframe, sample_mid)) = sample {
+							assert_eq!(sample_mid, mid);
+							if !saw_delta {
+								assert!(!keyframe, "the first MediaData must be the keyless delta");
+								saw_delta = true;
+								first_keyframe.store(false, Ordering::SeqCst);
+								held_after_delta.store(session.gates[&mid].held, Ordering::SeqCst);
+							}
+						}
+					}
+					_ = tokio::time::sleep(Duration::from_millis(20)) => {
+						if phase.load(Ordering::SeqCst) == KEY && saw_delta {
+							break;
+						}
+					}
+				}
+			}
+			publisher.await.unwrap();
+			let pli = pli_count.load(Ordering::SeqCst);
+			let held = held_after_delta.load(Ordering::SeqCst);
+			assert!(saw_delta, "no MediaData reached Session::handle_event");
+			assert_eq!(held, 0, "the writer must accept the startup PLI, not hold it");
+			assert!(pli >= 1, "the publisher socket saw no RTCP PLI");
+			assert_eq!(
+				session.gates[&mid].held, 0,
+				"the later keyframe must not be a second held request"
+			);
+			assert!(
+				!crate::keyframe::cause_names(session.gates[&mid].causes()).contains(&"startup"),
+				"the keyframe clears the startup cause"
+			);
+			eprintln!(
+				"startup-pli-wire pli_packets={pli} held_after_delta={held} first_keyframe={}",
+				first_keyframe.load(Ordering::SeqCst)
+			);
+		}
+
 		/// First usable video sample is a non-keyframe. The session path notes startup
 		/// and attempts PLI. The following keyframe cancels that hold. This does not
 		/// call `Gate::note`.
@@ -1936,6 +2119,59 @@ mod tests {
 			let track = track.lock().unwrap();
 			assert!(track.demand().wanted().is_none() || track.largest().is_none());
 			let _still_alive = track.clone();
+		}
+
+		fn write_vp8(rtc: &mut Rtc, mid: str0m::media::Mid, ticks: u64, keyframe: bool) -> bool {
+			use str0m::format::Codec;
+			use str0m::media::MediaTime;
+			let Some(params) = rtc
+				.codec_config()
+				.params()
+				.iter()
+				.copied()
+				.find(|params| params.spec().codec == Codec::Vp8)
+			else {
+				return false;
+			};
+			let Some(writer) = rtc.writer(mid) else {
+				return false;
+			};
+			let Some(pt) = writer.match_params(params) else {
+				return false;
+			};
+			let tag = if keyframe { 0x00 } else { 0x01 };
+			writer
+				.write(
+					pt,
+					std::time::Instant::now(),
+					MediaTime::from_90khz(ticks),
+					&[tag, 0x11, 0x22][..],
+				)
+				.is_ok()
+		}
+
+		/// RTCP PLI is payload type 206, FMT 1. A compound packet may carry it after a report.
+		fn packet_has_pli(buf: &[u8]) -> bool {
+			let mut index = 0;
+			while index + 4 <= buf.len() {
+				let version = buf[index] >> 6;
+				let fmt = buf[index] & 0x1f;
+				let pt = buf[index + 1];
+				let words = u16::from_be_bytes([buf[index + 2], buf[index + 3]]) as usize + 1;
+				let len = words.saturating_mul(4);
+				if version != 2 || len < 4 || index + len > buf.len() {
+					return false;
+				}
+				if pt == 206 && fmt == 1 {
+					return true;
+				}
+				// RTP uses the same version bit and a payload type below the RTCP range.
+				if pt < 192 {
+					return false;
+				}
+				index += len;
+			}
+			false
 		}
 	}
 

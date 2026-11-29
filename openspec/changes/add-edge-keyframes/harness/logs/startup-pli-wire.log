@@ -1,0 +1,14 @@
+# On-wire startup PLI (2026-11-29)
+
+Verdict: pass. One RTCP PLI on the publisher UDP socket. The first MediaData was not a keyframe. The session writer accepted it (`held_after_delta=0`). The later keyframe did not leave a held startup request.
+
+Test: `session::tests::demand_watch::a_keyless_first_delta_emits_an_rtcp_pli_on_the_socket`
+Crate: `native/vendor/moq-webrtc` (package moq-webrtc 0.3.12)
+Pin named in the crate manifest: `4a6f522483168ace392718d68b58a402533c897d`
+str0m: 0.25.0 (crates.io). VP8 interframe tag `0x01`, then keyframe tag `0x00`.
+Toolchain: rustc 1.96.0 (`ac68faa20` 2026-05-25), stable. No 1.95 target cache existed for this crate. Jobs: 1.
+Target: `native/vendor/moq-webrtc/target` (resumed; not a second target dir).
+Command: `CARGO_BUILD_JOBS=1 cargo test --lib a_keyless_first_delta_emits_an_rtcp_pli_on_the_socket -- --nocapture --test-threads=1`
+Duration: 0.72s. `pli_packets=1 held_after_delta=0 first_keyframe=false`. 1 passed.
+
+The publisher is a str0m sendonly peer on `127.0.0.1`. The ingest `Session` keeps its real agent and writer. The test does not call `Gate::note`. str0m 0.25 `Media::poll_sample` emits a depacketized delta with no keyframe wait, so a keyless first frame is a supported live boundary here. This is not a Chrome WHIP capture and not an H.264 rendition run.
