@@ -65,8 +65,54 @@ export MJOLNIR_RELAY_KEYS_ACTIVE=$P/keys.active
 export MJOLNIR_RELAY_STATE_DIR=$P/state
 export MJOLNIR_RELAY_LOCATOR=$P/locator.json
 export MJOLNIR_RELAY_TOKEN_MAX_TTL=3600
-nohup "$BIN/mjolnir-relay" >"$EV/relay.log" 2>&1 &
+OWNED=$EV/owned.pids
+: >"$OWNED"
+: >"$EV/cleanup.txt"
+note_pid() { echo "$1 $2" >>"$OWNED"; }
+stop_one() {
+	local pid=$1
+	if ! kill -0 "$pid" 2>/dev/null; then
+		echo "dead $pid" >>"$EV/cleanup.txt"
+		return 0
+	fi
+	local kids k n=0
+	kids=$(pgrep -P "$pid" || true)
+	for k in $kids; do
+		kill "$k" 2>/dev/null || true
+	done
+	kill "$pid" 2>/dev/null || true
+	while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 20 ]; do
+		sleep 0.1
+		n=$((n + 1))
+	done
+	if kill -0 "$pid" 2>/dev/null; then
+		kill -9 "$pid" 2>/dev/null || true
+		for k in $kids; do
+			if kill -0 "$k" 2>/dev/null; then
+				kill -9 "$k" 2>/dev/null || true
+			fi
+		done
+		if kill -0 "$pid" 2>/dev/null; then
+			echo "still-up $pid" >>"$EV/cleanup.txt"
+		else
+			echo "sigkill $pid" >>"$EV/cleanup.txt"
+		fi
+	else
+		echo "sigterm $pid" >>"$EV/cleanup.txt"
+	fi
+}
+cleanup() {
+	[ -f "$OWNED" ] || return 0
+	local pid name
+	tac "$OWNED" | while read -r pid name; do
+		stop_one "$pid"
+	done
+}
+trap cleanup EXIT
+shopt -s huponexit
+"$BIN/mjolnir-relay" >"$EV/relay.log" 2>&1 &
 RELAY_PID=$!
+note_pid "$RELAY_PID" relay
 export MJOLNIR_EDGE_KEYS=/var/tmp/mj15-keys/relay-keys.json
 export MJOLNIR_EDGE_RELAY=https://localhost:19481
 export MJOLNIR_EDGE_TLS_ROOT=/tmp/mj15-run/tls/cert.pem
@@ -74,18 +120,13 @@ export MJOLNIR_EDGE_BIND=127.0.0.1:18481
 export MJOLNIR_EDGE_MEDIA=127.0.0.1:0
 export MJOLNIR_EDGE_ORIGINS=http://127.0.0.1:18181
 export MJOLNIR_EDGE_MAX_TTL=3600
-nohup "$BIN/mjolnir-edge" >"$EV/edge.log" 2>&1 &
+"$BIN/mjolnir-edge" >"$EV/edge.log" 2>&1 &
 EDGE_PID=$!
-nohup python3 -m http.server 18181 --bind 127.0.0.1 --directory "$ROOT" >"$EV/pages.log" 2>&1 &
+note_pid "$EDGE_PID" edge
+python3 -m http.server 18181 --bind 127.0.0.1 --directory "$ROOT" >"$EV/pages.log" 2>&1 &
 PAGES_PID=$!
+note_pid "$PAGES_PID" pages
 pubs=()
-cleanup() {
-  for pid in "$RELAY_PID" "$EDGE_PID" "$PAGES_PID" "${pubs[@]+"${pubs[@]}"}"; do
-    pkill -P "$pid" 2>/dev/null || true
-    kill "$pid" 2>/dev/null || true
-  done
-}
-trap cleanup EXIT
 for i in $(seq 1 50); do grep -q "edge admission listening" "$EV/edge.log" && break; sleep 0.2; done
 grep -q "edge admission listening" "$EV/edge.log" || { echo EDGE_NOT_LISTENING; tail -30 "$EV/edge.log"; exit 1; }
 echo "pids relay=$RELAY_PID edge=$EDGE_PID pages=$PAGES_PID" | tee "$EV/pids.txt"
@@ -94,6 +135,7 @@ for name in p1 p2 p3 p4 p5 p6 p7; do
   tok=$(cat "$P/tokens/$name.tok")
   bash -c "ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -i '$P/counter-pub.mkv' -c copy -f matroska -live 1 -cluster_time_limit 20 -cluster_size_limit 4096 -progress '$P/$name.progress' - | PUBLISH_FORMAT=mkv '$HARNESS' publish 'https://127.0.0.1:19481/?jwt=${tok}' '$name/cam'" >"$P/$name.pub.log" 2>&1 &
   pubs+=($!)
+  note_pid "${pubs[-1]}" "$name"
 done
 sleep 6
 python3 - <<PY

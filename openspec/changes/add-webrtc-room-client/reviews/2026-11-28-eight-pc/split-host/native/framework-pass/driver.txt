@@ -1,0 +1,19 @@
+load_at_start 0.82
+pids relay=4038914 edge=4038915 pages=4038917
+warmup p1 frames=180 fps=30.0
+warmup p2 frames=180 fps=30.0
+warmup p3 frames=180 fps=30.0
+warmup p4 frames=180 fps=30.0
+warmup p5 frames=180 fps=30.0
+warmup p6 frames=180 fps=30.0
+warmup p7 frames=180 fps=30.0
+WARMUP_OK
+node_rc=0
+p1 frames=3713 over_viewer_window_s=119 fps=31.20 native-ingress
+p2 frames=3713 over_viewer_window_s=119 fps=31.20 native-ingress
+p3 frames=3713 over_viewer_window_s=119 fps=31.20 native-ingress
+p4 frames=3713 over_viewer_window_s=119 fps=31.20 native-ingress
+p5 frames=3713 over_viewer_window_s=119 fps=31.20 native-ingress
+p6 frames=3713 over_viewer_window_s=119 fps=31.20 native-ingress
+p7 frames=3713 over_viewer_window_s=119 fps=31.20 native-ingress
+NATIVE_8_DONE rc=0

@@ -1,0 +1,9 @@
+# On Framework (dorje@100.121.90.25), after the quiet-slot check. No rerun of this pass.
+bash /tmp/eight-pc-native-run/run-framework.sh > /tmp/eight-pc-native-run/evidence/driver.txt 2>&1
+# The script is split-host/native/run-framework.sh as it was before the cleanup fix.
+# Viewer: node /tmp/eight-pc-native-run/viewer.mjs
+# FRAMEWORK_SLOT=released SECONDS=20 PAGE_ORIGIN=http://127.0.0.1:18181
+# edge 127.0.0.1:18481  relay 127.0.0.1:19481  pages 127.0.0.1:18181
+# binaries: /tmp/mj13-4bd-tgt/release/mjolnir-edge and mjolnir-relay
+# harness: /tmp/kf-h1/debug/harness
+# media: /tmp/eight-pc-native-run/counter-pub.mkv

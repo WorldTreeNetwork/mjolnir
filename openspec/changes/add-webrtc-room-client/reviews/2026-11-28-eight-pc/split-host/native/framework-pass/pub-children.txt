@@ -1,0 +1,2 @@
+4038974 ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -i /tmp/eight-pc-native-run/counter-pub.mkv -c copy -f matroska -live 1 -cluster_time_limit 20 -cluster_size_limit 4096 -progress /tmp/eight-pc-native-run/p1.progress -
+4038975 /tmp/kf-h1/debug/harness publish https://127.0.0.1:19481/?jwt=[jwt] p1/cam

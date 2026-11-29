@@ -1,0 +1,4 @@
+d5a2a91f2dcfd906cf9569972590398a64db67e81b9fbcce26cb1d0d2876f415  /tmp/eight-pc-native-run/www/page/room.html
+266a4c874176262183825456ed99cc11678357938c2d85c6a18e96dff44ea77e  /tmp/eight-pc-native-run/www/page/boot.js
+0e1ada2e2b3afcacb7b9cb20f77696215b69e33643d9d7ac7247a28056db6a3e  /tmp/eight-pc-native-run/www/page/config.js
+239549a8b5440be33261d5ba209251ec31e25d41d8a9e9e8d9354dfcef8cc01d  /tmp/eight-pc-native-run/www/src/room.js
