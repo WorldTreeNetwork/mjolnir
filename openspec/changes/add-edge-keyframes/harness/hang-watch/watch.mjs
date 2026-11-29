@@ -13,7 +13,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tok = fs.readFileSync(`${P}/alice.tok`, "utf8").trim();
 const relay = fs.readFileSync(`${P}/relay.txt`, "utf8").trim();
 const port = relay.split(":").pop();
-const watchUrl = `http://127.0.0.1:${port}/?jwt=${encodeURIComponent(tok)}`;
+const relayHost = process.env.RELAY_HOST || "127.0.0.1";
+const watchUrl = `http://${relayHost}:${port}/?jwt=${encodeURIComponent(tok)}`;
 
 const browsers = [];
 function launch(who) {
@@ -42,8 +43,19 @@ async function publish(codec) {
   page.on("console", (m) => {
     if (process.env.VERBOSE) console.error("pub", m.text());
   });
-  await page.goto(`${PAGES}/rtc.html?edge=${encodeURIComponent(EDGE)}&room=cam#t=${tok}`);
+  const root = process.env.ROOT;
+  await page.goto(`${PAGES}/rtc.html?edge=${encodeURIComponent(EDGE)}&room=${process.env.ROOM || "cam"}#t=${tok}`);
   await page.waitForFunction(() => window.ready);
+  await page.evaluate((expected) => {
+    const orig = window.fetch.bind(window);
+    window.fetch = (url, opts = {}) => {
+      const headers = new Headers(opts.headers || {});
+      if (String(url).includes("/whip/") || String(url).includes("/whep/") || String(url).includes("/admit")) {
+        headers.set("x-mjolnir-root", expected);
+      }
+      return orig(url, { ...opts, headers });
+    };
+  }, root);
   const r = await page.evaluate(
     ([b, vc, token]) => window.publish(b, vc, token).catch((e) => ({ error: String(e.message || e) })),
     ["alice/cam", codec, tok],
@@ -90,7 +102,7 @@ function moved(a, b) {
 const codec = process.argv[2] || "VP8";
 try {
   const pub = await publish(codec);
-  out({ step: "publish", codec, browser: "brave", ...pub.result });
+  out({ step: "publish", codec, browser: process.env.BROWSER_NAME || "chromium", ...pub.result });
   if (pub.result.error) process.exitCode = 2;
   else {
     await sleep(2500);

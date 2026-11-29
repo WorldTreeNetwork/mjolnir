@@ -58,6 +58,12 @@ function picture(): { w: number; h: number; left: number[]; right: number[] } | 
   const catalog = player.broadcast.out.catalog.peek();
   return {
     catalog: catalog ? Object.keys(catalog.video?.renditions ?? {}) : [],
+    renditions: Object.fromEntries(
+      Object.entries(catalog?.video?.renditions ?? {}).map(([name, value]) => {
+        const row = value as { codec?: string; width?: number; height?: number; description?: string; bitrate?: number };
+        return [name, { codec: row.codec, width: row.width, height: row.height, bitrate: row.bitrate, description: row.description ?? null }];
+      }),
+    ),
     videoFrames: player.video.out.stats.peek()?.frameCount ?? 0,
     audioFrames: player.audio.out.stats.peek()?.frameCount ?? 0,
     painted: player.renderer.painted.peek()?.timestamp ?? null,
