@@ -1,0 +1,18 @@
+# Not a product crate and not a workspace member. Not compiled in the
+# 3b954d74 pass: the Framework slot belonged to the meter lane.
+# Build later, off that slot, with CARGO_BUILD_JOBS=1:
+#   cargo build --offline --manifest-path openspec/changes/add-edge-keyframes/harness/overcap/Cargo.toml
+[package]
+name = "overcap-publisher"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+bytes = "1"
+hang = { version = "0.21.11", git = "https://github.com/moq-dev/moq", rev = "4a6f52248" }
+moq-mux = { version = "0.10.11", git = "https://github.com/moq-dev/moq", rev = "4a6f52248", features = ["async"] }
+moq-net = { version = "0.3.10", git = "https://github.com/moq-dev/moq", rev = "4a6f52248" }
+moq-tokio = { version = "0.19.23", git = "https://github.com/moq-dev/moq", rev = "4a6f52248", default-features = false }
+moq-webrtc = { path = "../../../../../native/vendor/moq-webrtc", default-features = false }
+tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }

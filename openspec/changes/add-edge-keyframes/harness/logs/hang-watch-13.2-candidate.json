@@ -41,7 +41,7 @@
     "answerTias": 2250000,
     "late_join_frames": [11, 56],
     "moved": false,
-    "note": "11 to 56 advanced time and tone 439.453125; pixel delta stayed inside the harness threshold of 8",
+    "note": "pixel threshold of 8 was false and is not the motion result. painted 3305027us/11 frames to 4805002us/56 frames is 45 decoded frames in 1.499975s, 30 fps, tone 439.453125. Later 7870219us/146 frames is another 90 frames in 3.065s on track 0.avc3/1.",
     "after": "track 0.avc3/1 codec avc3.42c01f was avc3.42c020, 640x360, frames 146, tone 439.453125, right [165,31,255]"
   }
 }
