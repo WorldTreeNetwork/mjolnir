@@ -211,6 +211,8 @@ for (let i = 0; i < seconds; i += 1) {
   const videos = inbound(snap, "video");
   const audios = inbound(snap, "audio");
   const present = new Set(videos.map((row) => row.ssrc));
+  const previous = i === 0 ? null : report.samples[i - 1];
+  const gains = [];
   report.counts.push({
     at: snap.at,
     pcs: snap.pcs,
@@ -221,14 +223,22 @@ for (let i = 0; i < seconds; i += 1) {
     heights: videos.map((row) => row.frameHeight),
     framesDecoded: videos.map((row) => row.framesDecoded),
     freezeCount: videos.map((row) => row.freezeCount),
+    gains,
   });
   for (const [ssrc, base] of expectedVideo) {
     const row = videos.find((item) => item.ssrc === ssrc);
     if (!row) report.fail.push(`sample ${i} missing video ssrc ${ssrc}`);
     else {
+      const priorFrames = previous
+        ? inbound(previous, "video").find((item) => item.ssrc === ssrc)?.framesDecoded ?? base.framesDecoded
+        : base.framesDecoded;
+      const gain = row.framesDecoded - priorFrames;
+      gains.push(gain);
       if (row.frameWidth !== 1280 || row.frameHeight !== 720) report.fail.push(`sample ${i} ssrc ${ssrc} ${row.frameWidth}x${row.frameHeight}`);
       if (row.framesDecoded < base.framesDecoded) report.fail.push(`sample ${i} ssrc ${ssrc} frames ${row.framesDecoded} below baseline ${base.framesDecoded}`);
+      if (gain < 1) report.fail.push(`sample ${i} ssrc ${ssrc} gain ${gain}`);
       if (row.freezeCount < base.freezeCount) report.fail.push(`sample ${i} ssrc ${ssrc} freeze went backwards`);
+      if (row.freezeCount > base.freezeCount) report.fail.push(`sample ${i} ssrc ${ssrc} freeze delta ${row.freezeCount - base.freezeCount}`);
     }
   }
   if (videos.length !== expectedVideo.size || present.size !== expectedVideo.size) {

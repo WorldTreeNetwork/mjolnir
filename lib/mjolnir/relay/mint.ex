@@ -16,6 +16,7 @@ defmodule Mjolnir.Relay.Mint do
          :ok <- configured(env),
          {:ok, ttl} <- clamp_ttl(asked, env.ceiling),
          {:ok, owner} <- owner(caller.sub),
+         :ok <- admit(env, owner),
          :ok <- key_mode(opts),
          {:ok, jwk, kid} <- load_key(opts) do
       now = System.system_time(:second)
@@ -26,6 +27,7 @@ defmodule Mjolnir.Relay.Mint do
 
       case sign(jwk, kid, root, publish, now, exp, jti) do
         token when is_binary(token) ->
+          Mjolnir.Relay.Quota.settle(Process.delete(:relay_mint_ticket), :ok)
           Logger.info(
             "relay mint sub=#{caller.sub} owner=#{owner} room=#{room} participant=#{participant} kind=#{kind} jti=#{jti} exp=#{exp}"
           )
@@ -42,9 +44,18 @@ defmodule Mjolnir.Relay.Mint do
            }}
 
         _ ->
+          Mjolnir.Relay.Quota.settle(Process.delete(:relay_mint_ticket), :error)
           {:error, 503, "relay_unavailable"}
       end
     end
+    |> settle_open()
+  end
+
+  defp settle_open(result) do
+    if ticket = Process.delete(:relay_mint_ticket) do
+      Mjolnir.Relay.Quota.settle(ticket, :error)
+    end
+    result
   end
 
   def principal(%{kind: :user, scopes: scopes}) when is_binary(scopes) do
@@ -94,6 +105,17 @@ defmodule Mjolnir.Relay.Mint do
   defp clamp_ttl(ttl, ceiling) when ttl > ceiling, do: {:error, 400, "bad_ttl"}
   defp clamp_ttl(ttl, _), do: {:ok, ttl}
 
+  defp admit(env, owner) do
+    case Mjolnir.Relay.Quota.checkout(env, owner) do
+      :off -> :ok
+      {:ok, ticket} ->
+        Process.put(:relay_mint_ticket, ticket)
+        :ok
+      {:error, status, code} ->
+        {:error, status, code}
+    end
+  end
+
   defp configured(%{enabled: "true", host: host}) when is_binary(host) and host != "", do: :ok
   defp configured(_), do: {:error, 503, "relay_unavailable"}
 
@@ -127,7 +149,8 @@ defmodule Mjolnir.Relay.Mint do
            %{
              enabled: Map.get(map, "MJOLNIR_RELAY_ENABLED"),
              host: Map.get(map, "MJOLNIR_RELAY_HOST"),
-             ceiling: ceiling
+             ceiling: ceiling,
+             raw: map
            }}
         end
 
