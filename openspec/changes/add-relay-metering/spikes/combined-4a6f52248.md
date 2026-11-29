@@ -11,6 +11,7 @@ Apply onto a copy of that tree, in order. The hook patch uses `a/` and `b/` path
 | 1 | `moq-4a6f52248-hook.patch` | `2ab51db523f33dcbdc801c804ef3a272c79dc6f52eef2c9b8ef0d3fb2fe9e852` | `-p1` (bytes unchanged from `0707ff5a`) |
 | 2 | `moq-4a6f52248-wt-setup.patch` | `fe2153490aefe42f2b24e6ed6c16acbf531fd129a291a26c509c2a93bd151c1e` | `-p0` |
 | 3 | `moq-4a6f52248-fanout.patch` | `f8bcd9873461ecf7984b5985940a07af88b7f4fa8e12af0a58112d9629cc9873` | `-p0` |
+| 4 | `moq-4a6f52248-refusal.patch` | `45cbfa98262eda78df1a02dea2a0614e9a70e4d2f2fdb4bb9111243e6523fcb2` | `-p0` |
 
 The setup patch applies without the permit patch. The fanout test does not: its book implements `Reserve` from the permit patch. `cluster.rs` and `lib.rs` are in both later patches; apply setup first.
 
@@ -138,4 +139,12 @@ eve connection-task abort elapsed=420.697µs branches=[] bob=1
 - One datagram-egress reserve was allowed and the second reader timed out. Ingress stayed `{4: 8}`, egress stayed one entry of 8, and datagram-egress releases stayed 0. That is a reserve refusal, not a queue error and not an ingress refund.
 - Subscribe then fetch kept one session-pull edge open. After the subscribe drop the same account recorded `(8, false)`. `begin_pull` returning false did not make the next fetch return within 1s, and it added no pull edge. That is not a proven fetch Cancel.
 - Wide protected roots (`t/alice/extra/room`, `t/alice/a/b/c`) share `alice`. `t/~open/room`, a trailing extra open segment, `t/alice`, and a non-`t` root return none. Two overlapping `Slots::reserve` calls at max 1 admit one owner; `bob` is independent. This is not a JWT verifier. The setup decider is still the fixed grant.
-- Not run: product EdDSA assess, mixed Iroh and WebTransport on one owner, partial fetch cancel, fetch-then-subscribe as the last drop, a real `send_datagram` `Err`, multi-chunk partial accept, canonicalization refund-once, buffered scatter cancel, and a late observation after the session slot is released. Helper writer probes in the permit patch were not repeated.
+- Not run: product EdDSA assess, mixed Iroh and WebTransport on one owner, partial fetch cancel, a real `send_datagram` `Err`, multi-chunk partial accept, canonicalization refund-once, buffered scatter cancel, and a late observation after the session slot is released. Helper writer probes in the permit patch were not repeated.
+
+## Refusal patch, not yet run
+
+`moq-4a6f52248-refusal.patch` applies after the three patches above. The hook file hash is unchanged. The delta edits `model/track.rs` and one `hook_spike` assertion because a fetch refusal returned `Error::Cancel`, and `Error::retry` treats `Cancel` as `Retry::Same`. `model/resume.rs` then waits for the route to move, so `fetch_group` hangs after `begin_pull` has already returned false and taken no pull. `Fetching::poll_answer` now returns `Error::Unauthorized` when `pull_refused` is set. That stream code is not retryable, and `From<&Error> for StreamError` sends `StreamError::Unauthorized`, which leaves the session up.
+
+The fanout regression requires that error (`Unauthorized` or `Stream(Unauthorized)`), unchanged ingress and egress maps, and no new session-pull edge. It also runs fetch-then-subscribe and drops the subscribe first. Known-N now requires every account's value to be exactly N, not only the sum.
+
+Packaging holds the Framework build slot. This patch was applied cleanly on a local pin copy and was not compiled. No full-gate claim.

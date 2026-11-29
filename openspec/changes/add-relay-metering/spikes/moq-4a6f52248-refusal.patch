@@ -1,0 +1,127 @@
+diff -ruN rs/moq-net/src/hook_spike.rs rs/moq-net/src/hook_spike.rs
+--- rs/moq-net/src/hook_spike.rs	2026-11-28 22:00:10.186492633 -0800
++++ rs/moq-net/src/hook_spike.rs	2026-11-28 22:00:10.188867142 -0800
+@@ -480,7 +480,7 @@
+ 	owner.fail_pulls.store(true, Ordering::SeqCst);
+ 	let mut refused = read.fetch_group(0, None);
+ 	let refused = kio::Task::poll(&mut *refused, &kio::Waiter::noop());
+-	assert!(matches!(refused, Poll::Ready(Err(Error::Cancel))));
++	assert!(matches!(refused, Poll::Ready(Err(Error::Unauthorized))));
+ 	assert_eq!(owner.slots(), 0, "a refused fetch exposes nothing and holds nothing");
+ 	let events = owner.events();
+ 	assert!(events.contains(&(egress.account(), true)));
+diff -ruN rs/moq-net/src/model/track.rs rs/moq-net/src/model/track.rs
+--- rs/moq-net/src/model/track.rs	2026-11-28 22:00:10.174821466 -0800
++++ rs/moq-net/src/model/track.rs	2026-11-28 22:00:10.177999353 -0800
+@@ -7201,7 +7201,10 @@
+ impl Fetching {
+ 	fn poll_answer(&mut self, waiter: &kio::Waiter) -> Poll<Result<group::Consumer>> {
+ 		if self.pull_refused {
+-			return Poll::Ready(Err(Error::Cancel));
++			// `Error::Cancel` is retryable. A live route then waits for another copy
++			// instead of finishing the fetch, so the caller hangs with the pull already
++			// refused. Unauthorized is terminal and stays on this stream.
++			return Poll::Ready(Err(Error::Unauthorized));
+ 		}
+ 		// Made before a front took its logical track, which caches nothing: the serving
+ 		// route answers instead.
+diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
+--- rs/moq-relay/tests/fanout.rs	2026-11-28 22:00:10.197510798 -0800
++++ rs/moq-relay/tests/fanout.rs	2026-11-28 22:00:10.199889432 -0800
+@@ -326,8 +326,8 @@
+ 	assert!(ready.is_ok(), "settlement did not reach one ingress and two egress of {n}");
+ 	assert_eq!(ingress.len(), 1);
+ 	assert_eq!(egress.len(), 2);
+-	assert_eq!(ingress.values().copied().sum::<u64>(), n);
+-	assert_eq!(egress.values().copied().sum::<u64>(), n * 2);
++	assert!(ingress.values().all(|value| *value == n), "ingress account was not exactly {n}: {ingress:?}");
++	assert!(egress.values().all(|value| *value == n), "egress account was not exactly {n}: {egress:?}");
+ 	assert!(ingress.keys().all(|account| !egress.contains_key(account)));
+ 	drop(waiting);
+ 	drop(held);
+@@ -611,6 +611,56 @@
+ 		"dropping the fetch while the subscribe is live must not finish every session pull"
+ 	);
+ 
++	let subscriber = moq_tokio::origin::spawn();
++	let subscribed = subscriber.consume();
++	let session = kio::clock::timeout(
++		TIMEOUT,
++		client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("reverse reader")
++	.expect("reverse reader session");
++	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++		.await
++		.expect("announce")
++		.expect("closed")
++		.expect("broadcast");
++	let track = announced.track("video").expect("track");
++	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(0, None))
++		.await
++		.expect("reverse fetch timeout")
++		.expect("reverse fetch");
++	let _frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
++		.await
++		.expect("reverse frame timeout")
++		.expect("reverse frame err")
++		.expect("reverse frame");
++	let subscribed_track = kio::clock::timeout(TIMEOUT, track.subscribe(None))
++		.await
++		.expect("reverse subscribe timeout")
++		.expect("reverse subscribe");
++	let edges_while_both = book.edges();
++	drop(subscribed_track);
++	tokio::time::sleep(Duration::from_millis(200)).await;
++	let edges_after_subscribe = book.edges();
++	drop(fetched);
++	drop(session);
++	drop(subscribed);
++	tokio::time::sleep(Duration::from_millis(200)).await;
++	let edges_after_fetch = book.edges();
++	eprintln!(
++		"pull reverse both={edges_while_both:?} after_subscribe={edges_after_subscribe:?} after_fetch={edges_after_fetch:?}"
++	);
++	assert!(
++		edges_after_subscribe.iter().filter(|(_, held)| *held).count()
++			>= edges_after_subscribe.iter().filter(|(_, held)| !*held).count(),
++		"dropping the subscribe while the fetch is live must not finish every session pull"
++	);
++	assert!(
++		edges_after_fetch.iter().any(|(_, held)| !*held),
++		"dropping the fetch last did not end the session pull"
++	);
++
+ 	book.refuse_pulls.store(true, Ordering::SeqCst);
+ 	let before_edges = book.edges().len();
+ 	let (before_in, before_out) = book.totals();
+@@ -629,16 +679,22 @@
+ 		.expect("closed")
+ 		.expect("broadcast");
+ 	let track = announced.track("video").expect("track");
+-	let refused = kio::clock::timeout(Duration::from_millis(1000), track.fetch_group(0, None)).await;
+-	match refused {
+-		Ok(Err(_)) => eprintln!("fetch refusal=Err"),
++	let refused = kio::clock::timeout(Duration::from_secs(2), track.fetch_group(0, None)).await;
++	let err = match refused {
++		Ok(Err(err)) => err,
+ 		Ok(Ok(_)) => panic!("refused fetch was exposed"),
+-		Err(_) => eprintln!("fetch refusal=timeout begin_pull false did not return"),
+-	}
++		Err(_) => panic!("refused fetch hung"),
++	};
++	let explicit = matches!(
++		err,
++		moq_net::Error::Unauthorized | moq_net::Error::Stream(moq_net::StreamError::Unauthorized)
++	);
++	assert!(explicit, "fetch refusal was not Unauthorized: {err}");
++	eprintln!("fetch refusal={err}");
+ 	assert_eq!(book.totals().0, before_in);
+ 	assert_eq!(book.totals().1, before_out);
+ 	assert_eq!(book.edges().len(), before_edges, "a refused fetch took a session pull");
+-	eprintln!("fetch cases=last_drop_keeps_subscribe,begin_pull_false_no_new_edge");
++	eprintln!("fetch cases=subscribe_then_fetch,fetch_then_subscribe,refusal_unauthorized_no_occupancy");
+ 	drop(session);
+ 	drop(subscribed);
+ 	drop(publish);
