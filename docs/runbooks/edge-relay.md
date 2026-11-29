@@ -184,6 +184,12 @@ root. `~open` is not a legal room or participant segment.
 Open rooms do not receive a TURN username until class `c2` exists.
 This change does not add one.
 
+The WebRTC edge (`mjolnir-edge`) is a different binary from
+`mjolnir-gateway`. It is not installed on the live host. Preparation,
+hashes that must not be reused, and rollback are in
+`docs/runbooks/edge-gateway-rollout.md`. That note does not approve a
+deploy.
+
 ### Controller deploy and rollback (not authorized by the path trial)
 
 When a later approval names this controller only:
