@@ -14,8 +14,9 @@ Apply onto a copy of that tree, in order. The hook patch uses `a/` and `b/` path
 | 4 | `moq-4a6f52248-refusal.patch` | `f3032ea53b1cd0b1a316c859813f4ddd33b305c25e898c182bb6530d44806c81` | `-p0` |
 | 5 | `moq-4a6f52248-datagram-send.patch` | `c6cc42dae3e937dbe9ec48a693ff1c44d72c00993c245dffa265b27b12cc30c6` | `-p0` |
 | 6 | `moq-4a6f52248-chunk-remainder.patch` | `a385d6570cd3a74b5aac3a6e59e3561fa3ed45f85f9321d61ad37fc0b77c520d` | `-p0` |
+| 7 | `moq-4a6f52248-canon-scatter.patch` | `892a88ce8d7f5e503a2d5205c7d1fb33c135eaebd46e419f3646834588463458` | `-p0` |
 
-Row 5 is the accepted scripted datagram send-failure fixture. Row 6 is the writer multi-chunk remainder fixture. It does not replace row 5. Boundary: `spikes/chunk-remainder.md`. Not compiled. Hook hash is unchanged.
+Row 5 is the accepted scripted datagram send-failure fixture. Row 6 is the accepted writer remainder. Row 7 is the canonicalization and scatter/buffered cancel fixture. It does not replace rows 5 or 6. Boundary: `spikes/canon-scatter.md`. Hook hash is unchanged.
 
 The setup patch applies without the permit patch. The fanout test does not: its book implements `Reserve` from the permit patch. `cluster.rs` and `lib.rs` are in both later patches; apply setup first.
 

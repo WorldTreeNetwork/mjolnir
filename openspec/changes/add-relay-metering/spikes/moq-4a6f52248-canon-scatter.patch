@@ -1,0 +1,142 @@
+--- rs/moq-net/src/hook_spike.rs	2026-11-29 13:28:23.291429758 -0800
++++ rs/moq-net/src/hook_spike.rs	2026-11-29 13:30:00.946885772 -0800
+@@ -5,7 +5,7 @@
+ use std::sync::{Arc, Mutex};
+ use std::task::Poll;
+ 
+-use bytes::Bytes;
++use bytes::{Buf, Bytes};
+ 
+ use crate::coding::Writer;
+ use crate::stats::{Flow, IssuerId, Notice, Permit, PermitIssuer, Receipt, Reserve, Session};
+@@ -510,6 +510,94 @@
+ 	assert_eq!(owner.debt(), 0);
+ }
+ 
++/// Canonicalization after a real reserve, plus buffered and scatter cancellation.
++///
++/// `write_frame` reserves, drops the model lock, re-locks, and only then calls
++/// `canonicalize`. A shared-content size mismatch is `ProtocolViolation` and
++/// releases that permit once. The single-threaded call cannot change
++/// `next_index` between those two locks, so the revalidation `Cancel` arm is
++/// the same release and is not a separate race. A later write on the aborted
++/// group returns before reserve.
++///
++/// Scatter is `poll_write` of a two-chunk `Buf` through `poll_write_buf`.
++/// Buffered is `poll_flush` of a raw buffer. Neither settles the ledger by hand.
++/// `fail_next_chunk` is not used.
++#[cfg(test)]
++#[test]
++fn canon_conflict_and_scatter_cancel() {
++	let owner = Ledger::new(4_000, 4);
++	let session = Session::observer(owner.clone());
++	let (n, err) = crate::model::group::write_shared_size_conflict(session.hook_meter());
++	assert!(matches!(err, crate::Error::ProtocolViolation), "{err:?}");
++	assert!(n > 0);
++	assert_eq!(owner.released(), n, "the conflicting frame is released once");
++	assert_eq!(owner.committed(), 0);
++	assert_eq!(owner.settled(), 0);
++	assert_eq!(owner.debt(), 0);
++	assert_eq!(owner.active(), 0, "the released row is retired");
++	assert_eq!(owner.residue(), 4_000, "release returns the credit once");
++	drop(session);
++	assert_eq!(owner.released(), n, "dropping the observer does not release again");
++
++	let owner = Ledger::new(100, 4);
++	let session = Session::observer(owner.clone());
++	let mut writer = Writer::new(Pipe::budget(8, Arc::new(AtomicU8::new(0))), crate::lite::Version::Lite05);
++	writer.bill(session.hook_meter());
++	assert!(writer.frame(16));
++	let mut scattered = Bytes::from_static(b"aaaaaaaa").chain(Bytes::from_static(b"bbbbbbbb"));
++	assert!(matches!(
++		writer.poll_write(&kio::Waiter::noop(), &mut scattered),
++		Poll::Ready(Ok(8))
++	));
++	assert_eq!(writer.written(), 8);
++	assert_eq!(owner.released(), 0);
++	assert!(matches!(
++		writer.poll_write(&kio::Waiter::noop(), &mut scattered),
++		Poll::Ready(Err(_))
++	));
++	assert_eq!(owner.released(), 8, "the unwritten scatter tail");
++	assert_eq!(owner.held(), vec![(0, Flow::Egress, 16, 8)]);
++	assert_eq!(owner.residue(), 100 - 16 + 8);
++	assert!(matches!(
++		writer.poll_write(&kio::Waiter::noop(), &mut scattered),
++		Poll::Ready(Err(_))
++	));
++	assert_eq!(owner.released(), 8, "a second write error does not release again");
++	assert_eq!(owner.residue(), 92);
++	drop(writer);
++	assert_eq!(owner.released(), 8, "drop parks the written prefix instead of releasing it");
++	assert_eq!(owner.debt(), 8);
++	assert_eq!(owner.committed(), 0);
++	assert_eq!(owner.settled(), 0);
++	assert!(owner.held().is_empty());
++	assert_eq!(owner.residue(), 92);
++	drop(session);
++
++	let owner = Ledger::new(100, 4);
++	let session = Session::observer(owner.clone());
++	let mut writer = Writer::new(Pipe::budget(4, Arc::new(AtomicU8::new(0))), crate::lite::Version::Lite05);
++	writer.bill(session.hook_meter());
++	assert!(writer.frame(12));
++	writer.buffer_raw(&[7u8; 12]);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Err(_))));
++	assert_eq!(writer.written(), 4);
++	assert_eq!(owner.released(), 8);
++	assert_eq!(owner.held(), vec![(0, Flow::Egress, 12, 4)]);
++	assert_eq!(owner.residue(), 100 - 12 + 8);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	assert_eq!(owner.released(), 8, "the empty flush does not release again");
++	drop(writer);
++	assert_eq!(owner.released(), 8);
++	assert_eq!(owner.debt(), 4);
++	assert_eq!(owner.committed(), 0);
++	assert_eq!(owner.settled(), 0);
++	assert!(owner.held().is_empty());
++	assert_eq!(owner.residue(), 96);
++	drop(session);
++	assert_eq!(owner.released(), 8);
++	assert_eq!(owner.debt(), 4);
++}
++
+ fn pull_admission() {
+ 	let owner = Ledger::new(10_000, 1);
+ 	let room = crate::Path::new("pulls").expect("pulls");
+--- rs/moq-net/src/model/group.rs	2026-11-29 13:28:23.294137226 -0800
++++ rs/moq-net/src/model/group.rs	2026-11-29 13:28:22.406503986 -0800
+@@ -5136,6 +5136,33 @@
+ 	}
+ }
+ 
++/// One `write_frame` whose shared content rejects the payload length.
++///
++/// Reserve happens before `canonicalize`. The returned length is the reserved
++/// size. The error is whatever that write returned. A second write on the same
++/// producer runs too, so a caller can see that the abort did not reserve again.
++#[cfg(all(test, feature = "hook-spike"))]
++pub(crate) fn write_shared_size_conflict(meter: stats::Meter) -> (u64, crate::Error) {
++	let cache = cache::Track::new(cache::Pool::unbounded(), Default::default(), kio::Weak::new());
++	let info = track::Info::default();
++	let mut first = Producer::new(Info::from(0u64), info.clone(), cache.clone());
++	first
++		.write_frame(crate::Timestamp::unscaled(first.start), Bytes::from_static(b"canonical-row"))
++		.expect("first copy accepts");
++	let content = first.handle.activate_content().expect("content loads").expect("content");
++	let mut copy = Producer::new(Info::from(0u64), info, cache).with_meter(meter);
++	copy.handle.share_content(content);
++	let other = Bytes::from_static(b"different-len!");
++	let n = other.len() as u64;
++	let err = match copy.write_frame(crate::Timestamp::unscaled(copy.start), other) {
++		Ok(()) => panic!("shared content accepted a different length"),
++		Err(err) => err,
++	};
++	let again = copy.write_frame(crate::Timestamp::unscaled(copy.start), Bytes::from_static(b"x"));
++	assert!(again.is_err(), "the aborted group refuses the next frame");
++	(n, err)
++}
++
+ #[cfg(test)]
+ impl Producer {
+ 	/// This group's key read as milliseconds: a first frame there starts the group where its
