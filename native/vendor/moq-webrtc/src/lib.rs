@@ -603,11 +603,12 @@ mod tests {
 	/// source after the opening group. The ingest catalog must mint a new avc3 track, and a
 	/// fixed-range read of that group must not be a join.
 	///
-	/// A later `subscribe(None)` on the origin, after a delta past the trial ratio, does not
-	/// log a join cause. The trial period still logs `causes=["period"]`. The session test
-	/// that calls `Producer::subscribe` is a different demand path. Not a browser.
-	/// `Bridge::published` is not the read. If `SPS_FIELD` does not mint, the same line
-	/// retries `SPS_EXTENDED_SAR` and records that profile boundary.
+	/// A fixed-range read is not a live join. `subscribe(None).await` on the origin only
+	/// queues the serving copy. [`moq_net`]'s `TrackState::join` runs when that copy is
+	/// polled (`Reader::poll_ready` → `Cursor::new`), which `Producer::subscribe` does
+	/// inline and this origin path does not. The positive control is a later live
+	/// subscribe whose group is then read. Not a browser. `Bridge::published` is not the
+	/// read. If `SPS_FIELD` does not mint, the same line retries `SPS_EXTENDED_SAR`.
 	#[tokio::test]
 	#[tracing_test::traced_test]
 	async fn a_whip_sps_identity_mints_and_the_later_probe_joins_once() {
@@ -839,39 +840,87 @@ mod tests {
 			lengths.len() >= 2 && lengths[1] as u64 > (lengths[0] as u64).saturating_mul(4),
 			"the second frame is not past the trial ratio: {lengths:?}"
 		);
-		assert_eq!(join_gate_lines(), 0, "the delta induced a join: {}", gate_text());
+		assert_eq!(
+			join_gate_lines(),
+			0,
+			"the fixed-range read induced a join: {}",
+			gate_text()
+		);
 
-		// Live edge of the ingest origin. This is the viewer path. It is not
-		// `Producer::subscribe` on the importer.
-		let _live = kio::clock::timeout(
+		// The opening rendition through the same origin API. A mint drops it, so a
+		// NotFound here is the control: that name is no longer the captured demand.
+		match ingested.track(&opening) {
+			Ok(old) => match kio::clock::timeout(TIMEOUT, old.subscribe(None)).await {
+				Ok(Ok(old)) => {
+					let mut old = old.ordered();
+					let old_group = kio::clock::timeout(Duration::from_secs(1), old.next_group()).await;
+					eprintln!(
+						"whip-sps old-rendition read {}",
+						match &old_group {
+							Err(_) => "timeout",
+							Ok(Err(_)) => "error",
+							Ok(Ok(None)) => "ended",
+							Ok(Ok(Some(_))) => "group",
+						}
+					);
+				}
+				Ok(Err(err)) => eprintln!("whip-sps old-rendition subscribe {err}"),
+				Err(_) => eprintln!("whip-sps old-rendition subscribe timeout"),
+			},
+			Err(err) => eprintln!("whip-sps old-rendition absent {opening} {err}"),
+		}
+		assert_eq!(join_gate_lines(), 0, "the opening rendition induced a join: {}", gate_text());
+
+		// Queued only. The serving copy's cursor, and therefore TrackState::join, waits
+		// for a read.
+		let queued = kio::clock::timeout(
 			TIMEOUT,
 			ingested.track(&minted).expect("minted track").subscribe(None),
 		)
 		.await
-		.expect("live probe timed out")
-		.expect("live probe");
-		let _ = kio::clock::timeout(Duration::from_secs(3), async {
+		.expect("queued subscribe timed out")
+		.expect("queued subscribe");
+		kio::clock::sleep(Duration::from_millis(40)).await;
+		assert_eq!(
+			join_gate_lines(),
+			0,
+			"awaiting subscribe joined before a read: {}",
+			gate_text()
+		);
+		let mut queued = queued.ordered();
+		let read = kio::clock::timeout(Duration::from_secs(1), queued.next_group())
+			.await
+			.expect("live read timed out");
+		eprintln!(
+			"whip-sps live-read {}",
+			match &read {
+				Err(_) => "error",
+				Ok(None) => "ended",
+				Ok(Some(_)) => "group",
+			}
+		);
+		let joined = kio::clock::timeout(Duration::from_millis(500), async {
 			loop {
-				if gate_text().contains("ingest keyframe gate") {
+				if join_gate_lines() >= 1 {
 					break;
 				}
 				kio::clock::sleep(Duration::from_millis(20)).await;
 			}
 		})
 		.await;
+		eprintln!("whip-sps samples\n{}", sample_text());
 		eprintln!("whip-sps gate\n{}", gate_text());
-		assert_eq!(
-			join_gate_lines(),
-			0,
-			"origin subscribe raised a join; the boundary moved\n{}",
-			gate_text()
-		);
-		assert!(
-			gate_text().contains("ingest keyframe gate") && gate_text().contains("period"),
-			"the trial period did not sample the gate after the live subscribe\n{}",
-			gate_text()
-		);
+		assert!(joined.is_ok(), "the live read did not join\n{}", gate_text());
+		assert_eq!(join_gate_lines(), 1, "the live read did not join once\n{}", gate_text());
 		let _ = (pushed, http, sps);
+	}
+
+	fn sample_text() -> String {
+		gate_text()
+			.lines()
+			.filter(|line| line.contains("ingest join attach") || line.contains("ingest join sample"))
+			.collect::<Vec<_>>()
+			.join("\n")
 	}
 
 	fn gate_text() -> String {

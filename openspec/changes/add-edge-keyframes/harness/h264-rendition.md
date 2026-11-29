@@ -48,12 +48,25 @@ Code review `722e8f3f` accepted that follow. `.12.4` stays open. The session tes
 
 ## WHIP origin probe (2026-11-29)
 
-`tests::a_whip_sps_identity_mints_and_the_later_probe_joins_once` extends the existing HTTP WHIP fixture. `Client::publish` posts an SDP offer. str0m sends RTP. `whip::accept` runs with `Keyframes::trial()` into an in-process origin, the same accept the relay calls. Not a browser. `Bridge::published` is not the read.
+`tests::a_whip_sps_identity_mints_and_the_later_probe_joins_once` extends the existing HTTP WHIP fixture. `Client::publish` posts an SDP offer. str0m sends RTP. `whip::accept` runs with `Keyframes::trial()` into an in-process origin, the same accept the relay calls. Not a browser. `Bridge::published` is not the read. There is no relay hop in this fixture.
 
-`SPS_FIELD` (profile `0xf4`) crossed that path. SDP did not block it, so `SPS_EXTENDED_SAR` was not needed. The ingest catalog went from `0.avc3` to `0.avc3/1`. The minted group is `Position { group: 90000, frame: 0 }` with `refresh Some(4)`. A fixed-range subscribe logged no join. A later delta landed as frame 1, 4106 bytes against a 52-byte first frame, which is past ratio 4. `subscribe(None)` on that origin track still logged no join. The trial period then logged `ingest keyframe gate` with `causes=["period"]` and `sent=true`.
+`SPS_FIELD` (profile `0xf4`) crossed that path. SDP did not block it, so `SPS_EXTENDED_SAR` was not needed. The ingest catalog went from `0.avc3` to `0.avc3/1`. The minted group is `Position { group: 90000, frame: 0 }` with `refresh Some(4)`. A later delta landed as frame 1, 4106 bytes against a 52-byte first frame, past ratio 4.
 
-Raw trace: `harness/logs/h264-whip-sps.log`. Test binary `target/debug/deps/moq_webrtc-b4f819dde6f15901`, SHA-256 `615d7f0ea0b10419b88190abcb6759336e0a31cf2f5df409fcc9d398cdf995af`. Source at the run was `bca4ee733a097b359d6507980e8f13543844d269` plus this fixture.
+Pin contract, read from `4a6f522` and then executed. Origin `Consumer::subscribe` returns a resume `Reader` whose serving copy stays `Sub::Pending`. `TrackState::join` runs inside `Cursor::new`, and that runs when a read polls `Copy::poll_ready`. `Producer::subscribe` builds that cursor immediately, which is why `demand_watch::a_field_sps_moves_the_join_watch_onto_the_new_track` fires once. `Subscriber::largest` does not poll the copy. A fixed time range is not `joins_live`, so reading it does not join. `subscribe(None).await` only queues the copy.
+
+`94eb17d` stopped after that unread `subscribe(None)` and treated a later `causes=["period"]` line as the boundary. That log is `harness/logs/h264-whip-sps.log`. The corrected run reads the queued live subscription.
+
+Test-only `ingest join attach` and `ingest join sample` lines (`#[cfg(test)]`) on the captured demand:
+
+- Attach `0.avc3`, `wanted=None`, `largest=None`, sample `fired=false`. First sample is the baseline.
+- Attach `0.avc3/1` after the mint, `wanted=None`, `largest=Some(90000)`, sample `fired=false`. The new watcher takes that as its baseline. `wanted` is not above `largest`.
+- The fixed-range consumer then reports `wanted=Some(0)` against `largest=Some(90000)`, `fired=false`. That is the first consumer's group, not a refresh. `observe` stays false because `0` is not past `90000`. The byte read of 52 then 4106 stays at zero join lines. `refresh` on the origin reader is `Some(4)`.
+- The opening name `0.avc3` then returns `not found` on `subscribe`. The mint dropped it. That demand is not the watcher captured on `0.avc3/1`.
+- A new `subscribe(None).await` on `0.avc3/1`, with no read, stays at zero joins.
+- `ordered().next_group()` on that subscriber returns a group, then one sample is `wanted=Some(90001)`, `largest=Some(90000)`, `fired=true`. The gate line is `causes=["join"]` `sent=true`, exactly once. The following `kind: Pli` is that gate's send. It is not counted as the join.
+
+Raw trace: `harness/logs/h264-whip-sps-read.log`. Test binary `target/debug/deps/moq_webrtc-b4f819dde6f15901`, SHA-256 `e79cbf4c49149ad50c4737a482246b5665faf0928972f5287bb682e254646e71`.
 
 `demand_watch` stayed 10 passed. `whip_and_whep_round_trip_opus` passed. No relay binary rebuild, no deploy.
 
-The boundary: an origin consumer's live subscribe does not raise the ingest gate's join cause, including at the period sample that reads `join_samples` again. `session::tests::demand_watch::a_field_sps_moves_the_join_watch_onto_the_new_track` still fires once, and that probe is `Producer::subscribe` on the importer. `.12.4` stays open.
+`.12.4` stays open for the parent. This fixture is the neutral fixed-range read and the positive live read on the same public origin API. A later join while an upstream subscription is already open (lite06) is a known wire limit and is not this fixture. The actual relay hop, one first upstream subscription against a later trace, is still owed. Do not demand a relay refresh the pin does not forward on that path.

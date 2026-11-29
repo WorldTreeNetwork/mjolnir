@@ -552,6 +552,14 @@ impl Session {
 			return;
 		};
 		self.demand_names.insert(mid, demand.name().to_string());
+		#[cfg(test)]
+		tracing::info!(
+			?mid,
+			demand = self.demand_names.get(&mid).map(String::as_str).unwrap_or(""),
+			?wanted,
+			?largest,
+			"ingest join attach"
+		);
 		let tx = self.demand_tx.clone();
 		self.demand_tasks.insert(mid, tokio::spawn(watch_demand(demand, tx)));
 	}
@@ -579,6 +587,8 @@ impl Session {
 				continue;
 			}
 			let request = self.joins.entry(mid).or_default().observe(&policy, wanted, largest);
+			#[cfg(test)]
+			tracing::info!(?mid, ?wanted, ?largest, fired = request, "ingest join sample");
 			if request {
 				if let Some(gate) = self.gates.get_mut(&mid) {
 					gate.note(crate::keyframe::Cause::Join, Instant::now(), &policy);

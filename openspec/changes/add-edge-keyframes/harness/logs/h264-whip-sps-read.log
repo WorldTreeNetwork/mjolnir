@@ -1,0 +1,65 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.43s
+     Running unittests src/lib.rs (target/debug/deps/moq_webrtc-b4f819dde6f15901)
+
+running 1 test
+test tests::a_whip_sps_identity_mints_and_the_later_probe_joins_once ... 2026-11-29T04:22:49.771427Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::server::mux: webrtc media mux listening candidates=[127.0.0.1:57933] bound=127.0.0.1:57933
+2026-11-29T04:22:49.773132Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: webrtc udp bind is unspecified, advertising loopback ICE candidate bound=0.0.0.0:58813 advertised=127.0.0.1:58813
+2026-11-29T04:22:49.780860Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::ice::agent: ice state state=Checking
+2026-11-29T04:22:49.780995Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::server::whip: whip publish accepted broadcast=ingested instance=40e7b7199687b047af158c79a8e54b95
+2026-11-29T04:22:49.781205Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ice state state=Checking
+2026-11-29T04:22:49.783467Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::client::whip: whip client connected url=http://127.0.0.1:51534/whip/ingested
+2026-11-29T04:22:49.783523Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::ice::agent: ice state state=Checking
+2026-11-29T04:22:49.783624Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ice state state=Checking
+2026-11-29T04:22:49.784494Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::ice::agent: ice state state=Completed
+2026-11-29T04:22:49.784566Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ice state state=Completed
+2026-11-29T04:22:49.784708Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::ice::agent: ice state state=Completed
+2026-11-29T04:22:49.784751Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ice state state=Completed
+2026-11-29T04:22:49.785821Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join attach mid=Mid(Gtq) demand="0.avc3" wanted=None largest=None
+2026-11-29T04:22:49.785877Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=None largest=None fired=false
+whip-sps catalog-open ["0.avc3"]
+2026-11-29T04:22:50.048091Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join attach mid=Mid(Gtq) demand="0.avc3/1" wanted=None largest=Some(90000)
+2026-11-29T04:22:50.048377Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=None largest=Some(90000) fired=false
+whip-sps catalog-field ["0.avc3/1"]
+whip-sps stimulus SPS_FIELD minted 0.avc3/1
+2026-11-29T04:22:50.049415Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=Some(0) largest=Some(90000) fired=false
+whip-sps group Position { group: 90000, frame: 0 } refresh Some(4)
+whip-sps group-after-delta Position { group: 90000, frame: 1 }
+whip-sps frame-bytes [52, 4106]
+whip-sps old-rendition subscribe not found
+whip-sps live-read group
+2026-11-29T04:22:50.092555Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=Some(90001) largest=Some(90000) fired=true
+2026-11-29T04:22:50.092677Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::keyframe: ingest keyframe gate mid=Mid(Gtq) causes=["join"] sent=true
+2026-11-29T04:22:50.093261Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::keyframe: keyframe request from peer req=KeyframeRequest { mid: Mid(Gtq), rid: None, kind: Pli }
+whip-sps samples
+2026-11-29T04:22:49.785821Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join attach mid=Mid(Gtq) demand="0.avc3" wanted=None largest=None
+2026-11-29T04:22:49.785877Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=None largest=None fired=false
+2026-11-29T04:22:50.048091Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join attach mid=Mid(Gtq) demand="0.avc3/1" wanted=None largest=Some(90000)
+2026-11-29T04:22:50.048377Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=None largest=Some(90000) fired=false
+2026-11-29T04:22:50.049415Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=Some(0) largest=Some(90000) fired=false
+2026-11-29T04:22:50.092555Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=Some(90001) largest=Some(90000) fired=true
+whip-sps gate
+2026-11-29T04:22:49.771427Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::server::mux: webrtc media mux listening candidates=[127.0.0.1:57933] bound=127.0.0.1:57933
+2026-11-29T04:22:49.773132Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: webrtc udp bind is unspecified, advertising loopback ICE candidate bound=0.0.0.0:58813 advertised=127.0.0.1:58813
+2026-11-29T04:22:49.780860Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::ice::agent: ice state state=Checking
+2026-11-29T04:22:49.780995Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::server::whip: whip publish accepted broadcast=ingested instance=40e7b7199687b047af158c79a8e54b95
+2026-11-29T04:22:49.781205Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ice state state=Checking
+2026-11-29T04:22:49.783467Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::client::whip: whip client connected url=http://127.0.0.1:51534/whip/ingested
+2026-11-29T04:22:49.783523Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::ice::agent: ice state state=Checking
+2026-11-29T04:22:49.783624Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ice state state=Checking
+2026-11-29T04:22:49.784494Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::ice::agent: ice state state=Completed
+2026-11-29T04:22:49.784566Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ice state state=Completed
+2026-11-29T04:22:49.784708Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::ice::agent: ice state state=Completed
+2026-11-29T04:22:49.784751Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ice state state=Completed
+2026-11-29T04:22:49.785821Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join attach mid=Mid(Gtq) demand="0.avc3" wanted=None largest=None
+2026-11-29T04:22:49.785877Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=None largest=None fired=false
+2026-11-29T04:22:50.048091Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join attach mid=Mid(Gtq) demand="0.avc3/1" wanted=None largest=Some(90000)
+2026-11-29T04:22:50.048377Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=None largest=Some(90000) fired=false
+2026-11-29T04:22:50.049415Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=Some(0) largest=Some(90000) fired=false
+2026-11-29T04:22:50.092555Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::session: ingest join sample mid=Mid(Gtq) wanted=Some(90001) largest=Some(90000) fired=true
+2026-11-29T04:22:50.092677Z  INFO a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::keyframe: ingest keyframe gate mid=Mid(Gtq) causes=["join"] sent=true
+2026-11-29T04:22:50.093261Z DEBUG a_whip_sps_identity_mints_and_the_later_probe_joins_once: moq_webrtc::keyframe: keyframe request from peer req=KeyframeRequest { mid: Mid(Gtq), rid: None, kind: Pli }
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.35s
+
