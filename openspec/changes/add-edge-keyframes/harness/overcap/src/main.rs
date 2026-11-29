@@ -80,6 +80,11 @@ async fn main() {
     assert!(hog_left >= MIN_TTL && control_left >= MIN_TTL, "token ttl under {MIN_TTL}s at start");
     assert!(deadline.as_secs() + 30 < hog_left.min(control_left), "deadline is not well before exp");
 
+    if env::var("HANG_CONTROL").ok().as_deref() == Some("1") {
+        hang_hog(started, deadline, edge, edge_log, edge_pid, root, hog_token, control_token).await;
+        return;
+    }
+
     let sessions = Arc::new(Sessions(Mutex::new(Vec::new())));
     let proxy = TcpListener::bind("127.0.0.1:0").await.expect("proxy");
     let proxy_addr = proxy.local_addr().expect("proxy addr");
@@ -151,6 +156,93 @@ async fn main() {
     assert_eq!(control_by_control, 204, "control session id did not belong to the control token");
     assert!(fresh.is_some(), "no 2s of fresh control delivery after the cap");
     assert_eq!(seq_after_delete, seq_before_delete, "control sequence still advanced after its session DELETE");
+    assert!(started.elapsed() < deadline, "ran past the deadline");
+}
+
+fn postcap_verdict(text: &str) -> &'static str {
+    match text.trim() {
+        "ok" => "ok",
+        "fail" => "fail",
+        _ => "none",
+    }
+}
+
+async fn hang_hog(
+    started: Instant,
+    deadline: Duration,
+    edge: String,
+    edge_log: String,
+    edge_pid: i32,
+    root: String,
+    hog_token: String,
+    control_token: String,
+) {
+    let control_id = env::var("CONTROL_SESSION").expect("CONTROL_SESSION");
+    let postcap_path = env::var("POSTCAP_FILE").expect("POSTCAP_FILE");
+    let sessions = Arc::new(Sessions(Mutex::new(Vec::new())));
+    let proxy = TcpListener::bind("127.0.0.1:0").await.expect("proxy");
+    let proxy_addr = proxy.local_addr().expect("proxy addr");
+    tokio::spawn(serve_proxy(
+        proxy,
+        edge.clone(),
+        root,
+        hog_token.clone(),
+        control_token.clone(),
+        sessions.clone(),
+        started,
+    ));
+    let hog = spawn_publisher(format!("http://{proxy_addr}/whip/cam/hog/cam"), HOG_BYTES, HOG_STEP, true);
+    let mut hog_id = String::new();
+    let mut cap_at = None;
+    let mut verdict = "none";
+    loop {
+        if started.elapsed() >= deadline {
+            break;
+        }
+        if hog_id.is_empty() {
+            hog_id = session_ids(&sessions).0;
+            if !hog_id.is_empty() {
+                println!("t_ms={} hog_session={hog_id}", started.elapsed().as_millis());
+            }
+        }
+        if cap_at.is_none() {
+            let text = std::fs::read_to_string(&edge_log).unwrap_or_default();
+            if text.matches("ingest exceeded its cap plus burst").count() == 1 {
+                cap_at = Some(started.elapsed());
+                println!("t_ms={} cap_lines=1", started.elapsed().as_millis());
+            }
+        }
+        if cap_at.is_some() {
+            if let Ok(text) = std::fs::read_to_string(&postcap_path) {
+                let next = postcap_verdict(&text);
+                if next != "none" {
+                    verdict = next;
+                    break;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let edge_alive = kill_alive(edge_pid);
+    let hog_ended = hog.is_finished();
+    let hog_by_control = delete_status(&edge, &hog_id, &control_token).await;
+    let hog_by_hog = delete_status(&edge, &hog_id, &hog_token).await;
+    let control_by_control = delete_status(&edge, &control_id, &control_token).await;
+    let control_by_hog = delete_status(&edge, &control_id, &hog_token).await;
+    let log = std::fs::read_to_string(&edge_log).unwrap_or_default();
+    let cap_lines = log.matches("ingest exceeded its cap plus burst").count();
+    println!(
+        "t_ms={} cap_at_ms={} cap_lines={cap_lines} postcap={verdict} hog_whip={hog_id} control_whip={control_id} delete_hog_as_control={hog_by_control} delete_hog_as_hog={hog_by_hog} delete_control_as_control={control_by_control} delete_control_as_hog={control_by_hog} hog_client_finished={hog_ended} edge_alive={edge_alive} limit=cap_line_names_no_broadcast_and_delete_204_matches_a_tombstone",
+        started.elapsed().as_millis(),
+        cap_at.map(|t| t.as_millis().to_string()).unwrap_or_else(|| "none".into()),
+    );
+    assert!(cap_at.is_some() && cap_lines == 1, "expected one cap close");
+    assert_eq!(verdict, "ok", "control frames did not advance after the cap line");
+    assert!(edge_alive, "edge process died");
+    assert_eq!(hog_by_control, 403, "hog session id was not distinct from the control token");
+    assert_eq!(hog_by_hog, 204, "hog session id did not belong to the hog token");
+    assert_eq!(control_by_control, 204, "control session id did not belong to the publisher token");
+    assert_eq!(control_by_hog, 403, "control session id was not distinct from the hog token");
     assert!(started.elapsed() < deadline, "ran past the deadline");
 }
 
@@ -491,6 +583,13 @@ fn control_sequence_keeps_the_opus_toc() {
     let later = control_payload(CONTROL_BYTES, 42);
     assert!(opus_toc_ok(later[0]));
     assert_eq!(sequence(&later), Some(42));
+}
+
+#[test]
+fn postcap_file_is_ok_or_fail_only() {
+    assert_eq!(postcap_verdict("ok\n"), "ok");
+    assert_eq!(postcap_verdict("fail"), "fail");
+    assert_eq!(postcap_verdict(""), "none");
 }
 
 #[test]

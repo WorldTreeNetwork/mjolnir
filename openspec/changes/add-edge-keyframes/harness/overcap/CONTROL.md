@@ -26,4 +26,10 @@ The custom fixture sends WHIP and WHEP through that one pool entry. The Hang wat
 2. Reader: a second `Mint.issue` token, participant distinct from the publisher and from `hog`. Pinned watch URL uses that token. Before the hog starts, two samples must show `videoFrames` increasing and a picture timestamp or frame time moving, plus the 440 Hz bin. An encoded `OC` sequence is not the delivery counter.
 3. Hog: only `overcap-publisher`, and only after those samples. One deadline. One cap line (`ingest exceeded its cap plus burst`). After that line, the same watch samples must still advance. The hog is the session that is gone: DELETE of its id with the hog token is 204, with the control token is 403, while the control session still answers 204 to the publisher token. A 204 tombstone alone is not that distinction.
 
-Do not rebuild `ce5ec678`. Do not start this until the Framework slot is free and the watch samples exist.
+Do not rebuild `ce5ec678`. The runnable command, after the slot file is gone:
+
+```
+RUN=1 bash openspec/changes/add-edge-keyframes/harness/overcap/run-hang-overcap.sh
+```
+
+It exits 3 while `/tmp/mj132-slot-held` exists. Local checks that do not need the host: `node --test openspec/changes/add-edge-keyframes/harness/hang-watch/gate.test.mjs` and `cargo test --manifest-path openspec/changes/add-edge-keyframes/harness/overcap/Cargo.toml --offline`. The cap line does not name a broadcast. A DELETE 204 matches a live session or a tombstone, so the run also requires the same watch's decoded frame count to increase after that single line, and the two session ids to answer 204 only to their own token. Hog payload bytes are not counted.
