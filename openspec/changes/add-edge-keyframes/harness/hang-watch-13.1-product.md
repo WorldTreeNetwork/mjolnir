@@ -13,7 +13,17 @@ Toolchain on that host: `rustc 1.95.0 (59807616e 2026-04-14)`. Browser is `/usr/
 
 ## Mint
 
-`mix run --no-start` of `Mint.issue` on the worktree. Caller `%{kind: :user, scopes: "relay:join", sub: 09*32}`, body `%{"kind" => "open", "ttl" => 600}`, participant `alice`, room `cam`. The private JWK is user-owned `0600`. The public verify set and its directory are root-owned, which is the product check (`uid` 1000 matches Framework `dorje`).
+`mix run --no-start` of `Mint.issue` on the worktree. Caller `%{kind: :user, scopes: "relay:join", sub: 09*32}`, body `%{"kind" => "open", "ttl" => 600}`, participant `alice`, room `cam`.
+
+Two different ownership checks, both as observed after the run:
+
+| path | uid | mode | check |
+| --- | --- | --- | --- |
+| `/tmp/mj131-product/mint/current.jwk` | 1000 (`dorje`) | `0600` | `Mint.issue` `opts.uid` must equal the private-key owner |
+| `/tmp/mj131-product/keys` | 0 | `0755` | `key_file_trusted`: directory owned by root, not group/other writable |
+| `/tmp/mj131-product/keys/relay-keys.json` | 0 | `0644` | same check on the public verify set |
+
+`uid` 1000 is only the private-key check. The public set is root-owned. Mode `0644` is world-readable and not group-writable, which is what that check allows.
 
 Last run, 2026-11-29T05:44:38Z:
 
@@ -34,7 +44,7 @@ Publisher is the harness page, fake-capturing `testsrc2` 1280×720 and a 440 Hz 
 | codec | video frames | tone | picture | catalog |
 | --- | --- | --- | --- | --- |
 | VP8 | 27 → 74, then 164 | 439.453125 Hz | left `[0,217,3]` right `[255,39,253]`, then 640×360 after the constraint | `0.vp8` / codec `vp8` / description null, before and after |
-| H.264 | 25 → 71, then 161 | 439.453125 Hz | 1280×720 left `[0,216,2]` right `[255,39,253]`, then 640×360 | before `0.avc3` codec `avc3.42c020`; after `0.avc3/1` codec `avc3.42c01f` |
+| H.264 | 25 → 71, then 161 | 439.453125 Hz | 1280×720 left `[0,216,2]` right `[255,39,253]`; after constraint 640×360 left `[131,129,129]` right `[255,39,253]` | before `0.avc3` codec `avc3.42c020`; after `0.avc3/1` codec `avc3.42c01f` |
 
 `moved` is true for both. `audio.out.stats.frameCount` stayed 0. The tone is an `AnalyserNode` on `audio.out.root` (8192-point FFT at 48 kHz; bin of a 440 Hz sine is 439.45 Hz).
 
@@ -56,4 +66,17 @@ The catalog row changed name and codec string: `avc3.42c020` to `avc3.42c01f` (t
 | fingerprint.py | `fc612da808c8b340ea5ed373bc3ec58d383aa4a64a8530c0fefe9617a5e9192f` |
 | run-product.sh | `7ad823de916ef7d2afc451949fbcc8ff5e40e31fc5c62ab605e2f183605618fa` |
 
-Pin `4a6f522483168ace392718d68b58a402533c897d`. Replay: `SRC=/tmp/mj131-src BIN=/tmp/mj131-target/debug bash openspec/changes/add-edge-keyframes/harness/hang-watch/run-product.sh` on the Framework host. The raw tee is not committed; it contains the bearer token.
+Pin `4a6f522483168ace392718d68b58a402533c897d`. Replay: `SRC=/tmp/mj131-src BIN=/tmp/mj131-target/debug bash openspec/changes/add-edge-keyframes/harness/hang-watch/run-product.sh` on the Framework host.
+
+## Sanitized machine extract
+
+Whitelist fields from the run are in `hang-watch-13.1-product.json` (frame counts, picture size and colors, `moved`, `toneHz`, catalog codec and track name, publish timing, and the edge handshake lines). The raw tee is not in git.
+
+| private file | bytes | sha256 |
+| --- | --- | --- |
+| `/tmp/mj131-src/openspec/changes/add-edge-keyframes/harness/logs/hang-watch-13.1-product.log` | 28250 | `7c265a7a5ac2f1ada6ee8a84a587094ecd7dbd95545f5280b4c068677a0eb597` |
+| `/tmp/mj131-product/edge.log` | 4759 | `50181e6cfc4b4ddbbac9bb576a813a3646c5973f669d9c730590728c1139f79b` |
+
+Both private files contain zero bearer-prefix substrings. The tee’s script tail did not keep the ALPN line; that line is from `edge.log`: `connected version=moq-lite-06 transport=webtransport` at `2026-11-29T05:44:39.320854Z`, then two `whip publish accepted` lines at cap `2500000`.
+
+After this extract, `/etc/hosts` had no `mj131-proof.test` line. Listeners on 18471, 19471, 18125, and 18126 were the proof’s own `/tmp/mj131-target/debug/mjolnir-relay` (pid 461840) and `mjolnir-edge` (pid 468473). Those two were stopped. No other `mjolnir-edge` or `mjolnir-relay` process was signaled. Vite, the pages server, fingerprint helper, and Chromium were already gone.

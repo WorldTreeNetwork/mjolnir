@@ -1,0 +1,136 @@
+{
+  "provenance": {
+    "extracted": "2026-11-29",
+    "tee": {
+      "path": "/tmp/mj131-src/openspec/changes/add-edge-keyframes/harness/logs/hang-watch-13.1-product.log",
+      "bytes": 28250,
+      "sha256": "7c265a7a5ac2f1ada6ee8a84a587094ecd7dbd95545f5280b4c068677a0eb597",
+      "bearer_prefix_count": 0
+    },
+    "edge_log": {
+      "path": "/tmp/mj131-product/edge.log",
+      "bytes": 4759,
+      "sha256": "50181e6cfc4b4ddbbac9bb576a813a3646c5973f669d9c730590728c1139f79b",
+      "bearer_prefix_count": 0
+    },
+    "keys": [
+      {"path": "/tmp/mj131-product/mint/current.jwk", "uid": 1000, "mode": "0600"},
+      {"path": "/tmp/mj131-product/keys", "uid": 0, "mode": "0755"},
+      {"path": "/tmp/mj131-product/keys/relay-keys.json", "uid": 0, "mode": "0644"}
+    ]
+  },
+  "edge": [
+    "2026-11-29T05:44:39.320854Z INFO moq_tokio::client: connected version=moq-lite-06 transport=webtransport",
+    "2026-11-29T05:44:39.320911Z INFO moq_tokio::connection: connected peer=https://mj131-proof.test:19471 transport=webtransport",
+    "2026-11-29T05:44:39.332263Z INFO moq_webrtc::server::whip: whip publish accepted broadcast=alice/cam instance=4aef9bc10fe727afd467724e50ea466d cap=2500000",
+    "2026-11-29T05:44:47.928060Z INFO moq_webrtc::server::whip: whip publish accepted broadcast=alice/cam instance=648c365427681cb7c94b8b17b3cdd278 cap=2500000"
+  ],
+  "samples": [
+    {
+      "step": "publish",
+      "codec": "VP8",
+      "browser": "chromium",
+      "postMs": 30,
+      "connectMs": 287,
+      "answerCodecs": ["VP8", "opus"]
+    },
+    {
+      "step": "late-join",
+      "codec": "VP8",
+      "moved": true,
+      "samples": [
+        {
+          "catalog": ["0.vp8"],
+          "renditions": {"0.vp8": {"codec": "vp8", "bitrate": 1249662, "description": null}},
+          "videoFrames": 27,
+          "audioFrames": 0,
+          "painted": null,
+          "media": "",
+          "audioState": "running",
+          "toneHz": null,
+          "picture": {"w": 640, "h": 360, "left": [0, 0, 0], "right": [0, 0, 0]}
+        },
+        {
+          "catalog": ["0.vp8"],
+          "renditions": {"0.vp8": {"codec": "vp8", "bitrate": 1249662, "description": null}},
+          "videoFrames": 74,
+          "audioFrames": 0,
+          "painted": 4408477,
+          "media": "4408.477ms",
+          "audioState": "running",
+          "toneHz": 439.453125,
+          "picture": {"w": 1280, "h": 720, "left": [0, 217, 3], "right": [255, 39, 253]}
+        }
+      ]
+    },
+    {
+      "step": "catalog",
+      "codec": "VP8",
+      "shifted": {"settings": {"width": 640, "height": 360, "frameRate": 30}},
+      "after": {
+        "catalog": ["0.vp8"],
+        "renditions": {"0.vp8": {"codec": "vp8", "bitrate": 1752249, "description": null}},
+        "videoFrames": 164,
+        "audioFrames": 0,
+        "painted": 7443405,
+        "media": "7443.405ms",
+        "audioState": "running",
+        "toneHz": 439.453125,
+        "picture": {"w": 640, "h": 360, "left": [0, 216, 2], "right": [255, 39, 253]}
+      }
+    },
+    {
+      "step": "publish",
+      "codec": "H264",
+      "browser": "chromium",
+      "postMs": 15,
+      "connectMs": 2,
+      "answerCodecs": ["H264", "H264", "H264", "H264", "H264", "H264", "opus"]
+    },
+    {
+      "step": "late-join",
+      "codec": "H264",
+      "moved": true,
+      "samples": [
+        {
+          "catalog": ["0.avc3"],
+          "renditions": {"0.avc3": {"codec": "avc3.42c020", "bitrate": 417492, "description": null}},
+          "videoFrames": 25,
+          "audioFrames": 0,
+          "painted": null,
+          "media": "",
+          "audioState": "running",
+          "toneHz": null,
+          "picture": {"w": 640, "h": 360, "left": [0, 0, 0], "right": [0, 0, 0]}
+        },
+        {
+          "catalog": ["0.avc3"],
+          "renditions": {"0.avc3": {"codec": "avc3.42c020", "bitrate": 1683027, "description": null}},
+          "videoFrames": 71,
+          "audioFrames": 0,
+          "painted": 4317843,
+          "media": "4317.843ms",
+          "audioState": "running",
+          "toneHz": 439.453125,
+          "picture": {"w": 1280, "h": 720, "left": [0, 216, 2], "right": [255, 39, 253]}
+        }
+      ]
+    },
+    {
+      "step": "catalog",
+      "codec": "H264",
+      "shifted": {"settings": {"width": 640, "height": 360, "frameRate": 30}},
+      "after": {
+        "catalog": ["0.avc3/1"],
+        "renditions": {"0.avc3/1": {"codec": "avc3.42c01f", "bitrate": 1829291, "description": null}},
+        "videoFrames": 161,
+        "audioFrames": 0,
+        "painted": 7383687,
+        "media": "7383.687ms",
+        "audioState": "running",
+        "toneHz": 439.453125,
+        "picture": {"w": 640, "h": 360, "left": [131, 129, 129], "right": [255, 39, 253]}
+      }
+    }
+  ]
+}
