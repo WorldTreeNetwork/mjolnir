@@ -16,3 +16,4 @@ moq-net = { version = "0.3.10", git = "https://github.com/moq-dev/moq", rev = "4
 moq-tokio = { version = "0.19.23", git = "https://github.com/moq-dev/moq", rev = "4a6f52248", default-features = false }
 moq-webrtc = { path = "../../../../../native/vendor/moq-webrtc", default-features = false }
 tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

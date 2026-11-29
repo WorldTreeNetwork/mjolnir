@@ -1,0 +1,52 @@
+{
+  "bead": "mjolnir-rurh.13.4",
+  "when": "2026-11-29T16:03:20Z",
+  "host": "framework5070",
+  "edge_sha256": "ce5ec678f24f8eacd9264401f348e8c82812d4ce65baca11c61ca57612d49ddf",
+  "edge_build_id": "9f240ec1a7028548fec698bdef9baa065ed28f19",
+  "relay_sha256": "782217a0fdb9f2c3fb6a5ec9f57a70d9475761ae9e614110c7ca6254c8d9b80a",
+  "product_binary_changed": false,
+  "ingest_cap_bps": 2500000,
+  "route_hog": "POST /whip/cam/hog/cam",
+  "route_control": "POST /whip/cam/control/cam",
+  "auth": "Authorization: Bearer <token> and x-mjolnir-root. Tokens not stored.",
+  "mint": {
+    "caller": "kind=user scopes=relay:join sub=09*32",
+    "owner": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+    "root": "t/cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN/~open/cam",
+    "kind": "open",
+    "hog_publish": "hog/**",
+    "control_publish": "control/**"
+  },
+  "admission": "127.0.0.1:18481",
+  "media": "127.0.0.1:24711",
+  "relay": "https://mj134-proof.test:19481",
+  "cert_sha256": "8477d10452a4b06aa7b2d5e8abf814418f18bab2a414d257127cd5f624f77dc2",
+  "payload": {
+    "hog": "1000 bytes of 0xfc every 2 ms (4_000_000 bit/s). Fits one RTP packet, so str0m delivers it to the meter.",
+    "control": "200 bytes every 20 ms (80_000 bit/s)."
+  },
+  "whip_accept": [
+    "broadcast=control/cam instance=760062dec70e5e2b3aaf36f12fd2bd9b cap=2500000 HTTP 201",
+    "broadcast=hog/cam instance=fa7e7dd5560a5d0b55e635802d226079 cap=2500000 HTTP 201"
+  ],
+  "termination": {
+    "log": "2026-11-29T16:03:20.256638Z WARN moq_webrtc::session: ingest exceeded its cap plus burst; closing cap=2500000",
+    "session": "2026-11-29T16:03:20.259136Z WARN moq_webrtc::session: session ended err=media exceeded the 2500000 bps cap plus burst role=whip server",
+    "cap_lines": 1,
+    "edge_pid_alive_after": true,
+    "hog_client": "Ok(Ok(()))",
+    "hog_payload_bytes_imported": 16837000,
+    "codec_reject": "no egress write rejected line"
+  },
+  "control_after_close": {
+    "frame_delta": 201,
+    "udp_payload_length": 240,
+    "udp_small_120_to_700": 80,
+    "udp_large_at_least_900": 0,
+    "later_window_small": 78,
+    "later_window_large": 0
+  },
+  "publisher_exit": 0,
+  "installed": false
+}
