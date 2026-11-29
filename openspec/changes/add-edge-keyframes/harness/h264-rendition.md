@@ -69,4 +69,20 @@ Raw trace: `harness/logs/h264-whip-sps-read.log`. Test binary `target/debug/deps
 
 `demand_watch` stayed 10 passed. `whip_and_whep_round_trip_opus` passed. No relay binary rebuild, no deploy.
 
-`.12.4` stays open for the parent. This fixture is the neutral fixed-range read and the positive live read on the same public origin API. A later join while an upstream subscription is already open (lite06) is a known wire limit and is not this fixture. The actual relay hop, one first upstream subscription against a later trace, is still owed. Do not demand a relay refresh the pin does not forward on that path.
+`.12.4` stays open for the parent. This fixture is the neutral fixed-range read and the positive live read on the same public origin API. The relay half is the pin's own hop test, cited below. It was not re-run here.
+
+## Relay hop, cited from the pin (not re-run)
+
+Default wire cannot carry refresh. `lite/version.rs` `has_refresh` is false for lite-01 through lite-06. `lite/track.rs` `refresh_is_lite07_only` round-trips `TrackInfo.refresh` as `None` on lite-06. A later join while an upstream subscription stays open therefore sends no wanted group.
+
+`rs/moq-net-tests/tests/integration/refresh.rs` `ratio_joins_cross_two_relays` (pin `4a6f522483168ace392718d68b58a402533c897d`) is the disposable two-hop proof. For both `"moq-lite-06"` and `"moq-lite-07-wip"` it reads frames, it does not stop at ALPN:
+
+- The far `info().refresh` is `Some(1)` only when the name is `moq-lite-07-wip`, else `None`.
+- The first reader `recv_group`s a 3-byte frame and a 3-byte frame.
+- A second subscribe under the ratio also `recv_group`s, and `producer.demand().wanted()` stays `Some(0)`.
+- One more byte is written and read by the first reader.
+- Eight later `subscribe` plus `recv_group` calls run while the first reader is held.
+- On lite-07, `wanted_changed` reaches `Some(1)`.
+- On lite-06, after a 1 ms simulated drain, `wanted()` stays `Some(0)`.
+
+That is the first-request and later-request result on the default wire: no refresh, no extra demand. The in-process WHIP gate's one `causes=["join"]` is the local origin read in `harness/logs/h264-whip-sps-read.log` (`wanted=Some(90001)` on `0.avc3/1`). It is not a claim that a lite-06 relay hop forwarded that join. No second gate cause is required from a later relay reader. This lane did not compile `mjolnir_relay` and did not call `Gate::note`.
