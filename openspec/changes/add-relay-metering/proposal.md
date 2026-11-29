@@ -40,3 +40,5 @@ No new UI because limits are host configuration and a refusal the client already
 - **Owner over sessions or pulls:** the new session or subscribe is refused. Sessions already up stay up, including another tenant's. The publisher stays up when only the subscribe is over the pull cap.
 - **Owner over the payload bucket:** the session whose reserve does not fit is closed after the chunk is dropped, not charged. Other sessions of that owner stay up until their own reserve fails.
 - **Owner table full:** a new owner is refused. Existing owners keep their residue.
+
+Configuration bound: `MJOLNIR_RELAY_MAX_OWNERS` must be an integer in `[1, 4096]` in BOTH relay startup configuration and the mint per-call configuration. Values above 4096 are invalid, not an export-size override; fail closed using the established invalid-config behavior and retain last-valid state for outstanding reservations. This hard ceiling supports the fixed all-owner summary/export budget. Raising it requires a reviewed export-budget change.

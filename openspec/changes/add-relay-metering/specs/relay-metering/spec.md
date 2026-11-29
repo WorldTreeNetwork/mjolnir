@@ -185,3 +185,12 @@ Publisher datagrams SHALL reserve before model insertion, commit ingress only on
 
 ### Requirement: Whole export snapshots are bounded and identifiable
 Whole copied-plus-encoded export state SHALL respect the design 16 MiB construction budget, preserving all bounded owner summaries and omitting optional details before overflow. Whole encoded snapshots SHALL be at most 16 MiB, batches at most 4 MiB including headers, with at most two pending, one constructing and one transmitting snapshot. Every batch SHALL identify process generation, snapshot id, index and count; a completion marker SHALL distinguish complete output. Consumers SHALL NOT merge partial sequences. Serialization/output/backpressure failure SHALL increment failure state and discard remaining output, without unbounded retries or changing cumulative counters. Log acceptance SHALL NOT imply durable delivery.
+
+### Requirement: Owner configuration respects export capacity
+Both relay startup and mint per-call validation SHALL reject MAX_OWNERS outside the integer range 1 through 4096. A larger configured number SHALL NOT silently enlarge the owner table or weaken the all-owner summary guarantee. Invalid configurations SHALL follow the existing fail-closed/last-valid completion rules.
+
+#### Scenario: Owner ceiling
+- GIVEN either configuration path receives MAX_OWNERS 4097
+- WHEN configuration is validated
+- THEN it is invalid and no new owner is admitted under that configuration
+- AND boundary 4096 remains valid

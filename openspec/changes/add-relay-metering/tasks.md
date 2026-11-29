@@ -17,3 +17,5 @@ Amended after review `2026-11-28-8c8ebe42-advise.md`. Do not edit relay product,
 
 - [ ] Fresh review of datagram ingress, dual-bucket outcomes/transitions, whole-export bounds and removal of superseded hook sketch.
 - [ ] Include accepted boundary cases in staged implementation tests; positive hook spike remains mandatory before payload/pull product work.
+
+- [ ] Test MAX_OWNERS 1 and 4096 accepted; 0, 4097, noninteger refused in relay startup and mint per-call configuration, preserving last-valid outstanding reservations.

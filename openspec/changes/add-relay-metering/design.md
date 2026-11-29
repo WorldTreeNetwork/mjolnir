@@ -184,3 +184,5 @@ Architecture acceptance of this amended contract is not permission to edit relay
 ## Out of scope
 
 Relay product, roster, page, a production moq pin move, `native/vendor`, upstream publication, per-participant kick, a durable bill, Prometheus, changing `INGEST_CAP_BPS`, and TURN class `c2`.
+
+Configuration bound: `MJOLNIR_RELAY_MAX_OWNERS` must be an integer in `[1, 4096]` in BOTH relay startup configuration and the mint per-call configuration. Values above 4096 are invalid, not an export-size override; fail closed using the established invalid-config behavior and retain last-valid state for outstanding reservations. This hard ceiling supports the fixed all-owner summary/export budget. Raising it requires a reviewed export-budget change.
