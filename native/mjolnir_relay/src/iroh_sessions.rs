@@ -65,9 +65,20 @@ impl IrohSessions {
     }
 
     /// Installs the process session limit. Default is off.
+    ///
+    /// Builds a new map. A caller that already holds the map uses
+    /// [`with_admission`](Self::with_admission) so another transport can
+    /// reserve on the same rows.
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.admission = Admission::new(limits);
+        self
+    }
+
+    /// Use `admission` instead of a fresh map from [`with_limits`](Self::with_limits).
+    #[must_use]
+    pub fn with_admission(mut self, admission: Arc<Admission>) -> Self {
+        self.admission = admission;
         self
     }
 

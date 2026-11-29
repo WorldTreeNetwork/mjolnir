@@ -24,7 +24,7 @@ use x509_parser::prelude::*;
 
 pub const DEFAULT_MAX_TTL: Duration = Duration::from_secs(3600);
 
-pub use admission::{Limits, Mode};
+pub use admission::{Admission, Limits, Mode};
 pub use iroh_sessions::IrohSessions;
 
 #[derive(Debug)]
@@ -198,6 +198,84 @@ pub fn spawn_web_decider(
             }
         }
     });
+}
+
+/// Same token check as [`spawn_web_decider`], then the caller's [`Admission`].
+///
+/// The session receives the consumer of a [`moq_auth::lease::Producer`]. This
+/// task keeps the producer and drops the guard when that lease ends. A fixed
+/// consumer has no producer, so it cannot carry the guard for the session.
+pub fn spawn_shared_web_guard(
+    mut admissions: moq_relay::auth::Admissions,
+    admission: Arc<Admission>,
+    keys: Arc<Mutex<KeySet>>,
+    draining: Arc<AtomicBool>,
+    keys_ok: Arc<AtomicBool>,
+    max_ttl: Duration,
+) {
+    tokio::spawn(async move {
+        while let Some(incoming) = admissions.next().await {
+            if draining.load(Ordering::SeqCst) {
+                incoming.refuse(moq_relay::auth::Error::Unavailable("draining".into()));
+                continue;
+            }
+            if !keys_ok.load(Ordering::SeqCst) {
+                incoming.refuse(moq_relay::auth::Error::Unavailable("keys unavailable".into()));
+                continue;
+            }
+            let path = incoming.request.path.clone();
+            let from_setup = incoming.request.token.as_ref().and_then(|token| {
+                String::from_utf8(token.value.clone()).ok()
+            });
+            let from_query = incoming.request.query.as_deref().and_then(jwt_query);
+            let token = from_setup.or(from_query);
+            let set = keys.lock().expect("keys").clone();
+            let grant = match web_grant(incoming.attached(), token.as_deref(), &path, &set, max_ttl) {
+                Ok(grant) => grant,
+                Err(err) => {
+                    incoming.refuse(moq_relay::auth::Error::Forbidden(err.to_string()));
+                    continue;
+                }
+            };
+            if grant.validate().is_err() {
+                incoming.refuse(moq_relay::auth::Error::Forbidden("grant rejected".into()));
+                continue;
+            }
+            let root = grant.root.clone().unwrap_or_default();
+            if admission::owner_of_root(&root).is_err() {
+                incoming.refuse(moq_relay::auth::Error::Forbidden("root is not t/<owner id>".into()));
+                continue;
+            }
+            let mut guard = match admission.decide(&root) {
+                Ok(guard) => guard,
+                Err(err) => {
+                    incoming.refuse(moq_relay::auth::Error::Forbidden(admit_reason(&err).into()));
+                    continue;
+                }
+            };
+            if guard.setup().and_then(|()| guard.ok()).and_then(|()| guard.run()).is_err() {
+                guard.cancel();
+                incoming.refuse(moq_relay::auth::Error::Unavailable("relay_unavailable".into()));
+                continue;
+            }
+            let (producer, consumer) = moq_auth::lease::Producer::new(grant);
+            incoming.grant(consumer);
+            tokio::spawn(async move {
+                let _ended = kio::wait(|waiter| producer.poll_closed(waiter)).await;
+                drop(guard);
+            });
+        }
+    });
+}
+
+fn admit_reason(error: &admission::AdmitError) -> &'static str {
+    match error {
+        admission::AdmitError::Closed => "relay_unavailable",
+        admission::AdmitError::SessionsFull => "tenant_limited",
+        admission::AdmitError::OwnersFull => "relay_unavailable",
+        admission::AdmitError::BadRoot => "root is not t/<owner id>",
+        admission::AdmitError::Phase => "relay_unavailable",
+    }
 }
 
 fn jwt_query(query: &str) -> Option<String> {
