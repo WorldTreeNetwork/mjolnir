@@ -53,3 +53,32 @@ Add this sentence to the session-reservation paragraph, and do not treat it as a
 > A pull ends when its relay `Pull` drops: the confirmed subscribe guard, or the `FetchServe` meter that holds the fetch. A client `group::Consumer` left after that serve has broken is a cached handle and is not a pull. An unfinished producer group (`Outcome::Open`) keeps the serve parked in `poll_next_frame` and keeps the pull until the group ends or the fetch stream drops.
 
 No other matrix row moves. Mint and Iroh stay at `3cf09e91171880528a06fd3836a34c7b67bd509c`.
+
+## Framework run of `2e8d3536`
+
+Slot taken `2026-11-29T16:06Z`, released `2026-11-29T16:16Z`. Tree `/tmp/moq-refusal-2e8d` was a `git archive` of `4a6f522483168ace392718d68b58a402533c897d`. Patches, in order, hashes checked on the host:
+
+| strip | sha256 |
+| --- | --- |
+| `-p1` hook | `2ab51db523f33dcbdc801c804ef3a272c79dc6f52eef2c9b8ef0d3fb2fe9e852` |
+| `-p0` wt-setup | `fe2153490aefe42f2b24e6ed6c16acbf531fd129a291a26c509c2a93bd151c1e` |
+| `-p0` fanout | `f8bcd9873461ecf7984b5985940a07af88b7f4fa8e12af0a58112d9629cc9873` |
+| `-p0` refusal | `a2e31ad85910e5b87f08827951fbf706fd8715cc7caf96d37e5aa2a64df53faf` |
+
+rustc/cargo 1.98.1 from `/tmp/rust-1.98.1-root/bin`. `CARGO_TARGET_DIR=/tmp/moq-hook-target`. `CARGO_BUILD_JOBS=1`. Offline. One cargo process. Command:
+
+```text
+cargo test -p moq-relay --offline --features spike-fixture --test fanout -- --test-threads=1 --nocapture fetch_refusal_exposes_nothing_and_last_pull_drops
+```
+
+`2e8d3536` did not compile. `std::pin::pin!` borrows the fetch until the function ends (`E0505` at the `drop(fetched)` on `live-b` and `live-d`). Hoisting the `live-d` subscribe bindings out of that pin scope was required after the scope was added (`E0382`). Those edits do not change the pending-read asserts. The binary that then ran also printed three edge lines. It still failed the strict assert. Log `/tmp/mj132-incomplete-2e8d.log` on the host. `CARGO_STATUS=101`. 0 passed, 1 failed, 4 filtered, 0.87s. Binary `/tmp/moq-hook-target/debug/deps/fanout-23fe6c820d7a5f2a`.
+
+Measured on `live-b`, account 3, phase 1 already `(2, true), (2, false)`:
+
+- Before any later group, `read_frame` of the unwritten second frame was still pending after 200ms. Edges: `(3, true)` only.
+- After group 1 was written and the subscribe read completed, that same read was `Some(Err(Old))`. Edges were still `(3, true)` only. A subscribe was already held, so this line does not say whether the fetch `Pull` had dropped.
+- After the subscribe was dropped, with the fetch handle still held and the read already `Old`: `(3, true), (3, false)`.
+
+The subscribe drop was the last relay `Pull`. The fetch guard had already ended. The client handle was still in scope. The second read was not pending when that happened: publishing group 1 made it `Error::Old`. While group 0 was still the only group, the read did stay pending and the session edge stayed open. The strict assert rejected `Err(Old)`. It was not edited to expect `[true, false]`.
+
+`/tmp/moq-refusal-2e8d` was removed. `/tmp/moq-hook-target` was kept. No cargo or rustc process was left. Product tree was not edited. This is not a passing fixture and not a full gate.
