@@ -1,0 +1,9 @@
+t_ms=38 whip /whip/cam/control/cam status=HTTP/1.1 201 Created location=/session/d3cabe3b-cd43-40d5-b4be-3fbe838ba3bb
+t_ms=5084 whep_error=not_started
+t_ms=5084 whep /whep/cam/control/cam status=HTTP/1.1 409 Conflict location=absent
+t_ms=10090 whep_error=not_started
+t_ms=10090 whep /whep/cam/control/cam status=HTTP/1.1 409 Conflict location=absent
+
+thread 'main' (2691218) panicked at src/main.rs:99:5:
+no control delivery before hog (not_started)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
