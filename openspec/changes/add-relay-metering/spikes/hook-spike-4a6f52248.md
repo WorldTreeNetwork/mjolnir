@@ -1,4 +1,4 @@
-# Hook spike at moq `4a6f52248` (send-back bbc130e8)
+# Hook spike at moq `4a6f52248` (send-back 176a9fc9)
 
 Scratch only. Production pin, `native/vendor`, mint, and Iroh admission at `3cf09e91171880528a06fd3836a34c7b67bd509c` are unchanged. The shared checkout `~/.cargo/git/checkouts/moq-71b39088639cef96/4a6f522` was not edited. The patch is `moq-4a6f52248-hook.patch` against that pin. Apply it to a copy, then from that copy:
 
@@ -9,7 +9,7 @@ cargo run --offline --bin hook_stream -p moq-net --features hook-spike
 cargo run --offline -p hook-ext
 ```
 
-Do not set `CARGO_INCREMENTAL=0`. That rebuilds from zlib and filled the disk on the previous review. `CARGO_TARGET_DIR` is the existing relay target. Do not cargo-clean it and do not start a second target. The clone for this run was `/tmp/moq-hook-4a6f522`. Free space was 3 GiB before the successful run and 2 GiB after. Dev profile, incremental, one job, offline. `hook_stream` finished in about 28s. `hook-ext` finished in about 1s. Both exited 0.
+Do not set `CARGO_INCREMENTAL=0`. That rebuilds from zlib and filled the disk on the previous review. `CARGO_TARGET_DIR` is the existing relay target. Do not cargo-clean it and do not start a second target. The clone for this run was `/tmp/moq-hook-4a6f522`. The 176a9fc9 rerun was incremental, one job, offline, on the existing relay target. Free space was 3.3 GiB before and 3.0 GiB after. `hook_stream` finished in about 12s. `hook-ext` finished in about 1s. Both exited 0.
 
 ```text
 hook-spike pin=4a6f52248 matrix=asserted completed_debt=0
@@ -17,12 +17,20 @@ unresolved_drop_debt stays debt; it is not settled known-N
 gated: webtransport setup is moq-relay connection ownership, not the web decider
 gated: ietf fetch state machine and live QUIC datagram send are patched, not driven
 batched write_frames is cfg(test) and is not a relay path
-hook-ext settled=40 settle_calls=1 mismatch_released=8
+hook-ext settled=40 settle_calls=1 foreign_released=0 replay_released_delta=0 short_panic=0
 ```
 
 `completed_debt=0` is only the known-N books (publisher, reader A, reader B, and the two later independent writers). It is not the drop-reset case. That case keeps 40 bytes of unresolved debt. The binary does not call `Reserve::settle` to clear it.
 
 Warnings that do not fail either binary: unused `Delivery::frame`, unused `Scope::pulling`, unused `Ledger::rejected`, and missing docs on `Permit::{account,range,flow,len}` and on `Meter`. `missing_docs` is a warning in this crate.
+
+## Send-back 176a9fc9
+
+A permit that does not bind, or whose id was already accepted, is refused. The meter does not call `release` on it. Accepted ids live in one process set, so a replayed `Copy` of a settled permit is not a second reservation. `hook-ext` covers a foreign account, a short permit, a long permit, a foreign range, a foreign flow, and reuse of a permit that was actually settled. None of those calls panic, and none of them release the old row.
+
+Rate credit is `residue`, capped at the burst. Reserve deducts once. Release of an unwritten tail returns that remainder. Settlement adds the cumulative and does not deduct residue again. Parked bytes stay outstanding debt and do not shrink the cap. `refill` raises residue only. Dropping the session while a `Terminal` still holds the hook leaves the row and the residue. A later ack settles 40 once. A failed ack returns `Ready(false)` on the next poll as well. Debt stays 40 and residue stays `cap - 40`.
+
+This is still not one relay group fanned to two readers, and it is not a WebTransport connection proof.
 
 ## Send-back repairs
 

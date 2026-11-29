@@ -13,7 +13,7 @@ Two different books:
 - Unrefunded spent credit. Bytes the stream already took, and that a later reset can no longer acknowledge, stay on an outstanding book. They are not refunded and they are not settled known-N. The rate bucket still refills on its normal clock. Ordinary cancellation does not erase that outstanding delivery, and it does not permanently shrink the burst.
 - Permanently subtracting burst capacity. Treating that same remainder as a reduction of the cap until process restart. After an ordinary cancel the tenant can no longer use the refilled burst. That locks the tenant. It is not accepted. It is not a quieter reading of the accepted goal.
 
-`harness.rs` still asserts the second behavior (`debt holds capacity until restart`). That assertion is the rejected candidate, kept so the contrast is visible. It is not the proposal and it is not a proof. No runtime uses it.
+`harness.rs` now follows the accepted split. A 12-byte park leaves that debt on the row and leaves residue at 28 of 40. Refill of 12 restores residue to 40 and does not settle the debt. Dropping the observer does not erase the row and does not grant a fresh burst. This file is still only a model. It is not a WebTransport proof and it is not wired into the relay.
 
 ## Resource block for the actual setup proof
 
@@ -60,7 +60,7 @@ Owner identity matches Iroh `billable_root` (243–256): first subscribe or publ
 The outstanding book and the rate bucket are separate. Nothing here is wired into `Admission` or the hook spike.
 
 - One outstanding row per account can remember bytes the stream took and then could not acknowledge. Dropping the observer must not delete that history and must not pretend the bytes were never sent. That is unrefunded spent credit.
-- The rate bucket refills on its normal clock. Ordinary cancellation releases the session slot and does not permanently subtract the burst. A tenant must still be able to send again after refill. The rejected candidate in `harness.rs` does the opposite: `used = held + debt` until restart, so a 12-byte park refuses a later 40-byte reserve inside a cap of 40.
+- The rate bucket refills on its normal clock. Ordinary cancellation releases the session slot and returns only the unwritten remainder. A tenant can send again after refill. Permanently subtracting the burst until restart is not what `harness.rs` does.
 - The session slot still releases on close. That release is independent of both books.
 - No relay patch, no product path, and no hook-patch edit implements this. The hook reviewer is still comparing the two semantics. Wait for that return before any runtime.
 
@@ -74,7 +74,7 @@ The outstanding book and the rate bucket are separate. Nothing here is wired int
 4. `preparing` failure and `request.ok` failure. Same release. No live session.
 5. Run close releases the live slot once. A second release is a no-op. The other owner is untouched.
 6. Two-owner isolation at session cap 1, and two readers of one account sharing one payload cap.
-7. External observer on a real writer. Outstanding unacknowledged bytes stay recorded. Dropping the observer must not refund them and must not permanently shrink the burst. The harness does the shrink. That is the rejected candidate.
+7. External observer on a real writer. Outstanding unacknowledged bytes stay recorded. Dropping the observer does not refund them and does not grant a fresh burst. Refill restores rate credit. The harness models that split. It does not observe a real stream.
 8. Known N, two actual reader paths of one account, after the hook review, on a real stream. Not two local settle records.
 9. Delegated datagram and fetch are named obligations. The model has a slot for each and marks them `not_run` until a real relay drives them. A local `take` is not a delegated wire handoff.
 

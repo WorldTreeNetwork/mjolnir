@@ -118,6 +118,7 @@ struct Row {
 /// Process-owned book. An observer handle does not own it.
 struct Books {
 	cap: u64,
+	residue: u64,
 	rows: HashMap<u64, Row>,
 }
 
@@ -127,18 +128,18 @@ struct Observer {
 
 impl Books {
 	fn new(cap: u64) -> Self {
-		Self { cap, rows: HashMap::new() }
+		Self { cap, residue: cap, rows: HashMap::new() }
 	}
 
-	fn used(&self, account: u64) -> u64 {
-		let row = self.rows.get(&account).copied().unwrap_or_default();
-		row.held + row.debt
+	fn residue_of(&self, _account: u64) -> u64 {
+		self.residue
 	}
 
 	fn reserve(&mut self, account: u64, len: u64) -> Result<(), &'static str> {
-		if self.used(account) + len > self.cap {
+		if len > self.residue {
 			return Err("cap");
 		}
+		self.residue -= len;
 		self.rows.entry(account).or_default().held += len;
 		Ok(())
 	}
@@ -147,6 +148,7 @@ impl Books {
 		let row = self.rows.entry(account).or_default();
 		row.held -= len;
 		row.released += len;
+		self.residue = self.cap.min(self.residue.saturating_add(len));
 	}
 
 	fn settle(&mut self, account: u64, len: u64) {
@@ -155,11 +157,15 @@ impl Books {
 		row.settled += len;
 	}
 
-	/// Writer drop after the stream took `len`. Capacity stays consumed.
+	/// Writer drop after the stream took `len`. Rate credit stays spent. Debt is recorded apart from it.
 	fn park_unresolved(&mut self, account: u64, len: u64) {
 		let row = self.rows.entry(account).or_default();
 		row.held -= len;
 		row.debt += len;
+	}
+
+	fn refill(&mut self, _account: u64, credit: u64) {
+		self.residue = self.cap.min(self.residue.saturating_add(credit));
 	}
 }
 
@@ -199,17 +205,15 @@ fn main() {
 	books.release_unwritten(7, 28);
 	books.park_unresolved(7, 12);
 	assert_eq!(books.rows[&7].debt, 12);
-	assert_eq!(books.used(7), 12);
+	assert_eq!(books.residue_of(7), 28, "debt stays outstanding and the unwritten tail is credit again");
 	let observer = Observer { live: true };
 	drop(observer);
-	assert_eq!(books.used(7), 12, "observer drop does not restore credit");
-	assert!(books.reserve(7, 40).is_err(), "debt holds capacity until restart");
-	books.reserve(7, 28).unwrap();
-	assert_eq!(books.used(7), 40);
-
-	let restarted = Books::new(40);
-	assert_eq!(restarted.used(7), 0, "only restart clears the row");
-	restarted_reserve(&restarted);
+	assert_eq!(books.rows[&7].debt, 12, "observer drop does not erase the outstanding book");
+	assert_eq!(books.residue_of(7), 28, "observer drop does not grant a fresh burst");
+	books.refill(7, 12);
+	assert_eq!(books.residue_of(7), 40, "normal refill restores rate credit");
+	assert_eq!(books.rows[&7].debt, 12, "refill does not settle debt");
+	books.reserve(7, 40).unwrap();
 
 	let mut fan = Books::new(32);
 	fan.reserve(7, 16).unwrap();
@@ -217,15 +221,13 @@ fn main() {
 	fan.reserve(7, 16).unwrap();
 	fan.settle(7, 16);
 	assert_eq!(fan.rows[&7].settled, 32);
-	assert_eq!(fan.used(7), 0, "settled bytes do not stay reserved");
+	assert_eq!(fan.residue, 0, "two delivered reserves spent the burst");
+	fan.refill(7, 32);
+	assert_eq!(fan.residue, 32, "refill restores it without erasing settled bytes");
 
 	println!("wt-setup-owned model=asserted");
 	println!("session: reserve-before-ok pending-cancel handshake-timeout preparing ok-fail run-close-once two-owner");
-	println!("debt: row-per-account observer-drop-keeps-used restart-clears conservative-cap");
+	println!("debt: outstanding recorded separately; refill restores rate credit; not a permanent burst shrink");
 	println!("not_run: real webtransport relay, mixed iroh, one group two readers, delegated datagram, fetch");
 	println!("not a meter");
-}
-
-fn restarted_reserve(books: &Books) {
-	assert!(books.rows.is_empty());
 }

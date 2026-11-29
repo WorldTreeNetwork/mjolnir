@@ -38,62 +38,138 @@ index 000000000..3f3790945
 +moq-net = { path = "../moq-net", features = ["hook-spike"] }
 diff --git a/rs/hook-ext/src/main.rs b/rs/hook-ext/src/main.rs
 new file mode 100644
-index 000000000..ffc0a3254
+index 000000000..29f38a511
 --- /dev/null
 +++ b/rs/hook-ext/src/main.rs
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,170 @@
 +//! An application crate. It mints permits and watches a real writer settle them.
 +//! The driver inside moq-net does not call [`Reserve::settle`].
 +
-+use std::collections::HashMap;
 +use std::sync::atomic::{AtomicU64, Ordering};
 +use std::sync::{Arc, Mutex};
 +
-+use moq_net::hook_spike::run_external;
++use moq_net::hook_spike::{probe_delivered, probe_frame, run_external};
 +use moq_net::stats::{Flow, Permit, Reserve};
 +
 +fn main() {
-+	let honest = Observer::new(0);
-+	let mismatched = Observer::new(1);
++	let honest = Observer::issue();
++	let mismatched = Observer::foreign_account();
 +	run_external(honest.clone(), mismatched.clone());
-+	assert_eq!(honest.settled.load(Ordering::SeqCst), 40, "terminal ack settles the written prefix once");
++	assert_eq!(honest.settled.load(Ordering::SeqCst), 40);
 +	assert_eq!(honest.settle_calls.load(Ordering::SeqCst), 1);
 +	assert_eq!(honest.released.load(Ordering::SeqCst), 0);
-+	assert_eq!(mismatched.settled.load(Ordering::SeqCst), 0);
-+	assert_eq!(mismatched.released.load(Ordering::SeqCst), 8, "a mis-bound permit is released, not charged");
++	assert_eq!(mismatched.released.load(Ordering::SeqCst), 0, "a foreign permit is not released");
++	assert_eq!(mismatched.panics.load(Ordering::SeqCst), 0);
++
++	let replay = Observer::replay();
++	assert!(probe_delivered(replay.clone(), 40), "first issue settles");
++	assert_eq!(replay.settled.load(Ordering::SeqCst), 40);
++	assert!(!probe_frame(replay.clone(), 40), "replaying a settled permit is not a new reserve");
++	assert_eq!(replay.released.load(Ordering::SeqCst), 0, "replay must not release the settled row");
++	assert_eq!(replay.settled.load(Ordering::SeqCst), 40);
++	assert_eq!(replay.panics.load(Ordering::SeqCst), 0);
++
++	let short = Observer::short();
++	assert!(!probe_frame(short.clone(), 8), "a shorter permit is not this reserve");
++	assert_eq!(short.released.load(Ordering::SeqCst), 0);
++	assert_eq!(short.panics.load(Ordering::SeqCst), 0, "wrong length must not panic");
++
++	let long = Observer::long();
++	assert!(!probe_frame(long.clone(), 8));
++	assert_eq!(long.released.load(Ordering::SeqCst), 0);
++	assert_eq!(long.panics.load(Ordering::SeqCst), 0);
++
++	let range = Observer::foreign_range();
++	assert!(!probe_frame(range.clone(), 8));
++	assert_eq!(range.released.load(Ordering::SeqCst), 0);
++
++	let flow = Observer::foreign_flow();
++	assert!(!probe_frame(flow.clone(), 8));
++	assert_eq!(flow.released.load(Ordering::SeqCst), 0);
++
 +	println!(
-+		"hook-ext settled={} settle_calls={} mismatch_released={}",
-+		honest.settled.load(Ordering::SeqCst),
-+		honest.settle_calls.load(Ordering::SeqCst),
-+		mismatched.released.load(Ordering::SeqCst)
++		"hook-ext settled=40 settle_calls=1 foreign_released=0 replay_released_delta=0 short_panic=0"
 +	);
 +}
 +
++#[derive(Clone, Copy)]
++enum Mode {
++	Issue,
++	ForeignAccount,
++	Replay,
++	Short,
++	Long,
++	ForeignRange,
++	ForeignFlow,
++}
++
 +struct Observer {
-+	/// Added to the account on the permit. Zero is a bound permit. One is not.
-+	shift: u64,
++	mode: Mode,
 +	settled: AtomicU64,
 +	settle_calls: AtomicU64,
 +	released: AtomicU64,
-+	held: Mutex<HashMap<Permit, u64>>,
++	panics: AtomicU64,
++	stored: Mutex<Option<Permit>>,
++	held: Mutex<Vec<(Permit, u64)>>,
 +}
 +
 +impl Observer {
-+	fn new(shift: u64) -> Arc<Self> {
++	fn issue() -> Arc<Self> {
++		Self::new(Mode::Issue)
++	}
++	fn foreign_account() -> Arc<Self> {
++		Self::new(Mode::ForeignAccount)
++	}
++	fn replay() -> Arc<Self> {
++		Self::new(Mode::Replay)
++	}
++	fn short() -> Arc<Self> {
++		Self::new(Mode::Short)
++	}
++	fn long() -> Arc<Self> {
++		Self::new(Mode::Long)
++	}
++	fn foreign_range() -> Arc<Self> {
++		Self::new(Mode::ForeignRange)
++	}
++	fn foreign_flow() -> Arc<Self> {
++		Self::new(Mode::ForeignFlow)
++	}
++	fn new(mode: Mode) -> Arc<Self> {
 +		Arc::new(Self {
-+			shift,
++			mode,
 +			settled: AtomicU64::new(0),
 +			settle_calls: AtomicU64::new(0),
 +			released: AtomicU64::new(0),
-+			held: Mutex::new(HashMap::new()),
++			panics: AtomicU64::new(0),
++			stored: Mutex::new(None),
++			held: Mutex::new(Vec::new()),
 +		})
++	}
++
++	fn remember(&self, permit: Permit, len: u64) {
++		self.held.lock().expect("held").push((permit, len));
++		*self.stored.lock().expect("stored") = Some(permit);
 +	}
 +}
 +
 +impl Reserve for Observer {
 +	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
-+		let permit = Permit::issue(account.wrapping_add(self.shift), range, len, flow);
-+		self.held.lock().expect("held").insert(permit, len);
++		if matches!(self.mode, Mode::Replay) {
++			if let Some(prior) = *self.stored.lock().expect("stored") {
++				return Some(prior);
++			}
++		}
++		let (account, range, issued, flow) = match self.mode {
++			Mode::ForeignAccount => (account.wrapping_add(1), range, len, flow),
++			Mode::Short => (account, range, 1, flow),
++			Mode::Long => (account, range, len.saturating_add(10), flow),
++			Mode::ForeignRange => (account, range.wrapping_add(1), len, flow),
++			Mode::ForeignFlow => (account, range, len, Flow::Ingress),
++			Mode::Issue | Mode::Replay => (account, range, len, flow),
++		};
++		let permit = Permit::issue(account, range, issued, flow);
++		self.remember(permit, issued);
 +		Some(permit)
 +	}
 +
@@ -101,9 +177,15 @@ index 000000000..ffc0a3254
 +
 +	fn settle(&self, permit: Permit, len: u64) {
 +		let mut held = self.held.lock().expect("held");
-+		let left = held.get_mut(&permit).expect("settled permit");
-+		assert!(*left >= len);
-+		*left -= len;
++		let Some(row) = held.iter_mut().find(|(item, _)| *item == permit) else {
++			self.panics.fetch_add(1, Ordering::SeqCst);
++			return;
++		};
++		if row.1 < len {
++			self.panics.fetch_add(1, Ordering::SeqCst);
++			return;
++		}
++		row.1 -= len;
 +		drop(held);
 +		self.settled.fetch_add(len, Ordering::SeqCst);
 +		self.settle_calls.fetch_add(1, Ordering::SeqCst);
@@ -111,9 +193,15 @@ index 000000000..ffc0a3254
 +
 +	fn release(&self, permit: Permit, len: u64) {
 +		let mut held = self.held.lock().expect("held");
-+		let left = held.get_mut(&permit).expect("released permit");
-+		assert!(*left >= len);
-+		*left -= len;
++		let Some(row) = held.iter_mut().find(|(item, _)| *item == permit) else {
++			self.panics.fetch_add(1, Ordering::SeqCst);
++			return;
++		};
++		if row.1 < len {
++			self.panics.fetch_add(1, Ordering::SeqCst);
++			return;
++		}
++		row.1 -= len;
 +		drop(held);
 +		self.released.fetch_add(len, Ordering::SeqCst);
 +	}
@@ -148,17 +236,8 @@ index 1141e1a03..b311fc2df 100644
  [dependencies]
  arrayvec = "0.7"
  bytes = { workspace = true }
-diff --git a/rs/moq-net/src/bin/hook_stream.rs b/rs/moq-net/src/bin/hook_stream.rs
-new file mode 100644
-index 000000000..81fc02951
---- /dev/null
-+++ b/rs/moq-net/src/bin/hook_stream.rs
-@@ -0,0 +1,3 @@
-+fn main() {
-+	moq_net::hook_spike::run();
-+}
 diff --git a/rs/moq-net/src/coding/writer.rs b/rs/moq-net/src/coding/writer.rs
-index 4765f3b29..43bace3e8 100644
+index 4765f3b29..ef6ab6234 100644
 --- a/rs/moq-net/src/coding/writer.rs
 +++ b/rs/moq-net/src/coding/writer.rs
 @@ -43,7 +43,7 @@ impl<S: crate::transport::poll::SendStream, V: StreamCodes> Writer<S, V> {
@@ -234,7 +313,7 @@ index 4765f3b29..43bace3e8 100644
  	}
  }
  
-@@ -498,11 +516,71 @@ impl<S: crate::transport::poll::SendStream> Writer<S, ietf::Version> {
+@@ -498,11 +516,80 @@ impl<S: crate::transport::poll::SendStream> Writer<S, ietf::Version> {
  	}
  }
  
@@ -250,6 +329,7 @@ index 4765f3b29..43bace3e8 100644
 +			stream: self.stream.take(),
 +			written: self.written,
 +			billing: self.billing.take(),
++			outcome: None,
 +		}
 +	}
 +}
@@ -259,14 +339,20 @@ index 4765f3b29..43bace3e8 100644
 +	stream: Option<S>,
 +	written: u64,
 +	billing: Option<Box<Billing<S::Offset>>>,
++	/// `None` while the transport has not decided. After that, every poll returns this.
++	outcome: Option<bool>,
 +}
 +
 +impl<S: crate::transport::poll::SendStream> Terminal<S> {
 +	/// `Ready(true)` once the transport delivered the written prefix.
 +	/// `Ready(false)` once acknowledgement is impossible: those bytes stay unresolved debt.
-+	/// Pending means the transport has not said yet.
++	/// A later poll repeats that same outcome. Pending means the transport has not said yet.
 +	pub fn poll(&mut self, waiter: &kio::Waiter) -> Poll<bool> {
++		if let Some(done) = self.outcome {
++			return Poll::Ready(done);
++		}
 +		let Some(billing) = &mut self.billing else {
++			self.outcome = Some(true);
 +			return Poll::Ready(true);
 +		};
 +		if let Some(stream) = &self.stream {
@@ -275,11 +361,13 @@ index 4765f3b29..43bace3e8 100644
 +		if billing.ended() {
 +			billing.delivery.park();
 +			self.billing = None;
++			self.outcome = Some(false);
 +			return Poll::Ready(false);
 +		}
 +		if billing.delivery.waiting(self.written) {
 +			return Poll::Pending;
 +		}
++		self.outcome = Some(true);
 +		Poll::Ready(true)
 +	}
 +}
@@ -306,748 +394,6 @@ index 4765f3b29..43bace3e8 100644
  		if let Some(mut stream) = self.stream.take() {
  			// Unlike the Quinn default, we abort the stream on drop.
  			//
-diff --git a/rs/moq-net/src/hook_spike.rs b/rs/moq-net/src/hook_spike.rs
-new file mode 100644
-index 000000000..e7bb7e80e
---- /dev/null
-+++ b/rs/moq-net/src/hook_spike.rs
-@@ -0,0 +1,736 @@
-+//! Registry-free observer. Asserts permit identity. Not a meter.
-+
-+use std::collections::HashMap;
-+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-+use std::sync::{Arc, Mutex};
-+use std::task::Poll;
-+
-+use bytes::Bytes;
-+
-+use crate::coding::Writer;
-+use crate::stats::{Flow, Permit, Reserve, Session};
-+use crate::transport::poll::{Acked, SendStream};
-+use crate::{Error, Timestamp, broadcast, datagram};
-+
-+/// Run the matrix. Panics when an invariant fails.
-+pub fn run() {
-+	let debt = known_n();
-+	refusal_boundary();
-+	chunks_and_refund();
-+	writer_identity();
-+	deliberate_pending();
-+	pull_admission();
-+	datagram_directions();
-+	assert_eq!(debt, 0, "completed transfer left debt");
-+	println!("hook-spike pin=4a6f52248 matrix=asserted completed_debt={debt}");
-+	println!("unresolved_drop_debt stays debt; it is not settled known-N");
-+	println!("gated: webtransport setup is moq-relay connection ownership, not the web decider");
-+	println!("gated: ietf fetch state machine and live QUIC datagram send are patched, not driven");
-+	println!("batched write_frames is cfg(test) and is not a relay path");
-+}
-+
-+fn known_n() -> u64 {
-+	let publisher = Ledger::new(64, 4);
-+	let reader_a = Ledger::new(64, 4);
-+	let reader_b = Ledger::new(64, 4);
-+	let room = crate::Path::new("room").expect("room");
-+	let source = Session::observer(publisher.clone());
-+	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(source.ingress(&room));
-+	let mut video = producer.create_track("video", None).expect("video");
-+	let mut audio = producer.create_track("audio", None).expect("audio");
-+	video
-+		.write_frame(Timestamp::unscaled(0), Bytes::from(vec![1u8; 16]))
-+		.expect("video");
-+	audio
-+		.write_frame(Timestamp::unscaled(0), Bytes::from(vec![2u8; 16]))
-+		.expect("audio");
-+	assert_eq!(publisher.committed(), 32);
-+	fanout(&reader_a, &reader_b, 16);
-+	assert_eq!(reader_a.settled(), 0, "exhausted reader took nothing");
-+	assert_eq!(reader_b.settled(), 16, "the other reader still settles");
-+	let both_a = Ledger::new(64, 4);
-+	let both_b = Ledger::new(64, 4);
-+	settle_open(&both_a, 16);
-+	settle_open(&both_b, 16);
-+	assert_eq!(both_a.settled(), 16, "first reader egress");
-+	assert_eq!(both_b.settled(), 16, "second reader egress");
-+	both_a.assert_settled_books();
-+	both_b.assert_settled_books();
-+	publisher.assert_settled_books();
-+	reader_a.assert_settled_books();
-+	reader_b.assert_settled_books();
-+	publisher.debt() + reader_a.debt() + reader_b.debt() + both_a.debt() + both_b.debt()
-+}
-+
-+fn fanout(reader_a: &Arc<Ledger>, reader_b: &Arc<Ledger>, size: u64) {
-+	let mut blocked = Writer::new(Pipe::record(), crate::lite::Version::Lite05);
-+	blocked.bill(meter(reader_a));
-+	let mut open = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
-+	open.bill(meter(reader_b));
-+	reader_a.deny_over.store(8, Ordering::SeqCst);
-+	RECORDED.store(0, Ordering::SeqCst);
-+	let denied = crate::lite::hook_buffer_frame(&mut blocked, size);
-+	assert!(matches!(denied, Err(Error::Cancel)), "fanout false: {denied:?}");
-+	drop(blocked);
-+	assert_eq!(RECORDED.load(Ordering::SeqCst), 0, "a refused reader was handed payload");
-+	assert!(crate::lite::hook_buffer_frame(&mut open, size).is_ok());
-+	open.buffer_raw(&vec![7u8; size as usize]);
-+	assert!(matches!(open.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
-+	open.poll_settle(&kio::Waiter::noop());
-+	assert_eq!(reader_a.settled(), 0);
-+	assert_eq!(reader_b.settled(), size);
-+	reader_a.deny_over.store(u64::MAX, Ordering::SeqCst);
-+}
-+
-+fn settle_open(reader: &Arc<Ledger>, size: u64) {
-+	let mut open = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
-+	open.bill(meter(reader));
-+	assert!(crate::lite::hook_buffer_frame(&mut open, size).is_ok());
-+	open.buffer_raw(&vec![7u8; size as usize]);
-+	assert!(matches!(open.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
-+	open.poll_settle(&kio::Waiter::noop());
-+}
-+
-+fn refusal_boundary() {
-+	let owner = Ledger::new(64, 4);
-+	let session = Session::observer(owner.clone());
-+	let mut writer = Writer::new(Pipe::record(), crate::lite::Version::Lite05);
-+	writer.bill(session.egress(&crate::Path::new("lite").unwrap()).meter());
-+	owner.deny_over.store(4, Ordering::SeqCst);
-+	RECORDED.store(0, Ordering::SeqCst);
-+	let denied = crate::lite::hook_buffer_frame(&mut writer, 16);
-+	assert!(matches!(denied, Err(Error::Cancel)));
-+	drop(writer);
-+	assert_eq!(RECORDED.load(Ordering::SeqCst), 0, "refused lite frame wrote payload");
-+	let mut ietf = Writer::new(Pipe::record(), crate::ietf::Version::Draft18);
-+	ietf.bill(session.egress(&crate::Path::new("ietf").unwrap()).meter());
-+	let denied = crate::ietf::hook_buffer_object(&mut ietf, 16);
-+	assert!(matches!(denied, Err(Error::Cancel)));
-+	drop(ietf);
-+	assert_eq!(RECORDED.load(Ordering::SeqCst), 0, "refused ietf object wrote payload");
-+	let refused = owner.book.lock().expect("book").refused.clone();
-+	assert!(refused.contains(&session.account()), "refuse ran for {refused:?}");
-+}
-+
-+fn chunks_and_refund() {
-+	let owner = Ledger::new(24, 4);
-+	let room = crate::Path::new("chunks").expect("chunks");
-+	let session = Session::observer(owner.clone());
-+	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(session.ingress(&room));
-+	let track = producer.create_track("c", None).expect("track");
-+	let group = track.append_group(Timestamp::unscaled(3)).expect("group");
-+	let mut frame = group
-+		.create_frame(crate::frame::Info {
-+			size: 32,
-+			timestamp: Timestamp::unscaled(3),
-+		})
-+		.expect("frame");
-+	frame.write(Bytes::from(vec![1u8; 16])).expect("first chunk");
-+	let second = frame.write(Bytes::from(vec![1u8; 16]));
-+	assert!(matches!(second, Err(Error::Cancel)), "second chunk: {second:?}");
-+	assert_eq!(owner.committed(), 16, "only the accepted chunk commits");
-+	drop(frame);
-+	let group = track.append_group(Timestamp::unscaled(4)).expect("group 4");
-+	let mut frame = group
-+		.create_frame(crate::frame::Info {
-+			size: 8,
-+			timestamp: Timestamp::unscaled(4),
-+		})
-+		.expect("frame 4");
-+	let before = owner.committed();
-+	crate::stats::fail_next_chunk();
-+	let failed = frame.write(Bytes::from(vec![3u8; 8]));
-+	assert!(matches!(failed, Err(Error::ProtocolViolation)), "{failed:?}");
-+	assert_eq!(owner.committed(), before);
-+	assert_eq!(owner.released(), 8, "post-reserve failure refunds that permit");
-+	owner.assert_settled_books();
-+}
-+
-+fn writer_identity() {
-+	let owner = Ledger::new(10_000, 4);
-+	let mut first = Writer::new(Pipe::partial(12), crate::lite::Version::Lite05);
-+	first.bill(meter(&owner));
-+	assert!(first.frame(40));
-+	let mut buf = &([9u8; 40])[..];
-+	assert!(matches!(
-+		first.poll_write(&kio::Waiter::noop(), &mut buf),
-+		Poll::Ready(Ok(12))
-+	));
-+	assert!(matches!(
-+		first.poll_write(&kio::Waiter::noop(), &mut buf),
-+		Poll::Ready(Err(_))
-+	));
-+	assert_eq!(owner.released(), 28);
-+	drop(first);
-+	assert_eq!(owner.debt(), 12, "the written prefix stays unresolved debt");
-+	let mut second = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
-+	second.bill(meter(&owner));
-+	assert!(second.frame(40));
-+	second.buffer_raw(&[8u8; 40]);
-+	assert!(matches!(
-+		second.poll_flush(&kio::Waiter::noop()),
-+		Poll::Ready(Ok(()))
-+	));
-+	second.poll_settle(&kio::Waiter::noop());
-+	second.poll_settle(&kio::Waiter::noop());
-+	assert_eq!(owner.settled(), 40, "the second writer settles only itself");
-+	assert_eq!(owner.debt(), 12, "the first permit was not settled by the second");
-+	let mut moved = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
-+	moved.bill(meter(&owner));
-+	assert!(moved.frame(4));
-+	moved.buffer_raw(&[1, 2, 3, 4]);
-+	let mut moved = moved.with_version(crate::lite::Version::Lite07);
-+	assert!(matches!(
-+		moved.poll_flush(&kio::Waiter::noop()),
-+		Poll::Ready(Ok(()))
-+	));
-+	let mut closing = moved.closing().expect("closing");
-+	assert!(matches!(closing.poll(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
-+	drop(closing);
-+	owner.assert_settled_books();
-+}
-+
-+fn deliberate_pending() {
-+	let owner = Ledger::new(10_000, 4);
-+	let gate = Arc::new(AtomicU8::new(0));
-+	let mut writer = Writer::new(Pipe::gate(gate.clone()), crate::lite::Version::Lite05);
-+	writer.bill(meter(&owner));
-+	assert!(writer.frame(40));
-+	writer.buffer_raw(&[6u8; 40]);
-+	assert!(matches!(
-+		writer.poll_flush(&kio::Waiter::noop()),
-+		Poll::Ready(Ok(()))
-+	));
-+	let mut terminal = writer.into_terminal();
-+	assert!(terminal.poll(&kio::Waiter::noop()).is_pending(), "ack has not arrived");
-+	assert_eq!(owner.settled(), 0, "pending is not delivery");
-+	assert_eq!(owner.debt(), 0, "the terminal still owns the reservation");
-+	gate.store(1, Ordering::SeqCst);
-+	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
-+	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true), "second poll does not settle again");
-+	assert_eq!(owner.settled(), 40);
-+	assert_eq!(owner.debt(), 0);
-+	drop(terminal);
-+	owner.assert_settled_books();
-+
-+	let dropped = Ledger::new(10_000, 4);
-+	let mut writer = Writer::new(Pipe::hold(), crate::lite::Version::Lite05);
-+	writer.bill(meter(&dropped));
-+	assert!(writer.frame(40));
-+	writer.buffer_raw(&[6u8; 40]);
-+	assert!(matches!(
-+		writer.poll_flush(&kio::Waiter::noop()),
-+		Poll::Ready(Ok(()))
-+	));
-+	drop(writer);
-+	assert_eq!(dropped.settled(), 0, "reset on drop is not delivery");
-+	assert_eq!(dropped.released(), 0, "drop does not refund bytes the stream took");
-+	assert_eq!(dropped.debt(), 40, "unresolved after the stream is reset");
-+
-+	let bare = Ledger::new(10_000, 4);
-+	let mut writer = Writer::new(Pipe::hold(), crate::lite::Version::Lite05);
-+	writer.bill(meter(&bare));
-+	assert!(writer.frame(40));
-+	drop(writer);
-+	assert_eq!(bare.released(), 40, "nothing written is released, not parked");
-+	assert_eq!(bare.debt(), 0);
-+	bare.assert_settled_books();
-+}
-+
-+fn pull_admission() {
-+	let owner = Ledger::new(10_000, 1);
-+	let room = crate::Path::new("pulls").expect("pulls");
-+	let ingress = Session::observer(Ledger::new(10_000, 4).clone());
-+	let egress = Session::observer(owner.clone());
-+	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(ingress.ingress(&room));
-+	let consumer = producer.consume().with_stats(egress.egress(&room));
-+	let mut track = producer.create_track("video", None).expect("video");
-+	track
-+		.write_frame(Timestamp::unscaled(0), Bytes::from(vec![1u8; 4]))
-+		.unwrap();
-+	let read = consumer.track("video").unwrap();
-+	let first = read.subscribe(None);
-+	let second = read.subscribe(None);
-+	let first_ok = ready(first.poll_ok(&kio::Waiter::noop()));
-+	let second_ok = ready(second.poll_ok(&kio::Waiter::noop()));
-+	assert_eq!(owner.ops(), 2);
-+	assert_eq!(owner.slots(), 1, "two subscribes are one session slot");
-+	let other = Session::observer(owner.clone());
-+	assert!(
-+		!Reserve::begin_pull(owner.as_ref(), other.account()),
-+		"a second session at the cap is refused"
-+	);
-+	assert_eq!(owner.slots(), 1);
-+	drop(second_ok);
-+	drop(second);
-+	assert_eq!(owner.slots(), 1);
-+	drop(first_ok);
-+	drop(first);
-+	assert_eq!(owner.slots(), 0);
-+	assert_eq!(owner.ops(), 0);
-+	let fetch = read.fetch_group(0, None);
-+	assert_eq!(owner.slots(), 1, "fetch takes the freed slot");
-+	drop(fetch);
-+	assert_eq!(owner.slots(), 0, "dropping a fetch rolls the slot back");
-+	owner.fail_pulls.store(true, Ordering::SeqCst);
-+	let mut refused = read.fetch_group(0, None);
-+	let refused = kio::Task::poll(&mut *refused, &kio::Waiter::noop());
-+	assert!(matches!(refused, Poll::Ready(Err(Error::Cancel))));
-+	assert_eq!(owner.slots(), 0, "a refused fetch exposes nothing and holds nothing");
-+	let events = owner.book.lock().expect("book").events.clone();
-+	assert!(events.contains(&(egress.account(), true)));
-+	assert!(events.contains(&(egress.account(), false)));
-+}
-+
-+fn datagram_directions() {
-+	let publisher = Ledger::new(64, 4);
-+	let reader = Ledger::new(64, 4);
-+	let denied = Ledger::new(4, 4);
-+	let room = crate::Path::new("grams").expect("grams");
-+	let source = Session::observer(publisher.clone());
-+	let sink = Session::observer(reader.clone());
-+	let block = Session::observer(denied.clone());
-+	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(source.ingress(&room));
-+	let mut grams = producer.create_datagrams("d", datagram::Info::default()).unwrap();
-+	// Join before the append. A consumer is live from its join and never sees an earlier datagram.
-+	let mut live = grams.consume().with_stats(sink.egress(&room));
-+	let mut stopped = grams.consume().with_stats(block.egress(&room));
-+	let mut delegated = grams.consume().with_stats(sink.egress(&room));
-+	grams
-+		.append(Timestamp::unscaled(0), Bytes::from(vec![3u8; 8]))
-+		.unwrap();
-+	assert_eq!(publisher.flow_committed(Flow::DatagramIngress), 8);
-+	assert_eq!(publisher.flow_committed(Flow::DatagramEgress), 0);
-+	let got = ready_io(live.poll_recv(&kio::Waiter::noop())).unwrap();
-+	assert_eq!(got.payload.len(), 8);
-+	assert_eq!(reader.flow_committed(Flow::DatagramEgress), 8);
-+	let err = ready_io_err(stopped.poll_recv(&kio::Waiter::noop()));
-+	assert!(matches!(err, Err(Error::Cancel)));
-+	assert_eq!(denied.committed(), 0);
-+	let again = ready_io_err(stopped.poll_recv(&kio::Waiter::noop()));
-+	assert!(matches!(again, Err(Error::Cancel)), "refusal did not hand off the datagram");
-+	let wire = delegated.delegate();
-+	let taken = ready_io(delegated.poll_recv(&kio::Waiter::noop())).unwrap();
-+	assert_eq!(taken.payload.len(), 8);
-+	assert_eq!(reader.flow_committed(Flow::DatagramEgress), 8, "delegated take does not charge again");
-+	drop(wire);
-+	publisher.assert_settled_books();
-+	reader.assert_settled_books();
-+}
-+
-+/// Drive one real writer, then its retained terminal, for an observer outside this crate.
-+/// `honest` must mint a permit bound to the account, range, length, and direction it is given.
-+/// Pending, then Delivered, settles that permit once from the transport. `mismatched` must
-+/// mint a permit for a different account. That permit is released and the frame is refused.
-+pub fn run_external(honest: Arc<dyn Reserve>, mismatched: Arc<dyn Reserve>) {
-+	let session = Session::observer(honest);
-+	let gate = Arc::new(AtomicU8::new(0));
-+	let mut writer = Writer::new(Pipe::gate(gate.clone()), crate::lite::Version::Lite05);
-+	writer.bill(session.hook_meter());
-+	assert!(writer.frame(40), "bound permit should reserve");
-+	writer.buffer_raw(&[4u8; 40]);
-+	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
-+	let mut terminal = writer.into_terminal();
-+	assert!(terminal.poll(&kio::Waiter::noop()).is_pending());
-+	gate.store(1, Ordering::SeqCst);
-+	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
-+	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
-+	drop(terminal);
-+
-+	let bad = Session::observer(mismatched);
-+	let mut writer = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
-+	writer.bill(bad.hook_meter());
-+	assert!(!writer.frame(8), "a permit for another account is not this reservation");
-+	drop(writer);
-+}
-+
-+fn meter(owner: &Arc<Ledger>) -> crate::stats::Meter {
-+	let wire = crate::Path::new("wire").expect("wire");
-+	Session::observer(owner.clone()).egress(&wire).meter()
-+}
-+
-+fn ready<T>(poll: Poll<Result<T, Error>>) -> T {
-+	match poll {
-+		Poll::Ready(Ok(value)) => value,
-+		Poll::Ready(Err(err)) => panic!("ready: {err}"),
-+		Poll::Pending => panic!("pending"),
-+	}
-+}
-+
-+fn ready_io(poll: Poll<Result<Option<datagram::Datagram>, Error>>) -> Result<datagram::Datagram, Error> {
-+	match poll {
-+		Poll::Ready(Ok(Some(value))) => Ok(value),
-+		Poll::Ready(Ok(None)) => panic!("ended"),
-+		Poll::Ready(Err(err)) => Err(err),
-+		Poll::Pending => panic!("pending"),
-+	}
-+}
-+
-+fn ready_io_err(poll: Poll<Result<Option<datagram::Datagram>, Error>>) -> Result<datagram::Datagram, Error> {
-+	ready_io(poll)
-+}
-+
-+struct Row {
-+	account: u64,
-+	range: u64,
-+	flow: u8,
-+	opened: u64,
-+	held: u64,
-+	committed: u64,
-+	settled: u64,
-+	released: u64,
-+	debt: bool,
-+}
-+
-+struct Book {
-+	rows: HashMap<u64, Row>,
-+	ops: HashMap<u64, u64>,
-+	slots: Vec<u64>,
-+	events: Vec<(u64, bool)>,
-+	refused: Vec<u64>,
-+}
-+
-+struct Ledger {
-+	cap: u64,
-+	max_sessions: usize,
-+	deny_over: AtomicU64,
-+	fail_pulls: AtomicBool,
-+	book: Mutex<Book>,
-+	rejected: AtomicU64,
-+}
-+
-+static RECORDED: AtomicU64 = AtomicU64::new(0);
-+
-+impl Ledger {
-+	fn new(cap: u64, max_sessions: usize) -> Arc<Self> {
-+		Arc::new(Self {
-+			cap,
-+			max_sessions,
-+			deny_over: AtomicU64::new(u64::MAX),
-+			fail_pulls: AtomicBool::new(false),
-+			rejected: AtomicU64::new(0),
-+			book: Mutex::new(Book {
-+				rows: HashMap::new(),
-+				ops: HashMap::new(),
-+				slots: Vec::new(),
-+				events: Vec::new(),
-+				refused: Vec::new(),
-+			}),
-+		})
-+	}
-+
-+	fn committed(&self) -> u64 {
-+		self.book.lock().expect("book").rows.values().map(|row| row.committed).sum()
-+	}
-+	fn settled(&self) -> u64 {
-+		self.book.lock().expect("book").rows.values().map(|row| row.settled).sum()
-+	}
-+	fn released(&self) -> u64 {
-+		self.book.lock().expect("book").rows.values().map(|row| row.released).sum()
-+	}
-+	fn debt(&self) -> u64 {
-+		self.book
-+			.lock()
-+			.expect("book")
-+			.rows
-+			.values()
-+			.filter(|row| row.debt)
-+			.map(|row| row.held)
-+			.sum()
-+	}
-+	fn rejected(&self) -> u64 {
-+		self.rejected.load(Ordering::SeqCst)
-+	}
-+	fn ops(&self) -> u64 {
-+		self.book.lock().expect("book").ops.values().sum()
-+	}
-+	fn slots(&self) -> usize {
-+		self.book.lock().expect("book").slots.len()
-+	}
-+	fn flow_committed(&self, flow: Flow) -> u64 {
-+		let tag = flow_tag(flow);
-+		self.book
-+			.lock()
-+			.expect("book")
-+			.rows
-+			.values()
-+			.filter(|row| row.flow == tag)
-+			.map(|row| row.committed)
-+			.sum()
-+	}
-+	fn assert_settled_books(&self) {
-+		let book = self.book.lock().expect("book");
-+		for (id, row) in &book.rows {
-+			assert_eq!(
-+				row.opened,
-+				row.held + row.committed + row.settled + row.released,
-+				"permit {id} broke its equation"
-+			);
-+		}
-+		let unexplained: u64 = book.rows.values().filter(|row| !row.debt).map(|row| row.held).sum();
-+		assert_eq!(unexplained, 0, "held bytes are not explicit debt");
-+	}
-+	fn guard(&self) {
-+		assert!(!crate::stats::model_held(), "hook ran under a model lock");
-+		IN_HOOK.with(|flag| {
-+			assert!(!flag.get(), "hook re-entered");
-+			flag.set(true);
-+		});
-+	}
-+	fn unguard(&self) {
-+		IN_HOOK.with(|flag| flag.set(false));
-+	}
-+}
-+
-+std::thread_local! {
-+	static IN_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-+}
-+
-+fn flow_tag(flow: Flow) -> u8 {
-+	match flow {
-+		Flow::Ingress => 1,
-+		Flow::Egress => 2,
-+		Flow::DatagramIngress => 3,
-+		Flow::DatagramEgress => 4,
-+	}
-+}
-+
-+impl Reserve for Ledger {
-+	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
-+		self.guard();
-+		let result = (|| {
-+			if len > self.deny_over.load(Ordering::SeqCst) || len > self.cap {
-+				return None;
-+			}
-+			let mut book = self.book.lock().expect("book");
-+			let used: u64 = book.rows.values().map(|row| row.held + row.committed + row.settled).sum();
-+			if used + len > self.cap {
-+				return None;
-+			}
-+			let permit = Permit::issue(account, range, len, flow);
-+			book.rows.insert(
-+				permit.id(),
-+				Row {
-+					account,
-+					range,
-+					flow: flow_tag(flow),
-+					opened: len,
-+					held: len,
-+					committed: 0,
-+					settled: 0,
-+					released: 0,
-+					debt: false,
-+				},
-+			);
-+			Some(permit)
-+		})();
-+		self.unguard();
-+		result
-+	}
-+
-+	fn commit(&self, permit: Permit, len: u64) {
-+		self.guard();
-+		self.bump(permit, len, Kind::Commit);
-+		self.unguard();
-+	}
-+	fn settle(&self, permit: Permit, len: u64) {
-+		self.guard();
-+		self.bump(permit, len, Kind::Settle);
-+		self.unguard();
-+	}
-+	fn release(&self, permit: Permit, len: u64) {
-+		self.guard();
-+		self.bump(permit, len, Kind::Release);
-+		self.unguard();
-+	}
-+	fn park(&self, permit: Permit) {
-+		self.guard();
-+		let mut book = self.book.lock().expect("book");
-+		let row = book.rows.get_mut(&permit.id()).expect("parked permit");
-+		if row.held > 0 {
-+			row.debt = true;
-+		}
-+		self.unguard();
-+	}
-+	fn refuse(&self, account: u64) {
-+		self.guard();
-+		self.book.lock().expect("book").refused.push(account);
-+		self.unguard();
-+	}
-+	fn begin_pull(&self, account: u64) -> bool {
-+		self.guard();
-+		let result = (|| {
-+			if self.fail_pulls.load(Ordering::SeqCst) {
-+				return false;
-+			}
-+			let mut book = self.book.lock().expect("book");
-+			let ops = book.ops.get(&account).copied().unwrap_or(0);
-+			if ops == 0 && book.slots.len() >= self.max_sessions {
-+				return false;
-+			}
-+			if ops == 0 {
-+				book.slots.push(account);
-+			}
-+			book.ops.insert(account, ops + 1);
-+			true
-+		})();
-+		self.unguard();
-+		result
-+	}
-+	fn end_pull(&self, account: u64) {
-+		self.guard();
-+		let mut book = self.book.lock().expect("book");
-+		let ops = book.ops.get_mut(&account).expect("pull");
-+		*ops -= 1;
-+		if *ops == 0 {
-+			book.ops.remove(&account);
-+			book.slots.retain(|slot| *slot != account);
-+		}
-+		self.unguard();
-+	}
-+	fn session_pull(&self, account: u64, held: bool) {
-+		self.guard();
-+		self.book.lock().expect("book").events.push((account, held));
-+		self.unguard();
-+	}
-+}
-+
-+enum Kind {
-+	Commit,
-+	Settle,
-+	Release,
-+}
-+
-+impl Ledger {
-+	fn bump(&self, permit: Permit, len: u64, kind: Kind) {
-+		let mut book = self.book.lock().expect("book");
-+		let Some(row) = book.rows.get_mut(&permit.id()) else {
-+			self.rejected.fetch_add(1, Ordering::SeqCst);
-+			return;
-+		};
-+		if permit.account() != row.account || permit.range() != row.range || flow_tag(permit.flow()) != row.flow {
-+			self.rejected.fetch_add(1, Ordering::SeqCst);
-+			return;
-+		}
-+		if len > row.held {
-+			self.rejected.fetch_add(1, Ordering::SeqCst);
-+			return;
-+		}
-+		row.held -= len;
-+		match kind {
-+			Kind::Commit => row.committed += len,
-+			Kind::Settle => {
-+				row.settled += len;
-+				if row.held == 0 {
-+					row.debt = false;
-+				}
-+			}
-+			Kind::Release => row.released += len,
-+		}
-+	}
-+}
-+
-+#[derive(Clone)]
-+enum PipeKind {
-+	Record,
-+	Hold,
-+	Ack,
-+	Partial(usize),
-+	Gate(Arc<AtomicU8>),
-+}
-+
-+struct Pipe {
-+	kind: PipeKind,
-+	partial_used: bool,
-+}
-+
-+impl Pipe {
-+	fn record() -> Self {
-+		Self {
-+			kind: PipeKind::Record,
-+			partial_used: false,
-+		}
-+	}
-+	fn hold() -> Self {
-+		Self {
-+			kind: PipeKind::Hold,
-+			partial_used: false,
-+		}
-+	}
-+	fn ack() -> Self {
-+		Self {
-+			kind: PipeKind::Ack,
-+			partial_used: false,
-+		}
-+	}
-+	fn partial(n: usize) -> Self {
-+		Self {
-+			kind: PipeKind::Partial(n),
-+			partial_used: false,
-+		}
-+	}
-+	fn gate(flag: Arc<AtomicU8>) -> Self {
-+		Self {
-+			kind: PipeKind::Gate(flag),
-+			partial_used: false,
-+		}
-+	}
-+}
-+
-+#[derive(Debug, Clone, thiserror::Error)]
-+#[error("pipe closed")]
-+struct PipeError;
-+
-+impl crate::transport::Error for PipeError {
-+	fn session_error(&self) -> Option<(u32, String)> {
-+		None
-+	}
-+}
-+
-+impl SendStream for Pipe {
-+	type Error = PipeError;
-+	type Group = crate::transport::poll::Ungrouped;
-+	type Offset = ();
-+
-+	fn offset(&self) -> Self::Offset {}
-+
-+	fn poll_acked(&self, _: &kio::Waiter, _: &Self::Offset) -> Poll<Result<Acked, Self::Error>> {
-+		match &self.kind {
-+			PipeKind::Ack => Poll::Ready(Ok(Acked::Delivered)),
-+			PipeKind::Hold | PipeKind::Partial(_) => Poll::Pending,
-+			PipeKind::Record => Poll::Ready(Ok(Acked::Delivered)),
-+			PipeKind::Gate(flag) => match flag.load(Ordering::SeqCst) {
-+				0 => Poll::Pending,
-+				1 => Poll::Ready(Ok(Acked::Delivered)),
-+				_ => Poll::Ready(Err(PipeError)),
-+			},
-+		}
-+	}
-+
-+	fn poll_write(&mut self, _: &kio::Waiter, buf: &[u8]) -> Poll<Result<usize, Self::Error>> {
-+		match self.kind {
-+			PipeKind::Partial(n) if !self.partial_used => {
-+				self.partial_used = true;
-+				Poll::Ready(Ok(n.min(buf.len())))
-+			}
-+			PipeKind::Partial(_) => Poll::Ready(Err(PipeError)),
-+			PipeKind::Record => {
-+				RECORDED.fetch_add(buf.len() as u64, Ordering::SeqCst);
-+				Poll::Ready(Ok(buf.len()))
-+			}
-+			PipeKind::Hold | PipeKind::Ack | PipeKind::Gate(_) => Poll::Ready(Ok(buf.len())),
-+		}
-+	}
-+
-+	fn set_priority(&mut self, _: i64) {}
-+	fn set_group(&mut self, group: &Self::Group) {
-+		match *group {}
-+	}
-+	fn finish(&mut self) -> Result<(), Self::Error> {
-+		Ok(())
-+	}
-+	fn reset(&mut self, _: u32) {}
-+	fn poll_closed(&self, _: &kio::Waiter) -> Poll<Result<(), Self::Error>> {
-+		Poll::Ready(Ok(()))
-+	}
-+}
 diff --git a/rs/moq-net/src/ietf/mod.rs b/rs/moq-net/src/ietf/mod.rs
 index b665c7a9f..9d68d2286 100644
 --- a/rs/moq-net/src/ietf/mod.rs
@@ -1640,7 +986,7 @@ index 2da1a0835..f3616e63b 100644
  		match kio::Task::poll(&mut fetching, waiter) {
  			Poll::Pending => {
 diff --git a/rs/moq-net/src/stats.rs b/rs/moq-net/src/stats.rs
-index e386215fb..02c8aca84 100644
+index e386215fb..5c4dbffb7 100644
 --- a/rs/moq-net/src/stats.rs
 +++ b/rs/moq-net/src/stats.rs
 @@ -1058,7 +1058,7 @@ impl Registry {
@@ -1662,7 +1008,7 @@ index e386215fb..02c8aca84 100644
  			inner: Some(SendCell::new(Arc::new(SessionInner {
  				registry: self.stats.clone(),
  				connected: matches!(context, Context::Session),
-@@ -1463,6 +1466,178 @@ impl Side {
+@@ -1463,6 +1466,194 @@ impl Side {
  /// [`Session::default`] is the no-op context (disabled registry / untagged caller):
  /// every bump reached through it is silently dropped, so a handle can hold one
  /// unconditionally instead of threading an `Option`.
@@ -1741,6 +1087,22 @@ index e386215fb..02c8aca84 100644
 +		self.tracked && self.account == account && self.range == range && self.len == len && self.flow == flow
 +	}
 +}
++
++/// Ids this process has already accepted. A replayed `Permit` is `Copy`, so binding
++/// alone cannot tell a new reservation from an old one.
++fn claim_new(permit: Permit, account: u64, range: u64, len: u64, flow: Flow) -> bool {
++	if !permit.binds(account, range, len, flow) {
++		return false;
++	}
++	CLAIMED.lock().expect("claimed permits").insert(permit.id())
++}
++
++fn owns(permit: Permit) -> bool {
++	permit.tracked && CLAIMED.lock().expect("claimed permits").contains(&permit.id())
++}
++
++static CLAIMED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<u64>>> =
++	std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
 +
 +std::thread_local! {
 +	static MODEL_HELD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -1841,7 +1203,7 @@ index e386215fb..02c8aca84 100644
  #[derive(Clone, Default)]
  pub struct Session {
  	/// `None` for the no-op context (disabled registry or a `default()` handle).
-@@ -1471,6 +1646,12 @@ pub struct Session {
+@@ -1471,6 +1662,12 @@ pub struct Session {
  	/// holding a context would repeat that recursive Send proof; [`SendCell`]
  	/// checks it once here.
  	inner: Option<SendCell<Arc<SessionInner>>>,
@@ -1854,7 +1216,7 @@ index e386215fb..02c8aca84 100644
  }
  
  /// Which peak a [`Session::hold`] raises.
-@@ -1537,6 +1718,28 @@ struct Viewer {
+@@ -1537,6 +1734,28 @@ struct Viewer {
  }
  
  impl Session {
@@ -1883,7 +1245,7 @@ index e386215fb..02c8aca84 100644
  	#[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
  	pub(crate) fn control(&self, class: Message, bytes: usize, received: bool) {
  		let Some(inner) = &self.inner else { return };
-@@ -1682,7 +1885,16 @@ impl Session {
+@@ -1682,7 +1901,16 @@ impl Session {
  
  	fn scope(&self, path: impl Into<Path>, side: Side) -> Scope {
  		let Some(inner) = &self.inner else {
@@ -1901,7 +1263,7 @@ index e386215fb..02c8aca84 100644
  		};
  		let path = path.into();
  		let resolved = inner.resolve(&path);
-@@ -1778,10 +1990,41 @@ impl Drop for SessionInner {
+@@ -1778,10 +2006,41 @@ impl Drop for SessionInner {
  
  /// Payload bump handle carried by the group and frame model handles. Cheap to
  /// clone (an `Option<Arc>` plus a `Side`); empty when the broadcast is untracked.
@@ -1945,7 +1307,7 @@ index e386215fb..02c8aca84 100644
  	side: Side,
  	/// Set once a wire writer took over the payload counts, see [`Self::delegate`].
  	delegated: bool,
-@@ -1812,6 +2055,87 @@ impl Meter {
+@@ -1812,6 +2071,87 @@ impl Meter {
  		}
  	}
  
@@ -1976,16 +1338,16 @@ index e386215fb..02c8aca84 100644
 +			return Some(Permit::untracked());
 +		}
 +		let permit = self.hook().unwrap().reserve(self.account(), range, len, flow)?;
-+		if permit.binds(self.account(), range, len, flow) {
++		// A copied, foreign, short, or long permit is not credit this call acquired.
++		// Do not release it: that would refund or panic on someone else's row.
++		if claim_new(permit, self.account(), range, len, flow) {
 +			return Some(permit);
 +		}
-+		// A permit that names another account, direction, range, or length is not this reservation.
-+		self.hook().unwrap().release(permit, len);
 +		None
 +	}
 +
 +	pub(crate) fn commit(&self, permit: Permit, len: u64) {
-+		if len == 0 || !permit.tracked || self.delegated {
++		if len == 0 || !owns(permit) || self.delegated {
 +			return;
 +		}
 +		if let Some(hook) = self.hook() {
@@ -1994,7 +1356,7 @@ index e386215fb..02c8aca84 100644
 +	}
 +
 +	pub(crate) fn settle(&self, permit: Permit, len: u64) {
-+		if len == 0 || !permit.tracked || self.delegated {
++		if len == 0 || !owns(permit) || self.delegated {
 +			return;
 +		}
 +		if let Some(hook) = self.hook() {
@@ -2003,7 +1365,7 @@ index e386215fb..02c8aca84 100644
 +	}
 +
 +	pub(crate) fn release(&self, permit: Permit, len: u64) {
-+		if len == 0 || !permit.tracked || self.delegated {
++		if len == 0 || !owns(permit) || self.delegated {
 +			return;
 +		}
 +		if let Some(hook) = self.hook() {
@@ -2012,7 +1374,7 @@ index e386215fb..02c8aca84 100644
 +	}
 +
 +	pub(crate) fn park(&self, permit: Permit) {
-+		if !permit.tracked || self.delegated {
++		if !owns(permit) || self.delegated {
 +			return;
 +		}
 +		if let Some(hook) = self.hook() {
@@ -2033,7 +1395,7 @@ index e386215fb..02c8aca84 100644
  	/// Bump `groups` once (a group delivered/consumed on this side).
  	pub(crate) fn group(&self) {
  		if let Some(counters) = self.counters() {
-@@ -1845,7 +2169,7 @@ impl Meter {
+@@ -1845,7 +2185,7 @@ impl Meter {
  	/// handle was tagged. A caller holding a count that has to land exactly once can
  	/// keep it rather than drop it into an untagged meter.
  	pub(crate) fn is_tracked(&self) -> bool {
@@ -2042,7 +1404,7 @@ index e386215fb..02c8aca84 100644
  	}
  
  	/// Bump `inflated` by `n`, bytes a plain read inflated from a compressed group.
-@@ -1874,13 +2198,14 @@ impl Meter {
+@@ -1874,13 +2214,14 @@ impl Meter {
  	}
  
  	fn session_bytes(&self, n: u64) {
@@ -2063,7 +1425,7 @@ index e386215fb..02c8aca84 100644
  	}
  }
  
-@@ -1890,10 +2215,18 @@ impl Meter {
+@@ -1890,10 +2231,18 @@ impl Meter {
  /// Offsets are the stream's. A frame's bytes count as they are delivered, and the frame once
  /// its last byte is.
  #[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
@@ -2084,7 +1446,7 @@ index e386215fb..02c8aca84 100644
  	/// The stream offset billed through.
  	through: u64,
  }
-@@ -1910,7 +2243,29 @@ impl Delivery {
+@@ -1910,7 +2259,29 @@ impl Delivery {
  
  	/// A frame whose payload is the stream's `start..start + size`, after every earlier one.
  	pub(crate) fn frame(&mut self, start: u64, size: u64) {
@@ -2115,7 +1477,7 @@ index e386215fb..02c8aca84 100644
  	}
  
  	/// Whether a frame's payload the stream took before offset `written` waits on delivery.
-@@ -1928,8 +2283,8 @@ impl Delivery {
+@@ -1928,8 +2299,8 @@ impl Delivery {
  		self.frames
  			.iter()
  			.rev()
@@ -2126,7 +1488,7 @@ index e386215fb..02c8aca84 100644
  	}
  
  	/// Bill the payload before stream offset `through`, which never goes back.
-@@ -1938,9 +2293,14 @@ impl Delivery {
+@@ -1938,9 +2309,14 @@ impl Delivery {
  			return;
  		}
  		let (mut bytes, mut frames) = (0, 0);
@@ -2144,7 +1506,7 @@ index e386215fb..02c8aca84 100644
  				break;
  			}
  			frames += 1;
-@@ -1950,6 +2310,37 @@ impl Delivery {
+@@ -1950,6 +2326,37 @@ impl Delivery {
  		self.meter.frames(frames);
  		self.meter.bytes(bytes);
  	}
@@ -2182,7 +1544,7 @@ index e386215fb..02c8aca84 100644
  }
  
  /// The payload of a track a reader counts as it delivers it onward, rather than as it reads it.
-@@ -1980,6 +2371,16 @@ impl Bill {
+@@ -1980,6 +2387,16 @@ impl Bill {
  	}
  }
  
@@ -2199,7 +1561,7 @@ index e386215fb..02c8aca84 100644
  /// A per-`(broadcast, side)` scope, carried by the broadcast and track model
  /// handles. Created by a tagged origin at the broadcast handoff; hands out
  /// [`Meter`]s for the payload path and RAII guards for the subscription / announce
-@@ -2054,12 +2455,39 @@ impl Scope {
+@@ -2054,12 +2471,39 @@ impl Scope {
  			.map(|inner| inner.traffic.clone());
  		Meter {
  			counters,
@@ -2240,7 +1602,7 @@ index e386215fb..02c8aca84 100644
  	/// Hand the payload counts of the meters this scope hands out from now on to the returned
  	/// [`Bill`].
  	pub(crate) fn bill(&mut self) -> Bill {
-@@ -2095,9 +2523,19 @@ impl Scope {
+@@ -2095,9 +2539,19 @@ impl Scope {
  			counters,
  			side: self.side,
  			viewer,
@@ -2260,7 +1622,7 @@ index e386215fb..02c8aca84 100644
  	/// Bump the `fetches` counter once (a coalesced group fetch served).
  	pub(crate) fn fetch(&self) {
  		if let Some(counters) = self.counters() {
-@@ -2134,6 +2572,8 @@ pub(crate) struct Subscription {
+@@ -2134,6 +2588,8 @@ pub(crate) struct Subscription {
  	side: Side,
  	/// `Some((session, path))` on the egress side, to release the viewer refcount.
  	viewer: Option<(Session, Path)>,
