@@ -1,6 +1,6 @@
 diff -ruN rs/moq-relay/src/auth/refresh.rs rs/moq-relay/src/auth/refresh.rs
---- rs/moq-relay/src/auth/refresh.rs	2026-11-18 00:03:58.000000000 -0800
-+++ rs/moq-relay/src/auth/refresh.rs	2026-11-28 20:45:34.463465304 -0800
+--- rs/moq-relay/src/auth/refresh.rs	2026-11-28 21:00:54.295562133 -0800
++++ rs/moq-relay/src/auth/refresh.rs	2026-11-28 21:00:54.297866188 -0800
 @@ -1152,6 +1152,7 @@
  				lease,
  				crate::shutdown::Observer::disabled().serve(),
@@ -19,8 +19,8 @@ diff -ruN rs/moq-relay/src/auth/refresh.rs rs/moq-relay/src/auth/refresh.rs
  		assert_eq!(owner.closed().await.0, lease::Reason::Refused);
  	}
 diff -ruN rs/moq-relay/src/cluster.rs rs/moq-relay/src/cluster.rs
---- rs/moq-relay/src/cluster.rs	2026-11-18 00:03:58.000000000 -0800
-+++ rs/moq-relay/src/cluster.rs	2026-11-28 20:45:34.471661682 -0800
+--- rs/moq-relay/src/cluster.rs	2026-11-28 21:00:54.306951779 -0800
++++ rs/moq-relay/src/cluster.rs	2026-11-28 21:00:54.310474090 -0800
 @@ -1364,6 +1364,9 @@
  	/// runtime so `/metrics` sees every refusal on the node.
  	pub(crate) refusals: crate::refusals::Refusals,
@@ -61,43 +61,71 @@ diff -ruN rs/moq-relay/src/cluster.rs rs/moq-relay/src/cluster.rs
  	///
  	/// Waits on the decider for as long as the caller does; the caller owns the
 diff -ruN rs/moq-relay/src/connection.rs rs/moq-relay/src/connection.rs
---- rs/moq-relay/src/connection.rs	2026-11-18 00:03:58.000000000 -0800
-+++ rs/moq-relay/src/connection.rs	2026-11-28 20:45:34.479380725 -0800
-@@ -142,6 +142,16 @@
+--- rs/moq-relay/src/connection.rs	2026-11-28 21:00:54.320235852 -0800
++++ rs/moq-relay/src/connection.rs	2026-11-28 21:00:54.322835741 -0800
+@@ -142,6 +142,20 @@
  			stats,
  		} = admitted;
  
 +		// Verified grant, still before SETUP OK. The guard owns every exit below.
-+		let owner = lease.token().root.to_string();
-+		let slot = match lifecycle.cluster.slots.reserve(owner) {
-+			Ok(slot) => slot,
-+			Err(()) => {
-+				request.reject(moq_net::SessionError::TooManyRequests).await;
-+				anyhow::bail!("owner session cap");
-+			}
++		// The cap key is the owner segment, so open and protected rooms share it.
++		let owner = crate::slots::canonical_owner(&lease.token().root.to_string());
++		let slot = match owner {
++			None => None,
++			Some(owner) => match lifecycle.cluster.slots.reserve(owner) {
++				Ok(slot) => Some(slot),
++				Err(()) => {
++					request.reject(moq_net::SessionError::TooManyRequests).await;
++					anyhow::bail!("owner session cap");
++				}
++			},
 +		};
 +
  		// Accept the connection.
  		// NOTE: subscribe and publish seem backwards because of how relays work.
  		// We publish the tracks the client is allowed to subscribe to.
-@@ -174,6 +184,7 @@
+@@ -166,7 +180,7 @@
+ 		};
+ 		// Before SETUP OK, so the first requests see them: a peer's wider limits, and the
+ 		// caps the window then opens under. Other transports keep their own limits.
+-		let request = request.with_quic_limits(lifecycle.cluster.quic_limits(&lease))?;
++		let mut request = request.with_quic_limits(lifecycle.cluster.quic_limits(&lease))?;
+ 		let serving = lifecycle.shutdown.serve();
+ 		// Bounded too: a peer that stalls the SETUP reply must not outlive the relay.
+ 		// Abandoning the reply refuses the session with the timeout code, which its stats count.
+@@ -174,9 +188,21 @@
  			let shutdown = lifecycle.shutdown.clone();
  			lifecycle.on(shared.as_ref(), async move { shutdown.expired().await })
  		};
-+		crate::slots::pause_before_ok().await;
++		// The handshake deadline lives in `request.ok` / `request.expired`. A test
++		// gate is one arm of that select, so drain and expiry drop `slot` without
++		// a manual notify. With the gate off, this is drain against `request.ok`.
++		let mut expired = std::pin::pin!(expired);
++		if crate::slots::hold_enabled() {
++			tokio::select! {
++				biased;
++				_ = &mut expired => anyhow::bail!("the SETUP reply was still pending at the drain deadline"),
++				_ = request.expired() => anyhow::bail!("setup deadline before SETUP OK"),
++				_ = crate::slots::hold_gate() => {}
++			}
++		}
  		let (session, driver) = tokio::select! {
  			biased;
- 			_ = expired => anyhow::bail!("the SETUP reply was still pending at the drain deadline"),
-@@ -186,7 +197,7 @@
+-			_ = expired => anyhow::bail!("the SETUP reply was still pending at the drain deadline"),
++			_ = &mut expired => anyhow::bail!("the SETUP reply was still pending at the drain deadline"),
+ 			reply = request.ok() => reply?,
+ 		};
+ 
+@@ -186,7 +212,7 @@
  		// Mapped, not awaited in an async block, which would hold a second copy of the
  		// session's state beside the one `supervise` holds.
  		Ok(
 -			futures::future::join(supervise(session, lease, serving, registration), R::drive(driver))
-+			futures::future::join(supervise(session, lease, serving, registration, Some(slot)), R::drive(driver))
++			futures::future::join(supervise(session, lease, serving, registration, slot), R::drive(driver))
  				.map(|(result, driven)| {
  					driven?;
  					result
-@@ -414,7 +425,9 @@
+@@ -414,7 +440,9 @@
  	lease: auth::Lease,
  	mut serving: crate::shutdown::Serving,
  	registration: Option<crate::session::Registration>,
@@ -108,21 +136,23 @@ diff -ruN rs/moq-relay/src/connection.rs rs/moq-relay/src/connection.rs
  	let mut shutdown = serving.shutdown.clone();
  	let reported = lease.reported();
 diff -ruN rs/moq-relay/src/lib.rs rs/moq-relay/src/lib.rs
---- rs/moq-relay/src/lib.rs	2026-11-18 00:03:58.000000000 -0800
-+++ rs/moq-relay/src/lib.rs	2026-11-28 20:45:34.486235971 -0800
-@@ -32,6 +32,8 @@
+--- rs/moq-relay/src/lib.rs	2026-11-28 21:00:54.331975291 -0800
++++ rs/moq-relay/src/lib.rs	2026-11-28 21:00:54.334426846 -0800
+@@ -32,6 +32,10 @@
  pub mod runtime;
  pub mod session;
  pub mod shutdown;
 +mod slots;
-+pub use slots::{Guard, HOLD, arm_hold, count as slot_count, wait_for_hold, waiting as slot_waiting};
++pub use slots::{
++	Guard, HOLD, arm_hold, canonical_owner, count as slot_count, disarm_hold, wait_for_hold, waiting as slot_waiting,
++};
  #[cfg(feature = "test-support")]
  pub mod sim;
  pub mod stats;
 diff -ruN rs/moq-relay/src/slots.rs rs/moq-relay/src/slots.rs
 --- rs/moq-relay/src/slots.rs	1969-12-31 16:00:00.000000000 -0800
-+++ rs/moq-relay/src/slots.rs	2026-11-28 20:45:34.493233676 -0800
-@@ -0,0 +1,107 @@
++++ rs/moq-relay/src/slots.rs	2026-11-28 21:00:54.345097779 -0800
+@@ -0,0 +1,134 @@
 +//! Scratch session slots. One live setup or session per owner, up to the cap.
 +//! Not a payload meter. The guard is reserved after a verified grant and dropped
 +//! on every exit before SETUP OK, and when supervision ends.
@@ -131,34 +161,56 @@ diff -ruN rs/moq-relay/src/slots.rs rs/moq-relay/src/slots.rs
 +use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 +use std::sync::{Arc, Mutex};
 +
-+/// Test latch. When `MOQ_RELAY_SPIKE_HOLD=1`, `start` waits here after reserving
-+/// and before `request.ok`, so a client can cancel in that window.
++/// Test gate read from `MOQ_RELAY_SPIKE_HOLD=1` at [`Slots::from_env`], or armed
++/// by [`arm_hold`]. While it is on, `start` selects it together with the drain
++/// deadline and [`moq_net`] handshake expiry. Either deadline ends the select and
++/// drops the guard. Notifying the gate is only how a test lets `request.ok` run.
 +pub static HOLD: tokio::sync::Notify = tokio::sync::Notify::const_new();
 +static HOLD_ON: AtomicBool = AtomicBool::new(false);
 +static WAITING: AtomicBool = AtomicBool::new(false);
 +
++/// Whether the setup select includes the test gate.
 +pub fn hold_enabled() -> bool {
 +	HOLD_ON.load(Ordering::SeqCst)
 +}
 +
++/// Include the test gate in the next setup select.
 +pub fn arm_hold() {
 +	HOLD_ON.store(true, Ordering::SeqCst);
 +}
 +
++/// Take the test gate out of the setup select and wake a parked gate.
++pub fn disarm_hold() {
++	HOLD_ON.store(false, Ordering::SeqCst);
++	HOLD.notify_waiters();
++}
++
++/// Owner segment of a verified root. Protected `t/<owner>/<room>` and open
++/// `t/<owner>/~open/<room>` are the same owner. Anything else is not a tenant root.
++pub fn canonical_owner(root: &str) -> Option<String> {
++	let parts: Vec<&str> = root.split('/').filter(|part| !part.is_empty()).collect();
++	match parts.as_slice() {
++		["t", owner, _room] if *owner != "~open" && !owner.is_empty() => Some((*owner).to_string()),
++		["t", owner, "~open", _room] if *owner != "~open" && !owner.is_empty() => Some((*owner).to_string()),
++		_ => None,
++	}
++}
++
++/// True while a setup select is parked on the test gate.
 +pub fn waiting() -> bool {
 +	WAITING.load(Ordering::SeqCst)
 +}
 +
++/// Yield until a setup select is parked on the test gate.
 +pub async fn wait_for_hold() {
 +	while !WAITING.load(Ordering::SeqCst) {
 +		tokio::task::yield_now().await;
 +	}
 +}
 +
-+pub(crate) async fn pause_before_ok() {
-+	if !HOLD_ON.load(Ordering::SeqCst) {
-+		return;
-+	}
++/// Resolves when the test gate is notified. The caller selects this with the
++/// drain and handshake deadlines; dropping this future does not release a slot.
++pub(crate) async fn hold_gate() {
 +	WAITING.store(true, Ordering::SeqCst);
 +	HOLD.notified().await;
 +	WAITING.store(false, Ordering::SeqCst);
@@ -171,6 +223,9 @@ diff -ruN rs/moq-relay/src/slots.rs rs/moq-relay/src/slots.rs
 +
 +impl Slots {
 +	pub fn from_env() -> Arc<Self> {
++		if std::env::var("MOQ_RELAY_SPIKE_HOLD").ok().as_deref() == Some("1") {
++			HOLD_ON.store(true, Ordering::SeqCst);
++		}
 +		let max = std::env::var("MOQ_RELAY_SPIKE_SLOTS")
 +			.ok()
 +			.and_then(|raw| raw.parse().ok())
@@ -200,6 +255,7 @@ diff -ruN rs/moq-relay/src/slots.rs rs/moq-relay/src/slots.rs
 +	}
 +}
 +
++/// Owns one reserved owner slot until dropped.
 +pub struct Guard {
 +	slots: Arc<Slots>,
 +	owner: String,
@@ -227,12 +283,13 @@ diff -ruN rs/moq-relay/src/slots.rs rs/moq-relay/src/slots.rs
 +	LIVE_COUNT.fetch_add(1, Ordering::SeqCst);
 +}
 +
++/// Live slot count for an owner on the published table.
 +pub fn count(owner: &str) -> usize {
 +	LIVE.get().and_then(|weak| weak.upgrade()).map(|slots| slots.count(owner)).unwrap_or(0)
 +}
 diff -ruN rs/moq-relay/tests/integration/auth_lifetime.rs rs/moq-relay/tests/integration/auth_lifetime.rs
---- rs/moq-relay/tests/integration/auth_lifetime.rs	2026-11-18 00:03:58.000000000 -0800
-+++ rs/moq-relay/tests/integration/auth_lifetime.rs	2026-11-28 20:45:34.500728675 -0800
+--- rs/moq-relay/tests/integration/auth_lifetime.rs	2026-11-28 21:00:54.354398205 -0800
++++ rs/moq-relay/tests/integration/auth_lifetime.rs	2026-11-28 21:00:54.356807135 -0800
 @@ -1255,6 +1255,7 @@
  			lease,
  			observer.serve(),
@@ -251,8 +308,8 @@ diff -ruN rs/moq-relay/tests/integration/auth_lifetime.rs rs/moq-relay/tests/int
  	clock.advance(EXPIRES - Duration::from_nanos(1));
 diff -ruN rs/moq-relay/tests/wt_setup.rs rs/moq-relay/tests/wt_setup.rs
 --- rs/moq-relay/tests/wt_setup.rs	1969-12-31 16:00:00.000000000 -0800
-+++ rs/moq-relay/tests/wt_setup.rs	2026-11-28 20:45:34.507914673 -0800
-@@ -0,0 +1,202 @@
++++ rs/moq-relay/tests/wt_setup.rs	2026-11-28 21:00:54.367625444 -0800
+@@ -0,0 +1,239 @@
 +//! Real WebTransport clients through `connection::start`: the slot is taken only
 +//! after a verified grant and before `request.ok`, and it is released on cancel,
 +//! handshake timeout, and session close. A second owner is a different root.
@@ -260,7 +317,7 @@ diff -ruN rs/moq-relay/tests/wt_setup.rs rs/moq-relay/tests/wt_setup.rs
 +use std::time::Duration;
 +
 +use moq_auth::{Grant, Pattern, Patterns};
-+use moq_relay::{Config, Relay, arm_hold, HOLD};
++use moq_relay::{Config, Relay, arm_hold, disarm_hold};
 +
 +const TIMEOUT: Duration = Duration::from_secs(8);
 +
@@ -296,8 +353,8 @@ diff -ruN rs/moq-relay/tests/wt_setup.rs rs/moq-relay/tests/wt_setup.rs
 +	(relay, trigger, addr)
 +}
 +
-+fn url(addr: std::net::SocketAddr, owner: &str) -> url::Url {
-+	format!("https://{addr}/{owner}").parse().unwrap()
++fn url(addr: std::net::SocketAddr, root: &str) -> url::Url {
++	format!("https://{addr}/{root}").parse().unwrap()
 +}
 +
 +fn moq_class(err: &moq_net::Error) -> &'static str {
@@ -357,22 +414,26 @@ diff -ruN rs/moq-relay/tests/wt_setup.rs rs/moq-relay/tests/wt_setup.rs
 +	assert!(waited.is_ok(), "{what}");
 +}
 +
++fn dial(addr: std::net::SocketAddr, root: &str) -> tokio::task::JoinHandle<Result<moq_tokio::Connection, moq_tokio::Error>> {
++	let url = url(addr, root);
++	tokio::spawn(async move { client().connect(url).established().await })
++}
++
 +#[tokio::test]
 +async fn webtransport_setup_guard_owns_cancel_timeout_and_the_other_owner() {
-+	let (mut relay, relay_shutdown, addr) = load().await;
++	let (mut relay, _relay_shutdown, addr) = load().await;
 +	let cluster = relay.cluster().clone();
 +	let mut admissions = relay.admissions().expect("embedded admissions");
 +	let running = tokio::spawn(async move { relay.run().await });
++	let started = std::time::Instant::now();
++	let mark = |event: &str| eprintln!("wt-setup t={:?} {event}", started.elapsed());
 +
-+	// No grant yet. The handshake deadline closes the dial. No slot was taken:
-+	// reserve runs only after the verified grant.
-+	let hung = tokio::spawn({
-+		let url = url(addr, "nobody");
-+		async move { client().connect(url).established().await }
-+	});
++	// No grant yet. The handshake deadline closes the dial before reserve.
++	let hung = dial(addr, "t/nobody/lobby");
 +	let hung = kio::clock::timeout(TIMEOUT, hung).await.expect("timeout task").expect("join");
 +	expect_refused(hung, &["timeout"]).await;
 +	assert_eq!(cluster.slot_count("nobody"), 0);
++	mark("pre-grant timeout slot=0");
 +
 +	let decider = tokio::spawn(async move {
 +		while let Some(admission) = admissions.next().await {
@@ -381,77 +442,110 @@ diff -ruN rs/moq-relay/tests/wt_setup.rs rs/moq-relay/tests/wt_setup.rs
 +		}
 +	});
 +
-+	arm_hold();
-+	let alice = tokio::spawn({
-+		let url = url(addr, "alice");
-+		async move { client().connect(url).established().await }
-+	});
-+	until("alice reserved before SETUP OK", || cluster.slot_count("alice") == 1).await;
-+	assert!(!alice.is_finished(), "alice is still waiting on request.ok");
-+
-+	// A second session for the same owner is refused while the first is still pending.
-+	let alice_again = tokio::spawn({
-+		let url = url(addr, "alice");
-+		async move { client().connect(url).established().await }
-+	});
-+	let alice_again = kio::clock::timeout(TIMEOUT, alice_again)
++	// Bob establishes and stays live. The gate is off, so request.ok runs.
++	let bob = dial(addr, "t/bob/studio");
++	let bob = kio::clock::timeout(TIMEOUT, bob)
 +		.await
-+		.expect("second alice")
-+		.expect("join");
-+	expect_refused(alice_again, &["cap"]).await;
-+	assert_eq!(cluster.slot_count("alice"), 1);
-+
-+	let bob = tokio::spawn({
-+		let url = url(addr, "bob");
-+		async move { client().connect(url).established().await }
-+	});
-+	until("bob reserved beside alice", || cluster.slot_count("bob") == 1).await;
-+
-+	// Cancel alice before SETUP OK. The server is still paused, so ok() has not run.
-+	alice.abort();
-+	HOLD.notify_waiters();
-+	until("cancel before ok releases alice", || cluster.slot_count("alice") == 0).await;
-+	assert_eq!(cluster.slot_count("bob"), 1, "bob's reservation is not alice's");
-+
-+	let bob = kio::clock::timeout(TIMEOUT, bob).await.expect("bob ok").expect("join").expect("bob session");
++		.expect("bob")
++		.expect("join")
++		.expect("bob session");
 +	assert_eq!(cluster.slot_count("bob"), 1);
++	mark("bob established");
 +
-+	// The freed owner can enter. Bob still holds his slot. Hold is still armed, so
-+	// this dial reserves and then waits. Release it only after the slot is taken.
-+	let alice = tokio::spawn({
-+		let url = url(addr, "alice");
-+		async move { client().connect(url).established().await }
-+	});
-+	until("alice reserved again", || cluster.slot_count("alice") == 1).await;
-+	HOLD.notify_waiters();
++	// Post-reservation setup deadline. The gate is armed so the slot is visible,
++	// and request.expired is in that select. Nobody notifies the gate.
++	arm_hold();
++	let alice = dial(addr, "t/alice/studio");
++	until("alice reserved", || cluster.slot_count("alice") == 1).await;
++	mark("alice slot=1 before setup deadline");
++	until("setup deadline releases alice", || cluster.slot_count("alice") == 0).await;
++	let alice = kio::clock::timeout(TIMEOUT, alice).await.expect("alice deadline").expect("join");
++	expect_refused(alice, &["timeout"]).await;
++	assert_eq!(cluster.slot_count("bob"), 1);
++	mark("alice setup deadline slot=0 bob=1");
++
++	// The same owner is admitted again. An open room shares alice's cap.
++	disarm_hold();
++	let alice = dial(addr, "t/alice/studio");
 +	let alice = kio::clock::timeout(TIMEOUT, alice)
 +		.await
-+		.expect("alice after cancel")
++		.expect("alice again")
 +		.expect("join")
 +		.expect("alice session");
 +	assert_eq!(cluster.slot_count("alice"), 1);
++	let alice_open = dial(addr, "t/alice/~open/lobby");
++	let alice_open = kio::clock::timeout(TIMEOUT, alice_open)
++		.await
++		.expect("alice open")
++		.expect("join");
++	expect_refused(alice_open, &["cap"]).await;
++	assert_eq!(cluster.slot_count("alice"), 1, "open and protected share the owner cap");
 +	assert_eq!(cluster.slot_count("bob"), 1);
++	mark("alice established; open room refused; bob=1");
 +
 +	drop(alice);
 +	until("close releases alice", || cluster.slot_count("alice") == 0).await;
 +	assert_eq!(cluster.slot_count("bob"), 1);
-+	drop(bob);
-+	until("close releases bob", || cluster.slot_count("bob") == 0).await;
 +
-+	// Drain while SETUP OK is still pending. The guard is held through the pause,
-+	// then the drain deadline wins the select and drops it. No session is served.
-+	let carol = tokio::spawn({
-+		let url = url(addr, "carol");
-+		async move { client().connect(url).established().await }
++	// request.ok runs after the gate and fails because the peer is already gone.
++	arm_hold();
++	let dave = dial(addr, "t/dave/studio");
++	until("dave reserved", || cluster.slot_count("dave") == 1).await;
++	dave.abort();
++	moq_relay::HOLD.notify_waiters();
++	until("ok failure releases dave", || cluster.slot_count("dave") == 0).await;
++	assert_eq!(cluster.slot_count("bob"), 1);
++	mark("dave request.ok failure slot=0");
++	disarm_hold();
++
++	// Drop the in-flight setup future. The gate is not notified; aborting the
++	// relay task drops `start`, and Drop releases the guard.
++	arm_hold();
++	let eve = dial(addr, "t/eve/studio");
++	until("eve reserved", || cluster.slot_count("eve") == 1).await;
++	mark("eve slot=1 before setup drop");
++	running.abort();
++	until("dropped setup releases eve", || cluster.slot_count("eve") == 0).await;
++	assert_eq!(cluster.slot_count("bob"), 0, "aborting the relay drops bob's guard too");
++	mark("setup future drop eve=0 bob=0");
++	let _ = eve.abort();
++
++	// Drain while the gate is held, on a fresh relay. No notify.
++	disarm_hold();
++	let (mut relay, relay_shutdown, addr) = load().await;
++	let cluster = relay.cluster().clone();
++	let mut admissions = relay.admissions().expect("embedded admissions");
++	let running = tokio::spawn(async move { relay.run().await });
++	let decider_2 = tokio::spawn(async move {
++		while let Some(admission) = admissions.next().await {
++			let grant = grant_for(&admission.request.path);
++			admission.grant(moq_auth::lease::Consumer::fixed(grant));
++		}
 +	});
-+	until("carol reserved before the drain", || cluster.slot_count("carol") == 1).await;
++	let bob = dial(addr, "t/bob/studio");
++	let bob = kio::clock::timeout(TIMEOUT, bob)
++		.await
++		.expect("bob 2")
++		.expect("join")
++		.expect("bob session");
++	assert_eq!(cluster.slot_count("bob"), 1);
++	arm_hold();
++	let carol = dial(addr, "t/carol/studio");
++	until("carol reserved", || cluster.slot_count("carol") == 1).await;
++	mark("carol slot=1 drain armed");
 +	relay_shutdown.start();
-+	kio::clock::sleep(Duration::from_millis(250)).await;
-+	HOLD.notify_waiters();
-+	until("drain before ok releases carol", || cluster.slot_count("carol") == 0).await;
++	until("drain releases carol", || cluster.slot_count("carol") == 0).await;
 +	let carol = kio::clock::timeout(TIMEOUT, carol).await.expect("carol").expect("join");
 +	expect_refused(carol, &["cancel"]).await;
-+
++	assert_eq!(
++		cluster.slot_count("bob"),
++		0,
++		"the same drain closes an already supervised session; no notify"
++	);
++	mark("drain released carol=0 bob=0 class=cancel");
++	drop(bob);
 +	decider.abort();
++	decider_2.abort();
 +	running.abort();
++	eprintln!("wt-setup cases=pregrant,post_reserve_timeout,established_cap,ok_fail,setup_drop,drain");
 +}
