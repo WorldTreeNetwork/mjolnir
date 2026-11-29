@@ -38,16 +38,16 @@ index 000000000..3f3790945
 +moq-net = { path = "../moq-net", features = ["hook-spike"] }
 diff --git a/rs/hook-ext/src/main.rs b/rs/hook-ext/src/main.rs
 new file mode 100644
-index 000000000..b273d822c
+index 000000000..6bb7eef6a
 --- /dev/null
 +++ b/rs/hook-ext/src/main.rs
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,390 @@
 +//! External account book. It implements [`Reserve`] with the public issuer API.
 +//! It does not import `hook_spike::Accounts`.
 +
 +use std::sync::{Arc, Mutex};
 +
-+use moq_net::hook_spike::{probe_delivered, run_external};
++use moq_net::hook_spike::{probe_delivered, probe_frame, run_external};
 +use moq_net::stats::{Flow, IssuerId, Notice, Permit, PermitIssuer, Receipt, Reserve};
 +
 +struct Live {
@@ -96,6 +96,10 @@ index 000000000..b273d822c
 +				debt: 0,
 +			}),
 +		})
++	}
++
++	fn issuer_id(&self) -> IssuerId {
++		self.issuer.id()
 +	}
 +
 +	fn settled(&self) -> u64 {
@@ -262,7 +266,7 @@ index 000000000..b273d822c
 +	assert_eq!(home.settled(), 0);
 +	assert_eq!(other.debt(), 0);
 +
-+	let copied = *other_permit.receipt();
++	let copied = other_permit.receipt().clone();
 +	let first = other_permit.notice(4).expect("first slice");
 +	assert!(other.settle_ok(first));
 +	assert_eq!(other.settled(), 4);
@@ -270,7 +274,12 @@ index 000000000..b273d822c
 +	assert!(other.settle_ok(second));
 +	assert_eq!(other.settled(), 8, "a later slice is a new notice, not a replay");
 +	assert_eq!(other_permit.remaining(), 12);
-+	assert_eq!(copied, *other_permit.receipt(), "the copied receipt did not move the reservation");
++	assert_eq!(
++		copied,
++		other_permit.receipt().clone(),
++		"the copied receipt did not move the reservation"
++	);
++	assert_eq!(copied.issuer(), other_permit.receipt().issuer());
 +	assert!(other_permit.notice(13).is_none(), "a notice longer than the remainder is refused");
 +	assert_eq!(other_permit.remaining(), 12, "a refused notice does not spend");
 +	let rest = other_permit.notice(12).expect("rest");
@@ -280,7 +289,7 @@ index 000000000..b273d822c
 +	assert_eq!(other.active(), 0);
 +
 +	let mut parked = other.reserve(7, 3, 8, Flow::Egress).expect("park");
-+	let stale = *parked.receipt();
++	let stale = parked.receipt().clone();
 +	let abandon = parked.notice(8).expect("abandon");
 +	other.park(abandon);
 +	assert_eq!(other.debt(), 8);
@@ -311,8 +320,104 @@ index 000000000..b273d822c
 +	}
 +}
 +
++/// Returns a permit from this book's issuer with the requested account, but not the requested tuple.
++struct Forward {
++	book: Arc<Book>,
++	kind: ForwardKind,
++}
++
++enum ForwardKind {
++	Range,
++	Flow,
++	Len,
++}
++
++impl Reserve for Forward {
++	fn issuer(&self) -> IssuerId {
++		self.book.issuer_id()
++	}
++
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		let (range, len, flow) = match self.kind {
++			ForwardKind::Range => (range.saturating_add(89), len, flow),
++			ForwardKind::Flow => (range, len, Flow::Ingress),
++			ForwardKind::Len => (range, 4, flow),
++		};
++		let permit = self.book.reserve(account, range, len, flow)?;
++		assert_eq!(permit.receipt().issuer(), self.book.issuer_id(), "same issuer");
++		assert_eq!(permit.receipt().account(), account, "requested account");
++		Some(permit)
++	}
++
++	fn commit(&self, notice: Notice) {
++		self.book.commit(notice);
++	}
++	fn settle(&self, notice: Notice) {
++		self.book.settle(notice);
++	}
++	fn release(&self, notice: Notice) {
++		self.book.release(notice);
++	}
++	fn begin_pull(&self, account: u64) -> bool {
++		self.book.begin_pull(account)
++	}
++	fn end_pull(&self, account: u64) {
++		self.book.end_pull(account);
++	}
++}
++
++fn forwarded_refused(kind: ForwardKind) {
++	let book = Book::new(1_000, 2);
++	let hook = Arc::new(Forward {
++		book: book.clone(),
++		kind,
++	});
++	let residue_before = book.residue();
++	assert!(!probe_frame(hook, 40), "a forwarded mismatch is not admitted");
++	assert_eq!(book.settled(), 0, "refusal does not settle");
++	assert_eq!(book.debt(), 0);
++	assert!(book.residue() < residue_before, "the book already reserved; the meter does not refund it");
++	assert_eq!(book.active(), 1, "the planted reservation stays live");
++}
++
++fn retained_across_reuse() {
++	let book = Book::new(1_000, 1);
++	let mut permit = book.reserve(7, 10, 20, Flow::Egress).expect("issued");
++	let cloned = permit.receipt().clone();
++	let again = permit.receipt().clone();
++	assert_eq!(cloned, again, "receipt clones share one immutable identity");
++	assert_eq!(cloned.issuer(), book.issuer_id());
++	let notice = permit.notice(20).expect("one notice");
++	assert!(permit.notice(20).is_none(), "a receipt clone does not mint a second notice");
++	assert_eq!(notice.receipt().clone(), cloned);
++	let old = cloned.issuer();
++	drop(permit);
++	drop(book);
++
++	let fresh = Book::new(1_000, 1);
++	assert_ne!(fresh.issuer_id(), old, "a new book does not compare equal to the retained issuer");
++	let mut live = fresh.reserve(7, 10, 20, Flow::Egress).expect("new book");
++	let residue = fresh.residue();
++	let settled = fresh.settled();
++	fresh.settle(notice);
++	assert_eq!(fresh.residue(), residue, "the retained notice does not refund the new book");
++	assert_eq!(fresh.settled(), settled, "the retained notice does not credit the new book");
++	assert_eq!(fresh.active(), 1);
++	assert_eq!(live.remaining(), 20);
++	let live_notice = live.notice(20).expect("the new permit still notices once");
++	assert!(live.notice(1).is_none());
++	fresh.settle(live_notice);
++	assert_eq!(fresh.settled(), 20);
++	println!("hook-ext retained_notice=1 receipt_clone_once=1");
++}
++
 +fn main() {
 +	foreign_boundaries();
++	forwarded_refused(ForwardKind::Range);
++	forwarded_refused(ForwardKind::Flow);
++	forwarded_refused(ForwardKind::Len);
++	println!("hook-ext forwarded_refused=3");
++	retained_across_reuse();
 +	let book = Book::new(10_000, 4);
 +	let adapter: Arc<dyn Reserve> = book.clone();
 +	run_external(adapter.clone());
@@ -520,7 +625,7 @@ index 4765f3b29..ef6ab6234 100644
  			//
 diff --git a/rs/moq-net/src/hook_spike.rs b/rs/moq-net/src/hook_spike.rs
 new file mode 100644
-index 000000000..7de188427
+index 000000000..e13f7e250
 --- /dev/null
 +++ b/rs/moq-net/src/hook_spike.rs
 @@ -0,0 +1,1174 @@
@@ -564,7 +669,7 @@ index 000000000..7de188427
 +fn same_slot_and_exhausted() {
 +	let book = Accounts::new(1_000, 1);
 +	let mut permit = book.open(7, 10, 20, Flow::Egress).expect("slot");
-+	let stale = *permit.receipt();
++	let stale = permit.receipt().clone();
 +	let notice = permit.notice(20).expect("full release");
 +	assert!(permit.notice(1).is_none(), "the private remainder was taken once");
 +	book.release_notice(notice);
@@ -1252,7 +1357,7 @@ index 000000000..7de188427
 +			.filter_map(|(index, slot)| {
 +				let live = slot.live.as_ref()?;
 +				Some(Receipt::observed(
-+					issuer,
++					issuer.clone(),
 +					index as u32,
 +					live.generation,
 +					live.account,
@@ -1533,7 +1638,7 @@ index 000000000..7de188427
 +	}
 +
 +	fn abandon(&mut self, receipt: &Receipt) {
-+		let issuer = self.issuer;
++		let issuer = self.issuer.clone();
 +		let Some(slot) = self.observation.get_mut(receipt.slot() as usize) else {
 +			return;
 +		};
@@ -1549,7 +1654,7 @@ index 000000000..7de188427
 +	}
 +
 +	fn bump(&mut self, receipt: &Receipt, len: u64, kind: Kind) -> bool {
-+		let issuer = self.issuer;
++		let issuer = self.issuer.clone();
 +		let index = receipt.slot() as usize;
 +		let (flow, done) = {
 +			let Some(slot) = self.observation.get_mut(index) else {
@@ -2290,7 +2395,7 @@ index 2da1a0835..f3616e63b 100644
  		match kio::Task::poll(&mut fetching, waiter) {
  			Poll::Pending => {
 diff --git a/rs/moq-net/src/stats.rs b/rs/moq-net/src/stats.rs
-index e386215fb..c37c97472 100644
+index e386215fb..8b93485be 100644
 --- a/rs/moq-net/src/stats.rs
 +++ b/rs/moq-net/src/stats.rs
 @@ -1058,7 +1058,7 @@ impl Registry {
@@ -2312,7 +2417,7 @@ index e386215fb..c37c97472 100644
  			inner: Some(SendCell::new(Arc::new(SessionInner {
  				registry: self.stats.clone(),
  				connected: matches!(context, Context::Session),
-@@ -1463,6 +1466,320 @@ impl Side {
+@@ -1463,6 +1466,384 @@ impl Side {
  /// [`Session::default`] is the no-op context (disabled registry / untagged caller):
  /// every bump reached through it is silently dropped, so a handle can hold one
  /// unconditionally instead of threading an `Option`.
@@ -2329,10 +2434,34 @@ index e386215fb..c37c97472 100644
 +	DatagramEgress,
 +}
 +
-+/// Identity of one [`PermitIssuer`]. Copied onto each permit that issuer stamps.
-+/// Equality is the issuer allocation. It is not a signature and not a historical id.
-+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-+pub struct IssuerId(usize);
++/// Identity of one [`PermitIssuer`]. Cloned onto each permit, receipt, and notice.
++///
++/// Equality is [`Arc::ptr_eq`] on the issuer allocation. The capability holds a strong
++/// [`Arc`], so dropping the book does not free that allocation while a permit, receipt,
++/// or notice still exists. A later issuer cannot reuse the address and compare equal.
++/// This is not a signature and not a historical id.
++#[derive(Clone, Debug)]
++pub struct IssuerId(Arc<IssuerSeal>);
++
++impl PartialEq for IssuerId {
++	fn eq(&self, other: &Self) -> bool {
++		Arc::ptr_eq(&self.0, &other.0)
++	}
++}
++
++impl Eq for IssuerId {}
++
++impl std::hash::Hash for IssuerId {
++	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
++		Arc::as_ptr(&self.0).hash(state);
++	}
++}
++
++fn untracked_issuer() -> IssuerId {
++	use std::sync::OnceLock;
++	static BLANK: OnceLock<IssuerId> = OnceLock::new();
++	BLANK.get_or_init(|| IssuerId(Arc::new(IssuerSeal))).clone()
++}
 +
 +/// Opaque issuer owned by an account book. The private `Arc` is the identity.
 +/// Issuing a [`Permit`] does not reserve quota; the book that owns this issuer does.
@@ -2350,9 +2479,9 @@ index e386215fb..c37c97472 100644
 +		Self { seal: Arc::new(IssuerSeal) }
 +	}
 +
-+	/// The id stamped on permits from [`Self::issue`].
++	/// The id stamped on permits from [`Self::issue`]. Cloning retains the allocation.
 +	pub fn id(&self) -> IssuerId {
-+		IssuerId(Arc::as_ptr(&self.seal) as usize)
++		IssuerId(Arc::clone(&self.seal))
 +	}
 +
 +	/// Move-only permit for one live slot. `generation` is that slot's current generation.
@@ -2383,7 +2512,7 @@ index e386215fb..c37c97472 100644
 +/// reserve, settle, release, or park. Repeat callbacks need a [`Notice`] taken from
 +/// the permit that owns the private remainder. A public callback that only sees a
 +/// receipt is not safe against a hostile plugin.
-+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 +pub struct Receipt {
 +	issuer: IssuerId,
 +	slot: u32,
@@ -2418,8 +2547,9 @@ index e386215fb..c37c97472 100644
 +	}
 +
 +	/// Issuer that stamped this identity. A foreign book must not honor it.
++	/// The clone keeps the issuer allocation alive with this receipt.
 +	pub fn issuer(&self) -> IssuerId {
-+		self.issuer
++		self.issuer.clone()
 +	}
 +
 +	pub fn account(&self) -> u64 {
@@ -2452,6 +2582,45 @@ index e386215fb..c37c97472 100644
 +	}
 +}
 +
++/// The reservation a meter asked an issuer to return.
++/// [`Request::matches`] is the only comparison of that tuple.
++#[derive(Clone, Debug)]
++pub struct Request {
++	issuer: IssuerId,
++	account: u64,
++	range: u64,
++	flow: Flow,
++	len: u64,
++}
++
++impl Request {
++	/// One reserve call: issuer, account, range, flow, and length together.
++	pub fn new(issuer: IssuerId, account: u64, range: u64, flow: Flow, len: u64) -> Self {
++		Self {
++			issuer,
++			account,
++			range,
++			flow,
++			len,
++		}
++	}
++
++	pub fn len(&self) -> u64 {
++		self.len
++	}
++
++	/// True when `receipt` is this request and still names a tracked reservation.
++	/// A match does not spend remainder and does not refund.
++	pub fn matches(&self, receipt: &Receipt) -> bool {
++		receipt.tracked()
++			&& receipt.issuer() == self.issuer
++			&& receipt.account() == self.account
++			&& receipt.range() == self.range
++			&& receipt.flow() == self.flow
++			&& receipt.len() == self.len
++	}
++}
++
 +/// One reservation. Not [`Clone`] and not [`Copy`]: it moves from reserve into the
 +/// single owner (a model accept, or a [`Delivery`] / [`crate::coding::Writer`] terminal).
 +/// Remaining bytes live on that owner, not on a process-wide id set.
@@ -2466,7 +2635,7 @@ index e386215fb..c37c97472 100644
 +	pub(crate) fn untracked() -> Self {
 +		Self {
 +			receipt: Receipt {
-+				issuer: IssuerId(0),
++				issuer: untracked_issuer(),
 +				slot: 0,
 +				generation: 0,
 +				tracked: false,
@@ -2498,7 +2667,7 @@ index e386215fb..c37c97472 100644
 +		}
 +		self.remaining -= len;
 +		Some(Notice {
-+			receipt: self.receipt,
++			receipt: self.receipt.clone(),
 +			amount: len,
 +		})
 +	}
@@ -2633,7 +2802,7 @@ index e386215fb..c37c97472 100644
  #[derive(Clone, Default)]
  pub struct Session {
  	/// `None` for the no-op context (disabled registry or a `default()` handle).
-@@ -1471,6 +1788,12 @@ pub struct Session {
+@@ -1471,6 +1852,12 @@ pub struct Session {
  	/// holding a context would repeat that recursive Send proof; [`SendCell`]
  	/// checks it once here.
  	inner: Option<SendCell<Arc<SessionInner>>>,
@@ -2646,7 +2815,7 @@ index e386215fb..c37c97472 100644
  }
  
  /// Which peak a [`Session::hold`] raises.
-@@ -1537,6 +1860,28 @@ struct Viewer {
+@@ -1537,6 +1924,28 @@ struct Viewer {
  }
  
  impl Session {
@@ -2675,7 +2844,7 @@ index e386215fb..c37c97472 100644
  	#[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
  	pub(crate) fn control(&self, class: Message, bytes: usize, received: bool) {
  		let Some(inner) = &self.inner else { return };
-@@ -1682,7 +2027,16 @@ impl Session {
+@@ -1682,7 +2091,16 @@ impl Session {
  
  	fn scope(&self, path: impl Into<Path>, side: Side) -> Scope {
  		let Some(inner) = &self.inner else {
@@ -2693,7 +2862,7 @@ index e386215fb..c37c97472 100644
  		};
  		let path = path.into();
  		let resolved = inner.resolve(&path);
-@@ -1778,15 +2132,53 @@ impl Drop for SessionInner {
+@@ -1778,15 +2196,53 @@ impl Drop for SessionInner {
  
  /// Payload bump handle carried by the group and frame model handles. Cheap to
  /// clone (an `Option<Arc>` plus a `Side`); empty when the broadcast is untracked.
@@ -2749,7 +2918,7 @@ index e386215fb..c37c97472 100644
  impl Meter {
  	fn counters(&self) -> Option<&Counters> {
  		self.counters.as_ref().map(|c| self.side.counters(c))
-@@ -1812,6 +2204,93 @@ impl Meter {
+@@ -1812,6 +2268,92 @@ impl Meter {
  		}
  	}
  
@@ -2779,17 +2948,14 @@ index e386215fb..c37c97472 100644
 +		if len == 0 || self.delegated || self.hook().is_none() {
 +			return Some(Permit::untracked());
 +		}
-+		self.hook().unwrap().reserve(self.account(), range, len, flow)
-+	}
-+
-+	/// True when this meter may hand `len` of `receipt` to its hook.
-+	/// A mismatch returns false and the caller must not refund.
-+	fn accepts(&self, hook: &Arc<dyn Reserve>, receipt: &Receipt, len: u64) -> bool {
-+		receipt.tracked()
-+			&& len > 0
-+			&& len <= receipt.len()
-+			&& receipt.issuer() == hook.issuer()
-+			&& receipt.account() == self.account()
++		let hook = self.hook().unwrap().clone();
++		let requested = Request::new(hook.issuer(), self.account(), range, flow, len);
++		let permit = hook.reserve(self.account(), range, len, flow)?;
++		// Drop a mismatched permit. Do not notice it and do not release it.
++		if !requested.matches(permit.receipt()) || permit.remaining() != requested.len() {
++			return None;
++		}
++		Some(permit)
 +	}
 +
 +	fn forward(&self, permit: &mut Permit, len: u64, kind: Forward) {
@@ -2799,7 +2965,9 @@ index e386215fb..c37c97472 100644
 +		let Some(hook) = self.hook().cloned() else {
 +			return;
 +		};
-+		if !self.accepts(&hook, permit.receipt(), len) {
++		let receipt = permit.receipt().clone();
++		let stamped = Request::new(hook.issuer(), self.account(), receipt.range(), receipt.flow(), receipt.len());
++		if !stamped.matches(&receipt) {
 +			return;
 +		}
 +		let Some(notice) = permit.notice(len) else {
@@ -2843,7 +3011,7 @@ index e386215fb..c37c97472 100644
  	/// Bump `groups` once (a group delivered/consumed on this side).
  	pub(crate) fn group(&self) {
  		if let Some(counters) = self.counters() {
-@@ -1845,7 +2324,7 @@ impl Meter {
+@@ -1845,7 +2387,7 @@ impl Meter {
  	/// handle was tagged. A caller holding a count that has to land exactly once can
  	/// keep it rather than drop it into an untagged meter.
  	pub(crate) fn is_tracked(&self) -> bool {
@@ -2852,7 +3020,7 @@ index e386215fb..c37c97472 100644
  	}
  
  	/// Bump `inflated` by `n`, bytes a plain read inflated from a compressed group.
-@@ -1874,13 +2353,14 @@ impl Meter {
+@@ -1874,13 +2416,14 @@ impl Meter {
  	}
  
  	fn session_bytes(&self, n: u64) {
@@ -2873,7 +3041,7 @@ index e386215fb..c37c97472 100644
  	}
  }
  
-@@ -1890,10 +2370,16 @@ impl Meter {
+@@ -1890,10 +2433,16 @@ impl Meter {
  /// Offsets are the stream's. A frame's bytes count as they are delivered, and the frame once
  /// its last byte is.
  #[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
@@ -2892,7 +3060,7 @@ index e386215fb..c37c97472 100644
  	/// The stream offset billed through.
  	through: u64,
  }
-@@ -1910,7 +2396,25 @@ impl Delivery {
+@@ -1910,7 +2459,25 @@ impl Delivery {
  
  	/// A frame whose payload is the stream's `start..start + size`, after every earlier one.
  	pub(crate) fn frame(&mut self, start: u64, size: u64) {
@@ -2919,7 +3087,7 @@ index e386215fb..c37c97472 100644
  	}
  
  	/// Whether a frame's payload the stream took before offset `written` waits on delivery.
-@@ -1928,8 +2432,8 @@ impl Delivery {
+@@ -1928,8 +2495,8 @@ impl Delivery {
  		self.frames
  			.iter()
  			.rev()
@@ -2930,7 +3098,7 @@ index e386215fb..c37c97472 100644
  	}
  
  	/// Bill the payload before stream offset `through`, which never goes back.
-@@ -1938,9 +2442,12 @@ impl Delivery {
+@@ -1938,9 +2505,12 @@ impl Delivery {
  			return;
  		}
  		let (mut bytes, mut frames) = (0, 0);
@@ -2946,7 +3114,7 @@ index e386215fb..c37c97472 100644
  				break;
  			}
  			frames += 1;
-@@ -1950,6 +2457,31 @@ impl Delivery {
+@@ -1950,6 +2520,31 @@ impl Delivery {
  		self.meter.frames(frames);
  		self.meter.bytes(bytes);
  	}
@@ -2978,7 +3146,7 @@ index e386215fb..c37c97472 100644
  }
  
  /// The payload of a track a reader counts as it delivers it onward, rather than as it reads it.
-@@ -1980,6 +2512,16 @@ impl Bill {
+@@ -1980,6 +2575,16 @@ impl Bill {
  	}
  }
  
@@ -2995,7 +3163,7 @@ index e386215fb..c37c97472 100644
  /// A per-`(broadcast, side)` scope, carried by the broadcast and track model
  /// handles. Created by a tagged origin at the broadcast handoff; hands out
  /// [`Meter`]s for the payload path and RAII guards for the subscription / announce
-@@ -2054,12 +2596,39 @@ impl Scope {
+@@ -2054,12 +2659,39 @@ impl Scope {
  			.map(|inner| inner.traffic.clone());
  		Meter {
  			counters,
@@ -3036,7 +3204,7 @@ index e386215fb..c37c97472 100644
  	/// Hand the payload counts of the meters this scope hands out from now on to the returned
  	/// [`Bill`].
  	pub(crate) fn bill(&mut self) -> Bill {
-@@ -2095,9 +2664,19 @@ impl Scope {
+@@ -2095,9 +2727,19 @@ impl Scope {
  			counters,
  			side: self.side,
  			viewer,
@@ -3056,7 +3224,7 @@ index e386215fb..c37c97472 100644
  	/// Bump the `fetches` counter once (a coalesced group fetch served).
  	pub(crate) fn fetch(&self) {
  		if let Some(counters) = self.counters() {
-@@ -2134,6 +2713,8 @@ pub(crate) struct Subscription {
+@@ -2134,6 +2776,8 @@ pub(crate) struct Subscription {
  	side: Side,
  	/// `Some((session, path))` on the egress side, to release the viewer refcount.
  	viewer: Option<(Session, Path)>,
@@ -3065,7 +3233,7 @@ index e386215fb..c37c97472 100644
  }
  
  impl Drop for Subscription {
-@@ -2394,6 +2975,23 @@ mod tests {
+@@ -2394,6 +3038,23 @@ mod tests {
  		assert_eq!(regional_counters.subscriber.bytes.load(Relaxed), 7);
  	}
  

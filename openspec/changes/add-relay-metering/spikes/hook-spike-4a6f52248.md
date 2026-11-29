@@ -1,6 +1,8 @@
 # Hook spike at moq `4a6f52248` (issuer-scoped permit)
 
-`Permit` is moved, not `Clone` and not `Copy`. A [`PermitIssuer`](the public factory) is an opaque `Arc` owned by the account book. `issue` stamps issuer, account, range, length, flow, slot, and generation. A `Receipt` is that identity only. It is not a capability: repeat settle, release, and park require a `Notice` taken from the permit's private remainder. The meter accepts a notice only when the issuer is the hooked book and the session account matches. A foreign notice is dropped and refunds neither book. The book checks the same tuple plus the slot generation against the live reservation. There is no process-wide set of historical ids and no signature. Generation uses `checked_add`. `u64::MAX` retires the slot. It does not become 0.
+`Permit` and `Notice` are moved, not `Clone` and not `Copy`. A `PermitIssuer` is an opaque `Arc` owned by the account book. `issue` stamps that issuer, plus account, range, length, flow, slot, and generation, onto a `Receipt`. The receipt is `Clone` and holds a strong `Arc` of the issuer allocation. Equality is `Arc::ptr_eq` while that allocation is live. Dropping the book does not free the allocation while a permit, receipt, or notice still holds it, so a new book cannot reuse the address and compare equal. A receipt clone is the same identity and cannot mint a second notice. It is not a capability: settle, release, and park require a `Notice` taken from the permit's private remainder.
+
+`Meter::reserve` builds one `Request` of the hooked issuer, the session account, and the requested range, flow, and length. `Request::matches` is the only comparison. The returned permit is admitted only when that match holds and `remaining` is still the full requested length. A mismatch is dropped before `notice`. The meter does not release it and does not refund either book. A later forward still refuses a receipt whose stamped tuple is not this meter's issuer and account, and it does not consume remainder on that refusal. The book checks issuer, account, range, flow, length, slot, and generation against the live reservation. There is no process-wide set of historical ids and no signature. Generation uses `checked_add`. `u64::MAX` retires the slot. It does not become 0.
 
 The account book is process-owned. A `Session` or `Reserve` adapter is disposable. Completed ingress and egress land in fixed totals. Only live observations occupy a slot, and the slot cap is separate from the byte residue. Abandoning a terminal adds the remaining bytes to one aggregate debt, removes that slot, and does not refund or settle. Debt is that aggregate. The process book keeps it after every adapter is dropped. A later callback for the old generation does not change the reused slot. Refill restores residue only. A finished reservation is not a retained row.
 
@@ -15,7 +17,7 @@ cargo run --offline -p hook-ext
 
 Do not set `CARGO_INCREMENTAL=0`. That rebuilds from zlib and filled the disk on the previous review. `CARGO_TARGET_DIR` is the existing relay target. Do not cargo-clean it and do not start a second target. The clone for this run was `/tmp/moq-hook-4a6f522`. The 176a9fc9 rerun was incremental, one job, offline, on the existing relay target. Free space was 3.3 GiB before and 3.0 GiB after. `hook_stream` finished in about 12s. `hook-ext` finished in about 1s. Both exited 0.
 
-Framework `dorje@100.121.90.25`, rustc 1.98.1 already installed, `CARGO_TARGET_DIR=/tmp/moq-hook-target`, one job. Mac disk was left alone. Feature-off test:
+Framework `dorje@100.121.90.25`, rustc 1.98.1 already installed, `CARGO_TARGET_DIR=/tmp/moq-hook-target`, one job. This repair recompiled `moq-net` and `hook-ext` (not a cached binary). Mac disk was left alone. Feature-off test:
 
 ```text
 test stats::tests::unhooked_delivery_counts_covered_bytes ... ok
@@ -32,8 +34,12 @@ gated: webtransport setup is moq-relay connection ownership, not the web decider
 gated: ietf fetch state machine and live QUIC datagram send are patched, not driven
 batched write_frames is cfg(test) and is not a relay path
 hook-ext foreign_unrefunded=1 repeat_boundary=1 wrong_length_refused=1
+hook-ext forwarded_refused=3
+hook-ext retained_notice=1 receipt_clone_once=1
 hook-ext settled=48 book_survived=1 slots=4 external_reserve=1
 ```
+
+`forwarded_refused=3` is an external `Reserve` that returns the same issuer and the requested account with a wrong range, a wrong flow, or a 4-byte permit for a requested 40. `probe_frame` is false. Settled stays 0. Residue is not refunded. The planted slot stays live. `retained_notice=1` drops the book while a notice and a receipt clone still hold the issuer `Arc`, then settles that notice into a new book. The new book is a different issuer. Its residue and settled total do not move. The new permit still notices once.
 
 Clean apply of the standalone patch onto an empty archive of `4a6f52248` exited 0. `diff -rq` against the edited tree was empty. The patch contains all 18 source files, including `hook_spike.rs`, `hook_stream.rs`, and `hook-ext`.
 
