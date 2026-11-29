@@ -87,10 +87,16 @@ try {
   if (pub.result.error || !control) process.exit(2);
   await sleep(2500);
   const page = await watch();
-  const first = await sample(page);
-  await sleep(1500);
-  const second = await sample(page);
-  const ready = readyPair(first, second);
+  let first = await sample(page);
+  let second = first;
+  let ready = false;
+  const readyDeadline = Date.now() + 12000;
+  while (Date.now() < readyDeadline) {
+    await sleep(1500);
+    second = await sample(page);
+    if (readyPair(first, second)) { ready = true; break; }
+    first = second;
+  }
   out({
     step: "ready",
     ready,
@@ -114,10 +120,12 @@ try {
     if (caps > 1) break;
     await sleep(100);
   }
+  const atCap = await sample(page);
+  await sleep(2000);
   const later = await sample(page);
-  const moved = caps === 1 && stillMoving(second, later);
+  const moved = caps === 1 && readyPair(atCap, later) && stillMoving(atCap, later);
   fs.writeFileSync(postcap, moved ? "ok" : "fail");
-  out({ step: "postcap", capLines: caps, frames: [second.videoFrames, later.videoFrames], stamp: later.painted, moved });
+  out({ step: "postcap", capLines: caps, frames: [atCap.videoFrames, later.videoFrames], stamps: [atCap.painted, later.painted], moved });
   const code = await new Promise((resolve) => child.once("exit", resolve));
   if (!moved || code !== 0) process.exitCode = 1;
 } catch (e) {
