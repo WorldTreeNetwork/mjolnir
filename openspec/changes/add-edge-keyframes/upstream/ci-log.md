@@ -90,7 +90,15 @@ Port `js/common/worklet.test.ts`: pass on the lazy-blob test, fail `the dev serv
 
 `0002-regen-cargo-nix.patch` applied on `63466e51` (tree `2033974d`) and reversed. The only change is `nix/Cargo.nix` `features = [ "async" ]` on `moq-net`. Tree returned to `2033974d`. Runtime files unchanged. `check cargo_nix` on `7bdae500` passed. Not an upstream push.
 
-`laced_opus_frames` is not classified. It is absent from the port diff, and that is not a baseline run. `after-slot-targets.sh` holds the one-test command for both trees. `modules.cer` was not instantiated from `d49d055e`. Both port runs hit the same nixpkgs output `ms6rscmzsqnir7klaldcx77av70gs5s6-linux-6.18.64-modules`. No further full `just ci` until those two controls exist. No unrelated upstream edit.
+## Targeted controls after the 8PC window (2026-11-29)
+
+rustc `1.98.1 (48a229cea 2026-09-01)`. Port `7bdae500` / `7e3712ec`. Base `d49d055e` / `cb40f4dc`. `flake.lock` SHA-256 `e70a738891cf3e5c3ddd4a44cee5abba8552ec14391aab8dc5dd826b14e012a9` on both.
+
+`laced_opus_frames`, nextest profile `ci`, one test, separate target dirs. Port PASS 0.019s (`OPUS_PORT_STATUS=0`). Base PASS 0.014s (`OPUS_BASE_STATUS=0`). Log `/tmp/moq-nix-store/ci-targets.log`. The full-run panic `one frame per packet` did not reproduce in isolation on either tree. It is not a port-only failure. The r4 fail-fast result is not erased.
+
+`nix build --no-link --dry-run .#checks.x86_64-linux.github-runner-vm` status 0 on both. Both print the same `linux-6.18.64-modules` derivation `qy7jbf61jm4758zldy1297zn3lsvv7hf` and the same test drv `6xq9dkmy5mgh5gfzc0i2lw1y0d8d8gws-vm-test-run-github-runner-vm`. The `modules.cer` copy failure is that shared nixpkgs derivation. The kernel was not rebuilt and not patched.
+
+No further full `just ci`. It would still fail the preexisting worklet test and this same flake derivation. U1 stays open. No owned container left running.
 
 `just ci-select` on the earlier scratch tree:
 
