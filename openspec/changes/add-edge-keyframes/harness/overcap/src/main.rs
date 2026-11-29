@@ -4,17 +4,23 @@
 //! publisher starts first and sends 200-byte Opus frames every 20 ms. Byte 0
 //! stays the TOC `0xfc` (fullband, 20 ms, stereo, one frame). Bytes 1..11 are
 //! `OC` plus a big-endian `u64` sequence. A WHEP pull of `control/cam` is the
-//! receiver. It starts only after the control session id exists, retries a
-//! `not_started` 409 at most once, and refuses `codec_unavailable`. The hog
+//! receiver. It starts only after the control session id exists. A body
+//! containing `"not_started"` or `"codec_unavailable"` is kept (`status=` and
+//! `body=`) and retried at most four times inside the deadline. The hog
 //! starts only after that receiver has read a sequence. A new sequence on
 //! track `0.opus` is delivery. Local import counts, a live task, and UDP
 //! writes are not. The pinned client may not surface the hog RTP close inside
 //! the deadline, so the hog task ending is recorded and not required.
 //!
 //! The run refuses tokens with under 180 s left at start. It has one deadline
-//! (`DEADLINE_SECS`, default 40) and stops once the control receiver has made
-//! at least 2 s of fresh sequence progress after the cap line, still before
-//! either token exp. It does not estimate how far the hog went past the cap.
+//! (`DEADLINE_SECS`, default 40). `CONTROL_ONLY` defaults on: prove the control
+//! receiver's delivered counter, then return. The hog starts only when
+//! `CONTROL_ONLY=0`, after that counter has already moved.
+//!
+//! `Client::publish` reads the local catalog. The edge builds a new catalog
+//! from RTP. A VP8 rendition is not in that catalog until a real keyframe
+//! arrives, so a hint with no frame leaves WHEP waiting. `whep::resolve`
+//! bounds that wait at 5 s and the edge returns `{"error":"not_started"}`.
 //!
 //! Do not run this until the Framework slot is granted. Do not replace the
 //! `ce5ec678` edge binary.
@@ -38,6 +44,8 @@ const MIN_TTL: u64 = 180;
 const POST_CLOSE: Duration = Duration::from_secs(2);
 const PRE_HOG: Duration = Duration::from_secs(12);
 const OPUS_TOC: u8 = 0xfc;
+/// Vendor `keyframe_publishes_catalog_dimensions` payload: 320×240 keyframe.
+const VP8_KEYFRAME: &[u8] = &[0x10, 0x00, 0x00, 0x9d, 0x01, 0x2a, 0x40, 0x01, 0xf0, 0x00];
 
 struct Sessions(Mutex<Vec<String>>);
 
@@ -59,6 +67,7 @@ async fn main() {
     let hog_exp: u64 = env::var("HOG_EXP").expect("HOG_EXP").parse().expect("hog exp");
     let control_exp: u64 = env::var("CONTROL_EXP").expect("CONTROL_EXP").parse().expect("control exp");
     let deadline = Duration::from_secs(env::var("DEADLINE_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(40));
+    let control_only = env::var("CONTROL_ONLY").ok().as_deref() != Some("0");
     assert_eq!(sha256(&edge_bin), EXPECTED_EDGE, "refusing a different edge binary");
 
     let now = unix_now();
@@ -95,8 +104,18 @@ async fn main() {
     let delivered_ready = wait_pred(started, deadline, PRE_HOG, || !saw.load(Ordering::SeqCst)).await;
     let seq_before_hog = delivered.load(Ordering::SeqCst);
     let whep_before_hog = last_whep_error(&sessions);
-    assert!(control_ready, "control session id missing before hog");
-    assert!(delivered_ready, "no control delivery before hog ({whep_before_hog})");
+    if control_only || !delivered_ready {
+        let (hog_id, control_id, whep_id) = session_ids(&sessions);
+        println!(
+            "t_ms={} control_only={control_only} control_session={control_ready} delivered={delivered_ready} seq={seq_before_hog} control_whip={control_id} control_whep={whep_id} hog_whip={hog_id} whep={whep_before_hog}",
+            started.elapsed().as_millis()
+        );
+        eprintln!("RECEIVER\n{}", receiver_log.lock().expect("log"));
+        stop.store(true, Ordering::SeqCst);
+        assert!(control_ready, "control session id missing");
+        assert!(delivered_ready, "no control delivery ({whep_before_hog})");
+        return;
+    }
     let hog = spawn_publisher(format!("http://{proxy_addr}/whip/cam/hog/cam"), HOG_BYTES, HOG_STEP, true);
 
     let cap_at = wait_cap(&edge_log, started, deadline).await;
@@ -204,9 +223,24 @@ fn last_whep_error(sessions: &Sessions) -> String {
         .expect("sessions")
         .iter()
         .rev()
-        .find_map(|line| line.split(" whep_error=").nth(1))
-        .unwrap_or("none")
-        .to_string()
+        .find(|line| line.contains(" body="))
+        .cloned()
+        .unwrap_or_else(|| "none".into())
+}
+
+fn retained_error(status_line: &str, body: &str) -> Option<String> {
+    let code = status_line.split_whitespace().nth(1)?;
+    if code.starts_with('2') {
+        return None;
+    }
+    let mut body = body.replace(['\n', '\r'], " ");
+    if body.contains("eyJ") {
+        body = "[redacted]".to_string();
+    }
+    if body.len() > 300 {
+        body.truncate(300);
+    }
+    Some(format!("status={status_line} body={body}"))
 }
 
 fn session_ids(sessions: &Sessions) -> (String, String, String) {
@@ -241,15 +275,16 @@ fn spawn_publisher(url: String, frame_len: usize, step: Duration, stop_when_publ
         let origin = moq_tokio::origin::spawn();
         let route = origin.route("source", moq_net::origin::RouteOptions::default()).expect("route");
         let catalog = moq_mux::catalog::Producer::new(&mut route.broadcast().clone(), Default::default()).expect("catalog");
-        // The pinned WHEP offer always includes video. An audio-only catalog
-        // answers that line with a rejected port, and the edge returns 409
-        // codec_unavailable. A VP8 hint publishes the rendition before any
-        // frame, so the answer can accept video. This task sends no video.
-        let _video = if !stop_when_publish_ends {
+        // A catalog hint is local. The edge's ingest catalog is built from RTP,
+        // and a VP8 rendition appears only after a keyframe. Decode one before
+        // publish so the offer and the first RTP group carry the same frame.
+        let mut video = if !stop_when_publish_ends {
             let name = route.broadcast().unique_name(".vp8");
             let request = route.broadcast().reserve_track(name).expect("vp8 track");
             let init = moq_mux::import::VideoInit::new(moq_mux::import::VideoFormat::Vp8, Bytes::new());
-            Some(moq_mux::import::Track::video(request, catalog.reserve(), init).expect("vp8 catalog"))
+            let mut track = moq_mux::import::Track::video(request, catalog.reserve(), init).expect("vp8 track");
+            track.decode(Bytes::from_static(VP8_KEYFRAME), moq_net::Timestamp::from_micros(0).ok()).expect("vp8 keyframe");
+            Some(track)
         } else {
             None
         };
@@ -264,6 +299,7 @@ fn spawn_publisher(url: String, frame_len: usize, step: Duration, stop_when_publ
         let mut published = tokio::spawn(async move { client.publish(url, source).await });
         let mut seq = 0u64;
         let mut pts = 20_000u64;
+        let mut video_pts = 0u64;
         loop {
             tokio::select! {
                 _ = &mut published => return,
@@ -282,6 +318,14 @@ fn spawn_publisher(url: String, frame_len: usize, step: Duration, stop_when_publ
                         return;
                     }
                     pts = pts.saturating_add(step.as_micros() as u64);
+                    if let Some(video) = video.as_mut() {
+                        if seq % 50 == 0 {
+                            video_pts = video_pts.saturating_add(1_000_000);
+                            if video.decode(Bytes::from_static(VP8_KEYFRAME), moq_net::Timestamp::from_micros(video_pts).ok()).is_err() {
+                                return;
+                            }
+                        }
+                    }
                     if !stop_when_publish_ends && seq > 10_000 {
                         return;
                     }
@@ -302,19 +346,6 @@ fn control_payload(frame_len: usize, seq: u64) -> Vec<u8> {
 
 fn opus_toc_ok(byte: u8) -> bool {
     (byte >> 3) == 31 && (byte & 0b11) == 0
-}
-
-fn whep_error(status_line: &str, body: &str) -> Option<&'static str> {
-    if status_line.split_whitespace().nth(1) != Some("409") {
-        return None;
-    }
-    if body.contains("\"codec_unavailable\"") {
-        Some("codec_unavailable")
-    } else if body.contains("\"not_started\"") {
-        Some("not_started")
-    } else {
-        Some("other")
-    }
 }
 
 fn spawn_receiver(
@@ -356,7 +387,7 @@ fn spawn_receiver(
             tokio::select! {
                 _ = &mut pull => {
                     let err = last_whep_error(&sessions);
-                    if err == "not_started" && attempts < 2 && started.elapsed() < deadline {
+                    if attempts < 4 && started.elapsed() < deadline && (err.contains("\"not_started\"") || err.contains("\"codec_unavailable\"")) {
                         attempts += 1;
                         let url = url.clone();
                         let broadcast = broadcast.clone();
@@ -415,8 +446,8 @@ async fn serve_proxy(listener: TcpListener, edge: String, root: String, hog_toke
             let upstream = forward(&edge, &path, token, &root, body).await;
             let status = upstream.lines().next().unwrap_or("").to_string();
             let response_body = upstream.split("\r\n\r\n").nth(1).unwrap_or("");
-            if let Some(err) = whep_error(&status, response_body) {
-                let line = format!("t_ms={} whep_error={err}", started.elapsed().as_millis());
+            if let Some(kept) = retained_error(&status, response_body) {
+                let line = format!("t_ms={} {kind} {path} {kept}", started.elapsed().as_millis());
                 eprintln!("{line}");
                 sessions.0.lock().expect("sessions").push(line);
             }
@@ -463,11 +494,12 @@ fn control_sequence_keeps_the_opus_toc() {
 }
 
 #[test]
-fn whep_409_distinguishes_not_started_from_codec() {
-    assert_eq!(whep_error("HTTP/1.1 409 Conflict", r#"{"error":"not_started"}"#), Some("not_started"));
-    assert_eq!(whep_error("HTTP/1.1 409 Conflict", r#"{"error":"codec_unavailable"}"#), Some("codec_unavailable"));
-    assert_eq!(whep_error("HTTP/1.1 409 Conflict", r#"{"error":"other"}"#), Some("other"));
-    assert_eq!(whep_error("HTTP/1.1 201 Created", r#"{"error":"not_started"}"#), None);
+fn error_bodies_are_kept_whole() {
+    let kept = retained_error("HTTP/1.1 409 Conflict", "{\"error\":\"not_started\"}\n").expect("409");
+    assert!(kept.contains("body={\"error\":\"not_started\"}"));
+    assert!(retained_error("HTTP/1.1 409 Conflict", "{\"error\":\"codec_unavailable\"}").unwrap().contains("codec_unavailable"));
+    assert!(retained_error("HTTP/1.1 201 Created", "{\"error\":\"not_started\"}").is_none());
+    assert!(retained_error("HTTP/1.1 409 Conflict", "eyJhbGci").unwrap().contains("body=[redacted]"));
 }
 
 async fn read_http(sock: &mut tokio::net::TcpStream) -> String {

@@ -1,0 +1,6 @@
+t_ms=0 unix=1795982556 hog_exp=1795983156 hog_ttl_left=600 control_exp=1795983156 control_ttl_left=600 deadline_ms=25000
+t_ms=12034 control_only=true control_session=true delivered=false seq=0 control_whip=e5f7d4b8-19c1-46b6-9cae-8c7e5267c368 control_whep= hog_whip= whep=t_ms=10086 whep /whep/cam/control/cam status=HTTP/1.1 409 Conflict body={"error":"not_started"}
+[2m2026-11-29T20:02:48.366463Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0m1.opus
+[2m2026-11-29T20:02:48.367043Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0m0.vp8
+[2m2026-11-29T20:02:48.367124Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0mcatalog.json
+[2m2026-11-29T20:02:48.367132Z[0m [33m WARN[0m [2mmoq_net::model::track[0m[2m:[0m track::Producer dropped without finish() or abort() [3mtrack[0m[2m=[0mcatalog

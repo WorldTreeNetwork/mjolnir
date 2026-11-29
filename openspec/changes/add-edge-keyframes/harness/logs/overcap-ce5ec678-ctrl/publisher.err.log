@@ -1,0 +1,11 @@
+t_ms=38 whip /whip/cam/control/cam status=HTTP/1.1 201 Created location=/session/e5f7d4b8-19c1-46b6-9cae-8c7e5267c368
+t_ms=5081 whep /whep/cam/control/cam status=HTTP/1.1 409 Conflict body={"error":"not_started"}
+t_ms=5081 whep /whep/cam/control/cam status=HTTP/1.1 409 Conflict location=absent
+t_ms=10086 whep /whep/cam/control/cam status=HTTP/1.1 409 Conflict body={"error":"not_started"}
+t_ms=10086 whep /whep/cam/control/cam status=HTTP/1.1 409 Conflict location=absent
+RECEIVER
+
+
+thread 'main' (2791685) panicked at src/main.rs:116:9:
+no control delivery (t_ms=10086 whep /whep/cam/control/cam status=HTTP/1.1 409 Conflict body={"error":"not_started"})
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
