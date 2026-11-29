@@ -1,6 +1,6 @@
 # PR draft (not opened)
 
-Base: `d49d055e53bebfd6a374ea6696f5e015d287c405`. Corrected local commit `8365537e9a97ba6e7ed92d24d047e83980cc242c` (tree `2033974d06b1e6f91beb650c1b6fe8284ea31e93`, linear `63466e51011caf7ec66b133be700e072b4579454`). Prior exports `99adf8e`, `7da85d0`, and `e80370a9` are evidence only. Do not push. Only Duke or his named submitter opens this. Patch SHA-256 `8475ccfab38f9e728e33c8e7ab19f24a23d8146ac8bba829204abb4416ee0fc3`.
+Base: `d49d055e53bebfd6a374ea6696f5e015d287c405` (tree `cb40f4dcfb637a59b6ac724769f4425d29949e82`). Runtime patch `0001-feat-webrtc-ingest-keyframe-policy-on-current-moq-ne.patch`, SHA-256 `8475ccfab38f9e728e33c8e7ab19f24a23d8146ac8bba829204abb4416ee0fc3`, review commit `8365537e9a97ba6e7ed92d24d047e83980cc242c` (tree `2033974d06b1e6f91beb650c1b6fe8284ea31e93`, linear `63466e51011caf7ec66b133be700e072b4579454`). Generation patch `0002-regen-cargo-nix.patch`, SHA-256 `1241e66c3eed3f4b8ff14e2d3ac7c512c725471a65ae76799aeabbc217905268`, scratch `7bdae500f1eb97c392d0e56d9cc895c59fc0b6c5` (tree `7e3712eca9000316576381f2141dfbd217f8007e`). That second patch is one `nix/Cargo.nix` line, `features = [ "async" ]` on `moq-net`. It applies on `63466e51` and reverses to tree `2033974d`. Runtime sources are unchanged by it. The startup fixture is Mjolnir `c7dfa7e5` and is not in either export commit. Prior exports `99adf8e`, `7da85d0`, and `e80370a9` are evidence only. Do not push. Only Duke or his named submitter opens this. Series detail is `handoff.md`.
 
 ## Problem
 
@@ -34,7 +34,7 @@ PSNR and SSIM for one capture of each policy, after dropping duplicate source in
 
 ### CI
 
-Prescribed `just ci` has not passed. The Framework run that exited 1 was the previous tree: no Nix dev shell, and the host-toolchain path could not download rustc 1.98.1 (DNS). It was not rerun for `8365537e`. Local substitute on this export: `moq-webrtc` lib tests 136 passed, 0 failed; the corrected gap test failed on a scratch late-construction watcher (join count stayed 1) and passed once that watcher was restored; `cargo clippy -p moq-webrtc --all-targets --no-deps -- -D warnings` clean. See `ci-log.md`. The 136-test run that paused before the predicate was `e80370a`. The 135-test run was `7da85d0`. The 131-test run was `99adf8e`. This package is not full-CI ready.
+Prescribed `just ci --all` on the regenerated tree `7bdae500` / `7e3712ec` exited 1 (`ci-log.md`, `/tmp/moq-nix-store/ci-r4.log`, 3899 s). `check cargo_nix` passed. The worklet failure also fails on unpatched `d49d055e` with the same bun and the same lock. `laced_opus_frames` passed in isolation on both trees and failed only inside the full nextest run. The flake `modules.cer` failure is the same dry-run derivation on both trees (`qy7jbf61…-linux-6.18.64-modules`); that dry-run is not a completed base build. U1 stays open because the command is not a pass. The earlier lib-test counts remain in `ci-log.md`. This package is not full-CI ready. Do not push.
 
 ## Alternatives
 
@@ -42,6 +42,6 @@ Keep the behaviour only in the Mjolnir vendor fork at the pin. That is what ship
 
 ## Follow-ups
 
-- Run `just ci` on a Linux landing worker before anyone opens the PR.
-- Full `just ci` is still open (U1). The unique-index rescore of the saved IVFs is in `harness/logs/quality-2026-11-28.md`. `.12.3` stays open. The draft is not an upstream publication.
+- U1 is blocked on upstream baseline failures (worklet on `d49d055e`, and the shared nixpkgs modules derivation). A dedicated child owns that resolution. Do not rerun unchanged `just ci` for this package.
+- Quality numbers are one capture each and are not a ranking. Bitrate is the earlier raw-frame table, not this capture. `.12.3` stays open. The draft is not an upstream publication.
 - Viewer-driven refresh is a separate change. It is not part of this patch and not part of the vendor drop.
