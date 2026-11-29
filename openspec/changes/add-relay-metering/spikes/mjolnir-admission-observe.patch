@@ -1,0 +1,55 @@
+--- native/mjolnir_relay/src/admission.rs	2026-11-29 14:44:50
++++ native/mjolnir_relay/src/admission.rs	2026-11-29 14:44:56
+@@ -11,6 +11,7 @@
+ //! in the pending count. That count is part of the tenant session total.
+ 
+ use std::collections::HashMap;
++use std::sync::atomic::{AtomicUsize, Ordering};
+ use std::sync::{Arc, Mutex};
+ 
+ use crate::canonical_owner;
+@@ -130,6 +131,7 @@
+ 
+ pub struct Admission {
+     state: Mutex<State>,
++    full_refusals: AtomicUsize,
+ }
+ 
+ pub struct Guard {
+@@ -140,7 +142,15 @@
+ 
+ impl Admission {
+     pub fn new(limits: Limits) -> Arc<Self> {
+-        Arc::new(Self { state: Mutex::new(State { limits, owners: HashMap::new() }) })
++        Arc::new(Self {
++            state: Mutex::new(State { limits, owners: HashMap::new() }),
++            full_refusals: AtomicUsize::new(0),
++        })
++    }
++
++    /// How many `decide` calls returned [`AdmitError::SessionsFull`].
++    pub fn full_refusals(&self) -> usize {
++        self.full_refusals.load(Ordering::SeqCst)
+     }
+ 
+     pub fn counts(&self, owner: &str) -> Counts {
+@@ -165,6 +175,8 @@
+         }
+         let row = state.owners.entry(owner.clone()).or_default();
+         if row.pending + row.sessions >= max_sessions {
++            drop(state);
++            self.full_refusals.fetch_add(1, Ordering::SeqCst);
+             return Err(AdmitError::SessionsFull);
+         }
+         row.pending += 1;
+--- native/mjolnir_relay/src/lib.rs	2026-11-29 14:44:50
++++ native/mjolnir_relay/src/lib.rs	2026-11-29 14:44:56
+@@ -24,7 +24,7 @@
+ 
+ pub const DEFAULT_MAX_TTL: Duration = Duration::from_secs(3600);
+ 
+-pub use admission::{Admission, Limits, Mode};
++pub use admission::{Admission, AdmitError, Guard, Limits, Mode};
+ pub use iroh_sessions::IrohSessions;
+ 
+ #[derive(Debug)]

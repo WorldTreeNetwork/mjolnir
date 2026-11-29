@@ -1,0 +1,236 @@
+diff -ruN rs/moq-relay/src/auth/refresh.rs rs/moq-relay/src/auth/refresh.rs
+--- rs/moq-relay/src/auth/refresh.rs	2026-11-29 14:44:36
++++ rs/moq-relay/src/auth/refresh.rs	2026-11-29 14:44:26
+@@ -1152,7 +1152,7 @@
+ 				lease,
+ 				crate::shutdown::Observer::disabled().serve(),
+ 				None,
+-				None,
++				crate::setup_hold::no_hold(),
+ 			));
+ 			tokio::task::yield_now().await;
+ 			client.abort(moq_net::Error::Cancel);
+@@ -1185,7 +1185,7 @@
+ 		client.abort(moq_net::Error::Cancel);
+ 		session.closed().await;
+ 		let supervised =
+-			crate::connection::supervise(session, lease, crate::shutdown::Observer::disabled().serve(), None, None).await;
++			crate::connection::supervise(session, lease, crate::shutdown::Observer::disabled().serve(), None, crate::setup_hold::no_hold()).await;
+ 		assert!(supervised.is_err());
+ 		assert_eq!(owner.closed().await.0, lease::Reason::Refused);
+ 	}
+diff -ruN rs/moq-relay/src/cluster.rs rs/moq-relay/src/cluster.rs
+--- rs/moq-relay/src/cluster.rs	2026-11-29 14:44:36
++++ rs/moq-relay/src/cluster.rs	2026-11-29 14:44:26
+@@ -1365,8 +1365,12 @@
+ 	pub(crate) refusals: crate::refusals::Refusals,
+ 
+ 	/// Scratch setup slots. Shared by every clone of this cluster.
++	/// `connection::start` does not reserve here. The shared budget is [`admit_root`].
+ 	pub(crate) slots: std::sync::Arc<crate::slots::Slots>,
+ 
++	/// Called with the verified grant root, before SETUP OK.
++	pub(crate) admit_root: std::sync::Arc<std::sync::RwLock<crate::setup_hold::AdmitRoot>>,
++
+ 	/// Hands out the `conn` id every session logs under, inbound and outbound
+ 	/// alike, so one id space covers the whole process and an id in the `/nodes`
+ 	/// view always points at the same session in the logs.
+@@ -1543,6 +1547,7 @@
+ 				crate::slots::publish(&slots);
+ 				slots
+ 			},
++			admit_root: std::sync::Arc::new(std::sync::RwLock::new(crate::setup_hold::noop())),
+ 			connection_ids: Arc::default(),
+ 			critical: Default::default(),
+ 			origin,
+@@ -1561,6 +1566,12 @@
+ 	/// Live setup or session reservations for `owner` on this cluster.
+ 	pub fn slot_count(&self, owner: &str) -> usize {
+ 		self.slots.count(owner)
++	}
++
++	/// Install the one session budget `connection::start` reserves. Replaces any
++	/// earlier callback. The scratch slot map is not that budget.
++	pub fn set_setup_admit(&self, admit: crate::setup_hold::AdmitRoot) {
++		*self.admit_root.write().expect("admit") = admit;
+ 	}
+ 
+ 	/// Admit a gateway session and scope both origin directions from its grant.
+diff -ruN rs/moq-relay/src/connection.rs rs/moq-relay/src/connection.rs
+--- rs/moq-relay/src/connection.rs	2026-11-29 14:44:36
++++ rs/moq-relay/src/connection.rs	2026-11-29 14:44:26
+@@ -142,18 +142,21 @@
+ 			stats,
+ 		} = admitted;
+ 
+-		// Verified grant, still before SETUP OK. The guard owns every exit below.
+-		// The cap key is the owner segment, so open and protected rooms share it.
+-		let owner = crate::slots::canonical_owner(&lease.token().root.to_string());
+-		let slot = match owner {
+-			None => None,
+-			Some(owner) => match lifecycle.cluster.slots.reserve(owner) {
+-				Ok(slot) => Some(slot),
+-				Err(()) => {
+-					request.reject(moq_net::SessionError::TooManyRequests).await;
+-					anyhow::bail!("owner session cap");
+-				}
+-			},
++		// Verified grant, still before SETUP OK. The embedder's guard owns every
++		// exit below, including this function returning early. The scratch slot
++		// map is not charged.
++		let root = lease.token().root.to_string();
++		let admit = lifecycle.cluster.admit_root.read().expect("admit").clone();
++		let mut hold = match admit(&root) {
++			Ok(hold) => hold,
++			Err(crate::setup_hold::AdmitFail::SessionsFull) => {
++				request.reject(moq_net::SessionError::TooManyRequests).await;
++				anyhow::bail!("owner session cap");
++			}
++			Err(crate::setup_hold::AdmitFail::Other) => {
++				request.reject(moq_net::SessionError::Unauthorized).await;
++				anyhow::bail!("owner session refused");
++			}
+ 		};
+ 
+ 		// Accept the connection.
+@@ -212,6 +214,10 @@
+ 				reply?
+ 			}
+ 		};
++		if hold.admitted().is_err() {
++			session.abort(moq_net::Error::Cancel);
++			anyhow::bail!("setup guard promote");
++		}
+ 		#[cfg(feature = "spike-fixture")]
+ 		crate::slots::note_setup(crate::slots::SetupBranch::Supervised);
+ 
+@@ -221,7 +227,7 @@
+ 		// Mapped, not awaited in an async block, which would hold a second copy of the
+ 		// session's state beside the one `supervise` holds.
+ 		Ok(
+-			futures::future::join(supervise(session, lease, serving, registration, slot), R::drive(driver))
++			futures::future::join(supervise(session, lease, serving, registration, hold), R::drive(driver))
+ 				.map(|(result, driven)| {
+ 					driven?;
+ 					result
+@@ -449,9 +455,8 @@
+ 	lease: auth::Lease,
+ 	mut serving: crate::shutdown::Serving,
+ 	registration: Option<crate::session::Registration>,
+-	slot: Option<crate::slots::Guard>,
++	hold: Box<dyn crate::setup_hold::SetupHold>,
+ ) -> anyhow::Result<()> {
+-	let _slot = slot;
+ 	let mut lease = lease.authorizing(&session);
+ 	let mut shutdown = serving.shutdown.clone();
+ 	let reported = lease.reported();
+@@ -494,8 +499,11 @@
+ 	if let Some(registration) = &registration {
+ 		registration.closed();
+ 	}
+-	// Keep `serving` and the registration until the end report finishes.
++	// Keep `serving`, the registration, and the setup guard until the end report
++	// finishes. Lease close inside the select is not this return.
+ 	reported.await;
++	crate::setup_hold::note_report_held();
++	drop(hold);
+ 	result
+ }
+ 
+diff -ruN rs/moq-relay/src/lib.rs rs/moq-relay/src/lib.rs
+--- rs/moq-relay/src/lib.rs	2026-11-29 14:44:36
++++ rs/moq-relay/src/lib.rs	2026-11-29 14:44:26
+@@ -32,9 +32,11 @@
+ pub mod runtime;
+ pub mod session;
+ pub mod shutdown;
++mod setup_hold;
+ mod observe;
+ mod slots;
++pub use setup_hold::{AdmitFail, AdmitRoot, SetupHold, clear_report_held, no_hold, report_held, set_report_hook};
+ pub use observe::install as install_observer;
+ pub use slots::{Guard, canonical_owner, count as slot_count};
+ #[cfg(feature = "spike-fixture")]
+ pub use slots::{
+diff -ruN rs/moq-relay/src/setup_hold.rs rs/moq-relay/src/setup_hold.rs
+--- rs/moq-relay/src/setup_hold.rs	1969-12-31 16:00:00
++++ rs/moq-relay/src/setup_hold.rs	2026-11-29 14:44:26
+@@ -0,0 +1,57 @@
++//! Embedder-owned setup guard. The relay does not keep a second session map.
++//!
++//! `connection::start` asks [`AdmitRoot`] after the lease is verified and before
++//! SETUP OK. The returned hold moves into [`supervise`](crate::connection::supervise)
++//! and drops only after transport close and the end report.
++
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::{Arc, Mutex};
++
++#[derive(Debug)]
++pub enum AdmitFail {
++	SessionsFull,
++	Other,
++}
++
++pub trait SetupHold: Send {
++	fn admitted(&mut self) -> Result<(), ()> {
++		Ok(())
++	}
++}
++
++pub struct NoHold;
++
++impl SetupHold for NoHold {}
++
++pub type AdmitRoot = Arc<dyn Fn(&str) -> Result<Box<dyn SetupHold>, AdmitFail> + Send + Sync>;
++
++pub fn noop() -> AdmitRoot {
++	Arc::new(|_root| Ok(Box::new(NoHold)))
++}
++
++pub fn no_hold() -> Box<dyn SetupHold> {
++	Box::new(NoHold)
++}
++
++static REPORT_HELD: AtomicBool = AtomicBool::new(false);
++static REPORT_HOOK: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex::new(None);
++
++pub fn note_report_held() {
++	REPORT_HELD.store(true, Ordering::SeqCst);
++	let hook = REPORT_HOOK.lock().expect("report hook").clone();
++	if let Some(hook) = hook {
++		hook();
++	}
++}
++
++pub fn report_held() -> bool {
++	REPORT_HELD.load(Ordering::SeqCst)
++}
++
++pub fn clear_report_held() {
++	REPORT_HELD.store(false, Ordering::SeqCst);
++}
++
++pub fn set_report_hook(hook: Arc<dyn Fn() + Send + Sync>) {
++	*REPORT_HOOK.lock().expect("report hook") = Some(hook);
++}
+diff -ruN rs/moq-relay/tests/integration/auth_lifetime.rs rs/moq-relay/tests/integration/auth_lifetime.rs
+--- rs/moq-relay/tests/integration/auth_lifetime.rs	2026-11-29 14:44:36
++++ rs/moq-relay/tests/integration/auth_lifetime.rs	2026-11-29 14:44:26
+@@ -1255,7 +1255,7 @@
+ 			lease,
+ 			observer.serve(),
+ 			Some(registration),
+-			None,
++			moq_relay::no_hold(),
+ 		)));
+ 	}
+ 	let tally = observer.changed().await;
+@@ -1693,7 +1693,7 @@
+ 		lease.expect("admitted"),
+ 		observer.serve(),
+ 		Some(registration),
+-		None,
++		moq_relay::no_hold(),
+ 	));
+ 
+ 	clock.advance(EXPIRES - Duration::from_nanos(1));
