@@ -11,7 +11,7 @@ Apply onto a copy of that tree, in order. The hook patch uses `a/` and `b/` path
 | 1 | `moq-4a6f52248-hook.patch` | `2ab51db523f33dcbdc801c804ef3a272c79dc6f52eef2c9b8ef0d3fb2fe9e852` | `-p1` (bytes unchanged from `0707ff5a`) |
 | 2 | `moq-4a6f52248-wt-setup.patch` | `fe2153490aefe42f2b24e6ed6c16acbf531fd129a291a26c509c2a93bd151c1e` | `-p0` |
 | 3 | `moq-4a6f52248-fanout.patch` | `f8bcd9873461ecf7984b5985940a07af88b7f4fa8e12af0a58112d9629cc9873` | `-p0` |
-| 4 | `moq-4a6f52248-refusal.patch` | `30bccd69fd22fe0d52cceda5152b9be8e07764462ba0b05bf786d0042f0984ac` | `-p0` |
+| 4 | `moq-4a6f52248-refusal.patch` | `a2e31ad85910e5b87f08827951fbf706fd8715cc7caf96d37e5aa2a64df53faf` | `-p0` |
 
 The setup patch applies without the permit patch. The fanout test does not: its book implements `Reserve` from the permit patch. `cluster.rs` and `lib.rs` are in both later patches; apply setup first.
 
@@ -153,6 +153,8 @@ cargo test -p moq-relay --offline --features spike-fixture --test fanout -- --te
 
 `CARGO_STATUS=0`. `fetch_refusal_exposes_nothing_and_last_pull_drops ... ok`. 1 passed; 4 filtered out; finished in 0.88s. Log line `fetch refusal=unauthorized`.
 
-Subscribe-then-fetch on `live` reads the subscribe (`recv_group` then `read_frame`) and the fetch. The new account is `[true]` while both are held, still `[true]` after the fetch drop, and `[true, false]` after the subscribe drop, with the session and subscriber origin still held. Fetch-then-subscribe is a separate broadcast, `live-b`, because a later cold fetch on `live` was `Stream(Old)`. Both reads overlap as `[true]`. Dropping the subscribe then makes that account `[true, false]` while the fetch handle and the session are still held. Dropping the fetch afterwards adds no edge. The relay pull did not stay open on the fetch handle alone. Refusal is `live-c`: `fetch_group(0)` returns Unauthorized, the edge list and byte maps stay unchanged, then the same session reads `fetch_group(0)` after `refuse_pulls` is cleared and the new account is `[true]`.
+Subscribe-then-fetch on `live` reads the subscribe (`recv_group` then `read_frame`) and the fetch. The new account is `[true]` while both are held, still `[true]` after the fetch drop, and `[true, false]` after the subscribe drop, with the session and subscriber origin still held. Fetch-then-subscribe on `live-b` read one frame of an unfinished group and did not poll a second frame. Overlap was `[true]`. After the subscribe drop and a 200ms sleep the account was `[true, false]` while the client fetch handle was still in scope. The assert in `30bccd69` was changed to expect that. That was matching the log. It is not the contract. The client handle is not the relay `Pull`, and the sample did not show a read still pending. See `spikes/pull-lifetime-4319c53e.md`. Refusal on `live-c` returned Unauthorized, the edge list and byte maps stayed unchanged, then the same session read `fetch_group(0)` after `refuse_pulls` was cleared and the new account was `[true]`.
 
 Slot marker after the run: `/tmp/mj132-slot-released`. `/tmp/moq-refusal-a1ea` was removed. `/tmp/moq-hook-target` was kept. No cargo or rustc process was left. This is not a full-gate claim. The other fanout tests were filtered out.
+
+The refusal patch is now `a2e31ad85910e5b87f08827951fbf706fd8715cc7caf96d37e5aa2a64df53faf`. It keeps the `live` and `live-c` cases. `live-b` and `live-d` pin a second `read_frame` on an unwritten frame and require it still pending when the first operation is dropped. Those two orders have not been compiled. Packaging holds Framework.
