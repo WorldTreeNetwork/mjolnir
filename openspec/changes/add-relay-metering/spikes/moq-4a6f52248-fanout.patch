@@ -1,6 +1,6 @@
 diff -ruN rs/moq-relay/src/cluster.rs rs/moq-relay/src/cluster.rs
---- rs/moq-relay/src/cluster.rs	2026-11-28 21:12:34.959423594 -0800
-+++ rs/moq-relay/src/cluster.rs	2026-11-28 21:12:34.961708229 -0800
+--- rs/moq-relay/src/cluster.rs	2026-11-28 21:26:20.439873352 -0800
++++ rs/moq-relay/src/cluster.rs	2026-11-28 21:26:20.442364280 -0800
 @@ -1645,10 +1645,11 @@
  			)));
  		}
@@ -18,8 +18,8 @@ diff -ruN rs/moq-relay/src/cluster.rs rs/moq-relay/src/cluster.rs
  			publish = ?publisher.as_ref().map(origin::Producer::allowed),
  			subscribe = ?subscriber.as_ref().map(origin::Producer::allowed),
 diff -ruN rs/moq-relay/src/lib.rs rs/moq-relay/src/lib.rs
---- rs/moq-relay/src/lib.rs	2026-11-28 21:12:34.973126032 -0800
-+++ rs/moq-relay/src/lib.rs	2026-11-28 21:12:34.976173880 -0800
+--- rs/moq-relay/src/lib.rs	2026-11-28 21:26:20.451114154 -0800
++++ rs/moq-relay/src/lib.rs	2026-11-28 21:26:20.453444207 -0800
 @@ -32,7 +32,9 @@
  pub mod runtime;
  pub mod session;
@@ -28,11 +28,11 @@ diff -ruN rs/moq-relay/src/lib.rs rs/moq-relay/src/lib.rs
  mod slots;
 +pub use observe::install as install_observer;
  pub use slots::{
- 	Guard, HOLD, arm_hold, canonical_owner, count as slot_count, disarm_hold, wait_for_hold, waiting as slot_waiting,
- };
+ 	Guard, HOLD, SetupBranch, arm_hold, canonical_owner, capture_connections, clear_setup, count as slot_count,
+ 	disarm_hold, setup_branches, take_connection, wait_for_hold, waiting as slot_waiting,
 diff -ruN rs/moq-relay/src/observe.rs rs/moq-relay/src/observe.rs
 --- rs/moq-relay/src/observe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ rs/moq-relay/src/observe.rs	2026-11-28 21:12:34.985841258 -0800
++++ rs/moq-relay/src/observe.rs	2026-11-28 21:26:20.458038311 -0800
 @@ -0,0 +1,27 @@
 +//! Registry-free observer attachment.
 +//!
@@ -63,8 +63,8 @@ diff -ruN rs/moq-relay/src/observe.rs rs/moq-relay/src/observe.rs
 +}
 diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 --- rs/moq-relay/tests/fanout.rs	1969-12-31 16:00:00.000000000 -0800
-+++ rs/moq-relay/tests/fanout.rs	2026-11-28 21:12:34.994631716 -0800
-@@ -0,0 +1,374 @@
++++ rs/moq-relay/tests/fanout.rs	2026-11-28 21:26:20.460449656 -0800
+@@ -0,0 +1,480 @@
 +//! One publisher group, two reader sessions, through a disposable relay.
 +//!
 +//! The book is installed before admission. `cluster::scope` hands each session
@@ -99,6 +99,8 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +struct Totals {
 +	ingress_commit: BTreeMap<u64, u64>,
 +	egress_settle: BTreeMap<u64, u64>,
++	datagram_ingress: BTreeMap<u64, u64>,
++	datagram_egress: BTreeMap<u64, u64>,
 +}
 +
 +struct Inner {
@@ -126,6 +128,8 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +				totals: Totals {
 +					ingress_commit: BTreeMap::new(),
 +					egress_settle: BTreeMap::new(),
++					datagram_ingress: BTreeMap::new(),
++					datagram_egress: BTreeMap::new(),
 +				},
 +			}),
 +		})
@@ -173,6 +177,11 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +		let inner = self.inner.lock().expect("book");
 +		(inner.totals.ingress_commit.clone(), inner.totals.egress_settle.clone())
 +	}
++
++	fn datagrams(&self) -> (BTreeMap<u64, u64>, BTreeMap<u64, u64>) {
++		let inner = self.inner.lock().expect("book");
++		(inner.totals.datagram_ingress.clone(), inner.totals.datagram_egress.clone())
++	}
 +}
 +
 +impl Reserve for Book {
@@ -200,9 +209,14 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +		if !self.accept(&notice) {
 +			return;
 +		}
-+		if notice.receipt().flow() == Flow::Ingress {
-+			let mut inner = self.inner.lock().expect("book");
-+			*inner.totals.ingress_commit.entry(notice.receipt().account()).or_default() += notice.amount();
++		let account = notice.receipt().account();
++		let amount = notice.amount();
++		let mut inner = self.inner.lock().expect("book");
++		match notice.receipt().flow() {
++			Flow::Ingress => *inner.totals.ingress_commit.entry(account).or_default() += amount,
++			Flow::DatagramIngress => *inner.totals.datagram_ingress.entry(account).or_default() += amount,
++			Flow::DatagramEgress => *inner.totals.datagram_egress.entry(account).or_default() += amount,
++			Flow::Egress => {}
 +		}
 +	}
 +
@@ -437,5 +451,97 @@ diff -ruN rs/moq-relay/tests/fanout.rs rs/moq-relay/tests/fanout.rs
 +	assert_eq!(after_ingress, ingress);
 +	assert_eq!(after_egress, egress);
 +	eprintln!("fetch cases=one_group_fetch");
++	running.abort();
++}
++
++#[tokio::test]
++async fn datagram_same_name_two_readers_and_oversize_releases() {
++	let book = Book::new(64);
++	install_observer(book.clone());
++	let (relay, addr) = load().await;
++	let running = tokio::spawn(async move { relay.run().await });
++	let root = "t/gram/studio";
++	let publisher = moq_tokio::origin::spawn();
++	let broadcast = publisher
++		.route("live", moq_net::origin::RouteOptions::default())
++		.expect("broadcast");
++	let _stream = broadcast.broadcast().create_track("audio", None).expect("same-name stream");
++	let mut grams = broadcast
++		.broadcast()
++		.create_datagrams("audio", moq_net::datagram::Info::default())
++		.expect("datagrams");
++	let publish = kio::clock::timeout(
++		TIMEOUT,
++		client().with_publisher(&publisher).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("publisher")
++	.expect("publisher session");
++	eprintln!("datagram negotiated={:?}", publish.version());
++
++	let mut readers = Vec::new();
++	for _ in 0..2 {
++		let subscriber = moq_tokio::origin::spawn();
++		let subscribed = subscriber.consume();
++		let session = kio::clock::timeout(
++			TIMEOUT,
++			client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++		)
++		.await
++		.expect("reader")
++		.expect("reader session");
++		let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++			.await
++			.expect("announce")
++			.expect("closed")
++			.expect("broadcast");
++		let _track = announced.track("audio").expect("same-name stream");
++		let mut live = announced.datagrams("audio").expect("datagram track");
++		kio::clock::timeout(TIMEOUT, live.info()).await.expect("subscribe").expect("info");
++		readers.push((session, subscribed, live));
++	}
++
++	let payload = [0x11u8; 8];
++	grams
++		.append(moq_net::Timestamp::unscaled(0), payload.as_slice())
++		.expect("append");
++	for (_, _, live) in &mut readers {
++		let got = kio::clock::timeout(TIMEOUT, live.recv()).await.expect("recv").expect("err").expect("datagram");
++		assert_eq!(got.payload.as_ref(), payload.as_slice());
++		let again = kio::clock::timeout(std::time::Duration::from_millis(50), live.recv()).await;
++		assert!(again.is_err(), "a second local take delivered another datagram");
++	}
++	let ready = kio::clock::timeout(TIMEOUT, async {
++		loop {
++			let (ingress, egress) = book.datagrams();
++			if ingress.values().filter(|v| **v == 8).count() == 1 && egress.values().filter(|v| **v == 8).count() == 2 {
++				break;
++			}
++			tokio::task::yield_now().await;
++		}
++	})
++	.await;
++	let (ingress, egress) = book.datagrams();
++	eprintln!("datagram ingress={ingress:?} egress={egress:?}");
++	assert!(ready.is_ok(), "datagram handoff did not commit 8 once and 8 on each reader");
++	let (stream_in, stream_out) = book.totals();
++	assert!(stream_in.is_empty() && stream_out.is_empty(), "datagram bytes landed on the stream maps");
++
++	let before = book.datagrams();
++	let huge = vec![0u8; 65536];
++	let refused = grams.append(moq_net::Timestamp::unscaled(1), huge);
++	eprintln!("datagram oversize={refused:?}");
++	assert!(refused.is_err(), "u16::MAX+1 was accepted");
++	assert_eq!(book.datagrams(), before, "oversize commit or delivery");
++	let wide = vec![0u8; 4000];
++	let wire = grams.append(moq_net::Timestamp::unscaled(2), wide);
++	eprintln!("datagram wire-wide={wire:?}");
++	tokio::task::yield_now().await;
++	let after = book.datagrams();
++	assert_eq!(after.1, before.1, "wide datagram committed egress");
++	eprintln!("datagram cases=same_name_two_readers,oversize_release,no_second_take");
++	drop(readers);
++	drop(publish);
++	drop(publisher);
 +	running.abort();
 +}

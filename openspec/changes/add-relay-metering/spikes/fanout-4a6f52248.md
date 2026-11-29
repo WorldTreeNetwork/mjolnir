@@ -1,5 +1,7 @@
 # Known-N relay fanout at moq `4a6f52248`
 
+Superseded for datagram counts and the combined inventory by `combined-4a6f52248.md`. The patch path is the same file, regenerated.
+
 Scratch only. Depends on the accepted permit patch `moq-4a6f52248-hook.patch` (`0707ff5a`) and the WebTransport setup patch `moq-4a6f52248-wt-setup.patch` (`de7fae33`). This patch is `moq-4a6f52248-fanout.patch`. It does not edit `connection.rs` or `tests/wt_setup.rs`. Production pin `3cf09e91171880528a06fd3836a34c7b67bd509c` is unchanged.
 
 `observe::install` stores one `Reserve` book. `cluster::scope` then builds `Session::observer` for each admitted session instead of a registry row. The setup guard still reserves and drops its own slot. The test never calls `settle`. Ingress is the model `commit`. Egress is the wire writer's delivery.

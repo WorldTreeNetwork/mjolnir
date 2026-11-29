@@ -1,5 +1,7 @@
 # WebTransport setup guard at moq `4a6f52248`
 
+Superseded for the Dave/Eve proof by `combined-4a6f52248.md`. The patch path is the same file, regenerated.
+
 Scratch only. The reviewed moq-net permit patch (`0707ff5a`) is not in this tree. Production pin `3cf09e91171880528a06fd3836a34c7b67bd509c` is unchanged. Apply `moq-4a6f52248-wt-setup.patch` onto a copy of `4a6f522483168ace392718d68b58a402533c897d`. It touches `moq-relay` only: `connection.rs`, `slots.rs`, `cluster.rs`, `lib.rs`, the two `supervise` call sites, and `tests/wt_setup.rs`.
 
 After a verified grant and before `request.ok`, `connection::start` reserves one slot keyed by the owner segment of the verified root (`t/<owner>/<room>` and `t/<owner>/~open/<room>`). The guard moves into `supervise` and drops when that future ends. Cap refusal is `SessionError::TooManyRequests` and takes no slot. The decider only returns a grant.
