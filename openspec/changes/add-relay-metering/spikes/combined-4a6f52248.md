@@ -4,7 +4,7 @@ Scratch only. Production pin `3cf09e91171880528a06fd3836a34c7b67bd509c` is uncha
 
 Base: `4a6f522483168ace392718d68b58a402533c897d`.
 
-Apply onto a copy of that tree, in order. The hook patch uses `a/` and `b/` paths, so its strip is `-p1`. The other two are `-p0`.
+Apply onto a copy of that tree, in order. The hook patch uses `a/` and `b/` paths, so its strip is `-p1`. The others are `-p0`.
 
 | order | patch | sha256 | strip |
 | --- | --- | --- | --- |
@@ -12,6 +12,9 @@ Apply onto a copy of that tree, in order. The hook patch uses `a/` and `b/` path
 | 2 | `moq-4a6f52248-wt-setup.patch` | `fe2153490aefe42f2b24e6ed6c16acbf531fd129a291a26c509c2a93bd151c1e` | `-p0` |
 | 3 | `moq-4a6f52248-fanout.patch` | `f8bcd9873461ecf7984b5985940a07af88b7f4fa8e12af0a58112d9629cc9873` | `-p0` |
 | 4 | `moq-4a6f52248-refusal.patch` | `f3032ea53b1cd0b1a316c859813f4ddd33b305c25e898c182bb6530d44806c81` | `-p0` |
+| 5 | `moq-4a6f52248-datagram-send.patch` | `089d4cb37d3a7064928cc10ec172eba94172ccb9101dc05be0e3f54d16c5dc8a` | `-p0` |
+
+Row 5 is the datagram send-failure fixture. It does not replace row 4. Boundary: `spikes/datagram-send-fault.md`. Not compiled. Hook hash is unchanged.
 
 The setup patch applies without the permit patch. The fanout test does not: its book implements `Reserve` from the permit patch. `cluster.rs` and `lib.rs` are in both later patches; apply setup first.
 

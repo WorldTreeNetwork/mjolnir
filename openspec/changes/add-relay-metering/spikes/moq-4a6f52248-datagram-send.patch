@@ -1,0 +1,301 @@
+diff -ruN rs/moq-net/src/lite/publisher.rs rs/moq-net/src/lite/publisher.rs
+--- rs/moq-net/src/lite/publisher.rs	2026-11-29 12:02:16.170369436 -0800
++++ rs/moq-net/src/lite/publisher.rs	2026-11-29 12:02:16.173686313 -0800
+@@ -9944,6 +9944,225 @@
+ 	use crate::{broadcast, coding::Encode};
+ 	use futures::FutureExt;
+ 
++	/// Fault injection on [`DatagramSend::send`], not a live QUIC queue.
++	///
++	/// `Log::fail_datagrams` makes the scripted transport return `Err`. A full
++	/// Quinn or in-memory datagram buffer returns `Ok` and drops inside the
++	/// driver, so it never reaches this release arm. A body larger than
++	/// `max_datagram_size` returns `Ok` before `reserve`. `Error::FrameTooLarge`
++	/// and `Producer::append`'s `Ok(sequence)` are not this arm.
++	#[cfg(feature = "hook-spike")]
++	#[test]
++	fn datagram_send_releases_unsent_once() {
++		use std::sync::{Arc, Mutex};
++
++		use crate::stats::{Flow, Notice, Permit, PermitIssuer, Receipt, Reserve, Session};
++
++		const N: u64 = 8;
++		let payload = bytes::Bytes::from(vec![0xA5u8; N as usize]);
++
++		struct Slot {
++			generation: u64,
++			live: Option<(u64, u64, Flow, u64)>,
++		}
++		struct Inner {
++			slots: Vec<Slot>,
++			committed: Vec<(u64, Flow, u64)>,
++			released: Vec<(u64, Flow, u64)>,
++		}
++		struct GramBook {
++			issuer: PermitIssuer,
++			inner: Mutex<Inner>,
++		}
++		impl GramBook {
++			fn new() -> Self {
++				Self {
++					issuer: PermitIssuer::new(),
++					inner: Mutex::new(Inner {
++						slots: (0..8)
++							.map(|_| Slot {
++								generation: 1,
++								live: None,
++							})
++							.collect(),
++						committed: Vec::new(),
++						released: Vec::new(),
++					}),
++				}
++			}
++			fn committed(&self, account: u64, flow: Flow) -> u64 {
++				self.inner
++					.lock()
++					.unwrap()
++					.committed
++					.iter()
++					.filter(|row| row.0 == account && row.1 == flow)
++					.map(|row| row.2)
++					.sum()
++			}
++			fn released(&self, account: u64, flow: Flow) -> Vec<u64> {
++				self.inner
++					.lock()
++					.unwrap()
++					.released
++					.iter()
++					.filter(|row| row.0 == account && row.1 == flow)
++					.map(|row| row.2)
++					.collect()
++			}
++		}
++		impl Reserve for GramBook {
++			fn issuer(&self) -> crate::stats::IssuerId {
++				self.issuer.id()
++			}
++			fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++				let mut inner = self.inner.lock().unwrap();
++				let index = inner.slots.iter().position(|slot| slot.live.is_none())?;
++				let generation = inner.slots[index].generation;
++				inner.slots[index].live = Some((account, range, flow, len));
++				Some(self.issuer.issue(index as u32, generation, account, range, len, flow))
++			}
++			fn commit(&self, notice: Notice) {
++				self.note(notice, true);
++			}
++			fn settle(&self, _notice: Notice) {}
++			fn release(&self, notice: Notice) {
++				self.note(notice, false);
++			}
++			fn begin_pull(&self, _account: u64) -> bool {
++				true
++			}
++			fn end_pull(&self, _account: u64) {}
++		}
++		impl GramBook {
++			fn note(&self, notice: Notice, commit: bool) {
++				let receipt: &Receipt = notice.receipt();
++				let mut inner = self.inner.lock().unwrap();
++				let slot = inner
++					.slots
++					.get_mut(receipt.slot() as usize)
++					.expect("slot");
++				let live = slot.live.expect("live reservation");
++				assert_eq!(live.0, receipt.account());
++				assert_eq!(live.3, receipt.len());
++				assert!(notice.amount() <= live.3);
++				slot.live = None;
++				slot.generation += 1;
++				let row = (receipt.account(), receipt.flow(), notice.amount());
++				if commit {
++					inner.committed.push(row);
++				} else {
++					inner.released.push(row);
++				}
++			}
++		}
++
++		let ingress_book = Arc::new(GramBook::new());
++		let fail_book = Arc::new(GramBook::new());
++		let ok_book = Arc::new(GramBook::new());
++		let wide_book = Arc::new(GramBook::new());
++		let room = crate::Path::new("grams").expect("path");
++		let ingress = Session::observer(ingress_book.clone());
++		let failed = Session::observer(fail_book.clone());
++		let unaffected = Session::observer(ok_book.clone());
++		let wide = Session::observer(wide_book.clone());
++		let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(ingress.ingress(&room));
++		let mut grams = producer
++			.create_datagrams("d", datagram::Info::default())
++			.expect("datagrams");
++		let mut fail_reader = grams.consume().with_stats(failed.egress(&room));
++		let mut ok_reader = grams.consume().with_stats(unaffected.egress(&room));
++		let mut wide_reader = grams.consume().with_stats(wide.egress(&room));
++		grams
++			.append(crate::Timestamp::unscaled(0), payload.clone())
++			.expect("append");
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++		assert!(ingress_book.released(ingress.account(), Flow::DatagramIngress).is_empty());
++
++		let fail_scope = fail_reader.delegate();
++		let ok_scope = ok_reader.delegate();
++		let wide_scope = wide_reader.delegate();
++		let fail_datagram = take_datagram(&mut fail_reader);
++		let ok_datagram = take_datagram(&mut ok_reader);
++		let wide_datagram = take_datagram(&mut wide_reader);
++		assert_eq!(fail_datagram.payload.len() as u64, N);
++		assert_eq!(
++			fail_book.committed(failed.account(), Flow::DatagramEgress),
++			0,
++			"delegated poll_recv does not charge local egress"
++		);
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), 0);
++
++		let version = crate::Version::lite(crate::lite::Version::Lite06);
++		let wide_send = send_on(version, ScriptedSession::new(Vec::new()).with_datagrams(0), wide_scope);
++		assert!(wide_send.send(wide_datagram).is_ok());
++		assert_eq!(wide_book.committed(wide.account(), Flow::DatagramEgress), 0);
++		assert!(
++			wide_book.released(wide.account(), Flow::DatagramEgress).is_empty(),
++			"oversized for this transport returns before reserve"
++		);
++
++		let fail_session = ScriptedSession::new(Vec::new()).with_datagrams(1200);
++		let fail_log = fail_session.log.clone();
++		fail_log.fail_datagrams();
++		let fail_send = send_on(version, fail_session, fail_scope);
++		assert!(
++			fail_send.send(fail_datagram).is_ok(),
++			"transport Err releases and still returns Ok; it does not end the subscription"
++		);
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(fail_book.released(failed.account(), Flow::DatagramEgress), vec![N]);
++		assert!(fail_log.datagrams.lock().unwrap().is_empty(), "Err is not a recorded take");
++
++		let ok_session = ScriptedSession::new(Vec::new()).with_datagrams(1200);
++		let ok_log = ok_session.log.clone();
++		let ok_send = send_on(version, ok_session, ok_scope);
++		assert!(ok_send.send(ok_datagram).is_ok());
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), N);
++		assert!(ok_book.released(unaffected.account(), Flow::DatagramEgress).is_empty());
++		let taken = ok_log.datagrams.lock().unwrap().clone();
++		assert_eq!(taken.len(), 1);
++		assert!(
++			taken[0].windows(payload.len()).any(|window| window == payload.as_ref()),
++			"unaffected transport accepted the payload"
++		);
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++		assert!(ingress_book.released(ingress.account(), Flow::DatagramIngress).is_empty());
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(fail_book.released(failed.account(), Flow::DatagramEgress), vec![N]);
++
++		fn take_datagram(reader: &mut datagram::Consumer) -> datagram::Datagram {
++			match reader.poll_recv(&kio::Waiter::noop()) {
++				Poll::Ready(Ok(Some(datagram))) => datagram,
++				Poll::Ready(Ok(None)) => panic!("datagram track ended"),
++				Poll::Ready(Err(err)) => panic!("datagram recv {err}"),
++				Poll::Pending => panic!("datagram recv pending"),
++			}
++		}
++
++		fn send_on(version: crate::Version, session: ScriptedSession, stats: crate::stats::Scope) -> DatagramSend {
++			let origin = crate::origin::Config::new(std::num::NonZeroU64::new(1).unwrap()).produce();
++			let peer_setup = crate::lite::PeerSetup::new(false, crate::transport::Address::Setup);
++			peer_setup.set(crate::lite::Setup::default()).unwrap();
++			let (_, goaway) = crate::goaway::Handle::new(true);
++			let publisher = Publisher::new(PublisherConfig {
++				runtime: crate::time::sim(),
++				session: crate::driver::Transport::new(session),
++				origin: origin.consume(),
++				version,
++				peer_setup,
++				goaway,
++				peer_node: None,
++				auth: crate::auth::Link::new(false),
++				peer_grant: Default::default(),
++				client: false,
++				subscriptions: Default::default(),
++				estimate: kio::Producer::default().weak(),
++			});
++			DatagramSend::new(&publisher.shared, 1, datagram::Info::default(), 0, stats)
++		}
++	}
++
+ 	/// A peer that declares no origin in its SETUP is split-horizoned by the identity
+ 	/// the caller assigned it, on the data plane and not just the announce filter.
+ 	/// Otherwise it can subscribe its way back to content that already flowed through
+diff -ruN rs/moq-net/src/lite/test_transport.rs rs/moq-net/src/lite/test_transport.rs
+--- rs/moq-net/src/lite/test_transport.rs	2026-11-29 12:02:16.171067395 -0800
++++ rs/moq-net/src/lite/test_transport.rs	2026-11-29 12:02:16.174540189 -0800
+@@ -79,6 +79,9 @@
+ 	orders: Arc<Mutex<Vec<(usize, i64)>>>,
+ 	/// Set by [`Self::fail_writes`].
+ 	writes_fail: Arc<AtomicBool>,
++	/// Set by [`Self::fail_datagrams`]. Fault injection only: a full live QUIC
++	/// datagram buffer still returns `Ok` and drops inside the driver.
++	datagrams_fail: Arc<AtomicBool>,
+ 	/// How many leading bytes of each send stream the peer acknowledged, or `None` when the
+ 	/// transport cannot tell. Only an advance wakes a stream's delivery waiters, as a QUIC
+ 	/// acknowledgement does: it never wakes `poll_closed`. See [`Self::ack`].
+@@ -124,6 +127,28 @@
+ 		self.writes_fail.store(true, Ordering::Relaxed);
+ 	}
+ 
++	/// Make later `send_datagram` calls return [`SinkError`] and record nothing.
++	///
++	/// This is fault injection for the lite serve path's release arm. It is not a
++	/// full Quinn datagram queue: that driver drops internally and returns `Ok`.
++	/// An in-memory transport does the same. `Error::FrameTooLarge` and an
++	/// `Ok(sequence)` from `Producer::append` are not this flag.
++	pub fn fail_datagrams(&self) {
++		self.datagrams_fail.store(true, Ordering::SeqCst);
++	}
++
++	fn accept_datagram(
++		&self,
++		payload: bytes::Bytes,
++		options: poll::SendOptions<'_, SinkGroup>,
++	) -> Result<(), SinkError> {
++		if self.datagrams_fail.load(Ordering::SeqCst) {
++			return Err(SinkError::default());
++		}
++		self.record_datagram(payload, options);
++		Ok(())
++	}
++
+ 	/// What every send stream did, in call order, tagged with the stream's id (its
+ 	/// creation order). Unlike [`Self::writes`] and [`Self::resets`], this keeps the
+ 	/// order across streams, so a test can check one stream's message against
+@@ -596,8 +621,7 @@
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
+@@ -858,8 +882,7 @@
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
+@@ -1329,8 +1352,7 @@
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
