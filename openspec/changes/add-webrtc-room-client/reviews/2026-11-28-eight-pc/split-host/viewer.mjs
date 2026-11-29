@@ -107,8 +107,7 @@ await page.addInitScript(hook);
 await page.goto(url(view.token, "view", peers, view.root));
 await page.click("#join");
 await page.waitForFunction(() => (document.querySelector("#status")?.textContent || "").includes("room") || (document.querySelector("#status")?.textContent || "").includes("could not"), null, { timeout: 45000 });
-const started = Date.now();
-while (Date.now() - started < seconds * 1000) {
+async function take() {
   const snap = await page.evaluate(async () => {
     const rows = [];
     for (const pc of window.__pcs || []) {
@@ -140,6 +139,7 @@ while (Date.now() - started < seconds * 1000) {
           jitterBufferDelay: report.jitterBufferDelay || 0,
           totalDecodeTime: report.totalDecodeTime || 0,
           totalEncodeTime: report.totalEncodeTime || 0,
+          packetsReceived: report.packetsReceived || 0,
           bytesReceived: report.bytesReceived || 0,
           bytesSent: report.bytesSent || 0,
           totalAudioEnergy: report.totalAudioEnergy || 0,
@@ -153,12 +153,119 @@ while (Date.now() - started < seconds * 1000) {
     return { at: Date.now(), rows, pcs, cap: window.__cap };
   });
   snap.host = hostNow();
-  report.samples.push(snap);
+  return snap;
+}
+
+function inbound(snap, kind) {
+  return snap.rows.filter((row) => row.type === "inbound-rtp" && row.kind === kind);
+}
+
+const videoSeen = new Map();
+const audioSeen = new Map();
+report.readiness = [];
+let baseline = null;
+const readyDeadline = Date.now() + Number(env.READY_MS || "30000");
+while (Date.now() < readyDeadline) {
+  const snap = await take();
+  const videos = inbound(snap, "video");
+  const audios = inbound(snap, "audio");
+  const videoReady = videos.filter((row) => row.frameWidth === 1280 && row.frameHeight === 720 && row.framesDecoded > (videoSeen.get(row.ssrc) || 0));
+  const audioReady = audios.filter((row) => (row.packetsReceived || row.bytesReceived) > (audioSeen.get(row.ssrc) || 0));
+  report.readiness.push({
+    at: snap.at,
+    pcs: snap.pcs,
+    video: videos.length,
+    video720Progress: videoReady.length,
+    audio: audios.length,
+    audioProgress: audioReady.length,
+  });
+  for (const row of videos) videoSeen.set(row.ssrc, row.framesDecoded);
+  for (const row of audios) audioSeen.set(row.ssrc, row.packetsReceived || row.bytesReceived);
+  if (videoReady.length >= 7 && audioReady.length >= 7) {
+    baseline = {
+      at: snap.at,
+      video: videoReady.map((row) => ({ ssrc: row.ssrc, framesDecoded: row.framesDecoded, freezeCount: row.freezeCount, frameWidth: row.frameWidth, frameHeight: row.frameHeight })),
+      audio: audioReady.map((row) => ({ ssrc: row.ssrc, packetsReceived: row.packetsReceived, bytesReceived: row.bytesReceived })),
+    };
+    break;
+  }
+  await page.waitForTimeout(500);
+}
+report.baseline = baseline;
+if (!baseline) {
+  report.fail.push("readiness: wanted 7 inbound 1280x720 videos with frame progress and 7 inbound audios with RTP progress");
+  report.ended = Date.now();
+  writeFileSync(env.REPORT, JSON.stringify(report));
+  console.error(report.fail.join("\n"));
+  await browser.close();
+  process.exit(2);
+}
+
+const expectedVideo = new Map(baseline.video.map((row) => [row.ssrc, row]));
+const expectedAudio = new Set(baseline.audio.map((row) => row.ssrc));
+report.counts = [];
+for (let i = 0; i < seconds; i += 1) {
   await page.waitForTimeout(1000);
+  const snap = await take();
+  report.samples.push(snap);
+  const videos = inbound(snap, "video");
+  const audios = inbound(snap, "audio");
+  const present = new Set(videos.map((row) => row.ssrc));
+  report.counts.push({
+    at: snap.at,
+    pcs: snap.pcs,
+    video: videos.length,
+    audio: audios.length,
+    videoSsrcs: videos.map((row) => row.ssrc),
+    widths: videos.map((row) => row.frameWidth),
+    heights: videos.map((row) => row.frameHeight),
+    framesDecoded: videos.map((row) => row.framesDecoded),
+    freezeCount: videos.map((row) => row.freezeCount),
+  });
+  for (const [ssrc, base] of expectedVideo) {
+    const row = videos.find((item) => item.ssrc === ssrc);
+    if (!row) report.fail.push(`sample ${i} missing video ssrc ${ssrc}`);
+    else {
+      if (row.frameWidth !== 1280 || row.frameHeight !== 720) report.fail.push(`sample ${i} ssrc ${ssrc} ${row.frameWidth}x${row.frameHeight}`);
+      if (row.framesDecoded < base.framesDecoded) report.fail.push(`sample ${i} ssrc ${ssrc} frames ${row.framesDecoded} below baseline ${base.framesDecoded}`);
+      if (row.freezeCount < base.freezeCount) report.fail.push(`sample ${i} ssrc ${ssrc} freeze went backwards`);
+    }
+  }
+  if (videos.length !== expectedVideo.size || present.size !== expectedVideo.size) {
+    report.fail.push(`sample ${i} video count ${videos.length} unique ${present.size}`);
+  }
+  for (const ssrc of expectedAudio) {
+    if (!audios.some((row) => row.ssrc === ssrc)) report.fail.push(`sample ${i} missing audio ssrc ${ssrc}`);
+  }
 }
 report.ended = Date.now();
 report.host1 = hostNow();
+report.end = {
+  video: [...expectedVideo.keys()].map((ssrc) => {
+    const row = inbound(report.samples.at(-1), "video").find((item) => item.ssrc === ssrc);
+    const base = expectedVideo.get(ssrc);
+    return row && {
+      ssrc,
+      framesDecoded: row.framesDecoded,
+      frameGain: row.framesDecoded - base.framesDecoded,
+      freezeCount: row.freezeCount,
+      freezeDelta: row.freezeCount - base.freezeCount,
+      frameWidth: row.frameWidth,
+      frameHeight: row.frameHeight,
+    };
+  }),
+};
+for (const row of report.end.video) {
+  if (!row) continue;
+  if (row.frameGain < 1) report.fail.push(`ssrc ${row.ssrc} no frame gain after baseline`);
+  if (row.freezeDelta !== 0) report.fail.push(`ssrc ${row.ssrc} freeze delta ${row.freezeDelta}`);
+}
 await browser.close();
 writeFileSync(env.REPORT, JSON.stringify(report));
-const inbound = report.samples.at(-1).rows.filter((row) => row.type === "inbound-rtp" && row.kind === "video");
-console.log(`samples=${report.samples.length} pcs=${report.samples.at(-1).pcs} inbound_video=${inbound.length}`);
+console.log(report.counts.map((row, i) => `${i} video=${row.video} audio=${row.audio} pcs=${row.pcs}`).join("\n"));
+console.log(report.end.video.map((row) => `${row.ssrc} gain=${row.frameGain} freeze=${row.freezeDelta} ${row.frameWidth}x${row.frameHeight}`).join("\n"));
+if (report.fail.length) {
+  console.error([...new Set(report.fail)].slice(0, 30).join("\n"));
+  process.exit(2);
+}
+console.log("WINDOW_OK");
