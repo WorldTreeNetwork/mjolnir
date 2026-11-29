@@ -9,13 +9,13 @@ Amended after review `2026-11-28-8c8ebe42-advise.md`. Do not edit relay product,
 - [x] Owner cap 4096, no eviction, saturation until restart. Export does not free a slot.
 - [x] Export: 60 s, compact batches of at most 4 MiB, at most 2 pending snapshots, drop the older pending snapshot on backpressure, root detail bound 4096 bytes. Best-effort. Not a durable promise.
 - [x] Review `8e064cd5` boundary: reserve before model commit and before writer handoff; settle observed delivery once; refund only a confirmed remainder; FIN or drop is not "not delivered"; `is_tracked` must not hide a registry-free observer; datagram wire handoff and non-delegated take are separate and not both charged; WebTransport admission is a fallible context, not only an observer; subscribe and fetch share one pull; lock order and no callback under the datagram state lock. Zero overshoot means no accepted payload without a prior reservation. It is not proved on this pin.
-- [ ] Fresh review of this amendment's exact hash.
+- [x] Fresh review of this amendment's exact hash. Accepted at `c95a5f287589ffd034c5abd155c7ae6fdc70926c`; `reviews/2026-11-28-c95a5f28-advise.md`.
 - [ ] After accept, phase B: mint buckets and local Iroh session admission behind the disabled flag. Not bandwidth, pulls, or bytes. WebTransport admission still needs the embedder context.
 - [ ] After accept, phase C: isolated scratch probe of the hook. Two tracks, two broadcasts, mixed fetch/subscribe/datagram, two readers, known `N`, partial write, cancellation, FIN-drop, late settlement, oversized chunk, second tenant. No production pin.
 - [ ] Only after that probe: decide whether to carry the patch, then implement relay payload buckets.
 - [ ] Fixture reads a snapshot. Fold only after it is green. No deploy in this node.
 
-- [ ] Fresh review of datagram ingress, dual-bucket outcomes/transitions, whole-export bounds and removal of superseded hook sketch.
+- [x] Fresh review of datagram ingress, dual-bucket outcomes/transitions, whole-export bounds and removal of superseded hook sketch. Accepted at `c95a5f287589ffd034c5abd155c7ae6fdc70926c`; `reviews/2026-11-28-c95a5f28-advise.md`.
 - [ ] Include accepted boundary cases in staged implementation tests; positive hook spike remains mandatory before payload/pull product work.
 
 - [ ] Test MAX_OWNERS 1 and 4096 accepted; 0, 4097, noninteger refused in relay startup and mint per-call configuration, preserving last-valid outstanding reservations.
