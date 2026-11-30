@@ -1,0 +1,40 @@
+--- rs/moq-net/src/stats.rs
++++ rs/moq-net/src/stats.rs
+@@ -1820,13 +1820,21 @@
+ }
+ 
+ impl Pull {
++	/// `begin_pull` / `end_pull` are the session slot, not one call per operation.
++	/// The hook receives only the account, so a second operation on the session
++	/// that already holds the slot must not look like a second session.
+ 	fn begin(hook: Arc<dyn Reserve>, account: u64, ops: Arc<AtomicUsize>) -> Option<Arc<Self>> {
+-		if !hook.begin_pull(account) {
+-			return None;
+-		}
+-		let prev = ops.fetch_add(1, Ordering::SeqCst);
+-		if prev == 0 {
+-			hook.session_pull(account, true);
++		match ops.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst) {
++			Ok(_) => {
++				if !hook.begin_pull(account) {
++					ops.store(0, Ordering::SeqCst);
++					return None;
++				}
++				hook.session_pull(account, true);
++			}
++			Err(_) => {
++				ops.fetch_add(1, Ordering::SeqCst);
++			}
+ 		}
+ 		Some(Arc::new(Self { hook, account, ops }))
+ 	}
+@@ -1834,8 +1842,8 @@
+ 
+ impl Drop for Pull {
+ 	fn drop(&mut self) {
+-		self.hook.end_pull(self.account);
+ 		if self.ops.fetch_sub(1, Ordering::SeqCst) == 1 {
++			self.hook.end_pull(self.account);
+ 			self.hook.session_pull(self.account, false);
+ 		}
+ 	}

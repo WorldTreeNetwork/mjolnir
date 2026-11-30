@@ -1,0 +1,935 @@
+//! Scratch fixture. Negotiated moq-lite-06 WebTransport, verified owners,
+//! shared full-key owner map.
+//!
+//! One reader session holds one pull slot for a subscribe and an in-flight
+//! fetch together. The slot releases on the last of those two, in either
+//! drop order. A second session of that owner is refused before it is handed
+//! a subscriber when the slot is taken. Another owner is not refused.
+//!
+//! Datagram lifetime on this pin is the same-name stream subscription:
+//! `datagram::Consumer` has no pull guard. Lite-06 `DatagramServe` subscribes
+//! the stream track and stores that subscriber. `SharedDatagrams` adds no
+//! second upstream demand. See `pull-lifetime.md`.
+//!
+//! The shared-owner race parks `begin_pull` and `end_pull` on a ticket
+//! condvar. The test releases one ticket at a time. It does not sleep to
+//! decide the winner.
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::task::Poll;
+use std::time::Duration;
+
+use moq_auth::{Algorithm, Claims, Key, KeySet};
+use moq_net::stats::{Flow, IssuerId, Notice, Permit, PermitIssuer, Reserve};
+
+const CAP: u32 = 1;
+
+fn owner_text(raw: [u8; 32]) -> String {
+    bs58::encode(raw).into_string()
+}
+
+fn owner_bytes(text: &str) -> [u8; 32] {
+    let raw = bs58::decode(text).into_vec().expect("owner");
+    raw.as_slice().try_into().expect("32")
+}
+
+struct OwnerTable {
+    cap: usize,
+    next: u64,
+    by_owner: BTreeMap<[u8; 32], u64>,
+}
+
+impl OwnerTable {
+    fn new(cap: usize) -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self {
+            cap,
+            next: 1,
+            by_owner: BTreeMap::new(),
+        }))
+    }
+
+    fn assign(&mut self, owner: [u8; 32]) -> Option<u64> {
+        if let Some(id) = self.by_owner.get(&owner) {
+            return Some(*id);
+        }
+        if self.by_owner.len() >= self.cap {
+            return None;
+        }
+        let id = self.next;
+        self.next = self.next.checked_add(1)?;
+        self.by_owner.insert(owner, id);
+        Some(id)
+    }
+}
+
+fn sign(key: &Key, root: &str) -> String {
+    let now = kio::clock::wall();
+    let claims = Claims::default()
+        .with_root(root)
+        .with_publish(["**".parse().unwrap()])
+        .with_subscribe(["**".parse().unwrap()])
+        .with_issued(now)
+        .with_expires(now + Duration::from_secs(120));
+    key.sign(&claims).unwrap()
+}
+
+struct Hold {
+    guard: mjolnir_relay::Guard,
+}
+
+impl moq_relay::SetupHold for Hold {
+    fn admitted(&mut self) -> Result<(), ()> {
+        self.guard.ok().map_err(|_| ())?;
+        self.guard.run().map_err(|_| ())?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Begin,
+    End,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Ticket {
+    id: u64,
+    kind: Kind,
+    account: u64,
+}
+
+struct Inner {
+    race: bool,
+    held: BTreeMap<u64, u32>,
+    begins: BTreeMap<u64, u32>,
+    ends: BTreeMap<u64, u32>,
+    denied: BTreeMap<u64, u32>,
+    edges: Vec<(u64, bool)>,
+    next_ticket: u64,
+    waiting: Vec<Ticket>,
+    turn: Option<u64>,
+    /// Phase stamped by `end_pull` when it enters, under this mutex.
+    end_phase: Option<u32>,
+    ends_arrived: u32,
+    last_step: u64,
+    /// ticket, account, held before `take`, admitted.
+    decisions: Vec<(u64, u64, u32, bool)>,
+}
+
+struct Book {
+    issuer: PermitIssuer,
+    phase: AtomicU32,
+    inner: Mutex<Inner>,
+    cv: Condvar,
+}
+
+impl Book {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            issuer: PermitIssuer::new(),
+            phase: AtomicU32::new(0),
+            inner: Mutex::new(Inner {
+                race: false,
+                held: BTreeMap::new(),
+                begins: BTreeMap::new(),
+                ends: BTreeMap::new(),
+                denied: BTreeMap::new(),
+                edges: Vec::new(),
+                next_ticket: 1,
+                waiting: Vec::new(),
+                turn: None,
+                end_phase: None,
+                ends_arrived: 0,
+                last_step: 0,
+                decisions: Vec::new(),
+            }),
+            cv: Condvar::new(),
+        })
+    }
+
+    fn arm_race(&self) {
+        self.inner.lock().expect("book").race = true;
+    }
+
+    fn set_phase(&self, phase: u32) {
+        self.phase.store(phase, Ordering::SeqCst);
+    }
+
+    fn begins(&self, account: u64) -> u32 {
+        self.inner.lock().expect("book").begins.get(&account).copied().unwrap_or(0)
+    }
+
+    fn ends(&self, account: u64) -> u32 {
+        self.inner.lock().expect("book").ends.get(&account).copied().unwrap_or(0)
+    }
+
+    fn denied(&self, account: u64) -> u32 {
+        self.inner.lock().expect("book").denied.get(&account).copied().unwrap_or(0)
+    }
+
+    fn held(&self, account: u64) -> u32 {
+        self.inner.lock().expect("book").held.get(&account).copied().unwrap_or(0)
+    }
+
+    fn edges(&self, account: u64) -> Vec<bool> {
+        self.inner
+            .lock()
+            .expect("book")
+            .edges
+            .iter()
+            .filter(|(id, _)| *id == account)
+            .map(|(_, held)| *held)
+            .collect()
+    }
+
+    fn ends_arrived(&self) -> (u32, Option<u32>) {
+        let inner = self.inner.lock().expect("book");
+        (inner.ends_arrived, inner.end_phase)
+    }
+
+    fn waiting(&self) -> Vec<Ticket> {
+        self.inner.lock().expect("book").waiting.clone()
+    }
+
+    async fn wait_parked(self: &Arc<Self>, n: usize) -> Vec<Ticket> {
+        let book = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            let mut inner = book.inner.lock().expect("book");
+            let deadline = std::time::Instant::now() + Duration::from_secs(8);
+            while inner.waiting.len() < n {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    panic!("both operations did not park before a decision: {:?}", inner.waiting);
+                }
+                let (guard, status) = book.cv.wait_timeout(inner, deadline - now).expect("park");
+                inner = guard;
+                if status.timed_out() && inner.waiting.len() < n {
+                    panic!("both operations did not park before a decision: {:?}", inner.waiting);
+                }
+            }
+            inner.waiting.clone()
+        })
+        .await
+        .expect("park join")
+    }
+
+    fn grant(&self, id: u64) {
+        let mut inner = self.inner.lock().expect("book");
+        inner.turn = Some(id);
+        self.cv.notify_all();
+    }
+
+    async fn wait_step(self: &Arc<Self>, id: u64) {
+        let book = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            let mut inner = book.inner.lock().expect("book");
+            let deadline = std::time::Instant::now() + Duration::from_secs(8);
+            while inner.last_step != id {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    panic!("ticket {id} did not finish; last {}", inner.last_step);
+                }
+                let (guard, status) = book.cv.wait_timeout(inner, deadline - now).expect("step");
+                inner = guard;
+                if status.timed_out() && inner.last_step != id {
+                    panic!("ticket {id} did not finish; last {}", inner.last_step);
+                }
+            }
+        })
+        .await
+        .expect("step join");
+    }
+
+    async fn wait_edges(self: &Arc<Self>, account: u64, want: &[bool]) {
+        let book = Arc::clone(self);
+        let want = want.to_vec();
+        tokio::task::spawn_blocking(move || {
+            let mut inner = book.inner.lock().expect("book");
+            let deadline = std::time::Instant::now() + Duration::from_secs(8);
+            loop {
+                let got = edges_of(&inner.edges, account);
+                if got == want {
+                    return;
+                }
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    panic!("edges for {account} are {got:?}, want {want:?}");
+                }
+                let (guard, status) = book.cv.wait_timeout(inner, deadline - now).expect("edges");
+                inner = guard;
+                if status.timed_out() {
+                    let got = edges_of(&inner.edges, account);
+                    if got != want {
+                        panic!("edges for {account} are {got:?}, want {want:?}");
+                    }
+                }
+            }
+        })
+        .await
+        .expect("edge join");
+    }
+
+    fn decisions(&self) -> Vec<(u64, u64, u32, bool)> {
+        self.inner.lock().expect("book").decisions.clone()
+    }
+
+    fn take_ticket(&self, ticket: u64, account: u64) -> bool {
+        let mut inner = self.inner.lock().expect("book");
+        let held = inner.held.get(&account).copied().unwrap_or(0);
+        let ok = if held >= CAP {
+            *inner.denied.entry(account).or_default() += 1;
+            false
+        } else {
+            *inner.held.entry(account).or_default() += 1;
+            *inner.begins.entry(account).or_default() += 1;
+            true
+        };
+        inner.decisions.push((ticket, account, held, ok));
+        ok
+    }
+
+    fn take(&self, account: u64) -> bool {
+        self.take_ticket(0, account)
+    }
+
+    fn release_slot(&self, account: u64) {
+        let mut inner = self.inner.lock().expect("book");
+        let held = inner.held.get_mut(&account).expect("release of a slot that is not held");
+        *held -= 1;
+        *inner.ends.entry(account).or_default() += 1;
+    }
+}
+
+fn edges_of(all: &[(u64, bool)], account: u64) -> Vec<bool> {
+    all.iter().filter(|(id, _)| *id == account).map(|(_, held)| *held).collect()
+}
+
+impl Reserve for Book {
+    fn issuer(&self) -> IssuerId {
+        self.issuer.id()
+    }
+
+    fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
+        let mut inner = self.inner.lock().expect("book");
+        let index = inner.next_ticket;
+        inner.next_ticket = inner.next_ticket.checked_add(1)?;
+        drop(inner);
+        Some(self.issuer.issue(index as u32, 1, account, range, len, flow))
+    }
+
+    fn commit(&self, _notice: Notice) {}
+    fn settle(&self, _notice: Notice) {}
+    fn release(&self, _notice: Notice) {}
+
+    fn begin_pull(&self, account: u64) -> bool {
+        let mut inner = self.inner.lock().expect("book");
+        if !inner.race {
+            drop(inner);
+            return self.take(account);
+        }
+        let id = inner.next_ticket;
+        inner.next_ticket += 1;
+        inner.waiting.push(Ticket { id, kind: Kind::Begin, account });
+        self.cv.notify_all();
+        loop {
+            if inner.turn == Some(id) {
+                break;
+            }
+            let (guard, status) = tokio::task::block_in_place(|| {
+                self.cv.wait_timeout(inner, Duration::from_secs(8)).expect("race")
+            });
+            inner = guard;
+            if status.timed_out() && inner.turn != Some(id) {
+                inner.waiting.retain(|ticket| ticket.id != id);
+                drop(inner);
+                self.inner.lock().expect("book").last_step = id;
+                self.cv.notify_all();
+                return false;
+            }
+        }
+        inner.waiting.retain(|ticket| ticket.id != id);
+        inner.turn = None;
+        drop(inner);
+        let ok = self.take_ticket(id, account);
+        self.inner.lock().expect("book").last_step = id;
+        self.cv.notify_all();
+        ok
+    }
+
+    fn end_pull(&self, account: u64) {
+        let mut inner = self.inner.lock().expect("book");
+        inner.ends_arrived += 1;
+        inner.end_phase = Some(self.phase.load(Ordering::SeqCst));
+        if !inner.race {
+            drop(inner);
+            self.release_slot(account);
+            return;
+        }
+        let id = inner.next_ticket;
+        inner.next_ticket += 1;
+        inner.waiting.push(Ticket { id, kind: Kind::End, account });
+        self.cv.notify_all();
+        loop {
+            if inner.turn == Some(id) {
+                break;
+            }
+            let (guard, status) = tokio::task::block_in_place(|| {
+                self.cv.wait_timeout(inner, Duration::from_secs(8)).expect("race")
+            });
+            inner = guard;
+            if status.timed_out() && inner.turn != Some(id) {
+                inner.waiting.retain(|ticket| ticket.id != id);
+                drop(inner);
+                self.release_slot(account);
+                self.inner.lock().expect("book").last_step = id;
+                self.cv.notify_all();
+                return;
+            }
+        }
+        inner.waiting.retain(|ticket| ticket.id != id);
+        inner.turn = None;
+        drop(inner);
+        self.release_slot(account);
+        self.inner.lock().expect("book").last_step = id;
+        self.cv.notify_all();
+    }
+
+    fn session_pull(&self, account: u64, held: bool) {
+        let mut inner = self.inner.lock().expect("book");
+        inner.edges.push((account, held));
+        drop(inner);
+        self.cv.notify_all();
+    }
+}
+
+fn version_of(name: &str) -> moq_net::Version {
+    name.parse().expect(name)
+}
+
+fn web_client() -> moq_tokio::Client {
+    let mut web = moq_tokio::connect::Config::default();
+    web.version = vec![version_of("moq-lite-06")];
+    web.tls.insecure = Some(true);
+    web.bind = Some("127.0.0.1:0".parse().unwrap());
+    web.websocket.enabled = Some(false);
+    web.init(Default::default()).unwrap().with_reconnect(false)
+}
+
+struct RelayHandle {
+    quic: std::net::SocketAddr,
+    trigger: moq_relay::shutdown::Trigger,
+}
+
+struct World {
+    relay: RelayHandle,
+    signing: Key,
+    who_a: String,
+    who_b: String,
+    id_a: u64,
+    id_b: u64,
+    book: Arc<Book>,
+    _leases: Arc<Mutex<Vec<moq_auth::lease::Producer>>>,
+    _dir: tempfile::TempDir,
+}
+
+async fn world() -> World {
+    let raw_a = [0x31; 32];
+    let mut raw_b = [0x31; 32];
+    raw_b[31] = 0x42;
+    let who_a = owner_text(raw_a);
+    let who_b = owner_text(raw_b);
+    let table = OwnerTable::new(8);
+    let id_a = table.lock().expect("owners").assign(raw_a).unwrap();
+    let id_b = table.lock().expect("owners").assign(raw_b).unwrap();
+    assert_ne!(id_a, id_b);
+    let book = Book::new();
+    moq_relay::install_observer(book.clone());
+    moq_relay::set_lite06_only(true);
+    let table_cb = Arc::clone(&table);
+    moq_relay::set_account_of(Arc::new(move |root| {
+        let (owner, _) = mjolnir_relay::owner_of_root(root).ok()?;
+        let raw = owner_bytes(&owner);
+        table_cb.lock().expect("owners").assign(raw)
+    }));
+
+    let dir = tempfile::tempdir().unwrap();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let params = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap();
+    let cert = params.self_signed(&key).unwrap();
+    std::fs::write(dir.path().join("cert.pem"), cert.pem()).unwrap();
+    std::fs::write(dir.path().join("key.pem"), key.serialize_pem()).unwrap();
+    moq_tokio::crypto::install_default().unwrap();
+
+    let signing = Key::generate(Algorithm::EdDSA, None).unwrap();
+    let keys = Arc::new(Mutex::new(KeySet {
+        keys: vec![Arc::new(signing.public().unwrap())],
+    }));
+    let admission = mjolnir_relay::Admission::new(mjolnir_relay::Limits {
+        mode: mjolnir_relay::Mode::Sessions,
+        max_sessions: 8,
+        max_owners: 8,
+    });
+    let leases = Arc::new(Mutex::new(Vec::new()));
+
+    let mut config = moq_relay::Config::default();
+    config.listen.bind = Some("127.0.0.1:0".parse().unwrap());
+    config.listen.tls.cert = vec![dir.path().join("cert.pem")];
+    config.listen.tls.key = vec![dir.path().join("key.pem")];
+    config.web.ws = false;
+    let mut relay = moq_relay::Relay::load(config).await.unwrap().with_signals(false);
+    let quic = relay.quic_addr().unwrap();
+    let admissions = relay.admissions().unwrap();
+    let cluster = relay.cluster().clone();
+    let trigger = relay.shutdown_trigger().clone();
+    let ready = relay.ready();
+    tokio::spawn(relay.run());
+    ready.wait().await.unwrap();
+
+    let keys_decider = Arc::clone(&keys);
+    let leases_decider = Arc::clone(&leases);
+    tokio::spawn(async move {
+        let mut admissions = admissions;
+        while let Some(incoming) = admissions.next().await {
+            let path = incoming.request.path.clone();
+            let token = incoming.request.query.as_deref().and_then(|query| {
+                query.split('&').find_map(|pair| {
+                    let (key, value) = pair.split_once('=')?;
+                    (key == "jwt").then(|| value.to_string())
+                })
+            });
+            let set = keys_decider.lock().expect("keys").clone();
+            let grant = match mjolnir_relay::web_grant(
+                incoming.attached(),
+                token.as_deref(),
+                &path,
+                &set,
+                Duration::from_secs(3600),
+            ) {
+                Ok(grant) => grant,
+                Err(err) => {
+                    incoming.refuse(moq_relay::auth::Error::Forbidden(err.to_string()));
+                    continue;
+                }
+            };
+            let (producer, consumer) = moq_auth::lease::Producer::new(grant);
+            leases_decider.lock().expect("leases").push(producer);
+            incoming.grant(consumer);
+        }
+    });
+
+    let admission_cb = Arc::clone(&admission);
+    cluster.set_setup_admit(Arc::new(move |root| {
+        let mut guard = admission_cb.decide(root).map_err(|_| moq_relay::AdmitFail::Other)?;
+        guard.setup().map_err(|_| moq_relay::AdmitFail::Other)?;
+        Ok(Box::new(Hold { guard }) as Box<dyn moq_relay::SetupHold>)
+    }));
+
+    World {
+        relay: RelayHandle { quic, trigger },
+        signing,
+        who_a,
+        who_b,
+        id_a,
+        id_b,
+        book,
+        _leases: leases,
+        _dir: dir,
+    }
+}
+
+fn url_for(world: &World, who: &str) -> url::Url {
+    let token = sign(&world.signing, &format!("t/{who}"));
+    format!("https://{}/?jwt={token}", world.relay.quic).parse().unwrap()
+}
+
+macro_rules! connect_publisher {
+    ($world:expr, $who:expr, $name:expr, $track_name:expr) => {{
+        let publisher = moq_tokio::origin::spawn();
+        let broadcast = publisher.route($name, moq_net::origin::RouteOptions::default()).expect("route");
+        broadcast.announce().expect("announce");
+        let track = broadcast.broadcast().create_track($track_name, None).expect("track");
+        let session = tokio::time::timeout(
+            Duration::from_secs(8),
+            web_client().with_publisher(&publisher).connect(url_for($world, $who)).established(),
+        )
+        .await
+        .expect("publisher bound")
+        .expect("publisher");
+        (session, track, broadcast, publisher)
+    }};
+}
+
+macro_rules! connect_reader {
+    ($world:expr, $who:expr, $name:expr) => {{
+        let reader = moq_tokio::origin::spawn();
+        let follow = reader.consume();
+        let session = tokio::time::timeout(
+            Duration::from_secs(8),
+            web_client().with_subscriber(reader).connect(url_for($world, $who)).established(),
+        )
+        .await
+        .expect("reader bound")
+        .expect("reader");
+        let announced = tokio::time::timeout(Duration::from_secs(8), follow.follow($name, None).expect("follow").available())
+            .await
+            .expect("announce bound")
+            .expect("announce closed")
+            .expect("announce");
+        (session, announced)
+    }};
+}
+
+fn cancel_text(text: &str) -> bool {
+    text.contains("Cancel") && !text.contains("Unauthorized")
+}
+
+async fn poll_pending_once<F>(fut: F) -> bool
+where
+    F: Future,
+{
+    let mut fut = pin!(fut);
+    std::future::poll_fn(|cx| match fut.as_mut().poll(cx) {
+        Poll::Pending => Poll::Ready(true),
+        _ => Poll::Ready(false),
+    })
+    .await
+}
+
+#[tokio::test]
+async fn coalesced_subscribe_and_fetch_share_one_slot_both_orders() {
+    let world = world().await;
+    let (_publishing, mut track, _broadcast, _publisher) = connect_publisher!(&world, &world.who_a, "coalesced", "media");
+    let (reader, announced) = connect_reader!(&world, &world.who_a, "coalesced");
+    let media = announced.track("media").expect("media");
+    let mut groups = media.subscribe(None).await.expect("subscribe admits before the subscriber is used");
+    assert_eq!(world.book.begins(world.id_a), 1, "subscribe took one slot");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+
+    let mut group = track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
+    group.write_frame(moq_net::Timestamp::unscaled(0), &[0x11, 0x22, 0x33, 0x44]).expect("frame");
+    let mut got = tokio::time::timeout(Duration::from_secs(8), groups.recv_group())
+        .await
+        .expect("group bound")
+        .expect("group err")
+        .expect("group");
+    let frame = tokio::time::timeout(Duration::from_secs(8), got.read_frame())
+        .await
+        .expect("frame bound")
+        .expect("frame err")
+        .expect("frame");
+    assert_eq!(frame.payload.as_ref(), &[0x11, 0x22, 0x33, 0x44]);
+    assert_eq!(world.book.begins(world.id_a), 1);
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+
+    let (_publishing_b, _track_b, _broadcast_b, _publisher_b) = connect_publisher!(&world, &world.who_b, "other", "media");
+    let (other, other_announced) = connect_reader!(&world, &world.who_b, "other");
+    let other_media = other_announced.track("media").expect("b media");
+    let _other_sub = other_media.subscribe(None).await.expect("other owner is not blocked by A's slot");
+    assert_eq!(world.book.edges(world.id_b), vec![true]);
+    assert_eq!(world.book.held(world.id_a), 1);
+
+    let (probe, probe_announced) = connect_reader!(&world, &world.who_a, "coalesced");
+    let probe_track = probe_announced.track("media").expect("probe");
+    let refused = match probe_track.subscribe(None).await {
+        Ok(_) => panic!("second session was exposed while the slot is held"),
+        Err(err) => format!("{err:?}"),
+    };
+    assert!(cancel_text(&refused), "full budget refuses before a subscriber exists: {refused}");
+    assert_eq!(world.book.begins(world.id_a), 1);
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    assert!(world.book.denied(world.id_a) >= 1);
+
+    let fetching = media.fetch_group(0, None);
+    assert_eq!(world.book.begins(world.id_a), 1, "in-flight fetch admitted before its group was exposed, and did not take a second slot");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    let mut fetched = fetching.await.expect("fetch");
+    let fetched_frame = tokio::time::timeout(Duration::from_secs(8), fetched.read_frame())
+        .await
+        .expect("fetched frame")
+        .expect("fetched err")
+        .expect("fetched");
+    assert_eq!(fetched_frame.payload.as_ref(), &[0x11, 0x22, 0x33, 0x44]);
+    assert!(poll_pending_once(fetched.read_frame()).await, "unfinished group stays pending; this read is not a cached finished handle");
+    assert_eq!(world.book.begins(world.id_a), 1, "the fetch stayed on the subscribe's slot");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+
+    // Order: drop the subscribe first. The unfinished fetch is still pending.
+    world.book.set_phase(1);
+    drop(groups);
+    assert!(poll_pending_once(fetched.read_frame()).await, "fetch read stays pending after the subscribe is dropped");
+    let (arrived, phase) = world.book.ends_arrived();
+    assert_eq!(arrived, 0, "dropping the subscribe while the fetch is in flight is not the last release (phase {phase:?})");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+
+    world.book.set_phase(2);
+    drop(fetched);
+    world.book.wait_edges(world.id_a, &[true, false]).await;
+    let (arrived, phase) = world.book.ends_arrived();
+    assert_eq!(arrived, 1);
+    assert_eq!(phase, Some(2), "the only end_pull is the fetch drop");
+    assert_eq!(world.book.ends(world.id_a), 1);
+    assert_eq!(world.book.held(world.id_a), 0);
+    drop(probe);
+    drop(other);
+    drop(reader);
+    drop(track);
+
+    // Reverse order on a new broadcast. The unfinished group above is not given a successor.
+    let (_publishing_c, mut track_c, _broadcast_c, _publisher_c) = connect_publisher!(&world, &world.who_a, "coalesced-b", "media");
+    let (reader, announced) = connect_reader!(&world, &world.who_a, "coalesced-b");
+    let media = announced.track("media").expect("media");
+    let groups = media.subscribe(None).await.expect("second subscribe");
+    assert_eq!(world.book.edges(world.id_a), vec![true, false, true]);
+    let mut group = track_c.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
+    group.write_frame(moq_net::Timestamp::unscaled(0), &[0x55]).expect("frame");
+    let fetching = media.fetch_group(0, None);
+    assert_eq!(world.book.begins(world.id_a), 2, "the new session took one slot for subscribe and fetch");
+    let mut fetched = tokio::time::timeout(Duration::from_secs(8), fetching).await.expect("fetch bound").expect("fetch");
+    let _ = tokio::time::timeout(Duration::from_secs(8), fetched.read_frame()).await.expect("frame").expect("err").expect("frame");
+    assert!(poll_pending_once(fetched.read_frame()).await, "group stays open");
+
+    world.book.set_phase(3);
+    let ends_a = world.book.ends(world.id_a);
+    drop(fetched);
+    assert_eq!(world.book.ends(world.id_a), ends_a, "dropping the fetch first is not the last release");
+    assert_eq!(world.book.edges(world.id_a), vec![true, false, true]);
+    world.book.set_phase(4);
+    drop(groups);
+    world.book.wait_edges(world.id_a, &[true, false, true, false]).await;
+    assert_eq!(world.book.ends_arrived().1, Some(4));
+    assert_eq!(world.book.held(world.id_a), 0);
+    let _ = (reader, publishing_quiet(&world));
+}
+
+fn publishing_quiet(world: &World) -> &moq_relay::shutdown::Trigger {
+    &world.relay.trigger
+}
+
+#[tokio::test]
+async fn datagram_pull_follows_the_same_name_stream_subscription() {
+    let world = world().await;
+    let publisher = moq_tokio::origin::spawn();
+    let broadcast = publisher.route("grams", moq_net::origin::RouteOptions::default()).expect("route");
+    broadcast.announce().expect("announce");
+    let track = broadcast.broadcast().create_track("audio", None).expect("stream");
+    let mut grams = broadcast
+        .broadcast()
+        .create_datagrams("audio", moq_net::datagram::Info::default())
+        .expect("datagrams");
+    let _publishing = tokio::time::timeout(
+        Duration::from_secs(8),
+        web_client().with_publisher(&publisher).connect(url_for(&world, &world.who_a)).established(),
+    )
+    .await
+    .expect("publisher")
+    .expect("publisher");
+
+    let (reader, announced) = connect_reader!(&world, &world.who_a, "grams");
+    let mut groups = announced.track("audio").expect("audio").subscribe(None).await.expect("stream subscribe");
+    assert_eq!(world.book.begins(world.id_a), 1);
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+
+    let mut group = track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
+    group.write_frame(moq_net::Timestamp::unscaled(0), &[0xA0]).expect("frame");
+    group.finish().expect("finish");
+    let mut got = tokio::time::timeout(Duration::from_secs(8), groups.recv_group())
+        .await
+        .expect("bound")
+        .expect("err")
+        .expect("group");
+    let frame = tokio::time::timeout(Duration::from_secs(8), got.read_frame()).await.expect("frame").expect("err").expect("frame");
+    assert_eq!(frame.payload.as_ref(), &[0xA0]);
+
+    let mut live = announced.datagrams("audio").expect("same-name datagrams");
+    tokio::time::timeout(Duration::from_secs(8), live.info()).await.expect("datagram info").expect("info");
+    grams.append(moq_net::Timestamp::unscaled(0), &[0xD0, 0xD1]).expect("append");
+    let got = tokio::time::timeout(Duration::from_secs(8), live.recv()).await.expect("recv").expect("err").expect("datagram");
+    assert_eq!(got.payload.as_ref(), &[0xD0, 0xD1]);
+    assert_eq!(world.book.begins(world.id_a), 1, "same-name datagrams did not take a second session slot");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+
+    let (probe, probe_announced) = connect_reader!(&world, &world.who_a, "grams");
+    let refused = match probe_announced.track("audio").expect("probe").subscribe(None).await {
+        Ok(_) => panic!("second session was exposed while the slot is held"),
+        Err(err) => format!("{err:?}"),
+    };
+    assert!(cancel_text(&refused), "{refused}");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    drop(probe);
+
+    drop(groups);
+    world.book.wait_edges(world.id_a, &[true, false]).await;
+    assert_eq!(world.book.held(world.id_a), 0, "the session slot ends with the stream subscription");
+    assert_eq!(world.book.begins(world.id_a), 1);
+    let again = tokio::time::timeout(Duration::from_secs(2), live.recv()).await;
+    assert!(again.is_err(), "a datagram read after the stream subscription dropped does not keep the pull");
+    assert_eq!(world.book.edges(world.id_a), vec![true, false]);
+    assert_eq!(world.book.begins(world.id_a), 1);
+    let (probe2, probe2_announced) = connect_reader!(&world, &world.who_a, "grams");
+    let _again_sub = probe2_announced
+        .track("audio")
+        .expect("free")
+        .subscribe(None)
+        .await
+        .expect("the slot is free while the datagram consumer is still held");
+    assert_eq!(world.book.edges(world.id_a), vec![true, false, true]);
+    drop(live);
+    assert_eq!(world.book.edges(world.id_a), vec![true, false, true], "dropping the datagram consumer adds no pull edge");
+    let _ = (reader, probe2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn shared_owner_first_and_last_operation_are_ordered_by_tickets() {
+    let world = world().await;
+    // Distinct broadcasts. Two subscribers of one name share the relay's upstream
+    // subscription, so a refused second begin can still surface a subscriber.
+    let (_publishing_a, _track_a, _broadcast_a, _publisher_a) = connect_publisher!(&world, &world.who_a, "race-a", "media");
+    let (_publishing_b, _track_b, _broadcast_b, _publisher_b) = connect_publisher!(&world, &world.who_a, "race-b", "media");
+    let (_publishing_c, _track_c, _broadcast_c, _publisher_c) = connect_publisher!(&world, &world.who_a, "race-c", "media");
+    let (_publishing_d, _track_d, _broadcast_d, _publisher_d) = connect_publisher!(&world, &world.who_a, "race-d", "media");
+    world.book.arm_race();
+
+    let mut first = spawn_racer(&world, &world.who_a, "race-a");
+    let mut second = spawn_racer(&world, &world.who_a, "race-b");
+    let parked = world.book.wait_parked(2).await;
+    assert!(parked.iter().all(|ticket| ticket.kind == Kind::Begin), "first demand parked two begins: {parked:?}");
+    assert!(!first.exposed.load(Ordering::SeqCst), "admission is still inside begin_pull; no subscriber yet");
+    assert!(!second.exposed.load(Ordering::SeqCst), "admission is still inside begin_pull; no subscriber yet");
+    assert!(!first.handle.is_finished());
+    assert!(!second.handle.is_finished());
+
+    let winner = parked[0].id;
+    let loser = parked[1].id;
+    world.book.grant(winner);
+    world.book.wait_step(winner).await;
+    world.book.grant(loser);
+    world.book.wait_step(loser).await;
+    world.book.wait_edges(world.id_a, &[true]).await;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::select! {
+            result = first.opened.wait_for(|open| *open) => { result.expect("watch"); }
+            result = second.opened.wait_for(|open| *open) => { result.expect("watch"); }
+        }
+    })
+    .await
+    .expect("the granted begin exposes one subscriber");
+    assert!(
+        first.exposed.load(Ordering::SeqCst) ^ second.exposed.load(Ordering::SeqCst),
+        "exactly one subscriber; decisions {:?}",
+        world.book.decisions()
+    );
+    let loser_is_first = !first.exposed.load(Ordering::SeqCst);
+    let loser_exposed_now = if loser_is_first {
+        first.exposed.load(Ordering::SeqCst)
+    } else {
+        second.exposed.load(Ordering::SeqCst)
+    };
+    assert!(
+        !loser_exposed_now,
+        "refused begin already exposed a subscriber; decisions {:?}",
+        world.book.decisions()
+    );
+    if loser_is_first {
+        first.handle.abort();
+    } else {
+        second.handle.abort();
+    }
+    assert_eq!(world.book.edges(world.id_a), vec![true], "the refused session adds no edge");
+    assert_eq!(world.book.begins(world.id_a), 1);
+    assert_eq!(world.book.held(world.id_a), 1);
+    // Last release, end ticket first: the slot frees, then the new begin is admitted.
+    let mut third = spawn_racer(&world, &world.who_a, "race-c");
+    if first.exposed.load(Ordering::SeqCst) {
+        first.drop_now.send(()).expect("drop winner");
+    } else {
+        second.drop_now.send(()).expect("drop winner");
+    }
+    let parked = world.book.wait_parked(2).await;
+    let end = parked.iter().find(|ticket| ticket.kind == Kind::End).expect("end ticket").id;
+    let begin = parked.iter().find(|ticket| ticket.kind == Kind::Begin).expect("begin ticket").id;
+    assert!(!third.exposed.load(Ordering::SeqCst));
+    world.book.grant(end);
+    world.book.wait_step(end).await;
+    world.book.wait_edges(world.id_a, &[true, false]).await;
+    assert_eq!(world.book.held(world.id_a), 0);
+    world.book.grant(begin);
+    world.book.wait_step(begin).await;
+    world.book.wait_edges(world.id_a, &[true, false, true]).await;
+    tokio::time::timeout(Duration::from_secs(8), third.opened.wait_for(|open| *open))
+        .await
+        .expect("end-then-begin exposes a subscriber");
+    assert!(third.exposed.load(Ordering::SeqCst), "end-then-begin admits the waiter");
+    assert_eq!(world.book.held(world.id_a), 1);
+
+    // Begin ticket first, while the slot is still held: refuse, then the end releases.
+    let mut fourth = spawn_racer(&world, &world.who_a, "race-d");
+    third.drop_now.send(()).expect("drop third");
+    let parked = world.book.wait_parked(2).await;
+    let end = parked.iter().find(|ticket| ticket.kind == Kind::End).expect("end").id;
+    let begin = parked.iter().find(|ticket| ticket.kind == Kind::Begin).expect("begin").id;
+    let edges_before = world.book.edges(world.id_a);
+    world.book.grant(begin);
+    world.book.wait_step(begin).await;
+    assert_eq!(world.book.edges(world.id_a), edges_before, "a begin that loses the full slot adds no edge");
+    assert!(!fourth.exposed.load(Ordering::SeqCst), "refused begin exposed a subscriber");
+    fourth.handle.abort();
+    world.book.grant(end);
+    world.book.wait_step(end).await;
+    world.book.wait_edges(world.id_a, &[true, false, true, false]).await;
+    assert_eq!(world.book.held(world.id_a), 0);
+    assert_eq!(world.book.ends(world.id_a), 2);
+}
+
+struct Racer {
+    exposed: Arc<AtomicBool>,
+    error: Arc<Mutex<String>>,
+    opened: tokio::sync::watch::Receiver<bool>,
+    drop_now: tokio::sync::oneshot::Sender<()>,
+    handle: tokio::task::JoinHandle<bool>,
+}
+
+fn spawn_racer(world: &World, who: &str, name: &str) -> Racer {
+    let url = url_for(world, who);
+    let exposed = Arc::new(AtomicBool::new(false));
+    let error = Arc::new(Mutex::new(String::new()));
+    let flag = Arc::clone(&exposed);
+    let err = Arc::clone(&error);
+    let name = name.to_string();
+    let (drop_now, drop_rx) = tokio::sync::oneshot::channel();
+    let (opened_tx, opened) = tokio::sync::watch::channel(false);
+    let handle = tokio::spawn(async move {
+        let reader = moq_tokio::origin::spawn();
+        let follow = reader.consume();
+        let session = tokio::time::timeout(
+            Duration::from_secs(8),
+            web_client().with_subscriber(reader).connect(url).established(),
+        )
+        .await
+        .expect("racer bound")
+        .expect("racer session");
+        let _session = session;
+        let announced = tokio::time::timeout(Duration::from_secs(8), follow.follow(&name, None).expect("follow").available())
+            .await
+            .expect("announce")
+            .expect("closed")
+            .expect("announced");
+        let track = announced.track("media").expect("media");
+        match track.subscribe(None).await {
+            Ok(subscriber) => {
+                flag.store(true, Ordering::SeqCst);
+                opened_tx.send(true).expect("opened");
+                let _ = drop_rx.await;
+                drop(subscriber);
+                true
+            }
+            Err(error) => {
+                *err.lock().expect("err") = format!("{error:?}");
+                false
+            }
+        }
+    });
+    Racer { exposed, error, opened, drop_now, handle }
+}
