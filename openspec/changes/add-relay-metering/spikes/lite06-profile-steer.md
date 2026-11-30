@@ -20,6 +20,4 @@ A session-wide refusal generation is not the active design. The historical patch
 
 An independent datagram wire demand counts as that session's pull until the demand ends. A passive local or cached handle does not. One SUBSCRIBE that carries same-name groups and datagrams counts once.
 
-The same-session gate is Idle, Admitting, Held(n), Releasing, then Idle. Held is visible only after a successful begin. The quota callback runs outside the gate and outside the model lock, and it does not re-enter. This paragraph is source preparation. The code waits until fresh advise accepts the contract amendment.
-
-Successor tests, after that advise: info-before-refusal, refusal-before-info, cached info; no new payload and no extra take; unrelated query plus another owner; bounded cleanup under repeated refusal; explicit same-session retry with one admission and one last release; datagram-only guard at the cap and below it, with new datagrams after stream teardown.
+The same-session gate follows the complete transition contract in design.md: Admitting lasts through successful begin and the completed true edge; transient contention fails closed immediately without waiters. The transition owner compensates a successful provisional reservation exactly once before Idle. End and false-edge callbacks complete before Idle. All callbacks run outside session/model locks, are bounded and non-reentrant/non-unwinding; a violation poisons the gate and closes only that session without retrying uncertain compensation. The implementation waits for fresh advise of this amendment.
