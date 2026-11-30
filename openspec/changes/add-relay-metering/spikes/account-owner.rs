@@ -5,6 +5,9 @@
 //! `owner_of_root` on the grant root `cluster::scope` already holds. It does not
 //! read a token payload and it does not use `token.label`. `charge_known` is not
 //! called. Known-N is a 32-byte object written through a real publisher.
+//!
+//! The account id is an opaque `u64` allocated from a process-owned table.
+//! The key is the full 32-byte owner. A prefix of those bytes is not an identity.
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,14 +18,80 @@ use moq_net::stats::{Flow, IssuerId, Notice, Permit, PermitIssuer, Receipt, Rese
 const KNOWN_N: u64 = 32;
 const PAYLOAD: [u8; 32] = [0xA5; 32];
 
-fn owner(byte: u8) -> String {
-    bs58::encode([byte; 32]).into_string()
+fn owner_text(raw: [u8; 32]) -> String {
+    bs58::encode(raw).into_string()
 }
 
-/// First eight bytes of the canonical 32-byte owner. Same owner, same account.
-fn account_of(owner: &str) -> u64 {
-    let raw = bs58::decode(owner).into_vec().expect("owner");
-    u64::from_be_bytes(raw[..8].try_into().unwrap())
+fn owner_bytes(text: &str) -> [u8; 32] {
+    let raw = bs58::decode(text).into_vec().expect("owner");
+    raw.as_slice().try_into().expect("32")
+}
+
+/// Process-owned map from the full 32-byte owner to an opaque account id.
+/// Same owner returns the same id. The table does not evict. It refuses when
+/// it is full or when the next id would overflow `u64`.
+struct OwnerTable {
+    cap: usize,
+    next: u64,
+    by_owner: BTreeMap<[u8; 32], u64>,
+}
+
+impl OwnerTable {
+    fn new(cap: usize) -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self {
+            cap,
+            next: 1,
+            by_owner: BTreeMap::new(),
+        }))
+    }
+
+    fn len(&self) -> usize {
+        self.by_owner.len()
+    }
+
+    fn assign(&mut self, owner: [u8; 32]) -> Option<u64> {
+        if let Some(id) = self.by_owner.get(&owner) {
+            return Some(*id);
+        }
+        if self.by_owner.len() >= self.cap {
+            return None;
+        }
+        let id = self.next;
+        self.next = self.next.checked_add(1)?;
+        self.by_owner.insert(owner, id);
+        Some(id)
+    }
+}
+
+#[test]
+fn owner_table_keeps_full_identity_and_refuses_when_full() {
+    let mut table = OwnerTable {
+        cap: 2,
+        next: 1,
+        by_owner: BTreeMap::new(),
+    };
+    let first = [0x11; 32];
+    let mut second = [0x11; 32];
+    second[31] = 0x22;
+    let third = [0x33; 32];
+    assert_eq!(&first[..8], &second[..8]);
+    assert_ne!(first, second);
+    let a = table.assign(first).expect("first");
+    let b = table.assign(second).expect("second");
+    assert_ne!(a, b);
+    assert_eq!(table.assign(first), Some(a), "same owner is retained");
+    assert_eq!(table.assign(third), None, "full table refuses");
+    assert_eq!(table.len(), 2, "a refusal does not evict");
+    assert_eq!(table.assign(second), Some(b));
+
+    table.next = u64::MAX;
+    let mut overflow = [0x44; 32];
+    overflow[0] = 0x45;
+    // Cap is already full, so widen it and show the counter itself refuses.
+    table.cap = 3;
+    assert_eq!(table.assign(overflow), None, "checked overflow refuses");
+    assert_eq!(table.len(), 2);
+    assert_eq!(table.next, u64::MAX);
 }
 
 fn sign(key: &Key, root: &str) -> String {
@@ -225,13 +294,19 @@ async fn publish(quic: std::net::SocketAddr, root: &str, token: &str, name: &str
 async fn verified_owner_is_the_account_for_real_known_n() {
     let book = Book::new();
     moq_relay::install_observer(book.clone());
-    let who_a = owner(0x11);
-    let who_b = owner(0x22);
-    let account_a = account_of(&who_a);
-    let account_b = account_of(&who_b);
+    let mut raw_a = [0x11; 32];
+    let mut raw_twin = [0x11; 32];
+    raw_twin[31] = 0x22;
+    assert_eq!(&raw_a[..8], &raw_twin[..8]);
+    assert_ne!(raw_a, raw_twin);
+    let who_a = owner_text(raw_a);
+    let who_twin = owner_text(raw_twin);
+    let table = OwnerTable::new(8);
+    let table_cb = Arc::clone(&table);
     moq_relay::set_account_of(Arc::new(move |root| {
         let (owner, _) = mjolnir_relay::owner_of_root(root).ok()?;
-        Some(account_of(&owner))
+        let raw = owner_bytes(&owner);
+        table_cb.lock().expect("owners").assign(raw)
     }));
 
     let dir = tempfile::tempdir().unwrap();
@@ -324,15 +399,27 @@ async fn verified_owner_is_the_account_for_real_known_n() {
         "assess refuses a non-canonical owner"
     );
     assert!(book.accounts().is_empty(), "assess refusal reserved nothing");
+    assert_eq!(
+        table.lock().expect("owners").len(),
+        0,
+        "a malformed root allocates no account"
+    );
     assert!(mjolnir_relay::owner_of_root("t/not-an-owner/room").is_err());
+    let (account_a, account_twin) = {
+        let mut owners = table.lock().expect("owners");
+        let account_a = owners.assign(raw_a).expect("A");
+        let account_twin = owners.assign(raw_twin).expect("twin");
+        assert_ne!(account_a, account_twin);
+        assert_eq!(owners.assign(raw_a), Some(account_a));
+        (account_a, account_twin)
+    };
     for root in [
         format!("t/{who_a}/room"),
         format!("t/{who_a}/~open/studio"),
         format!("t/{who_a}/extra/room"),
-        format!("t/{who_b}/room"),
     ] {
         let (id, _) = mjolnir_relay::owner_of_root(&root).expect("root");
-        assert_eq!(account_of(&id), if id == who_a { account_a } else { account_b });
+        assert_eq!(owner_bytes(&id), raw_a);
     }
 
     let roots = [
@@ -344,14 +431,14 @@ async fn verified_owner_is_the_account_for_real_known_n() {
         let token = sign(&signing, root);
         publish(quic, root, &token, &format!("shape-{index}")).await;
     }
-    let other = format!("t/{who_b}/room");
-    let token_b = sign(&signing, &other);
-    publish(quic, &other, &token_b, "other").await;
+    let other = format!("t/{who_twin}/room");
+    let token_twin = sign(&signing, &other);
+    publish(quic, &other, &token_twin, "other").await;
 
     let landed = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let ready = known(&book.notes(account_a, false)) >= 3
-                && known(&book.notes(account_b, false)) >= 1;
+                && known(&book.notes(account_twin, false)) >= 1;
             if ready {
                 break;
             }
@@ -366,17 +453,22 @@ async fn verified_owner_is_the_account_for_real_known_n() {
     );
 
     let ingress_a = book.notes(account_a, false);
-    let ingress_b = book.notes(account_b, false);
+    let ingress_twin = book.notes(account_twin, false);
     assert_eq!(known(&ingress_a), 3, "three root shapes share owner A: {ingress_a:?}");
-    assert_eq!(known(&ingress_b), 1, "owner B traffic is its own account: {ingress_b:?}");
+    assert_eq!(
+        known(&ingress_twin),
+        1,
+        "a distinct owner that shares the first eight bytes is its own account: {ingress_twin:?}"
+    );
     assert!(
-        book.accounts().iter().all(|id| *id == account_a || *id == account_b),
+        book.accounts().iter().all(|id| *id == account_a || *id == account_twin),
         "accounts {:?} are only the verified owners",
         book.accounts()
     );
+    assert_eq!(table.lock().expect("owners").len(), 2, "no other owner was allocated");
     let released = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            if admission.counts(&who_a).sessions == 0 && admission.counts(&who_b).sessions == 0 {
+            if admission.counts(&who_a).sessions == 0 && admission.counts(&who_twin).sessions == 0 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -385,9 +477,9 @@ async fn verified_owner_is_the_account_for_real_known_n() {
     .await;
     assert!(
         released.is_ok(),
-        "setup guards did not release: A={} B={}",
+        "setup guards did not release: A={} twin={}",
         admission.counts(&who_a).sessions,
-        admission.counts(&who_b).sessions
+        admission.counts(&who_twin).sessions
     );
     trigger.start();
 }
