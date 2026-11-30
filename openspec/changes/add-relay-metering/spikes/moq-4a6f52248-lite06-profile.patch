@@ -1,0 +1,57 @@
+diff -ruN rs/moq-relay/src/lib.rs rs/moq-relay/src/lib.rs
+--- rs/moq-relay/src/lib.rs	2026-11-30 00:00:00.000000000 -0800
++++ rs/moq-relay/src/lib.rs	2026-11-30 00:00:01.000000000 -0800
+@@ -36,2 +36,3 @@
+ pub use observe::set_account_of;
++pub use observe::{account_session, last_account, lite06_only, set_lite06_only};
+ #[cfg(feature = "spike-fixture")]
+diff -ruN rs/moq-relay/src/observe.rs rs/moq-relay/src/observe.rs
+--- rs/moq-relay/src/observe.rs	2026-11-30 00:00:00.000000000 -0800
++++ rs/moq-relay/src/observe.rs	2026-11-30 00:00:01.000000000 -0800
+@@ -46,3 +46,32 @@
+ 		None => Ok(fallback()),
+ 	}
+ }
++
++static LITE06_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// Full-meter profile switch. Off leaves version negotiation untouched.
++/// On, a relay loaded after the switch accepts only moq-lite-06.
++pub fn set_lite06_only(on: bool) {
++	LITE06_ONLY.store(on, std::sync::atomic::Ordering::SeqCst);
++}
++
++/// Whether [`set_lite06_only`] is on. Read at WebTransport load and at each Iroh handshake.
++pub fn lite06_only() -> bool {
++	LITE06_ONLY.load(std::sync::atomic::Ordering::SeqCst)
++}
++
++static LAST_ACCOUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
++/// Account id from the latest [`account_session`] result. Zero means the fallback session.
++pub fn last_account() -> u64 {
++	LAST_ACCOUNT.load(std::sync::atomic::Ordering::SeqCst)
++}
++
++/// The observer session for `root`, or `Err` when the installed map refuses it.
++/// No book still returns the fallback session and does not invent an account.
++pub fn account_session(root: &str) -> Result<Session, ()> {
++	session(root, Session::default).map(|stats| {
++		LAST_ACCOUNT.store(stats.account(), std::sync::atomic::Ordering::SeqCst);
++		stats
++	}).map_err(|_| ())
++}
+diff -ruN rs/moq-relay/src/relay.rs rs/moq-relay/src/relay.rs
+--- rs/moq-relay/src/relay.rs	2026-11-30 00:00:00.000000000 -0800
++++ rs/moq-relay/src/relay.rs	2026-11-30 00:00:01.000000000 -0800
+@@ -187,6 +187,10 @@
+ 		if served.is_some() {
+ 			listen.tls = Default::default();
+ 		}
++		if crate::observe::lite06_only() {
++			let version: moq_net::Version = "moq-lite-06".parse().expect("moq-lite-06");
++			listen.version = vec![version];
++		}
+ 
+ 		// Shared by whichever tokio listener serves QUIC, so one feed and one set of
+ 		// counters covers every worker.
