@@ -1,0 +1,65 @@
+diff -ruN rs/moq-relay/src/connection.rs rs/moq-relay/src/connection.rs
+--- rs/moq-relay/src/connection.rs	2026-11-29 14:44:26
++++ rs/moq-relay/src/connection.rs	2026-11-30 07:20:00
+@@ -499,6 +499,11 @@
+ 	}
+ 	// Keep `serving`, the registration, and the setup guard until the end report
+ 	// finishes. Lease close inside the select is not this return.
++	// Spike seam: lease is already closed. Pause here, before the report await
++	// and the guard drop, so a poll_closed probe can be acknowledged while the
++	// Admission session is still held.
++	#[cfg(feature = "spike-fixture")]
++	crate::setup_hold::pause_before_report().await;
+ 	reported.await;
+ 	crate::setup_hold::note_report_held();
+ 	drop(hold);
+diff -ruN rs/moq-relay/src/lib.rs rs/moq-relay/src/lib.rs
+--- rs/moq-relay/src/lib.rs	2026-11-29 14:44:26
++++ rs/moq-relay/src/lib.rs	2026-11-30 07:20:00
+@@ -35,6 +35,8 @@
+ mod observe;
+ mod slots;
+ pub use setup_hold::{AdmitFail, AdmitRoot, SetupHold, clear_report_held, no_hold, report_held, set_report_hook};
++#[cfg(feature = "spike-fixture")]
++pub use setup_hold::{arm_report_pause, release_report_pause, report_pause_watch};
+ pub use observe::install as install_observer;
+ pub use slots::{Guard, canonical_owner, count as slot_count};
+ #[cfg(feature = "spike-fixture")]
+diff -ruN rs/moq-relay/src/setup_hold.rs rs/moq-relay/src/setup_hold.rs
+--- rs/moq-relay/src/setup_hold.rs	2026-11-29 14:44:26
++++ rs/moq-relay/src/setup_hold.rs	2026-11-30 07:20:00
+@@ -54,3 +54,34 @@
+ pub fn set_report_hook(hook: Arc<dyn Fn() + Send + Sync>) {
+ 	*REPORT_HOOK.lock().expect("report hook") = Some(hook);
+ }
++
++static PAUSE: AtomicBool = AtomicBool::new(false);
++static REACHED: Mutex<Option<tokio::sync::watch::Sender<bool>>> = Mutex::new(None);
++static RELEASE: tokio::sync::Notify = tokio::sync::Notify::const_new();
++
++/// Arm the one pause before the end-report await. Off unless the test calls this.
++pub fn arm_report_pause() {
++	let (tx, _) = tokio::sync::watch::channel(false);
++	*REACHED.lock().expect("pause") = Some(tx);
++	PAUSE.store(true, Ordering::SeqCst);
++}
++
++pub fn report_pause_watch() -> tokio::sync::watch::Receiver<bool> {
++	REACHED.lock().expect("pause").as_ref().expect("report pause armed").subscribe()
++}
++
++pub fn release_report_pause() {
++	PAUSE.store(false, Ordering::SeqCst);
++	RELEASE.notify_waiters();
++}
++
++/// Reached after lease close and transport close, before `reported.await` and the guard drop.
++pub async fn pause_before_report() {
++	if !PAUSE.swap(false, Ordering::SeqCst) {
++		return;
++	}
++	if let Some(tx) = REACHED.lock().expect("pause").as_ref() {
++		let _ = tx.send(true);
++	}
++	RELEASE.notified().await;
++}
