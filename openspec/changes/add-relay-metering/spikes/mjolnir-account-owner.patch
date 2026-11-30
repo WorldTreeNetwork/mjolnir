@@ -1,0 +1,7 @@
+diff -ruN native/mjolnir_relay/src/lib.rs native/mjolnir_relay/src/lib.rs
+--- native/mjolnir_relay/src/lib.rs	2026-11-30 00:00:00.000000000 -0800
++++ native/mjolnir_relay/src/lib.rs	2026-11-30 00:00:01.000000000 -0800
+@@ -27,2 +27,2 @@
+-pub use admission::{Admission, AdmitError, Guard, Limits, Mode};
++pub use admission::{Admission, AdmitError, Guard, Limits, Mode, owner_of_root};
+ pub use iroh_sessions::IrohSessions;

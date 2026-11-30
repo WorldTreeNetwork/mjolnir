@@ -1,0 +1,100 @@
+diff -ruN rs/moq-net/src/stats.rs rs/moq-net/src/stats.rs
+--- rs/moq-net/src/stats.rs	2026-11-30 00:00:00.000000000 -0800
++++ rs/moq-net/src/stats.rs	2026-11-30 00:00:01.000000000 -0800
+@@ -1924,6 +1924,17 @@
+ 			pull_ops: Arc::new(AtomicUsize::new(0)),
+ 		}
+ 	}
++
++	/// Same observer as [`Self::observer`], with the account the caller already verified.
++	/// Does not allocate [`NEXT_ACCOUNT`].
++	pub fn observer_account(hook: Arc<dyn Reserve>, account: u64) -> Self {
++		Self {
++			inner: None,
++			hook: Some(hook),
++			account,
++			pull_ops: Arc::new(AtomicUsize::new(0)),
++		}
++	}
+ 
+ 	/// Account bound into permits reserved through this session.
+ 	pub fn account(&self) -> u64 {
+diff -ruN rs/moq-relay/src/cluster.rs rs/moq-relay/src/cluster.rs
+--- rs/moq-relay/src/cluster.rs	2026-11-30 00:00:00.000000000 -0800
++++ rs/moq-relay/src/cluster.rs	2026-11-30 00:00:01.000000000 -0800
+@@ -1645,11 +1645,18 @@
+ 			)));
+ 		}
+ 
+-		let stats = crate::observe::session(|| {
++		let stats = match crate::observe::session(token.root.as_str(), || {
+ 			self.stats
+ 				.tier(token.tier.clone())
+ 				.session(moq_net::stats::SessionInfo::new(&token.label))
+-		});
++		}) {
++			Ok(stats) => stats,
++			Err(crate::observe::Unmapped) => {
++				return Err(auth::Error::Forbidden(
++					"root is not a verified owner".into(),
++				));
++			}
++		};
+ 		tracing::info!(transport = %request.transport, ?request.role, tier = %token.tier, root = ?token.root,
+ 			publish = ?publisher.as_ref().map(origin::Producer::allowed),
+ 			subscribe = ?subscriber.as_ref().map(origin::Producer::allowed),
+diff -ruN rs/moq-relay/src/lib.rs rs/moq-relay/src/lib.rs
+--- rs/moq-relay/src/lib.rs	2026-11-30 00:00:00.000000000 -0800
++++ rs/moq-relay/src/lib.rs	2026-11-30 00:00:01.000000000 -0800
+@@ -35,6 +35,7 @@
+ mod observe;
+ mod slots;
+ pub use setup_hold::{AdmitFail, AdmitRoot, SetupHold, clear_report_held, no_hold, report_held, set_report_hook};
++pub use observe::set_account_of;
+ #[cfg(feature = "spike-fixture")]
+ pub use setup_hold::{arm_report_pause, release_report_pause, report_pause_watch};
+ pub use observe::install as install_observer;
+diff -ruN rs/moq-relay/src/observe.rs rs/moq-relay/src/observe.rs
+--- rs/moq-relay/src/observe.rs	2026-11-30 00:00:00.000000000 -0800
++++ rs/moq-relay/src/observe.rs	2026-11-30 00:00:01.000000000 -0800
+@@ -17,11 +17,35 @@
+ 	*installed().lock().expect("observer") = Some(hook);
+ }
+ 
+-/// `fallback` runs only when no book is installed. A book never builds the registry session
+-/// it would then drop.
+-pub(crate) fn session(fallback: impl FnOnce() -> Session) -> Session {
++/// Maps a verified grant root to the account the external book should charge.
++/// `None` is fail-closed: the session is not given a synthetic account.
++pub type AccountOf = std::sync::Arc<dyn Fn(&str) -> Option<u64> + Send + Sync>;
++
++fn account_of() -> &'static Mutex<Option<AccountOf>> {
++	static CELL: OnceLock<Mutex<Option<AccountOf>>> = OnceLock::new();
++	CELL.get_or_init(|| Mutex::new(None))
++}
++
++/// Install the verified-root account map. Absent, an installed book still uses
++/// [`Session::observer`] and its synthetic account. Present, `None` refuses the session.
++pub fn set_account_of(map: AccountOf) {
++	*account_of().lock().expect("account") = Some(map);
++}
++
++/// The verified root did not map to an account. No observer session is built.
++pub(crate) struct Unmapped;
++
++/// `fallback` runs only when no book is installed.
++/// A mapped book uses [`Session::observer_account`]. An unmapped root returns [`Unmapped`].
++pub(crate) fn session(root: &str, fallback: impl FnOnce() -> Session) -> Result<Session, Unmapped> {
+ 	match installed().lock().expect("observer").clone() {
+-		Some(hook) => Session::observer(hook),
+-		None => fallback(),
++		Some(hook) => match account_of().lock().expect("account").clone() {
++			Some(map) => match map(root) {
++				Some(account) => Ok(Session::observer_account(hook, account)),
++				None => Err(Unmapped),
++			},
++			None => Ok(Session::observer(hook)),
++		},
++		None => Ok(fallback()),
+ 	}
+ }
