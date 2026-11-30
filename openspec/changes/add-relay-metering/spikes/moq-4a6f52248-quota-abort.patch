@@ -1,0 +1,198 @@
+--- rs/moq-net/src/stats.rs
++++ rs/moq-net/src/stats.rs
+@@ -1336,6 +1336,7 @@
+ 		Session {
+ 			hook: None,
+ 			account: 0,
++			abort: AbortSlot::default(),
+ 			pull_ops: Arc::new(AtomicUsize::new(0)),
+ 			inner: Some(SendCell::new(Arc::new(SessionInner {
+ 				registry: self.stats.clone(),
+@@ -1836,7 +1837,77 @@
+ 		self.hook.end_pull(self.account);
+ 		if self.ops.fetch_sub(1, Ordering::SeqCst) == 1 {
+ 			self.hook.session_pull(self.account, false);
++		}
++	}
++}
++
++/// Weak close for one protocol session. The stats session stores only [`AbortSlot`].
++/// The connection keeps the strong [`SessionGate`] until supervision ends.
++#[derive(Clone)]
++pub struct AbortSlot {
++	inner: Arc<Mutex<AbortTarget>>,
++}
++
++#[cfg(feature = "async")]
++type AbortTarget = Weak<SessionGate>;
++#[cfg(not(feature = "async"))]
++struct AbortTarget;
++
++impl Default for AbortSlot {
++	fn default() -> Self {
++		Self { inner: Arc::new(Mutex::new(AbortSlot::empty())) }
++	}
++}
++
++impl AbortSlot {
++	#[cfg(feature = "async")]
++	fn empty() -> AbortTarget {
++		Weak::new()
++	}
++
++	#[cfg(not(feature = "async"))]
++	fn empty() -> AbortTarget {
++		AbortTarget
++	}
++
++	#[cfg(feature = "async")]
++	fn arm(&self, gate: &Arc<SessionGate>) {
++		*self.inner.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(gate);
++	}
++
++	#[cfg(feature = "async")]
++	fn fire(&self) {
++		if let Some(gate) = self.inner.lock().unwrap_or_else(PoisonError::into_inner).upgrade() {
++			gate.fire();
++		}
++	}
++}
++
++/// Strong handle for [`crate::Session::abort`]. Idempotent. Does not hold the observer.
++#[cfg(feature = "async")]
++pub struct SessionGate {
++	session: crate::Session,
++	fired: AtomicBool,
++}
++
++#[cfg(feature = "async")]
++impl SessionGate {
++	/// Arm `stats` with a weak handle and return the strong gate.
++	pub fn hold(stats: &Session, session: &crate::Session) -> Arc<Self> {
++		let gate = Arc::new(Self {
++			session: session.clone(),
++			fired: AtomicBool::new(false),
++		});
++		stats.abort.arm(&gate);
++		gate
++	}
++
++	/// Close this protocol session once. Later refuses are no-ops.
++	pub fn fire(&self) {
++		if self.fired.swap(true, Ordering::SeqCst) {
++			return;
+ 		}
++		self.session.abort(crate::Error::Cancel);
+ 	}
+ }
+ 
+@@ -1858,6 +1929,8 @@
+ 	account: u64,
+ 	/// Confirmed pull operations. The hook's session callback runs on the 0↔1 edges.
+ 	pull_ops: Arc<AtomicUsize>,
++	/// Weak close of the protocol session these meters belong to. Empty until armed.
++	abort: AbortSlot,
+ }
+ 
+ /// Which peak a [`Session::hold`] raises.
+@@ -1931,6 +2004,7 @@
+ 			inner: None,
+ 			hook: Some(hook),
+ 			account: NEXT_ACCOUNT.fetch_add(1, Ordering::Relaxed),
++			abort: AbortSlot::default(),
+ 			pull_ops: Arc::new(AtomicUsize::new(0)),
+ 		}
+ 	}
+@@ -1942,6 +2016,7 @@
+ 			inner: None,
+ 			hook: Some(hook),
+ 			account,
++			abort: AbortSlot::default(),
+ 			pull_ops: Arc::new(AtomicUsize::new(0)),
+ 		}
+ 	}
+@@ -2216,6 +2291,8 @@
+ 	/// Kept alive with the meter. The last clone drops the fetch pull. Not read by name.
+ 	#[allow(dead_code)]
+ 	pull: Option<Arc<Pull>>,
++	/// Same slot the stats session arms. Cloned, not snapshotted.
++	abort: AbortSlot,
+ }
+ 
+ impl MeterTail {
+@@ -2224,6 +2301,7 @@
+ 		hook: Option<Arc<dyn Reserve>>,
+ 		account: u64,
+ 		pull: Option<Arc<Pull>>,
++		abort: AbortSlot,
+ 	) -> Option<Arc<Self>> {
+ 		if traffic.is_none() && hook.is_none() && pull.is_none() {
+ 			None
+@@ -2233,6 +2311,7 @@
+ 				hook,
+ 				account,
+ 				pull,
++				abort,
+ 			}))
+ 		}
+ 	}
+@@ -2288,11 +2367,11 @@
+ 		let Some(pull) = pull else {
+ 			return self;
+ 		};
+-		let (traffic, hook, account) = match &self.tail {
+-			Some(tail) => (tail.traffic.clone(), tail.hook.clone(), tail.account),
+-			None => (None, None, 0),
++		let (traffic, hook, account, abort) = match &self.tail {
++			Some(tail) => (tail.traffic.clone(), tail.hook.clone(), tail.account, tail.abort.clone()),
++			None => (None, None, 0, AbortSlot::default()),
+ 		};
+-		self.tail = MeterTail::new(traffic, hook, account, Some(pull));
++		self.tail = MeterTail::new(traffic, hook, account, Some(pull), abort);
+ 		self
+ 	}
+ 
+@@ -2362,6 +2441,11 @@
+ 		}
+ 		if let Some(hook) = self.hook() {
+ 			hook.refuse(self.account());
++		}
++		// The model lock is already dropped by the caller. Fire only this session.
++		#[cfg(feature = "async")]
++		if let Some(tail) = &self.tail {
++			tail.abort.fire();
+ 		}
+ 	}
+ 
+@@ -2670,7 +2754,7 @@
+ 			.map(|inner| inner.traffic.clone());
+ 		Meter {
+ 			counters,
+-			tail: MeterTail::new(traffic, self.session.hook.clone(), self.session.account, None),
++			tail: MeterTail::new(traffic, self.session.hook.clone(), self.session.account, None, self.session.abort.clone()),
+ 			side: self.side,
+ 			delegated: self.billed,
+ 		}
+--- rs/moq-relay/src/connection.rs
++++ rs/moq-relay/src/connection.rs
+@@ -166,6 +166,7 @@
+ 		//
+ 		// moq-net defaults the unset side to a fresh no-op origin, which is fine for a
+ 		// publish-only or subscribe-only session.
++		let abort_stats = stats.clone();
+ 		let mut request = request.with_stats(stats).with_limits(lifecycle.cluster.limits(&lease));
+ 		if let Some(subscriber) = subscriber {
+ 			request = request.with_publisher(subscriber);
+@@ -227,9 +228,11 @@
+ 		// spawned driver's panic still surfaces here, so it cannot look like cancellation.
+ 		// Mapped, not awaited in an async block, which would hold a second copy of the
+ 		// session's state beside the one `supervise` holds.
++		let gate = moq_net::stats::SessionGate::hold(&abort_stats, &session);
+ 		Ok(
+ 			futures::future::join(supervise(session, lease, serving, registration, hold), R::drive(driver))
+-				.map(|(result, driven)| {
++				.map(move |(result, driven)| {
++					drop(gate);
+ 					driven?;
+ 					result
+ 				})
