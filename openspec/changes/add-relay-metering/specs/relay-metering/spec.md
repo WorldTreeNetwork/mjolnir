@@ -83,7 +83,11 @@ A session SHALL be one admitted WebTransport or Iroh connection on the relay, in
 
 The new connection SHALL be refused with `tenant_limited` when the count would exceed `MJOLNIR_RELAY_MAX_SESSIONS`. Connections already admitted SHALL stay up. Closing one session SHALL NOT abort a shared origin or another tenant's connection.
 
-A pull SHALL be one session that holds any subscribe or any in-flight fetch, including a datagram subscription and a coalesced fetch. Ending the last subscribe SHALL NOT free the pull while a fetch from that session remains, and the reverse SHALL also hold. The check SHALL fail before the subscribe or fetch is exposed. A refusal SHALL leave the publisher session up. A datagram producer insert SHALL NOT be a pull. WebTransport session admission SHALL be a fallible context carried from the verified grant into supervision, reserved before SETUP OK, and released once by a `Drop` guard. One `on_end` callback SHALL NOT be the reservation. Pending setup SHALL consume a session slot.
+A pull SHALL be one relay session holding any admitted active wire SUBSCRIBE or in-flight FETCH, including an independent datagram subscription and a coalesced fetch. A lite-06 SUBSCRIBE that carries same-name groups and datagrams SHALL count once. A passive cached or local consumer with no active wire demand SHALL NOT extend the pull. Ending the last admitted subscribe SHALL NOT free the pull while a fetch from that session remains, and the reverse SHALL also hold. The last admitted operation SHALL release the slot exactly once.
+
+"Exposed" SHALL mean an admitted relay serving operation and every payload handoff of that operation. Admission SHALL precede both. A pending client-local Subscriber and immutable TRACK_INFO SHALL NOT be a positive admission acknowledgement and MAY exist before refusal is observed. Track metadata access SHALL remain under the existing authorization rules.
+
+Refusal of one request SHALL be terminal Unauthorized before that request delivers any new payload. The refusal SHALL NOT close the connection, SHALL NOT poison an unrelated info query or another owner, and SHALL NOT be propagated by a session-wide generation. A later explicit attempt on the same still-open session SHALL be able to succeed after capacity returns. Cached bytes from earlier admitted work SHALL stay distinct from new bytes of a refused request. A datagram producer insert SHALL NOT by itself be a pull. An independently active datagram wire demand SHALL hold the session pull until that demand ends. WebTransport session admission SHALL be a fallible context carried from the verified grant into supervision, reserved before SETUP OK, and released once by a `Drop` guard. One `on_end` callback SHALL NOT be the reservation. Pending setup SHALL consume a session slot. The published lite-06 messages SHALL stay unchanged. No proprietary field is added to them.
 
 The edge SHALL NOT add a second session count or a second byte count for that same relay connection.
 
@@ -97,8 +101,33 @@ The edge SHALL NOT add a second session count or a second byte count for that sa
 #### Scenario: Pull cap does not drop the publisher
 - GIVEN owner A is at the pull cap
 - WHEN a new subscribe from A arrives on a session that is not already a pull
-- THEN the subscribe is rejected
+- THEN that request ends with terminal Unauthorized before any new payload from it
+- AND the connection stays up
 - AND A's publish session stays connected
+- AND an unrelated pending info query on that session still completes
+- AND owner B's subscribe is admitted
+
+#### Scenario: Info order and cached info
+- GIVEN owner A is at the pull cap and the track's TRACK_INFO is already cached
+- WHEN the refused subscribe is resumed after TRACK_INFO-before-refusal, refusal-before-info, and cached-info-before-attempt
+- THEN each schedule reports terminal Unauthorized
+- AND the refused request delivers no new payload and takes no extra pull
+- AND a local pending Subscriber is not treated as admission
+
+#### Scenario: Explicit same-session retry
+- GIVEN a refused subscribe left the session open and the holder then released the slot
+- WHEN the same track is explicitly retried on that session
+- THEN the retry is admitted once, delivers new payload, and releases once on the last drop
+- AND repeated refusals do not retain an unbounded request or name tombstone
+
+#### Scenario: Independent datagram wire demand
+- GIVEN owner A is at the pull cap
+- WHEN a datagram-only wire SUBSCRIBE is the active demand
+- THEN it is refused before receive or send
+- AND a passive local datagram handle does not hold the slot
+- WHEN the cap has room and that wire demand is admitted
+- THEN new datagrams still arrive after the stream subscriber is gone
+- AND the pull count includes that demand until it ends
 
 #### Scenario: Rejected setup takes no slot
 - GIVEN owner A is one under the session cap

@@ -1,8 +1,14 @@
 # Pull slot lifetime on negotiated lite-06
 
+## Parent option 1 supersedes the wire-change stop
+
+Assessment `85245099` option 1 is the parent decision. The active contract is the amendment in `design.md`, `specs/relay-metering/spec.md`, `proposal.md`, `tasks.md`, and `spikes/lite06-profile-steer.md`. Exposed means admitted relay service and payload. A pending local Subscriber and TRACK_INFO are not a positive acknowledgement. No new lite-06 field and no pin move. The session-generation strategy is historical only. Patch `moq-4a6f52248-pull-refusal.patch` (`9efab972…`) is preserved and is not the active design. R1 implementation waits for fresh advise of that amendment. R2's state machine is specified. Its code is not landed under the unaccepted clarification.
+
+The paragraphs below through "Choice, not built" are the withdrawn `cf6dfc58` stop. They are not the current decision.
+
 ## Stop after review 0d01c54c (R1 needs a wire choice)
 
-Review commit `0d01c54c` (`reviews/review4c2bcff2.md`) sends `4c2bcff2` back. R1 and R2 are genuine. No successor patch was built. No Framework job ran. `subscribe_refused_gen` stays only inside the sent-back patch `9efab972…`. Another session-wide counter will not be added. Frozen pull-slot, quota-abort, fetch-Unauthorized, and weak-abort bytes stay as they are. `design.md` and `specs/relay-metering/spec.md` were not edited.
+Review commit `0d01c54c` (`reviews/review4c2bcff2.md`) sends `4c2bcff2` back. R1 and R2 are genuine. No successor patch was built. No Framework job ran. `subscribe_refused_gen` stays only inside the sent-back patch `9efab972…`. Another session-wide counter will not be added. Frozen pull-slot, quota-abort, fetch-Unauthorized, and weak-abort bytes stay as they are. At that commit, `design.md` and `specs/relay-metering/spec.md` had not yet been amended.
 
 R1 cannot be repaired inside this pin's lite-06 messages. `lite::Track` is `{broadcast, instance, node, track}` and is documented as one info reply reused across every SUBSCRIBE and FETCH. `Subscribe.id` exists only on SUBSCRIBE. Lite-05+ writes no SUBSCRIBE_OK: `Establish::poll` returns success as soon as the SUBSCRIBE bytes are flushed (`subscriber.rs` `has_track_stream` arm), and `Pipelined::poll` then stays `Pending` for the life of a healthy stream. `TrackServeRun` resolves the subscriber when TRACK_INFO is `Ready` while that pipelined poll is still `Pending` (`subscriber.rs` 11569–11612). A refusal is a later reset of a different stream. A generation check after `poll_info` already returned cannot recall that reply. Holding every TRACK_INFO until some same-name SUBSCRIBE arrives would stall a standalone info query, which this stream is specified to serve without subscribing. That pairing is the repair, and it is a wire change.
 

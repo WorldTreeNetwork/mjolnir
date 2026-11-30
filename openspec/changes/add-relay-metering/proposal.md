@@ -12,6 +12,8 @@ The bead assumed counters would go to the typed log. ADR 0010 is an application 
 
 Review `0f2cd346` of `5a9653cc` sent the contract back. Review of `8c8ebe42` accepted the negative public-hook proof and sent the boundary back. This revision names the reservation, settlement, datagram, admission, mint, and export rules from that review. It does not implement them. The positive hook is still unproved. An isolated scratch probe is allowed after this amendment is accepted. It is not a production pin change.
 
+Parent decision on assessment `85245099`, option 1, recorded for fresh advise before any R1 implementation. Pull exposure means admitted relay service and payload. A pending local Subscriber and TRACK_INFO are not a positive acknowledgement. One over-cap request ends with terminal Unauthorized before any new payload from that request. Unrelated queries and other owners stay up. The same session can explicitly retry after capacity returns. Metadata authorization is unchanged. An independent datagram wire demand counts as a pull. A passive local handle does not. The active design does not use a session-wide refusal generation. The historical refusal patch stays as evidence. Lite-06 gains no proprietary field and the pin does not move. R2's session gate may be prepared as a state machine. Its code does not land until this clarification is accepted.
+
 ## What
 
 - **Identity.** The tenant is the canonical owner in the verified moq-auth root, the same owner `Mjolnir.Relay.Mint` puts in `t/<owner>/...` from `sub`. No second authenticator, no `x-owner-id`, no body `owner_id`.
@@ -37,7 +39,7 @@ No new UI because limits are host configuration and a refusal the client already
 
 - **Limits off (default):** mint, join, publish, and subscribe behave as they do now.
 - **Owner over the mint rate:** `429` `mint_limited` before a key read. A second owner still mints. A broken signer consumes failure-attempt credit (`429 mint_attempt_limited` when depleted); concurrent work hits `503 mint_busy`. Failed attempts refund success credit once.
-- **Owner over sessions or pulls:** the new session or subscribe is refused. Sessions already up stay up, including another tenant's. The publisher stays up when only the subscribe is over the pull cap.
+- **Owner over sessions or pulls:** the new session or subscribe is refused with terminal Unauthorized before any new payload from that request. A pending local Subscriber or cached TRACK_INFO is not admission. Sessions already up stay up, including another tenant's and an unrelated info query. The publisher stays up when only the subscribe is over the pull cap. After the holder releases, an explicit retry on the same session can be admitted. An independent datagram wire subscription counts. A passive local datagram handle does not.
 - **Owner over the payload bucket:** the session whose reserve does not fit is closed after the chunk is dropped, not charged. Other sessions of that owner stay up until their own reserve fails.
 - **Owner table full:** a new owner is refused. Existing owners keep their residue.
 

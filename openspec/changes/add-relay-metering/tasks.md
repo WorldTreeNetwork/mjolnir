@@ -19,3 +19,10 @@ Amended after review `2026-11-28-8c8ebe42-advise.md`. Do not edit relay product,
 - [ ] Include accepted boundary cases in staged implementation tests; positive hook spike remains mandatory before payload/pull product work.
 
 - [ ] Test MAX_OWNERS 1 and 4096 accepted; 0, 4097, noninteger refused in relay startup and mint per-call configuration, preserving last-valid outstanding reservations.
+
+- [ ] Fresh advise of the option-1 pull clarification (assessment `85245099`) before any R1 implementation. Docs only until that advise accepts. No new lite-06 field and no pin move.
+- [ ] After that accept, prove R1 on the existing wire: TRACK_INFO-before-refusal, refusal-before-info, and cached-info-before-attempt. Each resumes to terminal Unauthorized, delivers no new payload, and takes no extra pull. A pending local Subscriber is not admission.
+- [ ] Same proof keeps an unrelated pending info query, already admitted work, and another owner alive. Same-name coalesced demand does not poison the other attempt or serve the refused one. Unauthorized does not enter Retry::Same. Repeated refusal stays bounded. No per-name tombstone.
+- [ ] Same proof releases the holder and explicitly retries the same track on the same open session: one admission, real new payload, one last release.
+- [ ] R2, only after this clarification is accepted: land the same-session Idle / Admitting / Held(n) / Releasing gate. Two first operations, both admitted and refused, and last-drop against a new begin, on one session. No model lock across the quota callback. No code lands under the unaccepted clarification. State-machine prep in the design is allowed now.
+- [ ] R3 datagram guard on each supported datagram-only serving path, including Pending and NotFound fallback, before receive or send. Count an independent wire demand. Do not count a passive local handle. New datagrams after stream teardown while that wire demand remains. One count when one SUBSCRIBE carries groups and datagrams.
