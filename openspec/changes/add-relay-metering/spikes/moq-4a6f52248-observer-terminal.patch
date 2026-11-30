@@ -1,0 +1,58 @@
+diff -ruN rs/moq-net/src/hook_spike.rs rs/moq-net/src/hook_spike.rs
+--- rs/moq-net/src/hook_spike.rs	2026-11-30 00:00:00.000000000 -0800
++++ rs/moq-net/src/hook_spike.rs	2026-11-30 00:00:01.000000000 -0800
+@@ -1335,6 +1335,9 @@
+ 	pub fn settled(&self) -> u64 {
+ 		self.book.lock().expect("book").settled_total
+ 	}
++	pub fn released(&self) -> u64 {
++		self.book.lock().expect("book").released_total
++	}
+ 	pub fn debt(&self) -> u64 {
+ 		self.book.lock().expect("book").debt
+ 	}
+@@ -1803,4 +1806,44 @@
+ 	fn poll_closed(&self, _: &kio::Waiter) -> Poll<Result<(), Self::Error>> {
+ 		Poll::Ready(Ok(()))
+ 	}
+ }
++
++/// A real [`Writer`] terminal whose acknowledgement is still held.
++///
++/// [`HeldWrite::deliver`] flips the scripted pipe gate. That gate is the same
++/// budget seam as `multi_chunk_remainder`: fault injection, not a live QUIC window.
++pub struct HeldWrite {
++	terminal: crate::coding::Terminal<Pipe>,
++	ack: Arc<AtomicU8>,
++}
++
++impl HeldWrite {
++	pub fn poll(&mut self) -> Poll<bool> {
++		self.terminal.poll(&kio::Waiter::noop())
++	}
++
++	/// Let the scripted pipe report delivery. Does not settle the book itself.
++	pub fn deliver(&self) {
++		self.ack.store(1, Ordering::SeqCst);
++	}
++}
++
++impl Accounts {
++	/// Reserve, write, and flush exactly `n` egress bytes on this book.
++	///
++	/// The [`Writer`] becomes a [`Terminal`] before its drop can reset the stream.
++	/// The local observer session is dropped here. The terminal still owns the rows.
++	pub fn charge_known(&self, n: usize) -> HeldWrite {
++		let ack = Arc::new(AtomicU8::new(0));
++		let session = Session::observer(self.adapter());
++		let mut writer = Writer::new(Pipe::budget(n, ack.clone()), crate::lite::Version::Lite05);
++		writer.bill(session.hook_meter());
++		assert!(writer.frame(n as u64), "known-N reserve");
++		writer.buffer_raw(&vec![0xA5; n]);
++		assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++		assert_eq!(writer.written(), n as u64, "the pipe took the whole known-N");
++		let terminal = writer.into_terminal();
++		drop(session);
++		HeldWrite { terminal, ack }
++	}
++}
