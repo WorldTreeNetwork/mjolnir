@@ -338,9 +338,9 @@ impl Reserve for Book {
             if inner.turn == Some(id) {
                 break;
             }
-            let (guard, status) = tokio::task::block_in_place(|| {
-                self.cv.wait_timeout(inner, Duration::from_secs(8)).expect("race")
-            });
+            // A blocking wait, not block_in_place. Re-entering this poll switches the
+            // subscribe onto the datagram fallback and the refusal never finishes.
+            let (guard, status) = self.cv.wait_timeout(inner, Duration::from_secs(8)).expect("race");
             inner = guard;
             if status.timed_out() && inner.turn != Some(id) {
                 inner.waiting.retain(|ticket| ticket.id != id);
@@ -582,8 +582,10 @@ macro_rules! connect_reader {
     }};
 }
 
-fn cancel_text(text: &str) -> bool {
-    text.contains("Cancel") && !text.contains("Unauthorized")
+/// Local `Error::Unauthorized` or the wire form `Error::Stream(StreamError::Unauthorized)`.
+/// `SessionError::Unauthorized` would close the session and is not this refusal.
+fn terminal_pull_refusal(text: &str) -> bool {
+    text.contains("Unauthorized") && !text.contains("Cancel") && !text.contains("Session")
 }
 
 async fn poll_pending_once<F>(fut: F) -> bool
@@ -637,7 +639,7 @@ async fn coalesced_subscribe_and_fetch_share_one_slot_both_orders() {
         Ok(_) => panic!("second session was exposed while the slot is held"),
         Err(err) => format!("{err:?}"),
     };
-    assert!(cancel_text(&refused), "full budget refuses before a subscriber exists: {refused}");
+    assert!(terminal_pull_refusal(&refused), "full budget refuses before a subscriber exists: {refused}");
     assert_eq!(world.book.begins(world.id_a), 1);
     assert_eq!(world.book.edges(world.id_a), vec![true]);
     assert!(world.book.denied(world.id_a) >= 1);
@@ -704,6 +706,64 @@ async fn coalesced_subscribe_and_fetch_share_one_slot_both_orders() {
     let _ = (reader, publishing_quiet(&world));
 }
 
+#[tokio::test]
+async fn refused_subscribe_stays_terminal_then_same_session_reads() {
+    let world = world().await;
+    let (_publishing, mut track, _broadcast, _publisher) = connect_publisher!(&world, &world.who_a, "resume", "media");
+    let (holder, holder_announced) = connect_reader!(&world, &world.who_a, "resume");
+    let held = holder_announced
+        .track("media")
+        .expect("media")
+        .subscribe(None)
+        .await
+        .expect("holder");
+    assert_eq!(world.book.begins(world.id_a), 1);
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+
+    let (probe, probe_announced) = connect_reader!(&world, &world.who_a, "resume");
+    let probe_track = probe_announced.track("media").expect("probe");
+    let begins = world.book.begins(world.id_a);
+    let denied = world.book.denied(world.id_a);
+    let refused = match probe_track.subscribe(None).await {
+        Ok(_) => panic!("refused subscribe exposed a subscriber"),
+        Err(err) => format!("{err:?}"),
+    };
+    assert!(terminal_pull_refusal(&refused), "{refused}");
+    assert_eq!(world.book.begins(world.id_a), begins, "the refusal took no slot");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    assert_eq!(world.book.held(world.id_a), 1);
+    assert!(world.book.denied(world.id_a) > denied);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(400), probe.closed()).await.is_err(),
+        "the stream reset left the session usable"
+    );
+
+    drop(held);
+    world.book.wait_edges(world.id_a, &[true, false]).await;
+    assert_eq!(world.book.held(world.id_a), 0);
+
+    let mut again = probe_track
+        .subscribe(None)
+        .await
+        .expect("the same session subscribes once the slot is free");
+    assert_eq!(world.book.begins(world.id_a), begins + 1);
+    assert_eq!(world.book.edges(world.id_a), vec![true, false, true]);
+    let mut group = track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
+    group.write_frame(moq_net::Timestamp::unscaled(0), &[0x71, 0x72]).expect("frame");
+    let mut got = tokio::time::timeout(Duration::from_secs(8), again.recv_group())
+        .await
+        .expect("group")
+        .expect("err")
+        .expect("group");
+    let frame = tokio::time::timeout(Duration::from_secs(8), got.read_frame())
+        .await
+        .expect("frame")
+        .expect("err")
+        .expect("frame");
+    assert_eq!(frame.payload.as_ref(), &[0x71, 0x72]);
+    let _ = holder;
+}
+
 fn publishing_quiet(world: &World) -> &moq_relay::shutdown::Trigger {
     &world.relay.trigger
 }
@@ -756,7 +816,7 @@ async fn datagram_pull_follows_the_same_name_stream_subscription() {
         Ok(_) => panic!("second session was exposed while the slot is held"),
         Err(err) => format!("{err:?}"),
     };
-    assert!(cancel_text(&refused), "{refused}");
+    assert!(terminal_pull_refusal(&refused), "{refused}");
     assert_eq!(world.book.edges(world.id_a), vec![true]);
     drop(probe);
 
@@ -808,10 +868,17 @@ async fn shared_owner_first_and_last_operation_are_ordered_by_tickets() {
     world.book.grant(loser);
     world.book.wait_step(loser).await;
     world.book.wait_edges(world.id_a, &[true]).await;
+    // A refused racer drops its watch without sending. Poll the flags; do not treat
+    // that drop as the winner failing to open.
     tokio::time::timeout(Duration::from_secs(8), async {
-        tokio::select! {
-            result = first.opened.wait_for(|open| *open) => { result.expect("watch"); }
-            result = second.opened.wait_for(|open| *open) => { result.expect("watch"); }
+        loop {
+            if first.exposed.load(Ordering::SeqCst) || second.exposed.load(Ordering::SeqCst) {
+                break;
+            }
+            if first.handle.is_finished() && second.handle.is_finished() {
+                break;
+            }
+            tokio::task::yield_now().await;
         }
     })
     .await
@@ -832,11 +899,48 @@ async fn shared_owner_first_and_last_operation_are_ordered_by_tickets() {
         "refused begin already exposed a subscriber; decisions {:?}",
         world.book.decisions()
     );
-    if loser_is_first {
-        first.handle.abort();
+    let loser_opened = if loser_is_first { &mut first.opened } else { &mut second.opened };
+    let finished = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::select! {
+            biased;
+            finished = async {
+                if loser_is_first { (&mut first.handle).await } else { (&mut second.handle).await }
+            } => finished,
+            _ = loser_opened.wait_for(|open| *open) => {
+                panic!(
+                    "refused subscribe exposed a subscriber during resume; decisions {:?} begins {} held {} denied {} waiting {:?}",
+                    world.book.decisions(),
+                    world.book.begins(world.id_a),
+                    world.book.held(world.id_a),
+                    world.book.denied(world.id_a),
+                    world.book.waiting(),
+                );
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "refused subscribe stayed pending; exposed {} / {} errors {:?} / {:?} decisions {:?} begins {} held {} denied {} waiting {:?}",
+            first.exposed.load(Ordering::SeqCst),
+            second.exposed.load(Ordering::SeqCst),
+            first.error.lock().expect("err"),
+            second.error.lock().expect("err"),
+            world.book.decisions(),
+            world.book.begins(world.id_a),
+            world.book.held(world.id_a),
+            world.book.denied(world.id_a),
+            world.book.waiting(),
+        );
+    });
+    assert!(!finished.expect("loser join"), "refused subscribe returned a subscriber");
+    let refusal = if loser_is_first {
+        first.error.lock().expect("err").clone()
     } else {
-        second.handle.abort();
-    }
+        second.error.lock().expect("err").clone()
+    };
+    assert!(terminal_pull_refusal(&refusal), "{refusal}");
+    assert!(!(first.exposed.load(Ordering::SeqCst) && second.exposed.load(Ordering::SeqCst)));
     assert_eq!(world.book.edges(world.id_a), vec![true], "the refused session adds no edge");
     assert_eq!(world.book.begins(world.id_a), 1);
     assert_eq!(world.book.held(world.id_a), 1);
@@ -874,8 +978,13 @@ async fn shared_owner_first_and_last_operation_are_ordered_by_tickets() {
     world.book.grant(begin);
     world.book.wait_step(begin).await;
     assert_eq!(world.book.edges(world.id_a), edges_before, "a begin that loses the full slot adds no edge");
+    let finished = tokio::time::timeout(Duration::from_secs(8), &mut fourth.handle)
+        .await
+        .expect("refused subscribe stayed pending");
+    assert!(!finished.expect("fourth join"), "refused subscribe returned a subscriber");
+    let refusal = fourth.error.lock().expect("err").clone();
+    assert!(terminal_pull_refusal(&refusal), "{refusal}");
     assert!(!fourth.exposed.load(Ordering::SeqCst), "refused begin exposed a subscriber");
-    fourth.handle.abort();
     world.book.grant(end);
     world.book.wait_step(end).await;
     world.book.wait_edges(world.id_a, &[true, false, true, false]).await;

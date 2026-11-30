@@ -2,6 +2,27 @@
 
 Successor of review `d3baa693`, which accepts `e1fee97a` as the WebTransport payload-quota abort of one reader session. This row is the residual pull lifetime: one session slot for a subscribe plus an in-flight fetch, datagram lifetime against the same-name stream subscription, and one ticket-ordered shared-owner race. It is not a production change and not a full gate. Pin `4a6f52248` is unchanged. The quota-abort patch `e56a78eac4a608d9f3939a25faca581ff6b078182ca2751c2507e3eaf3e61904` and every earlier permit, hook, and quota patch stay byte-identical.
 
+## Terminal subscribe refusal
+
+`a82c522` is not this claim. Its green run aborted the refused racer after `begin_pull` returned false. Resuming that task retried `Error::Cancel` and exposed a subscriber with no new `take`.
+
+`moq-4a6f52248-pull-refusal.patch` applies after the frozen pull-slot patch. `Subscribing::poll_ok` returns `Error::Unauthorized` on `PullAdmit::Refused` and bumps `Session::subscribe_refused_gen`. `Error::Cancel` and `Error::Stream(StreamError::Cancel)` are `Retry::Same`. `Error::Unauthorized` and `Error::Stream(StreamError::Unauthorized)` are `Retry::Never`. `StreamError::from(&Error::Unauthorized)` is `StreamError::Unauthorized` (`0x3b`). `RequestServe::poll` resets that stream and returns `Ok`, so the session stays up. That is not `SessionError::Unauthorized` (`0x2`) and not the payload-quota `Session::abort(Error::Cancel)`.
+
+Lite-06 treats `TRACK_INFO` as acceptance. A `Resolving` records `subscribe_refused_gen` when it is opened. If the generation moved, `Resolving::poll_ok` returns `Error::Unauthorized` and does not hand back info. A query opened after the bump is a new attempt. The same session, once the holder drops and the slot releases, subscribes again and reads a frame.
+
+The race grants both parked begins, then awaits the refused `JoinHandle`. It requires a terminal `Unauthorized` string (no `Cancel`, no `Session`), no exposed subscriber, and `begins == 1`. It does not abort the task and does not stop at the first `poll`. End-then-begin and begin-then-end on the same owner still run. `begin_pull`'s ticket wait is the condvar itself. `end_pull` still uses `block_in_place`.
+
+`design.md` and `specs/relay-metering/spec.md` still say a datagram subscription counts as a pull. This fixture measured the opposite and those files were not edited. A datagram consumer alone is not the session slot. Fresh review of this increment has to cover that discrepancy.
+
+Framework, one offline job, existing `/tmp/moq-hook-target`, rustc 1.98.1, `CARGO_BUILD_JOBS=1`, `--offline`. `CARGO_BEGIN 2026-11-30T23:30:03Z`, `CARGO_END 2026-11-30T23:32:20Z`, `CARGO_STATUS=0`. Four tests passed, 2.75s. Binary `/tmp/moq-hook-target/debug/deps/pull_lifetime-c28f416055df261c` (incremental; the hash is not a new artifact id). Slot released with `CARGO_STATUS=0`. Scratch trees removed. `/tmp/moq-hook-target` kept. Not a full gate.
+
+- `moq-4a6f52248-pull-refusal.patch` `9efab9724abe3e8182ab10ec64bf231c59843988fd2373d0117a3cd31ad1c97d`
+- `pull-lifetime.rs` `dfe349876c3cfdca75d1cadec7701e996458e4a291edecb13c8a600e2c72b1a2`
+- `moq-4a6f52248-pull-slot.patch` unchanged `f03bbb409d9dcb9f349cd1edf82ac4889adaf4094f2026c891641175dd287aad`
+- quota-abort unchanged `e56a78eac4a608d9f3939a25faca581ff6b078182ca2751c2507e3eaf3e61904`
+
+The sections below are the `a82c522` record, including the `Error::Cancel` refusal and the aborted racer.
+
 `begin_pull` receives only the account. Before this successor, every operation called it, so a fetch on a session that already held the slot looked like a second session. `moq-4a6f52248-pull-slot.patch` calls `begin_pull` / `end_pull` only on the session `pull_ops` 0↔1 edge. A second operation on that session increments the counter and does not ask the book again. `session_pull` stays on that same edge. The compare-exchange failure path stores `0` if `begin_pull` returns false. That store is not safe against a second `poll` that has already incremented the same session. This fixture does not race two first operations on one session.
 
 ## What the fixture drives

@@ -1,0 +1,137 @@
+--- rs/moq-net/src/stats.rs	2026-11-30 15:21:16.130416349 -0800
++++ rs/moq-net/src/stats.rs	2026-11-30 15:27:38.028588491 -0800
+@@ -1338,6 +1338,7 @@
+ 			account: 0,
+ 			abort: AbortSlot::default(),
+ 			pull_ops: Arc::new(AtomicUsize::new(0)),
++			subscribe_refused_gen: Arc::new(AtomicU64::new(0)),
+ 			inner: Some(SendCell::new(Arc::new(SessionInner {
+ 				registry: self.stats.clone(),
+ 				connected: matches!(context, Context::Session),
+@@ -1923,7 +1924,7 @@
+ ///
+ /// [`Session::observer`] counts through a [`Reserve`] hook and opens no registry row.
+ /// [`Session::default`] still drops every bump.
+-#[derive(Clone, Default)]
++#[derive(Clone)]
+ pub struct Session {
+ 	/// `None` for the no-op context (disabled registry or a `default()` handle).
+ 	///
+@@ -1939,6 +1940,21 @@
+ 	pull_ops: Arc<AtomicUsize>,
+ 	/// Weak close of the protocol session these meters belong to. Empty until armed.
+ 	abort: AbortSlot,
++	/// Bumped when subscribe admission is refused. TRACK_INFO opened earlier fails.
++	subscribe_refused_gen: Arc<AtomicU64>,
++}
++
++impl Default for Session {
++	fn default() -> Self {
++		Self {
++			inner: None,
++			hook: None,
++			account: 0,
++			pull_ops: Arc::new(AtomicUsize::new(0)),
++			abort: AbortSlot::default(),
++			subscribe_refused_gen: Arc::new(AtomicU64::new(0)),
++		}
++	}
+ }
+ 
+ /// Which peak a [`Session::hold`] raises.
+@@ -2014,6 +2030,7 @@
+ 			account: NEXT_ACCOUNT.fetch_add(1, Ordering::Relaxed),
+ 			abort: AbortSlot::default(),
+ 			pull_ops: Arc::new(AtomicUsize::new(0)),
++			subscribe_refused_gen: Arc::new(AtomicU64::new(0)),
+ 		}
+ 	}
+ 
+@@ -2026,9 +2043,18 @@
+ 			account,
+ 			abort: AbortSlot::default(),
+ 			pull_ops: Arc::new(AtomicUsize::new(0)),
++			subscribe_refused_gen: Arc::new(AtomicU64::new(0)),
+ 		}
+ 	}
+ 
++	pub(crate) fn note_subscribe_refused(&self) {
++		self.subscribe_refused_gen.fetch_add(1, Ordering::SeqCst);
++	}
++
++	pub(crate) fn subscribe_refused_gen(&self) -> u64 {
++		self.subscribe_refused_gen.load(Ordering::SeqCst)
++	}
++
+ 	/// Account bound into permits reserved through this session.
+ 	pub fn account(&self) -> u64 {
+ 		self.account
+@@ -2768,6 +2794,14 @@
+ 		}
+ 	}
+ 
++	pub(crate) fn note_subscribe_refused(&self) {
++		self.session.note_subscribe_refused();
++	}
++
++	pub(crate) fn subscribe_refused_gen(&self) -> u64 {
++		self.session.subscribe_refused_gen()
++	}
++
+ 	/// Admit one pull. [`PullAdmit::Refused`] has not taken a slot.
+ 	pub(crate) fn admit_pull(&self) -> PullAdmit {
+ 		let Some(hook) = self.session.hook.clone() else {
+--- rs/moq-net/src/model/track.rs	2026-11-30 15:21:16.131145894 -0800
++++ rs/moq-net/src/model/track.rs	2026-11-30 15:27:38.030118122 -0800
+@@ -6780,6 +6780,7 @@
+ 			broadcast: self.broadcast.clone(),
+ 			state: self.resolve(None).0,
+ 			stats: self.stats.clone(),
++			refused_gen: self.stats.subscribe_refused_gen(),
+ 		})
+ 	}
+ 
+@@ -6948,6 +6949,7 @@
+ 			broadcast: self.broadcast.clone(),
+ 			state: self.state.clone(),
+ 			stats: self.stats.clone(),
++			refused_gen: self.stats.subscribe_refused_gen(),
+ 		}
+ 	}
+ 
+@@ -6964,7 +6966,15 @@
+ 		let info = ready!(self.state.poll(waiter, |state| state.poll_info()))
+ 			.map_err(|e| e.outcome.aborted().cloned().unwrap_or(Error::Dropped))??;
+ 		let pull = match self.stats.admit_pull() {
+-			crate::stats::PullAdmit::Refused => return Poll::Ready(Err(Error::Cancel)),
++			crate::stats::PullAdmit::Refused => {
++				// `Cancel` is `Retry::Same` and the peer can observe a subscriber on the
++				// retry with no new take. `Unauthorized` is terminal (`Retry::Never`).
++				// Bump the generation so TRACK_INFO opened before this refusal fails;
++				// lite-06 treats that answer as the subscriber. The stream resets as
++				// `StreamError::Unauthorized` (0x3b) and the session stays up.
++				self.stats.note_subscribe_refused();
++				return Poll::Ready(Err(Error::Unauthorized));
++			}
+ 			crate::stats::PullAdmit::Absent => None,
+ 			crate::stats::PullAdmit::Held(pull) => Some(pull),
+ 		};
+@@ -7018,6 +7028,8 @@
+ 	broadcast: Arc<broadcast::Info>,
+ 	state: kio::Consumer<TrackState>,
+ 	stats: stats::Scope,
++	/// [`Scope::subscribe_refused_gen`] when this query was opened.
++	refused_gen: u64,
+ }
+ 
+ impl Resolving {
+@@ -7043,6 +7055,9 @@
+ 		// Wait until the track info is available
+ 		let info = ready!(self.state.poll(waiter, |state| state.poll_info()))
+ 			.map_err(|e| e.outcome.aborted().cloned().unwrap_or(Error::Dropped))??;
++		if self.stats.subscribe_refused_gen() != self.refused_gen {
++			return Poll::Ready(Err(Error::Unauthorized));
++		}
+ 		Poll::Ready(Ok(info))
+ 	}
+ }
