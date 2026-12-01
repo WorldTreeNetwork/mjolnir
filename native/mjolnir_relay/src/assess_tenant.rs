@@ -60,7 +60,13 @@ impl Held {
 }
 
 fn sessions(max: usize) -> Arc<Admission> {
-    Admission::new(Limits { mode: Mode::Sessions, max_sessions: max, max_owners: 4096 })
+    Admission::new(Limits {
+        mode: Mode::Sessions,
+        max_sessions: max,
+        max_owners: 4096,
+        owner_book: None,
+        owner_book_closed: false,
+    })
 }
 
 #[test]

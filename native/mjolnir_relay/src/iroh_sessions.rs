@@ -8,6 +8,7 @@
 use std::{sync::Arc, time::Duration};
 
 use crate::admission::{AdmitError, Admission, Guard, Limits};
+use crate::enforce::Enforcer;
 
 use iroh::{
     endpoint::Connection,
@@ -25,11 +26,15 @@ const DECIDE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a closing session gets to tell its peer when the relay shuts down.
 const CLOSE_GRACE: Duration = Duration::from_secs(1);
 
+/// The one profile phase `owner_book` meters.
+const LITE06: &str = "moq-lite-06";
+
 /// Accepts Iroh clients' MoQ sessions into the cluster.
 pub struct IrohSessions {
     cluster: Cluster,
     policy: Arc<dyn DynPolicy<iroh::EndpointId>>,
     admission: Arc<Admission>,
+    enforcer: Option<Arc<Enforcer>>,
     shutdown: CancellationToken,
 }
 
@@ -39,6 +44,7 @@ impl Clone for IrohSessions {
             cluster: self.cluster.clone(),
             policy: Arc::clone(&self.policy),
             admission: Arc::clone(&self.admission),
+            enforcer: self.enforcer.clone(),
             shutdown: self.shutdown.clone(),
         }
     }
@@ -60,6 +66,7 @@ impl IrohSessions {
             policy: Arc::new(Closed),
             // Off until the process reads relay.env. Tests pass an explicit limit.
             admission: Admission::new(Limits::off()),
+            enforcer: None,
             shutdown: CancellationToken::new(),
         }
     }
@@ -79,6 +86,19 @@ impl IrohSessions {
     #[must_use]
     pub fn with_admission(mut self, admission: Arc<Admission>) -> Self {
         self.admission = admission;
+        self
+    }
+
+    /// Phase `owner_book`: the same book the WebTransport setup hold uses.
+    ///
+    /// Only moq-lite-06 is accepted; another ALPN or version closes before
+    /// SETUP. Each admitted session holds one owner session slot and one root
+    /// lease until `run` returns, and reserves its payload and pulls through
+    /// the book. The `mint_iroh` map is switched off: the book is the cap.
+    #[must_use]
+    pub fn with_enforcer(mut self, enforcer: Arc<Enforcer>) -> Self {
+        self.enforcer = Some(enforcer);
+        self.admission = Admission::new(Limits::off());
         self
     }
 
@@ -108,18 +128,34 @@ impl IrohSessions {
             driver,
             authorization,
             mut guard,
+            hold,
+            stats,
         } = self.admit(connection).await?;
+        // Strong for this run. A refused reserve fires it and closes only this session.
+        let gate = stats.as_ref().map(|stats| moq_net::stats::SessionGate::hold(stats, &session));
         self.run(session, driver, &authorization, &mut guard).await;
+        drop(gate);
+        // The session has ended or was aborted. The slot and the lease close once here.
+        drop(hold);
         Ok(())
     }
 
     async fn admit(&self, connection: Connection) -> Result<Admitted, AcceptError> {
         let peer = connection.remote_id();
+        // Metered profile: moq-lite-06 only, refused before SETUP and payload.
+        if self.enforcer.is_some() && connection.alpn() != LITE06.as_bytes() {
+            return Err(AcceptError::from_err(moq_net::Error::Version));
+        }
         let transport =
             moq_transport_iroh::Transport::new(connection).map_err(AcceptError::from_err)?;
+        let mut server = moq_net::Server::new();
+        if self.enforcer.is_some() {
+            let version: moq_net::Version = LITE06.parse().expect("moq-lite-06 is a known version");
+            server = server.with_versions(moq_net::Versions::from(version));
+        }
         let handshake = tokio::time::timeout(
             moq_transport_iroh::HANDSHAKE_TIMEOUT,
-            moq_net::Server::new().handshake(moq_net::time::Instant::now(), transport),
+            server.handshake(moq_net::time::Instant::now(), transport),
         )
         .await
         .map_err(|_| AcceptError::from_err(moq_net::Error::Timeout))?
@@ -143,6 +179,22 @@ impl IrohSessions {
                 }
             };
         let billed = billable_root(&authorization.grant);
+        // Same order as WebTransport: the verified-root account, then the setup hold.
+        let (stats, hold) = match &self.enforcer {
+            Some(enforcer) => {
+                let Some(stats) = enforcer.stats_session(&billed) else {
+                    return refuse(handshake, &AdmitError::BadRoot);
+                };
+                match enforcer.open(&billed) {
+                    Ok(hold) => (Some(stats), Some(hold)),
+                    Err(moq_relay::AdmitFail::SessionsFull) => {
+                        return refuse(handshake, &AdmitError::SessionsFull);
+                    }
+                    Err(moq_relay::AdmitFail::Other) => return refuse(handshake, &AdmitError::Closed),
+                }
+            }
+            None => (None, None),
+        };
         let mut guard = match self.admission.decide(&billed) {
             Ok(guard) => guard,
             Err(error) => return refuse(handshake, &error),
@@ -168,6 +220,14 @@ impl IrohSessions {
                 guard.cancel();
                 return Err(AcceptError::from_err(error));
             }
+        };
+        let (handshake, publish, serving) = match &stats {
+            Some(stats) => (
+                handshake.with_stats(stats.clone()),
+                publish.with_stats(stats.clone()),
+                serving.with_stats(stats.clone()),
+            ),
+            None => (handshake, publish, serving),
         };
         let (session, driver) = match tokio::time::timeout(
             moq_transport_iroh::HANDSHAKE_TIMEOUT,
@@ -201,6 +261,8 @@ impl IrohSessions {
             driver,
             authorization,
             guard,
+            hold,
+            stats,
         })
     }
 
@@ -281,6 +343,10 @@ struct Admitted {
     driver: moq_net::Driver,
     authorization: Authorization,
     guard: Guard,
+    /// Phase `owner_book` only: the owner session slot and root lease.
+    hold: Option<Box<dyn moq_relay::SetupHold>>,
+    /// Phase `owner_book` only: the book's stats session for this owner and root.
+    stats: Option<moq_net::stats::Session>,
 }
 
 async fn expiry(authorization: &Authorization) {

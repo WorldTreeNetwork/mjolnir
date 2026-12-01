@@ -1,9 +1,12 @@
 defmodule Mjolnir.Relay.Quota do
   @moduledoc false
 
-  # Mint gates for the `mint_iroh` phase. That phase also caps Iroh sessions
-  # in the relay process. Payload, pulls, and WebTransport stay unsupported.
-  # `MJOLNIR_RELAY_LIMITS=true` without `MJOLNIR_RELAY_LIMITS_PHASE=mint_iroh`
+  # Mint gates for the `mint_iroh` and `owner_book` phases. `mint_iroh` also
+  # caps Iroh sessions in the relay process. `owner_book` is the relay's owner
+  # book on both transports; the mint accepts exactly the configurations the
+  # relay accepts for it (sessions 1..64, room breakout 64, every number and
+  # burst within u64) and gates mints the same way. Snapshot export is not
+  # part of either phase. `MJOLNIR_RELAY_LIMITS=true` with any other phase
   # refuses new mints. Unset limits stay off. The server is supervised with
   # the application. A request does not start it and cannot take it down.
   use GenServer
@@ -89,22 +92,49 @@ defmodule Mjolnir.Relay.Quota do
       limits != "true" ->
         :off
 
-      Map.get(map, "MJOLNIR_RELAY_LIMITS_PHASE") != "mint_iroh" ->
-        {:error, 503, "relay_unavailable"}
+      Map.get(map, "MJOLNIR_RELAY_LIMITS_PHASE") == "mint_iroh" ->
+        parse(map)
+
+      Map.get(map, "MJOLNIR_RELAY_LIMITS_PHASE") == "owner_book" ->
+        parse_owner_book(map)
 
       true ->
-        parse(map)
+        {:error, 503, "relay_unavailable"}
     end
   end
 
+  @u64_max 18_446_744_073_709_551_615
+
+  # Same refusals as the relay's `Limits::owner_book_from`.
+  def parse_owner_book(map) do
+    with {:ok, cfg} <- parse(map),
+         %{} = ints <- ints(map),
+         true <- Enum.all?(ints, fn {_key, n} -> n <= @u64_max end),
+         true <- ints["MJOLNIR_RELAY_MAX_SESSIONS"] in 1..64,
+         true <- ints["MJOLNIR_RELAY_ROOM_BREAKOUT"] == 64,
+         true <-
+           burst_bytes(ints["MJOLNIR_RELAY_INGRESS_BPS"], ints["MJOLNIR_RELAY_BURST_MS"]) <=
+             @u64_max,
+         true <-
+           burst_bytes(ints["MJOLNIR_RELAY_EGRESS_BPS"], ints["MJOLNIR_RELAY_BURST_MS"]) <=
+             @u64_max do
+      {:ok, cfg}
+    else
+      _ -> {:error, 503, "relay_unavailable"}
+    end
+  end
+
+  defp ints(map) do
+    Enum.reduce_while(@required, %{}, fn key, acc ->
+      case Integer.parse(to_string(Map.get(map, key, ""))) do
+        {n, ""} when n > 0 -> {:cont, Map.put(acc, key, n)}
+        _ -> {:halt, :bad}
+      end
+    end)
+  end
+
   def parse(map) do
-    ints =
-      Enum.reduce_while(@required, %{}, fn key, acc ->
-        case Integer.parse(to_string(Map.get(map, key, ""))) do
-          {n, ""} when n > 0 -> {:cont, Map.put(acc, key, n)}
-          _ -> {:halt, :bad}
-        end
-      end)
+    ints = ints(map)
 
     cond do
       ints == :bad ->

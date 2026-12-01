@@ -84,6 +84,8 @@ async fn one_admission_blocks_the_same_owner_across_webtransport_and_iroh() {
         mode: mjolnir_relay::Mode::Sessions,
         max_sessions: 1,
         max_owners: 4096,
+        owner_book: None,
+        owner_book_closed: false,
     });
     mjolnir_relay::spawn_shared_web_guard(
         admissions,

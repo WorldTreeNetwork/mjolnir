@@ -1,8 +1,9 @@
 //! Production owner book. Default off.
 //!
-//! `mint_iroh` does not construct this book and does not read it. Payload
-//! enforcement and snapshot export are not started here. The table is a fixed
-//! 4096 rows with no eviction and no growing map. Receipt slots are fixed arrays.
+//! `mint_iroh` does not construct this book and does not read it. Phase
+//! `owner_book` drives it through `enforce.rs`. Snapshot export is not started
+//! here. The table is a fixed 4096 rows with no eviction and no growing map.
+//! Receipt slots are fixed arrays.
 
 use std::sync::Mutex;
 
@@ -509,6 +510,36 @@ impl Inner {
         Ok(())
     }
 
+    /// Terminal release of the last `len` bytes of a live receipt. The receipt
+    /// shrinks to `start..end - len` and its unsettled middle stays live, so a
+    /// later settle or retire still names it. Releasing the whole outstanding
+    /// span is [`Self::release`]. Every sum is checked before any write.
+    fn release_tail(&mut self, account: u64, id: u64, generation: u64, len: u64, now_ms: u64) -> Result<(), BookError> {
+        let (index, slot) = self.locate(account, id, generation)?;
+        let live = self.rows[index].live[slot];
+        if len == 0 || len > live.outstanding {
+            return Err(BookError::Range);
+        }
+        Self::span_end(live.start, live.len)?;
+        if len == live.outstanding {
+            let start = live.start + live.settled_prefix;
+            return self.release(account, id, generation, start, len, now_ms);
+        }
+        let direction = live.direction;
+        let refilled = (*self.rows[index].bucket_mut(direction)).refilled(now_ms)?;
+        let released = self.rows[index].released.checked_add(len).ok_or(BookError::Overflow)?;
+        let noted = self.prepare_note(index, live.charge, direction, Note::Released, len)?;
+        let mut bucket = refilled;
+        bucket.residue = bucket.residue.saturating_add(len).min(bucket.capacity);
+        *self.rows[index].bucket_mut(direction) = bucket;
+        self.rows[index].released = released;
+        self.commit_note(index, direction, noted);
+        self.rows[index].live[slot].len -= len;
+        self.rows[index].live[slot].outstanding -= len;
+        self.live_bytes -= len;
+        Ok(())
+    }
+
     fn retire(&mut self, account: u64, id: u64, generation: u64, start: u64, len: u64) -> Result<(), BookError> {
         let (index, slot) = self.locate(account, id, generation)?;
         let live = self.rows[index].live[slot];
@@ -840,6 +871,13 @@ impl OwnerBook {
         self.lock()?.release(account, id, generation, start, len, now_ms)
     }
 
+    /// Terminal release of the last `len` bytes only. The settled prefix and the
+    /// unsettled middle stay on the receipt. A writer that never took those bytes
+    /// reports them here before it settles or parks the bytes it did take.
+    pub fn release_tail(&self, account: u64, id: u64, generation: u64, len: u64, now_ms: u64) -> Result<(), BookError> {
+        self.lock()?.release_tail(account, id, generation, len, now_ms)
+    }
+
     /// Fold one unresolved receipt into parked debt. Failure leaves it live and
     /// refuses later reserves. It does not subtract debt from the byte burst.
     pub fn retire(&self, account: u64, id: u64, generation: u64, start: u64, len: u64) -> Result<(), BookError> {
@@ -969,6 +1007,42 @@ impl OwnerBook {
         let inner = self.lock()?;
         let index = inner.row_account(account)?;
         Ok(inner.rows[index].ingress.last_ms)
+    }
+
+    #[cfg(test)]
+    fn force_released(&self, account: u64, released: u64) -> Result<(), BookError> {
+        let mut inner = self.lock()?;
+        let index = inner.row_account(account)?;
+        inner.rows[index].released = released;
+        Ok(())
+    }
+
+    /// Process live and parked aggregates against the sum of every row.
+    #[cfg(test)]
+    fn process_matches_rows(&self) -> bool {
+        let inner = self.lock().unwrap();
+        let live: u64 = inner.rows.iter().map(Row::live_bytes).sum();
+        let count: usize = inner.rows.iter().map(|row| row.live.iter().filter(|s| s.used).count()).sum();
+        let parked: u64 = inner.rows.iter().map(|row| row.parked_bytes).sum();
+        live == inner.live_bytes && count == inner.live_receipts && parked == inner.parked_bytes
+    }
+
+    /// Owner settled/released/parked equal the sum over root slots and retained.
+    #[cfg(test)]
+    fn roots_match_owner(&self, account: u64) -> bool {
+        let inner = self.lock().unwrap();
+        let row = &inner.rows[inner.row_account(account).unwrap()];
+        let mut sum = FlowBytes::default();
+        let flows = row
+            .roots
+            .iter()
+            .filter(|slot| slot.used)
+            .flat_map(|slot| [slot.ingress, slot.egress])
+            .chain([row.retained.ingress, row.retained.egress]);
+        for flow in flows {
+            sum = sum.checked_merge(flow).unwrap();
+        }
+        sum.settled == row.settled && sum.released == row.released && sum.parked == row.parked_bytes
     }
 
     #[cfg(test)]
@@ -1282,6 +1356,138 @@ mod tests {
         assert_eq!(parked.settled, 90);
         assert_eq!(parked.parked_debt, 60);
         assert_eq!(parked.live_outstanding, 0);
+    }
+
+    /// Writer order on a cancelled stream: settle a delivered prefix, release
+    /// the bytes the stream never took, then settle or park the written middle.
+    #[test]
+    fn unwritten_tail_releases_before_the_written_middle() {
+        let book = book(1);
+        let account = book.admit(&owner(1)).unwrap();
+        let generation = book.generation().unwrap();
+        let handle = match book.open_root(account, b"t/x/room").unwrap() {
+            RootOpen::Lease(handle) => handle,
+            RootOpen::Collapsed { .. } => panic!("slot"),
+        };
+        let id = book
+            .reserve_root(account, Direction::Egress, 1_000, 100, 0, RootOpen::Lease(handle))
+            .unwrap();
+        book.settle(account, id, generation, 1_000, 20).unwrap();
+        assert_eq!(book.release_tail(account, id, generation, 0, 0).unwrap_err(), BookError::Range);
+        assert_eq!(book.release_tail(account, id, generation, 81, 0).unwrap_err(), BookError::Range);
+        assert_eq!(book.release_tail(account, id, generation + 1, 10, 0).unwrap_err(), BookError::Stale);
+        book.release_tail(account, id, generation, 50, 0).unwrap();
+        let mid = book.totals(account).unwrap();
+        assert!(mid.conserved());
+        assert_eq!((mid.settled, mid.terminally_released, mid.live_outstanding), (20, 50, 30));
+        assert_eq!(book.residue(account, Direction::Egress).unwrap(), 16_000_000 - 50);
+        // The shrunk receipt no longer reaches the released bytes.
+        assert_eq!(book.settle(account, id, generation, 1_020, 31).unwrap_err(), BookError::Range);
+        assert_eq!(book.retire(account, id, generation, 1_020, 80).unwrap_err(), BookError::Range);
+        book.settle(account, id, generation, 1_020, 10).unwrap();
+        book.retire(account, id, generation, 1_030, 20).unwrap();
+        assert_eq!(book.release_tail(account, id, generation, 1, 0).unwrap_err(), BookError::Stale);
+        let done = book.totals(account).unwrap();
+        assert!(done.conserved());
+        assert_eq!(
+            (done.reserved, done.settled, done.terminally_released, done.parked_debt, done.live_outstanding),
+            (100, 30, 50, 20, 0)
+        );
+        let bytes = book.root_bytes(account, b"t/x/room").unwrap().unwrap();
+        assert_eq!(bytes.egress, FlowBytes { settled: 30, released: 50, parked: 20 });
+
+        // A tail equal to the whole outstanding is the terminal release.
+        let all = book.reserve(account, Direction::Egress, 0, 40, 0).unwrap();
+        book.settle(account, all, generation, 0, 15).unwrap();
+        book.release_tail(account, all, generation, 25, 0).unwrap();
+        assert_eq!(book.settle(account, all, generation, 15, 1).unwrap_err(), BookError::Stale);
+        let whole = book.totals(account).unwrap();
+        assert!(whole.conserved());
+        assert_eq!((whole.terminally_released, whole.live_outstanding), (75, 0));
+    }
+
+    /// Tail release before any prefix settle, repeated and overlapping tails,
+    /// stale generation, overflow preflight, and exact conservation across the
+    /// owner, its roots plus retained, and the process aggregates.
+    #[test]
+    fn release_tail_edges_conserve_owner_roots_and_process() {
+        let book = book(2);
+        let account = book.admit(&owner(1)).unwrap();
+        let other = book.admit(&owner(2)).unwrap();
+        let generation = book.generation().unwrap();
+        let lease = |account| match book.open_root(account, b"t/r").unwrap() {
+            RootOpen::Lease(handle) => RootOpen::Lease(handle),
+            RootOpen::Collapsed { .. } => panic!("slot"),
+        };
+        let (root_a, root_b) = (lease(account), lease(other));
+        let check = |when: &str| {
+            assert!(book.totals(account).unwrap().conserved(), "{when}");
+            assert!(book.totals(other).unwrap().conserved(), "{when}");
+            assert!(book.roots_match_owner(account), "{when}");
+            assert!(book.roots_match_owner(other), "{when}");
+            assert!(book.process_matches_rows(), "{when}");
+        };
+
+        // Tail first, then the prefix in two settles, then nothing left.
+        let a = book.reserve_root(account, Direction::Egress, 0, 100, 0, root_a).unwrap();
+        book.release_tail(account, a, generation, 30, 0).unwrap();
+        check("tail first");
+        // A second tail is the next bytes back from the new end, not the same ones.
+        book.release_tail(account, a, generation, 10, 0).unwrap();
+        assert_eq!(book.totals(account).unwrap().live_outstanding, 60);
+        // The released span is gone: a settle reaching it overlaps.
+        assert_eq!(book.settle(account, a, generation, 0, 61).unwrap_err(), BookError::Range);
+        book.settle(account, a, generation, 0, 25).unwrap();
+        // A repeated prefix is a no-op; an overlap that is not the prefix is refused.
+        book.settle(account, a, generation, 0, 25).unwrap();
+        assert_eq!(book.settle(account, a, generation, 10, 30).unwrap_err(), BookError::Range);
+        assert_eq!(book.release_tail(account, a, generation, 36, 0).unwrap_err(), BookError::Range);
+        book.settle(account, a, generation, 25, 35).unwrap();
+        assert_eq!(book.release_tail(account, a, generation, 1, 0).unwrap_err(), BookError::Stale);
+        check("prefix after tails");
+        let t = book.totals(account).unwrap();
+        assert_eq!((t.settled, t.terminally_released, t.live_outstanding), (60, 40, 0));
+
+        // Tail, then park of the whole middle with no settle at all.
+        let b = book.reserve_root(account, Direction::Ingress, 7, 50, 0, root_a).unwrap();
+        book.release_tail(account, b, generation, 20, 0).unwrap();
+        assert_eq!(book.retire(account, b, generation, 7, 50).unwrap_err(), BookError::Range);
+        book.retire(account, b, generation, 7, 30).unwrap();
+        assert_eq!(book.release_tail(account, b, generation, 1, 0).unwrap_err(), BookError::Stale);
+        check("tail then park");
+
+        // Stale generation and foreign account change nothing.
+        let c = book.reserve_root(other, Direction::Egress, 0, 40, 0, root_b).unwrap();
+        let before = (book.totals(other).unwrap(), book.residue(other, Direction::Egress).unwrap());
+        assert_eq!(book.release_tail(other, c, generation + 1, 10, 0).unwrap_err(), BookError::Stale);
+        assert_eq!(book.release_tail(account, c, generation, 10, 0).unwrap_err(), BookError::Stale);
+        assert_eq!((book.totals(other).unwrap(), book.residue(other, Direction::Egress).unwrap()), before);
+
+        // Overflow of the released counter is refused before any write.
+        book.force_released(other, u64::MAX - 5).unwrap();
+        let seeded = (
+            book.totals(other).unwrap(),
+            book.residue(other, Direction::Egress).unwrap(),
+            book.root_bytes(other, b"t/r").unwrap(),
+        );
+        assert_eq!(book.release_tail(other, c, generation, 10, 0).unwrap_err(), BookError::Overflow);
+        assert_eq!(
+            (
+                book.totals(other).unwrap(),
+                book.residue(other, Direction::Egress).unwrap(),
+                book.root_bytes(other, b"t/r").unwrap()
+            ),
+            seeded
+        );
+        assert!(book.process_matches_rows());
+        book.force_released(other, 0).unwrap();
+        book.release_tail(other, c, generation, 10, 0).unwrap();
+        book.settle(other, c, generation, 0, 30).unwrap();
+        check("other owner");
+        let owner_a = book.root_bytes(account, b"t/r").unwrap().unwrap();
+        assert_eq!(owner_a.egress, FlowBytes { settled: 60, released: 40, parked: 0 });
+        assert_eq!(owner_a.ingress, FlowBytes { settled: 0, released: 20, parked: 30 });
+        assert_eq!(book.root_bytes(other, b"t/r").unwrap().unwrap().egress, FlowBytes { settled: 30, released: 10, parked: 0 });
     }
 
     #[test]

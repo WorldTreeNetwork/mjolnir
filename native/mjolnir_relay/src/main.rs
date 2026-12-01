@@ -11,7 +11,7 @@ use moq_auth::{Algorithm, Key, KeySet};
 use moq_relay::shutdown::Trigger;
 use moq_relay::{Config, Relay};
 use mjolnir_relay::{
-    IrohSessions, KeyWatch, TokenPolicy, cert_usable, file_sha256, key_file_trusted,
+    Enforcement, IrohSessions, KeyWatch, TokenPolicy, cert_usable, file_sha256, key_file_trusted,
     load_verify_keys,
 };
 use tokio::signal::unix::{SignalKind, signal};
@@ -184,7 +184,21 @@ async fn main() -> anyhow::Result<()> {
     config.web.ws = false;
     config.drain_timeout = Some(settings.drain.into());
 
+    // Phase `owner_book` is decided before the listener exists: the lite-06
+    // profile is read when the relay loads, and the payload observer and root
+    // map are read when each session is admitted.
+    let limits = mjolnir_relay::Limits::from_env();
+    let enforcement = Enforcement::from_limits(&limits);
+    if let Enforcement::Book(enforcer) = &enforcement {
+        moq_relay::set_lite06_only(true);
+        enforcer.install_runtime();
+    }
     let mut relay = Relay::load(config).await?.with_signals(false);
+    match &enforcement {
+        Enforcement::Book(enforcer) => relay.cluster().set_setup_admit(enforcer.admit_root()),
+        Enforcement::Closed => relay.cluster().set_setup_admit(Enforcement::refuse_all()),
+        Enforcement::Baseline => {}
+    }
     let trigger = relay.shutdown_trigger().clone();
     let net_admission = relay.shutdown().admission().clone();
     let admissions = relay
@@ -214,7 +228,7 @@ async fn main() -> anyhow::Result<()> {
         keys_ok: keys_ok.clone(),
         max_ttl: settings.max_ttl,
     };
-    let iroh_router = mount_iroh(&relay, policy, &settings.state_dir).await?;
+    let iroh_router = mount_iroh(&relay, policy, &settings.state_dir, limits, &enforcement).await?;
 
     // Register the signals before notifying systemd that it can stop this process.
     let mut term = signal(SignalKind::terminate())?;
@@ -250,6 +264,8 @@ async fn mount_iroh(
     relay: &Relay,
     policy: TokenPolicy,
     state_dir: &Path,
+    limits: mjolnir_relay::Limits,
+    enforcement: &Enforcement,
 ) -> anyhow::Result<iroh::protocol::Router> {
     std::fs::create_dir_all(state_dir)?;
     let secret_path = state_dir.join("iroh-secret");
@@ -279,11 +295,13 @@ async fn mount_iroh(
         .bind()
         .await?;
     println!("iroh endpoint: {}", endpoint.id());
-    let router = IrohSessions::new(relay.cluster().clone())
-        .with_policy(policy)
-        .with_limits(mjolnir_relay::Limits::from_env())
-        .mount(iroh::protocol::Router::builder(endpoint))
-        .spawn();
+    let sessions = IrohSessions::new(relay.cluster().clone()).with_policy(policy);
+    // `Closed` keeps the fail-closed limits, so the Iroh map refuses every session.
+    let sessions = match enforcement {
+        Enforcement::Book(enforcer) => sessions.with_enforcer(Arc::clone(enforcer)),
+        Enforcement::Closed | Enforcement::Baseline => sessions.with_limits(limits),
+    };
+    let router = sessions.mount(iroh::protocol::Router::builder(endpoint)).spawn();
     Ok(router)
 }
 
