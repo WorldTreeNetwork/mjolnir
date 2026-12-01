@@ -88,7 +88,11 @@ That loopback copied production `IrohSessions`. Production `admit` never calls `
 cargo test --offline --test datagram_compose_iroh --features spike-fixture -- --test-threads=1
 ```
 
-`LOOP_STATUS=101` `2026-12-01T16:51:05Z`–`16:53:01Z`. The test ran 11.75s. One reader received the payload and one missed. Ingress reserve was `[]`, expected `[32]`. All three handoff rows were `side: egress`, empty path, `account: Some(0)`, `permit_tracked: Some(false)`. Outcomes were `send_ok`, `send_ok`, `injected_presend`. The book did not record the ingress reserve. This is not a public-network run and not artifact acceptance.
+`LOOP_STATUS=101` `2026-12-01T16:51:05Z`–`16:53:01Z`. The test ran 11.75s. One reader received the payload and one missed. Ingress reserve was `[]`, expected `[32]`. All three handoff rows were `side: egress`, empty path, `account: Some(0)`, `permit_tracked: Some(false)`. Outcomes were `send_ok`, `send_ok`, `injected_presend`. The book did not record the ingress reserve. Host log `/tmp/mj132-r4-loop2.log` is the diagnostic. This is not a public-network run and not artifact acceptance.
+
+The recipe commit `cf829259b87a1083273ed855b346e0bff2b620ad` names `test-consumer.patch` SHA-256 `3ce7069d03da2ad0303fdecf9d4ab028ab0141adbae9eac8c8735f5949474c03`. `reproduce.sh --with-repair` wrote tree `c107fb07` again. `iroh-loopback.sh` applied that patch onto a copy of production and the same 19-package path table. One job, existing `/tmp/moq-hook-target`, `--offline`, `spike-fixture` only. The pre-payload assert is `account_session(&name)` with account nonzero and `mapped.account()` equal to that account. Book assertions were not weakened.
+
+`LOOP_STATUS=0` `2026-12-01T16:59:22Z`–`17:00:54Z`. Finished the test profile in 1m 19s. `iroh_datagram_handoff_releases_one_reader` passed in 11.70s. Binary `datagram_compose_iroh-ca487e444c82cade`. Id 1 stays the dialer upstream `send_ok`: empty path, account `Some(0)`, slot `Some(0)`, `permit_tracked: Some(false)`. Id 2 is path `t/4K2V1kpVycZ6qSFsNdz2FtpNxnJs17eBNzf9rdCMcKoe/grams`, account `Some(1)`, slot `Some(5)`, `permit_tracked: Some(true)`, `send_ok`. Id 3 is the same path, account `Some(1)`, slot `Some(3)`, `permit_tracked: Some(true)`, `injected_presend`. The row field `tracked` stayed false on all three. `UPSTREAM_UNTRACKED 1 ROWS 3`. The runtime tree stayed `414417c3`. Resolved iroh stayed the existing registry 1.5.0 closure. Production pin and wiring stayed unchanged. This pass is not artifact acceptance.
 
 ## Counts
 
@@ -100,8 +104,8 @@ cargo test --offline --test datagram_compose_iroh --features spike-fixture -- --
 
 ## Gates still open
 
-1. Artifact acceptance of this record. This construction does not accept itself. The `async,spike-fixture` check passed. The Iroh loopback compiled after a scratch re-export and failed the ingress-reserve assertion.
-2. The loopback book saw no ingress reserve, and every handoff row was an untracked account `0`. That is not a repaired proof.
+1. Artifact acceptance of this record. This construction does not accept itself. The `async,spike-fixture` check passed. The named test-consumer loopback passed. Neither is acceptance.
+2. The omitted-adapter log stays the diagnostic (`LOOP_STATUS=101`). The named adapter run is the book check (`LOOP_STATUS=0`). Product Iroh wiring is still absent.
 3. Product wiring for phase `owner_book`. `mint_iroh` stays the partial phase. No deploy.
 4. Fork publication is not a gate.
 
