@@ -43,7 +43,7 @@ The moq surface a carry may expose, all crate-level and off unless the relay cal
 - setup admit callback returning a guard that `supervise` or Iroh `run` drops
 - existing `Error::Cancel` and `Error::Unauthorized`
 
-`iroh-live` stays `747b1bd`. The relay manifest says `iroh` caret `1.4.1`. The lock resolves registry `iroh` 1.5.0 (since `26e74f41`). Keep that resolution. Do not downgrade. `moq-transport-iroh` ignores `SendOptions`. That is an adapter limit, not a second meter. The scratch closure resolves registry `iroh` 1.5.0. The established loopback fixture is the transport check for that resolution, and it is not a public-network proof. The unrepaired postimage fails `--tests` with `async,spike-fixture` because `fn datagram_send` omits `handoff`. `repair-test-overlay.patch` fills that cfg(test) field through `alloc_handoff`. The loopback was not re-run: the Framework host did not answer SSH.
+`iroh-live` stays `747b1bd`. The relay manifest says `iroh` caret `1.4.1`. The lock resolves registry `iroh` 1.5.0 (since `26e74f41`). Keep that resolution. Do not downgrade. `moq-transport-iroh` ignores `SendOptions`. That is an adapter limit, not a second meter. The scratch closure resolves registry `iroh` 1.5.0. The manifest caret stays `1.4.1`. `repair-test-overlay.patch` makes `cargo check -p moq-net --offline --tests --lib --features async,spike-fixture` pass (`FIXTURE_STATUS=0`, `2026-12-01T16:39:30Z`–`16:41:13Z`). The loopback on that closure is opt-in `spike-fixture` only. It delivered one payload and missed one, then failed because ingress reserve was empty and every handoff row was untracked account `0` (`LOOP_STATUS=101`, `16:51:05Z`–`16:53:01Z`). That is not a public-network proof and not a passing book check.
 
 ## Crate identity
 

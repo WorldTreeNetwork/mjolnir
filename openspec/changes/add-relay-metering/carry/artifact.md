@@ -68,7 +68,27 @@ cargo check -p moq-net --offline --tests --bins --features hook-spike
 
 `repair-test-overlay.patch` is the named repair on top of postimage `4f290268`. It does not change `runtime.patch` or the historical overlay bytes. The helper calls `alloc_handoff` with `request: 0` (the struct's subscribe id), `path` and `tracked` from the `Scope::default()` it stores, `side: "cfg-test"`, `dialer: false`, an empty peer, and `conn` from `session.address()`. `cfg-test` keeps the row off the relay egress side. The helper has no client flag and no peer node, so those two fields record that absence.
 
-The repair fixture compile and the Iroh 1.5.0 loopback were not run. `ssh -o BatchMode=yes -o ConnectTimeout=8 dorje@100.121.90.25` timed out on 2026-12-01. Tailscale was not started or stopped. No cargo process on that host was observed, so none was started and `/tmp/moq-hook-target` was not replaced. Resolved `iroh` remains registry `1.5.0`. No downgrade. No public-network run. This record does not accept the artifact.
+Framework `dorje@100.121.90.25` answered at `2026-12-01T16:37:07Z`. Load `1.37`. No cargo process. Slot file was absent. One job, `CARGO_TARGET_DIR=/tmp/moq-hook-target`, rustc `1.98.1`, `CARGO_BUILD_JOBS=1`, `--offline`.
+
+`reproduce.sh --with-repair` on a clean clone of public base `4a6f52248` wrote tree `c107fb07d1067171991b71d53f2314f30e8e168c`. Patch hashes matched `0c1ed479`, `cba5611f`, and `8fbd6625`.
+
+```
+cargo check -p moq-net --offline --tests --lib --features async,spike-fixture
+```
+
+`FIXTURE_STATUS=0` `2026-12-01T16:39:30Z`–`16:41:13Z`.
+
+`consumer-graph.sh` on that repair tree: `GRAPH_STATUS=0` `16:41:40Z`. Nineteen packages on the repair tree, vendor `moq-webrtc` tree `3ec96c5d`, `iroh-live` `747b1bd`. Resolved `iroh` is registry `1.5.0`, checksum `40ac5d8330439176254581b6db4bc6f1d947d7cc741fda4e04b96d758addf1db`. The relay lock SHA-256 is `449efdac5ac45397673ec036ab21a30cd88d659f93306bcc3af21ecc580803bd`. The manifest constraint stays caret `1.4.1`. No downgrade.
+
+The retained WebTransport fixture was not recompiled. `repair-test-overlay.patch` does not change `datagram_compose.rs`, `handoff_ids`, or `DatagramSend::new`. The `cfg(test)` helper was the compile break, and the check above covers it.
+
+Loopback is opt-in only. Scratch `mjolnir-relay` feature `spike-fixture` enables `moq-net/spike-fixture` and `moq-relay/spike-fixture`. The runtime patch has neither feature. The retained fixture bytes failed to compile: `Guard` and `owner_of_root` are `pub` inside private `admission` and are not crate-root exports. A scratch `pub use` was added only in the consumer copy. It is not a product change.
+
+```
+cargo test --offline --test datagram_compose_iroh --features spike-fixture -- --test-threads=1
+```
+
+`LOOP_STATUS=101` `2026-12-01T16:51:05Z`–`16:53:01Z`. The test ran 11.75s. One reader received the payload and one missed. Ingress reserve was `[]`, expected `[32]`. All three handoff rows were `side: egress`, empty path, `account: Some(0)`, `permit_tracked: Some(false)`. Outcomes were `send_ok`, `send_ok`, `injected_presend`. The book did not record the ingress reserve. This is not a public-network run and not artifact acceptance.
 
 ## Counts
 
@@ -80,10 +100,9 @@ The repair fixture compile and the Iroh 1.5.0 loopback were not run. `ssh -o Bat
 
 ## Gates still open
 
-1. Artifact acceptance of this record. This construction does not accept itself. The repair is source-checked only.
-2. Fixture compile of the repair tree: `cargo check -p moq-net --offline --tests --lib --features async,spike-fixture` with the existing `/tmp/moq-hook-target`, one job, after confirming no cargo is already using that directory.
-3. Focused Iroh 1.5.0 loopback on that same closure: `spikes/datagram-compose-iroh.rs` (`iroh_datagram_handoff_releases_one_reader`). Loopback only. Not run.
-4. Product wiring for phase `owner_book`. `mint_iroh` stays the partial phase. No deploy.
-5. Fork publication is not a gate.
+1. Artifact acceptance of this record. This construction does not accept itself. The `async,spike-fixture` check passed. The Iroh loopback compiled after a scratch re-export and failed the ingress-reserve assertion.
+2. The loopback book saw no ingress reserve, and every handoff row was an untracked account `0`. That is not a repaired proof.
+3. Product wiring for phase `owner_book`. `mint_iroh` stays the partial phase. No deploy.
+4. Fork publication is not a gate.
 
 License draft: [`NOTICE-moq.md`](NOTICE-moq.md). Patch table template: [`scratch-patch.toml`](scratch-patch.toml).
