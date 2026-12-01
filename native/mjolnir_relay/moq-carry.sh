@@ -11,6 +11,24 @@ DEST=$HERE/../.moq-carry
 EXPECT_TREE=414417c3c6e3499ff972e57ca99579f5d074ba0a
 EXPECT_GRAPH_TREE=c107fb07d1067171991b71d53f2314f30e8e168c
 EXPECT_LOCK=449efdac5ac45397673ec036ab21a30cd88d659f93306bcc3af21ecc580803bd
+EXPECT_PATCH=0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070
+# shellcheck source=openspec/changes/add-relay-metering/carry/source-gate.sh
+source "$CARRY/source-gate.sh"
+
+hash_of() {
+  sha256sum "$1" | awk '{print $1}'
+}
+
+PATCH_HASH=$(hash_of "$CARRY/runtime.patch")
+LOCK_HASH=$(hash_of "$HERE/Cargo.lock")
+if [ "$PATCH_HASH" != "$EXPECT_PATCH" ]; then
+  echo "runtime.patch hash $PATCH_HASH" >&2
+  exit 1
+fi
+if [ "$LOCK_HASH" != "$EXPECT_LOCK" ]; then
+  echo "Cargo.lock hash $LOCK_HASH" >&2
+  exit 1
+fi
 
 python3 - "$CARRY/consumer-graph.json" "$EXPECT_GRAPH_TREE" "$EXPECT_LOCK" << 'PY'
 import json, sys
@@ -45,12 +63,31 @@ if not live or any("747b1bd0567d2f6b019a89633c04e6561ccac460" not in str(row.get
 print("GRAPH_MATCH names=19 iroh=1.5.0 iroh-live=747b1bd")
 PY
 
+# The accepted verifier hashes a directory of consumed files. The checkout's
+# .git directory is not part of that tree, so the check runs on a copy of the
+# working files. The checkout itself is not reset or rewritten.
+verify_consumed() {
+    local tree=$1
+    local view
+    view=$(mktemp -d)
+    tar -C "$DEST" --exclude .git -cf - . | tar -C "$view" -xf -
+    verify_tree "$DEST" "$tree" "$view"
+    local status=$?
+    rm -rf "$view"
+    return "$status"
+}
+
+# Cached checkouts are consumed as working files. The index tree is not
+# enough: refuse a dirty, untracked, missing, or mode-changed file and do
+# not reset or rewrite it.
 if [ -d "$DEST/.git" ]; then
+    gate_moq_clean "$DEST" || exit 1
     TREE=$(git -C "$DEST" write-tree)
     if [ "$TREE" != "$EXPECT_TREE" ]; then
         echo "existing .moq-carry tree $TREE is not $EXPECT_TREE" >&2
         exit 1
     fi
+    verify_consumed "$TREE" || exit 1
     echo "MOQ_CARRY_TREE=$TREE"
     exit 0
 fi
@@ -61,4 +98,6 @@ if [ "$TREE" != "$EXPECT_TREE" ]; then
     echo "materialized tree $TREE is not $EXPECT_TREE" >&2
     exit 1
 fi
+gate_moq_clean "$DEST" || exit 1
+verify_consumed "$TREE" || exit 1
 echo "MOQ_CARRY_TREE=$TREE"

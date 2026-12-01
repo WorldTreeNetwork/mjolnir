@@ -24,6 +24,9 @@ case "$KIND" in
         RELAY_RUST="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
         [[ -n "$RELAY_RUST" ]] || { echo 'relay: no channel in rust-toolchain.toml' >&2; exit 1; }
         rustup toolchain install "$RELAY_RUST" --profile minimal
+        # Cargo resolves the path patch as soon as it reads the manifest.
+        # A build.rs hook would run after that failure.
+        bash "$ROOT/native/mjolnir_relay/moq-carry.sh"
         mise exec -- env RUSTUP_TOOLCHAIN="$RELAY_RUST" cargo build --release --locked
         mkdir -p "$ROOT/native/mjolnir_relay/target/release"
         cp -f "$CARGO_TARGET_DIR/release/mjolnir-relay" "$ROOT/native/mjolnir_relay/target/release/mjolnir-relay"

@@ -15,6 +15,7 @@ is not used.
    the public set:
 
 ```bash
+bash native/mjolnir_relay/moq-carry.sh
 cd native/mjolnir_relay
 cargo run --release --example dev-key -- generate "$HOME/relay-signing.json"
 ```
@@ -99,6 +100,8 @@ Renewal is `mjolnir-relay-renew.timer` →
 step 1:
 
 ```bash
+bash native/mjolnir_relay/moq-carry.sh
+cd native/mjolnir_relay
 cargo run --release --example dev-key -- sign "$HOME/relay-signing.json" \
   3600 t/<owner> '**' '**'
 ```

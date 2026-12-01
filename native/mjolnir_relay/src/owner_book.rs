@@ -15,6 +15,8 @@ pub const PARKED_RECEIPTS_OWNER: usize = 128;
 pub const PARKED_BYTES_OWNER: u64 = 8_000_000;
 pub const PARKED_RECEIPTS_PROCESS: usize = 8_192;
 pub const PARKED_BYTES_PROCESS: u64 = 268_435_456;
+pub const ROOT_SLOTS: usize = 64;
+pub const ROOT_BYTES: usize = 4096;
 /// `bits/s * ms / 8000` is bytes. The remainder stays in the numerator.
 const BYTE_DIVISOR: u128 = 8_000;
 
@@ -100,6 +102,12 @@ impl Bucket {
         self.last_ms = now_ms;
         Ok(())
     }
+
+    fn refilled(self, now_ms: u64) -> Result<Self, BookError> {
+        let mut next = self;
+        next.refill(now_ms)?;
+        Ok(next)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -110,6 +118,7 @@ struct Live {
     start: u64,
     len: u64,
     outstanding: u64,
+    settled_prefix: u64,
     direction: Direction,
 }
 
@@ -122,8 +131,22 @@ impl Live {
             start: 0,
             len: 0,
             outstanding: 0,
+            settled_prefix: 0,
             direction: Direction::Ingress,
         }
+    }
+}
+
+struct RootSlot {
+    used: bool,
+    generation: u64,
+    sessions: u32,
+    root: Vec<u8>,
+}
+
+impl RootSlot {
+    fn empty() -> Self {
+        Self { used: false, generation: 0, sessions: 0, root: Vec::new() }
     }
 }
 
@@ -139,6 +162,9 @@ struct Row {
     parked_bytes: u64,
     parked_count: u32,
     park_blocked: bool,
+    rooms_collapsed: u64,
+    next_root_gen: u64,
+    roots: [RootSlot; ROOT_SLOTS],
     live: [Live; LIVE_RECEIPTS_OWNER],
     sessions: u32,
 }
@@ -157,6 +183,9 @@ impl Row {
             parked_bytes: 0,
             parked_count: 0,
             park_blocked: false,
+            rooms_collapsed: 0,
+            next_root_gen: 1,
+            roots: std::array::from_fn(|_| RootSlot::empty()),
             live: [Live::empty(); LIVE_RECEIPTS_OWNER],
             sessions: 0,
         }
@@ -270,7 +299,7 @@ impl Inner {
         if self.global_park_blocked || self.rows[index].park_blocked {
             return Err(BookError::Saturated);
         }
-        self.rows[index].bucket_mut(direction).refill(now_ms)?;
+        let _ = start.checked_add(len).ok_or(BookError::Range)?;
         let owner_live = self.rows[index].live.iter().filter(|slot| slot.used).count();
         let owner_bytes = self.rows[index].live_bytes();
         if owner_live >= LIVE_RECEIPTS_OWNER || self.live_receipts >= LIVE_RECEIPTS_PROCESS {
@@ -281,31 +310,35 @@ impl Inner {
         if next_owner > LIVE_BYTES_OWNER || next_process > LIVE_BYTES_PROCESS {
             return Err(BookError::Saturated);
         }
-        let bucket = self.rows[index].bucket_mut(direction);
-        if len > bucket.residue {
+        let current = *self.rows[index].bucket_mut(direction);
+        let refilled = current.refilled(now_ms)?;
+        if len > refilled.residue {
             return Err(BookError::Saturated);
         }
-        bucket.residue -= len;
         let reserved = self.rows[index].reserved.checked_add(len).ok_or(BookError::Overflow)?;
+        let id = self.next_receipt.checked_add(1).ok_or(BookError::Overflow)?;
+        let slot = self.rows[index].live.iter().position(|slot| !slot.used).ok_or(BookError::Saturated)?;
+        let mut committed = refilled;
+        committed.residue -= len;
+        *self.rows[index].bucket_mut(direction) = committed;
         self.rows[index].reserved = reserved;
-        let id = self.next_receipt;
-        self.next_receipt = self.next_receipt.checked_add(1).ok_or(BookError::Overflow)?;
-        let slot = self.rows[index].live.iter_mut().find(|slot| !slot.used).ok_or(BookError::Saturated)?;
-        *slot = Live {
+        self.next_receipt = id;
+        self.rows[index].live[slot] = Live {
             used: true,
-            id,
+            id: id - 1,
             generation: self.generation,
             start,
             len,
             outstanding: len,
+            settled_prefix: 0,
             direction,
         };
         self.live_receipts += 1;
         self.live_bytes += len;
-        Ok(id)
+        Ok(id - 1)
     }
 
-    fn locate(&self, account: u64, id: u64, generation: u64, start: u64, len: u64) -> Result<(usize, usize), BookError> {
+    fn locate(&self, account: u64, id: u64, generation: u64) -> Result<(usize, usize), BookError> {
         let index = self.row_account(account)?;
         if generation != self.generation {
             return Err(BookError::Stale);
@@ -315,11 +348,17 @@ impl Inner {
             .iter()
             .position(|live| live.used && live.id == id)
             .ok_or(BookError::Stale)?;
-        let live = self.rows[index].live[slot];
-        if live.generation != generation || live.start != start || live.len != len {
-            return Err(BookError::Range);
+        if self.rows[index].live[slot].generation != generation {
+            return Err(BookError::Stale);
         }
         Ok((index, slot))
+    }
+
+    fn span_end(start: u64, len: u64) -> Result<u64, BookError> {
+        if len == 0 {
+            return Err(BookError::Range);
+        }
+        start.checked_add(len).ok_or(BookError::Range)
     }
 
     fn take_live(&mut self, index: usize, slot: usize) -> Live {
@@ -331,29 +370,63 @@ impl Inner {
     }
 
     fn settle(&mut self, account: u64, id: u64, generation: u64, start: u64, len: u64) -> Result<(), BookError> {
-        let (index, slot) = self.locate(account, id, generation, start, len)?;
-        let outstanding = self.rows[index].live[slot].outstanding;
-        let settled = self.rows[index].settled.checked_add(outstanding).ok_or(BookError::Overflow)?;
+        let (index, slot) = self.locate(account, id, generation)?;
+        let live = self.rows[index].live[slot];
+        let end = Self::span_end(start, len)?;
+        let origin_end = Self::span_end(live.start, live.len)?;
+        let prefix_end = live.start + live.settled_prefix;
+        if start == live.start && end <= prefix_end {
+            return Ok(());
+        }
+        let delta = if start == live.start && end <= origin_end && end > prefix_end {
+            end - prefix_end
+        } else if start == prefix_end && end <= origin_end {
+            len
+        } else {
+            return Err(BookError::Range);
+        };
+        let settled = self.rows[index].settled.checked_add(delta).ok_or(BookError::Overflow)?;
         self.rows[index].settled = settled;
-        self.take_live(index, slot);
+        self.rows[index].live[slot].settled_prefix += delta;
+        self.rows[index].live[slot].outstanding -= delta;
+        self.live_bytes -= delta;
+        if self.rows[index].live[slot].outstanding == 0 {
+            self.rows[index].live[slot] = Live::empty();
+            self.live_receipts -= 1;
+        }
         Ok(())
     }
 
     fn release(&mut self, account: u64, id: u64, generation: u64, start: u64, len: u64, now_ms: u64) -> Result<(), BookError> {
-        let (index, slot) = self.locate(account, id, generation, start, len)?;
-        let direction = self.rows[index].live[slot].direction;
-        self.rows[index].bucket_mut(direction).refill(now_ms)?;
-        let outstanding = self.rows[index].live[slot].outstanding;
-        let released = self.rows[index].released.checked_add(outstanding).ok_or(BookError::Overflow)?;
+        let (index, slot) = self.locate(account, id, generation)?;
+        let live = self.rows[index].live[slot];
+        let end = Self::span_end(start, len)?;
+        let origin_end = Self::span_end(live.start, live.len)?;
+        let prefix_end = live.start + live.settled_prefix;
+        if start != prefix_end || end != origin_end || len != live.outstanding {
+            return Err(BookError::Range);
+        }
+        let direction = live.direction;
+        let refilled = (*self.rows[index].bucket_mut(direction)).refilled(now_ms)?;
+        let released = self.rows[index].released.checked_add(len).ok_or(BookError::Overflow)?;
+        let mut bucket = refilled;
+        bucket.residue = bucket.residue.saturating_add(len).min(bucket.capacity);
+        *self.rows[index].bucket_mut(direction) = bucket;
         self.rows[index].released = released;
-        let bucket = self.rows[index].bucket_mut(direction);
-        bucket.residue = bucket.residue.saturating_add(outstanding).min(bucket.capacity);
-        self.take_live(index, slot);
+        self.live_bytes -= len;
+        self.rows[index].live[slot] = Live::empty();
+        self.live_receipts -= 1;
         Ok(())
     }
 
     fn retire(&mut self, account: u64, id: u64, generation: u64, start: u64, len: u64) -> Result<(), BookError> {
-        let (index, slot) = self.locate(account, id, generation, start, len)?;
+        let (index, slot) = self.locate(account, id, generation)?;
+        let live = self.rows[index].live[slot];
+        let end = Self::span_end(start, len)?;
+        let prefix_end = live.start + live.settled_prefix;
+        if start != prefix_end || len != live.outstanding || end != Self::span_end(live.start, live.len)? {
+            return Err(BookError::Range);
+        }
         let outstanding = self.rows[index].live[slot].outstanding;
         let owner_count = self.rows[index].parked_count as usize + 1;
         let owner_bytes = self.rows[index].parked_bytes.checked_add(outstanding).ok_or(BookError::Overflow)?;
@@ -390,6 +463,64 @@ impl Inner {
             return Err(BookError::Saturated);
         }
         self.rows[index].sessions += 1;
+        Ok(())
+    }
+
+    /// Remembers a full root in one of 64 slots. A full breakout replaces an
+    /// inactive slot or counts a collapse. Either way the owner byte totals
+    /// are unchanged: the root has no separate quota. Generation and the
+    /// collapse counter are committed together, or neither is.
+    fn open_root(&mut self, account: u64, root: &[u8]) -> Result<Option<u64>, BookError> {
+        if root.is_empty() || root.len() > ROOT_BYTES {
+            return Err(BookError::Range);
+        }
+        let index = self.row_account(account)?;
+        if let Some(slot) = self.rows[index].roots.iter().position(|slot| slot.used && slot.root == root) {
+            let sessions = self.rows[index].roots[slot].sessions.checked_add(1).ok_or(BookError::Overflow)?;
+            self.rows[index].roots[slot].sessions = sessions;
+            return Ok(Some(self.rows[index].roots[slot].generation));
+        }
+        let generation = self.rows[index].next_root_gen;
+        let next_gen = generation.checked_add(1).ok_or(BookError::Overflow)?;
+        let free = self.rows[index].roots.iter().position(|slot| !slot.used);
+        let inactive = self.rows[index].roots.iter().position(|slot| slot.used && slot.sessions == 0);
+        let (slot, collapse) = match (free, inactive) {
+            (Some(slot), _) => (Some(slot), false),
+            (None, Some(slot)) => (Some(slot), true),
+            (None, None) => (None, true),
+        };
+        let collapsed = if collapse {
+            self.rows[index].rooms_collapsed.checked_add(1).ok_or(BookError::Overflow)?
+        } else {
+            self.rows[index].rooms_collapsed
+        };
+        if let Some(slot) = slot {
+            self.rows[index].next_root_gen = next_gen;
+            self.rows[index].rooms_collapsed = collapsed;
+            self.rows[index].roots[slot] = RootSlot {
+                used: true,
+                generation,
+                sessions: 1,
+                root: root.to_vec(),
+            };
+            Ok(Some(generation))
+        } else {
+            self.rows[index].rooms_collapsed = collapsed;
+            Ok(None)
+        }
+    }
+
+    fn close_root(&mut self, account: u64, root: &[u8]) -> Result<(), BookError> {
+        let index = self.row_account(account)?;
+        let slot = self.rows[index]
+            .roots
+            .iter()
+            .position(|slot| slot.used && slot.root == root)
+            .ok_or(BookError::Unknown)?;
+        if self.rows[index].roots[slot].sessions == 0 {
+            return Err(BookError::Closed);
+        }
+        self.rows[index].roots[slot].sessions -= 1;
         Ok(())
     }
 
@@ -488,6 +619,22 @@ impl OwnerBook {
         self.lock()?.close_session(account)
     }
 
+    /// Record one full root. `None` means the 64 slots were all active and the
+    /// root was counted as collapsed. It does not change byte totals.
+    pub fn open_root(&self, account: u64, root: &[u8]) -> Result<Option<u64>, BookError> {
+        self.lock()?.open_root(account, root)
+    }
+
+    pub fn close_root(&self, account: u64, root: &[u8]) -> Result<(), BookError> {
+        self.lock()?.close_root(account, root)
+    }
+
+    pub fn rooms_collapsed(&self, account: u64) -> Result<u64, BookError> {
+        let inner = self.lock()?;
+        let index = inner.row_account(account)?;
+        Ok(inner.rows[index].rooms_collapsed)
+    }
+
     pub fn set_rate(
         &self,
         account: u64,
@@ -534,6 +681,49 @@ impl OwnerBook {
         let mut inner = self.lock()?;
         let index = inner.row_account(account)?;
         inner.rows[index].settled = settled;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn force_counters(&self, account: u64, reserved: u64, settled: u64, next_receipt: u64) -> Result<(), BookError> {
+        let mut inner = self.lock()?;
+        let index = inner.row_account(account)?;
+        inner.rows[index].reserved = reserved;
+        inner.rows[index].settled = settled;
+        inner.next_receipt = next_receipt;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn force_ingress(&self, account: u64, residue: u64, last_ms: u64, rate_bps: u64) -> Result<(), BookError> {
+        let mut inner = self.lock()?;
+        let index = inner.row_account(account)?;
+        inner.rows[index].ingress.residue = residue;
+        inner.rows[index].ingress.last_ms = last_ms;
+        inner.rows[index].ingress.rate_bps = rate_bps;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn ingress_last_ms(&self, account: u64) -> Result<u64, BookError> {
+        let inner = self.lock()?;
+        let index = inner.row_account(account)?;
+        Ok(inner.rows[index].ingress.last_ms)
+    }
+
+    #[cfg(test)]
+    fn force_next_root_gen(&self, account: u64, generation: u64) -> Result<(), BookError> {
+        let mut inner = self.lock()?;
+        let index = inner.row_account(account)?;
+        inner.rows[index].next_root_gen = generation;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn force_rooms_collapsed(&self, account: u64, collapsed: u64) -> Result<(), BookError> {
+        let mut inner = self.lock()?;
+        let index = inner.row_account(account)?;
+        inner.rows[index].rooms_collapsed = collapsed;
         Ok(())
     }
 }
@@ -778,5 +968,153 @@ mod tests {
         assert_eq!(book.totals(right).unwrap().terminally_released, 7);
         assert!(book.totals(left).unwrap().conserved());
         assert!(book.totals(right).unwrap().conserved());
+    }
+
+    #[test]
+    fn partial_prefix_then_tail_releases_once() {
+        let book = book(1);
+        let account = book.admit(&owner(1)).unwrap();
+        let generation = book.generation().unwrap();
+        let id = book.reserve(account, Direction::Ingress, 0, 100, 0).unwrap();
+        book.settle(account, id, generation, 0, 40).unwrap();
+        book.settle(account, id, generation, 0, 40).unwrap();
+        book.settle(account, id, generation, 0, 20).unwrap();
+        assert_eq!(
+            book.settle(account, id, generation, 10, 20).unwrap_err(),
+            BookError::Range
+        );
+        assert_eq!(book.totals(account).unwrap().live_outstanding, 60);
+        assert_eq!(book.totals(account).unwrap().settled, 40);
+        assert_eq!(book.settle(account, id, generation, 40, 0).unwrap_err(), BookError::Range);
+        book.settle(account, id, generation, 0, 50).unwrap();
+        assert_eq!(book.totals(account).unwrap().settled, 50);
+        assert_eq!(book.totals(account).unwrap().live_outstanding, 50);
+        assert_eq!(
+            book.release(account, id, generation, 0, 100, 0).unwrap_err(),
+            BookError::Range
+        );
+        assert_eq!(book.totals(account).unwrap().live_outstanding, 50);
+        book.release(account, id, generation, 50, 50, 0).unwrap();
+        assert_eq!(
+            book.release(account, id, generation, 50, 50, 0).unwrap_err(),
+            BookError::Stale
+        );
+        let totals = book.totals(account).unwrap();
+        assert!(totals.conserved());
+        assert_eq!(totals.settled, 50);
+        assert_eq!(totals.terminally_released, 50);
+        assert_eq!(totals.live_outstanding, 0);
+        assert_eq!(book.residue(account, Direction::Ingress).unwrap(), LIVE_BYTES_OWNER - 50);
+
+        let again = book.reserve(account, Direction::Ingress, 0, 100, 0).unwrap();
+        assert_eq!(
+            book.settle(again, again, generation, 0, 40).unwrap_err(),
+            BookError::Unknown
+        );
+        book.settle(account, again, generation, 0, 40).unwrap();
+        book.retire(account, again, generation, 40, 60).unwrap();
+        assert_eq!(
+            book.release(account, again, generation, 40, 60, 0).unwrap_err(),
+            BookError::Stale
+        );
+        let parked = book.totals(account).unwrap();
+        assert!(parked.conserved());
+        assert_eq!(parked.settled, 90);
+        assert_eq!(parked.parked_debt, 60);
+        assert_eq!(parked.live_outstanding, 0);
+    }
+
+    #[test]
+    fn overflow_preflight_leaves_residue_and_ids() {
+        let book = book(1);
+        let account = book.admit(&owner(1)).unwrap();
+        assert_eq!(
+            book.reserve(account, Direction::Ingress, u64::MAX, 2, 0).unwrap_err(),
+            BookError::Range
+        );
+        assert_eq!(book.residue(account, Direction::Ingress).unwrap(), LIVE_BYTES_OWNER);
+        assert_eq!(book.totals(account).unwrap().reserved, 0);
+
+        book.force_ingress(account, 0, 0, 8_000).unwrap();
+        book.force_counters(account, u64::MAX, u64::MAX, 1).unwrap();
+        assert_eq!(
+            book.reserve(account, Direction::Ingress, 0, 1, 8_000).unwrap_err(),
+            BookError::Overflow
+        );
+        assert_eq!(book.residue(account, Direction::Ingress).unwrap(), 0);
+        assert_eq!(book.ingress_last_ms(account).unwrap(), 0);
+        assert_eq!(book.totals(account).unwrap().reserved, u64::MAX);
+        assert_eq!(book.totals(account).unwrap().live_outstanding, 0);
+
+        book.force_ingress(account, LIVE_BYTES_OWNER, 8_000, 0).unwrap();
+        book.force_counters(account, 0, 0, u64::MAX).unwrap();
+        assert_eq!(
+            book.reserve(account, Direction::Ingress, 0, 1, 8_000).unwrap_err(),
+            BookError::Overflow
+        );
+        assert_eq!(book.residue(account, Direction::Ingress).unwrap(), LIVE_BYTES_OWNER);
+        assert_eq!(book.totals(account).unwrap().reserved, 0);
+        assert_eq!(book.totals(account).unwrap().live_outstanding, 0);
+    }
+
+    #[test]
+    fn full_roots_collapse_without_a_byte_bypass() {
+        let off = OwnerBook::new(1).unwrap();
+        let quiet = off.admit(&owner(9)).unwrap();
+        assert_eq!(off.open_root(quiet, b"t/owner/room").unwrap(), Some(1));
+        assert_eq!(off.reserve(quiet, Direction::Ingress, 0, 1, 0).unwrap_err(), BookError::Off);
+
+        let book = book(2);
+        let account = book.admit(&owner(1)).unwrap();
+        let other = book.admit(&owner(2)).unwrap();
+        let held = book.reserve(account, Direction::Ingress, 0, 10, 0).unwrap();
+        let mut roots = Vec::new();
+        for n in 0..ROOT_SLOTS {
+            let root = format!("t/owner/room-{n}");
+            roots.push(root.clone());
+            assert_eq!(book.open_root(account, root.as_bytes()).unwrap(), Some((n as u64) + 1));
+        }
+        assert_eq!(book.rooms_collapsed(account).unwrap(), 0);
+        assert!(book.open_root(account, b"t/owner/extra").unwrap().is_none());
+        assert_eq!(book.rooms_collapsed(account).unwrap(), 1);
+        assert_eq!(book.close_root(account, b"t/owner/extra").unwrap_err(), BookError::Unknown);
+        assert_eq!(book.totals(account).unwrap().reserved, 10);
+        assert_eq!(book.totals(account).unwrap().live_outstanding, 10);
+        book.open_root(account, roots[0].as_bytes()).unwrap();
+        assert_eq!(book.rooms_collapsed(account).unwrap(), 1);
+        book.close_root(account, roots[0].as_bytes()).unwrap();
+        book.close_root(account, roots[0].as_bytes()).unwrap();
+        let replaced = book.open_root(account, b"t/owner/~open/next").unwrap();
+        assert_eq!(replaced, Some(ROOT_SLOTS as u64 + 1));
+        assert_eq!(book.rooms_collapsed(account).unwrap(), 2);
+        assert_eq!(book.close_root(account, roots[0].as_bytes()).unwrap_err(), BookError::Unknown);
+        assert_eq!(book.open_root(account, b"").unwrap_err(), BookError::Range);
+        book.force_next_root_gen(account, u64::MAX).unwrap();
+        book.force_rooms_collapsed(account, u64::MAX).unwrap();
+        assert_eq!(book.open_root(account, b"t/owner/overflow").unwrap_err(), BookError::Overflow);
+        assert_eq!(book.rooms_collapsed(account).unwrap(), u64::MAX);
+        assert_eq!(book.close_root(account, b"t/owner/~open/next").unwrap(), ());
+        let long = vec![b'a'; ROOT_BYTES + 1];
+        assert_eq!(book.open_root(account, &long).unwrap_err(), BookError::Range);
+        assert_eq!(book.rooms_collapsed(account).unwrap(), u64::MAX);
+        assert_eq!(book.totals(account).unwrap().live_outstanding, 10);
+
+        let other_gen = book.open_root(other, b"t/other/room").unwrap();
+        assert_eq!(other_gen, Some(1));
+        let other_id = book.reserve(other, Direction::Ingress, 0, 4, 0).unwrap();
+        book.settle(other, other_id, book.generation().unwrap(), 0, 4).unwrap();
+        assert!(book.totals(other).unwrap().conserved());
+        assert_eq!(book.totals(other).unwrap().settled, 4);
+        book.settle(account, held, book.generation().unwrap(), 0, 10).unwrap();
+        assert!(book.totals(account).unwrap().conserved());
+
+        book.force_next_root_gen(other, u64::MAX).unwrap();
+        book.force_rooms_collapsed(other, u64::MAX).unwrap();
+        assert_eq!(book.open_root(other, b"t/other/fresh").unwrap_err(), BookError::Overflow);
+        assert_eq!(book.rooms_collapsed(other).unwrap(), u64::MAX);
+        assert_eq!(book.close_root(other, b"t/other/room").unwrap(), ());
+        assert_eq!(book.open_root(other, b"t/other/fresh").unwrap_err(), BookError::Overflow);
+        assert_eq!(book.rooms_collapsed(other).unwrap(), u64::MAX);
+        assert_eq!(book.close_root(other, b"t/other/fresh").unwrap_err(), BookError::Unknown);
     }
 }
