@@ -69,30 +69,7 @@ gate_head_clean() {
 }
 
 verify_tree() {
-  local repo=$1 tree=$2 dest=$3
-  local mode type hash path got
-  while read -r mode type hash path; do
-    [ "$type" = "blob" ] || continue
-    if [ ! -f "$dest/$path" ]; then
-      gate_die "materialized tree missing $path" || return
-    fi
-    got=$(git -C "$repo" hash-object --no-filters "$dest/$path")
-    if [ "$got" != "$hash" ]; then
-      gate_die "materialized $path is $got, tree has $hash" || return
-    fi
-  done < <(git -C "$repo" ls-tree -r "$tree")
-  local extra
-  extra=$(
-    cd "$dest" && find . -type f -print | sed 's|^\./||' | sort
-  )
-  local listed
-  listed=$(git -C "$repo" ls-tree -r --name-only "$tree" | sort)
-  local stray
-  stray=$(comm -13 <(printf '%s\n' "$listed") <(printf '%s\n' "$extra"))
-  if [ -n "$stray" ]; then
-    printf '%s\n' "$stray" >&2
-    gate_die "materialized tree has files the declared tree does not" || return
-  fi
+  python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/verify-tree.py" "$1" "$2" "$3"
 }
 
 materialize_tree() {

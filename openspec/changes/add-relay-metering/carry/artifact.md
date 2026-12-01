@@ -135,3 +135,20 @@ cargo test --offline --locked --no-run --test datagram_compose --features spike-
 4. Fork publication is not a gate.
 
 License draft: [`NOTICE-moq.md`](NOTICE-moq.md). Patch table template: [`scratch-patch.toml`](scratch-patch.toml).
+
+## Source verifier repair after review 2bab4b5c
+
+The verifier now reads NUL-delimited Git entries, checks regular versus symlink
+entries and executable mode, hashes symlink text without dereferencing, and
+rejects extra files, symlinks, directories, and unsupported Git entry types.
+The runtime patch and all declared trees are unchanged.
+
+Parent local validation: six focused verifier tests passed (valid regular,
+executable and dangling/tracked symlinks; changed mode, extra symlink, changed
+link text, file replaced by link, changed blob). Existing source/path negative
+checks returned `SOURCE_GATE_CHECKS=0` and `GRAPH_PATH_CHECKS=0`. An archive of
+public base `4a6f52248` verified including `.agents/skills`. Fresh `--no-local`
+clones of the local immutable base, `reproduce.sh --with-repair` and
+`--with-r4-test`, followed by actual `materialize_tree`, passed for exact trees
+`c107fb07d1067171991b71d53f2314f30e8e168c` and
+`521dc9d8a04ad5d71f848c66769f23b06fdfc9a9`. No Cargo or remote test ran.
