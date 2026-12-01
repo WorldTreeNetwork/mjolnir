@@ -120,6 +120,7 @@ struct Live {
     outstanding: u64,
     settled_prefix: u64,
     direction: Direction,
+    charge: Charge,
 }
 
 impl Live {
@@ -133,20 +134,89 @@ impl Live {
             outstanding: 0,
             settled_prefix: 0,
             direction: Direction::Ingress,
+            charge: Charge::Owner,
         }
     }
 }
 
+/// Where a receipt's bytes land besides the owner row. `Root` is the slot
+/// generation captured at reserve. A later replacement does not match it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Charge {
+    Owner,
+    Root(u64),
+    Collapsed,
+}
+
+enum Note {
+    Settled,
+    Released,
+    Parked,
+}
+
+enum NoteTarget {
+    None,
+    Retained(FlowBytes),
+    Slot(usize, FlowBytes),
+}
+
+/// One direction of completed root bytes. Live outstanding stays on the receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct FlowBytes {
+    pub settled: u64,
+    pub released: u64,
+    pub parked: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct RootBytes {
+    pub ingress: FlowBytes,
+    pub egress: FlowBytes,
+}
+
+/// One open of one root incarnation. Close consumes this lease once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootHandle {
+    pub process_generation: u64,
+    pub account: u64,
+    pub root_generation: u64,
+    pub lease: u64,
+}
+
+/// A remembered root, or an explicit collapsed disposition with no slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootOpen {
+    Lease(RootHandle),
+    Collapsed { process_generation: u64, account: u64 },
+}
+
+const ROOT_LEASES: usize = 64;
+
 struct RootSlot {
     used: bool,
     generation: u64,
-    sessions: u32,
     root: Vec<u8>,
+    ingress: FlowBytes,
+    egress: FlowBytes,
+    next_lease: u64,
+    leases: Vec<u64>,
 }
 
 impl RootSlot {
     fn empty() -> Self {
-        Self { used: false, generation: 0, sessions: 0, root: Vec::new() }
+        Self {
+            used: false,
+            generation: 0,
+            root: Vec::new(),
+            ingress: FlowBytes::default(),
+            egress: FlowBytes::default(),
+            next_lease: 1,
+            leases: Vec::new(),
+        }
+    }
+
+    fn sessions(&self) -> u32 {
+        self.leases.len() as u32
     }
 }
 
@@ -164,6 +234,8 @@ struct Row {
     park_blocked: bool,
     rooms_collapsed: u64,
     next_root_gen: u64,
+    /// Bytes whose root slot was replaced or never assigned. One aggregate, not a history.
+    retained: RootBytes,
     roots: [RootSlot; ROOT_SLOTS],
     live: [Live; LIVE_RECEIPTS_OWNER],
     sessions: u32,
@@ -185,6 +257,7 @@ impl Row {
             park_blocked: false,
             rooms_collapsed: 0,
             next_root_gen: 1,
+            retained: RootBytes::default(),
             roots: std::array::from_fn(|_| RootSlot::empty()),
             live: [Live::empty(); LIVE_RECEIPTS_OWNER],
             sessions: 0,
@@ -288,6 +361,7 @@ impl Inner {
         start: u64,
         len: u64,
         now_ms: u64,
+        root: Option<RootOpen>,
     ) -> Result<u64, BookError> {
         if !self.enforcing {
             return Err(BookError::Off);
@@ -317,6 +391,7 @@ impl Inner {
         }
         let reserved = self.rows[index].reserved.checked_add(len).ok_or(BookError::Overflow)?;
         let id = self.next_receipt.checked_add(1).ok_or(BookError::Overflow)?;
+        let charge = self.bind_charge(index, account, root)?;
         let slot = self.rows[index].live.iter().position(|slot| !slot.used).ok_or(BookError::Saturated)?;
         let mut committed = refilled;
         committed.residue -= len;
@@ -332,6 +407,7 @@ impl Inner {
             outstanding: len,
             settled_prefix: 0,
             direction,
+            charge,
         };
         self.live_receipts += 1;
         self.live_bytes += len;
@@ -386,7 +462,9 @@ impl Inner {
             return Err(BookError::Range);
         };
         let settled = self.rows[index].settled.checked_add(delta).ok_or(BookError::Overflow)?;
+        let noted = self.prepare_note(index, live.charge, live.direction, Note::Settled, delta)?;
         self.rows[index].settled = settled;
+        self.commit_note(index, live.direction, noted);
         self.rows[index].live[slot].settled_prefix += delta;
         self.rows[index].live[slot].outstanding -= delta;
         self.live_bytes -= delta;
@@ -409,10 +487,12 @@ impl Inner {
         let direction = live.direction;
         let refilled = (*self.rows[index].bucket_mut(direction)).refilled(now_ms)?;
         let released = self.rows[index].released.checked_add(len).ok_or(BookError::Overflow)?;
+        let noted = self.prepare_note(index, live.charge, direction, Note::Released, len)?;
         let mut bucket = refilled;
         bucket.residue = bucket.residue.saturating_add(len).min(bucket.capacity);
         *self.rows[index].bucket_mut(direction) = bucket;
         self.rows[index].released = released;
+        self.commit_note(index, direction, noted);
         self.live_bytes -= len;
         self.rows[index].live[slot] = Live::empty();
         self.live_receipts -= 1;
@@ -430,6 +510,7 @@ impl Inner {
         let outstanding = self.rows[index].live[slot].outstanding;
         let owner_count = self.rows[index].parked_count as usize + 1;
         let owner_bytes = self.rows[index].parked_bytes.checked_add(outstanding).ok_or(BookError::Overflow)?;
+        let noted = self.prepare_note(index, live.charge, live.direction, Note::Parked, outstanding)?;
         let process_count = self.parked_receipts + 1;
         let process_bytes = self.parked_bytes.checked_add(outstanding).ok_or(BookError::Overflow)?;
         if owner_count > PARKED_RECEIPTS_OWNER || owner_bytes > PARKED_BYTES_OWNER {
@@ -442,6 +523,7 @@ impl Inner {
         }
         self.rows[index].parked_count += 1;
         self.rows[index].parked_bytes = owner_bytes;
+        self.commit_note(index, live.direction, noted);
         self.parked_receipts = process_count;
         self.parked_bytes = process_bytes;
         self.take_live(index, slot);
@@ -466,24 +548,132 @@ impl Inner {
         Ok(())
     }
 
+    fn bind_charge(&self, index: usize, account: u64, root: Option<RootOpen>) -> Result<Charge, BookError> {
+        let Some(root) = root else {
+            return Ok(Charge::Owner);
+        };
+        match root {
+            RootOpen::Collapsed { process_generation, account: named } => {
+                if process_generation != self.generation || named != account {
+                    return Err(BookError::Stale);
+                }
+                Ok(Charge::Collapsed)
+            }
+            RootOpen::Lease(handle) => {
+                if handle.process_generation != self.generation || handle.account != account {
+                    return Err(BookError::Stale);
+                }
+                let slot = self.rows[index]
+                    .roots
+                    .iter()
+                    .find(|slot| slot.used && slot.generation == handle.root_generation)
+                    .ok_or(BookError::Stale)?;
+                if !slot.leases.contains(&handle.lease) {
+                    return Err(BookError::Stale);
+                }
+                Ok(Charge::Root(handle.root_generation))
+            }
+        }
+    }
+
+    fn prepare_note(
+        &self,
+        index: usize,
+        charge: Charge,
+        direction: Direction,
+        note: Note,
+        amount: u64,
+    ) -> Result<NoteTarget, BookError> {
+        let add = |flow: FlowBytes| -> Result<FlowBytes, BookError> {
+            let mut next = flow;
+            let field = match note {
+                Note::Settled => &mut next.settled,
+                Note::Released => &mut next.released,
+                Note::Parked => &mut next.parked,
+            };
+            *field = field.checked_add(amount).ok_or(BookError::Overflow)?;
+            Ok(next)
+        };
+        match charge {
+            Charge::Owner => Ok(NoteTarget::None),
+            Charge::Collapsed => Ok(NoteTarget::Retained(add(self.flow(index, None, direction))?)),
+            Charge::Root(generation) => {
+                if let Some(slot) = self.rows[index]
+                    .roots
+                    .iter()
+                    .position(|slot| slot.used && slot.generation == generation)
+                {
+                    Ok(NoteTarget::Slot(slot, add(self.flow(index, Some(slot), direction))?))
+                } else {
+                    Ok(NoteTarget::Retained(add(self.flow(index, None, direction))?))
+                }
+            }
+        }
+    }
+
+    fn flow(&self, index: usize, slot: Option<usize>, direction: Direction) -> FlowBytes {
+        let bytes = match slot {
+            Some(slot) => match direction {
+                Direction::Ingress => self.rows[index].roots[slot].ingress,
+                Direction::Egress => self.rows[index].roots[slot].egress,
+            },
+            None => match direction {
+                Direction::Ingress => self.rows[index].retained.ingress,
+                Direction::Egress => self.rows[index].retained.egress,
+            },
+        };
+        bytes
+    }
+
+    fn commit_note(&mut self, index: usize, direction: Direction, target: NoteTarget) {
+        match target {
+            NoteTarget::None => {}
+            NoteTarget::Retained(bytes) => match direction {
+                Direction::Ingress => self.rows[index].retained.ingress = bytes,
+                Direction::Egress => self.rows[index].retained.egress = bytes,
+            },
+            NoteTarget::Slot(slot, bytes) => match direction {
+                Direction::Ingress => self.rows[index].roots[slot].ingress = bytes,
+                Direction::Egress => self.rows[index].roots[slot].egress = bytes,
+            },
+        }
+    }
+
+    fn issue_lease(&mut self, index: usize, slot: usize) -> Result<RootHandle, BookError> {
+        if self.rows[index].roots[slot].leases.len() >= ROOT_LEASES {
+            return Err(BookError::Saturated);
+        }
+        let lease = self.rows[index].roots[slot].next_lease;
+        let next = lease.checked_add(1).ok_or(BookError::Overflow)?;
+        let generation = self.rows[index].roots[slot].generation;
+        let account = self.rows[index].account;
+        self.rows[index].roots[slot].next_lease = next;
+        self.rows[index].roots[slot].leases.push(lease);
+        Ok(RootHandle {
+            process_generation: self.generation,
+            account,
+            root_generation: generation,
+            lease,
+        })
+    }
+
     /// Remembers a full root in one of 64 slots. A full breakout replaces an
     /// inactive slot or counts a collapse. Either way the owner byte totals
     /// are unchanged: the root has no separate quota. Generation and the
     /// collapse counter are committed together, or neither is.
-    fn open_root(&mut self, account: u64, root: &[u8]) -> Result<Option<u64>, BookError> {
+    fn open_root(&mut self, account: u64, root: &[u8]) -> Result<RootOpen, BookError> {
         if root.is_empty() || root.len() > ROOT_BYTES {
             return Err(BookError::Range);
         }
         let index = self.row_account(account)?;
         if let Some(slot) = self.rows[index].roots.iter().position(|slot| slot.used && slot.root == root) {
-            let sessions = self.rows[index].roots[slot].sessions.checked_add(1).ok_or(BookError::Overflow)?;
-            self.rows[index].roots[slot].sessions = sessions;
-            return Ok(Some(self.rows[index].roots[slot].generation));
+            let handle = self.issue_lease(index, slot)?;
+            return Ok(RootOpen::Lease(handle));
         }
         let generation = self.rows[index].next_root_gen;
         let next_gen = generation.checked_add(1).ok_or(BookError::Overflow)?;
         let free = self.rows[index].roots.iter().position(|slot| !slot.used);
-        let inactive = self.rows[index].roots.iter().position(|slot| slot.used && slot.sessions == 0);
+        let inactive = self.rows[index].roots.iter().position(|slot| slot.used && slot.sessions() == 0);
         let (slot, collapse) = match (free, inactive) {
             (Some(slot), _) => (Some(slot), false),
             (None, Some(slot)) => (Some(slot), true),
@@ -500,28 +690,40 @@ impl Inner {
             self.rows[index].roots[slot] = RootSlot {
                 used: true,
                 generation,
-                sessions: 1,
                 root: root.to_vec(),
+                ingress: FlowBytes::default(),
+                egress: FlowBytes::default(),
+                next_lease: 1,
+                leases: Vec::new(),
             };
-            Ok(Some(generation))
+            let handle = self.issue_lease(index, slot)?;
+            Ok(RootOpen::Lease(handle))
         } else {
             self.rows[index].rooms_collapsed = collapsed;
-            Ok(None)
+            Ok(RootOpen::Collapsed { process_generation: self.generation, account })
         }
     }
 
-    fn close_root(&mut self, account: u64, root: &[u8]) -> Result<(), BookError> {
-        let index = self.row_account(account)?;
-        let slot = self.rows[index]
+    fn close_root(&mut self, handle: RootHandle) -> Result<(), BookError> {
+        if handle.process_generation != self.generation {
+            return Err(BookError::Stale);
+        }
+        let index = self.row_account(handle.account)?;
+        let Some(slot) = self.rows[index]
             .roots
             .iter()
-            .position(|slot| slot.used && slot.root == root)
-            .ok_or(BookError::Unknown)?;
-        if self.rows[index].roots[slot].sessions == 0 {
-            return Err(BookError::Closed);
+            .position(|slot| slot.used && slot.generation == handle.root_generation)
+        else {
+            return Err(BookError::Stale);
+        };
+        if let Some(pos) = self.rows[index].roots[slot].leases.iter().position(|lease| *lease == handle.lease) {
+            self.rows[index].roots[slot].leases.remove(pos);
+            return Ok(());
         }
-        self.rows[index].roots[slot].sessions -= 1;
-        Ok(())
+        if handle.lease < self.rows[index].roots[slot].next_lease {
+            return Ok(());
+        }
+        Err(BookError::Stale)
     }
 
     fn restart(&mut self) {
@@ -586,7 +788,22 @@ impl OwnerBook {
         len: u64,
         now_ms: u64,
     ) -> Result<u64, BookError> {
-        self.lock()?.reserve(account, direction, start, len, now_ms)
+        self.lock()?.reserve(account, direction, start, len, now_ms, None)
+    }
+
+    /// Reserve against a live root lease or an explicit collapsed disposition.
+    /// The receipt keeps that generation. A later replacement does not receive
+    /// the bytes.
+    pub fn reserve_root(
+        &self,
+        account: u64,
+        direction: Direction,
+        start: u64,
+        len: u64,
+        now_ms: u64,
+        root: RootOpen,
+    ) -> Result<u64, BookError> {
+        self.lock()?.reserve(account, direction, start, len, now_ms, Some(root))
     }
 
     pub fn settle(&self, account: u64, id: u64, generation: u64, start: u64, len: u64) -> Result<(), BookError> {
@@ -619,14 +836,39 @@ impl OwnerBook {
         self.lock()?.close_session(account)
     }
 
-    /// Record one full root. `None` means the 64 slots were all active and the
-    /// root was counted as collapsed. It does not change byte totals.
-    pub fn open_root(&self, account: u64, root: &[u8]) -> Result<Option<u64>, BookError> {
+    /// Record one full root. `Collapsed` means the 64 slots were all active.
+    /// Each `Lease` is one live open. A second open of the same root is another
+    /// lease on that generation. It does not change byte totals.
+    pub fn open_root(&self, account: u64, root: &[u8]) -> Result<RootOpen, BookError> {
         self.lock()?.open_root(account, root)
     }
 
-    pub fn close_root(&self, account: u64, root: &[u8]) -> Result<(), BookError> {
-        self.lock()?.close_root(account, root)
+    /// Consume one lease. A repeated close of that lease is a no-op. A handle
+    /// from an older process generation or a replaced slot does not change the
+    /// live root.
+    pub fn close_root(&self, handle: RootHandle) -> Result<(), BookError> {
+        self.lock()?.close_root(handle)
+    }
+
+    pub fn root_bytes(&self, account: u64, root: &[u8]) -> Result<Option<RootBytes>, BookError> {
+        let inner = self.lock()?;
+        let index = inner.row_account(account)?;
+        Ok(inner.rows[index].roots.iter().find(|slot| slot.used && slot.root == root).map(|slot| RootBytes {
+            ingress: slot.ingress,
+            egress: slot.egress,
+        }))
+    }
+
+    pub fn retained_bytes(&self, account: u64) -> Result<RootBytes, BookError> {
+        let inner = self.lock()?;
+        let index = inner.row_account(account)?;
+        Ok(inner.rows[index].retained)
+    }
+
+    pub fn root_sessions(&self, account: u64, root: &[u8]) -> Result<Option<u32>, BookError> {
+        let inner = self.lock()?;
+        let index = inner.row_account(account)?;
+        Ok(inner.rows[index].roots.iter().find(|slot| slot.used && slot.root == root).map(|slot| slot.sessions()))
     }
 
     pub fn rooms_collapsed(&self, account: u64) -> Result<u64, BookError> {
@@ -1057,50 +1299,63 @@ mod tests {
         assert_eq!(book.totals(account).unwrap().live_outstanding, 0);
     }
 
+    fn lease(open: RootOpen) -> RootHandle {
+        match open {
+            RootOpen::Lease(handle) => handle,
+            RootOpen::Collapsed { .. } => panic!("expected a root lease"),
+        }
+    }
+
     #[test]
     fn full_roots_collapse_without_a_byte_bypass() {
         let off = OwnerBook::new(1).unwrap();
         let quiet = off.admit(&owner(9)).unwrap();
-        assert_eq!(off.open_root(quiet, b"t/owner/room").unwrap(), Some(1));
+        let quiet_open = off.open_root(quiet, b"t/owner/room").unwrap();
+        assert_eq!(lease(quiet_open).root_generation, 1);
         assert_eq!(off.reserve(quiet, Direction::Ingress, 0, 1, 0).unwrap_err(), BookError::Off);
 
         let book = book(2);
         let account = book.admit(&owner(1)).unwrap();
         let other = book.admit(&owner(2)).unwrap();
         let held = book.reserve(account, Direction::Ingress, 0, 10, 0).unwrap();
-        let mut roots = Vec::new();
+        let mut handles = Vec::new();
         for n in 0..ROOT_SLOTS {
             let root = format!("t/owner/room-{n}");
-            roots.push(root.clone());
-            assert_eq!(book.open_root(account, root.as_bytes()).unwrap(), Some((n as u64) + 1));
+            let handle = lease(book.open_root(account, root.as_bytes()).unwrap());
+            assert_eq!(handle.root_generation, (n as u64) + 1);
+            handles.push(handle);
         }
         assert_eq!(book.rooms_collapsed(account).unwrap(), 0);
-        assert!(book.open_root(account, b"t/owner/extra").unwrap().is_none());
+        assert!(matches!(book.open_root(account, b"t/owner/extra").unwrap(), RootOpen::Collapsed { .. }));
         assert_eq!(book.rooms_collapsed(account).unwrap(), 1);
-        assert_eq!(book.close_root(account, b"t/owner/extra").unwrap_err(), BookError::Unknown);
         assert_eq!(book.totals(account).unwrap().reserved, 10);
         assert_eq!(book.totals(account).unwrap().live_outstanding, 10);
-        book.open_root(account, roots[0].as_bytes()).unwrap();
+        let again = lease(book.open_root(account, b"t/owner/room-0").unwrap());
+        assert_eq!(again.root_generation, handles[0].root_generation);
+        assert_ne!(again.lease, handles[0].lease);
         assert_eq!(book.rooms_collapsed(account).unwrap(), 1);
-        book.close_root(account, roots[0].as_bytes()).unwrap();
-        book.close_root(account, roots[0].as_bytes()).unwrap();
-        let replaced = book.open_root(account, b"t/owner/~open/next").unwrap();
-        assert_eq!(replaced, Some(ROOT_SLOTS as u64 + 1));
+        book.close_root(handles[0]).unwrap();
+        book.close_root(handles[0]).unwrap();
+        assert_eq!(book.root_sessions(account, b"t/owner/room-0").unwrap(), Some(1));
+        book.close_root(again).unwrap();
+        let replaced = lease(book.open_root(account, b"t/owner/~open/next").unwrap());
+        assert_eq!(replaced.root_generation, ROOT_SLOTS as u64 + 1);
         assert_eq!(book.rooms_collapsed(account).unwrap(), 2);
-        assert_eq!(book.close_root(account, roots[0].as_bytes()).unwrap_err(), BookError::Unknown);
+        assert_eq!(book.close_root(handles[0]).unwrap_err(), BookError::Stale);
+        assert_eq!(book.root_sessions(account, b"t/owner/~open/next").unwrap(), Some(1));
         assert_eq!(book.open_root(account, b"").unwrap_err(), BookError::Range);
         book.force_next_root_gen(account, u64::MAX).unwrap();
         book.force_rooms_collapsed(account, u64::MAX).unwrap();
         assert_eq!(book.open_root(account, b"t/owner/overflow").unwrap_err(), BookError::Overflow);
         assert_eq!(book.rooms_collapsed(account).unwrap(), u64::MAX);
-        assert_eq!(book.close_root(account, b"t/owner/~open/next").unwrap(), ());
+        book.close_root(replaced).unwrap();
         let long = vec![b'a'; ROOT_BYTES + 1];
         assert_eq!(book.open_root(account, &long).unwrap_err(), BookError::Range);
         assert_eq!(book.rooms_collapsed(account).unwrap(), u64::MAX);
         assert_eq!(book.totals(account).unwrap().live_outstanding, 10);
 
-        let other_gen = book.open_root(other, b"t/other/room").unwrap();
-        assert_eq!(other_gen, Some(1));
+        let other_open = lease(book.open_root(other, b"t/other/room").unwrap());
+        assert_eq!(other_open.root_generation, 1);
         let other_id = book.reserve(other, Direction::Ingress, 0, 4, 0).unwrap();
         book.settle(other, other_id, book.generation().unwrap(), 0, 4).unwrap();
         assert!(book.totals(other).unwrap().conserved());
@@ -1112,9 +1367,91 @@ mod tests {
         book.force_rooms_collapsed(other, u64::MAX).unwrap();
         assert_eq!(book.open_root(other, b"t/other/fresh").unwrap_err(), BookError::Overflow);
         assert_eq!(book.rooms_collapsed(other).unwrap(), u64::MAX);
-        assert_eq!(book.close_root(other, b"t/other/room").unwrap(), ());
+        book.close_root(other_open).unwrap();
         assert_eq!(book.open_root(other, b"t/other/fresh").unwrap_err(), BookError::Overflow);
         assert_eq!(book.rooms_collapsed(other).unwrap(), u64::MAX);
-        assert_eq!(book.close_root(other, b"t/other/fresh").unwrap_err(), BookError::Unknown);
+        assert_eq!(book.root_sessions(other, b"t/other/room").unwrap(), Some(0));
+    }
+
+    #[test]
+    fn root_bytes_stay_on_the_capturing_generation() {
+        let book = book(2);
+        let account = book.admit(&owner(1)).unwrap();
+        let generation = book.generation().unwrap();
+        let first = lease(book.open_root(account, b"t/owner/a").unwrap());
+        let second = lease(book.open_root(account, b"t/owner/a").unwrap());
+        let other = lease(book.open_root(account, b"t/owner/b").unwrap());
+        let id = book.reserve_root(account, Direction::Ingress, 0, 100, 0, RootOpen::Lease(first)).unwrap();
+        book.settle(account, id, generation, 0, 40).unwrap();
+        book.settle(account, id, generation, 0, 40).unwrap();
+        book.release(account, id, generation, 40, 60, 0).unwrap();
+        let root = book.root_bytes(account, b"t/owner/a").unwrap().unwrap();
+        assert_eq!(root.ingress.settled, 40);
+        assert_eq!(root.ingress.released, 60);
+        assert_eq!(root.ingress.parked, 0);
+        assert_eq!(book.root_bytes(account, b"t/owner/b").unwrap().unwrap(), RootBytes::default());
+        assert_eq!(book.retained_bytes(account).unwrap(), RootBytes::default());
+        let totals = book.totals(account).unwrap();
+        assert_eq!(totals.settled, 40);
+        assert_eq!(totals.terminally_released, 60);
+        assert!(totals.conserved());
+        book.close_root(first).unwrap();
+        book.close_root(first).unwrap();
+        assert_eq!(book.root_sessions(account, b"t/owner/a").unwrap(), Some(1));
+        book.close_root(second).unwrap();
+
+        let mut fillers = Vec::new();
+        for n in 0..ROOT_SLOTS - 2 {
+            let name = format!("t/owner/fill-{n}");
+            fillers.push(lease(book.open_root(account, name.as_bytes()).unwrap()));
+        }
+        let old = lease(book.open_root(account, b"t/owner/old").unwrap());
+        let late = book.reserve_root(account, Direction::Ingress, 0, 100, 0, RootOpen::Lease(old)).unwrap();
+        book.settle(account, late, generation, 0, 40).unwrap();
+        book.close_root(old).unwrap();
+        let replacement = lease(book.open_root(account, b"t/owner/new").unwrap());
+        assert_ne!(replacement.root_generation, old.root_generation);
+        book.settle(account, late, generation, 0, 40).unwrap();
+        book.release(account, late, generation, 40, 60, 0).unwrap();
+        assert_eq!(book.root_bytes(account, b"t/owner/new").unwrap().unwrap(), RootBytes::default());
+        assert!(book.root_bytes(account, b"t/owner/old").unwrap().is_none());
+        let retained = book.retained_bytes(account).unwrap();
+        assert_eq!(retained.ingress.released, 60);
+        assert_eq!(book.totals(account).unwrap().settled, 80);
+        assert_eq!(book.totals(account).unwrap().terminally_released, 120);
+        assert!(book.totals(account).unwrap().conserved());
+        assert_eq!(book.close_root(old).unwrap_err(), BookError::Stale);
+        book.close_root(replacement).unwrap();
+        book.close_root(replacement).unwrap();
+        assert_eq!(book.root_sessions(account, b"t/owner/new").unwrap(), Some(0));
+
+        let stale = RootHandle {
+            process_generation: generation,
+            account,
+            root_generation: old.root_generation,
+            lease: old.lease,
+        };
+        assert_eq!(book.close_root(stale).unwrap_err(), BookError::Stale);
+        let reopened = lease(book.open_root(account, b"t/owner/old").unwrap());
+        assert_ne!(reopened.root_generation, old.root_generation);
+        assert_eq!(book.close_root(old).unwrap_err(), BookError::Stale);
+        assert_eq!(book.root_sessions(account, b"t/owner/old").unwrap(), Some(1));
+
+        let collapsed = book.open_root(account, b"t/owner/overflow").unwrap();
+        assert!(matches!(collapsed, RootOpen::Collapsed { .. }));
+        assert_eq!(book.rooms_collapsed(account).unwrap(), 4);
+        let collapsed_id = book.reserve_root(account, Direction::Egress, 0, 9, 0, collapsed).unwrap();
+        book.retire(account, collapsed_id, generation, 0, 9).unwrap();
+        assert_eq!(book.retained_bytes(account).unwrap().egress.parked, 9);
+        assert_eq!(book.totals(account).unwrap().parked_debt, 9);
+        assert_eq!(book.root_bytes(account, b"t/owner/b").unwrap().unwrap(), RootBytes::default());
+
+        let restarted = book.restart().unwrap();
+        assert_ne!(restarted, generation);
+        book.set_enforcing(true).unwrap();
+        let again_account = book.admit(&owner(1)).unwrap();
+        assert_eq!(book.close_root(reopened).unwrap_err(), BookError::Stale);
+        assert_eq!(book.root_bytes(again_account, b"t/owner/old").unwrap(), None);
+        let _ = (other, fillers);
     }
 }
