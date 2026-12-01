@@ -1,0 +1,176 @@
+--- a/rs/moq-net/src/hook_spike.rs
++++ b/rs/moq-net/src/hook_spike.rs
+@@ -1633,3 +1633,154 @@
+ 	other.inner.assert_settled_books();
+ 	println!("partial-fetch ingress_committed=32 egress_settled=8 egress_released=24 debt=0 other_committed=4 other_settled=4 pull_edges=1");
+ }
++struct AbortTrace {
++	inner: Arc<Ledger>,
++	log: Mutex<Vec<(&'static str, u64, u64, Flow)>>,
++	arm: Mutex<Option<crate::model::group::Handle>>,
++}
++
++impl AbortTrace {
++	fn new(cap: u64) -> Self {
++		Self {
++			inner: Ledger::new(cap, 8),
++			log: Mutex::new(Vec::new()),
++			arm: Mutex::new(None),
++		}
++	}
++
++	fn arm(&self, handle: crate::model::group::Handle) {
++		*self.arm.lock().expect("arm") = Some(handle);
++	}
++
++	fn push(&self, kind: &'static str, range: u64, amount: u64, flow: Flow) {
++		self.log.lock().expect("trace").push((kind, range, amount, flow));
++	}
++
++	fn rows(&self, kind: &str) -> Vec<(u64, u64, Flow)> {
++		self.log
++			.lock()
++			.expect("trace")
++			.iter()
++			.filter(|row| row.0 == kind)
++			.map(|row| (row.1, row.2, row.3))
++			.collect()
++	}
++}
++
++impl Reserve for AbortTrace {
++	fn issuer(&self) -> IssuerId {
++		Reserve::issuer(&*self.inner)
++	}
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		let permit = Reserve::reserve(&*self.inner, account, range, len, flow)?;
++		self.push("reserve", range, len, flow);
++		let armed = self.arm.lock().expect("arm").take();
++		if let Some(handle) = armed {
++			handle.abort(crate::Error::Cancel).expect("abort during reserve");
++		}
++		Some(permit)
++	}
++	fn commit(&self, notice: Notice) {
++		self.push("commit", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::commit(&*self.inner, notice);
++	}
++	fn settle(&self, notice: Notice) {
++		self.push("settle", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::settle(&*self.inner, notice);
++	}
++	fn release(&self, notice: Notice) {
++		self.push("release", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::release(&*self.inner, notice);
++	}
++	fn park(&self, notice: Notice) {
++		self.push("park", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::park(&*self.inner, notice);
++	}
++	fn refuse(&self, account: u64) {
++		Reserve::refuse(&*self.inner, account);
++	}
++	fn begin_pull(&self, account: u64) -> bool {
++		Reserve::begin_pull(&*self.inner, account)
++	}
++	fn end_pull(&self, account: u64) {
++		Reserve::end_pull(&*self.inner, account);
++	}
++	fn session_pull(&self, account: u64, held: bool) {
++		Reserve::session_pull(&*self.inner, account, held);
++	}
++}
++
++/// `write_frame` reserves outside the group lock. The reserve callback aborts that
++/// copy before canonicalize. The error arm releases the permit once. The book is
++/// not edited by hand.
++pub fn post_reserve_abort() {
++	let owner = Arc::new(AbortTrace::new(64));
++	let other = Arc::new(AbortTrace::new(8));
++	let room = crate::Path::new("post-reserve").expect("path");
++	let session = Session::observer(owner.clone());
++	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(session.ingress(&room));
++	let track = producer.create_track("a", None).expect("track");
++	let mut reader = track.subscribe(None);
++	let mut group = track.append_group(Timestamp::unscaled(1)).expect("group");
++	owner.arm(group.handle());
++	let payload = Bytes::from_static(&[0xA1, 0xA1, 0xA1, 0xA1, 0xA1, 0xA1, 0xA1, 0xA1]);
++	let first = group.write_frame(Timestamp::unscaled(1), payload);
++	assert!(matches!(first, Err(Error::Cancel)), "first write {first:?}");
++	assert_eq!(owner.rows("reserve"), vec![(0, 8, Flow::Ingress)]);
++	assert!(owner.rows("commit").is_empty(), "commit {:?}", owner.rows("commit"));
++	assert_eq!(owner.rows("release"), vec![(0, 8, Flow::Ingress)]);
++	assert!(owner.rows("park").is_empty(), "park {:?}", owner.rows("park"));
++	assert!(owner.rows("settle").is_empty(), "settle {:?}", owner.rows("settle"));
++	assert_eq!(owner.inner.committed(), 0);
++	assert_eq!(owner.inner.settled(), 0);
++	assert_eq!(owner.inner.released(), 8);
++	assert_eq!(owner.inner.debt(), 0);
++	assert_eq!(owner.inner.residue(), 64);
++	assert_eq!(owner.inner.active(), 0);
++	owner.inner.assert_settled_books();
++
++	let again = group.write_frame(Timestamp::unscaled(1), Bytes::from_static(&[0xA2; 8]));
++	assert!(matches!(again, Err(Error::Cancel)), "second write {again:?}");
++	assert_eq!(owner.rows("reserve"), vec![(0, 8, Flow::Ingress)], "second write reserved");
++	assert_eq!(owner.rows("release"), vec![(0, 8, Flow::Ingress)], "second write released");
++	assert_eq!(owner.inner.committed(), 0);
++	assert_eq!(owner.inner.released(), 8);
++	assert_eq!(owner.inner.debt(), 0);
++	owner.inner.assert_settled_books();
++
++	let waiter = kio::Waiter::noop();
++	match reader.poll_recv_group(&waiter) {
++		Poll::Ready(Ok(Some(mut live))) => match live.poll_next_frame(&waiter) {
++			Poll::Ready(Ok(Some(_frame))) => panic!("aborted group stored a payload"),
++			Poll::Ready(Ok(None)) => {}
++			Poll::Ready(Err(_)) => {}
++			Poll::Pending => panic!("aborted group still has an open frame"),
++		},
++		Poll::Ready(Ok(None)) => {}
++		Poll::Ready(Err(_)) => {}
++		Poll::Pending => {}
++	}
++
++	let other_room = crate::Path::new("other-owner").expect("path");
++	let other_session = Session::observer(other.clone());
++	let other_producer =
++		broadcast::Producer::new(broadcast::Info::new()).with_stats(other_session.ingress(&other_room));
++	let other_track = other_producer.create_track("b", None).expect("track");
++	let mut other_group = other_track.append_group(Timestamp::unscaled(2)).expect("group");
++	other_group
++		.write_frame(Timestamp::unscaled(2), Bytes::from_static(&[0x77, 0x77, 0x77, 0x77]))
++		.expect("other frame");
++	assert_eq!(other.rows("reserve"), vec![(0, 4, Flow::Ingress)]);
++	assert_eq!(other.rows("commit"), vec![(0, 4, Flow::Ingress)]);
++	assert!(other.rows("release").is_empty(), "{:?}", other.rows("release"));
++	assert!(other.rows("park").is_empty(), "{:?}", other.rows("park"));
++	assert_eq!(other.inner.committed(), 4);
++	assert_eq!(other.inner.released(), 0);
++	assert_eq!(other.inner.debt(), 0);
++	assert_eq!(other.inner.settled(), 0);
++	assert_eq!(other.inner.residue(), 4);
++	other.inner.assert_settled_books();
++	assert_eq!(owner.inner.committed(), 0, "other owner moved the aborted book");
++	assert_eq!(owner.inner.released(), 8);
++	println!("post-reserve-abort reserved=8 released=8 committed=0 debt=0 second_before_reserve=1 other_committed=4 other_released=0");
++}
+--- a/rs/moq-net/Cargo.toml
++++ b/rs/moq-net/Cargo.toml
+@@ -53,6 +53,10 @@
+ name = "partial_fetch"
+ required-features = ["hook-spike"]
+ 
++[[bin]]
++name = "post_reserve_abort"
++required-features = ["hook-spike"]
++
+ [dependencies]
+ arrayvec = "0.7"
+ bytes = { workspace = true }
+--- a/rs/moq-net/src/bin/post_reserve_abort.rs
++++ b/rs/moq-net/src/bin/post_reserve_abort.rs
+@@ -0,0 +1,3 @@
++fn main() {
++	moq_net::hook_spike::post_reserve_abort();
++}

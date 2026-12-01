@@ -25,11 +25,11 @@ Each fetch meter takes one session-pull edge and drops it (`true` then `false`, 
 
 ## Not claimed
 
-No WebTransport SETUP exchange. No remote-publisher lookup. No post-reserve `write_frame` abort. No export or enforcement. Not a full gate. Production pin stays `4a6f522483168ace392718d68b58a402533c897d`. Frozen 26 patches are unchanged. `hook-spike` stays off the committed pin. The scratch feature also enables `kio/sim` so the origin driver can run.
+No WebTransport SETUP exchange. No remote-publisher lookup. No export or enforcement. Not a full gate. Production pin stays `4a6f522483168ace392718d68b58a402533c897d`. Frozen 26 patches under this note are unchanged. `hook-spike` stays off the committed pin. The scratch feature also enables `kio/sim` so the origin driver can run.
 
 ## Next residual
 
-Reachable post-reserve abort. `Handle::abort` / `abort_open` (review `e5192fc6`: group.rs 2605, 2612) can close the copy while reserve has dropped the model lock. `commit_abort` marks the copy aborted (2884–2926). `modify` (1482) then returns an error. The `write_frame` error arm (1839–1845) releases the full reserved size once and does not store or commit. A later write must not reserve again. The changed-index check after relock (1847) stays defensive. This FetchServe probe does not enter that window.
+The post-reserve `write_frame` abort landed after this note. See [post-reserve-abort.md](post-reserve-abort.md). This FetchServe probe does not enter that window. The changed-index check after relock stays defensive and was not raced.
 
 ## Job
 
