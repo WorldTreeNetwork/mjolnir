@@ -33,7 +33,11 @@ insert    id=1 name=tone arm=legacy token=140575353793880 sequence=1 wire_timest
 
 `sent: 1` is still only the publisher `send_datagram` Ok. This log also shows the client decoded the body. `dropped` and `unrouted` stayed 0 because `TimestampMismatch` is the insert error, which those counters do not observe. The held consumer's `recv` stayed pending because insert did not put the byte in that producer.
 
-The guard accepts the datagram producer scale-less, with route scale `None`, so a datagram can arrive before the stream track answers. When that subscribe later answers, it re-registers the same producer with the stream track's timescale. Lite-06 reports milliseconds for a scale-less track. The producer info stays `None`, so `Producer::push` refuses the millisecond timestamp. `moq-4a6f52248-datagram-route-scale.patch` is the successor: the re-register uses `producer.info().timescale`. The guard file is not edited. The product pin is not edited. Delivery is not claimed until that successor is run.
+The guard accepts the datagram producer scale-less, with route scale `None`, so a datagram can arrive before the stream track answers. When that subscribe later answers, it re-registers the same producer with the stream track's timescale. Lite-06 reports milliseconds for a scale-less track. The producer info stays `None`, so `Producer::push` refuses the millisecond timestamp. `moq-4a6f52248-datagram-route-scale.patch` is the successor: the re-register uses `producer.info().timescale`. The guard file is not edited. The product pin is not edited.
+
+The successor run kept route scale `None` for both datagrams. The same legacy producer inserted sequence 0 payload `0xD5` and sequence 1 payload `0xE1`. `CARGO_BEGIN 2026-12-01T03:59:45Z`, `CARGO_END 2026-12-01T04:00:19Z`, `CARGO_STATUS=0`. 1 passed, 0.09s, 14 filtered. Slot released `2026-12-01T04:00:19Z`. An intermediate run at `03:58:13Z`–`03:58:40Z` inserted `0xE1` and then failed the immediate snapshot after `drop`, before the publisher lease could leave. The fixture now waits up to 2s for tone to leave while `after` stays. That run is this pass.
+
+`sent: 1` on the marker still means the publisher `send_datagram` returned Ok. The passing `recv` is the held consumer. `insert_ok` is the client producer insert. Those are three boundaries. This is the one filtered test, not a full gate, not a pin move, and not acceptance of the remaining rows.
 
 ## Datagram-only SubscribeServe guard
 
