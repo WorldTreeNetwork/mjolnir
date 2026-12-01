@@ -6,23 +6,22 @@
 //! - Setup: [`Enforcer::open`] takes the owner session slot and one root lease
 //!   before SETUP OK. The returned hold releases both exactly once when it drops.
 //!   WebTransport moves it into `supervise`. Iroh keeps it for `run`.
-//! - Payload and pulls: each admitted session gets a stats session whose account
-//!   is a [`Enforcer::handle`]. The runtime calls [`Reserve`] with that handle.
-//!   A `None` reserve or a refused pull is handled by the runtime: it aborts only
-//!   the offending session, or ends only that request with `Unauthorized`.
+//! - Payload and pulls: the setup hold owns its session's observer account
+//!   ([`SetupHold::account`]). WebTransport builds the session's stats from it in
+//!   `connection::start` (carry `runtime-setup-account.patch`); Iroh does the same
+//!   after `open`. The runtime calls [`Reserve`] with that account. A `None`
+//!   reserve or a refused pull is handled by the runtime: it aborts only the
+//!   offending session, or ends only that request with `Unauthorized`.
 //!
-//! The handle is opaque and self-describing: the top [`ACCOUNT_BITS`] bits are
-//! the book account for the full 32-byte owner, the low [`TAG_BITS`] bits are
-//! taken from the SHA-256 of the verified root. Resolving a handle changes no
-//! name state, so nothing can be evicted, pinned, or leaked between the stats
-//! account (cluster admission, or Iroh before `open`) and the setup hold.
-//!
-//! Each owner keeps one name entry per root that currently has a setup hold,
-//! created by `open` and removed when its last hold drops. That table is bounded
-//! by the session cap (at most 64) and has no eviction. A reserve charges the
-//! live root whose tag matches. No live match (a retired room) or two distinct
-//! live roots with one tag (a collision) charge the owner and the retained
-//! aggregate: a sibling room is never credited.
+//! The account is `book account << 51 | context slot << 45 | epoch`. Each owner
+//! has at most `max_sessions` (≤ 64) context slots. `open` claims a free slot,
+//! bumps its epoch, and stores the [`RootOpen`] the book returned for that hold:
+//! the exact full-root slot generation, or the collapsed disposition. The hold's
+//! drop clears the slot. A reserve charges that `RootOpen` only while the slot is
+//! live at the same epoch; any later reserve on the account charges the owner and
+//! the retained aggregate. Epochs are never reused: a slot whose epoch would pass
+//! [`EPOCH_MAX`] is retired for good. The admission-time `account_of` value is a
+//! verified-owner gate with epoch 0, which never names a context.
 //!
 //! Receipts map through a fixed table of [`LIVE_RECEIPTS_PROCESS`] rows. A row
 //! keeps a front cursor (settled prefix) and an end that moves back when the
@@ -36,11 +35,10 @@ use std::time::Instant;
 
 use moq_net::stats::{Flow, IssuerId, Notice, Permit, PermitIssuer, Reserve};
 use moq_relay::{AdmitFail, AdmitRoot, SetupHold};
-use sha2::{Digest, Sha256};
 
 use crate::admission::{owner_of_root, BookCaps, Limits, Mode};
 use crate::owner_book::{
-    Direction, OwnerBook, RootBytes, RootHandle, RootOpen, Totals, LIVE_RECEIPTS_PROCESS, ROOT_BYTES,
+    Direction, OwnerBook, RootBytes, RootOpen, Totals, LIVE_RECEIPTS_PROCESS, ROOT_BYTES,
 };
 
 const SLOT_BITS: u32 = 13;
@@ -50,9 +48,14 @@ const _: () = assert!(LIVE_RECEIPTS_PROCESS == 1 << SLOT_BITS);
 
 /// Book accounts are `1..=MAX_OWNERS` (4096) within a generation.
 const ACCOUNT_BITS: u32 = 13;
-const TAG_BITS: u32 = 64 - ACCOUNT_BITS;
-const TAG_MASK: u64 = (1 << TAG_BITS) - 1;
+/// Context slots per owner: the session cap is at most 64.
+const CTX_BITS: u32 = 6;
+const EPOCH_BITS: u32 = 64 - ACCOUNT_BITS - CTX_BITS;
+const ACCOUNT_SHIFT: u32 = CTX_BITS + EPOCH_BITS;
+/// Largest epoch a slot may carry. A slot that would pass it is retired.
+pub const EPOCH_MAX: u64 = (1 << EPOCH_BITS) - 1;
 const _: () = assert!(crate::owner_book::MAX_OWNERS < 1 << ACCOUNT_BITS);
+const _: () = assert!(64 <= 1 << CTX_BITS);
 
 /// What the process does for phase `owner_book`.
 pub enum Enforcement {
@@ -119,19 +122,15 @@ impl Bridge {
     };
 }
 
-struct Name {
-    tag: u64,
-    digest: [u8; 32],
-    /// One entry per live setup hold that got a lease on this root.
-    leases: Vec<RootHandle>,
-    /// Live setup holds whose open collapsed.
-    collapsed: u32,
-}
-
-impl Name {
-    fn idle(&self) -> bool {
-        self.leases.is_empty() && self.collapsed == 0
-    }
+/// One setup context. Live exactly while its hold exists.
+#[derive(Clone, Copy, Default)]
+struct Ctx {
+    /// Epoch of the latest claim. 0 before the first claim.
+    epoch: u64,
+    /// The hold's own book disposition while that hold lives.
+    live: Option<RootOpen>,
+    /// The epoch space is spent; never claimed again.
+    retired: bool,
 }
 
 #[derive(Default)]
@@ -139,8 +138,8 @@ struct Owner {
     owner: Option<[u8; 32]>,
     sessions: u32,
     pulls: u32,
-    /// Roots with at least one live setup hold. At most `max_sessions` entries.
-    names: Vec<Name>,
+    /// At most `max_sessions` slots, created on demand and never removed.
+    contexts: Vec<Ctx>,
 }
 
 struct State {
@@ -159,9 +158,6 @@ pub struct Enforcer {
     started: Instant,
     #[cfg(test)]
     clock: Mutex<Option<u64>>,
-    /// Tests narrow the tag to force collisions.
-    #[cfg(test)]
-    tag_mask: std::sync::atomic::AtomicU64,
     state: Mutex<State>,
 }
 
@@ -203,8 +199,6 @@ impl Enforcer {
             started: Instant::now(),
             #[cfg(test)]
             clock: Mutex::new(None),
-            #[cfg(test)]
-            tag_mask: std::sync::atomic::AtomicU64::new(TAG_MASK),
             state: Mutex::new(State {
                 bridges: vec![Bridge::EMPTY; LIVE_RECEIPTS_PROCESS].into_boxed_slice(),
                 free: (0..LIVE_RECEIPTS_PROCESS as u32).rev().collect(),
@@ -223,7 +217,7 @@ impl Enforcer {
 
     pub fn account_of(self: &Arc<Self>) -> Arc<dyn Fn(&str) -> Option<u64> + Send + Sync> {
         let enforcer = Arc::clone(self);
-        Arc::new(move |root: &str| enforcer.handle(root))
+        Arc::new(move |root: &str| enforcer.owner_account(root))
     }
 
     pub fn admit_root(self: &Arc<Self>) -> AdmitRoot {
@@ -231,11 +225,11 @@ impl Enforcer {
         Arc::new(move |root: &str| enforcer.open(root))
     }
 
-    /// A stats session that reserves through this book for the verified `root`.
-    /// `None` refuses the session: no synthetic account is invented.
-    pub fn stats_session(self: &Arc<Self>, root: &str) -> Option<moq_net::stats::Session> {
-        let handle = self.handle(root)?;
-        Some(moq_net::stats::Session::observer_account(Arc::clone(self) as Arc<dyn Reserve>, handle))
+    /// The stats session for a setup this book admitted: the hold's own account.
+    /// `None` (a hold from elsewhere) refuses the session.
+    pub fn stats_session(self: &Arc<Self>, hold: &dyn SetupHold) -> Option<moq_net::stats::Session> {
+        let account = hold.account()?;
+        Some(moq_net::stats::Session::observer_account(Arc::clone(self) as Arc<dyn Reserve>, account))
     }
 
     fn now(&self) -> u64 {
@@ -276,33 +270,50 @@ impl Enforcer {
         Some(account)
     }
 
-    fn tag(&self, digest: &[u8; 32]) -> u64 {
-        let mut bytes = [0u8; 8];
-        bytes.copy_from_slice(&digest[..8]);
-        let tag = u64::from_be_bytes(bytes) & TAG_MASK;
-        #[cfg(test)]
-        let tag = tag & self.tag_mask.load(std::sync::atomic::Ordering::SeqCst);
-        tag
-    }
-
-    /// Opaque session account for a verified root. See the module docs.
-    /// Admits the owner (bounded by the owner cap) and changes nothing else.
-    pub fn handle(&self, root: &str) -> Option<u64> {
+    /// The admission gate for a verified root: admits the owner (bounded by the
+    /// owner cap) and returns an account with epoch 0. No context is created and
+    /// no reserve on this value charges a room.
+    pub fn owner_account(&self, root: &str) -> Option<u64> {
         let owner = verified_owner(root)?;
         let mut state = self.state()?;
         let account = self.ensure_owner(&mut state, owner)?;
-        if account >= 1 << ACCOUNT_BITS {
-            return None;
-        }
-        Some((account << TAG_BITS) | self.tag(&digest(root)))
+        (account < 1 << ACCOUNT_BITS).then_some(account << ACCOUNT_SHIFT)
     }
 
-    /// Session slot and root lease for a verified root. The hold's drop releases
-    /// both. No payload is reserved here.
+    /// Claim a context slot: the lowest slot that is not live and not retired,
+    /// or a new one while fewer than `max_sessions` exist. Its epoch moves on.
+    fn claim(row: &mut Owner, max_sessions: u32, open: RootOpen) -> Option<(usize, u64)> {
+        let mut at = 0;
+        loop {
+            if at == row.contexts.len() {
+                if row.contexts.len() >= max_sessions as usize {
+                    return None;
+                }
+                row.contexts.push(Ctx::default());
+            }
+            let ctx = &mut row.contexts[at];
+            if ctx.live.is_none() && !ctx.retired {
+                if ctx.epoch >= EPOCH_MAX {
+                    ctx.retired = true;
+                } else {
+                    ctx.epoch += 1;
+                    ctx.live = Some(open);
+                    return Some((at, ctx.epoch));
+                }
+            }
+            at += 1;
+        }
+    }
+
+    /// Session slot, root lease, and setup context for a verified root. The
+    /// hold's drop releases all three once. No payload is reserved here.
     pub fn open(self: &Arc<Self>, root: &str) -> Result<Box<dyn SetupHold>, AdmitFail> {
         let owner = verified_owner(root).ok_or(AdmitFail::Other)?;
         let mut state = self.state().ok_or(AdmitFail::Other)?;
         let account = self.ensure_owner(&mut state, owner).ok_or(AdmitFail::Other)?;
+        if account >= 1 << ACCOUNT_BITS {
+            return Err(AdmitFail::Other);
+        }
         let index = usize::try_from(account).map_err(|_| AdmitFail::Other)?;
         if state.owners.get(index).ok_or(AdmitFail::Other)?.sessions >= self.max_sessions {
             return Err(AdmitFail::SessionsFull);
@@ -315,28 +326,22 @@ impl Enforcer {
                 return Err(AdmitFail::Other);
             }
         };
-        let name = digest(root);
-        let tag = self.tag(&name);
         let row = &mut state.owners[index];
-        // The session cap was checked above, so this table stays at most
-        // `max_sessions` long: one entry per root with a live hold.
-        let entry = match row.names.iter().position(|entry| entry.digest == name) {
-            Some(at) => &mut row.names[at],
-            None => {
-                row.names.push(Name { tag, digest: name, leases: Vec::new(), collapsed: 0 });
-                row.names.last_mut().expect("pushed")
+        let Some((slot, epoch)) = Self::claim(row, self.max_sessions, opened) else {
+            // Every slot is live or retired: fail closed and undo the book.
+            if let RootOpen::Lease(handle) = opened {
+                let _ = self.book.close_root(handle);
             }
+            let _ = self.book.close_session(account);
+            return Err(AdmitFail::SessionsFull);
         };
-        match opened {
-            RootOpen::Lease(handle) => entry.leases.push(handle),
-            RootOpen::Collapsed { .. } => entry.collapsed += 1,
-        }
         row.sessions += 1;
         drop(state);
         Ok(Box::new(SessionHold {
             enforcer: Arc::clone(self),
             account,
-            name,
+            slot,
+            epoch,
             opened: Some(opened),
         }))
     }
@@ -377,21 +382,22 @@ impl Enforcer {
         state.owners.iter().position(|row| row.owner == Some(owner)).map(|n| n as u64)
     }
 
-    /// Book account and the charge for one session handle. Exactly one live root
-    /// with the handle's tag charges that root's lease. No live match, or two
-    /// distinct live roots with that tag, charges the owner and the retained
-    /// aggregate.
+    /// Book account and the charge for one session account. The context's own
+    /// disposition while it is live at that epoch; otherwise the owner and the
+    /// retained aggregate.
     fn charge(&self, state: &State, handle: u64) -> Option<(u64, RootOpen)> {
-        let account = handle >> TAG_BITS;
-        let tag = handle & TAG_MASK;
+        let account = handle >> ACCOUNT_SHIFT;
+        let slot = ((handle >> EPOCH_BITS) & ((1 << CTX_BITS) - 1)) as usize;
+        let epoch = handle & EPOCH_MAX;
         let row = state.owners.get(usize::try_from(account).ok()?)?;
         row.owner?;
         let collapsed = RootOpen::Collapsed { process_generation: self.generation, account };
-        let mut matches = row.names.iter().filter(|name| name.tag == tag);
-        let open = match (matches.next(), matches.next()) {
-            (Some(only), None) => only.leases.first().copied().map_or(collapsed, RootOpen::Lease),
-            _ => collapsed,
-        };
+        let open = row
+            .contexts
+            .get(slot)
+            .filter(|ctx| epoch != 0 && ctx.epoch == epoch)
+            .and_then(|ctx| ctx.live)
+            .unwrap_or(collapsed);
         Some((account, open))
     }
 
@@ -472,12 +478,17 @@ enum Kind {
 struct SessionHold {
     enforcer: Arc<Enforcer>,
     account: u64,
-    name: [u8; 32],
-    /// Taken on drop, so the lease and the session slot close once.
+    slot: usize,
+    epoch: u64,
+    /// Taken on drop, so the lease, the session slot, and the context close once.
     opened: Option<RootOpen>,
 }
 
-impl SetupHold for SessionHold {}
+impl SetupHold for SessionHold {
+    fn account(&self) -> Option<u64> {
+        Some((self.account << ACCOUNT_SHIFT) | ((self.slot as u64) << EPOCH_BITS) | self.epoch)
+    }
+}
 
 impl Drop for SessionHold {
     fn drop(&mut self) {
@@ -497,18 +508,9 @@ impl Drop for SessionHold {
             return;
         };
         row.sessions = row.sessions.saturating_sub(1);
-        if let Some(at) = row.names.iter().position(|name| name.digest == self.name) {
-            let name = &mut row.names[at];
-            match opened {
-                RootOpen::Lease(handle) => {
-                    if let Some(pos) = name.leases.iter().position(|lease| *lease == handle) {
-                        name.leases.remove(pos);
-                    }
-                }
-                RootOpen::Collapsed { .. } => name.collapsed = name.collapsed.saturating_sub(1),
-            }
-            if name.idle() {
-                row.names.swap_remove(at);
+        if let Some(ctx) = row.contexts.get_mut(self.slot) {
+            if ctx.epoch == self.epoch {
+                ctx.live = None;
             }
         }
     }
@@ -578,7 +580,7 @@ impl Reserve for Enforcer {
         let Some(mut state) = self.state() else {
             return false;
         };
-        let Some(row) = usize::try_from(handle >> TAG_BITS).ok().and_then(|n| state.owners.get_mut(n)) else {
+        let Some(row) = usize::try_from(handle >> ACCOUNT_SHIFT).ok().and_then(|n| state.owners.get_mut(n)) else {
             return false;
         };
         if row.owner.is_none() || row.pulls as usize >= self.caps.max_pulls {
@@ -593,7 +595,7 @@ impl Reserve for Enforcer {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if let Some(row) = usize::try_from(handle >> TAG_BITS).ok().and_then(|n| state.owners.get_mut(n)) {
+        if let Some(row) = usize::try_from(handle >> ACCOUNT_SHIFT).ok().and_then(|n| state.owners.get_mut(n)) {
             row.pulls = row.pulls.saturating_sub(1);
         }
     }
@@ -609,9 +611,6 @@ fn verified_owner(root: &str) -> Option<[u8; 32]> {
     bs58::decode(owner).into_vec().ok()?.try_into().ok()
 }
 
-fn digest(root: &str) -> [u8; 32] {
-    Sha256::digest(root.as_bytes()).into()
-}
 
 #[cfg(test)]
 mod tests {
@@ -658,12 +657,22 @@ mod tests {
         enforcer.owner_view(&owner(byte)).unwrap().totals
     }
 
+    /// The account the runtime gets from this hold (`SetupHold::account`).
+    fn acct(hold: &Box<dyn SetupHold>) -> u64 {
+        hold.account().expect("book holds own an account")
+    }
+
+    fn commit(enforcer: &Enforcer, account: u64, len: u64) {
+        let mut permit = enforcer.reserve(account, 0, len, Flow::Ingress).expect("fits");
+        enforcer.commit(notice(&mut permit, len));
+    }
+
     #[test]
     fn ingress_commit_and_egress_prefix_then_tail() {
         let enforcer = enforcer("2");
         let room = root(1, "room");
         let hold = enforcer.open(&room).unwrap();
-        let handle = enforcer.handle(&room).unwrap();
+        let handle = acct(&hold);
         let mut ingress = enforcer.reserve(handle, 0, 100, Flow::Ingress).unwrap();
         enforcer.commit(notice(&mut ingress, 100));
         let mut egress = enforcer.reserve(handle, 10, 100, Flow::Egress).unwrap();
@@ -685,8 +694,8 @@ mod tests {
     fn cancelled_writer_releases_the_tail_and_parks_the_middle() {
         let enforcer = enforcer("2");
         let room = root(1, "room");
-        let _hold = enforcer.open(&room).unwrap();
-        let handle = enforcer.handle(&room).unwrap();
+        let hold = enforcer.open(&room).unwrap();
+        let handle = acct(&hold);
         let mut permit = enforcer.reserve(handle, 0, 100, Flow::Egress).unwrap();
         enforcer.settle(notice(&mut permit, 20));
         enforcer.release(notice(&mut permit, 50));
@@ -709,8 +718,8 @@ mod tests {
     fn foreign_stale_and_mismatched_notices_change_nothing() {
         let enforcer = enforcer("2");
         let room = root(1, "room");
-        let _hold = enforcer.open(&room).unwrap();
-        let handle = enforcer.handle(&room).unwrap();
+        let hold = enforcer.open(&room).unwrap();
+        let handle = acct(&hold);
         let mut permit = enforcer.reserve(handle, 0, 50, Flow::Egress).unwrap();
         let before = totals(&enforcer, 1);
         let foreign = PermitIssuer::new();
@@ -748,8 +757,7 @@ mod tests {
         let enforcer = enforcer("2");
         let a = enforcer.open(&root(1, "room")).unwrap();
         let b = enforcer.open(&root(2, "room")).unwrap();
-        let handle_a = enforcer.handle(&root(1, "room")).unwrap();
-        let handle_b = enforcer.handle(&root(2, "room")).unwrap();
+        let (handle_a, handle_b) = (acct(&a), acct(&b));
         let mut full = enforcer.reserve(handle_a, 0, 8_000, Flow::Ingress).unwrap();
         enforcer.commit(notice(&mut full, 8_000));
         assert!(enforcer.reserve(handle_a, 8_000, 1, Flow::Ingress).is_none());
@@ -773,11 +781,13 @@ mod tests {
         assert!(matches!(enforcer.open(&root(1, "other")), Err(AdmitFail::SessionsFull)));
         assert_eq!(enforcer.owner_view(&owner(1)).unwrap().totals.reserved, 0);
         let other_owner = enforcer.open(&root(2, "room")).unwrap();
-        let handle = enforcer.handle(&root(1, "room")).unwrap();
+        let handle = acct(&first);
         drop(first);
         assert_eq!(enforcer.owner_view(&owner(1)).unwrap().sessions, 0);
         let again = enforcer.open(&root(1, "room")).unwrap();
-        assert_eq!(enforcer.handle(&root(1, "room")).unwrap(), handle);
+        // Same owner account; a new context epoch, so not the old account.
+        assert_eq!(acct(&again) >> ACCOUNT_SHIFT, handle >> ACCOUNT_SHIFT);
+        assert_ne!(acct(&again), handle);
         assert_eq!(enforcer.root_sessions(&root(1, "room")), Some(1));
         drop(again);
         drop(other_owner);
@@ -789,25 +799,25 @@ mod tests {
         let enforcer = Enforcer::start(&limits("4", "2", "1")).unwrap();
         assert!(enforcer.open(&root(1, "room")).is_ok());
         assert!(matches!(enforcer.open(&root(2, "room")), Err(AdmitFail::Other)));
-        assert!(enforcer.handle(&root(2, "room")).is_none());
+        assert!(enforcer.owner_account(&root(2, "room")).is_none());
         for bad in ["", "t", "x/abc", "t/notbase58!/room", "t/abc/room", "t//room"] {
-            assert!(enforcer.handle(bad).is_none(), "{bad}");
+            assert!(enforcer.owner_account(bad).is_none(), "{bad}");
             assert!(enforcer.open(bad).is_err(), "{bad}");
         }
         let long = format!("t/{}/{}", owner(1), "a".repeat(ROOT_BYTES));
-        assert!(enforcer.handle(&long).is_none());
-        // A handle naming no admitted owner reserves and pulls nothing.
-        assert!(enforcer.reserve(5 << TAG_BITS, 0, 1, Flow::Ingress).is_none());
-        assert!(!enforcer.begin_pull(5 << TAG_BITS));
+        assert!(enforcer.owner_account(&long).is_none());
+        // An account naming no admitted owner reserves and pulls nothing.
+        assert!(enforcer.reserve(5 << ACCOUNT_SHIFT, 0, 1, Flow::Ingress).is_none());
+        assert!(!enforcer.begin_pull(5 << ACCOUNT_SHIFT));
         assert!(!enforcer.begin_pull(0));
     }
 
     #[test]
     fn pull_cap_counts_per_owner() {
         let enforcer = enforcer("2");
-        let _hold = enforcer.open(&root(1, "room")).unwrap();
-        let handle = enforcer.handle(&root(1, "room")).unwrap();
-        let other = enforcer.handle(&root(2, "room")).unwrap();
+        let hold = enforcer.open(&root(1, "room")).unwrap();
+        let handle = acct(&hold);
+        let other = enforcer.owner_account(&root(2, "room")).unwrap();
         assert!(enforcer.begin_pull(handle));
         assert!(enforcer.begin_pull(handle));
         assert!(!enforcer.begin_pull(handle));
@@ -823,10 +833,9 @@ mod tests {
         let (room_a, room_b) = (root(1, "a"), root(1, "b"));
         let hold_a = enforcer.open(&room_a).unwrap();
         let hold_b = enforcer.open(&room_b).unwrap();
-        let handle_a = enforcer.handle(&room_a).unwrap();
-        let handle_b = enforcer.handle(&room_b).unwrap();
+        let (handle_a, handle_b) = (acct(&hold_a), acct(&hold_b));
         assert_ne!(handle_a, handle_b);
-        assert_eq!(handle_a >> TAG_BITS, handle_b >> TAG_BITS);
+        assert_eq!(handle_a >> ACCOUNT_SHIFT, handle_b >> ACCOUNT_SHIFT);
         let mut a = enforcer.reserve(handle_a, 0, 30, Flow::Ingress).unwrap();
         let mut b = enforcer.reserve(handle_b, 0, 7, Flow::Ingress).unwrap();
         enforcer.commit(notice(&mut a, 30));
@@ -855,7 +864,7 @@ mod tests {
         enforcer.set_now(0);
         let first = root(1, "r0");
         let hold = enforcer.open(&first).unwrap();
-        let handle = enforcer.handle(&first).unwrap();
+        let handle = acct(&hold);
         let mut late = enforcer.reserve(handle, 0, 10, Flow::Egress).unwrap();
         drop(hold);
         // 64 other rooms fill the slots; the idle first room is replaced.
@@ -874,146 +883,228 @@ mod tests {
         assert_eq!(enforcer.owner_view(&owner(1)).unwrap().sessions, 0);
     }
 
-    fn names(enforcer: &Enforcer, account: usize) -> usize {
-        enforcer.state().unwrap().owners[account].names.len()
+    fn live_contexts(enforcer: &Enforcer, account: usize) -> usize {
+        enforcer.state().unwrap().owners[account].contexts.iter().filter(|ctx| ctx.live.is_some()).count()
     }
 
-    /// Review a13543dc R1, as reproduced: 64 idle roots, A resolves root 0, a
-    /// competing setup resolves root 64 and is abandoned, then A opens root 0
-    /// and commits with its original handle. Root 0 gets the bytes.
+    fn slots(enforcer: &Enforcer, account: usize) -> usize {
+        enforcer.state().unwrap().owners[account].contexts.len()
+    }
+
+    /// Review a4df047f interleaving, kept: 64 idle roots, a gate lookup for root
+    /// 0, a competing gate lookup for root 64 that never opens, then root 0 opens
+    /// and commits on its hold's account. Root 0 gets the bytes. The gate values
+    /// never charge a room and leave no context.
     #[test]
     fn pending_setup_keeps_its_root_through_a_competing_resolve() {
         let enforcer = Enforcer::start(&limits("64", "2", "4")).unwrap();
         enforcer.set_now(0);
         let holds: Vec<_> = (0..64).map(|n| enforcer.open(&root(1, &format!("r{n}"))).unwrap()).collect();
         drop(holds);
-        assert_eq!(names(&enforcer, 1), 0, "idle roots keep no name entry");
+        assert_eq!(live_contexts(&enforcer, 1), 0);
         let room = root(1, "r0");
-        let pending = enforcer.handle(&room).unwrap();
-        // The competing setup resolves a 65th root and never opens: abandoned.
-        let abandoned = enforcer.handle(&root(1, "r64")).unwrap();
-        assert_ne!(pending, abandoned);
-        assert_eq!(names(&enforcer, 1), 0, "resolving a handle allocates nothing");
+        let gate = enforcer.owner_account(&room).unwrap();
+        let abandoned = enforcer.owner_account(&root(1, "r64")).unwrap();
+        assert_eq!(gate & EPOCH_MAX, 0, "a gate value carries no context epoch");
+        assert_eq!(live_contexts(&enforcer, 1), 0, "a gate lookup allocates no context");
         let hold = enforcer.open(&room).unwrap();
-        let mut permit = enforcer.reserve(pending, 0, 10, Flow::Ingress).unwrap();
-        enforcer.commit(notice(&mut permit, 10));
+        commit(&enforcer, acct(&hold), 10);
         assert_eq!(enforcer.root_bytes(&room).unwrap().ingress.settled, 10);
-        let view = enforcer.owner_view(&owner(1)).unwrap();
-        assert_eq!(view.retained, RootBytes::default());
-        assert_eq!(view.totals.settled, 10);
-        // The abandoned handle names no live root: owner and retained only.
-        let mut stray = enforcer.reserve(abandoned, 0, 3, Flow::Ingress).unwrap();
-        enforcer.commit(notice(&mut stray, 3));
-        assert_eq!(enforcer.owner_view(&owner(1)).unwrap().retained.ingress.settled, 3);
+        assert_eq!(enforcer.owner_view(&owner(1)).unwrap().retained, RootBytes::default());
+        // Neither gate value names the live context: owner and retained only.
+        commit(&enforcer, gate, 2);
+        commit(&enforcer, abandoned, 3);
         assert_eq!(enforcer.root_bytes(&room).unwrap().ingress.settled, 10);
+        assert_eq!(enforcer.owner_view(&owner(1)).unwrap().retained.ingress.settled, 5);
         drop(hold);
-        assert_eq!(names(&enforcer, 1), 0);
+        assert_eq!(live_contexts(&enforcer, 1), 0);
+        assert!(slots(&enforcer, 1) <= 64);
     }
 
-    /// At the session cap with every slot held, resolving any number of other
-    /// roots evicts nothing and grows nothing. Slot replacement by churn of
-    /// other rooms leaves a held root charged. Reconnect cycles leave no entry.
+    /// At the session cap with every slot held, gate lookups allocate nothing, a
+    /// 65th open is refused with nothing claimed, slot churn by other rooms
+    /// leaves held rooms charged, and reconnect cycles reuse a bounded slot.
     #[test]
-    fn held_setups_at_the_cap_survive_resolves_churn_and_reconnects() {
+    fn held_setups_at_the_cap_survive_lookups_churn_and_reconnects() {
         let enforcer = Enforcer::start(&limits("64", "2", "4")).unwrap();
         enforcer.set_now(0);
         let rooms: Vec<String> = (0..64).map(|n| root(1, &format!("held{n}"))).collect();
-        let handles: Vec<u64> = rooms.iter().map(|room| enforcer.handle(room).unwrap()).collect();
         let mut holds: Vec<_> = rooms.iter().map(|room| enforcer.open(room).unwrap()).collect();
-        assert_eq!(names(&enforcer, 1), 64);
+        let accounts: Vec<u64> = holds.iter().map(acct).collect();
+        assert_eq!((live_contexts(&enforcer, 1), slots(&enforcer, 1)), (64, 64));
         for n in 0..1_000 {
-            assert!(enforcer.handle(&root(1, &format!("extra{n}"))).is_some());
+            assert!(enforcer.owner_account(&root(1, &format!("extra{n}"))).is_some());
         }
-        assert_eq!(names(&enforcer, 1), 64, "resolves grew the table");
+        assert_eq!(slots(&enforcer, 1), 64, "lookups grew the table");
         assert!(matches!(enforcer.open(&root(1, "extra0")), Err(AdmitFail::SessionsFull)));
-        assert_eq!(names(&enforcer, 1), 64, "a refused open left an entry");
-        for (room, handle) in rooms.iter().zip(&handles) {
-            let mut permit = enforcer.reserve(*handle, 0, 2, Flow::Egress).unwrap();
+        assert_eq!(live_contexts(&enforcer, 1), 64, "a refused open claimed a context");
+        for (room, account) in rooms.iter().zip(&accounts) {
+            let mut permit = enforcer.reserve(*account, 0, 2, Flow::Egress).unwrap();
             enforcer.settle(notice(&mut permit, 2));
             assert_eq!(enforcer.root_bytes(room).unwrap().egress.settled, 2, "{room}");
         }
-        // Free 32 slots, then churn 200 distinct rooms through them: book slots
-        // are replaced over and over, the 32 still-held rooms keep theirs.
         holds.truncate(32);
         for n in 0..200 {
-            let churn = root(1, &format!("churn{n}"));
-            let held = enforcer.open(&churn).unwrap();
-            drop(held);
+            drop(enforcer.open(&root(1, &format!("churn{n}"))).unwrap());
         }
         assert!(enforcer.owner_view(&owner(1)).unwrap().rooms_collapsed > 0);
-        assert_eq!(names(&enforcer, 1), 32);
-        for (room, handle) in rooms.iter().zip(&handles).take(32) {
-            let mut permit = enforcer.reserve(*handle, 2, 3, Flow::Egress).unwrap();
+        assert_eq!(live_contexts(&enforcer, 1), 32);
+        for (room, account) in rooms.iter().zip(&accounts).take(32) {
+            let mut permit = enforcer.reserve(*account, 2, 3, Flow::Egress).unwrap();
             enforcer.settle(notice(&mut permit, 3));
             assert_eq!(enforcer.root_bytes(room).unwrap().egress.settled, 5, "{room}");
         }
-        // Reconnect the same room many times: one entry while held, none after.
         for _ in 0..1_000 {
             let again = enforcer.open(&rooms[40]).unwrap();
-            assert_eq!(names(&enforcer, 1), 33);
+            assert_eq!(live_contexts(&enforcer, 1), 33);
             drop(again);
         }
-        assert_eq!(names(&enforcer, 1), 32);
+        assert_eq!(slots(&enforcer, 1), 64);
         drop(holds);
-        assert_eq!(names(&enforcer, 1), 0);
+        assert_eq!(live_contexts(&enforcer, 1), 0);
         let view = enforcer.owner_view(&owner(1)).unwrap();
         assert_eq!(view.sessions, 0);
         assert!(view.totals.conserved());
         assert_eq!(enforcer.state().unwrap().free.len(), LIVE_RECEIPTS_PROCESS);
     }
 
-    /// Same owner, two rooms. A late reserve on a retired room's handle while
-    /// the sibling is live charges owner and retained, never the sibling. A
-    /// receipt reserved while the room was live keeps that room. Reopening
-    /// the room routes its handle back to it.
+    /// Review ecd6e4ab probe 1: A's account after A closed, while a different
+    /// room B is live (B reuses A's context slot). B gets nothing.
+    #[test]
+    fn closed_room_account_never_charges_the_next_room_in_its_slot() {
+        let enforcer = enforcer("4");
+        let (room_a, room_b) = (root(1, "a"), root(1, "b"));
+        let hold_a = enforcer.open(&room_a).unwrap();
+        let old = acct(&hold_a);
+        drop(hold_a);
+        let hold_b = enforcer.open(&room_b).unwrap();
+        assert_eq!((acct(&hold_b) >> EPOCH_BITS), (old >> EPOCH_BITS), "B took A's slot");
+        commit(&enforcer, old, 10);
+        assert_eq!(enforcer.root_bytes(&room_b).unwrap().ingress.settled, 0, "late A charged B");
+        assert_eq!(enforcer.root_bytes(&room_a).unwrap().ingress.settled, 0);
+        assert_eq!(enforcer.owner_view(&owner(1)).unwrap().retained.ingress.settled, 10);
+        drop(hold_b);
+    }
+
+    /// Review ecd6e4ab probe 2: A and B live, B closes, B's account is used. The
+    /// survivor A gets nothing.
+    #[test]
+    fn closed_sibling_account_never_charges_the_survivor() {
+        let enforcer = enforcer("4");
+        let (room_a, room_b) = (root(1, "a"), root(1, "b"));
+        let hold_a = enforcer.open(&room_a).unwrap();
+        let hold_b = enforcer.open(&room_b).unwrap();
+        let old_b = acct(&hold_b);
+        drop(hold_b);
+        commit(&enforcer, old_b, 10);
+        assert_eq!(enforcer.root_bytes(&room_a).unwrap().ingress.settled, 0, "late B charged A");
+        assert_eq!(enforcer.owner_view(&owner(1)).unwrap().retained.ingress.settled, 10);
+        commit(&enforcer, acct(&hold_a), 4);
+        assert_eq!(enforcer.root_bytes(&room_a).unwrap().ingress.settled, 4);
+        drop(hold_a);
+    }
+
+    /// Review ecd6e4ab probe 3: A's account, A closes, B and 64 others replace
+    /// A's book slot, A reopens as a new generation. The old account does not
+    /// charge the new generation. Same-root reopen with no replacement too.
+    #[test]
+    fn stale_account_never_charges_a_reopened_root() {
+        let enforcer = Enforcer::start(&limits("64", "2", "4")).unwrap();
+        enforcer.set_now(0);
+        let room_a = root(1, "a");
+        let hold = enforcer.open(&room_a).unwrap();
+        let old = acct(&hold);
+        drop(hold);
+        drop(enforcer.open(&root(1, "b")).unwrap());
+        for n in 0..64 {
+            drop(enforcer.open(&root(1, &format!("b{n}"))).unwrap());
+        }
+        assert!(enforcer.root_bytes(&room_a).is_none(), "A's book slot was not replaced");
+        let reopened = enforcer.open(&room_a).unwrap();
+        commit(&enforcer, old, 10);
+        assert_eq!(enforcer.root_bytes(&room_a).unwrap().ingress.settled, 0, "old account charged the new generation");
+        commit(&enforcer, acct(&reopened), 6);
+        assert_eq!(enforcer.root_bytes(&room_a).unwrap().ingress.settled, 6);
+        // Same root, no replacement: close and reopen at once.
+        let current = acct(&reopened);
+        drop(reopened);
+        let again = enforcer.open(&room_a).unwrap();
+        commit(&enforcer, current, 5);
+        assert_eq!(enforcer.root_bytes(&room_a).unwrap().ingress.settled, 6, "stale account charged the new hold");
+        commit(&enforcer, acct(&again), 1);
+        assert_eq!(enforcer.root_bytes(&room_a).unwrap().ingress.settled, 7);
+        let view = enforcer.owner_view(&owner(1)).unwrap();
+        assert_eq!(view.retained.ingress.settled, 15);
+        assert!(view.totals.conserved());
+        drop(again);
+    }
+
+    /// Same owner, two rooms. A receipt reserved while its room was live keeps
+    /// that room's generation after the hold drops; a reserve after the drop
+    /// goes to retained; the reopened room charges only its new account.
     #[test]
     fn late_callbacks_on_same_owner_rooms_never_reach_a_sibling() {
         let enforcer = enforcer("4");
         let (room_a, room_b) = (root(1, "a"), root(1, "b"));
-        let handle_a = enforcer.handle(&room_a).unwrap();
-        let handle_b = enforcer.handle(&room_b).unwrap();
         let hold_a = enforcer.open(&room_a).unwrap();
         let hold_b = enforcer.open(&room_b).unwrap();
-        let mut early = enforcer.reserve(handle_a, 0, 6, Flow::Egress).unwrap();
+        let (account_a, account_b) = (acct(&hold_a), acct(&hold_b));
+        let mut early = enforcer.reserve(account_a, 0, 6, Flow::Egress).unwrap();
         drop(hold_a);
         enforcer.settle(notice(&mut early, 6));
-        let mut late = enforcer.reserve(handle_a, 6, 4, Flow::Egress).unwrap();
+        let mut late = enforcer.reserve(account_a, 6, 4, Flow::Egress).unwrap();
         enforcer.settle(notice(&mut late, 4));
         assert_eq!(enforcer.root_bytes(&room_a).unwrap().egress.settled, 6);
         assert_eq!(enforcer.root_bytes(&room_b).unwrap().egress.settled, 0);
         assert_eq!(enforcer.owner_view(&owner(1)).unwrap().retained.egress.settled, 4);
         let reopened = enforcer.open(&room_a).unwrap();
-        let mut back = enforcer.reserve(handle_a, 10, 5, Flow::Egress).unwrap();
+        let mut stale = enforcer.reserve(account_a, 10, 3, Flow::Egress).unwrap();
+        enforcer.settle(notice(&mut stale, 3));
+        let mut back = enforcer.reserve(acct(&reopened), 10, 5, Flow::Egress).unwrap();
         enforcer.settle(notice(&mut back, 5));
         assert_eq!(enforcer.root_bytes(&room_a).unwrap().egress.settled, 11);
-        let mut sibling = enforcer.reserve(handle_b, 0, 2, Flow::Egress).unwrap();
+        let mut sibling = enforcer.reserve(account_b, 0, 2, Flow::Egress).unwrap();
         enforcer.settle(notice(&mut sibling, 2));
         assert_eq!(enforcer.root_bytes(&room_b).unwrap().egress.settled, 2);
+        assert_eq!(enforcer.owner_view(&owner(1)).unwrap().retained.egress.settled, 7);
         assert!(enforcer.owner_view(&owner(1)).unwrap().totals.conserved());
         drop((reopened, hold_b));
     }
 
-    /// Two live roots whose tags collide are ambiguous: owner and retained,
-    /// never either room. With one of them gone the tag is unique again.
+    /// An exhausted epoch retires its slot for good: no account is ever reused,
+    /// another slot takes over, and with every slot retired opens fail closed.
     #[test]
-    fn colliding_tags_charge_retained_not_a_room() {
-        let enforcer = enforcer("4");
-        enforcer.tag_mask.store(0, std::sync::atomic::Ordering::SeqCst);
-        let (room_a, room_b) = (root(1, "a"), root(1, "b"));
-        let handle = enforcer.handle(&room_a).unwrap();
-        assert_eq!(handle, enforcer.handle(&room_b).unwrap(), "mask 0 makes every tag equal");
-        let hold_a = enforcer.open(&room_a).unwrap();
-        let hold_b = enforcer.open(&room_b).unwrap();
-        let mut both = enforcer.reserve(handle, 0, 7, Flow::Ingress).unwrap();
-        enforcer.commit(notice(&mut both, 7));
-        assert_eq!(enforcer.root_bytes(&room_a).unwrap().ingress.settled, 0);
-        assert_eq!(enforcer.root_bytes(&room_b).unwrap().ingress.settled, 0);
-        assert_eq!(enforcer.owner_view(&owner(1)).unwrap().retained.ingress.settled, 7);
-        drop(hold_b);
-        let mut one = enforcer.reserve(handle, 7, 2, Flow::Ingress).unwrap();
-        enforcer.commit(notice(&mut one, 2));
-        assert_eq!(enforcer.root_bytes(&room_a).unwrap().ingress.settled, 2);
-        drop(hold_a);
+    fn exhausted_epochs_retire_slots_instead_of_wrapping() {
+        let enforcer = enforcer("2");
+        let room = root(1, "room");
+        let hold = enforcer.open(&room).unwrap();
+        let first = acct(&hold);
+        drop(hold);
+        {
+            let mut state = enforcer.state().unwrap();
+            state.owners[1].contexts[0].epoch = EPOCH_MAX - 1;
+        }
+        let last = enforcer.open(&room).unwrap();
+        assert_eq!(acct(&last) & EPOCH_MAX, EPOCH_MAX);
+        let top = acct(&last);
+        drop(last);
+        let moved = enforcer.open(&room).unwrap();
+        assert_eq!((acct(&moved) >> EPOCH_BITS) & 63, 1, "slot 0 retired, slot 1 claimed");
+        assert!(enforcer.state().unwrap().owners[1].contexts[0].retired);
+        commit(&enforcer, top, 3);
+        commit(&enforcer, first, 4);
+        assert_eq!(enforcer.root_bytes(&room).unwrap().ingress.settled, 0);
+        drop(moved);
+        {
+            let mut state = enforcer.state().unwrap();
+            state.owners[1].contexts[1].epoch = EPOCH_MAX;
+        }
+        // Both slots spent, cap 2: the open fails closed and holds nothing.
+        assert!(matches!(enforcer.open(&room), Err(AdmitFail::SessionsFull)));
+        let view = enforcer.owner_view(&owner(1)).unwrap();
+        assert_eq!(view.sessions, 0);
+        assert_eq!(enforcer.root_sessions(&room), Some(0));
+        assert!(view.totals.conserved());
     }
 
     /// Two rooms for each of four owners, one thread per room, interleaved
@@ -1024,11 +1115,11 @@ mod tests {
         let rooms: Vec<String> =
             (1..=4u8).flat_map(|o| [root(o, "left"), root(o, "right")]).collect();
         let holds: Vec<_> = rooms.iter().map(|room| enforcer.open(room).unwrap()).collect();
+        let accounts: Vec<u64> = holds.iter().map(acct).collect();
         std::thread::scope(|scope| {
-            for room in &rooms {
+            for &handle in &accounts {
                 let enforcer = &enforcer;
                 scope.spawn(move || {
-                    let handle = enforcer.handle(room).unwrap();
                     for k in 0..200u64 {
                         let mut permit = enforcer.reserve(handle, k * 10, 10, Flow::Egress).expect("fits");
                         enforcer.settle(notice(&mut permit, 4));
@@ -1065,7 +1156,7 @@ mod tests {
         for n in 0..64u8 {
             let room = root(n.wrapping_add(1), "room");
             holds.push(enforcer.open(&room).unwrap());
-            let handle = enforcer.handle(&room).unwrap();
+            let handle = acct(holds.last().unwrap());
             for k in 0..128u64 {
                 permits.push(enforcer.reserve(handle, k, 1, Flow::Ingress).expect("fits"));
             }
@@ -1073,7 +1164,7 @@ mod tests {
         assert!(enforcer.state().unwrap().free.is_empty());
         let room = root(200, "room");
         holds.push(enforcer.open(&room).unwrap());
-        let handle = enforcer.handle(&room).unwrap();
+        let handle = acct(holds.last().unwrap());
         assert!(enforcer.reserve(handle, 0, 1, Flow::Ingress).is_none());
         assert_eq!(totals(&enforcer, 200).reserved, 0);
         let mut first = permits.remove(0);

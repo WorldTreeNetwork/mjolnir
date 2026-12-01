@@ -179,19 +179,22 @@ impl IrohSessions {
                 }
             };
         let billed = billable_root(&authorization.grant);
-        // Same order as WebTransport: the verified-root account, then the setup hold.
+        // As on WebTransport: the setup hold first, then the session's stats from
+        // the hold's own account. Every return below drops the hold, and with it
+        // that account's context.
         let (stats, hold) = match &self.enforcer {
             Some(enforcer) => {
-                let Some(stats) = enforcer.stats_session(&billed) else {
-                    return refuse(handshake, &AdmitError::BadRoot);
-                };
-                match enforcer.open(&billed) {
-                    Ok(hold) => (Some(stats), Some(hold)),
+                let hold = match enforcer.open(&billed) {
+                    Ok(hold) => hold,
                     Err(moq_relay::AdmitFail::SessionsFull) => {
                         return refuse(handshake, &AdmitError::SessionsFull);
                     }
                     Err(moq_relay::AdmitFail::Other) => return refuse(handshake, &AdmitError::Closed),
-                }
+                };
+                let Some(stats) = enforcer.stats_session(&*hold) else {
+                    return refuse(handshake, &AdmitError::BadRoot);
+                };
+                (Some(stats), Some(hold))
             }
             None => (None, None),
         };

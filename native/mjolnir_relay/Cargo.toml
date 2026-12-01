@@ -41,9 +41,11 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 x509-parser = "0.16"
 
-# Accepted carry: public base 4a6f52248 plus carry/runtime.patch
+# Carry: public base 4a6f52248 plus the accepted carry/runtime.patch
 # (SHA-256 0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070,
-# tree 414417c3c6e3499ff972e57ca99579f5d074ba0a). moq-carry.sh materializes
+# tree 414417c3c6e3499ff972e57ca99579f5d074ba0a), then the successor delta
+# carry/runtime-setup-account.patch (SHA-256 2551387c…, tree 205fc771; not yet
+# accepted, see carry/setup-account.md). moq-carry.sh materializes
 # that tree at native/.moq-carry, outside this workspace. moq-webrtc is not in this table.
 [patch."https://github.com/moq-dev/moq"]
 hang = { path = "../.moq-carry/rs/hang" }

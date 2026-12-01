@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Materialize the accepted carry runtime before `cargo build` in this crate.
-# Fetches public base 4a6f52248 and applies carry/runtime.patch. Refuses a
-# tree that is not 414417c3. Does not publish a fork and does not edit vendor.
+# Materialize the carry runtime before `cargo build` in this crate.
+# Fetches public base 4a6f52248, applies the accepted carry/runtime.patch and
+# checks tree 414417c3, then applies the declared successor delta
+# carry/runtime-setup-account.patch (review 172ad773 R1, carry/setup-account.md)
+# and checks the successor tree. Does not publish a fork and does not edit vendor.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 CARRY=$REPO/openspec/changes/add-relay-metering/carry
 DEST=$HERE/../.moq-carry
-EXPECT_TREE=414417c3c6e3499ff972e57ca99579f5d074ba0a
+ACCEPTED_TREE=414417c3c6e3499ff972e57ca99579f5d074ba0a
+EXPECT_TREE=205fc771098e7e2a73aac400d9466a9f7c6adf61
+EXPECT_SUCCESSOR_PATCH=2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b5ec4e66
 EXPECT_GRAPH_TREE=c107fb07d1067171991b71d53f2314f30e8e168c
 EXPECT_LOCK=449efdac5ac45397673ec036ab21a30cd88d659f93306bcc3af21ecc580803bd
 EXPECT_PATCH=0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070
@@ -20,6 +24,11 @@ hash_of() {
 }
 
 PATCH_HASH=$(hash_of "$CARRY/runtime.patch")
+SUCCESSOR_HASH=$(hash_of "$CARRY/runtime-setup-account.patch")
+if [ "$SUCCESSOR_HASH" != "$EXPECT_SUCCESSOR_PATCH" ]; then
+  echo "runtime-setup-account.patch hash $SUCCESSOR_HASH" >&2
+  exit 1
+fi
 LOCK_HASH=$(hash_of "$HERE/Cargo.lock")
 if [ "$PATCH_HASH" != "$EXPECT_PATCH" ]; then
   echo "runtime.patch hash $PATCH_HASH" >&2
@@ -94,8 +103,20 @@ fi
 
 "$CARRY/reproduce.sh" "$DEST"
 TREE=$(git -C "$DEST" write-tree)
+if [ "$TREE" != "$ACCEPTED_TREE" ]; then
+    echo "accepted tree $TREE is not $ACCEPTED_TREE" >&2
+    exit 1
+fi
+patch -d "$DEST" --batch --fuzz=0 -p1 < "$CARRY/runtime-setup-account.patch"
+if find "$DEST" -name '*.orig' -print | grep -q .; then
+    echo "successor patch left .orig files" >&2
+    exit 1
+fi
+git -C "$DEST" add -A
+TREE=$(git -C "$DEST" write-tree)
+echo "MOQ_CARRY_ACCEPTED_TREE=$ACCEPTED_TREE MOQ_CARRY_SUCCESSOR_TREE=$TREE"
 if [ "$TREE" != "$EXPECT_TREE" ]; then
-    echo "materialized tree $TREE is not $EXPECT_TREE" >&2
+    echo "successor tree $TREE is not $EXPECT_TREE" >&2
     exit 1
 fi
 gate_moq_clean "$DEST" || exit 1

@@ -89,7 +89,10 @@ The relay build consumes the public moq commit
 `4a6f522483168ace392718d68b58a402533c897d`
 (`https://github.com/moq-dev/moq`) plus the in-repo patch
 `openspec/changes/add-relay-metering/carry/runtime.patch`
-SHA-256 `0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070`.
+SHA-256 `0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070`,
+then the in-repo successor delta
+`openspec/changes/add-relay-metering/carry/runtime-setup-account.patch`
+SHA-256 `2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b5ec4e66`.
 There is no fork URL. Those carried files stay MIT OR Apache-2.0.
 `native/mjolnir_relay/moq-carry.sh` reproduces the tree. The vendored
 WebRTC directory remains the only WebRTC path.

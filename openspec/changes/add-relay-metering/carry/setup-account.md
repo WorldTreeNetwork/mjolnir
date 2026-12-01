@@ -17,7 +17,7 @@ The setup hold owns the session's observer account. That is the smallest runtime
 - With no book installed, the admission session is kept unchanged.
 - `account_of` stays the verified-owner admission gate. Its value is no longer any session's account.
 
-This changes the carry artifact. The accepted `runtime.patch` (SHA-256 `0c1ed479…`, tree `414417c3`) is **not** declared unchanged. It is kept byte-identical as the base, and `carry/runtime-setup-account.patch` is a declared successor delta on top. `moq-carry.sh` applies both, checks both hashes, and pins the successor tree. The delta is 36 added lines in `rs/moq-relay/src/{setup_hold,observe,connection}.rs`. No `moq-net` change, no new feature, no scratch hook.
+This changes the carry artifact. Successor tree `205fc771098e7e2a73aac400d9466a9f7c6adf61`, delta SHA-256 `2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b5ec4e66`. The accepted `runtime.patch` (SHA-256 `0c1ed479…`, tree `414417c3`) is **not** declared unchanged. It is kept byte-identical as the base, and `carry/runtime-setup-account.patch` is a declared successor delta on top. `moq-carry.sh` applies both, checks both hashes, and pins the successor tree. The delta is 36 added lines in `rs/moq-relay/src/{setup_hold,observe,connection}.rs`. No `moq-net` change, no new feature, no scratch hook.
 
 ## Call order and boundary
 

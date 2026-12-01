@@ -61,3 +61,43 @@ Evidence. Elixir `mix test test/mjolnir/relay/` 57 passed. Framework slot claime
 - `r1r2-lib` `cargo test --lib` STATUS=0: 92 passed (old 89, one serial test replaced, four R1 tests; R2 boundary in the admission test).
 - `r1r2-live` (--no-fail-fast): owner_book_enforce 5/5, owner_book_closed 1, mixed_admission 1, webtransport 2, iroh_expiry 1 passed; iroh_session_cap failed once (STATUS=101 recorded).
 - iroh_session_cap is intermittent on unchanged code. Current tree: 4 of 7 isolated runs passed (r1r2-cap1..7). The a13543dc tree in the same dir and target (manifest `919e4c81…`): 5 of 7 passed (base-a135-cap1..7). The test dials through the public n0 preset, not loopback with relays disabled. Filed as its own bug; not counted as a pass.
+
+## Setup-owned observer account (review 172ad773 R1)
+
+Design and boundary diagram: [`setup-account.md`](setup-account.md), committed before the code as `26cc6b37`. The hash/tag handle of `172ad773` is gone.
+
+**Runtime.** The hold owns its session's observer account:
+- `SetupHold::account` is a new provided method.
+- `connection::start` rebuilds stats from it right after `admit_root`, before SETUP OK.
+- `account_of` is the verified-owner gate only. Its value has epoch 0 and names no context.
+
+**Product.**
+- Account layout is `book account << 51 | slot << 45 | epoch`.
+- Each owner has at most `max_sessions` context slots. `open` claims one and stores the book's own `RootOpen` (full root slot generation, or collapsed); the hold's drop clears it.
+- A reserve charges that `RootOpen` only while the slot is live at that epoch; otherwise it charges owner + retained.
+- Epochs never wrap: an exhausted slot is retired for good.
+- Iroh now opens the hold first and builds stats from its account.
+
+**Carry successor.** Not declared unchanged. The accepted `runtime.patch` (`0c1ed479…`, tree `414417c3`) stays the byte-identical base. The successor delta `runtime-setup-account.patch` (SHA-256 `2551387c…`, +36 lines in `moq-relay` `setup_hold`/`observe`/`connection`, no `moq-net` change) gives tree `205fc771098e7e2a73aac400d9466a9f7c6adf61`. `moq-carry.sh` checks the accepted tree, then the delta hash and the successor tree. NOTICE, `Cargo.toml`, `NOTICE-moq.md`, and `artifact.md` cite both.
+
+**Tests.** Kept, rewritten to use hold accounts:
+- the a4df047f interleaving
+- held setups at the cap with 1 000 gate lookups, a refused 65th open claiming nothing, 200-room churn, 1 000 reconnects within 64 slots
+- same-owner late callbacks
+
+New:
+- the three ecd6e4ab probes: a closed room's account while the next room holds its slot; a closed sibling's account while the survivor is live; a stale account after slot replacement and reopen
+- same-root reopen without replacement
+- epoch exhaustion retiring slots and failing closed
+
+The forced-collision test is removed: no hash, nothing to collide.
+
+**Framework.** Slot `2026-12-01T20:26:15Z`–`20:31:12Z`; rust 1.98.1, shared target, lock `449efdac…`.
+- `carry-discover` ran a bare `cargo` (wrong step name); not a materialization.
+- First `carry` run reached `414417c3` then the successor `205fc771`, refused against the placeholder (STATUS=1).
+- Pinned: fresh run STATUS=0, cached checkout STATUS=0 (`MOQ_CARRY_TREE=205fc771…`).
+- Source manifest `dcdcd8743e618510ce829a4b784bc4be875fae4697ed8e63050e5959c247e5d0` equals local.
+- `sa-lib`: lib 95 passed.
+- `sa-full` (`--no-fail-fast`) STATUS=0: lib 95, edge_tls 1, iroh_expiry 1, iroh_session_cap 1 (the .4.3 flake passed this run), locator_lifecycle 1, mixed_admission 1, owner_book_closed 1, owner_book_enforce 5, roster_bounds 3, roster_http 3, webtransport 2.
+- `known_n_on_webtransport_and_iroh` asserts WebTransport bytes on the root with retained at zero, which needs the runtime rebuild of stats from the hold's account.
+- Pinned 1.95.0 `check --all-targets` STATUS=0 on carry `205fc771`.

@@ -11,6 +11,7 @@ Construction only. This file does not accept the artifact, does not move the pin
 | `test-overlay.patch` | 33 files, 238170 bytes, SHA-256 `cba5611f192402eb8a8c94ceb4b17e2244c8e9b3a85659b8f97cdf2f80df569d` |
 | `repair-test-overlay.patch` | 1 file, 1420 bytes, SHA-256 `8fbd662588522c2cc0681ed467f6dc3c04d4ab84853c5ae14951f63dfcdb26d9` |
 | Runtime tree | git tree `414417c3c6e3499ff972e57ca99579f5d074ba0a` after `runtime.patch` |
+| Successor delta | `runtime-setup-account.patch`, 3 files, SHA-256 `2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b5ec4e66`, tree `205fc771098e7e2a73aac400d9466a9f7c6adf61`. Not part of the accepted record above; under review (`setup-account.md`). |
 | 31-overlay postimage | git tree `4f290268c7f6b3405433c903f3527d592759582b`, excluding `*.orig`. Historical. Not rewritten |
 | Repair tree | git tree `c107fb07d1067171991b71d53f2314f30e8e168c` after postimage plus `repair-test-overlay.patch` |
 | WebRTC | `runtime.patch` does not name `rs/moq-webrtc`. Vendor tree `3ec96c5de36872960ab1a8e8263a0d2cb631e83a` |
