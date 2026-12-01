@@ -1,0 +1,257 @@
+--- a/rs/moq-net/src/lite/publisher.rs
++++ b/rs/moq-net/src/lite/publisher.rs
+@@ -2276,6 +2276,8 @@
+ 		end: u64,
+ 		/// Admitted before receive or send. Drop releases this wire demand once.
+ 		pull: Option<std::sync::Arc<crate::stats::Pull>>,
++		/// Relay-observed identity of this datagram request. Drop is its teardown.
++		lease: crate::demand_watch::Lease,
+ 	},
+ 	/// The track finished: draining the in-flight group streams before the FIN.
+ 	Drain {
+@@ -2526,6 +2528,7 @@
+ 					send,
+ 					end,
+ 					pull: _,
++					lease: _,
+ 				} => {
+ 					if send.is_none() {
+ 						let info = ready!(consumer.poll_info(waiter))?;
+@@ -2864,6 +2865,7 @@
+ 		let body = body.encode_bytes(self.version)?;
+ 		let max = self.session.max_datagram_size().min(lite::Datagram::MAX_SIZE);
+ 		if body.len() > max {
++			crate::demand_watch::note_dropped(self.id);
+ 			tracing::debug!(sequence, size = body.len(), max, "dropping oversized datagram");
+ 			return Ok(());
+ 		}
+@@ -2878,9 +2879,11 @@
+ 			return Err(Error::Cancel);
+ 		};
+ 		if self.session.send_datagram(body, options).is_ok() {
++			crate::demand_watch::note_sent(self.id);
+ 			meter.datagram(n);
+ 			meter.commit(&mut permit, n);
+ 		} else {
++			crate::demand_watch::note_dropped(self.id);
+ 			meter.release(&mut permit, n);
+ 		}
+ 		Ok(())
+@@ -3012,6 +3019,7 @@
+ 			crate::stats::PullAdmit::Held(pull) => Some(pull),
+ 			crate::stats::PullAdmit::Absent => None,
+ 		};
++		let lease = crate::demand_watch::Lease::arm("datagram", msg.id, consumer.name());
+ 		Ok(Self::Datagrams {
+ 			consumer,
+ 			id: msg.id,
+@@ -3019,6 +3027,7 @@
+ 			send: None,
+ 			end: 0,
+ 			pull,
++			lease,
+ 		})
+ 	}
+ }
+@@ -4814,6 +4823,8 @@
+ 	idle: Option<Box<Idle>>,
+ 	/// Lite-05/06: the name's datagram track, which the subscription carries too.
+ 	datagrams: Option<LegacyDatagrams>,
++	/// Relay-observed identity of this stream request. Drop is its teardown.
++	lease: crate::demand_watch::Lease,
+ 	/// The Range ID of each requested range, in the order the model holds them.
+ 	ids: Vec<u64>,
+ 	/// How many ranges the SUBSCRIBE carried, whose starts SUBSCRIBE_START reports.
+@@ -4856,6 +4867,7 @@
+ 		};
+ 		let bounded = bounds.ends(ctx.version);
+ 		let initial = bounds.ranges.len() as u64;
++		let lease = crate::demand_watch::Lease::arm("stream", ctx.id, ctx.track_name.as_ref());
+ 
+ 		Self {
+ 			ids: (0..initial).collect(),
+@@ -4879,6 +4891,7 @@
+ 			children: kio::Tasks::new(),
+ 			idle: None,
+ 			datagrams: None,
++			lease,
+ 		}
+ 	}
+ 
+--- a/rs/moq-net/src/lite/subscriber.rs
++++ b/rs/moq-net/src/lite/subscriber.rs
+@@ -1978,6 +1978,7 @@
+ 				self.subscriber
+ 					.datagrams_unrouted
+ 					.fetch_add(1, atomic::Ordering::Relaxed);
++				crate::demand_watch::note_unrouted(subscribe);
+ 				tracing::debug!(subscribe, "dropping datagram for a subscription with no datagram track");
+ 			}
+ 			Err(err) => tracing::debug!(%err, "dropping datagram"),
+--- a/rs/moq-net/src/lib.rs
++++ b/rs/moq-net/src/lib.rs
+@@ -137,4 +137,5 @@
+ pub mod session;
++pub mod demand_watch;
+ pub mod stats;
+ #[cfg(feature = "hook-spike")]
+ pub mod hook_spike;
+--- a/rs/moq-net/src/demand_watch.rs
++++ b/rs/moq-net/src/demand_watch.rs
+@@ -0,0 +1,156 @@
++//! Test observation of which publisher requests are still live.
++//!
++//! Off unless [`watch`] is set. Production sessions pay one relaxed load per
++//! arm, send, and route miss. The map is the relay's request identity: a
++//! session slot count is not which subscribe is still being served.
++
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{Condvar, Mutex};
++use std::time::Duration;
++
++static ON: AtomicBool = AtomicBool::new(false);
++static NEXT: AtomicU64 = AtomicU64::new(1);
++static SENT: AtomicU64 = AtomicU64::new(0);
++static DROPPED: AtomicU64 = AtomicU64::new(0);
++static UNROUTED: AtomicU64 = AtomicU64::new(0);
++static LIVE: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
++static CHANGED: Condvar = Condvar::new();
++
++struct Entry {
++	token: u64,
++	kind: &'static str,
++	id: u64,
++	name: String,
++}
++
++#[derive(Clone, Debug)]
++pub struct LiveRequest {
++	pub id: u64,
++	pub name: String,
++}
++
++#[derive(Clone, Debug, Default)]
++pub struct DemandSnap {
++	pub datagrams: Vec<LiveRequest>,
++	pub streams: Vec<LiveRequest>,
++}
++
++#[derive(Clone, Debug, Default)]
++pub struct WireCounts {
++	pub sent: u64,
++	pub dropped: u64,
++	pub unrouted: u64,
++}
++
++/// Live while the publisher request that armed it has not been dropped.
++pub struct Lease {
++	token: u64,
++	armed: bool,
++}
++
++impl Lease {
++	pub(crate) fn arm(kind: &'static str, id: u64, name: &str) -> Self {
++		if !ON.load(Ordering::Relaxed) {
++			return Self { token: 0, armed: false };
++		}
++		let token = NEXT.fetch_add(1, Ordering::Relaxed);
++		let mut live = lock();
++		live.push(Entry {
++			token,
++			kind,
++			id,
++			name: name.to_string(),
++		});
++		drop(live);
++		CHANGED.notify_all();
++		Self { token, armed: true }
++	}
++}
++
++impl Drop for Lease {
++	fn drop(&mut self) {
++		if !self.armed {
++			return;
++		}
++		let mut live = lock();
++		if let Some(index) = live.iter().position(|entry| entry.token == self.token) {
++			live.remove(index);
++		}
++		drop(live);
++		CHANGED.notify_all();
++	}
++}
++
++fn lock() -> std::sync::MutexGuard<'static, Vec<Entry>> {
++	LIVE.lock().unwrap_or_else(|err| err.into_inner())
++}
++
++fn snap_of(live: &[Entry]) -> DemandSnap {
++	let mut snap = DemandSnap::default();
++	for entry in live {
++		let request = LiveRequest {
++			id: entry.id,
++			name: entry.name.clone(),
++		};
++		match entry.kind {
++			"datagram" => snap.datagrams.push(request),
++			"stream" => snap.streams.push(request),
++			_ => {}
++		}
++	}
++	snap
++}
++
++/// Record publisher request identity. `false` clears the map.
++pub fn watch(on: bool) {
++	ON.store(on, Ordering::Relaxed);
++	if !on {
++		lock().clear();
++		CHANGED.notify_all();
++	}
++}
++
++pub fn snapshot() -> DemandSnap {
++	snap_of(&lock())
++}
++
++pub fn reset_counts() {
++	SENT.store(0, Ordering::Relaxed);
++	DROPPED.store(0, Ordering::Relaxed);
++	UNROUTED.store(0, Ordering::Relaxed);
++}
++
++pub fn counts() -> WireCounts {
++	WireCounts {
++		sent: SENT.load(Ordering::Relaxed),
++		dropped: DROPPED.load(Ordering::Relaxed),
++		unrouted: UNROUTED.load(Ordering::Relaxed),
++	}
++}
++
++pub(crate) fn note_sent(_id: u64) {
++	if ON.load(Ordering::Relaxed) {
++		SENT.fetch_add(1, Ordering::Relaxed);
++	}
++}
++
++pub(crate) fn note_dropped(_id: u64) {
++	if ON.load(Ordering::Relaxed) {
++		DROPPED.fetch_add(1, Ordering::Relaxed);
++	}
++}
++
++pub(crate) fn note_unrouted(_id: u64) {
++	if ON.load(Ordering::Relaxed) {
++		UNROUTED.fetch_add(1, Ordering::Relaxed);
++	}
++}
++
++/// Block until the map changes or `timeout` elapses. Call from `spawn_blocking`.
++pub fn wait_change(timeout: Duration) -> DemandSnap {
++	let guard = lock();
++	let (guard, _) = CHANGED
++		.wait_timeout(guard, timeout)
++		.unwrap_or_else(|err| err.into_inner());
++	snap_of(&guard)
++}

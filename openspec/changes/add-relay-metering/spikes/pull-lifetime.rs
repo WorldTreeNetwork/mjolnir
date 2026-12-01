@@ -1005,6 +1005,165 @@ async fn datagram_only_demand_stays_held_after_stream_teardown() {
     let _ = reader;
 }
 
+struct StopDemandWatch;
+
+impl Drop for StopDemandWatch {
+    fn drop(&mut self) {
+        moq_net::demand_watch::watch(false);
+    }
+}
+
+fn named(rows: &[moq_net::demand_watch::LiveRequest], name: &str) -> bool {
+    rows.iter().any(|row| row.name == name)
+}
+
+async fn wait_relay_demand(mut done: impl FnMut(&moq_net::demand_watch::DemandSnap) -> bool) -> moq_net::demand_watch::DemandSnap {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let snap = moq_net::demand_watch::snapshot();
+        if done(&snap) {
+            return snap;
+        }
+        if !named(&snap.datagrams, "tone") {
+            panic!("datagram request ended before the stream request left the relay: {snap:?}");
+        }
+        if std::time::Instant::now() >= deadline {
+            panic!("relay demand barrier was not reached: {snap:?}");
+        }
+        let _ = tokio::task::spawn_blocking(|| moq_net::demand_watch::wait_change(Duration::from_millis(50)))
+            .await
+            .expect("demand watch");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn datagram_only_marker_after_relay_stream_teardown() {
+    let _stop = StopDemandWatch;
+    moq_net::demand_watch::watch(true);
+    let world = world().await;
+    let route = world
+        .origin
+        .route(format!("t/{}/both", world.who_a), moq_net::origin::RouteOptions::default())
+        .expect("local route");
+    route.announce().expect("announce");
+    let mut track = route.broadcast().create_track("audio", None).expect("stream track");
+    let mut grams = route
+        .broadcast()
+        .create_datagrams("tone", moq_net::datagram::Info::default())
+        .expect("datagram track");
+    let (reader, announced) = connect_reader!(&world, &world.who_a, "both");
+    let mut live = announced.datagrams("tone").expect("datagram demand");
+    world.book.wait_edges(world.id_a, &[true]).await;
+    grams.append(moq_net::Timestamp::unscaled(0), &[0xD5]).expect("before the stream");
+    let first = tokio::time::timeout(Duration::from_secs(2), live.recv())
+        .await
+        .expect("datagram before the stream")
+        .expect("err")
+        .expect("datagram");
+    assert_eq!(first.payload.as_ref(), &[0xD5]);
+    let mut groups = announced.track("audio").expect("audio").subscribe(None).await.expect("stream");
+    assert_eq!(world.book.begins(world.id_a), 1, "the stream joined the datagram session");
+    let mut group = track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
+    group.write_frame(moq_net::Timestamp::unscaled(0), &[0xA1]).expect("frame");
+    group.finish().expect("finish");
+    let mut got_group = tokio::time::timeout(Duration::from_secs(2), groups.recv_group())
+        .await
+        .expect("group bound")
+        .expect("group err")
+        .expect("group");
+    let frame = tokio::time::timeout(Duration::from_secs(2), got_group.read_frame())
+        .await
+        .expect("frame bound")
+        .expect("frame err")
+        .expect("frame");
+    assert_eq!(frame.payload.as_ref(), &[0xA1]);
+    drop(got_group);
+    let open = moq_net::demand_watch::snapshot();
+    assert!(
+        named(&open.datagrams, "tone"),
+        "the served datagram request is not SubscribeServe::Datagrams: {open:?}"
+    );
+    assert!(
+        named(&open.streams, "audio"),
+        "the stream request is not live on the relay: {open:?}"
+    );
+    drop(groups);
+    let survived = wait_relay_demand(|snap| named(&snap.datagrams, "tone") && !named(&snap.streams, "audio")).await;
+    assert_eq!(world.book.begins(world.id_a), 1, "the transition took no extra begin: {survived:?}");
+    assert_eq!(world.book.ends(world.id_a), 0, "the transition ended a demand: {survived:?}");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    assert!(world.book.held(world.id_a) >= 1, "no slot held after the stream left");
+
+    moq_net::demand_watch::reset_counts();
+    grams.append(moq_net::Timestamp::unscaled(1), &[0xE1]).expect("marker");
+    let marked = tokio::time::timeout(Duration::from_secs(2), live.recv()).await;
+    let counts = moq_net::demand_watch::counts();
+    let snap = moq_net::demand_watch::snapshot();
+    let payload = match marked {
+        Ok(Ok(Some(datagram))) => datagram.payload,
+        other => panic!("marker missing while the datagram request stayed live: recv={other:?} counts={counts:?} snap={snap:?}"),
+    };
+    assert_eq!(payload.as_ref(), &[0xE1], "counts={counts:?}");
+    assert_eq!(world.book.begins(world.id_a), 1);
+    assert_eq!(world.book.ends(world.id_a), 0);
+
+    let (probe, probe_announced) = connect_reader!(&world, &world.who_a, "both");
+    let mut refused = probe_announced.datagrams("tone").expect("second session");
+    moq_net::demand_watch::reset_counts();
+    grams.append(moq_net::Timestamp::unscaled(2), &[0xD6]).expect("while held");
+    let (live_next, refused_got) = tokio::join!(
+        tokio::time::timeout(Duration::from_secs(2), live.recv()),
+        tokio::time::timeout(Duration::from_secs(2), refused.recv()),
+    );
+    let live_payload = match live_next {
+        Ok(Ok(Some(datagram))) => datagram.payload,
+        other => panic!("held datagram missed the byte written under the cap: {other:?}"),
+    };
+    assert_eq!(live_payload.as_ref(), &[0xD6]);
+    let refused_text = match refused_got {
+        Ok(Err(err)) => format!("{err:?}"),
+        Ok(Ok(Some(_))) => panic!("a second session received a datagram while tone was held"),
+        Ok(Ok(None)) => panic!("a second session saw the datagram track end"),
+        Err(_) => panic!("a second session stayed pending past 2s: {:?}", moq_net::demand_watch::counts()),
+    };
+    assert!(terminal_pull_refusal(&refused_text), "{refused_text}");
+    assert_eq!(world.book.begins(world.id_a), 1, "the refused session took no slot");
+    assert_eq!(world.book.ends(world.id_a), 0);
+    assert!(named(&moq_net::demand_watch::snapshot().datagrams, "tone"));
+
+    let mut after = route
+        .broadcast()
+        .create_datagrams("after", moq_net::datagram::Info::default())
+        .expect("fresh datagrams");
+    let mut fresh = announced.datagrams("after").expect("fresh demand");
+    let fresh_snap = wait_relay_demand(|snap| named(&snap.datagrams, "tone") && named(&snap.datagrams, "after")).await;
+    assert_eq!(world.book.begins(world.id_a), 1, "fresh demand joined the session: {fresh_snap:?}");
+    assert_eq!(world.book.ends(world.id_a), 0);
+    moq_net::demand_watch::reset_counts();
+    after.append(moq_net::Timestamp::unscaled(0), &[0xE2]).expect("fresh marker");
+    let fresh_got = tokio::time::timeout(Duration::from_secs(2), fresh.recv()).await;
+    let fresh_counts = moq_net::demand_watch::counts();
+    let payload = match fresh_got {
+        Ok(Ok(Some(datagram))) => datagram.payload,
+        other => panic!("fresh datagram missing after stream teardown: recv={other:?} counts={fresh_counts:?} snap={:?}", moq_net::demand_watch::snapshot()),
+    };
+    assert_eq!(payload.as_ref(), &[0xE2], "counts={fresh_counts:?}");
+    assert_eq!(world.book.begins(world.id_a), 1);
+    assert_eq!(world.book.ends(world.id_a), 0);
+
+    drop(live);
+    assert_eq!(world.book.ends(world.id_a), 0, "one of two datagram requests released the session");
+    assert!(world.book.held(world.id_a) >= 1);
+    assert!(!named(&moq_net::demand_watch::snapshot().datagrams, "tone"));
+    assert!(named(&moq_net::demand_watch::snapshot().datagrams, "after"));
+    drop(fresh);
+    world.book.wait_edges(world.id_a, &[true, false]).await;
+    assert_eq!(world.book.ends(world.id_a), 1, "the last datagram request releases once");
+    assert_eq!(world.book.held(world.id_a), 0);
+    assert_eq!(world.book.begins(world.id_a), 1);
+    let _ = (reader, probe, refused);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn shared_owner_first_and_last_operation_are_ordered_by_tickets() {
     let world = world().await;

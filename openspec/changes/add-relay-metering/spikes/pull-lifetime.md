@@ -1,5 +1,23 @@
 # Pull slot lifetime on negotiated lite-06
 
+## Marker after relay stream teardown — failed diagnostic
+
+Review `506ff8fb` accepts the datagram-only guard and leaves delivery unproven. This run is that missing assertion. It is not a pass. Guard `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f` was not edited. Successor `moq-4a6f52248-datagram-demand.patch` `c1e2367a905eba41be1f4e6bde32dc6edbbd90d5519700137850f94571778add` arms an inert demand watch and counts three publisher/client events. The fixture `datagram_only_marker_after_relay_stream_teardown` waits until the relay snapshot still lists datagram request id 1 name `tone` and lists no stream, then appends `[0xE1]`.
+
+Framework, one offline job, existing `/tmp/moq-hook-target`, rustc 1.98.1, `CARGO_BUILD_JOBS=1`, `--offline`. Filter `datagram_only_marker_after_relay_stream_teardown`. `CARGO_BEGIN 2026-12-01T03:37:38Z`, `CARGO_END 2026-12-01T03:39:36Z`, `CARGO_STATUS=101`. Finished test in 1m 55s. Binary `/tmp/moq-hook-target/debug/deps/pull_lifetime-d9f3ff51dccabd1e`. 0 passed; 1 failed; 14 filtered; 2.02s. Slot released `2026-12-01T03:39:36Z`. An earlier same-slot attempt at `2026-12-01T03:31:27Z` was `CARGO_STATUS=patch` and did not run the test.
+
+Panic at `tests/pull_lifetime.rs:1104:18`:
+
+```
+marker missing while the datagram request stayed live: recv=Err(Elapsed(())) counts=WireCounts { sent: 1, dropped: 0, unrouted: 0 } snap=DemandSnap { datagrams: [LiveRequest { id: 1, name: "tone" }], streams: [] }
+```
+
+Counter boundaries. `sent` increments only after the publisher `send_datagram` returns Ok. That is Quinn or the in-memory transport accepting the body. It is not client recv and not wire delivery. `dropped` increments when the publisher drops an oversize body before send, or when `send_datagram` returns not-ok. A reserve refusal returns `Error::Cancel` and increments neither. `unrouted` increments only when the client `datagram_target` returns None. Decode failure, `Timestamp::new` failure, and `Producer::insert` failure are not counted. The held consumer's `recv` stayed pending, so `[0xE1]` was not inserted into that consumer's state. Which of those uncounted paths rejected it is not in this log.
+
+- demand patch `c1e2367a905eba41be1f4e6bde32dc6edbbd90d5519700137850f94571778add`
+- fixture `36e9bf46a4c596d19c55f429587805f874b20c9f6f950abbe0f2340ff4fa6bf0`
+- guard unchanged `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`
+
 ## Datagram-only SubscribeServe guard
 
 Review `ce43705e` accepts the held-query gap in `01bb4b09`. This successor is the R3 guard. `moq-4a6f52248-datagram-guard.patch` applies `-p1` after the frozen resolving-hold patch. `SubscribeServe::datagrams` is the one constructor for the Pending and NotFound fallbacks. It calls `admit_pull` before `poll_info`, `poll_recv`, or `DatagramSend`. `Refused` returns `Error::Unauthorized` and does not build the state. `Held` stays in the state until that request drops. A combined stream subscription still uses `LegacyDatagrams` and does not take a second pull. `HeldDatagrams` is not admitted.
