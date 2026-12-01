@@ -6,9 +6,25 @@ Manifest: [`reviews/review5e37a0dd-independent-finalcheck.md`](../reviews/review
 
 ## Decision requested of the next architecture review
 
-Carry moq as one private git revision of `https://github.com/moq-dev/moq` at base `4a6f522483168ace392718d68b58a402533c897d`, plus a reviewed runtime delta. Do not vendor the moq workspace. Do not enable `hook-spike`, `spike-fixture`, or `resolving-hold` by default. Do not substitute the fixture Book for the production owner book.
+Parent choice on C1: the carry is a repository-contained package. CI fetches the already-public base `4a6f522483168ace392718d68b58a402533c897d` from `https://github.com/moq-dev/moq` and applies a checked runtime patch that will live in this repo. There is no private fork and no unpublished rev. A commit that exists only in an author's Git object store is not a base. This amendment does not add that patch and does not change production Cargo.
 
-Activation is a later parent act. Until that review accepts this proposal, the relay keeps rev `4a6f52248` and `MJOLNIR_RELAY_LIMITS` stays off unless it is exactly `true` with phase exactly `mint_iroh`, which remains the accepted Phase B scope at `3cf09e91171880528a06fd3836a34c7b67bd509c`.
+Do not enable `hook-spike`, `spike-fixture`, or `resolving-hold` by default. Do not substitute the fixture Book for the production owner book.
+
+`MJOLNIR_RELAY_LIMITS_PHASE=mint_iroh` stays the accepted partial phase at `3cf09e91171880528a06fd3836a34c7b67bd509c`: mint buckets and Iroh session admission only. The later full-enforcement phase is a different token, `owner_book`. It is not configured by this amendment. Omitted, `full`, and any other string still fail closed for new work. They do not turn on unimplemented dimensions and they do not mean `mint_iroh`.
+
+## Packaging
+
+Construction, artifact acceptance, and product wiring are different gates.
+
+1. Construction is not authorized by this amendment. When a parent authorizes it, the runtime patch is `carry/runtime.patch`. It is the stripped runtime column from [`runtime-vs-fixture.md`](runtime-vs-fixture.md), not the 31 evidence overlays. `apply-evidence.sh` checks those overlays. Its success is not artifact acceptance.
+2. Artifact acceptance is a clean CI job. It clones this repo, fetches the public base by hash, rejects a dirty or mismatched tree, applies `runtime.patch` with `patch --batch --fuzz=0`, and builds a source closure. A CI-only `[patch."https://github.com/moq-dev/moq"]` redirects every package that still requests that source, including transitives (`moq-json`, `moq-quic`, `moq-sock`, and every other name `cargo metadata` lists), onto that closure. `moq-webrtc` is the exception: its only path is `native/vendor/moq-webrtc`, ingest delta included. The closure's `rs/moq-webrtc` is not patched in. `iroh-live` stays `747b1bd` and `iroh` stays 1.4.1; those manifests resolve moq crates through the same patch source, so they do not keep a second copy. The job fails unless each shared moq crate has one package id. It also fails if `runtime.patch` touches `rs/moq-webrtc`, if `spike-fixture` is a default feature, or if feature-off `moq-net` (`--features async` only) or the scratch relay consumer does not compile. The recorded result is the base hash, the runtime-patch SHA-256, and a hash of the constructed tree. No production `Cargo.toml` or lockfile is edited in that job.
+3. Product wiring starts only after that artifact record is reviewed. It is a separate acceptance from construction. Publication of a fork is not a step. Deploy is not a step.
+
+## Rollback and retirement
+
+Rollback restores the production manifest, lock, and patch set to pin `4a6f52248`, leaves `native/vendor/moq-webrtc` as it is, and turns the flag off. It does not apply old receipts to a new book.
+
+Retirement removes `runtime.patch` and the patch table only when a newer public upstream commit already contains the accepted runtime behavior, the same single crate identity, and this webrtc path. A private rev is not a retirement condition.
 
 ## What ships later, and what does not
 
@@ -16,6 +32,4 @@ Ships, behind the flag, after activation review: registry-free observer accounti
 
 Does not ship: `hook_spike`, `datagram_compose` injection and trace, `handoff_ids`, report-pause, `charge_known`, historical `subscribe_refused_gen`, resolving-hold generation probe, partial-fetch and model-chunk bins, and every `required-features` test target. Those stay in `spikes/` as regression evidence. A supporting test may call the production observer. It may not turn a scratch feature on for the default build.
 
-## Rollback
-
-Activation commit reverts to rev `4a6f52248`, drops the private `[patch]` if one was used only for the transition, and leaves the flag off. Restart zeroes the in-process book. There is no ledger to migrate. Vendored `moq-webrtc` stays the copy already in-tree at the same upstream revision so crate identity does not fork.
+Restart zeroes the in-process book and bumps `process_generation`. Old receipts are rejected. They are not settled and not refunded into the new book. There is no ledger to migrate. `NOTICE` is unchanged until a reviewed product wiring commit, and that line cites the public base plus the in-repo patch hash, not a fork URL.

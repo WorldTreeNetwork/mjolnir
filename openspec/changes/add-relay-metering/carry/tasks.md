@@ -6,12 +6,14 @@ Preparation. Do not check an activation task in this commit.
 - [x] Record runtime versus fixture split, base hash, crate identity, license, rollback.
 - [x] Record the production book, refill, debt, session enforcement, and snapshot rules from ADR 0021. The fixture Book is not that book.
 - [x] Name acceptance tests that reuse accepted proofs. No new wire.
-- [x] Ship `apply-evidence.sh` as the reproducible 31-overlay artifact. Do not ship a stripped production patch yet.
-- [ ] Parent architecture review of `carry/`. Send-back returns here.
-- [ ] Activation only after that accept: private moq rev, product wiring, `NOTICE`, webrtc identity check. Flag stays off by default. No deploy in the same change.
+- [x] Ship `apply-evidence.sh` as the 31-overlay evidence check. It is not the shipping artifact.
 
-Architecture review of exact `9b9304ea`: send-back, `../reviews/review9b9304ea-architecture-advise.md`. Existing bead `mjolnir-rurh.4` tracks these repairs; accepted scoped hook feasibility is unchanged.
+Architecture review of exact `9b9304ea`: send-back `10c20c7d`, `../reviews/review9b9304ea-architecture-advise.md`. Scoped hook feasibility is unchanged.
 
-- [ ] C1: specify CI-reproducible immutable carry acceptance before product pin, complete moq source resolution across iroh/vendor, and separate activation/publication/retirement/rollback gates.
-- [ ] C2: reconcile outstanding/debt/late-settlement lifetime, retained token count/byte bounds and overflow policy; export cannot erase accounting.
-- [ ] C3: explicitly inherit the parent's complete bounded export contract, including snapshot identity, partial-batch semantics and failure accounting.
+- [x] C1 amended: repository-contained runtime patch over the public base, full source closure, one webrtc path, artifact gate before any production Cargo change. No private fork.
+- [x] C2 amended: conservation identity, slot release separate from reservation end, late settle once, snapshot does not erase, live and parked caps, checked overflow.
+- [x] C3 amended: parent `design.md` lines 172–182 are the export contract. This summary is subordinate.
+- [ ] Fresh architecture accept of this amendment.
+- [ ] Parent authorization to construct `carry/runtime.patch`.
+- [ ] Clean-CI artifact record accepted. Production Cargo still unchanged until the following task.
+- [ ] Product wiring acceptance for phase `owner_book`. `mint_iroh` stays the partial phase. No deploy in that change.

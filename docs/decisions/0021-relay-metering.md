@@ -27,4 +27,10 @@
 
 Added 2026-12-01 after independent finalcheck `344b4cb5` accepted scoped hook feasibility of the 31 overlays on `5e37a0dd`. Parent decision on `mjolnir-rurh.4`: prepare the carry. Do not move the pin, wire the product, or deploy until a fresh architecture review accepts `openspec/changes/add-relay-metering/carry/` and the parent activates it.
 
-The production book is the owner row in this ADR. The spike Book is not a substitute. Scratch features `hook-spike`, `spike-fixture`, and `resolving-hold` stay out of default features. Carry mechanism, if activated later, is one private git rev of moq at this base, not a second vendored moq workspace. `native/vendor/moq-webrtc` stays the single webrtc crate. Rollback is the rev `4a6f52248` and the flag off. No new lite-06 field.
+The production book is the owner row in this ADR. The spike Book is not a substitute. Scratch features `hook-spike`, `spike-fixture`, and `resolving-hold` stay out of default features.
+
+Amended after architecture send-back `10c20c7d`. Parent choice: no private fork. A later carry is an in-repo runtime patch applied by clean CI onto the public base `4a6f522483168ace392718d68b58a402533c897d`, redirecting every crate that requests that source, including transitives. `native/vendor/moq-webrtc` stays the only webrtc path and keeps the ingest delta. That artifact is accepted before any production Cargo change. `mint_iroh` stays the partial phase. Full enforcement, if later accepted, is phase `owner_book`, not a reinterpretation of `mint_iroh` or of the fail-closed token `full`.
+
+Conservation is `reserved = settled + terminally_released + live_outstanding + parked_debt`. Slot release is not reservation end. A late live observation settles once and does not debit residue or refund. A snapshot copies and does not erase. Live receipts are at most 128 and 8_000_000 bytes per owner, 8_192 and 67_108_864 bytes per process. Parked aggregates are the same per-owner caps and 8_192 / 268_435_456 process-wide. Checked overflow refuses new reserves. Restart rejects the old generation and does not refund it.
+
+Export bounds are parent `design.md` lines 172–182, including partial-batch discard. No new export design. No new lite-06 field.

@@ -1,5 +1,7 @@
 #!/bin/sh
-# Apply the 31 evidence overlays onto a copy of moq 4a6f52248.
+# Apply the 31 evidence overlays onto a copy of public moq 4a6f52248.
+# Evidence check only. Not runtime.patch, not the artifact gate, and not a
+# production pin change. Caller must pass a pristine base at that exact commit.
 # Does not edit the Mjolnir pin, vendor tree, or this script's source repo.
 # Usage: apply-evidence.sh <dest-dir> [patch-dir]
 set -eu

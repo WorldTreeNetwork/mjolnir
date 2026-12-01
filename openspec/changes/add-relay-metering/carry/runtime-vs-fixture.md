@@ -47,12 +47,14 @@ Iroh stays `iroh` 1.4.1 through `iroh-live` `747b1bd`. `moq-transport-iroh` igno
 
 ## Crate identity
 
-One moq git tree supplies `kio`, `hang`, `moq-auth`, `moq-crypto`, `moq-mux`, `moq-net`, `moq-pattern`, `moq-relay`, and `moq-tokio`. A path patch of `moq-net` alone forks `moq_net` and breaks `moq-transport-iroh`.
+The constructed closure is one tree for every crate that today resolves to `https://github.com/moq-dev/moq` at `4a6f52248`, direct and transitive. Naming nine crates is not the closure. `cargo metadata` in the artifact job is the list. A path override of `moq-net` alone is a failed gate.
 
-`native/vendor/moq-webrtc` is already the path patch for that one crate (`[patch."https://github.com/moq-dev/moq"]` in the edge harness). It is MIT OR Apache-2.0, Copyright 2023 Luke Curley and the moq authors, recorded in `NOTICE` and `native/vendor/moq-webrtc/VENDOR.md`. The carry does not relicense it under AGPL and does not import a second webrtc. On activation, the vendored copy must match the carried moq revision's `rs/moq-webrtc`, or the patch table must keep this path and the fork must not diverge that crate.
+`moq-webrtc` has one path: `native/vendor/moq-webrtc`. That tree is the ingest delta. It is MIT OR Apache-2.0, Copyright 2023 Luke Curley and the moq authors, recorded in `NOTICE` and `VENDOR.md`. The closure must not replace it and `runtime.patch` must not edit `rs/moq-webrtc`.
 
-Upstream retirement: do not push the fork to `moq-dev/moq`. The private rev is the retirement plan for these patches. If upstream later contains the same observer, the activation review may fast-forward. Until then the pin stays `4a6f52248` in-tree.
+`iroh-live` `747b1bd` and `iroh` 1.4.1 stay. Their moq dependencies follow the same `[patch]` source. They do not keep the old rev beside the closure.
+
+Retirement and rollback are in [`proposal.md`](proposal.md). The production pin stays `4a6f52248` until the artifact gate passes and a later wiring commit moves it.
 
 ## Licensing
 
-Carried moq files remain MIT OR Apache-2.0. Mjolnir host code that calls them stays AGPL-3.0-or-later. `NOTICE` gains a line for the private moq rev only when activation lands that rev. This preparation does not edit `NOTICE`.
+Carried moq files remain MIT OR Apache-2.0. Mjolnir host code that calls them stays AGPL-3.0-or-later. This preparation does not edit `NOTICE`.
