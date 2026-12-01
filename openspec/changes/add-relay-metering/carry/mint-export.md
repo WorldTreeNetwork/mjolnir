@@ -35,7 +35,18 @@ At every instant `admitted = ok + failed + cancelled + inflight`.
 - **Owner ids:** an owner key that is not a canonical 32-byte base58 id is counted in `owners_unexportable` and left out, so every emitted string needs no escaping. Rows are at most 512 encoded bytes, checked.
 - **Counter overflow:** counters are BEAM integers. A value at or above 2^64 cannot be expressed in the u64 schema, so the whole snapshot fails (`:counter_overflow`, counted once). It is checked before any field is turned into text. A counter is never saturated alone, which would break `admitted = ok + failed + cancelled + inflight`.
 - **Size:** lines are at most 32 KiB and a snapshot at most 4 MiB, both checked. 4096 owners encode to about 1.1 MB.
-- **Memory, stated as measured rather than as a proof.** A build holds the quota's temporary copy and its message copy, the row binaries, sort and pack lists, and the final line binaries at once. For 4096 owners the review measured 1.47 MB of copied rows plus 1.10 MB encoded. After that, at most two pending snapshots and one being written, each under 4 MiB, and one line held by the writer. This is headroom at the 4096-owner ceiling, not a universal 16 MiB proof of BEAM peak.
+- **Memory: what is enforced, what is by construction, and the remaining gap.**
+  - **Build (enforced).** Every build task runs with `max_heap_size` = 16 MiB (`build_heap_words`, 2 Mi words) and `include_shared_binaries: true`, so the copy as received, the row binaries, the lists, and the line binaries are all counted. The VM checks it at every GC. Past the cap the task is killed and the attempt is one counted failure; the exporter and the quota process are unaffected. The encoder turns the copy into row binaries, drops it, and collects before packing, so copied terms and output lines do not coexist.
+  - **Measured headroom under that cap, by bisecting the enforced cap with 4096 owners.** Before the drop-and-collect change, ordinary counters needed 10–12 MiB and every counter at 2^64 − 2 (the widest row the schema allows) needed 12–14 MiB. After it, the widest case needs 10–12 MiB. These are bisection bounds at 2 MiB resolution, on OTP 27 / macOS arm64. Test: the worst build passes under the default cap; a 1 MiB cap fails it once and counts it.
+  - **Exporter retained (by construction).** At most two pending snapshots and one being written, each checked ≤ 4 MiB of line bytes: ≤ 12 MiB of lines, plus one line held by the writer.
+  - **Gap, flagged.** Two allocations are not under any enforced budget:
+    - the quota process's transient copy while it answers `export_copy` (its refilled rows list next to its own state)
+    - the exporter process's own heap overhead around the retained binaries
+    - So there is no single proven bound on total BEAM memory for mint export, only the build cap plus the retained-line bound. Proposed bounded implementation, not done here:
+      1. the quota process replies with compact tuples (`{owner, c1..c14}`) for canonical owners only, so a 4096-row reply has a computable word bound
+      2. the exporter runs with its own `max_heap_size` backstop sized from 3 × 4 MiB plus that reply bound
+      3. or drop to one pending snapshot to halve the retained bound
+    - Each changes behavior the parent accepted (reply shape, a kill path for the exporter, queue depth), so each needs a decision.
 
 ## Lifecycle
 
@@ -56,25 +67,47 @@ Lines go to `:standard_io` with `IO.binwrite`, one request per whole line, prefi
 
 - **What is claimed.** The exporter has at most one outstanding request to that IO server at a time. Within that IO server, each request is written whole.
 - **What is not claimed.** The exporter does not own stdout: Logger and other clients share the same group leader, and nothing here bounds their requests, the group leader's queue, or OS buffering. A stalled stdout stalls those clients too, as before this change. This stage only guarantees that the exporter itself, the quota process, and shutdown stay bounded.
+- **Consumer rule for shared output.** `Assembler.feed/2` takes raw output lines:
+  - A line that does not contain the prefix is someone else's (Logger) and is skipped.
+  - A line with the prefix anywhere but at the start was spliced and rejects the sequence (`:spliced`).
+  - A mint line with other output written into it, or cut short, no longer parses and rejects the sequence (`:schema`).
+  - A batch that went missing rejects it at the next batch (`:incomplete`).
+  - So interleaving or a partial write can lose a snapshot but never produce a wrong one. Tested with Logger lines between batches (accepted), mid-line splice, partial line plus remainder, prefix after other text, and a dropped batch.
 
-## Identity
+## Identity (option A, chosen by the parent)
 
-`process_generation` comes from `<state_dir>/quota-generation`. The first export of each `Quota` incarnation allocates it as `max(last + 1, wall-clock ms)`:
-- the record must be a regular file of this user, not group- or other-writable, holding strict digits
-- it is written through a uniquely named exclusive 0600 temp file, synced, renamed, and then the directory is synced (`sync DIR`)
-
-**Failures:** any failure is latched for that incarnation (no export until the quota restarts), and each attempt is counted.
-
-**Operator requirements:** one node per state directory (required, not enforced). Other nodes' temp files are never deleted.
-
-**Not rollback-proof:** a storage rollback to an earlier record can repeat a generation. The rollback-proof choice (a per-incarnation process nonce) is pending a parent decision (section "R1 of review 0a36bf13" below), so this stage does not claim rollback safety.
+**Identity is `(process_nonce, snapshot_id)`**, both owned by the `Quota` process, next to the accounts they describe.
+- **`process_nonce`.** 16 bytes from `:crypto.strong_rand_bytes/1`, drawn once in `Quota.init/1` and written as 32 lowercase hex characters on every line (batches and marker).
+- **`snapshot_id`.** Taken from a per-incarnation counter in the same `export_copy` call that copies the rows. So the id and the counters it labels are atomic.
+- **Lifetime, defined exactly.**
+  - The nonce changes if and only if the `Quota` process restarts. That is the only event that resets the counters.
+  - Within one nonce the counters are cumulative and the ids strictly increase, including across exporter crashes and restarts: the exporter holds neither.
+  - A failed copy (deadline, encode error) still spends its id, so ids may have gaps but never repeat.
+  - At 2^64 − 1 the copy is refused (`:id_exhausted`).
+- **Draw failure fails closed.** If the draw raises, exits, or returns anything but 16 bytes, the nonce is latched `:failed` for that incarnation:
+  - every `export_copy` is refused (`:nonce_unavailable`, counted by the exporter)
+  - mint gates and decisions are untouched, since `Quota.init` never fails on it
+- **What is claimed.** Probabilistic collision resistance, not absolute rollback-proofness.
+  - Two incarnations share an identity only if two independent 128-bit CSPRNG draws are equal: about 2^-128 per pair, or about n²/2^129 for n restarts.
+  - No clock and no stored record is involved, so a storage rollback, a restored disk, or a clock step back cannot cause a repeat.
+  - It does rest on the platform CSPRNG (OpenSSL through `:crypto`) being properly seeded; a draw error fails closed.
+- **`process_generation` is an ordering hint only.**
+  - It is allocated from `<state_dir>/quota-generation` as `max(last + 1, wall-clock ms)` when the exporter first exports a nonce, and latched per `(exporter, nonce)`.
+  - The record must be a regular file of this user, not group- or other-writable, holding strict digits. It is written through a uniquely named exclusive 0600 temp file, synced, and renamed, and then the directory is synced.
+  - A failure is latched for that nonce in that exporter (no export).
+  - A restarted exporter allocates a new, normally higher, hint under the same nonce.
+  - A rollback or clock step can repeat it. The test models exactly the review's probe (record 100 s ahead, restored after use): both exports have generation G + 1 and snapshot id 1, and their nonces differ.
+- **Directory sync** is native: `:file.open(dir, [:read, :raw, :directory])` plus `:file.sync/1`, which is fsync on the directory descriptor (`F_FULLFSYNC` on macOS). Each of open, sync, and close has its return checked. It replaces `sync DIR`, which BSD/macOS `sync` would have accepted while ignoring the argument.
+  - It is verified on this platform: `:ok` on a directory, `{:error, {:sync_dir, :open, :enoent}}` for a missing one, and an injected `:eio` fails the allocation and latches.
+  - **Time bound.** The fsync runs on a dirty IO scheduler and cannot be interrupted, so it is bounded by the build deadline: the exporter abandons the task (kill plus demonitor, never `Task.shutdown`, which waits without limit for the task to die). A test injects a sync that never returns. The tick fails at its 200 ms deadline, and shutdown with the same hang in the final build takes under 700 ms.
+- **Operator requirement:** one node per state directory (required, not enforced). With option A this affects only the ordering hint, not identity. Other nodes' temp files are never deleted.
 
 ## Format
 
 Every line:
 
 ```
-{"format":1,"kind":"mint_quota","units":"mints","process_generation":G,"snapshot_id":S,"batch_index":I,"total_batches":N,
+{"format":2,"kind":"mint_quota","units":"mints","process_nonce":"<32 hex>","process_generation":G,"snapshot_id":S,"batch_index":I,"total_batches":N,
 ```
 
 - **Row batches:** `"owners":[...]}`, rows in owner order, keys in a fixed order.
@@ -84,7 +117,10 @@ Every line:
 `QuotaExport.Assembler` is the reference consumer. It parses each line (≤ 32 KiB) as ordered objects and requires:
 - the exact key lists, so duplicate, unknown, or missing keys are refused
 - integer types and canonical owner ids
-- one `(generation, id, total)`, batches in order, the marker last, and marker counts matching the rows
+- `"format":2` exactly. Format 1 lines (no nonce) are refused (`:header`), never merged with format 2.
+- `process_nonce` present (else `:schema`), exactly 32 lowercase hex characters (else `:nonce`)
+- one `(nonce, generation, id, total)` per sequence: a line with another nonce or generation is `:mixed`
+- batches in order, the marker last, and marker counts matching the rows
 - the whole sequence at most 4 MiB (the encoder's cap), checked before each line is parsed
 - owner ids strictly increasing across the whole sequence, so a repeated owner is refused
 
@@ -92,22 +128,6 @@ Anything else is rejected and the partial sequence discarded. No cryptographic i
 
 Memory, stated honestly: each line is capped at 32 KiB before Jason runs, but Jason builds the decoded objects before shapes, integer ranges, and row counts are checked. The fixed line, row, and sequence limits bound what is retained. They do not prove a zero-allocation rejection path the way the relay's canonical reader does.
 
-## R1 of review 0a36bf13: identity choice needed (proposal, not yet code)
+## R1 of review 0a36bf13: decided
 
-The review requires that mint snapshot identity survive storage rollback and clock regression, fail closed, and make no probabilistic clock assumption.
-
-A durable counter cannot meet the rollback part alone. If storage is restored to an earlier record (a lost rename, a VM or disk snapshot restore, a backup restore), the next allocation is that earlier record + 1, which repeats a generation already exported, however carefully every write is synced. The current `max(last + 1, now)` floor only hides this while the clock moves forward. So rollback-proof identity needs a component that does not come from the store or the clock. That changes the exported schema, which is a contract change.
-
-| Option | What it does | Survives rollback / clock regression | Cost |
-|---|---|---|---|
-| **A (recommended)** | A 128-bit `process_nonce` from `:crypto.strong_rand_bytes(16)`, drawn once per `Quota` incarnation and written as 32 lowercase hex chars in every line. Identity is `(process_nonce, snapshot_id)`; the assembler keys sequences on it. `process_generation` stays the durable counter, reported as an ordering hint, not identity. | Yes, by construction: a repeat needs a 2^-128 collision of a CSPRNG draw. No clock involved. | New required field in the mint schema and consumer. The relay schema is unchanged. |
-| B | Make `process_generation` itself a random u64. | Yes, at 2^-64 per pair. | No schema change, but loses ordering, and "generation" silently changes meaning. |
-| C | Keep the counter, add directory sync, enforce one owner per state dir. | No: rollback still repeats. | No schema change; does not meet R1's rollback test. |
-
-**Recommendation:** A. It needs parent approval because it changes the snapshot schema. Until then this stage makes only the contract-neutral part of R1:
-- a generation failure is latched for the whole incarnation
-- temp files have unique names, and other allocators' files are never deleted
-- the directory is synced after rename (`sync DIR`, GNU coreutils; an error fails closed)
-- the one-node-per-state-directory constraint is stated as an operator requirement, not claimed as enforced
-
-**R1's rollback and clock-backwards tests** will come with the chosen design.
+The parent chose option A (a per-incarnation 128-bit nonce, format 2) over B (random u64 generation) and C (counter only, which cannot survive rollback). It is implemented as described in "Identity" above. The relay format is unchanged.

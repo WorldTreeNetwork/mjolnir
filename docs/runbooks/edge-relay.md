@@ -284,12 +284,15 @@ Off by default. With `MJOLNIR_RELAY_LIMITS=true` and `MJOLNIR_RELAY_LIMITS_PHASE
 | Relay | `journalctl -u mjolnir-relay` | `owner_book_export ` | owner book, `bytes` |
 | Mint (Mjolnir controller) | `journalctl -u mjolnir` | `mint_quota_export ` | `mint_quota`, `mints` |
 
-- **Identity.** Every line carries `process_generation`, `snapshot_id`, `batch_index`, and `total_batches`; the last line holds `complete`. Use only a whole sequence; never merge a partial one with another.
+- **Identity.** Every line carries `snapshot_id`, `batch_index`, and `total_batches`; the last line holds `complete`. Use only a whole sequence; never merge a partial one with another.
+  - relay: `(process_generation, snapshot_id)`.
+  - mint (`"format":2`): `(process_nonce, snapshot_id)`. `process_nonce` is 32 random hex characters drawn when the quota process starts. One nonce is one cumulative counter space: compare snapshots only within a nonce, and treat a new nonce as counters starting again from zero. An exporter restart keeps the nonce and continues the ids. Format 1 mint lines are refused by the consumer.
 - **Generation.** A new generation is recorded on each start:
-  - relay: `/var/lib/mjolnir-relay-state/owner-book-generation`
-  - mint: `/var/lib/mjolnir/relay-mint/quota-generation`
+  - relay: `/var/lib/mjolnir-relay-state/owner-book-generation` (identity)
+  - mint: `/var/lib/mjolnir/relay-mint/quota-generation` (ordering hint only; a restored disk can repeat it)
 
-  If that record cannot be read or written safely, the process keeps enforcing limits and exports nothing.
+  If that record cannot be read or written safely, the process keeps enforcing limits and exports nothing. The mint does the same if its nonce cannot be drawn.
+- **Shared stdout.** Mint lines share the controller's stdout with Logger. A consumer reads only lines that start with the prefix; any splice or partial line rejects the whole snapshot.
 - **Loss.** Snapshots are best effort and counted in `export_failures`. Relay log lines that could not be queued are reported in-band as `mjolnir-relay: N log lines dropped`.
 - **Content.** No token, key, `sub`, or room text is ever in a mint snapshot; owner ids are the only identifiers.
 

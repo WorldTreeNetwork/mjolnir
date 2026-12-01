@@ -217,6 +217,14 @@ Publisher datagrams SHALL reserve before model insertion, commit ingress only on
 ### Requirement: Whole export snapshots are bounded and identifiable
 Whole copied-plus-encoded export state SHALL respect the design 16 MiB construction budget, preserving all bounded owner summaries and omitting optional details before overflow. Whole encoded snapshots SHALL be at most 16 MiB, batches at most 4 MiB including headers, with at most two pending, one constructing and one transmitting snapshot. Every batch SHALL identify process generation, snapshot id, index and count; a completion marker SHALL distinguish complete output. Consumers SHALL NOT merge partial sequences. Serialization/output/backpressure failure SHALL increment failure state and discard remaining output, without unbounded retries or changing cumulative counters. Log acceptance SHALL NOT imply durable delivery.
 
+Mint snapshots (format 2) SHALL also carry a `process_nonce`: 128 bits from a cryptographically strong random source, drawn once per quota-process start, hex-encoded on every batch and marker. The mint's identity SHALL be `(process_nonce, snapshot_id)`, where `snapshot_id` is allocated by the quota process with its copy and does not repeat within a nonce across exporter restarts. For the mint, `process_generation` SHALL be an ordering hint only. A quota restart SHALL change the nonce and zero the totals; nothing else SHALL. If the draw fails, that incarnation SHALL export nothing and SHALL still gate mints. The reference consumer SHALL refuse format 1 and a missing, malformed, or changed nonce within a sequence. Collision resistance is probabilistic (about 2^-128 per pair of incarnations); it SHALL NOT depend on a clock or stored record.
+
+#### Scenario: Mint identity survives a storage rollback
+- GIVEN the mint generation record is restored to an earlier value between two quota-process starts
+- WHEN each start exports a snapshot
+- THEN both snapshots MAY carry the same `process_generation` and `snapshot_id`
+- AND their `process_nonce` values differ, so the snapshots are not confused
+
 ### Requirement: Owner configuration respects export capacity
 Both relay startup and mint per-call validation SHALL reject MAX_OWNERS outside the integer range 1 through 4096. A larger configured number SHALL NOT silently enlarge the owner table or weaken the all-owner summary guarantee. Invalid configurations SHALL follow the existing fail-closed/last-valid completion rules.
 

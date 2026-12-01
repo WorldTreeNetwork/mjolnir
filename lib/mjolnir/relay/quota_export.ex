@@ -22,7 +22,7 @@ defmodule Mjolnir.Relay.QuotaExport do
   @row_max 512
   @pending 2
   @prefix "mint_quota_export "
-  @format 1
+  @format 2
   @u64 0x1_0000_0000_0000_0000
   @row_keys ~w(admitted ok failed cancelled refused_limited refused_attempt refused_busy inflight
                success success_burst success_numer attempt attempt_burst attempt_numer)a
@@ -32,6 +32,8 @@ defmodule Mjolnir.Relay.QuotaExport do
     write_timeout: 2_000,
     snapshot_deadline: 5_000,
     final_deadline: 2_000,
+    # Enforced heap cap of a build task, shared binaries included (words).
+    build_heap_words: div(16 * 1024 * 1024, 8),
     quota: Quota,
     device: :standard_io
   ]
@@ -55,7 +57,7 @@ defmodule Mjolnir.Relay.QuotaExport do
     GenServer.start_link(__MODULE__, opts, name: name)
   end
 
-  @doc "Counters: `%{failures:, sent:, issued:, pending:, writer_busy:, building:, transmitting:}`."
+  @doc "Counters: `%{failures:, sent:, issued:, pending:, writer_busy:, building:, transmitting:}`. `issued` counts started attempts."
   def stats(server \\ __MODULE__), do: GenServer.call(server, :stats)
 
   @doc "Start one tick now (tests and operators). Returns at once; see `settle/2`."
@@ -98,10 +100,10 @@ defmodule Mjolnir.Relay.QuotaExport do
       building: nil,
       # %{snapshot:, lines:, ref:, until:} while a snapshot is being written.
       current: nil,
-      next_id: 1,
+      issued: 0,
       failures: 0,
       sent: 0,
-      # {incarnation, generation | :failed}
+      # {process_nonce, generation | :failed}, the ordering hint for one nonce
       generation: nil
     }
 
@@ -139,7 +141,7 @@ defmodule Mjolnir.Relay.QuotaExport do
   end
 
   def handle_info({:build_timeout, ref}, %{building: %{task: %Task{ref: ref} = task}} = state) do
-    Task.shutdown(task, :brutal_kill)
+    abandon(task)
     {:noreply, fail(%{state | building: nil})}
   end
 
@@ -174,7 +176,7 @@ defmodule Mjolnir.Relay.QuotaExport do
           state
 
         b ->
-          Task.shutdown(b.task, :brutal_kill)
+          abandon(b.task)
           Process.cancel_timer(b.timer)
           fail(%{state | building: nil})
       end
@@ -206,7 +208,7 @@ defmodule Mjolnir.Relay.QuotaExport do
     %{
       failures: state.failures,
       sent: state.sent,
-      issued: state.next_id - 1,
+      issued: state.issued,
       pending: :queue.len(state.pending),
       writer_busy: state.busy != nil,
       building: state.building != nil,
@@ -294,57 +296,86 @@ defmodule Mjolnir.Relay.QuotaExport do
   defp start_build(%{building: b} = state) when b != nil, do: state
 
   defp start_build(state) do
-    with {:ok, cfg} <- capture(state.opts),
-         {:ok, id, state} <- take_id(state) do
-      until = deadline(state.opts[:snapshot_deadline])
-      input = build_input(state, cfg, id, until)
-      task = Task.Supervisor.async_nolink(state.tasks, fn -> build_task(input) end)
-      timer = Process.send_after(self(), {:build_timeout, task.ref}, remaining(until))
-      %{state | building: %{task: task, timer: timer}}
-    else
-      :off -> state
-      {:error, :id_exhausted, state} -> fail(state)
+    case capture(state.opts) do
+      {:ok, cfg} ->
+        until = deadline(state.opts[:snapshot_deadline])
+        task = spawn_build(state, cfg, until)
+        timer = Process.send_after(self(), {:build_timeout, task.ref}, remaining(until))
+        %{state | building: %{task: task, timer: timer}, issued: state.issued + 1}
+
+      :off ->
+        state
     end
   end
 
-  # Synchronous build for `terminate/2`, bounded by `until`.
+  # Synchronous build for `terminate/2`, bounded by `until`. A task that is
+  # still running at the deadline is abandoned, never awaited.
   defp build_now(state, cfg, until) do
-    case take_id(state) do
-      {:ok, id, state} ->
-        input = build_input(state, cfg, id, until)
-        task = Task.Supervisor.async_nolink(state.tasks, fn -> build_task(input) end)
+    task = spawn_build(state, cfg, until)
+    state = %{state | issued: state.issued + 1}
 
-        case Task.yield(task, remaining(until)) || Task.shutdown(task, :brutal_kill) do
-          {:ok, {:ok, snapshot, generation}} -> {:ok, snapshot, %{state | generation: generation}}
-          {:ok, {:error, _, generation}} -> {:error, fail(%{state | generation: generation})}
-          _ -> {:error, fail(state)}
-        end
+    case Task.yield(task, remaining(until)) do
+      {:ok, {:ok, snapshot, generation}} ->
+        {:ok, snapshot, %{state | generation: generation}}
 
-      {:error, :id_exhausted, state} ->
+      {:ok, {:error, _, generation}} ->
+        {:error, fail(%{state | generation: generation})}
+
+      {:exit, _} ->
+        {:error, fail(state)}
+
+      nil ->
+        abandon(task)
         {:error, fail(state)}
     end
   end
 
-  defp build_input(state, cfg, id, until) do
-    %{
+  defp spawn_build(state, cfg, until) do
+    input = %{
       quota: state.opts[:quota],
       state_dir: state.opts[:state_dir],
+      dir_sync: Keyword.get(state.opts, :dir_sync, &sync_dir/1),
+      heap: state.opts[:build_heap_words],
       cfg: cfg,
-      id: id,
       until: until,
       failures: state.failures,
       generation: state.generation
     }
+
+    Task.Supervisor.async_nolink(state.tasks, fn -> build_task(input) end)
+  end
+
+  # Kill without waiting: a task stuck in a dirty IO call (an fsync) dies
+  # only when that call returns, and nothing here may wait for it. A late
+  # reply or DOWN is dropped by the catch-all `handle_info/2`.
+  defp abandon(%Task{pid: pid, ref: ref}) do
+    Process.demonitor(ref, [:flush])
+    Process.exit(pid, :kill)
+    :ok
   end
 
   # Runs in a task: copy, generation, encode. Returns the generation latch too.
+  # The heap cap (shared binaries included) is enforced by the VM: past it the
+  # task is killed and the attempt counts as one failure.
   defp build_task(input) do
+    Process.flag(:max_heap_size, %{
+      size: input.heap,
+      kill: true,
+      error_logger: false,
+      include_shared_binaries: true
+    })
+
     with {:ok, copy} <- copy(input),
          {:ok, generation, latch} <-
-           generation(input.generation, copy.incarnation, input.state_dir) do
-      case encode(copy, input.cfg, generation, input.id, input.failures) do
-        {:ok, lines} -> {:ok, %{id: input.id, generation: generation, lines: lines}, latch}
-        {:error, reason} -> {:error, reason, latch}
+           generation(input.generation, copy.process_nonce, input.state_dir, input.dir_sync) do
+      %{snapshot_id: id, process_nonce: nonce} = copy
+
+      case encode(copy, input.cfg, generation, input.failures) do
+        {:ok, lines} ->
+          {:ok, %{id: id, nonce: nonce, generation: generation, lines: lines}, latch}
+
+        {:error, reason} ->
+          {:error, reason, latch}
       end
     else
       {:error, reason, latch} -> {:error, reason, latch}
@@ -357,48 +388,38 @@ defmodule Mjolnir.Relay.QuotaExport do
 
     try do
       if timeout > 0,
-        do: {:ok, Quota.export_copy(input.quota, input.cfg, timeout)},
+        do: Quota.export_copy(input.quota, input.cfg, timeout),
         else: {:error, :deadline}
     catch
       :exit, reason -> {:error, {:copy, reason}}
     end
   end
 
-  # Generation for this incarnation: reuse it, or a latched failure, or allocate.
-  defp generation({incarnation, :failed} = latch, incarnation, _dir),
+  # The ordering hint for one nonce: reuse it, a latched failure, or allocate.
+  # A failure is latched for the nonce (until the quota restarts).
+  defp generation({nonce, :failed} = latch, nonce, _dir, _sync),
     do: {:error, :generation_failed, latch}
 
-  defp generation({incarnation, generation} = latch, incarnation, _dir),
+  defp generation({nonce, generation} = latch, nonce, _dir, _sync),
     do: {:ok, generation, latch}
 
-  defp generation(_latch, incarnation, dir) when is_integer(incarnation) do
-    case next_generation(dir) do
-      {:ok, generation} -> {:ok, generation, {incarnation, generation}}
-      {:error, reason} -> {:error, {:generation, reason}, {incarnation, :failed}}
+  defp generation(_latch, nonce, dir, sync) when is_binary(nonce) do
+    case next_generation(dir, sync) do
+      {:ok, generation} -> {:ok, generation, {nonce, generation}}
+      {:error, reason} -> {:error, {:generation, reason}, {nonce, :failed}}
     end
   end
 
-  defp generation(latch, _, _), do: {:error, :no_incarnation, latch}
-
-  defp take_id(%{next_id: id} = state) when id < 0xFFFF_FFFF_FFFF_FFFF,
-    do: {:ok, id, %{state | next_id: id + 1}}
-
-  defp take_id(state), do: {:error, :id_exhausted, state}
-
-  @doc false
-  def set_next_id(server, id), do: :sys.replace_state(server, &%{&1 | next_id: id})
-
   @doc """
-  A process generation recorded in `dir/quota-generation`: `max(last + 1,
-  wall-clock ms)`. The record must be a regular file of this user, not group-
-  or other-writable, holding only digits. It is replaced by an exclusive 0600
-  temp file with a unique name, synced, renamed over the record, and the
-  directory is synced (`sync DIR`). Any failure is an error. One node per
-  state directory is an operator requirement: concurrent allocators on other
-  nodes are not excluded. Storage rollback can repeat a value (see the design
-  record, review 0a36bf13 R1).
+  An ordering hint recorded in `dir/quota-generation`: `max(last + 1,
+  wall-clock ms)`. It is not identity (identity is `process_nonce` plus
+  `snapshot_id`); storage rollback or a clock step can repeat it. The record
+  must be a regular file of this user, not group- or other-writable, holding
+  only digits. It is replaced by an exclusive 0600 temp file with a unique
+  name, synced, renamed over the record, and the directory is synced with
+  `sync_dir/1`. Any failure is an error.
   """
-  def next_generation(dir) do
+  def next_generation(dir, sync \\ &sync_dir/1) do
     path = Path.join(dir, "quota-generation")
 
     tmp =
@@ -408,7 +429,7 @@ defmodule Mjolnir.Relay.QuotaExport do
          {:ok, next} <- advance(previous),
          :ok <- write_synced(tmp, "#{next}\n"),
          :ok <- rename(tmp, path),
-         :ok <- sync_dir(dir) do
+         :ok <- sync.(dir) do
       {:ok, next}
     end
   end
@@ -424,13 +445,28 @@ defmodule Mjolnir.Relay.QuotaExport do
     end
   end
 
-  defp sync_dir(dir) do
-    case System.cmd("sync", [dir], stderr_to_stdout: true) do
-      {_, 0} -> :ok
-      {out, status} -> {:error, {:sync_dir, status, String.slice(out, 0, 200)}}
+  @doc """
+  fsync a directory in the VM, no external program: `:file.open/2` with
+  `:directory` (OTP 23+) opens the directory itself and `:file.sync/1` calls
+  fsync on that descriptor (`F_FULLFSYNC` on macOS). Every step's return is
+  checked. The call runs on a dirty IO scheduler and cannot be interrupted;
+  its time bound is the build deadline, at which the build is abandoned.
+  """
+  def sync_dir(dir) do
+    case :file.open(dir, [:read, :raw, :directory]) do
+      {:ok, fd} ->
+        result = :file.sync(fd)
+        closed = :file.close(fd)
+
+        case {result, closed} do
+          {:ok, :ok} -> :ok
+          {:ok, {:error, reason}} -> {:error, {:sync_dir, :close, reason}}
+          {{:error, reason}, _} -> {:error, {:sync_dir, :sync, reason}}
+        end
+
+      {:error, reason} ->
+        {:error, {:sync_dir, :open, reason}}
     end
-  rescue
-    e -> {:error, {:sync_dir, Exception.message(e)}}
   end
 
   defp read_generation(path) do
@@ -514,20 +550,32 @@ defmodule Mjolnir.Relay.QuotaExport do
   `admitted = ok + failed + cancelled + inflight`. Checked before any field is
   turned into text.
   """
-  def encode(copy, cfg, generation, id, failures) do
-    if overflow?(copy, failures),
-      do: {:error, :counter_overflow},
-      else: encode_checked(copy, cfg, generation, id, failures)
+  def encode(copy, cfg, generation, failures) do
+    cond do
+      not nonce?(copy.process_nonce) -> {:error, :nonce}
+      overflow?(copy, failures) -> {:error, :counter_overflow}
+      true -> encode_checked(copy, cfg, generation, failures)
+    end
   end
+
+  @doc false
+  def nonce?(nonce), do: is_binary(nonce) and nonce =~ ~r/\A[0-9a-f]{32}\z/
 
   defp overflow?(copy, failures) do
     big = fn n -> not (is_integer(n) and n >= 0 and n < @u64) end
 
-    big.(failures) or big.(copy.global) or big.(copy.refused_owner_table_full) or
+    big.(failures) or big.(copy.snapshot_id) or big.(copy.global) or
+      big.(copy.refused_owner_table_full) or
       Enum.any?(copy.rows, fn {_owner, row} -> Enum.any?(@row_keys, &big.(Map.get(row, &1))) end)
   end
 
-  defp encode_checked(copy, cfg, generation, id, failures) do
+  # The copy is turned into row binaries first and then dropped, and the heap
+  # collected, so the copied terms and the output lines never coexist.
+  defp encode_checked(copy, cfg, generation, failures) do
+    head = {copy.process_nonce, generation, copy.snapshot_id}
+    %{refused_owner_table_full: refused_full, global: global} = copy
+    table_full = length(copy.rows) >= cfg.max_owners
+
     {rows, unexportable} =
       copy.rows
       |> Enum.sort_by(&elem(&1, 0))
@@ -536,6 +584,7 @@ defmodule Mjolnir.Relay.QuotaExport do
       end)
 
     rows = Enum.reverse(rows)
+    :erlang.garbage_collect()
 
     if Enum.any?(rows, &(byte_size(&1) > @row_max)) do
       {:error, :row_too_large}
@@ -547,10 +596,10 @@ defmodule Mjolnir.Relay.QuotaExport do
       complete = %{
         owners: owners,
         max_owners: cfg.max_owners,
-        owner_table_full: length(copy.rows) >= cfg.max_owners,
+        owner_table_full: table_full,
         owners_unexportable: unexportable,
-        refused_owner_table_full: copy.refused_owner_table_full,
-        inflight_global: copy.global,
+        refused_owner_table_full: refused_full,
+        inflight_global: global,
         per_min: cfg.per_min,
         fail_per_min: cfg.fail_per_min,
         fail_burst: cfg.fail_burst,
@@ -564,7 +613,7 @@ defmodule Mjolnir.Relay.QuotaExport do
         |> Enum.with_index()
         |> Enum.map(fn {batch, index} ->
           IO.iodata_to_binary([
-            header(generation, id, index, total),
+            header(head, index, total),
             ~s("owners":[),
             Enum.intersperse(batch, ","),
             "]}"
@@ -573,7 +622,7 @@ defmodule Mjolnir.Relay.QuotaExport do
 
       marker =
         IO.iodata_to_binary([
-          header(generation, id, total - 1, total),
+          header(head, total - 1, total),
           ~s("complete":),
           complete_json(complete),
           "}"
@@ -631,8 +680,8 @@ defmodule Mjolnir.Relay.QuotaExport do
     [?{, Enum.intersperse(fields, ","), ?}]
   end
 
-  defp header(generation, id, index, total) do
-    ~s({"format":#{@format},"kind":"mint_quota","units":"mints","process_generation":#{generation},"snapshot_id":#{id},"batch_index":#{index},"total_batches":#{total},)
+  defp header({nonce, generation, id}, index, total) do
+    ~s({"format":#{@format},"kind":"mint_quota","units":"mints","process_nonce":"#{nonce}","process_generation":#{generation},"snapshot_id":#{id},"batch_index":#{index},"total_batches":#{total},)
   end
 
   # Rows into batches of at most `@batch_max` bytes with their header.
@@ -799,8 +848,10 @@ defmodule Mjolnir.Relay.QuotaExport.Assembler do
   @moduledoc """
   Reference consumer for mint quota snapshot lines (without the log prefix).
 
-  One `(generation, snapshot_id, total)` at a time, batches strictly in order,
-  the completion marker last. Each line is at most 32 KiB, parsed as ordered
+  Format 2 only: format 1 (no nonce) and anything else are refused, never
+  merged. One `(process_nonce, process_generation, snapshot_id, total)` at a
+  time, batches strictly in order, the completion marker last; the nonce must
+  be 32 lowercase hex characters and identical on every line of a sequence. Each line is at most 32 KiB, parsed as ordered
   objects so duplicate keys are visible; key lists must match exactly, values
   must be non-negative integers (booleans where marked), owner ids canonical.
   The marker's owner count must match the rows. Anything else is rejected and
@@ -812,10 +863,27 @@ defmodule Mjolnir.Relay.QuotaExport.Assembler do
 
   defstruct current: nil, next: 0, owners: [], count: 0, bytes: 0, last_owner: nil
 
-  @header ~w(format kind units process_generation snapshot_id batch_index total_batches)
+  @header ~w(format kind units process_nonce process_generation snapshot_id batch_index total_batches)
+  @prefix QuotaExport.prefix()
   @max_batches div(QuotaExport.snapshot_max(), 256) + 2
 
   def new, do: %__MODULE__{}
+
+  @doc """
+  One raw output line, as read from the shared stdout stream (no newline).
+  A line that does not mention the prefix is someone else's (Logger) and is
+  skipped. A line holding the prefix anywhere but at the start was spliced
+  with other output, and the sequence in progress is rejected; so is a mint
+  line truncated or interleaved inside, because it no longer parses. A
+  snapshot is either assembled from its own complete lines or rejected whole.
+  """
+  def feed(%__MODULE__{} = acc, raw) when is_binary(raw) do
+    case :binary.match(raw, @prefix) do
+      :nomatch -> {:ok, nil, acc}
+      {0, n} -> push(acc, binary_part(raw, n, byte_size(raw) - n))
+      {_, _} -> {:error, :spliced, new()}
+    end
+  end
 
   @doc "`{:ok, nil, acc}` for a row batch, `{:ok, snapshot, new()}` when complete, `{:error, reason, new()}`."
   # The whole sequence (every line of one snapshot) is at most the encoder's
@@ -850,8 +918,8 @@ defmodule Mjolnir.Relay.QuotaExport.Assembler do
     end
   end
 
-  defp split(pairs) when length(pairs) == 8 do
-    {head, [body]} = Enum.split(pairs, 7)
+  defp split(pairs) when length(pairs) == 9 do
+    {head, [body]} = Enum.split(pairs, 8)
 
     if Enum.map(head, &elem(&1, 0)) == @header,
       do: {:ok, Map.new(head), body},
@@ -862,8 +930,11 @@ defmodule Mjolnir.Relay.QuotaExport.Assembler do
 
   defp header(head) do
     cond do
-      head["format"] != 1 or head["kind"] != "mint_quota" or head["units"] != "mints" ->
+      head["format"] != 2 or head["kind"] != "mint_quota" or head["units"] != "mints" ->
         {:error, :header}
+
+      not QuotaExport.nonce?(head["process_nonce"]) ->
+        {:error, :nonce}
 
       not Enum.all?(
         ~w(process_generation snapshot_id batch_index total_batches),
@@ -896,8 +967,10 @@ defmodule Mjolnir.Relay.QuotaExport.Assembler do
     end
   end
 
-  defp identity(head),
-    do: {head["process_generation"], head["snapshot_id"], head["total_batches"]}
+  defp identity(head) do
+    {head["process_nonce"], head["process_generation"], head["snapshot_id"],
+     head["total_batches"]}
+  end
 
   defp take(acc, head, {"owners", rows}) when is_list(rows) do
     last = head["batch_index"] + 1 == head["total_batches"]
@@ -949,9 +1022,10 @@ defmodule Mjolnir.Relay.QuotaExport.Assembler do
         {:error, :incomplete, new()}
 
       true ->
-        {generation, id, _} = acc.current
+        {nonce, generation, id, _} = acc.current
 
         snapshot = %{
+          process_nonce: nonce,
           process_generation: generation,
           snapshot_id: id,
           owners: acc.owners |> Enum.reverse() |> Enum.concat(),

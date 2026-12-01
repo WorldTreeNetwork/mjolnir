@@ -39,12 +39,24 @@ defmodule Mjolnir.Relay.Quota do
   end
 
   def start_link(opts \\ []) do
+    {nonce_fun, opts} = Keyword.pop(opts, :nonce_fun, &strong_nonce/0)
+
     GenServer.start_link(
       __MODULE__,
-      %{owners: %{}, global: 0, config: nil, open: %{}, clock: nil, last: nil},
+      %{
+        owners: %{},
+        global: 0,
+        config: nil,
+        open: %{},
+        clock: nil,
+        last: nil,
+        nonce_fun: nonce_fun
+      },
       Keyword.put_new(opts, :name, __MODULE__)
     )
   end
+
+  defp strong_nonce, do: :crypto.strong_rand_bytes(16)
 
   def checkout(env, owner, caller \\ self()) do
     case config(env) do
@@ -314,19 +326,44 @@ defmodule Mjolnir.Relay.Quota do
   to now at the rates it last adopted and, when `cfg` (the policy captured for
   this snapshot) differs from the adopted one, clamped to `cfg`: exactly what
   `adopt/3` would do at the next mint. The result is a temporary copy; no row
-  is stored back and no decision changes. `incarnation` changes whenever this
-  process starts. No IO.
+  is stored back and no decision changes. No IO.
+
+  Snapshot identity lives here, with the accounts it describes: a 128-bit
+  `process_nonce` drawn once per incarnation from `:crypto.strong_rand_bytes/1`
+  (lowercase hex), and a `snapshot_id` taken from a counter of this
+  incarnation with each copy. An exporter restart keeps both, so the same
+  nonce always names one cumulative counter space and no id repeats within it.
+  If the draw fails, `process_nonce` is latched `:failed` for the incarnation:
+  every copy is refused (`{:error, :nonce_unavailable}`), and mint decisions
+  are unaffected. Returns `{:ok, copy}` or `{:error, reason}`.
   """
   def export_copy(server \\ __MODULE__, cfg, timeout) do
     GenServer.call(server, {:export_copy, cfg}, timeout)
   end
+
+  @doc false
+  def set_next_snapshot_id(server, id),
+    do: :sys.replace_state(server, &%{&1 | next_snapshot_id: id})
 
   @export_fields ~w(admitted ok failed cancelled refused_limited refused_attempt refused_busy
                     inflight success success_burst success_numer attempt attempt_burst attempt_numer)a
 
   @impl true
   def init(state) do
-    {:ok, Map.put(state, :incarnation, System.unique_integer([:positive, :monotonic]))}
+    {nonce_fun, state} = Map.pop(state, :nonce_fun)
+    {:ok, Map.merge(state, %{process_nonce: draw_nonce(nonce_fun), next_snapshot_id: 1})}
+  end
+
+  # Fail closed for this incarnation, never take the mint down.
+  defp draw_nonce(fun) do
+    case fun.() do
+      <<_::128>> = bytes -> Base.encode16(bytes, case: :lower)
+      _ -> :failed
+    end
+  rescue
+    _ -> :failed
+  catch
+    _, _ -> :failed
   end
 
   @impl true
@@ -369,8 +406,16 @@ defmodule Mjolnir.Relay.Quota do
     {:reply, clock, %{state | clock: clock}}
   end
 
+  def handle_call({:export_copy, _cfg}, _from, %{process_nonce: :failed} = state),
+    do: {:reply, {:error, :nonce_unavailable}, state}
+
+  def handle_call({:export_copy, _cfg}, _from, %{next_snapshot_id: id} = state)
+      when id >= 0xFFFF_FFFF_FFFF_FFFF,
+      do: {:reply, {:error, :id_exhausted}, state}
+
   def handle_call({:export_copy, cfg}, _from, state) do
     {state, now} = stamp(state)
+    id = state.next_snapshot_id
     project = if state.config == cfg, do: & &1, else: &clamp(&1, cfg)
 
     rows =
@@ -380,14 +425,15 @@ defmodule Mjolnir.Relay.Quota do
       end)
 
     copy = %{
-      incarnation: Map.get(state, :incarnation),
+      process_nonce: state.process_nonce,
+      snapshot_id: id,
       policy: cfg,
       global: state.global,
       refused_owner_table_full: Map.get(state, :refused_owner_table_full, 0),
       rows: rows
     }
 
-    {:reply, copy, state}
+    {:reply, {:ok, copy}, %{state | next_snapshot_id: id + 1}}
   end
 
   def handle_call(:clear_clock, _from, state) do

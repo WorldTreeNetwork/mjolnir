@@ -5,6 +5,7 @@ defmodule Mjolnir.Relay.QuotaExportTest do
   alias Mjolnir.Relay.QuotaExport.Assembler
 
   @moduletag :tmp_dir
+  @nonce "00112233445566778899aabbccddeeff"
 
   defp env(phase \\ "owner_book", overrides \\ %{}) do
     %{
@@ -150,13 +151,17 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     {:ok, _t2} = gate(q, owner(1), c)
     :ok = settle(q, t1, :ok)
     before = :sys.get_state(q)
-    copy = Quota.export_copy(q, c, 5_000)
+    {:ok, copy} = Quota.export_copy(q, c, 5_000)
     after_copy = :sys.get_state(q)
-    assert Map.delete(before, :last) == Map.delete(after_copy, :last)
+    # Only the clock stamp and the snapshot id counter move.
+    assert Map.drop(before, [:last, :next_snapshot_id]) ==
+             Map.drop(after_copy, [:last, :next_snapshot_id])
+
+    assert after_copy.next_snapshot_id == before.next_snapshot_id + 1
     [{_, row}] = copy.rows
     assert {row.admitted, row.ok, row.inflight} == {2, 1, 1}
     assert copy.global == 1
-    assert is_integer(copy.incarnation)
+    assert QuotaExport.nonce?(copy.process_nonce) and copy.snapshot_id == 1
   end
 
   test "phases: off, mint_iroh and invalid export nothing and touch no file", ctx do
@@ -393,7 +398,7 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     q = quota()
     {sink, _} = sink()
     ex = exporter(q, sink, ctx)
-    QuotaExport.set_next_id(ex, 0xFFFF_FFFF_FFFF_FFFF)
+    Quota.set_next_snapshot_id(q, 0xFFFF_FFFF_FFFF_FFFF)
     stats = run(ex)
     assert stats.failures == 1 and stats.sent == 0
   end
@@ -504,7 +509,10 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     assert row["attempt_burst"] == 2 and row["attempt"] <= 2
     # The quota process itself is unchanged: no row was clamped or stored.
     after_export = :sys.get_state(q)
-    assert Map.delete(before, :last) == Map.delete(after_export, :last)
+
+    assert Map.drop(before, [:last, :next_snapshot_id]) ==
+             Map.drop(after_export, [:last, :next_snapshot_id])
+
     assert after_export.owners[owner(1)].success_burst == 120
   end
 
@@ -522,28 +530,30 @@ defmodule Mjolnir.Relay.QuotaExportTest do
   test "R5: a counter beyond u64 fails the snapshot once instead of saturating", ctx do
     q = quota()
     {:ok, _} = gate(q, owner(1), cfg())
-    copy = Quota.export_copy(q, cfg(), 5_000)
+    {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
     [{o, row}] = copy.rows
     huge = %{copy | rows: [{o, Map.put(row, :admitted, 0x1_0000_0000_0000_0000)}]}
-    assert QuotaExport.encode(huge, cfg(), 1, 1, 0) == {:error, :counter_overflow}
+    assert QuotaExport.encode(huge, cfg(), 1, 0) == {:error, :counter_overflow}
 
-    assert QuotaExport.encode(copy, cfg(), 1, 1, 0x1_0000_0000_0000_0000) ==
+    assert QuotaExport.encode(copy, cfg(), 1, 0x1_0000_0000_0000_0000) ==
              {:error, :counter_overflow}
 
-    assert {:ok, _} = QuotaExport.encode(copy, cfg(), 1, 1, 0)
+    assert {:ok, _} = QuotaExport.encode(copy, cfg(), 1, 0)
     _ = ctx
   end
 
   test "R5: duplicate owners and oversized sequences are rejected", ctx do
     q = quota()
     {:ok, _} = gate(q, owner(1), cfg())
-    copy = Quota.export_copy(q, cfg(), 5_000)
+    {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
     # The same owner twice, with a matching marker.
-    {:ok, dups} = QuotaExport.encode(%{copy | rows: copy.rows ++ copy.rows}, cfg(), 1, 2, 0)
+    {:ok, dups} =
+      QuotaExport.encode(%{copy | rows: copy.rows ++ copy.rows, snapshot_id: 2}, cfg(), 1, 0)
+
     assert feed_all(dups) == {:error, :duplicate_owner}
     # Owners out of order across batches are rejected the same way.
     rows = for n <- 1..200, do: {owner(n), elem(hd(copy.rows), 1)}
-    {:ok, ordered} = QuotaExport.encode(%{copy | rows: rows}, cfg(), 1, 3, 0)
+    {:ok, ordered} = QuotaExport.encode(%{copy | rows: rows, snapshot_id: 3}, cfg(), 1, 0)
     assert {:ok, _} = feed_all(ordered)
     swapped = [Enum.at(ordered, 1), Enum.at(ordered, 0) | Enum.drop(ordered, 2)]
     assert {:error, _} = feed_all(swapped)
@@ -557,7 +567,7 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     result =
       Enum.reduce_while(0..1023, Assembler.new(), fn i, acc ->
         body =
-          ~s({"format":1,"kind":"mint_quota","units":"mints","process_generation":1,"snapshot_id":1,"batch_index":#{i},"total_batches":1025,"owners":[{#{row}}]})
+          ~s({"format":2,"kind":"mint_quota","units":"mints","process_nonce":"#{@nonce}","process_generation":1,"snapshot_id":1,"batch_index":#{i},"total_batches":1025,"owners":[{#{row}}]})
 
         case Assembler.push(
                acc,
@@ -626,10 +636,245 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     end
 
     Process.sleep(50)
-    [{_, row}] = Quota.export_copy(q, c, 5_000).rows
+    {:ok, %{rows: [{_, row}]}} = Quota.export_copy(q, c, 5_000)
 
     assert Map.take(row, [:admitted, :ok, :failed, :cancelled, :inflight]) ==
              %{admitted: 1000, ok: 0, failed: 0, cancelled: 1000, inflight: 0}
+  end
+
+  # -- review 82be1b93 / option A: per-incarnation nonce identity --------------
+
+  defp quota_with(opts) do
+    {:ok, pid} = Quota.start_link([name: :"quota_#{System.unique_integer([:positive])}"] ++ opts)
+    pid
+  end
+
+  test "R1: every line carries the incarnation's nonce; exporter restarts keep it and never repeat an id",
+       ctx do
+    q = quota()
+    {:ok, t} = gate(q, owner(1), cfg())
+    :ok = settle(q, t, :ok)
+    nonce = :sys.get_state(q).process_nonce
+    assert QuotaExport.nonce?(nonce)
+    {sink, lines} = sink()
+    ex = exporter(q, sink, ctx)
+    run(ex)
+    run(ex)
+    assert Enum.all?(lines.(), &String.contains?(&1, ~s("process_nonce":"#{nonce}")))
+    # The exporter crashes (no terminate); the quota process lives on.
+    Process.exit(ex, :kill)
+    {sink2, lines2} = sink()
+    ex2 = exporter(q, sink2, ctx)
+    run(ex2)
+    {:ok, t} = gate(q, owner(1), cfg())
+    :ok = settle(q, t, :ok)
+    run(ex2)
+    snapshots = assemble(lines.()) ++ assemble(lines2.())
+    assert Enum.map(snapshots, & &1.process_nonce) |> Enum.uniq() == [nonce]
+    ids = Enum.map(snapshots, & &1.snapshot_id)
+    assert ids == [1, 2, 3, 4]
+    # One nonce is one cumulative counter space: totals only grow across the restart.
+    admitted = Enum.map(snapshots, fn s -> hd(s.owners)["admitted"] end)
+    assert admitted == [1, 1, 1, 2]
+  end
+
+  test "R1: storage rollback and a clock floor below the record repeat the generation, never the identity",
+       ctx do
+    record = Path.join(ctx.tmp_dir, "quota-generation")
+    # A record 100 s ahead of the wall clock models a clock that went back.
+    ahead = System.os_time(:millisecond) + 100_000
+    File.write!(record, "#{ahead}\n")
+    File.chmod!(record, 0o600)
+    saved = File.read!(record)
+
+    export_once = fn ->
+      q = quota()
+      {sink, lines} = sink()
+      ex = exporter(q, sink, ctx)
+      run(ex)
+      GenServer.stop(ex, :normal)
+      GenServer.stop(q)
+      # The orderly stop sent a final snapshot too; the tick's comes first.
+      [snapshot, _final] = assemble(lines.())
+      snapshot
+    end
+
+    a = export_once.()
+    # Storage rolls back to the earlier record (a lost rename, a disk restore).
+    File.write!(record, saved)
+    b = export_once.()
+    assert a.process_generation == ahead + 1 and b.process_generation == ahead + 1
+    assert a.snapshot_id == b.snapshot_id
+    # The identity is (nonce, snapshot_id): distinct, from no store and no clock.
+    assert a.process_nonce != b.process_nonce
+  end
+
+  test "R1: a failed nonce draw refuses export for the incarnation and leaves minting alone",
+       ctx do
+    for bad <- [fn -> raise "no entropy" end, fn -> <<1, 2, 3>> end, fn -> exit(:boom) end] do
+      q = quota_with(nonce_fun: bad)
+      assert :sys.get_state(q).process_nonce == :failed
+      assert {:ok, t} = gate(q, owner(1), cfg())
+      :ok = settle(q, t, :ok)
+      assert Quota.export_copy(q, cfg(), 1_000) == {:error, :nonce_unavailable}
+      {sink, lines} = sink()
+      ex = exporter(q, sink, ctx)
+      stats = run(ex)
+      assert stats.failures == 1 and stats.sent == 0 and lines.() == []
+      assert run(ex).failures == 2
+      assert {:ok, _} = gate(q, owner(2), cfg())
+    end
+  end
+
+  test "R1: the consumer refuses format 1, missing, invalid and mixed nonces", ctx do
+    q = quota()
+    row = elem(hd(base_rows(q)), 1)
+    rows = for n <- 1..200, do: {owner(n), row}
+    {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
+    {:ok, lines} = QuotaExport.encode(%{copy | rows: rows}, cfg(), 7, 0)
+    assert length(lines) > 2
+    assert {:ok, %{process_generation: 7}} = feed_all(lines)
+    nonce = copy.process_nonce
+    v1 = Enum.map(lines, &String.replace(&1, ~s("format":2), ~s("format":1)))
+    assert feed_all(v1) == {:error, :header}
+    missing = Enum.map(lines, &String.replace(&1, ~s("process_nonce":"#{nonce}",), ""))
+    assert feed_all(missing) == {:error, :schema}
+
+    for bad <- [
+          String.upcase(nonce),
+          String.slice(nonce, 0, 31),
+          nonce <> "0",
+          "zz" <> String.slice(nonce, 2, 30)
+        ] do
+      assert feed_all(Enum.map(lines, &String.replace(&1, nonce, bad))) == {:error, :nonce}
+    end
+
+    other = "ffffffffffffffffffffffffffffffff"
+    [first | rest] = lines
+
+    assert feed_all([first | Enum.map(rest, &String.replace(&1, nonce, other))]) ==
+             {:error, :mixed}
+
+    # Old-schema lines never merge into a new sequence either.
+    assert feed_all([first, hd(tl(v1)) | tl(tl(lines))]) == {:error, :header}
+    _ = ctx
+  end
+
+  defp base_rows(q) do
+    {:ok, _} = gate(q, owner(1), cfg())
+    {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
+    copy.rows
+  end
+
+  test "stdout shared with Logger: foreign lines skip, splices and partial writes reject the whole snapshot",
+       ctx do
+    q = quota()
+    row = elem(hd(base_rows(q)), 1)
+    rows = for n <- 1..200, do: {owner(n), row}
+    {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
+    {:ok, lines} = QuotaExport.encode(%{copy | rows: rows}, cfg(), 1, 0)
+    raw = Enum.map(lines, &(QuotaExport.prefix() <> &1))
+    log = "12:00:00.000 [info] something else"
+    [l0, l1 | tail] = raw
+
+    feed = fn input ->
+      Enum.reduce_while(input, Assembler.new(), fn line, acc ->
+        case Assembler.feed(acc, line) do
+          {:ok, nil, acc} -> {:cont, acc}
+          {:ok, snapshot, _} -> {:halt, {:ok, snapshot}}
+          {:error, reason, _} -> {:halt, {:error, reason}}
+        end
+      end)
+      |> case do
+        %Assembler{} -> :no_snapshot
+        other -> other
+      end
+    end
+
+    # Whole Logger lines between batches are someone else's: skipped.
+    assert {:ok, %{owners: o}} = feed.([log, l0, log, l1, log | tail])
+    assert length(o) == 200
+    # Logger output written into the middle of a mint line: it no longer parses.
+    cut = div(byte_size(l1), 2)
+    spliced = binary_part(l1, 0, cut) <> log <> binary_part(l1, cut, byte_size(l1) - cut)
+    assert feed.([l0, spliced | tail]) == {:error, :schema}
+    # A partial mint line, its remainder on a later line: rejected, never merged.
+    assert {:error, _} =
+             feed.([
+               l0,
+               binary_part(l1, 0, cut),
+               binary_part(l1, cut, byte_size(l1) - cut) | tail
+             ])
+
+    # Logger text before the prefix on the same line.
+    assert feed.([l0, log <> l1 | tail]) == {:error, :spliced}
+    # A missing batch (its line lost) also rejects the snapshot.
+    assert {:error, :incomplete} = feed.([l0 | tail])
+    _ = ctx
+  end
+
+  test "sync_dir fsyncs the directory itself and checks every return", ctx do
+    assert QuotaExport.sync_dir(ctx.tmp_dir) == :ok
+
+    assert QuotaExport.sync_dir(Path.join(ctx.tmp_dir, "missing")) ==
+             {:error, {:sync_dir, :open, :enoent}}
+
+    # A failing directory sync fails the allocation; the record still advanced
+    # on disk but is not used, and the exporter latches the failure.
+    failing = fn _ -> {:error, {:sync_dir, :sync, :eio}} end
+
+    assert QuotaExport.next_generation(ctx.tmp_dir, failing) ==
+             {:error, {:sync_dir, :sync, :eio}}
+
+    q = quota()
+    {sink, lines} = sink()
+    ex = exporter(q, sink, ctx, dir_sync: failing)
+    assert run(ex).failures == 1
+    assert run(ex).failures == 2
+    assert lines.() == []
+  end
+
+  test "a directory sync that never returns is abandoned at the snapshot deadline", ctx do
+    q = quota()
+    {sink, lines} = sink()
+    hang = fn _ -> Process.sleep(:infinity) end
+    ex = exporter(q, sink, ctx, dir_sync: hang, snapshot_deadline: 200, final_deadline: 300)
+    QuotaExport.tick(ex)
+    assert wait_until(fn -> QuotaExport.stats(ex).failures == 1 end, 1_500)
+    refute QuotaExport.stats(ex).building
+    # Shutdown with the same hang in the final build stays bounded.
+    started = System.monotonic_time(:millisecond)
+    GenServer.stop(ex, :shutdown, 5_000)
+    took = System.monotonic_time(:millisecond) - started
+    assert took < 700, "shutdown took #{took} ms"
+    assert lines.() == []
+  end
+
+  test "the build heap cap is enforced; the worst 4096-owner build fits the default", ctx do
+    q = quota()
+    for n <- 1..4096, do: {:ok, _} = gate(q, owner(n), open_cfg())
+    big = 0xFFFF_FFFF_FFFF_FFFE
+
+    counters =
+      ~w(admitted ok failed cancelled refused_limited refused_attempt refused_busy inflight)a
+
+    :sys.replace_state(q, fn st ->
+      owners =
+        Map.new(st.owners, fn {o, r} -> {o, Enum.reduce(counters, r, &Map.put(&2, &1, big))} end)
+
+      %{st | owners: owners}
+    end)
+
+    {sink, _} = sink()
+    tight = exporter(q, sink, ctx, build_heap_words: div(1024 * 1024, 8))
+    stats = run(tight)
+    assert stats.failures == 1 and stats.sent == 0
+    assert Process.alive?(tight)
+    {sink, lines} = sink()
+    ex = exporter(q, sink, ctx)
+    assert %{sent: 1, failures: 0} = run(ex)
+    [snapshot] = assemble(lines.())
+    assert length(snapshot.owners) == 4096
   end
 
   defp feed_all(lines) do
