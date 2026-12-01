@@ -1,0 +1,35 @@
+--- a/rs/moq-net/src/lite/subscriber.rs
++++ b/rs/moq-net/src/lite/subscriber.rs
+@@ -2976,9 +2976,13 @@
+ 							return Poll::Ready(Err(err));
+ 						}
+ 					};
+-					let _info = subscriber.info();
++					let answered = subscriber.info();
+ 					let priority = subscriber.subscription().priority;
+-					self.register_shared(&producer, producer.info().timescale);
++					let mut info = *producer.info();
++					info.timescale = answered.timescale;
++					info.priority = answered.priority;
++					producer.adopt_info(info);
++					self.register_shared(&producer, info.timescale);
+ 					self.state = DatagramState::Shared {
+ 						producer,
+ 						subscriber: Box::new(subscriber),
+
+--- a/rs/moq-net/src/model/datagram.rs
++++ b/rs/moq-net/src/model/datagram.rs
+@@ -429,6 +429,13 @@
+ 	pub(crate) fn track_token(&self) -> usize {
+ 		std::ptr::from_ref(&*self.state.read()) as usize
+ 	}
++
++	/// Store answered track metadata on this handle and the shared state.
++	/// Datagrams already inserted stay in the buffer.
++	pub(crate) fn adopt_info(&mut self, info: Info) {
++		self.state.lock().info = Some(info);
++		self.info = info;
++	}
+ }
+ 
+ impl Clone for Producer {

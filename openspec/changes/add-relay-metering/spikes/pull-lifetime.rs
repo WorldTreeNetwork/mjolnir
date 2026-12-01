@@ -1183,6 +1183,101 @@ async fn datagram_only_marker_after_relay_stream_teardown() {
     let _ = (reader, probe, refused);
 }
 
+/// Lite-05/06 TRACK_INFO cannot tell a scale-less track from a real millisecond
+/// track: a missing scale is declared as milliseconds. A non-millisecond scale
+/// is distinct. Provisional `None` lasts only until that answer. The answer
+/// adopts onto the same producer, so the held consumer and earlier datagrams stay.
+async fn wait_answered_scale(live: &moq_net::datagram::Consumer, scale: moq_net::Timescale) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let info = live.poll_info().await.expect("datagram info");
+        if info.timescale == Some(scale) {
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            panic!("answered timescale {scale:?} did not replace provisional {info:?}");
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn timed_answer_before_payload_converts_non_milli() {
+    let _stop = StopDemandWatch;
+    moq_net::demand_watch::watch(true);
+    let world = world().await;
+    let scale = moq_net::Timescale::MICRO;
+    let route = world
+        .origin
+        .route(format!("t/{}/clock", world.who_a), moq_net::origin::RouteOptions::default())
+        .expect("local route");
+    route.announce().expect("announce");
+    let mut grams = route
+        .broadcast()
+        .create_datagrams("clock", moq_net::datagram::Info::default().with_timescale(scale))
+        .expect("timed datagrams");
+    let (reader, announced) = connect_reader!(&world, &world.who_a, "clock");
+    let mut live = announced.datagrams("clock").expect("datagram demand");
+    world.book.wait_edges(world.id_a, &[true]).await;
+    wait_answered_scale(&live, scale).await;
+    let stamp = moq_net::Timestamp::new(2_000, moq_net::Timescale::MILLI).expect("2s");
+    grams.append(stamp, &[0xC1]).expect("timed append");
+    let got = tokio::time::timeout(Duration::from_secs(2), live.recv())
+        .await
+        .expect("timed datagram")
+        .expect("err")
+        .expect("datagram");
+    assert_eq!(got.payload.as_ref(), &[0xC1]);
+    assert_eq!(got.sequence, 0);
+    assert_eq!(got.timestamp.scale(), Some(scale));
+    assert_eq!(got.timestamp.value(), 2_000_000);
+    assert_ne!(got.timestamp.value(), got.sequence);
+    let _ = reader;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn timed_early_payload_remains_after_answered_scale() {
+    let _stop = StopDemandWatch;
+    moq_net::demand_watch::watch(true);
+    let world = world().await;
+    let scale = moq_net::Timescale::MICRO;
+    let route = world
+        .origin
+        .route(format!("t/{}/early", world.who_a), moq_net::origin::RouteOptions::default())
+        .expect("local route");
+    route.announce().expect("announce");
+    let mut grams = route
+        .broadcast()
+        .create_datagrams("early", moq_net::datagram::Info::default().with_timescale(scale))
+        .expect("timed datagrams");
+    let (reader, announced) = connect_reader!(&world, &world.who_a, "early");
+    let mut live = announced.datagrams("early").expect("datagram demand");
+    world.book.wait_edges(world.id_a, &[true]).await;
+    grams.append(moq_net::Timestamp::new(0, scale).expect("zero"), &[0xC0]).expect("early");
+    let first = tokio::time::timeout(Duration::from_secs(2), live.recv())
+        .await
+        .expect("early datagram")
+        .expect("err")
+        .expect("datagram");
+    assert_eq!(first.payload.as_ref(), &[0xC0]);
+    assert_eq!(first.timestamp.value(), 0);
+    assert_eq!(first.sequence, 0);
+    wait_answered_scale(&live, scale).await;
+    let stamp = moq_net::Timestamp::new(2_000, moq_net::Timescale::MILLI).expect("2s");
+    grams.append(stamp, &[0xC2]).expect("after answer");
+    let second = tokio::time::timeout(Duration::from_secs(2), live.recv())
+        .await
+        .expect("later datagram")
+        .expect("err")
+        .expect("datagram");
+    assert_eq!(second.payload.as_ref(), &[0xC2]);
+    assert_eq!(second.sequence, 1);
+    assert_eq!(second.timestamp.scale(), Some(scale));
+    assert_eq!(second.timestamp.value(), 2_000_000);
+    assert_ne!(second.timestamp.value(), second.sequence);
+    let _ = (reader, first);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn shared_owner_first_and_last_operation_are_ordered_by_tickets() {
     let world = world().await;
