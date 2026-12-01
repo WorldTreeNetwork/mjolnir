@@ -1,0 +1,40 @@
+# Fresh narrow re-review of aeb28012: route queue replacement and recovery
+
+**Verdict: ACCEPT the two repairs requested by 0924b776 / review7d5ec93e. The R3 provisional-queue follow-up is resolved within the previously accepted limits.** This preserves the early MICRO, post-answer conversion, publisher guard, local-origin E1/cap/release and prior R1/R2 acceptance. It does not approve the full meter, every R3 topology/schedule, or a product pin move. Keep `mjolnir-rurh.4` open.
+
+Reader: fresh Codex review sub-agent. Exact target `aeb28012b48b2fd1f81dd3fcbb56feb8a418c007`. Review docs and a bead comment only; no source, pin, task-checkbox, closure, deployment, subagents, heavy build or remote runtime. Upstream line references name the independently reconstructed 25-overlay tree.
+
+## Replacement and once-only accounting
+
+Both legacy install sites now call `install_legacy`: `register_shared` at `lite/subscriber.rs:3156` and `SharedDatagrams::new` at `11620`. The helper at `906` retains the displaced entry while checking producer identity. A different producer immediately calls `drop_pending(old.track_token(), "replace")`; the old state remains owned until this call completes, eliminating the reviewed stale queue left behind on displacement. A clone of the same producer skips that drop. A confirmed install calls `flush_pending` on that same producer at the answered scale. This retains the accepted metadata adoption and consumer identity behavior.
+
+`release_legacy` at `933` removes the name only if its current entry is a clone of the releasing producer, but always drops that producer's own pending queue. `unregister_shared`, shared error/end cleanup and the driver's deferred clean-end drain use it. Clean ends retain their existing receive-pass ordering; replacement itself releases immediately, without waiting for that drain or the deadline. Old cancellation/end cannot erase the new route or touch its independently keyed queue.
+
+`take_pending` at `984` removes the token's queue under the pending lock before subtracting one count and each raw body's actual length. A second release finds no queue and subtracts nothing. Expiry at `1008` removes expired bodies and restores only the retained bodies, subtracting count/length for each expired body once. Flush takes the queue once before decode/insert, including decode failure. Thus replacement followed by cancellation, flush followed by cancellation, and expiry followed by cancellation cannot grant duplicate pending capacity. This is queue accounting, not a claim about metered payload credit or delivery settlement. The reasoning relies on the already reviewed serialized driver routing/adoption path, not a new general concurrent metadata API.
+
+The deterministic library proof at `13779`, invoked by `pull-lifetime.rs:1440`, fills eight four-body routes: count 32. An additional route cannot grow the count. Replacing one producer removes its token and changes 32 to 28 immediately; four new holds restore 32. Releasing the old producer leaves the replacement map identity, four queued bodies and total 32 intact. Releasing the replacement gives 28, and another producer can hold a body. The same-producer confirmed install removes exactly its one queued entry.
+
+Evidence boundary: that proof uses one-byte synthetic bodies and directly asserts counts and queue/map identity, **not the byte counter**. The byte conclusion above is source inspection of the single length-based removal path. Its same-producer body is not a valid encoded datagram, so that assertion establishes queue removal, not delivery. Positive same-consumer flush/delivery comes from the retained early-MICRO wire fixture. Neither limitation reopens the two repaired defects; do not describe this as an exhaustive full-budget runtime matrix for every exit path.
+
+## Active deadline and positive recovery
+
+`DatagramRecv::poll` at `2237` expires pending bodies, sets the earliest queued deadline and polls it. `kio/src/clock/deadline.rs:306` registers that deadline in the clock queue and wakes the owner; `344` registers the waiter. This is an armed wake, not an arrival-only sweep.
+
+`timed_pending_deadline_drops` (`pull-lifetime.rs:1376`) holds actual TRACK_INFO, observes the raw 2,000,000 / C5 pending hold, then waits for `pending_drop/deadline` with no new datagram and no metadata release. It checks no successful insert or TimestampMismatch before release. It then releases metadata and requires MICRO on the **same** `live` consumer, appends distinct C6 at 3,000 MILLI, and requires that consumer's next receive within two seconds to be C6, MICRO, value 3,000,000, unequal to sequence. C5 cannot satisfy it. Timeout, terminal error and end-of-stream all fail through separate `expect`s; the former terminal-failure acceptance is gone. Source removal of C5 plus this positive receive supports expiry without killing the subscription. This is one successful later UDP payload, not a loss-free UDP guarantee; the fixture has no packet retry.
+
+## Independent verification and builder evidence
+
+Archived local Cargo Git revision `4a6f522483168ace392718d68b58a402533c897d` into a fresh temporary tree. Applied all 25 exact-target patches using `patch --batch --fuzz=0`, without rejects. Order: hook, wt-setup, fanout, refusal, datagram-send, chunk-remainder, canon-scatter, admission-guard, report-barrier, observer-terminal, account-owner, lite06-profile, quota-abort, pull-slot, pull-refusal, pull-gate, pull-proof, resolving-hold, datagram-guard, datagram-demand, datagram-route-note, datagram-route-scale, datagram-route-adopt, datagram-route-pending, datagram-route-replace. Use `-p1` for hook and all patches from pull-proof onward; `-p0` for the rest. No original source checkout was modified. `git diff --check` passes.
+
+Verified exact-target SHA-256:
+
+- replace: `2e6b2260e6955f3a02b1e18f8f7b44644d5cea2f96a01187746cd06b20145f5e`;
+- fixture: `39c504ce037d2bfc1e0b12579e8667eb9c8f4ddfedfe13642cad4761a5e982c3`;
+- frozen pending: `e6586bbcb44350caa0713b0c75aa1423660bf48e5c218d628f8296d6e07dd643`;
+- frozen accepted guard: `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`.
+
+The runtime result remains **builder-reported, not independently rerun**: Framework, rustc 1.98.1, one offline job, existing `/tmp/moq-hook-target`, `CARGO_BUILD_JOBS=1`, `CARGO_BEGIN 2026-12-01T05:03:06Z`, `CARGO_END 2026-12-01T05:06:48Z`, `CARGO_STATUS=0`; six passed, 0.31s, 14 filtered. The documented isolated relay recipe applies observe/account-export/lite06-Iroh overlays, copies this exact fixture to `tests/pull_lifetime.rs`, enables scratch `spike-fixture` and path overrides to `/tmp/moq-admit/rs/*`, with no `hook-spike` and no product manifest edit. Run `cargo test --offline --test pull_lifetime -- --test-threads=1 --nocapture` restricted to these six names: `datagram_only_marker_after_relay_stream_teardown`, `timed_answer_before_payload_converts_non_milli`, `timed_raw_before_metadata_converts_on_release`, `timed_pending_overflow_and_cancel_drop`, `timed_pending_deadline_drops`, `replaced_route_releases_its_queue_and_keeps_the_new_one`. The committed record reports six filters; this review did not retrieve or execute the builder's shell transcript.
+
+Earlier failures are not green evidence: 04:55:51Z–04:56:29Z could not select moq-net as a relay workspace member; 04:56:52Z–04:57:21Z hit `stats.rs` / `AbortSlot::fire` under moq-net cfg(test); 04:59:38Z–04:59:40Z failed on test-only constructors; a subsequent patch lacked pull-proof context and returned PATCH_FAIL. The final proof is compiled as a scratch library entry point called by the relay fixture, not as the moq-net unit-test harness. Its leaked scratch origin driver and exported proof helpers are not approved product API/lifecycle design.
+
+No repeat guard run or full-meter approval follows. Lite-05/06 None-as-MILLI ambiguity, absence of a separately forced same-driver-pass/multiple-reader history regression, and previously untested remote-origin/fallback schedules remain the prior limits. This review resolves the two local queue send-backs; the parent bead and broader gates stay open.
