@@ -22,3 +22,9 @@
 - The edge must not count the same MoQ session again. A pooled connection is one relay session.
 - WebTransport session lifetime is `moq-relay` `supervise`, not `spawn_web_decider`. Iroh session lifetime is local `run`. Payload enforcement cannot ship on this pin without the observer.
 - Implementing the observer, the mint, or the relay buckets is a later change, after this contract is accepted.
+
+## Carry preparation (not activated)
+
+Added 2026-12-01 after independent finalcheck `344b4cb5` accepted scoped hook feasibility of the 31 overlays on `5e37a0dd`. Parent decision on `mjolnir-rurh.4`: prepare the carry. Do not move the pin, wire the product, or deploy until a fresh architecture review accepts `openspec/changes/add-relay-metering/carry/` and the parent activates it.
+
+The production book is the owner row in this ADR. The spike Book is not a substitute. Scratch features `hook-spike`, `spike-fixture`, and `resolving-hold` stay out of default features. Carry mechanism, if activated later, is one private git rev of moq at this base, not a second vendored moq workspace. `native/vendor/moq-webrtc` stays the single webrtc crate. Rollback is the rev `4a6f52248` and the flag off. No new lite-06 field.

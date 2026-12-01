@@ -12,7 +12,8 @@ Amended after review `2026-11-28-8c8ebe42-advise.md`. Do not edit relay product,
 - [x] Fresh review of this amendment's exact hash. Accepted at `c95a5f287589ffd034c5abd155c7ae6fdc70926c`; `reviews/2026-11-28-c95a5f28-advise.md`.
 - [x] Phase B staged mint buckets and local Iroh session admission behind the disabled flag: exact `3cf09e91`, accepted by `1943cb47` / `reviews/2026-11-28-3cf09e9-code-review.md`, partial mint_iroh scope only. Not bandwidth, pulls, bytes, WT admission or export.
 - [x] Isolated scratch hook probe (the historical Phase C probe task): scoped finite feasibility accepted by `reviews/review5e37a0dd-independent-finalcheck.md`, carrying the finite matrix and seam limits in `reviewcf83d67b.md`. Exact `5e37a0dd` plus canonical fixture-compat SHA-256 `e2b448e92d40b2b9e6255316dcb40532571c2b445bcabb4e519a3d44bf0188e8`. This checks the probe only; Phase C product implementation, carry and production pin remain unapproved.
-- [ ] Only after that probe: decide whether to carry the patch, then implement relay payload buckets.
+- [x] Carry proposal prepared, not activated: `carry/proposal.md`, `carry/design.md`, `carry/runtime-vs-fixture.md`, `carry/tasks.md`, `carry/apply-evidence.sh`. Parent decision 2026-12-01 09:09. No production pin, vendor edit, or deploy.
+- [ ] Only after architecture review of that proposal: implement relay payload buckets on a private moq rev. The fixture Book is not the product book.
 - [ ] Fixture reads a snapshot. Fold only after it is green. No deploy in this node.
 
 - [x] Fresh review of datagram ingress, dual-bucket outcomes/transitions, whole-export bounds and removal of superseded hook sketch. Accepted at `c95a5f287589ffd034c5abd155c7ae6fdc70926c`; `reviews/2026-11-28-c95a5f28-advise.md`.
