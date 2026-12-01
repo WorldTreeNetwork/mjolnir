@@ -28,8 +28,8 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 ## Still open
 
 - Negotiated datagram transport failure or size rejection across a verified owner reader, with reservation, commit, release, and unaffected traffic. Do not repeat `c6cc42da`.
-- Actual partial FETCH / parked-operation cancellation with byte accounting beyond accepted occupancy: observe the operation pending after a known prefix, cancel its real owner, and account for committed/settled, outstanding, released and debt bytes without double refund. The local untagged read returning Pending followed by producer Drop does not cancel a FETCH or parked transport writer. A focused proof or a complete ownership/lifecycle invariant may discharge an equivalent boundary; no new protocol or exhaustive schedule matrix is required.
-- Reachable post-reserve `write_frame` relock failure on external group abort: retain one controlled once-only refund proof with no commit/store, or a complete existing-proof equivalence. Do not manufacture changed-index/finished concurrency contrary to the per-copy ownership invariant above.
+- Partial FETCH byte accounting is the successor in [partial-fetch.md](partial-fetch.md). The local producer Drop in this note is still not that proof.
+- Reachable post-reserve `write_frame` relock failure on external group abort: the next residual. `Handle::abort` / `abort_open` can close the copy while the model lock is released around reserve. `modify` then errors, and the `write_frame` error arm releases the full reserved size once, before store or commit. A later write must not reserve again. The FetchServe harness does not open that relock window. Do not manufacture a private `next_index` race. Canonical size-conflict refund stays a different accepted case.
 - Iroh payload weak-abort, and any negotiated payload profile beyond the accepted lite-06 WebTransport path. A prose preference is not enforcement.
 - Export, debt retention bounds, and enforcement. Not started. Full feasibility is not accepted.
 

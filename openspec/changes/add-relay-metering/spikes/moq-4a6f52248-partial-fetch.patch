@@ -1,0 +1,370 @@
+--- a/rs/moq-net/src/lite/mod.rs
++++ b/rs/moq-net/src/lite/mod.rs
+@@ -34,6 +34,8 @@
+ mod publisher;
+ #[cfg(feature = "hook-spike")]
+ pub(crate) use publisher::hook_buffer_frame;
++#[cfg(feature = "hook-spike")]
++pub(crate) use publisher::drive_partial_fetch;
+ #[cfg(all(feature = "async", any(test, feature = "fuzz")))]
+ pub use publisher::CoverageBench;
+ #[cfg(feature = "async")]
+@@ -45,7 +47,7 @@
+ mod subscribe;
+ #[cfg(feature = "async")]
+ mod subscriber;
+-#[cfg(all(test, feature = "async"))]
++#[cfg(all(feature = "async", any(test, feature = "hook-spike")))]
+ pub(crate) mod test_transport;
+ mod track;
+ mod tracks;
+--- a/rs/moq-net/src/lite/publisher.rs
++++ b/rs/moq-net/src/lite/publisher.rs
+@@ -29,6 +29,175 @@
+ 
+ use super::Version;
+ 
++/// Partial lite-06 FETCH. The version is the moq-lite-06 token a lite-06-only
++/// SETUP selects. This function does not open a WebTransport session.
++/// `with_send_window` is an injected window. `Log::ack` is an injected ack.
++#[cfg(feature = "hook-spike")]
++pub(crate) async fn drive_partial_fetch(
++	owner: std::sync::Arc<dyn crate::stats::Reserve>,
++	other: std::sync::Arc<dyn crate::stats::Reserve>,
++) {
++	const PAYLOAD: usize = 32;
++	const PREFIX: usize = 8;
++	// Two header bytes (zigzag timestamp 0, size 32) plus the payload prefix.
++	// Injected window, not a QUIC credit update.
++	const INJECTED_WINDOW: usize = 2 + PREFIX;
++	let negotiated: crate::Version = "moq-lite-06".parse().expect("moq-lite-06");
++	assert_eq!(negotiated, crate::Version::lite(Version::Lite06));
++	let version = Version::Lite06;
++
++	let publish = crate::stats::Session::observer(owner.clone());
++	let fetch = crate::stats::Session::observer(owner);
++	drive_one(
++		version,
++		&publish,
++		&fetch,
++		"fetch-a",
++		vec![0xF6; PAYLOAD],
++		Some(INJECTED_WINDOW),
++		true,
++	)
++	.await;
++
++	let publish_b = crate::stats::Session::observer(other.clone());
++	let fetch_b = crate::stats::Session::observer(other);
++	drive_one(
++		version,
++		&publish_b,
++		&fetch_b,
++		"fetch-b",
++		vec![0xB2; 4],
++		None,
++		false,
++	)
++	.await;
++}
++
++#[cfg(feature = "hook-spike")]
++async fn drive_one(
++	version: Version,
++	publish: &crate::stats::Session,
++	fetch: &crate::stats::Session,
++	name: &str,
++	payload: Vec<u8>,
++	injected_window: Option<usize>,
++	cancel: bool,
++) {
++	let (origin, driver) = crate::origin::Producer::new(crate::origin::Config::new(
++		std::num::NonZeroU64::new(1).unwrap(),
++	));
++	kio::clock::sim::spawn(crate::time::run(driver));
++	let origin = origin.with_stats(publish.clone());
++	let broadcast = origin
++		.route(name, crate::origin::RouteOptions::hidden())
++		.expect("route");
++	let track = broadcast
++		.broadcast()
++		.create_track(
++			"video",
++			track::Info::default()
++				.with_timescale(crate::Timescale::MILLI)
++				.with_max_age(None),
++		)
++		.expect("track");
++	broadcast.announce().expect("announce");
++	let mut group = track
++		.append_group(crate::Timestamp::from_millis(0).expect("ts"))
++		.expect("group");
++	group
++		.write_frame(crate::Timestamp::from_millis(0).expect("ts"), payload.clone())
++		.expect("frame");
++	group.finish().expect("finish");
++
++	let peer_setup = crate::lite::PeerSetup::new(false, crate::transport::Address::Setup);
++	peer_setup.set(crate::lite::Setup::default()).expect("setup");
++	let (_, goaway) = crate::goaway::Handle::new(true);
++	let publisher = Publisher::new(PublisherConfig {
++		runtime: crate::time::Deadlines::new(kio::clock::now()),
++		session: crate::driver::Transport::new(super::test_transport::ScriptedSession::new(Vec::new())),
++		origin: origin.consume().with_stats(fetch.clone()),
++		version,
++		peer_setup,
++		goaway,
++		peer_node: None,
++		auth: crate::auth::Link::new(false),
++		peer_grant: Default::default(),
++		client: false,
++		subscriptions: Default::default(),
++		estimate: kio::Producer::default().weak(),
++	});
++	let mut script = Vec::new();
++	lite::Fetch {
++		instance: None,
++		node: None,
++		broadcast: crate::Path::new(name).expect("path"),
++		track: "video".into(),
++		priority: 0,
++		max_delay: None,
++		group: 0,
++		start_frame: 0,
++		end_frame: None,
++	}
++	.encode(&mut crate::coding::Encoder::new(&mut script, version.into()), version)
++	.expect("encode fetch");
++	let mut session = super::test_transport::ScriptedSession::new(script);
++	if let Some(window) = injected_window {
++		session = session.with_send_window(window);
++	}
++	let log = session.log.clone();
++	let waiter = kio::Waiter::noop();
++	if !cancel {
++		// Injected ack for the whole reply, set before the write. Not a QUIC ACK frame.
++		log.ack(u64::MAX);
++	}
++	let (send, recv) = match <super::test_transport::ScriptedSession as crate::transport::poll::Session>::poll_open_bi(
++		&session,
++		&waiter,
++		Default::default(),
++	) {
++		Poll::Ready(Ok(streams)) => streams,
++		Poll::Ready(Err(_)) => panic!("{name} open failed"),
++		Poll::Pending => panic!("{name} open parked"),
++	};
++	let stream = crate::coding::Stream {
++		writer: Writer::new(crate::transport::boxed::SendStream::new(send), version),
++		reader: crate::coding::Reader::new(crate::transport::boxed::RecvStream::new(recv), version),
++	};
++	let mut serve = RequestServe::<FetchServe>::new(publisher.shared.clone(), stream);
++	let writes = log.writes.clone();
++	let held = kio::wait(|waiter| match serve.poll(waiter) {
++		Poll::Pending if cancel && !writes.lock().expect("writes").is_empty() => Poll::Ready(true),
++		Poll::Pending => Poll::Pending,
++		Poll::Ready(Ok(())) => Poll::Ready(false),
++		Poll::Ready(Err(err)) => panic!("{name} serve {err}"),
++	})
++	.await;
++	let written = log.writes.lock().expect("writes").len();
++	let delivered = log.writes.lock().expect("writes").iter().filter(|byte| **byte == payload[0]).count();
++	if cancel {
++		assert!(held, "{name} did not park");
++		assert_eq!(delivered, 8, "{name} payload prefix written={written}");
++		assert_eq!(written, 10, "{name} injected window accepted {written} bytes");
++		// Injected ack of that prefix only. Not a QUIC ACK frame.
++		log.ack(written as u64);
++		match serve.poll(&waiter) {
++			Poll::Pending => {}
++			Poll::Ready(Ok(())) => panic!("{name} settle poll finished"),
++			Poll::Ready(Err(err)) => panic!("{name} settle poll {err}"),
++		}
++		session.close(super::test_transport::Close::Fin);
++		match serve.poll(&waiter) {
++			Poll::Ready(Ok(())) => {}
++			Poll::Ready(Err(err)) => panic!("{name} cancel {err}"),
++			Poll::Pending => panic!("{name} cancel parked"),
++		}
++	} else {
++		assert!(!held, "{name} parked a full windowless fetch, written={written}");
++		assert_eq!(delivered, payload.len(), "{name} payload");
++	}
++	drop(serve);
++}
++
+ pub(super) mod routed;
+ 
+ pub(super) struct PublisherConfig {
+--- a/rs/moq-net/src/hook_spike.rs
++++ b/rs/moq-net/src/hook_spike.rs
+@@ -1515,3 +1515,121 @@
+ 		HeldWrite { terminal, ack }
+ 	}
+ }
++
++struct Trace {
++	inner: Arc<Ledger>,
++	log: Mutex<Vec<(&'static str, u64, u64, Flow)>>,
++}
++
++impl Trace {
++	fn new(cap: u64) -> Self {
++		Self {
++			inner: Ledger::new(cap, 8),
++			log: Mutex::new(Vec::new()),
++		}
++	}
++
++	fn push(&self, kind: &'static str, range: u64, amount: u64, flow: Flow) {
++		self.log.lock().expect("trace").push((kind, range, amount, flow));
++	}
++
++	fn rows(&self, kind: &str) -> Vec<(u64, u64, Flow)> {
++		self.log
++			.lock()
++			.expect("trace")
++			.iter()
++			.filter(|row| row.0 == kind)
++			.map(|row| (row.1, row.2, row.3))
++			.collect()
++	}
++}
++
++impl Reserve for Trace {
++	fn issuer(&self) -> IssuerId {
++		Reserve::issuer(&*self.inner)
++	}
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		let permit = Reserve::reserve(&*self.inner, account, range, len, flow)?;
++		self.push("reserve", range, len, flow);
++		Some(permit)
++	}
++	fn commit(&self, notice: Notice) {
++		self.push("commit", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::commit(&*self.inner, notice);
++	}
++	fn settle(&self, notice: Notice) {
++		self.push("settle", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::settle(&*self.inner, notice);
++	}
++	fn release(&self, notice: Notice) {
++		self.push("release", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::release(&*self.inner, notice);
++	}
++	fn park(&self, notice: Notice) {
++		self.push("park", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::park(&*self.inner, notice);
++	}
++	fn refuse(&self, account: u64) {
++		Reserve::refuse(&*self.inner, account);
++	}
++	fn begin_pull(&self, account: u64) -> bool {
++		Reserve::begin_pull(&*self.inner, account)
++	}
++	fn end_pull(&self, account: u64) {
++		Reserve::end_pull(&*self.inner, account);
++	}
++	fn session_pull(&self, account: u64, held: bool) {
++		Reserve::session_pull(&*self.inner, account, held);
++	}
++}
++
++/// FetchServe delivers 8 of 32 payload bytes, then the requester FINs.
++/// The book moves only through these callbacks. The other owner is a second book.
++pub fn partial_fetch_cancel() {
++	let owner = Arc::new(Trace::new(64));
++	let other = Arc::new(Trace::new(8));
++	kio::clock::sim::run(crate::lite::drive_partial_fetch(
++		owner.clone(),
++		other.clone(),
++	));
++	assert_eq!(owner.rows("reserve"), vec![
++		(0, 32, Flow::Ingress),
++		(2, 32, Flow::Egress),
++	]);
++	assert_eq!(owner.rows("commit"), vec![(0, 32, Flow::Ingress)]);
++	assert_eq!(owner.rows("settle"), vec![(2, 8, Flow::Egress)]);
++	assert_eq!(owner.rows("release"), vec![(2, 24, Flow::Egress)]);
++	assert!(owner.rows("park").is_empty(), "park {:?}", owner.rows("park"));
++	assert_eq!(owner.inner.committed(), 32);
++	assert_eq!(owner.inner.settled(), 8);
++	assert_eq!(owner.inner.released(), 24);
++	assert_eq!(owner.inner.debt(), 0);
++	assert_eq!(owner.inner.flow_committed(Flow::Ingress), 32);
++	assert_eq!(owner.inner.flow_committed(Flow::Egress), 0);
++	assert_eq!(owner.inner.ops(), 0, "the fetch pull returned to zero");
++	let pull = owner.inner.events();
++	assert_eq!(pull.len(), 2, "fetch session pull {pull:?}");
++	assert_eq!(pull[0].0, pull[1].0);
++	assert!(pull[0].1 && !pull[1].1, "fetch pull did not close {pull:?}");
++	owner.inner.assert_settled_books();
++
++	assert_eq!(other.rows("reserve"), vec![
++		(0, 4, Flow::Ingress),
++		(2, 4, Flow::Egress),
++	]);
++	assert_eq!(other.rows("commit"), vec![(0, 4, Flow::Ingress)]);
++	assert_eq!(other.rows("settle"), vec![(2, 4, Flow::Egress)]);
++	assert!(other.rows("release").is_empty(), "{:?}", other.rows("release"));
++	assert!(other.rows("park").is_empty(), "{:?}", other.rows("park"));
++	assert_eq!(other.inner.committed(), 4);
++	assert_eq!(other.inner.settled(), 4);
++	assert_eq!(other.inner.released(), 0);
++	assert_eq!(other.inner.debt(), 0);
++	assert_eq!(other.inner.ops(), 0);
++	let other_pull = other.inner.events();
++	assert_eq!(other_pull.len(), 2, "other pull {other_pull:?}");
++	assert_eq!(other_pull[0].0, other_pull[1].0);
++	assert!(other_pull[0].1 && !other_pull[1].1);
++	other.inner.assert_settled_books();
++	println!("partial-fetch ingress_committed=32 egress_settled=8 egress_released=24 debt=0 other_committed=4 other_settled=4 pull_edges=1");
++}
+--- a/rs/moq-net/Cargo.toml
++++ b/rs/moq-net/Cargo.toml
+@@ -22,7 +22,7 @@
+ # methods and explicit-time model drivers stay available without it.
+ async = ["dep:futures", "kio/async", "kio/runtime"]
+ # Scratch-only. Builds `hook_stream`, which drives a registry-free observer. Not a product feature.
+-hook-spike = ["async"]
++hook-spike = ["async", "kio/sim"]
+ 
+ # Exposes the wire codecs to the `fuzz/` harness and the announce, codec, path, varint, frame, and canonical storage benches,
+ # session views of an origin to the viewers bench, the lite publisher's run loop to the
+@@ -49,6 +49,10 @@
+ name = "model_chunk"
+ required-features = ["hook-spike"]
+ 
++[[bin]]
++name = "partial_fetch"
++required-features = ["hook-spike"]
++
+ [dependencies]
+ arrayvec = "0.7"
+ bytes = { workspace = true }
+--- a/rs/moq-net/src/transport/boxed.rs
++++ b/rs/moq-net/src/transport/boxed.rs
+@@ -273,7 +273,7 @@
+ 
+ impl SendStream {
+ 	/// Box a stream, keeping its own send-group type behind the boundary.
+-	#[cfg(test)]
++	#[cfg(any(test, feature = "hook-spike"))]
+ 	pub(crate) fn new(stream: impl poll::SendStream<Group: Send + Sync, Offset: Send + Sync> + Send + Sync) -> Self {
+ 		Self(Sender::Own(Box::new(stream)))
+ 	}
+@@ -447,7 +447,7 @@
+ 
+ impl RecvStream {
+ 	/// Box a stream outside any session, which therefore never pauses.
+-	#[cfg(test)]
++	#[cfg(any(test, feature = "hook-spike"))]
+ 	pub(crate) fn new(stream: impl poll::RecvStream + Send + Sync) -> Self {
+ 		Self::budgeted(stream, Weak::<Shared<super::memory::Session>>::new())
+ 	}
+--- a/rs/moq-net/src/bin/partial_fetch.rs
++++ b/rs/moq-net/src/bin/partial_fetch.rs
+@@ -0,0 +1,3 @@
++fn main() {
++	moq_net::hook_spike::partial_fetch_cancel();
++}
