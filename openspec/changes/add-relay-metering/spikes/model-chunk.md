@@ -19,6 +19,8 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 
 7. Reachable post-reserve `write_frame` abort: `7b15454a`, now narrowly accepted in [review7b15454a](../reviews/review7b15454a.md). One ingress reserve of 8 at range 0, one release of the same 8-byte permit, commit 0, debt 0. The second write returns Cancel before reserve; independent owner B commits 4 and releases 0. Local model seam only; no next_index race, FETCH or WebTransport SETUP claim. Landing alone was not acceptance.
 
+8. Iroh payload weak-abort: `8e1c1600`, narrowly accepted in [review8e1c1600](../reviews/review8e1c1600.md). Negotiated loopback lite-06 closes only the refused reader with Cancel; A publisher and both B sessions remain open, B receives 32 bytes. Setup/pull cleanup deltas are once-only. A reconnect receives cached 0xA5 then newly produced 0xB6 after disarm. No public-network, full-ledger or datagram-composition claim.
+
 ## Source invariants
 
 - `frame::Producer::write` reserves the chunk that is about to be stored, at the byte offset already written. It does not reserve the declared size. `Error::WrongSize` returns before that reserve when the chunk is longer than `remaining`.
@@ -32,7 +34,6 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 ## Still open
 
 - Negotiated datagram transport failure or size rejection across a verified owner reader, with reservation, commit, release, and unaffected traffic. Do not repeat `c6cc42da`.
-- Iroh payload weak-abort: landed in [iroh-quota-abort.md](iroh-quota-abort.md). One reader closes. The same owner's publisher and the other owner's reader stay up, and the other reader receives 32 new bytes. A later reader on the refused owner connects after the book allows the size. Do not rerun it as a new proof.
 - Export, debt retention bounds, and enforcement. Not started. Full feasibility is not accepted.
 
 ## This slice
