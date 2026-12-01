@@ -1099,9 +1099,14 @@ async fn datagram_only_marker_after_relay_stream_teardown() {
     let marked = tokio::time::timeout(Duration::from_secs(2), live.recv()).await;
     let counts = moq_net::demand_watch::counts();
     let snap = moq_net::demand_watch::snapshot();
+    let notes = moq_net::demand_watch::route_notes();
+    // sent: publisher send_datagram Ok. dropped: publisher oversize or send not-ok.
+    // unrouted: datagram_target None. notes cover decode, bounds, and insert.
+    // None of those is proof the held consumer observed the byte.
+    eprintln!("marker_boundary counts={counts:?} expected_payload=0xE1 notes={notes:?}");
     let payload = match marked {
         Ok(Ok(Some(datagram))) => datagram.payload,
-        other => panic!("marker missing while the datagram request stayed live: recv={other:?} counts={counts:?} snap={snap:?}"),
+        other => panic!("marker missing while the datagram request stayed live: recv={other:?} counts={counts:?} snap={snap:?} expected_payload=[0xE1] notes={notes:?}"),
     };
     assert_eq!(payload.as_ref(), &[0xE1], "counts={counts:?}");
     assert_eq!(world.book.begins(world.id_a), 1);
