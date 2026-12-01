@@ -1,0 +1,278 @@
+--- a/rs/moq-net/src/lite/subscriber.rs	2026-11-30 21:01:02
++++ b/rs/moq-net/src/lite/subscriber.rs	2026-11-30 21:01:02
+@@ -895,18 +895,50 @@
+ 			producer.finish();
+ 		}
+ 		for (key, producer) in ends.shared {
+-			let mut shared = self.legacy_datagrams.lock();
+-			if shared.get(&key).is_some_and(|entry| entry.producer.is_clone(&producer)) {
+-				shared.remove(&key);
+-				drop(shared);
+-				self.drop_pending(producer.track_token(), "cancel");
+-			} else {
+-				drop(shared);
+-			}
++			self.release_legacy(&key, &producer);
+ 			producer.finish();
++		}
++	}
++
++	/// Install `producer` at `key`. A different producer that held the name loses its
++	/// raw queue once. The same producer keeps its queue, and a confirmed install
++	/// flushes that queue at the answered scale.
++	fn install_legacy(
++		&self,
++		key: (Path, String),
++		producer: &datagram::Producer,
++		timescale: Option<Timescale>,
++		provisional: bool,
++	) {
++		let displaced = self.legacy_datagrams.lock().insert(
++			key,
++			DatagramEntry {
++				producer: producer.clone(),
++				timescale,
++				provisional,
++			},
++		);
++		if let Some(old) = displaced
++			&& !old.producer.is_clone(producer)
++		{
++			self.drop_pending(old.producer.track_token(), "replace");
+ 		}
++		if !provisional {
++			self.flush_pending(producer, timescale);
++		}
+ 	}
+ 
++	/// Drop this producer's raw queue. Remove the name only when this producer still
++	/// owns it, so a replacement's route stays.
++	fn release_legacy(&self, key: &(Path, String), producer: &datagram::Producer) {
++		let mut shared = self.legacy_datagrams.lock();
++		if shared.get(key).is_some_and(|entry| entry.producer.is_clone(producer)) {
++			shared.remove(key);
++		}
++		drop(shared);
++		self.drop_pending(producer.track_token(), "cancel");
++	}
++
+ 	/// Decode one datagram body and hand it to the datagram track it was sent for, or return
+ 	/// the Subscribe ID it names when that subscription has no datagram track: one unknown,
+ 	/// ended, or not yet answered.
+@@ -3122,28 +3154,19 @@
+ 	/// lite-05/06 millisecond answer of a scale-less track, flushes that queue into this
+ 	/// same producer.
+ 	fn register_shared(&self, producer: &datagram::Producer, timescale: Option<Timescale>, provisional: bool) {
+-		self.subscriber.legacy_datagrams.lock().insert(
++		self.subscriber.install_legacy(
+ 			(self.path.clone(), producer.name().to_string()),
+-			DatagramEntry {
+-				producer: producer.clone(),
+-				timescale,
+-				provisional,
+-			},
++			producer,
++			timescale,
++			provisional,
+ 		);
+-		if !provisional {
+-			self.subscriber.flush_pending(producer, timescale);
+-		}
+ 	}
+ 
+ 	/// Stop routing to `producer`, unless another track took the name since.
++	/// This producer's queue is released either way.
+ 	fn unregister_shared(&self, producer: &datagram::Producer) {
+-		let mut shared = self.subscriber.legacy_datagrams.lock();
+ 		let key = (self.path.clone(), producer.name().to_string());
+-		if shared.get(&key).is_some_and(|entry| entry.producer.is_clone(producer)) {
+-			shared.remove(&key);
+-			drop(shared);
+-			self.subscriber.drop_pending(producer.track_token(), "cancel");
+-		}
++		self.subscriber.release_legacy(&key, producer);
+ 	}
+ 
+ 	/// Yield to the driver once the route is registered, so it routes the datagrams it held
+@@ -10237,6 +10260,7 @@
+ 		}
+ 		assert!(track.closed().now_or_never().is_none());
+ 	}
++
+ }
+ 
+ /// The ranges a SUBSCRIBE carries for `subscription`, without the empty ones.
+@@ -11593,14 +11617,7 @@
+ 			.create_unlisted_datagrams(serve.name.as_str(), info)
+ 			.ok()?;
+ 		let key = (serve.path.clone(), serve.name.clone());
+-		serve.subscriber.legacy_datagrams.lock().insert(
+-			key.clone(),
+-			DatagramEntry {
+-				producer: producer.clone(),
+-				timescale: info.timescale,
+-				provisional: false,
+-			},
+-		);
++		serve.subscriber.install_legacy(key.clone(), &producer, info.timescale, false);
+ 		Some(Self {
+ 			subscriber: serve.subscriber.clone(),
+ 			key,
+@@ -11624,14 +11641,7 @@
+ 				.push((self.key.clone(), producer));
+ 			return;
+ 		};
+-		let mut shared = self.subscriber.legacy_datagrams.lock();
+-		if shared
+-			.get(&self.key)
+-			.is_some_and(|entry| entry.producer.is_clone(&producer))
+-		{
+-			shared.remove(&self.key);
+-		}
+-		drop(shared);
++		self.subscriber.release_legacy(&self.key, &producer);
+ 		producer.abort(err);
+ 	}
+ }
+@@ -13732,6 +13742,100 @@
+ 				}
+ 				FetchRunState::Done => return Poll::Ready(()),
+ 			}
++		}
++	}
++}
++
++fn scratch_subscriber() -> Subscriber {
++	let (local, _peer) = crate::transport::memory::pair(Default::default());
++	let (origin, driver) = origin::Producer::new(origin::Config::new(std::num::NonZeroU64::new(1).unwrap()));
++	std::mem::forget(driver);
++	let (_handle, protocol) = crate::goaway::Handle::new(false);
++	Subscriber::new(SubscriberConfig {
++		runtime: crate::time::Deadlines::new(kio::clock::now()),
++		session: crate::driver::Transport::new(local),
++		origin,
++		recv_bandwidth: None,
++		version: Version::Lite06,
++		peer_setup: lite::PeerSetup::new(false, crate::transport::Address::Setup),
++		peer_node: None,
++		cost: None,
++		going_away: protocol.going_away,
++		auth: crate::auth::Link::new(false),
++	})
++}
++
++fn hold_raw(subscriber: &Subscriber, producer: &datagram::Producer, byte: u8) {
++	subscriber.hold_provisional(
++		producer.track_token(),
++		bytes::Bytes::from(vec![byte]),
++		crate::demand_watch::RouteNote::raw("pending", 1, vec![byte]),
++	);
++}
++
++/// A replacement keeps the new name and releases the old queue at once.
++/// Filling the session, then replacing one route, admits another datagram
++/// without waiting for the deadline.
++pub(crate) fn replaced_route_releases_its_queue_and_keeps_the_new_one() {
++	let subscriber = scratch_subscriber();
++	let path = Path::from_static("room");
++	let mut olds = Vec::new();
++	for index in 0..8 {
++		let producer = datagram::standalone(&format!("lane-{index}"));
++		subscriber.install_legacy((path.clone(), producer.name().to_string()), &producer, None, true);
++		for slot in 0..4 {
++			hold_raw(&subscriber, &producer, (index * 4 + slot) as u8);
+ 		}
++		olds.push(producer);
+ 	}
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT);
++	let blocked = datagram::standalone("blocked");
++	subscriber.install_legacy((path.clone(), blocked.name().to_string()), &blocked, None, true);
++	hold_raw(&subscriber, &blocked, 0xFF);
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT, "the session ceiling held");
++
++	let old = olds[0].clone();
++	let old_token = old.track_token();
++	let replacement = datagram::standalone(old.name());
++	let new_token = replacement.track_token();
++	assert_ne!(old_token, new_token);
++	subscriber.install_legacy(
++		(path.clone(), old.name().to_string()),
++		&replacement,
++		Some(Timescale::MICRO),
++		true,
++	);
++	assert!(subscriber.pending.lock().by_token.get(&old_token).is_none());
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT - PENDING_ROUTE_COUNT);
++	let key = (path.clone(), old.name().to_string());
++	assert!(subscriber.legacy_datagrams.lock().get(&key).unwrap().producer.is_clone(&replacement));
++	for _ in 0..PENDING_ROUTE_COUNT {
++		hold_raw(&subscriber, &replacement, 0xB2);
++	}
++	assert_eq!(subscriber.pending.lock().by_token.get(&new_token).map(|queue| queue.len()), Some(4));
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT);
++	subscriber.release_legacy(&key, &old);
++	assert!(subscriber.legacy_datagrams.lock().get(&key).unwrap().producer.is_clone(&replacement));
++	assert_eq!(subscriber.pending.lock().by_token.get(&new_token).map(|queue| queue.len()), Some(4));
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT);
++	subscriber.release_legacy(&key, &replacement);
++	assert!(subscriber.legacy_datagrams.lock().get(&key).is_none());
++	assert!(subscriber.pending.lock().by_token.get(&new_token).is_none());
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT - PENDING_ROUTE_COUNT);
++
++	let again = datagram::standalone("again");
++	subscriber.install_legacy((path.clone(), again.name().to_string()), &again, None, true);
++	hold_raw(&subscriber, &again, 0xB3);
++	assert_eq!(
++		subscriber.pending.lock().by_token.get(&again.track_token()).map(|queue| queue.len()),
++		Some(1)
++	);
++
++	let same = datagram::standalone("same");
++	subscriber.install_legacy((path.clone(), same.name().to_string()), &same, None, true);
++	hold_raw(&subscriber, &same, 0xB4);
++	let before = subscriber.pending.lock().count;
++	subscriber.install_legacy((path, same.name().to_string()), &same, Some(Timescale::MILLI), false);
++	assert!(subscriber.pending.lock().by_token.get(&same.track_token()).is_none());
++	assert_eq!(subscriber.pending.lock().count, before - 1);
+ }
+--- a/rs/moq-net/src/model/datagram.rs	2026-11-30 21:01:02
++++ b/rs/moq-net/src/model/datagram.rs	2026-11-30 21:01:02
+@@ -125,6 +125,11 @@
+ 	}
+ }
+ 
++/// A datagram track outside a broadcast, for the scratch route-replacement proof.
++pub(crate) fn standalone(name: &str) -> Producer {
++	Producer::new(name.into(), Some(Info::default()))
++}
++
+ #[derive(Default)]
+ struct State {
+ 	// `None` while a request waits for a handler to accept it.
+--- a/rs/moq-net/src/lite/mod.rs	2026-11-30 21:01:02
++++ b/rs/moq-net/src/lite/mod.rs	2026-11-30 21:01:02
+@@ -51,6 +51,10 @@
+ mod tracks;
+ mod version;
+ 
++pub fn replaced_route_releases_its_queue_and_keeps_the_new_one() {
++	subscriber::replaced_route_releases_its_queue_and_keeps_the_new_one();
++}
++
+ pub use announce::*;
+ pub use auth::*;
+ pub(crate) use compress::*;
+--- a/rs/moq-net/src/lib.rs	2026-11-30 21:01:02
++++ b/rs/moq-net/src/lib.rs	2026-11-30 21:01:02
+@@ -136,6 +136,11 @@
+ #[cfg(feature = "async")]
+ pub mod session;
+ pub mod demand_watch;
++
++/// Scratch proof that replacing a datagram route releases the displaced queue.
++pub fn replaced_route_releases_its_queue_and_keeps_the_new_one() {
++	lite::replaced_route_releases_its_queue_and_keeps_the_new_one();
++}
+ pub mod stats;
+ #[cfg(feature = "hook-spike")]
+ pub mod hook_spike;

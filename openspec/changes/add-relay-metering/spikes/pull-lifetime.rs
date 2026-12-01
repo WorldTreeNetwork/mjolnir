@@ -1410,9 +1410,35 @@ async fn timed_pending_deadline_drops() {
         tokio::task::yield_now().await;
     }
     moq_net::demand_watch::release_metadata_gate();
-    let late = tokio::time::timeout(Duration::from_millis(400), live.recv()).await;
-    assert!(late.is_err() || matches!(late, Ok(Ok(None)) | Ok(Err(_))), "dropped datagram was delivered: {late:?}");
+    let scale_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let info = live.info().await.expect("late info");
+        if info.timescale == Some(scale) {
+            break;
+        }
+        if std::time::Instant::now() >= scale_deadline {
+            panic!("the held consumer never observed the answered scale: {info:?}");
+        }
+        tokio::task::yield_now().await;
+    }
+    let fresh = moq_net::Timestamp::new(3_000, moq_net::Timescale::MILLI).expect("3s");
+    grams.append(fresh, &[0xC6]).expect("fresh after the expired queue");
+    let got = tokio::time::timeout(Duration::from_secs(2), live.recv())
+        .await
+        .expect("a later datagram did not arrive on the held consumer")
+        .expect("recv")
+        .expect("datagram");
+    assert_eq!(got.payload.as_ref(), &[0xC6]);
+    assert_ne!(got.payload.as_ref(), &[0xC5]);
+    assert_eq!(got.timestamp.scale(), Some(scale));
+    assert_eq!(got.timestamp.value(), 3_000_000);
+    assert_ne!(got.timestamp.value(), got.sequence);
     let _ = reader;
+}
+
+#[test]
+fn replaced_route_releases_its_queue_and_keeps_the_new_one() {
+    moq_net::replaced_route_releases_its_queue_and_keeps_the_new_one();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]

@@ -79,6 +79,23 @@ Framework, one offline job, existing `/tmp/moq-hook-target`, rustc 1.98.1, `CARG
 - fixture `78cfc19ff50132167f032287e5c247a046a54c25effd2d81dc58e1b30e661f71`
 - guard unchanged `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`
 
+## Replacing a route releases the old queue
+
+Review `0924b776` accepts the early MICRO delivery and sends back route replacement. `moq-4a6f52248-datagram-route-replace.patch` applies `-p1` after the pending patch. Both legacy inserts, `register_shared` and `SharedDatagrams::new`, go through one install. A different producer at that name releases the displaced token's raw queue once (`replace`). The same producer is flushed, not discarded. Cancelling or ending a producer always releases that producer's own queue, and removes the name only when that producer still owns it.
+
+The session ceiling stays 32 datagrams. `replaced_route_releases_its_queue_and_keeps_the_new_one` fills it, drops one more, then installs a new producer on a full route. The old token's four datagrams leave the counters at once. The new route still holds four after the old producer is released. A same-producer confirmed install flushes its own queue. No deadline wait. The fixture calls that function on the patched library. `moq-net`'s own `cfg(test)` harness does not build in this workspace (`AbortSlot::fire` in `stats.rs`), so this job does not compile it.
+
+`timed_pending_deadline_drops` still waits for `pending_drop` / `deadline` before the answer, which is the armed session clock. After release it requires the same consumer's timescale to become `MICRO` and requires a later payload `0xC6` at wire `3_000_000`. The expired `0xC5` payload is not that datagram. A closed subscribe is not a pass.
+
+Pending patch and guard bytes stay as reviewed. Not a full gate and not a pin move.
+
+The first Framework attempt `2026-12-01T04:55:51Z`–`04:56:29Z` compiled the five queue tests (`TEST_STATUS=0`) and did not compile the replacement proof: `cargo test -p moq-net --lib` from the relay workspace returned `LIB_STATUS=101` because `moq-net` is not a workspace member. The next attempt `04:56:52Z`–`04:57:21Z` compiled that library from `/tmp/moq-admit` and stopped on `stats.rs` `AbortSlot::fire` under `cfg(test)`. The proof then moved into the library the relay already builds. `04:59:38Z`–`04:59:40Z` was `CARGO_STATUS=101` because that body used `time::sim`, `Info::produce`, and `GoingAway::default`, which exist only under `cfg(test)`. A patch built from the local tree missed `pull-proof` context in `datagram.rs` and `lib.rs` and was `PATCH_FAIL`. The proof now uses `Deadlines::new`, `datagram::standalone`, and `goaway::Handle::new`.
+
+Framework, one offline job, existing `/tmp/moq-hook-target`, rustc 1.98.1, `CARGO_BUILD_JOBS=1`, `--offline`. Six filters. `CARGO_BEGIN 2026-12-01T05:03:06Z`, `CARGO_END 2026-12-01T05:06:48Z`, `CARGO_STATUS=0`. 6 passed, 0.31s, 14 filtered. Slot released `2026-12-01T05:06:48Z`. Guard still `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`. Pending patch still `e6586bbcb44350caa0713b0c75aa1423660bf48e5c218d628f8296d6e07dd643`.
+
+- replace patch `2e6b2260e6955f3a02b1e18f8f7b44644d5cea2f96a01187746cd06b20145f5e`
+- fixture `39c504ce037d2bfc1e0b12579e8667eb9c8f4ddfedfe13642cad4761a5e982c3`
+
 ## Datagram-only SubscribeServe guard
 
 Review `ce43705e` accepts the held-query gap in `01bb4b09`. This successor is the R3 guard. `moq-4a6f52248-datagram-guard.patch` applies `-p1` after the frozen resolving-hold patch. `SubscribeServe::datagrams` is the one constructor for the Pending and NotFound fallbacks. It calls `admit_pull` before `poll_info`, `poll_recv`, or `DatagramSend`. `Refused` returns `Error::Unauthorized` and does not build the state. `Held` stays in the state until that request drops. A combined stream subscription still uses `LegacyDatagrams` and does not take a second pull. `HeldDatagrams` is not admitted.
