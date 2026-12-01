@@ -1,0 +1,770 @@
+LOOP_BEGIN 2026-12-01T16:59:22Z
+     Locking 19 packages to latest compatible versions
+      Adding hang v0.21.11 (/tmp/moq-r4-repair/rs/hang)
+      Adding kio v0.6.2 (/tmp/moq-r4-repair/rs/kio)
+      Adding kio-macros v0.1.0 (/tmp/moq-r4-repair/rs/kio/macros)
+      Adding moq-auth v0.2.1 (/tmp/moq-r4-repair/rs/moq-auth)
+      Adding moq-congestion v0.1.0 (/tmp/moq-r4-repair/rs/moq-congestion)
+      Adding moq-crypto v0.0.11 (/tmp/moq-r4-repair/rs/moq-crypto)
+      Adding moq-json v0.5.8 (/tmp/moq-r4-repair/rs/moq-json)
+      Adding moq-loc v0.2.19 (/tmp/moq-r4-repair/rs/moq-loc)
+      Adding moq-msf v0.5.1 (/tmp/moq-r4-repair/rs/moq-msf)
+      Adding moq-mux v0.10.11 (/tmp/moq-r4-repair/rs/moq-mux)
+      Adding moq-net v0.3.10 (/tmp/moq-r4-repair/rs/moq-net)
+      Adding moq-pattern v0.1.2 (/tmp/moq-r4-repair/rs/moq-pattern)
+      Adding moq-quic v0.1.0 (/tmp/moq-r4-repair/rs/moq-quic)
+      Adding moq-relay v0.17.2 (/tmp/moq-r4-repair/rs/moq-relay)
+      Adding moq-sock v0.2.0 (/tmp/moq-r4-repair/rs/moq-sock)
+      Adding moq-stats v0.2.12 (/tmp/moq-r4-repair/rs/moq-stats)
+      Adding moq-tokio v0.19.23 (/tmp/moq-r4-repair/rs/moq-tokio)
+      Adding moq-uring v0.0.12 (/tmp/moq-r4-repair/rs/moq-uring)
+      Adding qmux v0.7.0 (/tmp/moq-r4-repair/rs/qmux)
+   Compiling kio-macros v0.1.0 (/tmp/moq-r4-repair/rs/kio/macros)
+   Compiling kio v0.6.2 (/tmp/moq-r4-repair/rs/kio)
+   Compiling moq-pattern v0.1.2 (/tmp/moq-r4-repair/rs/moq-pattern)
+   Compiling moq-net v0.3.10 (/tmp/moq-r4-repair/rs/moq-net)
+warning: method `ended` is never used
+   --> /tmp/moq-r4-repair/rs/moq-net/src/coding/writer.rs:446:5
+    |
+371 | impl<O> Billing<O> {
+    | ------------------ method in this implementation
+...
+446 |     fn ended(&self) -> bool {
+    |        ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `into_terminal` is never used
+   --> /tmp/moq-r4-repair/rs/moq-net/src/coding/writer.rs:523:9
+    |
+519 | impl<S: crate::transport::poll::SendStream, V> Writer<S, V> {
+    | ----------------------------------------------------------- method in this implementation
+...
+523 |     pub fn into_terminal(mut self) -> Terminal<S> {
+    |            ^^^^^^^^^^^^^
+
+warning: struct `Terminal` is never constructed
+   --> /tmp/moq-r4-repair/rs/moq-net/src/coding/writer.rs:537:12
+    |
+537 | pub struct Terminal<S: crate::transport::poll::SendStream> {
+    |            ^^^^^^^^
+
+warning: method `poll` is never used
+   --> /tmp/moq-r4-repair/rs/moq-net/src/coding/writer.rs:549:9
+    |
+545 | impl<S: crate::transport::poll::SendStream> Terminal<S> {
+    | ------------------------------------------------------- method in this implementation
+...
+549 |     pub fn poll(&mut self, waiter: &kio::Waiter) -> Poll<bool> {
+    |            ^^^^
+
+warning: fields `pull` and `lease` are never read
+    --> /tmp/moq-r4-repair/rs/moq-net/src/lite/publisher.rs:2450:3
+     |
+2441 |     Datagrams {
+     |     --------- fields in this variant
+...
+2450 |         pull: Option<std::sync::Arc<crate::stats::Pull>>,
+     |         ^^^^
+2451 |         /// Relay-observed identity of this datagram request. Drop is its teardown.
+2452 |         lease: crate::demand_watch::Lease,
+     |         ^^^^^
+
+warning: field `lease` is never read
+    --> /tmp/moq-r4-repair/rs/moq-net/src/lite/publisher.rs:5072:2
+     |
+5033 | struct TrackRun {
+     |        -------- field in this struct
+...
+5072 |     lease: crate::demand_watch::Lease,
+     |     ^^^^^
+
+warning: associated function `observed` is never used
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:1574:16
+     |
+1573 | impl Receipt {
+     | ------------ associated function in this implementation
+1574 |     pub(crate) fn observed(
+     |                   ^^^^^^^^
+
+warning: function `model_held` is never used
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:1747:15
+     |
+1747 | pub(crate) fn model_held() -> bool {
+     |               ^^^^^^^^^^
+
+warning: fields `began` and `edged` are never read
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:1837:26
+     |
+1837 |     Admitting { epoch: u64, began: bool, edged: bool },
+     |     ---------               ^^^^^        ^^^^^
+     |     |
+     |     fields in this variant
+
+warning: method `frame` is never used
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:3282:16
+     |
+3272 | impl Delivery {
+     | ------------- method in this implementation
+...
+3282 |     pub(crate) fn frame(&mut self, start: u64, size: u64) {
+     |                   ^^^^^
+
+warning: method `pulling` is never used
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:3565:16
+     |
+3453 | impl Scope {
+     | ---------- method in this implementation
+...
+3565 |     pub(crate) fn pulling(&self) -> Result<Subscription, crate::Error> {
+     |                   ^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:19:2
+   |
+19 |     pub kind: &'static str,
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: the lint level is defined here
+  --> /tmp/moq-r4-repair/rs/moq-net/src/lib.rs:76:9
+   |
+76 | #![warn(missing_docs)]
+   |         ^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:20:2
+   |
+20 |     pub id: u64,
+   |     ^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:21:2
+   |
+21 |     pub name: String,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:22:2
+   |
+22 |     pub arm: &'static str,
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:23:2
+   |
+23 |     pub track_token: usize,
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:24:2
+   |
+24 |     pub sequence: u64,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:25:2
+   |
+25 |     pub wire_timestamp: u64,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:26:2
+   |
+26 |     pub info_scale: String,
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:27:2
+   |
+27 |     pub route_scale: String,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:28:2
+   |
+28 |     pub payload: Vec<u8>,
+   |     ^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:29:2
+   |
+29 |     pub raw_len: usize,
+   |     ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:30:2
+   |
+30 |     pub raw_prefix: Vec<u8>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:31:2
+   |
+31 |     pub error: String,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:51:1
+   |
+51 | pub struct LiveRequest {
+   | ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:52:2
+   |
+52 |     pub id: u64,
+   |     ^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:53:2
+   |
+53 |     pub name: String,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:57:1
+   |
+57 | pub struct DemandSnap {
+   | ^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:58:2
+   |
+58 |     pub datagrams: Vec<LiveRequest>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:59:2
+   |
+59 |     pub streams: Vec<LiveRequest>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:63:1
+   |
+63 | pub struct WireCounts {
+   | ^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:64:2
+   |
+64 |     pub sent: u64,
+   |     ^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:65:2
+   |
+65 |     pub dropped: u64,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:66:2
+   |
+66 |     pub unrouted: u64,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+   --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:196:1
+    |
+196 | pub fn route_notes() -> Vec<RouteNote> {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+   --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:210:1
+    |
+210 | pub fn clear_notes() {
+    | ^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+   --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:231:1
+    |
+231 | pub fn set_pending_deadline(deadline: Duration) {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+   --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:241:1
+    |
+241 | pub fn release_metadata_gate() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+   --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:269:1
+    |
+269 | pub fn snapshot() -> DemandSnap {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+   --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:273:1
+    |
+273 | pub fn reset_counts() {
+    | ^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+   --> /tmp/moq-r4-repair/rs/moq-net/src/demand_watch.rs:279:1
+    |
+279 | pub fn counts() -> WireCounts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:1601:2
+     |
+1601 |     pub fn account(&self) -> u64 {
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:1605:2
+     |
+1605 |     pub fn range(&self) -> u64 {
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:1609:2
+     |
+1609 |     pub fn flow(&self) -> Flow {
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:1613:2
+     |
+1613 |     pub fn len(&self) -> u64 {
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:1617:2
+     |
+1617 |     pub fn generation(&self) -> u64 {
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:1654:2
+     |
+1654 |     pub fn len(&self) -> u64 {
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct
+    --> /tmp/moq-r4-repair/rs/moq-net/src/stats.rs:3047:1
+     |
+3047 | pub struct Meter {
+     | ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:14:1
+   |
+14 | pub struct Built {
+   | ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:15:5
+   |
+15 |     pub request: u64,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:16:5
+   |
+16 |     pub path: String,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:17:5
+   |
+17 |     pub side: &'static str,
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:18:5
+   |
+18 |     pub tracked: bool,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:19:5
+   |
+19 |     pub dialer: bool,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:20:5
+   |
+20 |     pub peer: String,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:21:5
+   |
+21 |     pub conn: String,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:25:1
+   |
+25 | pub struct HandoffRow {
+   | ^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:26:5
+   |
+26 |     pub id: u64,
+   |     ^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:27:5
+   |
+27 |     pub request: u64,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:28:5
+   |
+28 |     pub path: String,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:29:5
+   |
+29 |     pub side: &'static str,
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:30:5
+   |
+30 |     pub tracked: bool,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:31:5
+   |
+31 |     pub dialer: bool,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:32:5
+   |
+32 |     pub peer: String,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:33:5
+   |
+33 |     pub conn: String,
+   |     ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:34:5
+   |
+34 |     pub account: Option<u64>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:35:5
+   |
+35 |     pub slot: Option<u32>,
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:36:5
+   |
+36 |     pub permit_tracked: Option<bool>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:37:5
+   |
+37 |     pub outcome: &'static str,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct field
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:38:5
+   |
+38 |     pub dropped: bool,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:50:1
+   |
+50 | pub fn alloc_handoff(built: Built) -> u64 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:81:1
+   |
+81 | pub fn handoff_rows() -> Vec<HandoffRow> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-net/src/datagram_compose.rs:90:1
+   |
+90 | pub fn arm_next_handoff() {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `moq-net` (lib) generated 73 warnings
+   Compiling moq-crypto v0.0.11 (/tmp/moq-r4-repair/rs/moq-crypto)
+   Compiling moq-json v0.5.8 (/tmp/moq-r4-repair/rs/moq-json)
+   Compiling moq-congestion v0.1.0 (/tmp/moq-r4-repair/rs/moq-congestion)
+   Compiling moq-sock v0.2.0 (/tmp/moq-r4-repair/rs/moq-sock)
+   Compiling moq-quic v0.1.0 (/tmp/moq-r4-repair/rs/moq-quic)
+   Compiling qmux v0.7.0 (/tmp/moq-r4-repair/rs/qmux)
+   Compiling moq-tokio v0.19.23 (/tmp/moq-r4-repair/rs/moq-tokio)
+   Compiling moq-transport-iroh v0.1.0 (https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0)
+   Compiling moq-ext-access v0.1.0 (https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0)
+   Compiling hang v0.21.11 (/tmp/moq-r4-repair/rs/hang)
+   Compiling moq-loc v0.2.19 (/tmp/moq-r4-repair/rs/moq-loc)
+   Compiling moq-msf v0.5.1 (/tmp/moq-r4-repair/rs/moq-msf)
+   Compiling moq-relay v0.17.2 (/tmp/moq-r4-repair/rs/moq-relay)
+   Compiling moq-mux v0.10.11 (/tmp/moq-r4-repair/rs/moq-mux)
+   Compiling moq-uring v0.0.12 (/tmp/moq-r4-repair/rs/moq-uring)
+   Compiling moq-auth v0.2.1 (/tmp/moq-r4-repair/rs/moq-auth)
+   Compiling moq-stats v0.2.12 (/tmp/moq-r4-repair/rs/moq-stats)
+warning: missing documentation for an enum
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:11:1
+   |
+11 | pub enum AdmitFail {
+   | ^^^^^^^^^^^^^^^^^^
+   |
+note: the lint level is defined here
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/lib.rs:13:9
+   |
+13 | #![warn(missing_docs)]
+   |         ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:12:2
+   |
+12 |     SessionsFull,
+   |     ^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:13:2
+   |
+13 |     Other,
+   |     ^^^^^
+
+warning: missing documentation for a trait
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:16:1
+   |
+16 | pub trait SetupHold: Send {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:17:2
+   |
+17 |     fn admitted(&mut self) -> Result<(), ()> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a type alias
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:26:1
+   |
+26 | pub type AdmitRoot = Arc<dyn Fn(&str) -> Result<Box<dyn SetupHold>, AdmitFail> + Send + Sync>;
+   | ^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:32:1
+   |
+32 | pub fn no_hold() -> Box<dyn SetupHold> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:47:1
+   |
+47 | pub fn report_held() -> bool {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:51:1
+   |
+51 | pub fn clear_report_held() {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:55:1
+   |
+55 | pub fn set_report_hook(hook: Arc<dyn Fn() + Send + Sync>) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:70:1
+   |
+70 | pub fn report_pause_watch() -> tokio::sync::watch::Receiver<bool> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/setup_hold.rs:74:1
+   |
+74 | pub fn release_report_pause() {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a struct
+   --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:157:1
+    |
+157 | pub struct Slots {
+    | ^^^^^^^^^^^^^^^^
+
+warning: missing documentation for an associated function
+   --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:163:2
+    |
+163 |     pub fn from_env() -> Arc<Self> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:178:2
+    |
+178 |     pub fn set_max(&self, max: usize) {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:182:2
+    |
+182 |     pub fn reserve(self: &Arc<Self>, owner: String) -> Result<Guard, ()> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a method
+   --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:192:2
+    |
+192 |     pub fn count(&self, owner: &str) -> usize {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:34:2
+   |
+34 |     pub fn arm_hold() {
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:39:2
+   |
+39 |     pub fn disarm_hold() {
+   |     ^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:45:2
+   |
+45 |     pub fn waiting() -> bool {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:49:2
+   |
+49 |     pub async fn wait_for_hold() {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for an enum
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:73:2
+   |
+73 |     pub enum SetupBranch {
+   |     ^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a variant
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:74:3
+   |
+74 |         OkErr,
+   |         ^^^^^
+
+warning: missing documentation for a variant
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:75:3
+   |
+75 |         Supervised,
+   |         ^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:80:2
+   |
+80 |     pub fn record_branches(on: bool) {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+  --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:87:2
+   |
+87 |     pub fn clear_setup() {
+   |     ^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+   --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:101:2
+    |
+101 |     pub fn setup_branches() -> Vec<SetupBranch> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+   --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:108:2
+    |
+108 |     pub fn capture_connections(on: bool) {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: missing documentation for a function
+   --> /tmp/moq-r4-repair/rs/moq-relay/src/slots.rs:124:2
+    |
+124 |     pub fn take_connection() -> Option<tokio::task::JoinHandle<()>> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `moq-relay` (lib) generated 29 warnings
+   Compiling moq-webrtc v0.3.12 (/tmp/moq-r4-loop-consumer/native/vendor/moq-webrtc)
+warning: method `causes` is never used
+   --> /tmp/moq-r4-loop-consumer/native/vendor/moq-webrtc/src/keyframe.rs:277:9
+    |
+124 | impl Gate {
+    | --------- method in this implementation
+...
+277 |     pub fn causes(&self) -> u8 {
+    |            ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `moq-webrtc` (lib) generated 1 warning
+   Compiling mjolnir-relay v0.1.0 (/tmp/moq-r4-loop-consumer/native/mjolnir_relay)
+warning: unused import: `HeaderMap`
+  --> src/roster.rs:15:18
+   |
+15 | use axum::http::{HeaderMap, HeaderValue, StatusCode};
+   |                  ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Op`
+  --> src/roster.rs:21:37
+   |
+21 | use crate::edge::{AdmitError, Edge, Op};
+   |                                     ^^
+
+warning: variable does not need to be mutable
+    --> src/edge.rs:1459:13
+     |
+1459 |         let mut reservation = self.acquire(&pre.token, exp, &deadline).await?;
+     |             ----^^^^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `generation`
+    --> src/edge.rs:1564:47
+     |
+1564 |     fn remove_roster_seat(&self, token: &str, generation: u64, stop: &Arc<PendingStop>) {
+     |                                               ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_generation`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Opened` is never constructed
+   --> src/roster.rs:471:19
+    |
+471 | pub(crate) struct Opened {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `mjolnir-relay` (lib) generated 5 warnings (run `cargo fix --lib -p mjolnir-relay` to apply 4 suggestions)
+   Compiling moq-ext-json v0.1.0 (https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0)
+   Compiling iroh-live-node v0.1.0 (https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0)
+   Compiling iroh-live v0.1.0 (https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 19s
+
+running 1 test
+test iroh_datagram_handoff_releases_one_reader ...      Running tests/datagram_compose_iroh.rs (/tmp/moq-hook-target/debug/deps/datagram_compose_iroh-ca487e444c82cade)
+HANDOFF [HandoffRow { id: 1, request: 0, path: "", side: "egress", tracked: false, dialer: true, peer: "Some(Hop { id: 6117393137399001 })", conn: "Setup", account: Some(0), slot: Some(0), permit_tracked: Some(false), outcome: "send_ok", dropped: false }, HandoffRow { id: 2, request: 1, path: "t/4K2V1kpVycZ6qSFsNdz2FtpNxnJs17eBNzf9rdCMcKoe/grams", side: "egress", tracked: false, dialer: false, peer: "Some(Hop { id: 6221250056860498 })", conn: "Setup", account: Some(1), slot: Some(5), permit_tracked: Some(true), outcome: "send_ok", dropped: false }, HandoffRow { id: 3, request: 1, path: "t/4K2V1kpVycZ6qSFsNdz2FtpNxnJs17eBNzf9rdCMcKoe/grams", side: "egress", tracked: false, dialer: false, peer: "Some(Hop { id: 8164775115169873 })", conn: "Setup", account: Some(1), slot: Some(3), permit_tracked: Some(true), outcome: "injected_presend", dropped: false }]
+UPSTREAM_UNTRACKED 1 ROWS 3
+HANDOFF_DROPPED [HandoffRow { id: 1, request: 0, path: "", side: "egress", tracked: false, dialer: true, peer: "Some(Hop { id: 6117393137399001 })", conn: "Setup", account: Some(0), slot: Some(0), permit_tracked: Some(false), outcome: "send_ok", dropped: true }, HandoffRow { id: 2, request: 1, path: "t/4K2V1kpVycZ6qSFsNdz2FtpNxnJs17eBNzf9rdCMcKoe/grams", side: "egress", tracked: false, dialer: false, peer: "Some(Hop { id: 6221250056860498 })", conn: "Setup", account: Some(1), slot: Some(5), permit_tracked: Some(true), outcome: "send_ok", dropped: true }, HandoffRow { id: 3, request: 1, path: "t/4K2V1kpVycZ6qSFsNdz2FtpNxnJs17eBNzf9rdCMcKoe/grams", side: "egress", tracked: false, dialer: false, peer: "Some(Hop { id: 8164775115169873 })", conn: "Setup", account: Some(1), slot: Some(3), permit_tracked: Some(true), outcome: "injected_presend", dropped: true }]
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.70s
+
+LOOP_STATUS=0
+LOOP_END 2026-12-01T17:00:54Z
+CONSUMER_SCRATCH=/tmp/moq-r4-loop-consumer

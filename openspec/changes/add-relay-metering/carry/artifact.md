@@ -80,7 +80,7 @@ cargo check -p moq-net --offline --tests --lib --features async,spike-fixture
 
 `consumer-graph.sh` on that repair tree: `GRAPH_STATUS=0` `16:41:40Z`. Nineteen packages on the repair tree, vendor `moq-webrtc` tree `3ec96c5d`, `iroh-live` `747b1bd`. Resolved `iroh` is registry `1.5.0`, checksum `40ac5d8330439176254581b6db4bc6f1d947d7cc741fda4e04b96d758addf1db`. The relay lock SHA-256 is `449efdac5ac45397673ec036ab21a30cd88d659f93306bcc3af21ecc580803bd`. The manifest constraint stays caret `1.4.1`. No downgrade.
 
-The retained WebTransport fixture was not recompiled. `repair-test-overlay.patch` does not change `datagram_compose.rs`, `handoff_ids`, or `DatagramSend::new`. The `cfg(test)` helper was the compile break, and the check above covers it.
+At that record the retained WebTransport fixture had not been recompiled. `repair-test-overlay.patch` does not change `datagram_compose.rs`, `handoff_ids`, or `DatagramSend::new`. The later `--no-run` on the same repair tree is recorded below.
 
 That loopback copied production `IrohSessions`. Production `admit` never calls `account_session` or `with_stats`. The accepted adapter is the scratch relay patches named in [`loopback-untracked.md`](loopback-untracked.md). Omitting it is fixture assembly. It is not an Iroh 1.5.0 regression. The runtime still has `account_session`: installed book, then `set_account_of`, then `Session::observer_account`. [`test-consumer.patch`](test-consumer.patch) is the named scratch consumer that restores that call path, the `SessionGate` hold, and the `Guard` / `owner_of_root` exports. [`iroh-loopback.sh`](iroh-loopback.sh) applies it. Production pin and wiring stay unchanged.
 
@@ -93,6 +93,25 @@ cargo test --offline --test datagram_compose_iroh --features spike-fixture -- --
 The recipe commit `cf829259b87a1083273ed855b346e0bff2b620ad` names `test-consumer.patch` SHA-256 `3ce7069d03da2ad0303fdecf9d4ab028ab0141adbae9eac8c8735f5949474c03`. `reproduce.sh --with-repair` wrote tree `c107fb07` again. `iroh-loopback.sh` applied that patch onto a copy of production and the same 19-package path table. One job, existing `/tmp/moq-hook-target`, `--offline`, `spike-fixture` only. The pre-payload assert is `account_session(&name)` with account nonzero and `mapped.account()` equal to that account. Book assertions were not weakened.
 
 `LOOP_STATUS=0` `2026-12-01T16:59:22Z`–`17:00:54Z`. Finished the test profile in 1m 19s. `iroh_datagram_handoff_releases_one_reader` passed in 11.70s. Binary `datagram_compose_iroh-ca487e444c82cade`. Id 1 stays the dialer upstream `send_ok`: empty path, account `Some(0)`, slot `Some(0)`, `permit_tracked: Some(false)`. Id 2 is path `t/4K2V1kpVycZ6qSFsNdz2FtpNxnJs17eBNzf9rdCMcKoe/grams`, account `Some(1)`, slot `Some(5)`, `permit_tracked: Some(true)`, `send_ok`. Id 3 is the same path, account `Some(1)`, slot `Some(3)`, `permit_tracked: Some(true)`, `injected_presend`. The row field `tracked` stayed false on all three. `UPSTREAM_UNTRACKED 1 ROWS 3`. The runtime tree stayed `414417c3`. Resolved iroh stayed the existing registry 1.5.0 closure. Production pin and wiring stayed unchanged. This pass is not artifact acceptance.
+
+## R2 graph and R4 regressions (review 9b766745)
+
+`reproduce.sh --with-repair` again wrote tree `c107fb07d1067171991b71d53f2314f30e8e168c` (`REPRO_BEGIN` `2026-12-01T17:27:21Z`). `consumer-graph.sh` checked that tree, relay tree `51a6594330b1fbf7076765d48fa18217f3d53d8b`, and vendor tree `3ec96c5de36872960ab1a8e8263a0d2cb631e83a`, then `cargo metadata --locked --filter-platform x86_64-unknown-linux-gnu`. `GRAPH_BEGIN` `17:27:32Z`, `GRAPH_END` `17:27:33Z`. Scratch lock SHA-256 `449efdac5ac45397673ec036ab21a30cd88d659f93306bcc3af21ecc580803bd` is [`consumer.lock`](consumer.lock). [`consumer-graph.json`](consumer-graph.json) keeps the 27 selected rows and adds `resolved` (580 packages). Path package ids are `path+file://moq-tree/…`, `path+file://vendor/…`, and `path+file://consumer/…`. No dependency upgrade. `iroh-loopback.sh` now requires those three trees, that lock, and `--locked`. It was not executed again.
+
+`runtime-r4.patch` SHA-256 `685b1bc93eebf5c149b3764916dacf25af6b8bbd0a4998441c303925d27088bc` is `cfg(test)` only, applied with `reproduce.sh --with-r4` on the stripped runtime. Tree `d4bde7f9b6b8b0955b5f38afc92783900cbf8493`. Historical postimage stays `4f290268`. Repair tree stays `c107fb07`. Runtime patch stays `0c1ed479` / `414417c3`. Proof controls stay absent.
+
+```
+cargo test -p moq-net --offline --locked --lib --features async writer_drop_parks_unacked_and_settles_delivered -- --test-threads=1
+cargo test -p moq-relay --offline --locked --lib setup_hold_lasts_through_the_end_report -- --test-threads=1
+```
+
+`WRITER_STATUS=0` `2026-12-01T17:23:12Z`–`17:23:23Z` (1 passed, 3321 filtered). Unacked drop parks 32. Delivered ack settles 32. Reserved equals settled plus released plus debt. `HOLD_STATUS=0` `17:23:23Z`–`17:24:42Z` (1 passed, 325 filtered, no extra feature). The hold flag is false before `supervise` and true after the end report. Owner reason is `Refused`.
+
+```
+cargo test --offline --locked --no-run --test datagram_compose --features spike-fixture
+```
+
+`wt-compile.sh` on tree `c107fb07`, fixture `726670e0406c87f71944973cfbc4c12d5b5d7bb162f227e9549d4441cf57c4d2`, lock `449efdac`, `test-consumer.patch` `3ce7069d`. `WT_STATUS=0` `2026-12-01T17:27:41Z`–`17:29:01Z`. Finished in 1m 19s. Binary `datagram_compose-ebe29cbb8bde5453`. The lock hash was unchanged after the `[[test]]` entry. The test was not run. Iroh was not rerun. The successful raw log is [`loopback-2026-12-01-ok.log`](loopback-2026-12-01-ok.log). The host copy had already been removed at the previous slot release. Production pin and wiring stayed unchanged. This is not artifact acceptance. `owner_book` is not started.
 
 ## Counts
 

@@ -1,0 +1,189 @@
+--- a/rs/moq-net/src/lib.rs
++++ b/rs/moq-net/src/lib.rs
+@@ -136,6 +136,8 @@
+ #[cfg(feature = "async")]
+ pub mod session;
+ pub mod demand_watch;
++#[cfg(test)]
++mod writer_debt;
+ pub mod stats;
+ pub mod time;
+ pub mod transport;
+--- a/rs/moq-relay/src/auth/refresh.rs
++++ b/rs/moq-relay/src/auth/refresh.rs
+@@ -1186,7 +1186,49 @@
+ 		session.closed().await;
+ 		let supervised =
+ 			crate::connection::supervise(session, lease, crate::shutdown::Observer::disabled().serve(), None, crate::setup_hold::no_hold()).await;
++		assert!(supervised.is_err());
++		assert_eq!(owner.closed().await.0, lease::Reason::Refused);
++	}
++
++	struct LiveHold(std::sync::Arc<std::sync::atomic::AtomicBool>);
++
++	impl crate::setup_hold::SetupHold for LiveHold {}
++
++	impl Drop for LiveHold {
++		fn drop(&mut self) {
++			self.0.store(true, std::sync::atomic::Ordering::SeqCst);
++		}
++	}
++
++	/// The setup guard is still held when supervise starts, and dropped only when
++	/// supervise returns. That return is after `reported.await`. No report-pause hook.
++	#[tokio::test(start_paused = true)]
++	async fn setup_hold_lasts_through_the_end_report() {
++		let clock = manual();
++		let (replacement, consumer) = lease::Producer::new(grant("a/**", 3000));
++		let (owner, _registry, client, session, lease, _token) = renewed(&clock, consumer).await;
++		let dropped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
++		replacement.revoke(lease::Reason::Refused);
++		client.abort(moq_net::Error::Cancel);
++		session.closed().await;
++		assert!(
++			!dropped.load(std::sync::atomic::Ordering::SeqCst),
++			"the hold is not dropped before supervise"
++		);
++		let hold: Box<dyn crate::setup_hold::SetupHold> = Box::new(LiveHold(dropped.clone()));
++		let supervised = crate::connection::supervise(
++			session,
++			lease,
++			crate::shutdown::Observer::disabled().serve(),
++			None,
++			hold,
++		)
++		.await;
+ 		assert!(supervised.is_err());
++		assert!(
++			dropped.load(std::sync::atomic::Ordering::SeqCst),
++			"supervise dropped the hold after the end report"
++		);
+ 		assert_eq!(owner.closed().await.0, lease::Reason::Refused);
+ 	}
+ 
+--- /dev/null
++++ b/rs/moq-net/src/writer_debt.rs
+@@ -0,0 +1,123 @@
++//! Default-runtime writer conservation. No hook-spike, no report pause, no injection.
++//!
++//! An unacknowledged written frame stays debt. A delivered acknowledgement settles
++//! that same frame once. Drop does not refund either outcome.
++
++use std::sync::{Arc, Mutex};
++use std::task::Poll;
++
++use crate::lite::test_transport::{Log, SinkSend};
++use crate::stats::{Flow, Notice, Permit, PermitIssuer, Receipt, Reserve, Session};
++
++struct Inner {
++	reserved: u64,
++	settled: u64,
++	released: u64,
++	debt: u64,
++}
++
++struct Book {
++	issuer: PermitIssuer,
++	inner: Mutex<Inner>,
++}
++
++impl Book {
++	fn new() -> Self {
++		Self {
++			issuer: PermitIssuer::new(),
++			inner: Mutex::new(Inner {
++				reserved: 0,
++				settled: 0,
++				released: 0,
++				debt: 0,
++			}),
++		}
++	}
++
++	fn conserved(self: &Arc<Self>) {
++		let inner = self.inner.lock().unwrap();
++		assert_eq!(
++			inner.reserved,
++			inner.settled + inner.released + inner.debt,
++			"reserved = settled + released + debt"
++		);
++	}
++}
++
++impl Reserve for Book {
++	fn issuer(&self) -> crate::stats::IssuerId {
++		self.issuer.id()
++	}
++
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		self.inner.lock().unwrap().reserved += len;
++		Some(self.issuer.issue(0, 1, account, range, len, flow))
++	}
++
++	fn commit(&self, _notice: Notice) {}
++
++	fn settle(&self, notice: Notice) {
++		let receipt: &Receipt = notice.receipt();
++		assert!(receipt.tracked());
++		self.inner.lock().unwrap().settled += notice.amount();
++	}
++
++	fn release(&self, notice: Notice) {
++		self.inner.lock().unwrap().released += notice.amount();
++	}
++
++	fn park(&self, notice: Notice) {
++		self.inner.lock().unwrap().debt += notice.amount();
++	}
++
++	fn begin_pull(&self, _account: u64) -> bool {
++		true
++	}
++
++	fn end_pull(&self, _account: u64) {}
++}
++
++fn write_frame(ack: Option<u64>) -> Arc<Book> {
++	let book = Arc::new(Book::new());
++	let session = Session::observer(book.clone());
++	let log = Log::default();
++	if let Some(through) = ack {
++		log.ack(through);
++	} else {
++		// Some(0) stays pending for a positive offset. None is Unsupported and would settle.
++		log.ack(0);
++	}
++	let mut writer = crate::coding::Writer::new(SinkSend::new(log), crate::lite::Version::Lite06);
++	writer.bill(session.egress(crate::Path::from_static("grams")).meter());
++	assert!(writer.frame(32));
++	let mut payload = bytes::Bytes::from_static(&[0xA5; 32]);
++	assert!(matches!(
++		writer.poll_write(&kio::Waiter::noop(), &mut payload),
++		Poll::Ready(Ok(32))
++	));
++	drop(writer);
++	book
++}
++
++#[test]
++fn writer_drop_parks_unacked_and_settles_delivered() {
++	let parked = write_frame(None);
++	{
++		let inner = parked.inner.lock().unwrap();
++		assert_eq!(inner.reserved, 32);
++		assert_eq!(inner.settled, 0);
++		assert_eq!(inner.released, 0);
++		assert_eq!(inner.debt, 32);
++	}
++	parked.conserved();
++
++	let settled = write_frame(Some(u64::MAX));
++	{
++		let inner = settled.inner.lock().unwrap();
++		assert_eq!(inner.reserved, 32);
++		assert_eq!(inner.settled, 32);
++		assert_eq!(inner.released, 0);
++		assert_eq!(inner.debt, 0);
++	}
++	settled.conserved();
++}

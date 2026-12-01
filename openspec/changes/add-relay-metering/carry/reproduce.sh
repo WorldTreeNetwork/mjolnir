@@ -17,18 +17,26 @@ EXPECT_RUNTIME_TREE=414417c3c6e3499ff972e57ca99579f5d074ba0a
 EXPECT_POST_TREE=4f290268c7f6b3405433c903f3527d592759582b
 EXPECT_REPAIR_SHA=8fbd662588522c2cc0681ed467f6dc3c04d4ab84853c5ae14951f63dfcdb26d9
 EXPECT_REPAIR_TREE=c107fb07d1067171991b71d53f2314f30e8e168c
+EXPECT_R4_SHA=685b1bc93eebf5c149b3764916dacf25af6b8bbd0a4998441c303925d27088bc
+EXPECT_R4_TREE=d4bde7f9b6b8b0955b5f38afc92783900cbf8493
 ROOT=$(cd "$(dirname "$0")" && pwd)
 DEST=${1:?destination checkout}
 WITH_TESTS=0
 WITH_REPAIR=0
+WITH_R4=0
 shift
 for arg in "$@"; do
   case "$arg" in
     --with-tests) WITH_TESTS=1 ;;
     --with-repair) WITH_TESTS=1; WITH_REPAIR=1 ;;
+    --with-r4) WITH_R4=1 ;;
     *) echo "unknown argument: $arg" >&2; exit 1 ;;
   esac
 done
+if [ "$WITH_R4" = 1 ] && [ "$WITH_TESTS" = 1 ]; then
+  echo "--with-r4 stays on the stripped runtime" >&2
+  exit 1
+fi
 
 if [ ! -e "$DEST" ]; then
   mkdir -p "$DEST"
@@ -59,6 +67,7 @@ hash_of() {
 GOT_RUNTIME=$(hash_of "$ROOT/runtime.patch")
 GOT_OVERLAY=$(hash_of "$ROOT/test-overlay.patch")
 GOT_REPAIR=$(hash_of "$ROOT/repair-test-overlay.patch")
+GOT_R4=$(hash_of "$ROOT/runtime-r4.patch")
 if [ "$GOT_RUNTIME" != "$EXPECT_RUNTIME_SHA" ]; then
   echo "runtime.patch hash $GOT_RUNTIME" >&2
   exit 1
@@ -69,6 +78,10 @@ if [ "$GOT_OVERLAY" != "$EXPECT_OVERLAY_SHA" ]; then
 fi
 if [ "$WITH_REPAIR" = 1 ] && [ "$GOT_REPAIR" != "$EXPECT_REPAIR_SHA" ]; then
   echo "repair-test-overlay.patch hash $GOT_REPAIR" >&2
+  exit 1
+fi
+if [ "$WITH_R4" = 1 ] && [ "$GOT_R4" != "$EXPECT_R4_SHA" ]; then
+  echo "runtime-r4.patch hash $GOT_R4" >&2
   exit 1
 fi
 
@@ -88,6 +101,9 @@ fi
 if [ "$WITH_REPAIR" = 1 ]; then
   patch -d "$DEST" --batch --fuzz=0 -p1 < "$ROOT/repair-test-overlay.patch"
 fi
+if [ "$WITH_R4" = 1 ]; then
+  patch -d "$DEST" --batch --fuzz=0 -p1 < "$ROOT/runtime-r4.patch"
+fi
 
 if find "$DEST" -name '*.orig' -print | grep -q .; then
   echo "patch left .orig files" >&2
@@ -96,7 +112,9 @@ fi
 
 git -C "$DEST" add -A
 TREE=$(git -C "$DEST" write-tree)
-if [ "$WITH_REPAIR" = 1 ]; then
+if [ "$WITH_R4" = 1 ]; then
+  EXPECT=$EXPECT_R4_TREE
+elif [ "$WITH_REPAIR" = 1 ]; then
   EXPECT=$EXPECT_REPAIR_TREE
 elif [ "$WITH_TESTS" = 1 ]; then
   EXPECT=$EXPECT_POST_TREE
@@ -108,4 +126,4 @@ if [ "$TREE" != "$EXPECT" ]; then
   exit 1
 fi
 
-echo "APPLIED base=$BASE tree=$TREE runtime=$GOT_RUNTIME tests=$WITH_TESTS repair=$WITH_REPAIR"
+echo "APPLIED base=$BASE tree=$TREE runtime=$GOT_RUNTIME tests=$WITH_TESTS repair=$WITH_REPAIR r4=$WITH_R4"
