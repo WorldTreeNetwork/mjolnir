@@ -82,7 +82,7 @@ cargo check -p moq-net --offline --tests --lib --features async,spike-fixture
 
 The retained WebTransport fixture was not recompiled. `repair-test-overlay.patch` does not change `datagram_compose.rs`, `handoff_ids`, or `DatagramSend::new`. The `cfg(test)` helper was the compile break, and the check above covers it.
 
-Loopback is opt-in only. Scratch `mjolnir-relay` feature `spike-fixture` enables `moq-net/spike-fixture` and `moq-relay/spike-fixture`. The runtime patch has neither feature. The retained fixture bytes failed to compile: `Guard` and `owner_of_root` are `pub` inside private `admission` and are not crate-root exports. A scratch `pub use` was added only in the consumer copy. It is not a product change.
+That loopback copied production `IrohSessions`. Production `admit` never calls `account_session` or `with_stats`. The accepted adapter is the scratch relay patches named in [`loopback-untracked.md`](loopback-untracked.md). Omitting it is fixture assembly. It is not an Iroh 1.5.0 regression. The runtime still has `account_session`: installed book, then `set_account_of`, then `Session::observer_account`. [`test-consumer.patch`](test-consumer.patch) is the named scratch consumer that restores that call path, the `SessionGate` hold, and the `Guard` / `owner_of_root` exports. [`iroh-loopback.sh`](iroh-loopback.sh) applies it. Production pin and wiring stay unchanged.
 
 ```
 cargo test --offline --test datagram_compose_iroh --features spike-fixture -- --test-threads=1

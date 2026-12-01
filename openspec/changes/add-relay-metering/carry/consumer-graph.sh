@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Scratch consumer of the patched moq tree. Not a production manifest.
 # Usage: consumer-graph.sh MOQ_TREE RELAY_SRC VENDOR_SRC OUT_JSON
-# Copies relay + vendored moq-webrtc into a fresh directory, patches all
+# Copies production relay + vendored moq-webrtc into a fresh directory, patches all
 # nineteen moq-dev/moq packages onto MOQ_TREE, and records cargo metadata.
+# Production Iroh admit does not call account_session or with_stats.
+# The loopback uses iroh-loopback.sh, which applies test-consumer.patch.
 # Does not publish. Does not read a pre-existing /tmp consumer.
 set -euo pipefail
 
