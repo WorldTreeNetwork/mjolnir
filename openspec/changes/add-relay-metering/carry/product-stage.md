@@ -101,3 +101,56 @@ The forced-collision test is removed: no hash, nothing to collide.
 - `sa-full` (`--no-fail-fast`) STATUS=0: lib 95, edge_tls 1, iroh_expiry 1, iroh_session_cap 1 (the .4.3 flake passed this run), locator_lifecycle 1, mixed_admission 1, owner_book_closed 1, owner_book_enforce 5, roster_bounds 3, roster_http 3, webtransport 2.
 - `known_n_on_webtransport_and_iroh` asserts WebTransport bytes on the root with retained at zero, which needs the runtime rebuild of stats from the hold's account.
 - Pinned 1.95.0 `check --all-targets` STATUS=0 on carry `205fc771`.
+
+## Export stage (activated by review 51fa5b66)
+
+Implements parent `design.md` "Export" and spec "Export is a bounded snapshot" / "Whole export snapshots are bounded and identifiable" for the relay's owner book, in `native/mjolnir_relay/src/export.rs`. Phase `owner_book` only: default off, no operator enable. Not the fixture Book. The accepted core and enforcement are reused: one additive read-only `OwnerBook::copy_rows` and `Enforcer::{book, start_with_generation}`.
+
+**Destination.** The design gives no external sink, so the existing one is used: the relay's stdout, which `systemd/mjolnir-relay.service` sends to the journal (`StandardOutput=journal`, `SyslogIdentifier=mjolnir-relay`). Each batch is one line prefixed `owner_book_export `, written directly to stdout, not through `tracing`, so a log filter cannot drop it and no backend queue holds copies. The design caps a batch at 4 MiB. The implementation uses 32 KiB because journald's default `LineMax` (48 KiB) would split larger lines across entries. A worst-case escaped 4096-byte root (about 25 KiB) still fits one batch. Log acceptance is not delivery.
+
+**Construction.**
+- The book is copied under its mutex; the mutex is dropped; then the copy is encoded on a blocking thread. Owner, room, and retained totals come from one instant.
+- One 16 MiB budget counts copy plus encoded JSON. The owner section is reserved first at 1 KiB per possible owner (4 MiB for 4096, checked at maximum field width). Room detail is admitted per root at a worst-case cost (copy + 6× escape + fields).
+- Rooms past the budget are never copied; the completion marker counts them in `rooms_omitted` / `room_bytes_omitted`.
+- Room detail covers occupied slots, inactive included, with slot generation, sessions, and per-direction settled/released/parked.
+- The owner summary carries reserved, settled, released, live (and receipt count), parked (and count), residues, `rooms_collapsed`, retained per direction, sessions, and rooms.
+- The marker carries `owner_table_full`, process live/parked aggregates, and `export_failures`.
+- No token, query, or payload is in a snapshot.
+
+**Identity.**
+- Every line has `format`, `units`, `process_generation`, `snapshot_id`, `batch_index`, and `total_batches`; the last line is the `complete` marker.
+- `snapshot_id` starts at 1 and is checked. At `u64::MAX` the next build fails closed and counts a failure.
+- `process_generation` comes from `next_process_generation(state_dir)`: max(last + 1, wall-clock ms), recorded atomically. A bad or `u64::MAX` record falls back to the clock. Only phase `owner_book` reads or writes it.
+
+**Runtime.**
+- `Exporter`: one constructing (the periodic task builds sequentially), at most two completed pending, one transmitting.
+- A third completed snapshot drops the oldest pending one: one failure.
+- Each batch write runs on a blocking thread under a 2 s timeout. An error or timeout drops the rest of that snapshot: one failure.
+- A write that never returns is kept as the single stuck handle, and no later snapshot starts writing until it returns.
+- Construction or encode failure: one failure. Book counters, debt, and live receipts are never changed.
+- Cadence 60 s. On orderly shutdown (after `relay.run()` returns), pending snapshots then one final snapshot are sent within 5 s total; anything unsent counts and the exit is not held.
+- `Assembler` is the consumer-side reference. It accepts one `(generation, id, total)`, every batch once, a final marker, and marker counts matching the items. It rejects mixed, duplicate, out-of-range, missing, unmarked, tampered, and oversized sequences, never merging them. Memory is bounded by 16 MiB.
+
+**Tests.** 10 in `export.rs`, plus the live known-N test reading its totals back from an assembled snapshot:
+- owner summary at maximum width ≤ its reserve
+- 4096 owners × 64 roots of control characters
+- escaped and UTF-8 roots, including a 4096-byte all-control root, round-trip exactly with generation
+- owner = rooms + retained, a live reservation reported, export changes nothing and the live receipt still settles
+- assembler rejections
+- restart generation and bad records
+- failing and slow writers, including a stuck write blocking the next snapshot
+- backpressure keeps the two newest and counts three drops
+- snapshot id exhaustion
+- periodic plus final exports complete, and a hung final returns at its deadline
+
+Saturation run: 284 lines, encoded 8 967 514 B, accounted 11 450 290 B, 6 063 rooms included and 256 081 omitted, built in about 200 ms.
+
+**Framework.** Slot `2026-12-01T20:45:42Z`–`20:50:41Z`, carry `205fc771` (cached, STATUS=0), lock `449efdac…`, rust 1.98.1 shared target.
+- `ex-lib`, manifest `f7c61320…`: 105 passed.
+- `ex-full`, manifest `5dfb1c46…` (equal to local), `--no-fail-fast`, STATUS=0: lib 105, edge_tls 1, iroh_expiry 1, iroh_session_cap 1, locator_lifecycle 1, mixed_admission 1, owner_book_closed 1, owner_book_enforce 5, roster_bounds 3, roster_http 3, webtransport 2.
+- Pinned 1.95.0 `check --all-targets` STATUS=0.
+
+**Limitations.**
+- The mint's own snapshot (spec: "the relay and the mint SHALL each attempt") is not in this stage.
+- The unit's `TimeoutStopSec=45` already sits below drain (30 s) plus the relay drain timeout; the 5 s final export adds to that existing margin, and a systemd kill past it loses the final snapshot, as the design allows.
+- Stdout is shared with `tracing` output at line granularity.

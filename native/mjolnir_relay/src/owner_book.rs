@@ -791,6 +791,50 @@ impl Inner {
     }
 }
 
+/// One owner row as copied for export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnerCopy {
+    pub owner: [u8; 32],
+    pub account: u64,
+    pub totals: Totals,
+    pub live_receipts: u32,
+    pub parked_receipts: u32,
+    /// Residue as of that bucket's last refill.
+    pub ingress_residue: u64,
+    pub egress_residue: u64,
+    pub rooms_collapsed: u64,
+    pub retained: RootBytes,
+    pub sessions: u32,
+    /// Occupied root slots, active or not.
+    pub rooms: u32,
+}
+
+/// One occupied root slot as copied for export, active or inactive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomCopy {
+    pub account: u64,
+    pub slot: u32,
+    pub generation: u64,
+    pub root: Vec<u8>,
+    pub bytes: RootBytes,
+    pub sessions: u32,
+}
+
+/// A bounded copy of the book. See [`OwnerBook::copy_rows`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BookCopy {
+    pub generation: u64,
+    pub max_owners: usize,
+    pub owners: Vec<OwnerCopy>,
+    pub rooms: Vec<RoomCopy>,
+    pub rooms_omitted: u64,
+    pub room_bytes_omitted: u64,
+    pub live_receipts: u64,
+    pub live_bytes: u64,
+    pub parked_receipts: u64,
+    pub parked_bytes: u64,
+}
+
 /// Process-local book. Enforcement starts false. Turning it on does not attach
 /// an observer, admit a session, or write a snapshot.
 pub struct OwnerBook {
@@ -964,6 +1008,63 @@ impl OwnerBook {
         let inner = self.lock()?;
         let index = inner.row_account(account)?;
         Ok(inner.rows[index].totals())
+    }
+
+    /// Copy every occupied owner row, then room detail while `admit_room(root
+    /// length)` allows it, under one lock. Owner, room, and retained totals in the
+    /// copy are from the same instant. A refused room is counted, not copied, so
+    /// room strings are never copied past the caller's budget. Nothing in the
+    /// book changes.
+    pub fn copy_rows(&self, mut admit_room: impl FnMut(usize) -> bool) -> Result<BookCopy, BookError> {
+        let inner = self.lock()?;
+        let occupied = inner.rows.iter().filter(|row| row.occupied).count();
+        let mut owners = Vec::with_capacity(occupied);
+        for row in inner.rows.iter().filter(|row| row.occupied) {
+            owners.push(OwnerCopy {
+                owner: row.owner,
+                account: row.account,
+                totals: row.totals(),
+                live_receipts: row.live.iter().filter(|slot| slot.used).count() as u32,
+                parked_receipts: row.parked_count,
+                ingress_residue: row.ingress.residue,
+                egress_residue: row.egress.residue,
+                rooms_collapsed: row.rooms_collapsed,
+                retained: row.retained,
+                sessions: row.sessions,
+                rooms: row.roots.iter().filter(|slot| slot.used).count() as u32,
+            });
+        }
+        let mut rooms = Vec::new();
+        let (mut rooms_omitted, mut room_bytes_omitted) = (0u64, 0u64);
+        for row in inner.rows.iter().filter(|row| row.occupied) {
+            for (index, slot) in row.roots.iter().enumerate().filter(|(_, slot)| slot.used) {
+                if admit_room(slot.root.len()) {
+                    rooms.push(RoomCopy {
+                        account: row.account,
+                        slot: index as u32,
+                        generation: slot.generation,
+                        root: slot.root.clone(),
+                        bytes: RootBytes { ingress: slot.ingress, egress: slot.egress },
+                        sessions: slot.sessions(),
+                    });
+                } else {
+                    rooms_omitted += 1;
+                    room_bytes_omitted = room_bytes_omitted.saturating_add(slot.root.len() as u64);
+                }
+            }
+        }
+        Ok(BookCopy {
+            generation: inner.generation,
+            max_owners: inner.max_owners,
+            owners,
+            rooms,
+            rooms_omitted,
+            room_bytes_omitted,
+            live_receipts: inner.live_receipts as u64,
+            live_bytes: inner.live_bytes,
+            parked_receipts: inner.parked_receipts as u64,
+            parked_bytes: inner.parked_bytes,
+        })
     }
 
     /// New generation. Old receipt ids are rejected. Nothing is settled or refunded

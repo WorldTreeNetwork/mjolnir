@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod admission;
 mod enforce;
+pub mod export;
 mod owner_book;
 #[cfg(test)]
 mod assess_tenant;
@@ -28,7 +29,7 @@ pub const DEFAULT_MAX_TTL: Duration = Duration::from_secs(3600);
 
 pub use admission::{Admission, BookCaps, Limits, Mode};
 pub use enforce::{Enforcement, Enforcer, OwnerView};
-pub use owner_book::{FlowBytes, OwnerBook, RootBytes, Totals};
+pub use owner_book::{BookCopy, FlowBytes, OwnerBook, OwnerCopy, RoomCopy, RootBytes, Totals};
 pub use iroh_sessions::IrohSessions;
 
 #[derive(Debug)]

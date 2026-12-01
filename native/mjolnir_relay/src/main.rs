@@ -15,6 +15,13 @@ use mjolnir_relay::{
     load_verify_keys,
 };
 use tokio::signal::unix::{SignalKind, signal};
+/// Owner-book snapshot cadence, per design.
+const EXPORT_PERIOD: Duration = Duration::from_secs(60);
+/// Bound on one batch write to the journal.
+const EXPORT_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Bound on the whole final export at orderly shutdown.
+const EXPORT_FINAL_DEADLINE: Duration = Duration::from_secs(5);
+
 struct Settings {
     host: String,
     bind: String,
@@ -188,7 +195,15 @@ async fn main() -> anyhow::Result<()> {
     // profile is read when the relay loads, and the payload observer and root
     // map are read when each session is admitted.
     let limits = mjolnir_relay::Limits::from_env();
-    let enforcement = Enforcement::from_limits(&limits);
+    // A new export generation per process start, recorded in the state dir.
+    // Only phase `owner_book` reads or writes it.
+    let generation = if limits.mode == mjolnir_relay::Mode::OwnerBook {
+        std::fs::create_dir_all(&settings.state_dir)?;
+        mjolnir_relay::export::next_process_generation(&settings.state_dir)
+    } else {
+        1
+    };
+    let enforcement = Enforcement::from_limits_with_generation(&limits, generation);
     if let Enforcement::Book(enforcer) = &enforcement {
         moq_relay::set_lite06_only(true);
         enforcer.install_runtime();
@@ -230,6 +245,22 @@ async fn main() -> anyhow::Result<()> {
     };
     let iroh_router = mount_iroh(&relay, policy, &settings.state_dir, limits, &enforcement).await?;
 
+    // Phase `owner_book` only: a snapshot every 60 s to the journal (stdout).
+    let export_stop = tokio_util::sync::CancellationToken::new();
+    let exporter = match &enforcement {
+        Enforcement::Book(enforcer) => {
+            let exporter = mjolnir_relay::export::Exporter::new(Arc::clone(enforcer));
+            exporter.spawn(
+                Arc::new(mjolnir_relay::export::StdoutSink),
+                EXPORT_PERIOD,
+                EXPORT_WRITE_TIMEOUT,
+                export_stop.clone(),
+            );
+            Some(exporter)
+        }
+        Enforcement::Closed | Enforcement::Baseline => None,
+    };
+
     // Register the signals before notifying systemd that it can stop this process.
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -252,6 +283,14 @@ async fn main() -> anyhow::Result<()> {
     });
 
     let result = relay.run().await;
+    export_stop.cancel();
+    if let Some(exporter) = exporter {
+        // Orderly shutdown only. Bounded: never holds the exit past the deadline.
+        let sent = exporter
+            .final_export(Arc::new(mjolnir_relay::export::StdoutSink), EXPORT_FINAL_DEADLINE)
+            .await;
+        tracing::info!(sent, export_failures = exporter.export_failures(), "owner-book final export");
+    }
     if let Err(err) = clear_locator(&locator) {
         tracing::warn!(%err, "could not clear the guest relay locator at exit");
     }

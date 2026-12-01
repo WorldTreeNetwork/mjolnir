@@ -28,7 +28,7 @@
 //! writer releases bytes it never took. Park takes exactly what is between.
 //! No row grows, and a row is freed when the book receipt is gone.
 //!
-//! Not here: snapshot export, restart generations, operator enable.
+//! Export is `export.rs`. Not here: operator enable.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -69,8 +69,13 @@ pub enum Enforcement {
 
 impl Enforcement {
     pub fn from_limits(limits: &Limits) -> Self {
+        Self::from_limits_with_generation(limits, 1)
+    }
+
+    /// [`Self::from_limits`] with the process generation for the export.
+    pub fn from_limits_with_generation(limits: &Limits, generation: u64) -> Self {
         if limits.mode == Mode::OwnerBook {
-            return match Enforcer::start(limits) {
+            return match Enforcer::start_with_generation(limits, generation) {
                 Some(enforcer) => Self::Book(enforcer),
                 None => Self::Closed,
             };
@@ -177,7 +182,13 @@ impl Enforcer {
     /// `None` unless `limits` is a valid phase `owner_book`. A caller that named
     /// that phase treats `None` as closed, never as off.
     pub fn start(limits: &Limits) -> Option<Arc<Self>> {
-        if limits.mode != Mode::OwnerBook {
+        Self::start_with_generation(limits, 1)
+    }
+
+    /// [`Self::start`] with the process generation the export reports. A restart
+    /// passes a new one ([`crate::export::next_process_generation`]).
+    pub fn start_with_generation(limits: &Limits, generation: u64) -> Option<Arc<Self>> {
+        if limits.mode != Mode::OwnerBook || generation == 0 {
             return None;
         }
         let caps = limits.owner_book?;
@@ -185,7 +196,7 @@ impl Enforcer {
         if caps.max_pulls == 0 || u32::try_from(caps.max_pulls).is_err() {
             return None;
         }
-        let book = OwnerBook::with_owner_cap(limits.max_owners, 1).ok()?;
+        let book = OwnerBook::with_owner_cap(limits.max_owners, generation).ok()?;
         book.set_enforcing(true).ok()?;
         let generation = book.generation().ok()?;
         let mut owners = Vec::with_capacity(limits.max_owners + 1);
@@ -344,6 +355,12 @@ impl Enforcer {
             epoch,
             opened: Some(opened),
         }))
+    }
+
+    /// The book, read-only for export. Export copies under its mutex and never
+    /// changes counters, debt, or receipts.
+    pub fn book(&self) -> &OwnerBook {
+        &self.book
     }
 
     /// Read-only counters for `owner` (base58 text). `None` before its first session.
