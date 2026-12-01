@@ -17,6 +17,8 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 
 6. Partial FETCH cancellation through actual RequestServe<FetchServe>, with injected window/ACK: `ed6638ea`, reviewed in [reviewed6638ea](../reviews/reviewed6638ea.md). Ingress 32 committed, egress 8 settled/24 released, debt 0, one pull open/close, independent subsequent owner 4/4. No real WebTransport SETUP or negotiation run.
 
+7. Reachable post-reserve `write_frame` abort: `7b15454a`, now narrowly accepted in [review7b15454a](../reviews/review7b15454a.md). One ingress reserve of 8 at range 0, one release of the same 8-byte permit, commit 0, debt 0. The second write returns Cancel before reserve; independent owner B commits 4 and releases 0. Local model seam only; no next_index race, FETCH or WebTransport SETUP claim. Landing alone was not acceptance.
+
 ## Source invariants
 
 - `frame::Producer::write` reserves the chunk that is about to be stored, at the byte offset already written. It does not reserve the declared size. `Error::WrongSize` returns before that reserve when the chunk is longer than `remaining`.
@@ -30,7 +32,6 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 ## Still open
 
 - Negotiated datagram transport failure or size rejection across a verified owner reader, with reservation, commit, release, and unaffected traffic. Do not repeat `c6cc42da`.
-- Reachable post-reserve `write_frame` abort: landed in [post-reserve-abort.md](post-reserve-abort.md). One ingress reserve of 8 at range 0, one release of 8, commit 0, debt 0. The second write returns `Error::Cancel` before another reserve. The other owner commits 4 and releases 0. No `next_index` claim. Do not rerun it as a new proof.
 - Iroh payload weak-abort, and any negotiated payload profile beyond the accepted lite-06 WebTransport path. A prose preference is not enforcement.
 - Export, debt retention bounds, and enforcement. Not started. Full feasibility is not accepted.
 
