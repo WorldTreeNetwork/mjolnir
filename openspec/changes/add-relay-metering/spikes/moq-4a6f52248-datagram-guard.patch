@@ -1,0 +1,196 @@
+--- a/rs/moq-net/src/lite/publisher.rs
++++ b/rs/moq-net/src/lite/publisher.rs
+@@ -2274,6 +2274,8 @@
+ 		send: Option<DatagramSend>,
+ 		/// One past the highest key served, which SUBSCRIBE_FINISH declares as the end.
+ 		end: u64,
++		/// Admitted before receive or send. Drop releases this wire demand once.
++		pull: Option<std::sync::Arc<crate::stats::Pull>>,
+ 	},
+ 	/// The track finished: draining the in-flight group streams before the FIN.
+ 	Drain {
+@@ -2325,7 +2327,7 @@
+ 			Legacy::new(shared.version, &broadcast, track).map(|legacy| legacy.adopting(&shared.held_datagrams));
+ 		let track = match broadcast.track(track) {
+ 			Ok(track) => track,
+-			Err(err) => return Ok(Self::datagrams(Legacy::datagrams(legacy, err)?, &msg, None)),
++			Err(err) => return Self::datagrams(Legacy::datagrams(legacy, err)?, &msg, None),
+ 		};
+ 		let latest = track.latest_key();
+ 		let bounds = Bounds::new(&msg.ranges, !shared.version.has_ranges());
+@@ -2378,7 +2380,7 @@
+ 							) else {
+ 								unreachable!()
+ 							};
+-							*self = Self::datagrams(consumer, &msg, update);
++							*self = Self::datagrams(consumer, &msg, update)?;
+ 							continue;
+ 						}
+ 					};
+@@ -2402,7 +2404,7 @@
+ 					let mut track = match track {
+ 						Ok(track) => track,
+ 						Err(err) => {
+-							*self = Self::datagrams(Legacy::datagrams(legacy, err)?, &msg, update);
++							*self = Self::datagrams(Legacy::datagrams(legacy, err)?, &msg, update)?;
+ 							continue;
+ 						}
+ 					};
+@@ -2523,6 +2525,7 @@
+ 					priority,
+ 					send,
+ 					end,
++					pull: _,
+ 				} => {
+ 					if send.is_none() {
+ 						let info = ready!(consumer.poll_info(waiter))?;
+@@ -3007,16 +3010,25 @@
+ 	}
+ 
+ 	/// Serve `msg` from the name's datagram track, at the priority of its latest `update`.
+-	fn datagrams(mut consumer: datagram::Consumer, msg: &lite::Subscribe<'static>, update: Option<LiveUpdate>) -> Self {
++	/// Pending and NotFound both enter here, before any datagram is read or sent.
++	/// The stream subscription's guard is not moved across: NotFound fails before
++	/// admission, and Pending has not returned a subscriber. One guard is taken here.
++	fn datagrams(mut consumer: datagram::Consumer, msg: &lite::Subscribe<'static>, update: Option<LiveUpdate>) -> Result<Self, Error> {
+ 		let priority = update.map_or(msg.priority, |update| update.priority);
+ 		consumer.set_priority(priority);
+-		Self::Datagrams {
++		let pull = match consumer.admit_pull() {
++			crate::stats::PullAdmit::Refused => return Err(Error::Unauthorized),
++			crate::stats::PullAdmit::Held(pull) => Some(pull),
++			crate::stats::PullAdmit::Absent => None,
++		};
++		Ok(Self::Datagrams {
+ 			consumer,
+ 			id: msg.id,
+ 			priority,
+ 			send: None,
+ 			end: 0,
+-		}
++			pull,
++		})
+ 	}
+ }
+ 
+--- a/rs/moq-net/src/model/datagram.rs
++++ b/rs/moq-net/src/model/datagram.rs
+@@ -603,6 +603,11 @@
+ 		self.stats.clone()
+ 	}
+ 
++	/// The wire subscription's pull, admitted before this consumer is read or sent.
++	pub(crate) fn admit_pull(&self) -> stats::PullAdmit {
++		self.stats.admit_pull()
++	}
++
+ 	#[cfg_attr(not(feature = "hook-spike"), allow(dead_code))]
+ 	pub(crate) fn with_stats(mut self, scope: stats::Scope) -> Self {
+ 		self.stats = scope;
+--- a/rs/moq-net/src/lite/subscriber.rs
++++ b/rs/moq-net/src/lite/subscriber.rs
+@@ -2773,8 +2773,10 @@
+ 	},
+ 	/// Lite-05/06: waiting for the stream track's subscription.
+ 	Subscribe {
+-		request: datagram::Request,
+ 		subscribing: track::Subscribing,
++		/// Registered when the subscribe id is allocated. A datagram-only
++		/// publisher serves that id and never resolves the stream track.
++		producer: datagram::Producer,
+ 	},
+ 	/// Lite-07: subscribed, forwarding priority changes until the track ends or nobody
+ 	/// reads it.
+@@ -2871,10 +2873,10 @@
+ 
+ 	fn name(&self) -> &str {
+ 		match &self.state {
+-			DatagramState::Open { request }
+-			| DatagramState::Info { request, .. }
+-			| DatagramState::Subscribe { request, .. } => request.name(),
+-			DatagramState::Live { producer, .. } | DatagramState::Shared { producer, .. } => producer.name(),
++			DatagramState::Open { request } | DatagramState::Info { request, .. } => request.name(),
++			DatagramState::Subscribe { producer, .. }
++			| DatagramState::Live { producer, .. }
++			| DatagramState::Shared { producer, .. } => producer.name(),
+ 			DatagramState::Ending { .. } | DatagramState::Finish { .. } | DatagramState::Done => "",
+ 		}
+ 	}
+@@ -2903,8 +2905,10 @@
+ 						else {
+ 							unreachable!()
+ 						};
+-						self.state = DatagramState::Subscribe { request, subscribing };
+-						continue;
++						let producer = request.accept(datagram::Info::default().with_priority(priority));
++						self.register_shared(&producer, None);
++						self.state = DatagramState::Subscribe { subscribing, producer };
++						return Self::poll_routed(waiter);
+ 					}
+ 					let mut stream = ready!(Stream::poll_open(
+ 						&self.subscriber.session,
+@@ -2955,22 +2959,26 @@
+ 					return Self::poll_routed(waiter);
+ 				}
+ 				DatagramState::Subscribe { subscribing, .. } => {
+-					let subscriber = ready!(subscribing.poll_ok(waiter))?;
+-					let DatagramState::Subscribe { request, .. } =
++					let answered = match subscribing.poll_ok(waiter) {
++						Poll::Pending => return Poll::Pending,
++						Poll::Ready(answered) => answered,
++					};
++					let DatagramState::Subscribe { producer, .. } =
+ 						std::mem::replace(&mut self.state, DatagramState::Done)
+ 					else {
+ 						unreachable!()
+ 					};
++					let subscriber = match answered {
++						Ok(subscriber) => subscriber,
++						Err(err) => {
++							self.unregister_shared(&producer);
++							producer.abort(err.clone());
++							return Poll::Ready(Err(err));
++						}
++					};
+ 					let info = subscriber.info();
+-					let timescale = info.timescale;
+ 					let priority = subscriber.subscription().priority;
+-					let producer = request.accept(
+-						datagram::Info::default()
+-							.with_priority(info.priority)
+-							.with_timescale(timescale),
+-					);
+-					self.register_shared(&producer, timescale);
+-					// A change since the subscription went out reaches it on the next pass.
++					self.register_shared(&producer, info.timescale);
+ 					self.state = DatagramState::Shared {
+ 						producer,
+ 						subscriber: Box::new(subscriber),
+@@ -3086,9 +3094,11 @@
+ 	fn poll_unused(&self, waiter: &kio::Waiter) -> Poll<()> {
+ 		loop {
+ 			let closed = match &self.state {
+-				DatagramState::Open { request }
+-				| DatagramState::Info { request, .. }
+-				| DatagramState::Subscribe { request, .. } => {
++				DatagramState::Subscribe { producer, .. } => {
++					ready!(producer.poll_unused(waiter));
++					producer.close_unused()
++				}
++				DatagramState::Open { request } | DatagramState::Info { request, .. } => {
+ 					ready!(request.poll_unused(waiter));
+ 					request.close_unused()
+ 				}
+@@ -3105,7 +3115,11 @@
+ 	/// [`Subscriber::end_datagrams`].
+ 	fn abort(&mut self, err: Error) {
+ 		match std::mem::replace(&mut self.state, DatagramState::Done) {
+-			DatagramState::Open { request } | DatagramState::Subscribe { request, .. } => request.reject(err),
++			DatagramState::Open { request } => request.reject(err),
++			DatagramState::Subscribe { producer, .. } => {
++				self.unregister_shared(&producer);
++				producer.abort(err);
++			}
+ 			DatagramState::Info { request, stream, .. } => {
+ 				stream.writer.abort(&err);
+ 				request.reject(err);

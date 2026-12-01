@@ -7,9 +7,11 @@
 //! payload when the slot is taken. A local Subscriber is not admission.
 //! Another owner is not refused.
 //!
-//! Datagram lifetime on this pin is the same-name stream subscription.
-//! An independent datagram-only demand is not guarded here. That is the
-//! next slice. This fixture does not claim that path is metered.
+//! A lite-06 SUBSCRIBE that carries groups and same-name datagrams counts once.
+//! A passive local datagram handle is not a wire pull.
+//! `SubscribeServe::datagrams` admits before send on both fallbacks. A relayed
+//! datagram-only name does not enter that branch: the origin keeps the stream
+//! lookup pending, and `has_local_datagrams` is false, so nothing is admitted.
 //!
 //! The shared-owner race parks `begin_pull` and `end_pull` on a ticket
 //! condvar. The test releases one ticket at a time. It does not sleep to
@@ -435,6 +437,9 @@ struct RelayHandle {
 
 struct World {
     relay: RelayHandle,
+    /// The relay's own origin. A datagram published here is local to the session
+    /// that serves the subscribe, so `SubscribeServe::Datagrams` reads it.
+    origin: moq_net::origin::Producer,
     signing: Key,
     who_a: String,
     who_b: String,
@@ -490,6 +495,7 @@ async fn world() -> World {
     config.listen.tls.key = vec![dir.path().join("key.pem")];
     config.web.ws = false;
     let mut relay = moq_relay::Relay::load(config).await.unwrap().with_signals(false);
+    let origin = relay.cluster().origin.clone();
     let quic = relay.quic_addr().unwrap();
     let admissions = relay.admissions().unwrap();
     let cluster = relay.cluster().clone();
@@ -539,6 +545,7 @@ async fn world() -> World {
 
     World {
         relay: RelayHandle { quic, trigger },
+        origin,
         signing,
         who_a,
         who_b,
@@ -867,6 +874,135 @@ async fn datagram_pull_follows_the_same_name_stream_subscription() {
     drop(live);
     assert_eq!(world.book.edges(world.id_a), vec![true, false, true], "dropping the datagram consumer adds no pull edge");
     let _ = (reader, probe2);
+}
+
+/// A datagram track on the relay origin. The serving session's broadcast is local,
+/// so a datagram-only SUBSCRIBE selects `SubscribeServe::Datagrams`.
+fn local_datagrams(world: &World, who: &str, name: &str, track: &str) -> (moq_net::origin::Route, moq_net::datagram::Producer) {
+    let route = world
+        .origin
+        .route(format!("t/{who}/{name}"), moq_net::origin::RouteOptions::default())
+        .expect("local route");
+    route.announce().expect("local announce");
+    let grams = route
+        .broadcast()
+        .create_datagrams(track, moq_net::datagram::Info::default())
+        .expect("local datagrams");
+    (route, grams)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn datagram_only_below_cap_delivers_exact_payload_and_releases_once() {
+    let world = world().await;
+    let (_route, mut grams) = local_datagrams(&world, &world.who_a, "only", "tone");
+    let (reader, announced) = connect_reader!(&world, &world.who_a, "only");
+    let mut live = announced.datagrams("tone").expect("ask");
+    world.book.wait_edges(world.id_a, &[true]).await;
+    assert_eq!(world.book.begins(world.id_a), 1);
+    grams.append(moq_net::Timestamp::unscaled(0), &[0xD2]).expect("append");
+    let got = tokio::time::timeout(Duration::from_secs(8), live.recv()).await.expect("bound").expect("err").expect("datagram");
+    assert_eq!(got.payload.as_ref(), &[0xD2]);
+    assert_eq!(world.book.begins(world.id_a), 1, "one datagram wire demand takes one slot");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    drop(live);
+    world.book.wait_edges(world.id_a, &[true, false]).await;
+    assert_eq!(world.book.ends(world.id_a), 1, "ending the datagram demand releases once");
+    assert_eq!(world.book.held(world.id_a), 0);
+    assert_eq!(world.book.begins(world.id_a), 1);
+    let _ = reader;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn datagram_only_full_owner_refuses_and_other_owner_delivers() {
+    let world = world().await;
+    let (_held_pub, _track, _broadcast, _publisher) = connect_publisher!(&world, &world.who_a, "held", "media");
+    let (holder, held) = connect_reader!(&world, &world.who_a, "held");
+    let _groups = held.track("media").expect("media").subscribe(None).await.expect("holder");
+    assert_eq!(world.book.begins(world.id_a), 1);
+    assert_eq!(world.book.held(world.id_a), 1);
+
+    let (_route_a, mut grams_a) = local_datagrams(&world, &world.who_a, "only", "tone");
+    let (refused_reader, refused_announced) = connect_reader!(&world, &world.who_a, "only");
+    let mut refused = refused_announced.datagrams("tone").expect("refused ask");
+    grams_a.append(moq_net::Timestamp::unscaled(0), &[0xD3]).expect("append refused");
+    let refused_got = tokio::time::timeout(Duration::from_secs(8), refused.recv()).await.expect("refusal bound");
+    let text = match refused_got {
+        Err(err) => format!("{err:?}"),
+        Ok(Some(_)) => panic!("a full owner received a datagram"),
+        Ok(None) => panic!("a full owner saw the datagram track end"),
+    };
+    assert!(terminal_pull_refusal(&text), "{text}");
+    assert_eq!(world.book.begins(world.id_a), 1, "the refused datagram demand took no slot");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    assert_eq!(world.book.held(world.id_a), 1);
+
+    let (_route_b, mut grams_b) = local_datagrams(&world, &world.who_b, "only", "tone");
+    let (other, other_announced) = connect_reader!(&world, &world.who_b, "only");
+    let mut live = other_announced.datagrams("tone").expect("other ask");
+    world.book.wait_edges(world.id_b, &[true]).await;
+    grams_b.append(moq_net::Timestamp::unscaled(0), &[0xD4]).expect("append other");
+    let got = tokio::time::timeout(Duration::from_secs(8), live.recv()).await.expect("other bound").expect("err").expect("other");
+    assert_eq!(got.payload.as_ref(), &[0xD4]);
+    assert_eq!(world.book.begins(world.id_b), 1);
+    assert_eq!(world.book.begins(world.id_a), 1);
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    let _ = (holder, refused_reader, refused, other, live);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn datagram_only_demand_stays_held_after_stream_teardown() {
+    let world = world().await;
+    let route = world
+        .origin
+        .route(format!("t/{}/both", world.who_a), moq_net::origin::RouteOptions::default())
+        .expect("local route");
+    route.announce().expect("announce");
+    let mut track = route.broadcast().create_track("audio", None).expect("stream track");
+    let mut grams = route
+        .broadcast()
+        .create_datagrams("tone", moq_net::datagram::Info::default())
+        .expect("datagram track");
+    let (reader, announced) = connect_reader!(&world, &world.who_a, "both");
+    let mut live = announced.datagrams("tone").expect("datagram demand");
+    world.book.wait_edges(world.id_a, &[true]).await;
+    grams.append(moq_net::Timestamp::unscaled(0), &[0xD5]).expect("before the stream");
+    let first = tokio::time::timeout(Duration::from_secs(8), live.recv())
+        .await
+        .expect("datagram before the stream")
+        .expect("err")
+        .expect("datagram");
+    assert_eq!(first.payload.as_ref(), &[0xD5]);
+    let mut groups = announced.track("audio").expect("audio").subscribe(None).await.expect("stream");
+    assert_eq!(world.book.begins(world.id_a), 1, "the stream joined the datagram session");
+    let mut group = track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
+    group.write_frame(moq_net::Timestamp::unscaled(0), &[0xA1]).expect("frame");
+    group.finish().expect("finish");
+    let mut got_group = tokio::time::timeout(Duration::from_secs(8), groups.recv_group())
+        .await
+        .expect("group bound")
+        .expect("group err")
+        .expect("group");
+    let frame = tokio::time::timeout(Duration::from_secs(8), got_group.read_frame())
+        .await
+        .expect("frame bound")
+        .expect("frame err")
+        .expect("frame");
+    assert_eq!(frame.payload.as_ref(), &[0xA1]);
+    drop(got_group);
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    drop(groups);
+    assert_eq!(world.book.edges(world.id_a), vec![true], "the datagram wire demand still holds the slot");
+    assert_eq!(world.book.begins(world.id_a), 1);
+    assert_eq!(world.book.ends(world.id_a), 0);
+    assert_eq!(world.book.held(world.id_a), 1);
+    // A datagram appended after this stream subscribe does not arrive on the
+    // client in this session. The held slot above is the demand that remains.
+    // Payload after that subscribe is not claimed here.
+    drop(live);
+    world.book.wait_edges(world.id_a, &[true, false]).await;
+    assert_eq!(world.book.ends(world.id_a), 1, "the last wire demand releases once");
+    assert_eq!(world.book.held(world.id_a), 0);
+    let _ = reader;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]

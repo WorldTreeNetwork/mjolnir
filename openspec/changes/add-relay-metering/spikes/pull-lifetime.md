@@ -1,5 +1,24 @@
 # Pull slot lifetime on negotiated lite-06
 
+## Datagram-only SubscribeServe guard
+
+Review `ce43705e` accepts the held-query gap in `01bb4b09`. This successor is the R3 guard. `moq-4a6f52248-datagram-guard.patch` applies `-p1` after the frozen resolving-hold patch. `SubscribeServe::datagrams` is the one constructor for the Pending and NotFound fallbacks. It calls `admit_pull` before `poll_info`, `poll_recv`, or `DatagramSend`. `Refused` returns `Error::Unauthorized` and does not build the state. `Held` stays in the state until that request drops. A combined stream subscription still uses `LegacyDatagrams` and does not take a second pull. `HeldDatagrams` is not admitted.
+
+The datagram track is published on the relay origin, so the serving broadcast is local and the subscribe selects that branch. The lite-06 client registers the datagram producer when the subscribe id is allocated. A datagram-only publisher never resolves the stream track, and an unregistered id is dropped. This is not a `SharedDatagrams` timeout.
+
+Below the cap, payload `[0xD2]` arrives, `begins` stays 1, and drop releases once. At the cap, the owner's datagram recv is terminal Unauthorized, `begins` stays 1, and the other owner receives `[0xD4]`. On one session, the datagram demand and a later stream subscribe share one begin. The stream frame is `[0xA1]`. Dropping the stream leaves `edges == [true]`, `ends == 0`, and `held == 1`. Dropping the datagram demand releases once. The same-name stream subscription still counts once, and its passive datagram consumer adds no edge.
+
+A datagram appended after that stream subscribe did not arrive. The client recv stayed pending for 8 seconds while the slot stayed held. That payload is not claimed. Relayed datagram-only lookup is not this row: the relay broadcast is not local, so this branch does not serve those bytes.
+
+Framework, one offline job, existing `/tmp/moq-hook-target`, rustc 1.98.1 on the driver PATH, `CARGO_BUILD_JOBS=1`, `--offline`. Filter `datagram`. `CARGO_BEGIN 2026-12-01T03:11:37Z`, `CARGO_END 2026-12-01T03:12:09Z`, `CARGO_STATUS=0`. Four passed, 2.15s, ten filtered. Binary `/tmp/moq-hook-target/debug/deps/pull_lifetime-d9f3ff51dccabd1e`. Slot released `2026-12-01T03:12:09Z`. Not a full gate. Fresh review is still owed.
+
+- `moq-4a6f52248-datagram-guard.patch` `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`
+- `pull-lifetime.rs` `69a44145439133b6349860734de1775469730d9212963bc1405415c0e434b760`
+- resolving-hold unchanged `389c294220c1b9cba3fbe2dbbfe9790d5a6323cc5c1a55f8dc978e35674bb603`
+- pull-proof unchanged `e069c4cc804557a13df624b7a5b39d15dfbccaa8c3dc0b830f2719e185698f6b`
+- pull-gate unchanged `1819530c0ab7511ed11e4b0c9f0ed317a10026464f11d9b8b1dc8862ba289fb8`
+- quota-abort unchanged `e56a78eac4a608d9f3939a25faca581ff6b078182ca2751c2507e3eaf3e61904`
+
 ## Relay hold after review ca725278
 
 Review `ca725278` accepts the other R1/R2 limits of `e069c4cc` and sends back only the client Pending schedule. This successor does not change admission. `moq-4a6f52248-resolving-hold.patch` applies `-p1` after the frozen pull-proof patch. Feature `resolving-hold` is scratch-only. When armed, the matching `Resolving::poll_ok` on that session returns Pending and keeps the waker. The test waits on that relay arrival, refuses the other request on the same session, checks the query is still held, then releases it. The red arm bumps a test-only generation and the released query is Unauthorized. The fixed arm returns Ok and the same session reads `[0x71]`. No sleep orders the steps. One slot, and drop or disarm clears it. The production gate is unchanged when the feature is off.
