@@ -177,7 +177,7 @@ async fn one_live_session_blocks_the_same_owner_and_not_the_other() {
     // Same owner, over the total of 1: the request reaches the server, the row
     // stays the first session's, and the client never connects.
     let before = arrivals.load(Ordering::SeqCst);
-    let (_second_node, mut second_status) = dial(token_for(0x11)).await;
+    let (second_node, mut second_status) = dial(token_for(0x11)).await;
     assert!(
         !wait_connected(&mut second_status, Duration::from_secs(3)).await,
         "same owner took a second session over the configured total of 1"
@@ -187,6 +187,9 @@ async fn one_live_session_blocks_the_same_owner_and_not_the_other() {
         "the second dial never reached the server: this is a connect failure, not a cap refusal"
     );
     assert_eq!(admission.counts(&owner_a).sessions, 1, "the refused dial changed the owner's row");
+    // Stop retries before releasing the incumbent; the denied node must not
+    // race the explicit reconnect below for the newly free slot.
+    second_node.shutdown().await;
 
     // Another owner is not blocked, and owner A's row is untouched by it.
     let (other_node, mut other_status) = dial(token_for(0x22)).await;
