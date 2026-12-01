@@ -28,7 +28,7 @@ R2 (`mjolnir-rurh.4.5`): the export writer held `LOG_LOCK` across a blocking `wr
 - **Exit.** `main` calls `flush(deadline)` before returning. It waits for queued lines up to the deadline (2 s) and then returns anyway. A blocked writer never holds the exit, and lines still queued then are lost, as with any process exit. The writer is a plain OS thread, which process exit ends.
 - **Startup line.** `iroh endpoint: <id>` keeps its exact text. It goes through the same writer instead of `println!`, so it cannot interleave either.
 
-## R4
+## R4 (superseded by Repair 3 below)
 
 Before parsing a line, the assembler requires `retained + PARSE_HEADROOM ≤ 16 MiB`. `PARSE_HEADROOM` is 256 KiB, a measured upper bound for decoding any line of at most 32 KiB: row vectors with their growth slack, strings, escape scratch, and error values. A counting-allocator test checks it against worst-case shapes.
 
