@@ -320,25 +320,24 @@ async fn known_n_on_webtransport_and_iroh() {
 
     // The snapshot a consumer assembles carries the same known N per root,
     // with the process generation, and no token.
-    let exporter = mjolnir_relay::export::Exporter::new(Arc::clone(&h.enforcer));
-    let snapshot = exporter.build().await.expect("snapshot");
-    assert!(snapshot.lines.iter().all(|line| !line.contains(&sign(&h.signing, a)[..20])));
+    let snapshot = mjolnir_relay::export::construct(h.enforcer.book(), 1, 0).expect("snapshot");
+    let token = sign(&h.signing, a);
+    assert!(snapshot.lines().all(|line| !line.windows(20).any(|w| w == &token.as_bytes()[..20])));
     let mut assembler = mjolnir_relay::export::Assembler::default();
     let whole = snapshot
-        .lines
-        .iter()
+        .lines()
         .filter_map(|line| assembler.push(line).expect("valid batch"))
         .last()
         .expect("complete snapshot");
     assert_eq!(whole.process_generation, 1);
     for owner_byte in [a, b] {
         let root = format!("t/{}", owner(owner_byte));
-        let room = whole.rooms.iter().find(|room| room["root"].as_str() == Some(&root)).expect("room");
-        assert_eq!(room["ingress"][0].as_u64(), Some(N as u64), "{root}");
-        assert_eq!(room["egress"][0].as_u64(), Some(N as u64), "{root}");
-        let summary = whole.owners.iter().find(|o| o["owner"].as_str() == Some(&owner(owner_byte))).expect("owner");
-        assert_eq!(summary["settled"].as_u64(), Some(2 * N as u64));
-        assert_eq!(summary["live"].as_u64(), Some(0));
+        let room = whole.rooms.iter().find(|room| room.root == root).expect("room");
+        assert_eq!(room.ingress[0], N as u64, "{root}");
+        assert_eq!(room.egress[0], N as u64, "{root}");
+        let summary = whole.owners.iter().find(|o| o.owner == owner(owner_byte)).expect("owner");
+        assert_eq!(summary.settled, 2 * N as u64);
+        assert_eq!(summary.live, 0);
     }
 
     // lite-05 on either transport is refused before SETUP and takes no slot.

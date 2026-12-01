@@ -195,15 +195,22 @@ async fn main() -> anyhow::Result<()> {
     // profile is read when the relay loads, and the payload observer and root
     // map are read when each session is admitted.
     let limits = mjolnir_relay::Limits::from_env();
-    // A new export generation per process start, recorded in the state dir.
-    // Only phase `owner_book` reads or writes it.
+    // A new export generation per process start, locked and durable in the
+    // state dir. Only phase `owner_book` touches it. If it cannot be established,
+    // enforcement still runs and export does not start.
     let generation = if limits.mode == mjolnir_relay::Mode::OwnerBook {
         std::fs::create_dir_all(&settings.state_dir)?;
-        mjolnir_relay::export::next_process_generation(&settings.state_dir)
+        match mjolnir_relay::export::next_process_generation(&settings.state_dir) {
+            Ok(generation) => Some(generation),
+            Err(err) => {
+                tracing::error!(?err, "owner-book export disabled: no unique process generation");
+                None
+            }
+        }
     } else {
-        1
+        None
     };
-    let enforcement = Enforcement::from_limits_with_generation(&limits, generation);
+    let enforcement = Enforcement::from_limits_with_generation(&limits, generation.unwrap_or(1));
     if let Enforcement::Book(enforcer) = &enforcement {
         moq_relay::set_lite06_only(true);
         enforcer.install_runtime();
@@ -245,20 +252,22 @@ async fn main() -> anyhow::Result<()> {
     };
     let iroh_router = mount_iroh(&relay, policy, &settings.state_dir, limits, &enforcement).await?;
 
-    // Phase `owner_book` only: a snapshot every 60 s to the journal (stdout).
-    let export_stop = tokio_util::sync::CancellationToken::new();
-    let exporter = match &enforcement {
-        Enforcement::Book(enforcer) => {
-            let exporter = mjolnir_relay::export::Exporter::new(Arc::clone(enforcer));
-            exporter.spawn(
-                Arc::new(mjolnir_relay::export::StdoutSink),
-                EXPORT_PERIOD,
-                EXPORT_WRITE_TIMEOUT,
-                export_stop.clone(),
-            );
-            Some(exporter)
-        }
-        Enforcement::Closed | Enforcement::Baseline => None,
+    // Phase `owner_book` with a unique generation only: a snapshot every 60 s
+    // to stdout, which the unit sends to the journal.
+    let exporter = match (&enforcement, generation) {
+        (Enforcement::Book(enforcer), Some(_)) => match mjolnir_relay::export::Exporter::start(
+            Arc::clone(enforcer),
+            Box::new(mjolnir_relay::export::FdSink::stdout()),
+            EXPORT_PERIOD,
+            EXPORT_WRITE_TIMEOUT,
+        ) {
+            Ok(exporter) => Some(exporter),
+            Err(err) => {
+                tracing::error!(%err, "owner-book export disabled: writer thread");
+                None
+            }
+        },
+        _ => None,
     };
 
     // Register the signals before notifying systemd that it can stop this process.
@@ -283,13 +292,10 @@ async fn main() -> anyhow::Result<()> {
     });
 
     let result = relay.run().await;
-    export_stop.cancel();
     if let Some(exporter) = exporter {
-        // Orderly shutdown only. Bounded: never holds the exit past the deadline.
-        let sent = exporter
-            .final_export(Arc::new(mjolnir_relay::export::StdoutSink), EXPORT_FINAL_DEADLINE)
-            .await;
-        tracing::info!(sent, export_failures = exporter.export_failures(), "owner-book final export");
+        // Orderly shutdown only, bounded by the deadline. No log line follows:
+        // a blocked journal must not hold the exit here.
+        let _ = exporter.shutdown(EXPORT_FINAL_DEADLINE).await;
     }
     if let Err(err) = clear_locator(&locator) {
         tracing::warn!(%err, "could not clear the guest relay locator at exit");
@@ -444,7 +450,10 @@ fn notify_ready() {
 fn notify_ready() {}
 
 fn tracing_subscriber_lite() {
+    // Logs go to stdout under the same lock as owner-book export lines, so the
+    // two never interleave within a line.
     let _ = tracing_subscriber::fmt()
+        .with_writer(mjolnir_relay::export::LogWriter::stdout())
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),

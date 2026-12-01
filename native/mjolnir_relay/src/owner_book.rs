@@ -809,13 +809,14 @@ pub struct OwnerCopy {
     pub rooms: u32,
 }
 
-/// One occupied root slot as copied for export, active or inactive.
+/// One occupied root slot as copied for export, active or inactive. `root` is a
+/// range into [`BookCopy::roots`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoomCopy {
     pub account: u64,
     pub slot: u32,
     pub generation: u64,
-    pub root: Vec<u8>,
+    pub root: std::ops::Range<u32>,
     pub bytes: RootBytes,
     pub sessions: u32,
 }
@@ -827,12 +828,28 @@ pub struct BookCopy {
     pub max_owners: usize,
     pub owners: Vec<OwnerCopy>,
     pub rooms: Vec<RoomCopy>,
+    /// Every copied root, back to back. Sized exactly before the copy.
+    pub roots: Vec<u8>,
     pub rooms_omitted: u64,
     pub room_bytes_omitted: u64,
     pub live_receipts: u64,
     pub live_bytes: u64,
     pub parked_receipts: u64,
     pub parked_bytes: u64,
+}
+
+impl BookCopy {
+    /// The root bytes of one copied room.
+    pub fn root(&self, room: &RoomCopy) -> &[u8] {
+        &self.roots[room.root.start as usize..room.root.end as usize]
+    }
+
+    /// Heap bytes this copy owns, from capacities, not lengths.
+    pub fn allocated(&self) -> usize {
+        self.owners.capacity() * std::mem::size_of::<OwnerCopy>()
+            + self.rooms.capacity() * std::mem::size_of::<RoomCopy>()
+            + self.roots.capacity()
+    }
 }
 
 /// Process-local book. Enforcement starts false. Turning it on does not attach
@@ -1010,15 +1027,38 @@ impl OwnerBook {
         Ok(inner.rows[index].totals())
     }
 
-    /// Copy every occupied owner row, then room detail while `admit_room(root
-    /// length)` allows it, under one lock. Owner, room, and retained totals in the
-    /// copy are from the same instant. A refused room is counted, not copied, so
-    /// room strings are never copied past the caller's budget. Nothing in the
-    /// book changes.
+    /// Copy every occupied owner row, then room detail for the longest prefix of
+    /// occupied slots that `admit_room(root length)` accepts, under one lock, so
+    /// owner, room, and retained totals are from one instant. The first refused
+    /// room ends detail: it and every later slot are counted, not copied.
+    ///
+    /// Allocation is exact and up front: a counting pass sizes the owner and
+    /// room vectors and one byte arena for every copied root, then a second pass
+    /// fills them without growth. Nothing in the book changes.
     pub fn copy_rows(&self, mut admit_room: impl FnMut(usize) -> bool) -> Result<BookCopy, BookError> {
         let inner = self.lock()?;
         let occupied = inner.rows.iter().filter(|row| row.occupied).count();
-        let mut owners = Vec::with_capacity(occupied);
+        let slots = || {
+            inner
+                .rows
+                .iter()
+                .filter(|row| row.occupied)
+                .flat_map(|row| row.roots.iter().enumerate().filter(|(_, slot)| slot.used).map(move |(i, slot)| (row, i, slot)))
+        };
+        let (mut admitted, mut arena_len, mut refused) = (0usize, 0usize, false);
+        let (mut rooms_omitted, mut room_bytes_omitted) = (0u64, 0u64);
+        for (_, _, slot) in slots() {
+            if !refused && admit_room(slot.root.len()) {
+                admitted += 1;
+                arena_len += slot.root.len();
+            } else {
+                refused = true;
+                rooms_omitted += 1;
+                room_bytes_omitted = room_bytes_omitted.saturating_add(slot.root.len() as u64);
+            }
+        }
+        let mut owners = Vec::new();
+        owners.try_reserve_exact(occupied).map_err(|_| BookError::Saturated)?;
         for row in inner.rows.iter().filter(|row| row.occupied) {
             owners.push(OwnerCopy {
                 owner: row.owner,
@@ -1035,29 +1075,27 @@ impl OwnerBook {
             });
         }
         let mut rooms = Vec::new();
-        let (mut rooms_omitted, mut room_bytes_omitted) = (0u64, 0u64);
-        for row in inner.rows.iter().filter(|row| row.occupied) {
-            for (index, slot) in row.roots.iter().enumerate().filter(|(_, slot)| slot.used) {
-                if admit_room(slot.root.len()) {
-                    rooms.push(RoomCopy {
-                        account: row.account,
-                        slot: index as u32,
-                        generation: slot.generation,
-                        root: slot.root.clone(),
-                        bytes: RootBytes { ingress: slot.ingress, egress: slot.egress },
-                        sessions: slot.sessions(),
-                    });
-                } else {
-                    rooms_omitted += 1;
-                    room_bytes_omitted = room_bytes_omitted.saturating_add(slot.root.len() as u64);
-                }
-            }
+        rooms.try_reserve_exact(admitted).map_err(|_| BookError::Saturated)?;
+        let mut roots = Vec::new();
+        roots.try_reserve_exact(arena_len).map_err(|_| BookError::Saturated)?;
+        for (row, index, slot) in slots().take(admitted) {
+            let start = roots.len() as u32;
+            roots.extend_from_slice(&slot.root);
+            rooms.push(RoomCopy {
+                account: row.account,
+                slot: index as u32,
+                generation: slot.generation,
+                root: start..roots.len() as u32,
+                bytes: RootBytes { ingress: slot.ingress, egress: slot.egress },
+                sessions: slot.sessions(),
+            });
         }
         Ok(BookCopy {
             generation: inner.generation,
             max_owners: inner.max_owners,
             owners,
             rooms,
+            roots,
             rooms_omitted,
             room_bytes_omitted,
             live_receipts: inner.live_receipts as u64,

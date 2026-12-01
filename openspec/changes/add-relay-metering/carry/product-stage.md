@@ -154,3 +154,63 @@ Saturation run: 284 lines, encoded 8 967 514 B, accounted 11 450 290 B, 6 063 ro
 - The mint's own snapshot (spec: "the relay and the mint SHALL each attempt") is not in this stage.
 - The unit's `TimeoutStopSec=45` already sits below drain (30 s) plus the relay drain timeout; the 5 s final export adds to that existing margin, and a systemd kill past it loses the final snapshot, as the design allows.
 - Stdout is shared with `tracing` output at line granularity.
+
+## Export send-back repair (review 2e3b44de of 28bd2d0d: R1–R5)
+
+**R1, real heap (`.4.4`).**
+- `copy_rows` makes a counting pass, then fills exact-capacity owner and room vectors plus one root arena (`try_reserve_exact`). Room detail is the longest admitted prefix.
+- Encoding builds no `serde_json::Value`:
+  - pass 1 measures every row and plans batches (plan capacity `MAX_BATCHES`)
+  - pass 2 measures the whole output exactly
+  - the buffer is allocated once at that length
+  - pass 3 writes into it through a writer that refuses growth, and capacity is checked unchanged
+- Peak = copy capacities + encoded length + plan + offsets + a 64 KiB scratch reserve, checked against 16 MiB before the buffer is allocated. The copy is freed before return; a completed snapshot is one buffer plus offsets.
+- Measured with a counting global allocator (`tests/export_alloc.rs`, its own binary) at 4096 owners × 64 control-character roots:
+
+  | Roots | Live peak | Kept | Accounted | Leaked |
+  |---|---|---|---|---|
+  | 200-byte | 11 481 342 | 9 065 734 | 11 546 878 | 0 |
+  | 4096-byte | 14 089 065 | 11 647 089 | 14 154 601 | 0 |
+
+  The budget is 16 777 216.
+
+**R2, output ownership (`.4.5`).**
+- One OS thread (`owner-book-export`, not a tokio blocking task) owns the sink for the exporter's life. Handoff is a one-slot channel behind an async turn lock, so there is never a second writer.
+- A timed-out line leaves the writer busy. Later lines wait for idle within their own bound, and the sender does not dequeue while the writer is busy, so backpressure keeps pending at two.
+- Production writes raw fd 1 with `write(2)` under `LOG_LOCK`, which the relay's `tracing` writer (`LogWriter`) also takes, so export and log lines never interleave. A write error, partial or not, marks the output broken.
+- A `Snapshot` armed at build counts once on drop unless fully written. That covers backpressure, failure, timeout, cancellation, an aborted build, and shutdown.
+- `Exporter::shutdown(deadline)` closes the pipeline (late enqueues are dropped and counted), cancels and joins the tasks (aborting at the deadline), sends pending plus one final snapshot, and closes the channel. `main` logs nothing after it.
+- Evidence:
+  - real OS pipe nobody reads: the first snapshot fails at its bound, the second fails without a second writer (221 ms total), draining completes the blocked line whole, and runtime drop takes < 500 ms
+  - four log threads with 6 KB lines plus five snapshots through one real pipe: every line whole
+  - child process (`tests/export_exit.rs`) with stdout as an unread pipe: shutdown returned, runtime dropped in 67 ms, the process exited
+  - shutdown with builds and writes in flight: issued = sent + failures (10 = 6 + 4; 7 = 0 + 7)
+
+**R3, generation (`.4.6`).**
+- `next_process_generation` takes an exclusive `flock`.
+- The record must be a regular file, not a symlink, owned by the effective user, and not group- or other-writable. Anything else is refused.
+- Strict digits; corrupt or exhausted is refused. The first record starts from wall-clock ms; there is no fallback after that.
+- Write: temp file `O_EXCL|O_NOFOLLOW` 0600, fsync, rename, directory fsync, and only then return.
+- On any error `main` keeps enforcement and does not start export. Default off never touches the file.
+- Tests:
+  - in process: sequential; corrupt, empty, signed, whitespace, and overlong values refused and unchanged; `u64::MAX-1` and `u64::MAX` exhausted; the reviewer's directory-at-temp-path refused twice with the record unchanged and then recovering to +1; a symlink refused; 0660 refused; a read-only dir refused; 32 concurrent threads give 7..38 with no repeats
+  - across processes: 16 concurrent processes give 16 consecutive values; a process that aborts after taking one does not let the next repeat it
+
+**R4/R5, assembler (`.4.7`, `.4.8`).**
+- Typed `BatchIn`, `OwnerRow`, `RoomRow`, and `Complete`, all `deny_unknown_fields`: unknown, duplicate, missing, and mistyped fields are refused.
+- `format` must be 1 and `units` must be "bytes". Batches must be in order.
+- A non-final batch needs both arrays, at least one row, and no owner rows after room rows. The final batch carries only `complete`.
+- Owner ids must be canonical; roots non-empty and ≤ 4096 bytes.
+- Lines over 32 KiB are refused before parsing. Decoded rows are reserved exactly and capped at 16 MiB.
+- The reviewer's 2 MB million-entry line is refused with nothing retained. A maximal snapshot retains 2 582 699 bytes.
+- No cryptographic integrity is claimed.
+
+Unchanged: the accepted book, enforcement, `release_tail`, and the R2 pull bound. There is no mint snapshot yet.
+
+**Framework.** Slot `2026-12-01T21:12:15Z`–`21:20:59Z`, carry `205fc771`, lock `449efdac…`, rust 1.98.1 shared target.
+- `x2-focus`, manifest `94238fa0…`: lib 110, export_alloc 1, export_exit 2.
+- `x2-full`, same manifest: STATUS=101. Only export_alloc failed: libtest's output capture allocated between baseline and leak check (160 B). The test now reads before printing.
+- `x3-alloc` with and without capture: passed.
+- `x3-full`, manifest `1ae66fcd…` (equal to local), STATUS=0: lib 110, edge_tls 1, export_alloc 1, export_exit 2, iroh_expiry 1, iroh_session_cap 1, locator_lifecycle 1, mixed_admission 1, owner_book_closed 1, owner_book_enforce 5, roster_bounds 3, roster_http 3, webtransport 2.
+- Lib export tests repeated three more times, 15/15 each. The `export` name filter excluded the `export_exit` binary from those repeats, so it ran twice in total.
+- Pinned 1.95.0 `check --all-targets` STATUS=0.
