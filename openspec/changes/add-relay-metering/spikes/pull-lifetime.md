@@ -39,6 +39,26 @@ The successor run kept route scale `None` for both datagrams. The same legacy pr
 
 `sent: 1` on the marker still means the publisher `send_datagram` returned Ok. The passing `recv` is the held consumer. `insert_ok` is the client producer insert. Those are three boundaries. This is the one filtered test, not a full gate, not a pin move, and not acceptance of the remaining rows.
 
+## Answered timescale on the same producer
+
+Review `f2f9601b` accepts the scale-less marker, barrier, cap, and final release, and sends back route-scale for a timed track. `producer.info()` `None` is the provisional registration, not the negotiated scale. A real sequence 0 timestamp 1000 at milliseconds fails if the route stays scale-less. `TimestampMismatch` stays. Timestamps are not rewritten into the sequence. The producer is not replaced, and the held consumer's buffer stays.
+
+Lite-05 and lite-06 `TRACK_INFO` encode a missing timescale as milliseconds. After that answer, a scale-less track and a real millisecond track are the same declaration. A timestamp equal to the sequence stays ambiguous. A timestamp that is not the sequence cannot be a faithful scale-less datagram, because the publisher refuses that pair before send. A non-millisecond scale is distinct on the wire. No new field.
+
+`moq-4a6f52248-datagram-route-adopt.patch` applies `-p1` after the route-scale patch. On the answer it copies the answered timescale and priority onto that same producer (`adopt_info` updates the handle and the shared state) and registers that scale. Provisional `None` lasts only until the answer. Raw numeric wire timestamps are unchanged. `Producer::push` converts when both sides have a scale.
+
+Two earlier same-slot compiles did not run tests. `2026-12-01T04:12:51Z`–`04:12:54Z` was `CARGO_STATUS=127` (`producer` was not mutable). `2026-12-01T04:13:32Z`–`04:13:58Z` was `CARGO_STATUS=127` because the fixture awaited `poll_info`, which takes a `kio::Waiter` and returns `Poll`. The helper now polls `info()`. Early accept already stored provisional `Info::default`, so that call returns at once until the shared timescale becomes the answer.
+
+Framework, one offline job, existing `/tmp/moq-hook-target`, rustc 1.98.1, `CARGO_BUILD_JOBS=1`, `--offline`. Three filters: `datagram_only_marker_after_relay_stream_teardown`, `timed_answer_before_payload_converts_non_milli`, `timed_early_payload_remains_after_answered_scale`. The four accepted guard tests were not repeated. `CARGO_BEGIN 2026-12-01T04:17:44Z`, `CARGO_END 2026-12-01T04:18:17Z`, `CARGO_STATUS=0`. 3 passed, 0.07s, 14 filtered. Binary `/tmp/moq-hook-target/debug/deps/pull_lifetime-d9f3ff51dccabd1e`. Slot released `2026-12-01T04:18:17Z`. Guard still `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`.
+
+The marker regression printed both inserts on one token `140463416209928`. Sequence 0 payload `[213]` stayed `route_scale None`. Sequence 1 payload `[225]` inserted with `info_scale` and `route_scale` `Timescale::MILLI`. `sent: 1` is still publisher `send_datagram` Ok. `insert_ok` is the client producer. The held `recv` is the consumer boundary. The marker does not claim that `0xE1` stayed unscaled.
+
+`timed_answer_before_payload_converts_non_milli` waits until the held consumer's info timescale is `MICRO`, then appends `Timestamp::new(2_000, MILLI)`. The same consumer reads sequence 0, scale `MICRO`, value `2_000_000`. `timed_early_payload_remains_after_answered_scale` appends `Timestamp::new(0, MICRO)` before that wait, reads payload `[0xC0]` sequence 0 value 0 on that consumer, then after the answer appends the same 2 second millisecond stamp and reads sequence 1, scale `MICRO`, value `2_000_000`. In both, the timestamp value is not the sequence. Not a full gate, not a pin move, and not acceptance of the remaining rows.
+
+- adopt patch `97b19725849ed41735515428bdabf1f0702b8b32da037edb636c6a861bab0162`
+- fixture `8945e2cde62d85cf41590e29a7505731b0ee4af73ffbb6c5a71a410d5c6ada7b`
+- guard unchanged `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`
+
 ## Datagram-only SubscribeServe guard
 
 Review `ce43705e` accepts the held-query gap in `01bb4b09`. This successor is the R3 guard. `moq-4a6f52248-datagram-guard.patch` applies `-p1` after the frozen resolving-hold patch. `SubscribeServe::datagrams` is the one constructor for the Pending and NotFound fallbacks. It calls `admit_pull` before `poll_info`, `poll_recv`, or `DatagramSend`. `Refused` returns `Error::Unauthorized` and does not build the state. `Held` stays in the state until that request drops. A combined stream subscription still uses `LegacyDatagrams` and does not take a second pull. `HeldDatagrams` is not admitted.

@@ -1190,7 +1190,10 @@ async fn datagram_only_marker_after_relay_stream_teardown() {
 async fn wait_answered_scale(live: &moq_net::datagram::Consumer, scale: moq_net::Timescale) {
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     loop {
-        let info = live.poll_info().await.expect("datagram info");
+        // `poll_info` takes a `kio::Waiter` and returns `Poll`. The async wrapper is `info`.
+        // Early accept already stored provisional `Info::default`, so this returns at once
+        // until `adopt_info` replaces the shared timescale.
+        let info = live.info().await.expect("datagram info");
         if info.timescale == Some(scale) {
             return;
         }
