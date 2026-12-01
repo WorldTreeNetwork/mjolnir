@@ -72,3 +72,23 @@ Every line:
 - one `(generation, id, total)`, batches in order, the marker last, and marker counts matching the rows
 
 Anything else is rejected and the partial sequence discarded. No cryptographic integrity is claimed.
+
+## R1 of review 0a36bf13: identity choice needed (proposal, not yet code)
+
+The review requires that mint snapshot identity survive storage rollback and clock regression, fail closed, and make no probabilistic clock assumption.
+
+A durable counter cannot meet the rollback part alone. If storage is restored to an earlier record (a lost rename, a VM or disk snapshot restore, a backup restore), the next allocation is that earlier record + 1, which repeats a generation already exported, however carefully every write is synced. The current `max(last + 1, now)` floor only hides this while the clock moves forward. So rollback-proof identity needs a component that does not come from the store or the clock. That changes the exported schema, which is a contract change.
+
+| Option | What it does | Survives rollback / clock regression | Cost |
+|---|---|---|---|
+| **A (recommended)** | A 128-bit `process_nonce` from `:crypto.strong_rand_bytes(16)`, drawn once per `Quota` incarnation and written as 32 lowercase hex chars in every line. Identity is `(process_nonce, snapshot_id)`; the assembler keys sequences on it. `process_generation` stays the durable counter, reported as an ordering hint, not identity. | Yes, by construction: a repeat needs a 2^-128 collision of a CSPRNG draw. No clock involved. | New required field in the mint schema and consumer. The relay schema is unchanged. |
+| B | Make `process_generation` itself a random u64. | Yes, at 2^-64 per pair. | No schema change, but loses ordering, and "generation" silently changes meaning. |
+| C | Keep the counter, add directory sync, enforce one owner per state dir. | No: rollback still repeats. | No schema change; does not meet R1's rollback test. |
+
+**Recommendation:** A. It needs parent approval because it changes the snapshot schema. Until then this stage makes only the contract-neutral part of R1:
+- a generation failure is latched for the whole incarnation
+- temp files have unique names, and other allocators' files are never deleted
+- the directory is synced after rename (`sync DIR`, GNU coreutils; an error fails closed)
+- the one-node-per-state-directory constraint is stated as an operator requirement, not claimed as enforced
+
+**R1's rollback and clock-backwards tests** will come with the chosen design.
