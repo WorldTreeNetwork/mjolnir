@@ -30,29 +30,44 @@ At every instant `admitted = ok + failed + cancelled + inflight`.
 
 ## Copy and memory
 
-- `Quota.export_copy/2` is one `GenServer.call`. Inside `Quota` it only refills (pure) and takes the fields above: at most 4096 small maps, no IO, so the quota process is never blocked on output.
-- Encoding, batching, and writing happen in `QuotaExport`, a separate process.
-- **Owner ids:** an owner key that is not a canonical 32-byte base58 id is counted in `owners_unexportable` and left out, so every emitted string is base58 and needs no escaping. A row is at most 512 encoded bytes, checked.
-- **Lines:** at most 32 KiB, the relay's journald-safe batch size.
-- **Snapshot size:** 4096 owners encode to about 2.5 MB, under a checked cap of 4 MiB per snapshot (the contract allows 16).
-- **Memory:** at most one copy (at most 4096 rows) during encoding. Then at most two pending snapshots plus one transmitting, each a list of binaries under the 4 MiB cap, and one line in the writer.
+- **Policy, captured once.** Each attempt reads `relay.env` once (`QuotaExport.capture/1`): phase `owner_book` and a valid `Quota.config/1`, or nothing. That one policy drives the copy and the marker.
+- **The copy.** `Quota.export_copy(server, cfg, timeout)` is one `GenServer.call`. When `cfg` differs from the policy the quota last adopted, each row is refilled at its old rates to now and then clamped to `cfg`, which is exactly what `adopt/3` would do at the next mint. This is done on the copy only: no row is stored back and no decision changes, so the marker's policy and the rows' capacities always agree.
+- **Owner ids:** an owner key that is not a canonical 32-byte base58 id is counted in `owners_unexportable` and left out, so every emitted string needs no escaping. Rows are at most 512 encoded bytes, checked.
+- **Counter overflow:** counters are BEAM integers. A value at or above 2^64 cannot be expressed in the u64 schema, so the whole snapshot fails (`:counter_overflow`, counted once). It is checked before any field is turned into text. A counter is never saturated alone, which would break `admitted = ok + failed + cancelled + inflight`.
+- **Size:** lines are at most 32 KiB and a snapshot at most 4 MiB, both checked. 4096 owners encode to about 1.1 MB.
+- **Memory, stated as measured rather than as a proof.** A build holds the quota's temporary copy and its message copy, the row binaries, sort and pack lists, and the final line binaries at once. For 4096 owners the review measured 1.47 MB of copied rows plus 1.10 MB encoded. After that, at most two pending snapshots and one being written, each under 4 MiB, and one line held by the writer. This is headroom at the 4096-owner ceiling, not a universal 16 MiB proof of BEAM peak.
 
-## Output
+## Lifecycle
 
-- **Destination:** the node's stdout (the Mjolnir unit's journal), prefixed `mint_quota_export `, one `IO.binwrite` request per whole line to `:standard_io`. The `user` process serializes IO requests, so lines never interleave with Logger lines. Lines do not go through Logger, whose console backend truncates long messages.
-- **Writer:** one long-lived writer process holds the device. `QuotaExport` hands it one line at a time and waits at most 2 s per line, never past a 5 s deadline per snapshot.
-- **Timeouts and backpressure:** on timeout the snapshot fails and counts once. The writer keeps its line, and no new line is handed over until it answers, so there is never a second writer and never more than one line outstanding. While it is busy, completed snapshots wait (at most two, the oldest dropped and counted).
-- **Failures:** each failed snapshot (copy, generation, id, encode, write, timeout, backpressure, shutdown discard) counts once in `export_failures`.
-- **Shutdown:** `terminate/2` (exits trapped) sends what is pending and one final snapshot within 2 s, then returns. The child's shutdown timeout is 4 s.
+- **Event-driven.** A tick builds in a supervised task under one whole-snapshot deadline (5 s) that covers copy, generation, and encoding. A tick during a build is skipped, so there is at most one build. The exporter keeps answering calls and handles shutdown while a build waits on a blocked quota process.
+- **Writing.** Lines go to the writer one at a time. Each line has a timeout message (2 s, never past the snapshot deadline). A timed-out line fails its snapshot once; the writer keeps that line, and nothing new is handed over until it answers. While it is busy, completed snapshots wait (at most two, the oldest dropped and counted).
+- **Shutdown, one absolute deadline (2 s).** `terminate/2`:
+  1. kills an in-flight build (counted)
+  2. finishes the current transmission and the pending ones
+  3. builds and sends one final snapshot, the build itself bounded by what is left
+  4. counts anything unsent
+
+  Every wait, including the quota copy call, uses the remaining time. The child's shutdown timeout is 4 s.
+- **Writer lifetime.** On every stop the writer is reaped: an idle writer is told to stop, a writer blocked in an IO request is killed, and any writer still alive at the deadline is killed. A killed writer's request, at most one line, may still be written later by the group leader; nothing else of it remains. A hundred start/stop cycles leave no processes behind.
+
+## Output (narrowed claim)
+
+Lines go to `:standard_io` with `IO.binwrite`, one request per whole line, prefixed `mint_quota_export `. They do not go through Logger, whose console backend truncates.
+
+- **What is claimed.** The exporter has at most one outstanding request to that IO server at a time. Within that IO server, each request is written whole.
+- **What is not claimed.** The exporter does not own stdout: Logger and other clients share the same group leader, and nothing here bounds their requests, the group leader's queue, or OS buffering. A stalled stdout stalls those clients too, as before this change. This stage only guarantees that the exporter itself, the quota process, and shutdown stay bounded.
 
 ## Identity
 
-- **Generation:** a `Quota` incarnation (each `init`) is a new account space, so the export generation follows the incarnation. The first export of an incarnation takes `next = max(last + 1, wall-clock ms)` from `<state_dir>/quota-generation` (default `/var/lib/mjolnir/relay-mint`).
-- **Record checks:** a regular file of this user, not group- or other-writable, strict digits.
-- **Write:** written as a 0600 exclusive temp file, synced, then renamed.
-- **Failures:** any read, parse, permission, exhaustion, or write error fails closed: no export for that incarnation, each attempt counted. OTP cannot fsync a directory, so the rename is not directory-synced. The wall-clock floor keeps a generation from repeating after a lost rename unless the clock also went back.
-- **Process model:** one exporter per node, so starts are serialized by that process. Several BEAM nodes sharing one state dir is not a supported model.
-- **Snapshot ids:** start at 1 per exporter and fail closed at exhaustion.
+`process_generation` comes from `<state_dir>/quota-generation`. The first export of each `Quota` incarnation allocates it as `max(last + 1, wall-clock ms)`:
+- the record must be a regular file of this user, not group- or other-writable, holding strict digits
+- it is written through a uniquely named exclusive 0600 temp file, synced, renamed, and then the directory is synced (`sync DIR`)
+
+**Failures:** any failure is latched for that incarnation (no export until the quota restarts), and each attempt is counted.
+
+**Operator requirements:** one node per state directory (required, not enforced). Other nodes' temp files are never deleted.
+
+**Not rollback-proof:** a storage rollback to an earlier record can repeat a generation. The rollback-proof choice (a per-incarnation process nonce) is pending a parent decision (section "R1 of review 0a36bf13" below), so this stage does not claim rollback safety.
 
 ## Format
 
@@ -70,8 +85,12 @@ Every line:
 - the exact key lists, so duplicate, unknown, or missing keys are refused
 - integer types and canonical owner ids
 - one `(generation, id, total)`, batches in order, the marker last, and marker counts matching the rows
+- the whole sequence at most 4 MiB (the encoder's cap), checked before each line is parsed
+- owner ids strictly increasing across the whole sequence, so a repeated owner is refused
 
 Anything else is rejected and the partial sequence discarded. No cryptographic integrity is claimed.
+
+Memory, stated honestly: each line is capped at 32 KiB before Jason runs, but Jason builds the decoded objects before shapes, integer ranges, and row counts are checked. The fixed line, row, and sequence limits bound what is retained. They do not prove a zero-allocation rejection path the way the relay's canonical reader does.
 
 ## R1 of review 0a36bf13: identity choice needed (proposal, not yet code)
 

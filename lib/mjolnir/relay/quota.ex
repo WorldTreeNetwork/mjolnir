@@ -310,13 +310,15 @@ defmodule Mjolnir.Relay.Quota do
   defp put_row(state, owner, row), do: %{state | owners: Map.put(state.owners, owner, row)}
 
   @doc """
-  A consistent copy for the snapshot, taken in one call: every row refilled to
-  now (not stored back), its counters and residue, and the process counters.
-  `incarnation` changes whenever this process starts, so an export generation
-  can follow the account space. No IO.
+  A consistent copy for the snapshot, taken in one call. Every row is refilled
+  to now at the rates it last adopted and, when `cfg` (the policy captured for
+  this snapshot) differs from the adopted one, clamped to `cfg`: exactly what
+  `adopt/3` would do at the next mint. The result is a temporary copy; no row
+  is stored back and no decision changes. `incarnation` changes whenever this
+  process starts. No IO.
   """
-  def export_copy(server \\ __MODULE__, timeout \\ 5_000) do
-    GenServer.call(server, :export_copy, timeout)
+  def export_copy(server \\ __MODULE__, cfg, timeout) do
+    GenServer.call(server, {:export_copy, cfg}, timeout)
   end
 
   @export_fields ~w(admitted ok failed cancelled refused_limited refused_attempt refused_busy
@@ -367,17 +369,19 @@ defmodule Mjolnir.Relay.Quota do
     {:reply, clock, %{state | clock: clock}}
   end
 
-  def handle_call(:export_copy, _from, state) do
+  def handle_call({:export_copy, cfg}, _from, state) do
     {state, now} = stamp(state)
+    project = if state.config == cfg, do: & &1, else: &clamp(&1, cfg)
 
     rows =
       Enum.map(state.owners, fn {owner, row} ->
-        row = refill(row, now)
+        row = row |> refill(now) |> project.()
         {owner, Map.new(@export_fields, &{&1, Map.get(row, &1, 0)})}
       end)
 
     copy = %{
       incarnation: Map.get(state, :incarnation),
+      policy: cfg,
       global: state.global,
       refused_owner_table_full: Map.get(state, :refused_owner_table_full, 0),
       rows: rows
