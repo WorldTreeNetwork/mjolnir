@@ -168,6 +168,16 @@ pub struct FlowBytes {
     pub parked: u64,
 }
 
+impl FlowBytes {
+    fn checked_merge(self, other: Self) -> Result<Self, BookError> {
+        Ok(Self {
+            settled: self.settled.checked_add(other.settled).ok_or(BookError::Overflow)?,
+            released: self.released.checked_add(other.released).ok_or(BookError::Overflow)?,
+            parked: self.parked.checked_add(other.parked).ok_or(BookError::Overflow)?,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct RootBytes {
     pub ingress: FlowBytes,
@@ -685,6 +695,14 @@ impl Inner {
             self.rows[index].rooms_collapsed
         };
         if let Some(slot) = slot {
+            // Preserve completed observations before reusing this generation.
+            // Future observations of its live receipts also go to retained.
+            // Preflight both directions before mutating any root state.
+            let retained = RootBytes {
+                ingress: self.rows[index].retained.ingress.checked_merge(self.rows[index].roots[slot].ingress)?,
+                egress: self.rows[index].retained.egress.checked_merge(self.rows[index].roots[slot].egress)?,
+            };
+            self.rows[index].retained = retained;
             self.rows[index].next_root_gen = next_gen;
             self.rows[index].rooms_collapsed = collapsed;
             self.rows[index].roots[slot] = RootSlot {
@@ -1374,6 +1392,31 @@ mod tests {
     }
 
     #[test]
+    fn replacement_retains_completed_release_and_parked_totals() {
+        let book = book(1);
+        let account = book.admit(&owner(1)).unwrap();
+        let generation = book.generation().unwrap();
+        let old = lease(book.open_root(account, b"t/owner/old").unwrap());
+        let released = book.reserve_root(account, Direction::Ingress, 0, 12, 0, RootOpen::Lease(old)).unwrap();
+        book.release(account, released, generation, 0, 12, 0).unwrap();
+        let parked = book.reserve_root(account, Direction::Egress, 0, 9, 0, RootOpen::Lease(old)).unwrap();
+        book.retire(account, parked, generation, 0, 9).unwrap();
+        for n in 0..ROOT_SLOTS - 1 {
+            book.open_root(account, format!("t/owner/fill-{n}").as_bytes()).unwrap();
+        }
+        book.close_root(old).unwrap();
+        let replacement = book.open_root(account, b"t/owner/new").unwrap();
+        let retained = book.retained_bytes(account).unwrap();
+        assert_eq!(retained.ingress.released, 12);
+        assert_eq!(retained.egress.parked, 9);
+        assert_eq!(book.root_bytes(account, b"t/owner/new").unwrap(), Some(RootBytes::default()));
+        assert!(book.totals(account).unwrap().conserved());
+        book.close_root(lease(replacement)).unwrap();
+        book.open_root(account, b"t/owner/newer").unwrap();
+        assert_eq!(book.retained_bytes(account).unwrap(), retained);
+    }
+
+    #[test]
     fn root_bytes_stay_on_the_capturing_generation() {
         let book = book(2);
         let account = book.admit(&owner(1)).unwrap();
@@ -1416,7 +1459,8 @@ mod tests {
         assert_eq!(book.root_bytes(account, b"t/owner/new").unwrap().unwrap(), RootBytes::default());
         assert!(book.root_bytes(account, b"t/owner/old").unwrap().is_none());
         let retained = book.retained_bytes(account).unwrap();
-        assert_eq!(retained.ingress.released, 60);
+        assert_eq!(retained.ingress.settled, 80);
+        assert_eq!(retained.ingress.released, 120);
         assert_eq!(book.totals(account).unwrap().settled, 80);
         assert_eq!(book.totals(account).unwrap().terminally_released, 120);
         assert!(book.totals(account).unwrap().conserved());
