@@ -1,0 +1,99 @@
+--- a/rs/moq-net/Cargo.toml
++++ b/rs/moq-net/Cargo.toml
+@@ -37,6 +37,8 @@
+ # `Client::with_solicit` and `Server::with_solicit`, which let a test act as a moq-transport
+ # peer without MoQ Solicit. Meant for dev-dependencies. Off by default and left out of docs.rs.
+ test-support = []
++# Labeled datagram handoff fault. Off unless a relay fixture names it.
++spike-fixture = []
+ 
+ # Scratch hold for one relay Resolving query. Off unless a test enables it.
+ resolving-hold = []
+--- a/rs/moq-net/src/lib.rs
++++ b/rs/moq-net/src/lib.rs
+@@ -142,6 +142,8 @@
+ 	lite::replaced_route_releases_its_queue_and_keeps_the_new_one();
+ }
+ pub mod stats;
++#[cfg(feature = "spike-fixture")]
++pub mod datagram_compose;
+ #[cfg(feature = "hook-spike")]
+ pub mod hook_spike;
+ pub mod time;
+--- a/rs/moq-net/src/lite/publisher.rs
++++ b/rs/moq-net/src/lite/publisher.rs
+@@ -2991,14 +2991,21 @@
+ 	group: Option<GroupOf<Transport>>,
+ 	/// Counts each datagram the transport takes, under the session's current tier.
+ 	stats: crate::stats::Scope,
++	/// LABELED INJECTION. Assigned when this reader handoff is built. Absent unless spike-fixture.
++	#[cfg(feature = "spike-fixture")]
++	handoff: u64,
+ }
+ 
+ impl DatagramSend {
+ 	fn new(shared: &Shared, id: u64, info: datagram::Info, priority: i8, stats: crate::stats::Scope) -> Self {
+ 		let session = shared.session.clone();
++		#[cfg(feature = "spike-fixture")]
++		let handoff = crate::datagram_compose::alloc_handoff();
+ 		let group = session.send_group(crate::priority::group(priority, info.priority));
+ 		Self {
+ 			session,
++			#[cfg(feature = "spike-fixture")]
++			handoff,
+ 			id,
+ 			version: shared.version,
+ 			stamp: Stamp {
+@@ -3053,6 +3060,14 @@
+ 			meter.refuse();
+ 			return Err(Error::Cancel);
+ 		};
++		// LABELED INJECTION (spike-fixture only). The armed reader handoff is a
++		// transport error after reserve. It is not a live queue drop. Every other
++		// handoff still calls session.send_datagram.
++		#[cfg(feature = "spike-fixture")]
++		if crate::datagram_compose::injected_handoff_err(self.handoff) {
++			meter.release(&mut permit, n);
++			return Ok(());
++		}
+ 		if self.session.send_datagram(body, options).is_ok() {
+ 			crate::demand_watch::note_sent(self.id);
+ 			meter.datagram(n);
+--- a/rs/moq-net/src/datagram_compose.rs
++++ b/rs/moq-net/src/datagram_compose.rs
+@@ -0,0 +1,35 @@
++//! LABELED INJECTION for one relay reader handoff.
++//! Not a live queue. `DatagramSend::send` calls this after `reserve` and,
++//! when the id is armed, releases that permit instead of `send_datagram`.
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::Mutex;
++
++static NEXT: AtomicU64 = AtomicU64::new(1);
++static ARMED: AtomicU64 = AtomicU64::new(0);
++static LOG: Mutex<Vec<u64>> = Mutex::new(Vec::new());
++
++/// The next reader handoff. `DatagramSend::new` records it before any payload.
++pub fn alloc_handoff() -> u64 {
++    let id = NEXT.fetch_add(1, Ordering::SeqCst);
++    LOG.lock().expect("handoff log").push(id);
++    // u64::MAX means the test armed the next construction. Claim it once.
++    if ARMED.compare_exchange(u64::MAX, id, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
++        return id;
++    }
++    id
++}
++
++/// Handoff ids in construction order.
++pub fn handoff_ids() -> Vec<u64> {
++    LOG.lock().expect("handoff log").clone()
++}
++
++/// The next handoff built after this call takes the transport error arm.
++/// Call it after both readers are subscribed and before the payload.
++pub fn arm_next_handoff() {
++    ARMED.store(u64::MAX, Ordering::SeqCst);
++}
++
++pub(crate) fn injected_handoff_err(id: u64) -> bool {
++    id != 0 && ARMED.load(Ordering::SeqCst) == id
++}

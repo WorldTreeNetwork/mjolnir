@@ -14,12 +14,12 @@ The book is then disarmed. A new reader on A, same publisher, receives the cache
 
 ## Not claimed
 
-No WebTransport payload path. No datagram composition. No export. The known-N profile matrix is not rerun. Not a full gate.
+No WebTransport payload path. Datagram handoff is [datagram-compose.md](datagram-compose.md). No export. The known-N profile matrix is not rerun. Not a full gate.
 
 ## Still open
 
-- Negotiated datagram transport failure or size rejection across a verified owner reader, plus unaffected traffic. Do not repeat `c6cc42da`.
-- Export, debt retention bounds, and enforcement.
+- Negotiated datagram handoff landed in [datagram-compose.md](datagram-compose.md). WebTransport only. Both transports share `DatagramSend::send`. Iroh datagram was not opened there.
+- Export, debt retention bounds, and enforcement. Phase C. Not started.
 
 ## Job
 

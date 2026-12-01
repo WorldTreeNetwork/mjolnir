@@ -33,8 +33,8 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 
 ## Still open
 
-- Negotiated datagram transport failure or size rejection across a verified owner reader, with reservation, commit, release, and unaffected traffic. Do not repeat `c6cc42da`.
-- Export, debt retention bounds, and enforcement. Not started. Full feasibility is not accepted.
+- Negotiated datagram handoff landed in [datagram-compose.md](datagram-compose.md). Do not repeat `c6cc42da`. One extra handoff id that did not reserve is recorded there. Iroh datagram was not a separate job.
+- Export, debt retention bounds, and enforcement. Phase C. Not started. Full feasibility is not accepted.
 
 ## This slice
 
