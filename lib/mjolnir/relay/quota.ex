@@ -4,8 +4,8 @@ defmodule Mjolnir.Relay.Quota do
   # Mint gates for the `mint_iroh` and `owner_book` phases. `mint_iroh` also
   # caps Iroh sessions in the relay process. `owner_book` is the relay's owner
   # book on both transports; the mint accepts exactly the configurations the
-  # relay accepts for it (sessions 1..64, room breakout 64, every number and
-  # burst within u64) and gates mints the same way. Snapshot export is not
+  # relay accepts for it (sessions 1..64, pulls 1..u32::MAX, room breakout
+  # 64, every number and burst within u64) and gates mints the same way. Snapshot export is not
   # part of either phase. `MJOLNIR_RELAY_LIMITS=true` with any other phase
   # refuses new mints. Unset limits stay off. The server is supervised with
   # the application. A request does not start it and cannot take it down.
@@ -104,6 +104,8 @@ defmodule Mjolnir.Relay.Quota do
   end
 
   @u64_max 18_446_744_073_709_551_615
+  # The relay's pull counter is a u32 (`admission::MAX_PULLS`).
+  @max_pulls 4_294_967_295
 
   # Same refusals as the relay's `Limits::owner_book_from`.
   def parse_owner_book(map) do
@@ -111,6 +113,7 @@ defmodule Mjolnir.Relay.Quota do
          %{} = ints <- ints(map),
          true <- Enum.all?(ints, fn {_key, n} -> n <= @u64_max end),
          true <- ints["MJOLNIR_RELAY_MAX_SESSIONS"] in 1..64,
+         true <- ints["MJOLNIR_RELAY_MAX_PULLS"] <= @max_pulls,
          true <- ints["MJOLNIR_RELAY_ROOM_BREAKOUT"] == 64,
          true <-
            burst_bytes(ints["MJOLNIR_RELAY_INGRESS_BPS"], ints["MJOLNIR_RELAY_BURST_MS"]) <=

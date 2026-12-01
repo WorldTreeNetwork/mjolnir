@@ -113,7 +113,9 @@ impl Limits {
         let owners = ints["MJOLNIR_RELAY_MAX_OWNERS"];
         let sessions = ints["MJOLNIR_RELAY_MAX_SESSIONS"];
         let pulls = ints["MJOLNIR_RELAY_MAX_PULLS"];
-        if !(1..=4096).contains(&owners) || !(1..=64).contains(&sessions) || pulls == 0 {
+        // The pull counter is a u32: a larger cap cannot start, so it is refused
+        // here and by the mint, not accepted and then closed at startup.
+        if !(1..=4096).contains(&owners) || !(1..=64).contains(&sessions) || !(1..=MAX_PULLS).contains(&pulls) {
             return Self::closed(true);
         }
         if ints["MJOLNIR_RELAY_ROOM_BREAKOUT"] != 64 {
@@ -163,6 +165,9 @@ impl Limits {
         )
     }
 }
+
+/// Largest `MJOLNIR_RELAY_MAX_PULLS` phase `owner_book` accepts. The mint uses the same bound.
+pub const MAX_PULLS: u64 = u32::MAX as u64;
 
 const OWNER_BOOK_KEYS: &[&str] = &[
     "MJOLNIR_RELAY_MINT_PER_MIN",
@@ -457,6 +462,19 @@ mod tests {
             }
         }
         assert!(Limits::owner_book_from(&rooms).owner_book_closed);
+        // Pull cap boundary: u32::MAX parses and starts; one more is refused.
+        let top = Limits::owner_book_from(&trial_book("64", "4294967295", "4096"));
+        assert_eq!(top.mode, Mode::OwnerBook);
+        assert!(crate::enforce::Enforcer::start(&top).is_some());
+        let over = Limits::owner_book_from(&trial_book("64", "4294967296", "4096"));
+        assert!(over.owner_book_closed);
+        assert_eq!(over.mode, Mode::FailClosed);
+        assert!(Limits::owner_book_from(&trial_book("64", "18446744073709551615", "4096")).owner_book_closed);
+        // mint_iroh does not read the pull cap.
+        assert_eq!(
+            Limits::from_values(Some("true"), Some("mint_iroh"), Some("64"), Some("4096")).mode,
+            Mode::Sessions
+        );
     }
 
     fn trial_book<'a>(sessions: &'a str, pulls: &'a str, owners: &'a str) -> Vec<(&'a str, &'a str)> {

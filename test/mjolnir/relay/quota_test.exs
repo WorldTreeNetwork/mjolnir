@@ -33,6 +33,8 @@ defmodule Mjolnir.Relay.QuotaTest do
 
     for {key, value} <- [
           {"MJOLNIR_RELAY_MAX_SESSIONS", "65"},
+          {"MJOLNIR_RELAY_MAX_PULLS", "4294967296"},
+          {"MJOLNIR_RELAY_MAX_PULLS", "18446744073709551615"},
           {"MJOLNIR_RELAY_MAX_SESSIONS", "0"},
           {"MJOLNIR_RELAY_ROOM_BREAKOUT", "63"},
           {"MJOLNIR_RELAY_MAX_OWNERS", "4097"},
@@ -66,8 +68,17 @@ defmodule Mjolnir.Relay.QuotaTest do
   defp burst_for("MJOLNIR_RELAY_EGRESS_BPS", _), do: "8001"
   defp burst_for(_, _), do: "2000"
 
+  test "owner_book pull cap boundary matches the relay's u32 counter" do
+    base = Map.put(phase_map(), "MJOLNIR_RELAY_LIMITS_PHASE", "owner_book")
+    assert {:ok, _} = Quota.config(Map.put(base, "MJOLNIR_RELAY_MAX_PULLS", "4294967295"))
+
+    assert Quota.config(Map.put(base, "MJOLNIR_RELAY_MAX_PULLS", "4294967296")) ==
+             {:error, 503, "relay_unavailable"}
+  end
+
   test "mint_iroh keeps its own checks" do
     assert {:ok, _} = Quota.config(Map.put(phase_map(), "MJOLNIR_RELAY_MAX_SESSIONS", "65"))
+    assert {:ok, _} = Quota.config(Map.put(phase_map(), "MJOLNIR_RELAY_MAX_PULLS", "4294967296"))
   end
 
   test "owner cap 0 and 4097 are refused and 1 and 4096 parse" do
