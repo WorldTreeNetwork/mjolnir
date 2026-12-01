@@ -1,6 +1,7 @@
 --- a/rs/moq-net/src/lite/publisher.rs
 +++ b/rs/moq-net/src/lite/publisher.rs
-@@ -3074,17 +3074,20 @@
+@@ -3073,18 +3073,21 @@
+ 		// handoff still calls session.send_datagram.
  		#[cfg(feature = "spike-fixture")]
  		let receipt = permit.receipt();
 +		#[cfg(feature = "spike-fixture")]
@@ -21,21 +22,25 @@
  			crate::datagram_compose::note_outcome(self.handoff, "send_ok");
  			crate::demand_watch::note_sent(self.id);
  			meter.datagram(n);
-@@ -3092,5 +3095,6 @@
+@@ -3092,6 +3095,7 @@
  		} else {
  			crate::demand_watch::note_dropped(self.id);
  			meter.release(&mut permit, n);
 +			#[cfg(feature = "spike-fixture")]
  			crate::datagram_compose::note_outcome(self.handoff, "send_err");
  		}
+ 		Ok(())
 --- a/rs/moq-net/src/datagram_compose.rs
 +++ b/rs/moq-net/src/datagram_compose.rs
-@@ -78,3 +78,8 @@
- pub fn handoff_rows() -> Vec<HandoffRow> {
- 	LOG.lock().expect("handoff log").clone()
+@@ -82,6 +82,11 @@
+     LOG.lock().expect("handoff log").clone()
  }
-+
+ 
 +/// Compatibility view for the retained WebTransport fixture.
 +pub fn handoff_ids() -> Vec<u64> {
-+	handoff_rows().into_iter().map(|row| row.id).collect()
++    handoff_rows().into_iter().map(|row| row.id).collect()
 +}
++
+ pub fn arm_next_handoff() {
+     ARMED.store(u64::MAX, Ordering::SeqCst);
+ }

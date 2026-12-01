@@ -28,7 +28,7 @@ Not an actual Iroh adapter failure. Not a full gate. Not export, debt bounds, or
 
 ## Still open
 
-Phase C only: export, debt retention bounds, and enforcement. Not started. The finite composition rows named by review `1c518ce9` are recorded here. Full feasibility acceptance is still a review, not this note.
+The two integration defects from review `80e5a965` are compiled in [fixture-compat.md](fixture-compat.md). Full feasibility acceptance is that next review. Phase C is not started: export, debt retention bounds, and enforcement.
 
 ## Job
 
