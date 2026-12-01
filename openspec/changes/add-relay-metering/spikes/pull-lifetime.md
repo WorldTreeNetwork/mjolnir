@@ -2,7 +2,17 @@
 
 ## Parent option 1 supersedes the wire-change stop
 
-Assessment `85245099` option 1 is the parent decision. The active contract is the amendment in `design.md`, `specs/relay-metering/spec.md`, `proposal.md`, `tasks.md`, and `spikes/lite06-profile-steer.md`. Exposed means admitted relay service and payload. A pending local Subscriber and TRACK_INFO are not a positive acknowledgement. No new lite-06 field and no pin move. The session-generation strategy is historical only. Patch `moq-4a6f52248-pull-refusal.patch` (`9efab972…`) is preserved and is not the active design. R1 implementation waits for fresh advise of that amendment. R2's state machine is specified. Its code is not landed under the unaccepted clarification.
+Assessment `85245099` option 1 is the parent decision. Advise `dec7a588` accepted the R2 machine in `bc0a07e1`. The successor is `moq-4a6f52248-pull-gate.patch`, applied `-p0` after the frozen pull-slot patch and the historical refusal patch. It removes `subscribe_refused_gen` from the active tree. `PullGate` is Idle, Admitting, Held(n), Releasing, then Poison. Admitting stays through `begin_pull` true and `session_pull(true)`. A false begin returns to Idle with no end and no edge. Contention during Admitting or Releasing is an immediate refusal, with no waiter. Callbacks run outside the gate mutex. A panicking callback poisons the gate, fires the session abort once, and does not publish Idle. A local Subscriber is not admission. The request is terminal `Unauthorized` before a new group. Same-name joins share the held slot. Another owner is separate. An explicit retry after the last drop reads a new frame. `pull_gate_probes` is the same-gate barrier for two first operations, last release against a new begin, provisional rollback, and poison. The distinct-session ticket race is book capacity, not that barrier. Datagram-only `SubscribeServe` is still unguarded. This run does not claim that path is metered.
+
+Framework, one offline job, existing `/tmp/moq-hook-target`, rustc 1.98.1, `CARGO_BUILD_JOBS=1`, `--offline`. `CARGO_BEGIN 2026-12-01T00:35:23Z`, `CARGO_END 2026-12-01T00:36:02Z`, `CARGO_STATUS=0`. Seven tests passed, 11.71s. Binary `/tmp/moq-hook-target/debug/deps/pull_lifetime-c28f416055df261c`. Slot released. Not a full gate. Fresh review of this increment is still owed.
+
+- `moq-4a6f52248-pull-gate.patch` `1819530c0ab7511ed11e4b0c9f0ed317a10026464f11d9b8b1dc8862ba289fb8`
+- `pull-lifetime.rs` `b497dec2a76ab794765e403429a02c6233a28dd1b3a71a19cdff3c081a382159`
+- pull-slot unchanged `f03bbb409d9dcb9f349cd1edf82ac4889adaf4094f2026c891641175dd287aad`
+- historical refusal patch unchanged `9efab9724abe3e8182ab10ec64bf231c59843988fd2373d0117a3cd31ad1c97d`
+- quota-abort unchanged `e56a78eac4a608d9f3939a25faca581ff6b078182ca2751c2507e3eaf3e61904`
+
+The paragraphs below are history, including the withdrawn wire-change stop and the sent-back generation patch. They are not the current gate.
 
 The paragraphs below through "Choice, not built" are the withdrawn `cf6dfc58` stop. They are not the current decision.
 

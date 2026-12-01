@@ -1,0 +1,744 @@
+--- rs/moq-net/src/stats.rs
++++ rs/moq-net/src/stats.rs
+@@ -1337,8 +1337,7 @@
+ 			hook: None,
+ 			account: 0,
+ 			abort: AbortSlot::default(),
+-			pull_ops: Arc::new(AtomicUsize::new(0)),
+-			subscribe_refused_gen: Arc::new(AtomicU64::new(0)),
++			pull_gate: PullGate::new(),
+ 			inner: Some(SendCell::new(Arc::new(SessionInner {
+ 				registry: self.stats.clone(),
+ 				connected: matches!(context, Context::Session),
+@@ -1817,39 +1816,576 @@
+ pub(crate) struct Pull {
+ 	hook: Arc<dyn Reserve>,
+ 	account: u64,
+-	ops: Arc<AtomicUsize>,
++	gate: Arc<PullGate>,
++	abort: AbortSlot,
+ }
+ 
+-impl Pull {
+-	/// `begin_pull` / `end_pull` are the session slot, not one call per operation.
+-	/// The hook receives only the account, so a second operation on the session
+-	/// that already holds the slot must not look like a second session.
+-	fn begin(hook: Arc<dyn Reserve>, account: u64, ops: Arc<AtomicUsize>) -> Option<Arc<Self>> {
+-		match ops.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst) {
+-			Ok(_) => {
+-				if !hook.begin_pull(account) {
+-					ops.store(0, Ordering::SeqCst);
+-					return None;
+-				}
+-				hook.session_pull(account, true);
+-			}
+-			Err(_) => {
+-				ops.fetch_add(1, Ordering::SeqCst);
+-			}
+-		}
+-		Some(Arc::new(Self { hook, account, ops }))
++/// Same-session pull admission. `Admitting` and `Releasing` refuse other
++/// operations immediately. Callbacks run outside this mutex.
++struct PullGate {
++	inner: Mutex<PullInner>,
++}
++
++struct PullInner {
++	phase: PullPhase,
++	next_epoch: u64,
++	callback: Option<std::thread::ThreadId>,
++}
++
++enum PullPhase {
++	Idle,
++	Admitting { epoch: u64, began: bool, edged: bool },
++	Held(usize),
++	Releasing { ended: bool },
++	Poison,
++}
++
++impl PullGate {
++	fn new() -> Arc<Self> {
++		Arc::new(Self {
++			inner: Mutex::new(PullInner {
++				phase: PullPhase::Idle,
++				next_epoch: 1,
++				callback: None,
++			}),
++		})
+ 	}
++
++	fn lock(&self) -> std::sync::MutexGuard<'_, PullInner> {
++		self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
++	}
++
++	fn poison(inner: &mut PullInner, abort: &AbortSlot) {
++		inner.phase = PullPhase::Poison;
++		inner.callback = None;
++		abort.fire();
++	}
+ }
+ 
+-impl Drop for Pull {
+-	fn drop(&mut self) {
+-		if self.ops.fetch_sub(1, Ordering::SeqCst) == 1 {
+-			self.hook.end_pull(self.account);
+-			self.hook.session_pull(self.account, false);
++/// Owns the `Idle → Admitting` transition until handoff or compensation.
++struct PullOpen {
++	hook: Arc<dyn Reserve>,
++	account: u64,
++	gate: Arc<PullGate>,
++	abort: AbortSlot,
++	epoch: u64,
++	began: bool,
++	edged: bool,
++	armed: bool,
++	uncertain: bool,
++}
++
++impl PullOpen {
++	fn enter(hook: Arc<dyn Reserve>, account: u64, gate: Arc<PullGate>, abort: AbortSlot) -> Result<Self, Option<Arc<Pull>>> {
++		let mut inner = gate.lock();
++		if inner.callback == Some(std::thread::current().id()) {
++			PullGate::poison(&mut inner, &abort);
++			return Err(None);
++		}
++		match inner.phase {
++			PullPhase::Poison => Err(None),
++			PullPhase::Admitting { .. } | PullPhase::Releasing { .. } => Err(None),
++			PullPhase::Held(n) => match n.checked_add(1) {
++				Some(next) => {
++					inner.phase = PullPhase::Held(next);
++					drop(inner);
++					Err(Some(Arc::new(Pull {
++						hook,
++						account,
++						gate,
++						abort,
++					})))
++				}
++				None => Err(None),
++			},
++			PullPhase::Idle => {
++				let epoch = inner.next_epoch;
++				inner.next_epoch = inner.next_epoch.checked_add(1).unwrap_or(u64::MAX);
++				inner.phase = PullPhase::Admitting {
++					epoch,
++					began: false,
++					edged: false,
++				};
++				drop(inner);
++				Ok(Self {
++					hook,
++					account,
++					gate,
++					abort,
++					epoch,
++					began: false,
++					edged: false,
++					armed: true,
++					uncertain: false,
++				})
++			}
++		}
++	}
++
++	fn call(&mut self, body: impl FnOnce()) -> bool {
++		{
++			let mut inner = self.gate.lock();
++			if !matches!(inner.phase, PullPhase::Admitting { epoch, .. } if epoch == self.epoch) {
++				self.uncertain = true;
++				return false;
++			}
++			inner.callback = Some(std::thread::current().id());
++		}
++		let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).is_err();
++		let mut inner = self.gate.lock();
++		inner.callback = None;
++		if panicked || self.uncertain {
++			self.uncertain = true;
++			self.armed = false;
++			PullGate::poison(&mut inner, &self.abort);
++			return false;
++		}
++		true
++	}
++
++	fn finish(mut self) -> Option<Arc<Pull>> {
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let mut began = false;
++		let admitted = self.call(|| {
++			began = hook.begin_pull(account);
++		});
++		if !admitted {
++			return None;
++		}
++		self.began = began;
++		if !self.began {
++			self.disarm_idle();
++			return None;
+ 		}
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let edged = self.call(|| hook.session_pull(account, true));
++		if !edged {
++			return None;
++		}
++		self.edged = true;
++		let mut inner = self.gate.lock();
++		match inner.phase {
++			PullPhase::Admitting { epoch, .. } if epoch == self.epoch => {
++				inner.phase = PullPhase::Held(1);
++				self.armed = false;
++				drop(inner);
++				Some(Arc::new(Pull {
++					hook: self.hook.clone(),
++					account: self.account,
++					gate: self.gate.clone(),
++					abort: self.abort.clone(),
++				}))
++			}
++			_ => {
++				self.uncertain = true;
++				self.armed = false;
++				PullGate::poison(&mut inner, &self.abort);
++				None
++			}
++		}
+ 	}
++
++	fn disarm_idle(&mut self) {
++		let mut inner = self.gate.lock();
++		if let PullPhase::Admitting { epoch, .. } = inner.phase {
++			if epoch == self.epoch {
++				inner.phase = PullPhase::Idle;
++			}
++		}
++		self.armed = false;
++	}
+ }
+ 
++impl Drop for PullOpen {
++	fn drop(&mut self) {
++		if !self.armed {
++			return;
++		}
++		if self.uncertain {
++			let mut inner = self.gate.lock();
++			PullGate::poison(&mut inner, &self.abort);
++			self.armed = false;
++			return;
++		}
++		if !self.began {
++			self.disarm_idle();
++			return;
++		}
++		if !self.edged {
++			let hook = Arc::clone(&self.hook);
++			let account = self.account;
++			let ok = self.call(|| hook.session_pull(account, true));
++			if !ok {
++				return;
++			}
++			self.edged = true;
++		}
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let ok = self.call(|| hook.end_pull(account));
++		if !ok {
++			return;
++		}
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let ok = self.call(|| hook.session_pull(account, false));
++		if !ok {
++			return;
++		}
++		self.disarm_idle();
++	}
++}
++
++impl Pull {
++	fn begin(hook: Arc<dyn Reserve>, account: u64, gate: Arc<PullGate>, abort: AbortSlot) -> Option<Arc<Self>> {
++		match PullOpen::enter(hook, account, gate, abort) {
++			Ok(admit) => admit.finish(),
++			Err(joined) => joined,
++		}
++	}
++
++	fn release_last(&mut self) {
++		{
++			let mut inner = self.gate.lock();
++			if inner.callback == Some(std::thread::current().id()) {
++				PullGate::poison(&mut inner, &self.abort);
++				return;
++			}
++			match inner.phase {
++				PullPhase::Poison => return,
++				PullPhase::Held(1) => inner.phase = PullPhase::Releasing { ended: false },
++				PullPhase::Held(n) => match n.checked_sub(1) {
++					Some(next) if next >= 1 => inner.phase = PullPhase::Held(next),
++					_ => PullGate::poison(&mut inner, &self.abort),
++				},
++				_ => PullGate::poison(&mut inner, &self.abort),
++			}
++			if !matches!(inner.phase, PullPhase::Releasing { .. }) {
++				return;
++			}
++		}
++		let mut ended = false;
++		let mut uncertain = false;
++		{
++			let mut inner = self.gate.lock();
++			inner.callback = Some(std::thread::current().id());
++		}
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook.end_pull(account))).is_err();
++		{
++			let mut inner = self.gate.lock();
++			inner.callback = None;
++			if panicked {
++				uncertain = true;
++				PullGate::poison(&mut inner, &self.abort);
++			} else if matches!(inner.phase, PullPhase::Releasing { .. }) {
++				inner.phase = PullPhase::Releasing { ended: true };
++				ended = true;
++			} else {
++				uncertain = true;
++				PullGate::poison(&mut inner, &self.abort);
++			}
++		}
++		if uncertain || !ended {
++			return;
++		}
++		{
++			let mut inner = self.gate.lock();
++			inner.callback = Some(std::thread::current().id());
++		}
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook.session_pull(account, false))).is_err();
++		let mut inner = self.gate.lock();
++		inner.callback = None;
++		if panicked {
++			PullGate::poison(&mut inner, &self.abort);
++			return;
++		}
++		if matches!(inner.phase, PullPhase::Releasing { ended: true }) {
++			inner.phase = PullPhase::Idle;
++		} else {
++			PullGate::poison(&mut inner, &self.abort);
++		}
++	}
++}
++
++impl Drop for Pull {
++	fn drop(&mut self) {
++		self.release_last();
++	}
++}
++
++/// Exercises the gate's ownership boundaries. Production admission does not call this.
++pub fn pull_gate_probes() {
++	use std::sync::atomic::{AtomicUsize, Ordering as Atom};
++	use std::sync::{Condvar, Mutex};
++	struct Probe {
++		begin_wait: Mutex<bool>,
++		begin_go: Condvar,
++		begins: AtomicUsize,
++		ends: AtomicUsize,
++		edges: Mutex<Vec<bool>>,
++		begin_ok: Mutex<bool>,
++		panic_begin: AtomicUsize,
++		panic_true: AtomicUsize,
++		panic_end: AtomicUsize,
++		panic_false: AtomicUsize,
++		end_wait: Mutex<bool>,
++		end_go: Condvar,
++	}
++	impl Reserve for Probe {
++		fn issuer(&self) -> IssuerId {
++			PermitIssuer::new().id()
++		}
++		fn reserve(&self, _: u64, _: u64, _: u64, _: Flow) -> Option<Permit> {
++			None
++		}
++		fn commit(&self, _: Notice) {}
++		fn settle(&self, _: Notice) {}
++		fn release(&self, _: Notice) {}
++		fn begin_pull(&self, _: u64) -> bool {
++			self.begins.fetch_add(1, Atom::SeqCst);
++			if self.panic_begin.swap(0, Atom::SeqCst) == 1 {
++				panic!("begin contract");
++			}
++			let mut wait = self.begin_wait.lock().unwrap();
++			while *wait {
++				wait = self.begin_go.wait(wait).unwrap();
++			}
++			*self.begin_ok.lock().unwrap()
++		}
++		fn end_pull(&self, _: u64) {
++			self.ends.fetch_add(1, Atom::SeqCst);
++			if self.panic_end.swap(0, Atom::SeqCst) == 1 {
++				panic!("end contract");
++			}
++			let mut wait = self.end_wait.lock().unwrap();
++			while *wait {
++				wait = self.end_go.wait(wait).unwrap();
++			}
++		}
++		fn session_pull(&self, _: u64, held: bool) {
++			if held && self.panic_true.swap(0, Atom::SeqCst) == 1 {
++				panic!("true contract");
++			}
++			if !held && self.panic_false.swap(0, Atom::SeqCst) == 1 {
++				panic!("false contract");
++			}
++			self.edges.lock().unwrap().push(held);
++		}
++	}
++	fn hook(ok: bool) -> Arc<Probe> {
++		Arc::new(Probe {
++			begin_wait: Mutex::new(false),
++			begin_go: Condvar::new(),
++			begins: AtomicUsize::new(0),
++			ends: AtomicUsize::new(0),
++			edges: Mutex::new(Vec::new()),
++			begin_ok: Mutex::new(ok),
++			panic_begin: AtomicUsize::new(0),
++			panic_true: AtomicUsize::new(0),
++			panic_end: AtomicUsize::new(0),
++			panic_false: AtomicUsize::new(0),
++			end_wait: Mutex::new(false),
++			end_go: Condvar::new(),
++		})
++	}
++	fn session(hook: Arc<Probe>) -> Session {
++		Session::observer(hook)
++	}
++	fn begin(stats: &Session, probe: &Arc<Probe>) -> Option<Arc<Pull>> {
++		Pull::begin(Arc::clone(probe) as Arc<dyn Reserve>, stats.account, Arc::clone(&stats.pull_gate), stats.abort.clone())
++	}
++	// False begin: no end and no edge, then a later begin is admitted.
++	{
++		let probe = hook(false);
++		let stats = session(Arc::clone(&probe));
++		assert!(begin(&stats, &probe).is_none());
++		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
++		assert_eq!(probe.ends.load(Atom::SeqCst), 0);
++		assert!(probe.edges.lock().unwrap().is_empty());
++		*probe.begin_ok.lock().unwrap() = true;
++		let held = begin(&stats, &probe);
++		assert!(held.is_some());
++		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true]);
++		drop(held);
++		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true, false]);
++		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
++	}
++	// Two first operations: the second is refused while the first is inside begin.
++	{
++		let probe = hook(true);
++		*probe.begin_wait.lock().unwrap() = true;
++		let stats = session(Arc::clone(&probe));
++		let gate = Arc::clone(&stats.pull_gate);
++		let hook_b = Arc::clone(&probe) as Arc<dyn Reserve>;
++		let started = Arc::new(std::sync::Barrier::new(2));
++		let started_b = Arc::clone(&started);
++		let worker = std::thread::spawn(move || {
++			started_b.wait();
++			Pull::begin(hook_b, 1, gate, AbortSlot::default())
++		});
++		started.wait();
++		while probe.begins.load(Atom::SeqCst) == 0 {
++			std::thread::yield_now();
++		}
++		let second = Pull::begin(Arc::clone(&probe) as Arc<dyn Reserve>, 1, Arc::clone(&stats.pull_gate), AbortSlot::default());
++		assert!(second.is_none(), "admitting refuses the second first operation");
++		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
++		*probe.begin_wait.lock().unwrap() = false;
++		probe.begin_go.notify_all();
++		let first = worker.join().unwrap();
++		assert!(first.is_some());
++		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true]);
++		// Explicit retry joins the held slot and does not begin again.
++		let joined = Pull::begin(Arc::clone(&probe) as Arc<dyn Reserve>, 1, Arc::clone(&stats.pull_gate), AbortSlot::default());
++		assert!(joined.is_some());
++		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
++		drop(joined);
++		drop(first);
++		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
++		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true, false]);
++	}
++	// Last release versus a new begin on the same gate.
++	{
++		let probe = hook(true);
++		let stats = session(Arc::clone(&probe));
++		let held = Pull::begin(Arc::clone(&probe) as Arc<dyn Reserve>, 1, Arc::clone(&stats.pull_gate), AbortSlot::default()).unwrap();
++		*probe.end_wait.lock().unwrap() = true;
++		let gate = Arc::clone(&stats.pull_gate);
++		let hook_b = Arc::clone(&probe) as Arc<dyn Reserve>;
++		let releaser = std::thread::spawn(move || drop(held));
++		while probe.ends.load(Atom::SeqCst) == 0 {
++			std::thread::yield_now();
++		}
++		let during = Pull::begin(hook_b, 1, gate, AbortSlot::default());
++		assert!(during.is_none(), "releasing refuses a new begin");
++		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
++		*probe.end_wait.lock().unwrap() = false;
++		probe.end_go.notify_all();
++		releaser.join().unwrap();
++		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true, false]);
++		let again = begin(&stats, &probe);
++		assert!(again.is_some());
++		assert_eq!(probe.begins.load(Atom::SeqCst), 2);
++		drop(again);
++	}
++	// Abandon after a successful begin and before the true edge.
++	{
++		let probe = hook(true);
++		let stats = session(Arc::clone(&probe));
++		let mut admit = match PullOpen::enter(
++			Arc::clone(&probe) as Arc<dyn Reserve>,
++			1,
++			Arc::clone(&stats.pull_gate),
++			AbortSlot::default(),
++		) {
++			Ok(admit) => admit,
++			Err(_) => panic!("enter"),
++		};
++		admit.began = true;
++		drop(admit);
++		assert_eq!(probe.begins.load(Atom::SeqCst), 0, "the probe did not call begin; the flag records a returned begin");
++		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
++		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true, false]);
++		let again = begin(&stats, &probe);
++		assert!(again.is_some());
++		drop(again);
++	}
++	// Abandon before begin reserves anything.
++	{
++		let probe = hook(true);
++		let stats = session(Arc::clone(&probe));
++		let admit = match PullOpen::enter(
++			Arc::clone(&probe) as Arc<dyn Reserve>,
++			1,
++			Arc::clone(&stats.pull_gate),
++			AbortSlot::default(),
++		) {
++			Ok(admit) => admit,
++			Err(_) => panic!("enter"),
++		};
++		drop(admit);
++		assert_eq!(probe.begins.load(Atom::SeqCst), 0);
++		assert_eq!(probe.ends.load(Atom::SeqCst), 0);
++		assert!(probe.edges.lock().unwrap().is_empty());
++		assert!(begin(&stats, &probe).is_some());
++	}
++	// A panicking callback poisons the gate and does not publish Idle.
++	{
++		let probe = hook(true);
++		probe.panic_begin.store(1, Atom::SeqCst);
++		let stats = session(Arc::clone(&probe));
++		assert!(begin(&stats, &probe).is_none());
++		assert!(begin(&stats, &probe).is_none(), "poison stays refused");
++		assert_eq!(probe.ends.load(Atom::SeqCst), 0);
++		assert!(probe.edges.lock().unwrap().is_empty());
++	}
++	{
++		let probe = hook(true);
++		probe.panic_true.store(1, Atom::SeqCst);
++		let stats = session(Arc::clone(&probe));
++		assert!(begin(&stats, &probe).is_none());
++		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
++		assert_eq!(probe.ends.load(Atom::SeqCst), 0, "uncertain true is not compensated");
++		assert!(begin(&stats, &probe).is_none());
++	}
++	{
++		let probe = hook(true);
++		let stats = session(Arc::clone(&probe));
++		let held = begin(&stats, &probe).unwrap();
++		probe.panic_end.store(1, Atom::SeqCst);
++		drop(held);
++		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true]);
++		assert!(begin(&stats, &probe).is_none());
++	}
++	{
++		let probe = hook(true);
++		let stats = session(Arc::clone(&probe));
++		let held = begin(&stats, &probe).unwrap();
++		probe.panic_false.store(1, Atom::SeqCst);
++		drop(held);
++		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
++		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true]);
++		assert!(begin(&stats, &probe).is_none());
++	}
++	// Joining a full counter refuses that operation and leaves the phase unchanged.
++	{
++		let probe = hook(true);
++		let stats = session(Arc::clone(&probe));
++		let held = begin(&stats, &probe).unwrap();
++		{
++			let mut inner = stats.pull_gate.lock();
++			inner.phase = PullPhase::Held(usize::MAX);
++		}
++		assert!(begin(&stats, &probe).is_none(), "checked join overflow refuses");
++		assert!(matches!(stats.pull_gate.lock().phase, PullPhase::Held(usize::MAX)));
++		{
++			let mut inner = stats.pull_gate.lock();
++			inner.phase = PullPhase::Held(1);
++		}
++		drop(held);
++		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
++	}
++	// A live guard below one is a contract violation, not a release.
++	{
++		let probe = hook(true);
++		let stats = session(Arc::clone(&probe));
++		let held = begin(&stats, &probe).unwrap();
++		{
++			let mut inner = stats.pull_gate.lock();
++			inner.phase = PullPhase::Held(0);
++		}
++		drop(held);
++		assert_eq!(probe.ends.load(Atom::SeqCst), 0, "underflow does not call end");
++		assert!(begin(&stats, &probe).is_none(), "underflow poisons");
++	}
++}
++
+ /// Weak close for one protocol session. The stats session stores only [`AbortSlot`].
+ /// The connection keeps the strong [`SessionGate`] until supervision ends.
+ #[derive(Clone)]
+@@ -1937,11 +2473,9 @@
+ 	/// Bound into every permit this session reserves. Unique for [`Self::observer`].
+ 	account: u64,
+ 	/// Confirmed pull operations. The hook's session callback runs on the 0↔1 edges.
+-	pull_ops: Arc<AtomicUsize>,
++	pull_gate: Arc<PullGate>,
+ 	/// Weak close of the protocol session these meters belong to. Empty until armed.
+ 	abort: AbortSlot,
+-	/// Bumped when subscribe admission is refused. TRACK_INFO opened earlier fails.
+-	subscribe_refused_gen: Arc<AtomicU64>,
+ }
+ 
+ impl Default for Session {
+@@ -1950,9 +2484,8 @@
+ 			inner: None,
+ 			hook: None,
+ 			account: 0,
+-			pull_ops: Arc::new(AtomicUsize::new(0)),
++			pull_gate: PullGate::new(),
+ 			abort: AbortSlot::default(),
+-			subscribe_refused_gen: Arc::new(AtomicU64::new(0)),
+ 		}
+ 	}
+ }
+@@ -2029,8 +2562,7 @@
+ 			hook: Some(hook),
+ 			account: NEXT_ACCOUNT.fetch_add(1, Ordering::Relaxed),
+ 			abort: AbortSlot::default(),
+-			pull_ops: Arc::new(AtomicUsize::new(0)),
+-			subscribe_refused_gen: Arc::new(AtomicU64::new(0)),
++			pull_gate: PullGate::new(),
+ 		}
+ 	}
+ 
+@@ -2042,19 +2574,10 @@
+ 			hook: Some(hook),
+ 			account,
+ 			abort: AbortSlot::default(),
+-			pull_ops: Arc::new(AtomicUsize::new(0)),
+-			subscribe_refused_gen: Arc::new(AtomicU64::new(0)),
++			pull_gate: PullGate::new(),
+ 		}
+ 	}
+ 
+-	pub(crate) fn note_subscribe_refused(&self) {
+-		self.subscribe_refused_gen.fetch_add(1, Ordering::SeqCst);
+-	}
+-
+-	pub(crate) fn subscribe_refused_gen(&self) -> u64 {
+-		self.subscribe_refused_gen.load(Ordering::SeqCst)
+-	}
+-
+ 	/// Account bound into permits reserved through this session.
+ 	pub fn account(&self) -> u64 {
+ 		self.account
+@@ -2792,14 +3315,6 @@
+ 			side: self.side,
+ 			delegated: self.billed,
+ 		}
+-	}
+-
+-	pub(crate) fn note_subscribe_refused(&self) {
+-		self.session.note_subscribe_refused();
+-	}
+-
+-	pub(crate) fn subscribe_refused_gen(&self) -> u64 {
+-		self.session.subscribe_refused_gen()
+ 	}
+ 
+ 	/// Admit one pull. [`PullAdmit::Refused`] has not taken a slot.
+@@ -2807,7 +3322,7 @@
+ 		let Some(hook) = self.session.hook.clone() else {
+ 			return PullAdmit::Absent;
+ 		};
+-		match Pull::begin(hook, self.session.account, self.session.pull_ops.clone()) {
++		match Pull::begin(hook, self.session.account, Arc::clone(&self.session.pull_gate), self.session.abort.clone()) {
+ 			Some(pull) => PullAdmit::Held(pull),
+ 			None => PullAdmit::Refused,
+ 		}
+--- rs/moq-net/src/model/track.rs
++++ rs/moq-net/src/model/track.rs
+@@ -6780,7 +6780,6 @@
+ 			broadcast: self.broadcast.clone(),
+ 			state: self.resolve(None).0,
+ 			stats: self.stats.clone(),
+-			refused_gen: self.stats.subscribe_refused_gen(),
+ 		})
+ 	}
+ 
+@@ -6949,7 +6948,6 @@
+ 			broadcast: self.broadcast.clone(),
+ 			state: self.state.clone(),
+ 			stats: self.stats.clone(),
+-			refused_gen: self.stats.subscribe_refused_gen(),
+ 		}
+ 	}
+ 
+@@ -6967,12 +6965,8 @@
+ 			.map_err(|e| e.outcome.aborted().cloned().unwrap_or(Error::Dropped))??;
+ 		let pull = match self.stats.admit_pull() {
+ 			crate::stats::PullAdmit::Refused => {
+-				// `Cancel` is `Retry::Same` and the peer can observe a subscriber on the
+-				// retry with no new take. `Unauthorized` is terminal (`Retry::Never`).
+-				// Bump the generation so TRACK_INFO opened before this refusal fails;
+-				// lite-06 treats that answer as the subscriber. The stream resets as
+-				// `StreamError::Unauthorized` (0x3b) and the session stays up.
+-				self.stats.note_subscribe_refused();
++				// Terminal for this request. A local Subscriber or TRACK_INFO is not admission.
++				// The stream resets as StreamError::Unauthorized (0x3b). The session stays up.
+ 				return Poll::Ready(Err(Error::Unauthorized));
+ 			}
+ 			crate::stats::PullAdmit::Absent => None,
+@@ -7028,8 +7022,6 @@
+ 	broadcast: Arc<broadcast::Info>,
+ 	state: kio::Consumer<TrackState>,
+ 	stats: stats::Scope,
+-	/// [`Scope::subscribe_refused_gen`] when this query was opened.
+-	refused_gen: u64,
+ }
+ 
+ impl Resolving {
+@@ -7055,9 +7047,6 @@
+ 		// Wait until the track info is available
+ 		let info = ready!(self.state.poll(waiter, |state| state.poll_info()))
+ 			.map_err(|e| e.outcome.aborted().cloned().unwrap_or(Error::Dropped))??;
+-		if self.stats.subscribe_refused_gen() != self.refused_gen {
+-			return Poll::Ready(Err(Error::Unauthorized));
+-		}
+ 		Poll::Ready(Ok(info))
+ 	}
+ }
