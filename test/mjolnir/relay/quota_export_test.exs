@@ -56,11 +56,18 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     {{:fun, fun}, fn -> agent |> Agent.get(& &1) |> Enum.reverse() end}
   end
 
+  defp slot do
+    {:ok, pid} = QuotaExport.Slot.start_link(name: nil)
+    Process.unlink(pid)
+    pid
+  end
+
   defp exporter(quota, sink, ctx, opts \\ []) do
     opts =
       Keyword.merge(
         [
           name: :"export_#{System.unique_integer([:positive])}",
+          slot: Keyword.get_lazy(opts, :slot, &slot/0),
           period: :manual,
           quota: quota,
           sink: sink,
@@ -158,7 +165,7 @@ defmodule Mjolnir.Relay.QuotaExportTest do
              Map.drop(after_copy, [:last, :next_snapshot_id])
 
     assert after_copy.next_snapshot_id == before.next_snapshot_id + 1
-    [{_, row}] = copy.rows
+    [{_, row}] = records(copy.rows)
     assert {row.admitted, row.ok, row.inflight} == {2, 1, 1}
     assert copy.global == 1
     assert QuotaExport.nonce?(copy.process_nonce) and copy.snapshot_id == 1
@@ -476,10 +483,11 @@ defmodule Mjolnir.Relay.QuotaExportTest do
   test "R3: repeated start and stop leaves no processes behind", ctx do
     q = quota()
     {sink, _} = sink()
+    shared = slot()
     before = length(Process.list())
 
     for _ <- 1..100 do
-      ex = exporter(q, sink, ctx, env: %{})
+      ex = exporter(q, sink, ctx, env: %{}, slot: shared)
       GenServer.stop(ex, :normal, 2_000)
     end
 
@@ -531,15 +539,25 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     q = quota()
     {:ok, _} = gate(q, owner(1), cfg())
     {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
-    [{o, row}] = copy.rows
-    huge = %{copy | rows: [{o, Map.put(row, :admitted, 0x1_0000_0000_0000_0000)}]}
-    assert QuotaExport.encode(huge, cfg(), 1, 0) == {:error, :counter_overflow}
+    # The quota process refuses a copy with any counter outside u64.
+    :sys.replace_state(q, fn st ->
+      %{
+        st
+        | owners:
+            Map.new(st.owners, fn {o, r} -> {o, %{r | admitted: 0x1_0000_0000_0000_0000}} end)
+      }
+    end)
+
+    assert Quota.export_copy(q, cfg(), 5_000) == {:error, :counter_overflow}
+    {sink, lines} = sink()
+    ex = exporter(q, sink, ctx)
+    assert %{failures: 1, sent: 0} = run(ex)
+    assert lines.() == []
 
     assert QuotaExport.encode(copy, cfg(), 1, 0x1_0000_0000_0000_0000) ==
              {:error, :counter_overflow}
 
     assert {:ok, _} = QuotaExport.encode(copy, cfg(), 1, 0)
-    _ = ctx
   end
 
   test "R5: duplicate owners and oversized sequences are rejected", ctx do
@@ -548,11 +566,11 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
     # The same owner twice, with a matching marker.
     {:ok, dups} =
-      QuotaExport.encode(%{copy | rows: copy.rows ++ copy.rows, snapshot_id: 2}, cfg(), 1, 0)
+      QuotaExport.encode(%{copy | rows: copy.rows <> copy.rows, snapshot_id: 2}, cfg(), 1, 0)
 
     assert feed_all(dups) == {:error, :duplicate_owner}
     # Owners out of order across batches are rejected the same way.
-    rows = for n <- 1..200, do: {owner(n), elem(hd(copy.rows), 1)}
+    rows = pack(for n <- 1..200, do: {owner(n), elem(hd(records(copy.rows)), 1)})
     {:ok, ordered} = QuotaExport.encode(%{copy | rows: rows, snapshot_id: 3}, cfg(), 1, 0)
     assert {:ok, _} = feed_all(ordered)
     swapped = [Enum.at(ordered, 1), Enum.at(ordered, 0) | Enum.drop(ordered, 2)]
@@ -636,7 +654,8 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     end
 
     Process.sleep(50)
-    {:ok, %{rows: [{_, row}]}} = Quota.export_copy(q, c, 5_000)
+    {:ok, %{rows: bin}} = Quota.export_copy(q, c, 5_000)
+    [{_, row}] = records(bin)
 
     assert Map.take(row, [:admitted, :ok, :failed, :cancelled, :inflight]) ==
              %{admitted: 1000, ok: 0, failed: 0, cancelled: 1000, inflight: 0}
@@ -731,7 +750,7 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     row = elem(hd(base_rows(q)), 1)
     rows = for n <- 1..200, do: {owner(n), row}
     {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
-    {:ok, lines} = QuotaExport.encode(%{copy | rows: rows}, cfg(), 7, 0)
+    {:ok, lines} = QuotaExport.encode(%{copy | rows: pack(rows)}, cfg(), 7, 0)
     assert length(lines) > 2
     assert {:ok, %{process_generation: 7}} = feed_all(lines)
     nonce = copy.process_nonce
@@ -763,7 +782,23 @@ defmodule Mjolnir.Relay.QuotaExportTest do
   defp base_rows(q) do
     {:ok, _} = gate(q, owner(1), cfg())
     {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
-    copy.rows
+    records(copy.rows)
+  end
+
+  # Decode / build the compact copy's fixed records.
+  defp records(rows) do
+    for <<raw::binary-32, f::binary-size(112) <- rows>> do
+      values = for <<v::64 <- f>>, do: v
+      {Mjolnir.Base58.encode(raw), Map.new(Enum.zip(Quota.export_fields(), values))}
+    end
+  end
+
+  defp pack(list) do
+    for {o, row} <- list, into: <<>> do
+      {:ok, raw} = Mjolnir.Base58.decode(o, 32)
+      fields = for k <- Quota.export_fields(), into: <<>>, do: <<Map.fetch!(row, k)::64>>
+      <<raw::binary, fields::binary>>
+    end
   end
 
   test "stdout shared with Logger: foreign lines skip, splices and partial writes reject the whole snapshot",
@@ -772,7 +807,7 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     row = elem(hd(base_rows(q)), 1)
     rows = for n <- 1..200, do: {owner(n), row}
     {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
-    {:ok, lines} = QuotaExport.encode(%{copy | rows: rows}, cfg(), 1, 0)
+    {:ok, lines} = QuotaExport.encode(%{copy | rows: pack(rows)}, cfg(), 1, 0)
     raw = Enum.map(lines, &(QuotaExport.prefix() <> &1))
     log = "12:00:00.000 [info] something else"
     [l0, l1 | tail] = raw
@@ -875,6 +910,265 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     assert %{sent: 1, failures: 0} = run(ex)
     [snapshot] = assemble(lines.())
     assert length(snapshot.owners) == 4096
+  end
+
+  # -- parent decision: compact copy + exporter backstop ----------------------
+
+  @max_u64 0xFFFF_FFFF_FFFF_FFFF
+
+  defp worst_quota do
+    q = quota()
+    for n <- 1..4096, do: {:ok, _} = gate(q, owner(n), open_cfg())
+
+    :sys.replace_state(q, fn st ->
+      owners =
+        Map.new(st.owners, fn {o, r} ->
+          {o, Enum.reduce(Quota.export_fields(), r, &Map.put(&2, &1, @max_u64))}
+        end)
+
+      %{st | owners: owners, global: @max_u64} |> Map.put(:refused_owner_table_full, @max_u64)
+    end)
+
+    q
+  end
+
+  test "compact copy: one binary of fixed records, size known before the copy", ctx do
+    assert Quota.record_bytes() == 144
+    assert QuotaExport.row_fields() == Quota.export_fields()
+    q = worst_quota()
+    {:ok, copy} = Quota.export_copy(q, open_cfg(), 5_000)
+    assert byte_size(copy.rows) == 4096 * 144
+    assert :binary.referenced_byte_size(copy.rows) == 4096 * 144
+    # The quota process's own transient heap growth during a worst-case copy,
+    # from its GC events: generational sizing around its existing state plus
+    # O(1) per-row garbage, no per-row structure retained.
+    {:total_heap_size, base} = Process.info(q, :total_heap_size)
+    :erlang.trace(q, true, [:garbage_collection])
+    {:ok, _} = Quota.export_copy(q, cfg(%{"MJOLNIR_RELAY_MINT_PER_MIN" => "1"}), 5_000)
+    :erlang.trace(q, false, [:garbage_collection])
+
+    peak =
+      Stream.repeatedly(fn ->
+        receive do
+          {:trace, ^q, _, info} -> info[:heap_block_size] + info[:old_heap_block_size]
+        after
+          100 -> nil
+        end
+      end)
+      |> Enum.take_while(& &1)
+      |> Enum.max(fn -> base end)
+
+    assert (peak - base) * 8 <= 4 * 1024 * 1024, "quota heap grew #{(peak - base) * 8} bytes"
+    assert copy.owners == 4096 and copy.unexportable == 0
+    # Everything but the one shared binary is a handful of words.
+    assert :erts_debug.flat_size(Map.delete(copy, :rows)) < 64
+    # The whole worst-case snapshot stays under the derived bound.
+    {:ok, lines} = QuotaExport.encode(copy, open_cfg(), @max_u64 - 1, @max_u64 - 1)
+    bytes = Enum.sum(Enum.map(lines, &byte_size/1))
+
+    assert bytes <= QuotaExport.snapshot_bound() and
+             QuotaExport.snapshot_bound() < 4 * 1024 * 1024
+
+    assert {:ok, %{owners: o}} = feed_all(lines)
+    assert length(o) == 4096
+    _ = ctx
+  end
+
+  test "compact copy values equal refill then clamp through the map path" do
+    {:ok, policy} = Quota.config(env("owner_book", %{"MJOLNIR_RELAY_MINT_PER_MIN" => "7"}))
+
+    for _ <- 1..2_000 do
+      r = fn -> Enum.random([0, 1, 59_999, 60_000, 123_456_789, @max_u64]) end
+      burst = Enum.random([1, 7, 120, @max_u64])
+
+      row = %{
+        at: Enum.random([0, 1_000]),
+        success: min(r.(), burst),
+        success_burst: burst,
+        success_numer: rem(r.(), 60_000),
+        success_rate: Enum.random([1, 120, 60_000]),
+        attempt: min(r.(), burst),
+        attempt_burst: burst,
+        attempt_numer: rem(r.(), 60_000),
+        attempt_rate: Enum.random([1, 60, 60_000])
+      }
+
+      now = Enum.random([0, 500, 1_000, 10_000_000])
+
+      for p <- [nil, policy] do
+        assert Quota.export_values(row, now, p) == Quota.export_values_reference(row, now, p)
+      end
+    end
+  end
+
+  test "compact copy: huge and invalid owner keys are counted, never decoded or copied", ctx do
+    q = quota()
+    {:ok, t} = gate(q, owner(1), cfg())
+    :ok = settle(q, t, :ok)
+    huge = String.duplicate("z", 10 * 1024 * 1024)
+    hex = String.duplicate("ab", 32)
+    row = :sys.get_state(q).owners[owner(1)]
+    noncanonical = "1" <> owner(1)
+
+    :sys.replace_state(q, fn st ->
+      bad = for k <- [huge, hex, "short", noncanonical, :atom, {:tuple}], into: %{}, do: {k, row}
+      %{st | owners: Map.merge(st.owners, bad)}
+    end)
+
+    {time, {:ok, copy}} = :timer.tc(fn -> Quota.export_copy(q, cfg(), 5_000) end)
+    assert copy.owners == 7 and copy.unexportable == 6
+    assert byte_size(copy.rows) == 144
+    assert time < 200_000, "copy took #{time} us"
+    {sink, lines} = sink()
+    ex = exporter(q, sink, ctx)
+    run(ex)
+    [snapshot] = assemble(lines.())
+    assert snapshot.complete["owners_unexportable"] == 6 and length(snapshot.owners) == 1
+  end
+
+  test "worst-case build fits the default build backstop; a tighter one fails it, counted", ctx do
+    q = worst_quota()
+    {sink, _} = sink()
+    tight = exporter(q, sink, ctx, build_heap_words: div(1024 * 1024, 8))
+    assert %{failures: 1, sent: 0} = run(tight)
+    assert Process.alive?(tight) and Process.alive?(q)
+    {sink, lines} = sink()
+    ex = exporter(q, sink, ctx)
+    assert %{sent: 1, failures: 0} = run(ex)
+    assert [%{owners: o}] = assemble(lines.())
+    assert length(o) == 4096
+  end
+
+  test "exporter backstop: retained snapshots stay inside it; past it only the exporter dies",
+       ctx do
+    q = worst_quota()
+    # A writer that never finishes: one transmitting, two pending, one dropped.
+    {sink, _} = sink(delay: 60_000)
+    ex = exporter(q, sink, ctx, write_timeout: 60_000, snapshot_deadline: 60_000)
+
+    assert {:max_heap_size, %{size: words, include_shared_binaries: true}} =
+             Process.info(ex, :max_heap_size)
+
+    assert words == QuotaExport.exporter_heap_words()
+
+    for _ <- 1..4 do
+      QuotaExport.tick(ex)
+      assert wait_until(fn -> not QuotaExport.stats(ex).building end, 10_000)
+    end
+
+    stats = QuotaExport.stats(ex)
+    assert stats.pending == 2 and stats.transmitting and stats.failures == 1
+    held = ex |> Process.info(:binary) |> elem(1) |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+    assert held <= 3 * QuotaExport.snapshot_bound(), "exporter holds #{held} bytes"
+    assert Process.alive?(ex)
+    # Below what three snapshots need, the backstop kills the exporter, never
+    # the quota process or the slot.
+    s = slot()
+    {sink, _} = sink(delay: 60_000)
+
+    small =
+      exporter(q, sink, ctx,
+        slot: s,
+        exporter_heap_words: div(2 * 1024 * 1024, 8),
+        write_timeout: 60_000,
+        snapshot_deadline: 60_000
+      )
+
+    mon = Process.monitor(small)
+    writer = :sys.get_state(small).writer
+
+    for _ <- 1..3 do
+      try do
+        QuotaExport.tick(small)
+      catch
+        :exit, _ -> :exporter_gone
+      end
+
+      Process.sleep(300)
+    end
+
+    assert_receive {:DOWN, ^mon, :process, _, :killed}, 10_000
+    assert Process.alive?(q) and Process.alive?(s)
+    refute Process.alive?(writer)
+  end
+
+  test "blocked quota: repeated ticks keep one build, a bounded mailbox and process count", ctx do
+    q = quota()
+    {sink, _} = sink()
+    s = slot()
+    ex = exporter(q, sink, ctx, slot: s, snapshot_deadline: 100, final_deadline: 300)
+    :sys.suspend(q)
+    before = length(Process.list())
+
+    for _ <- 1..50 do
+      :ok = QuotaExport.tick(ex)
+      Process.sleep(5)
+    end
+
+    builds = QuotaExport.Slot.occupant(s).build
+    assert length(Process.list()) - before <= 2
+    assert {:message_queue_len, n} = Process.info(ex, :message_queue_len)
+    assert n <= 3
+    assert wait_until(fn -> not QuotaExport.stats(ex).building end, 1_000)
+    stats = QuotaExport.stats(ex)
+    assert stats.issued >= 1 and stats.issued == stats.failures and stats.sent == 0
+    _ = builds
+    :sys.resume(q)
+    GenServer.stop(ex, :shutdown)
+  end
+
+  test "blocked fsync: one IO process and one dirty IO thread, held until the syscall returns",
+       ctx do
+    fifo = Path.join(ctx.tmp_dir, "fifo")
+    {_, 0} = System.cmd("mkfifo", [fifo])
+    # Whatever happens, unblock the reader so the VM can exit: an O_RDWR open
+    # of a FIFO never blocks, and closing it gives the reader EOF.
+    unblock = fn -> System.cmd("sh", ["-c", "exec 3<>\"$1\"; exec 3>&-", "sh", fifo]) end
+    on_exit(unblock)
+    # Opening a FIFO with no writer blocks in a real dirty IO call (raw, so
+    # the node's file server stays free, as in the product code).
+    blocked = fn _dir -> :file.read_file(fifo, [:raw]) && :ok end
+    q = quota()
+    s = slot()
+    {sink, lines} = sink()
+
+    ex =
+      exporter(q, sink, ctx,
+        slot: s,
+        dir_sync: blocked,
+        snapshot_deadline: 150,
+        final_deadline: 300
+      )
+
+    QuotaExport.tick(ex)
+    assert wait_until(fn -> QuotaExport.Slot.occupant(s).io != nil end)
+    io = QuotaExport.Slot.occupant(s).io
+    before = length(Process.list())
+
+    for _ <- 1..20 do
+      :ok = QuotaExport.tick(ex)
+      Process.sleep(20)
+    end
+
+    # Every tick after the first fails at once: the slot is held by the IO.
+    assert QuotaExport.Slot.occupant(s).io == io
+    assert length(Process.list()) - before <= 1
+    stats = QuotaExport.stats(ex)
+    # Ticks during our own build are skipped; every attempt after it failed.
+    assert stats.failures == stats.issued and stats.issued >= 5
+    # Shutdown does not wait for it.
+    started = System.monotonic_time(:millisecond)
+    GenServer.stop(ex, :shutdown, 5_000)
+    assert System.monotonic_time(:millisecond) - started < 700
+    assert lines.() == []
+    assert Process.alive?(io)
+    # The syscall returns: the IO process ends and the slot frees.
+    unblock.()
+    assert wait_until(fn -> QuotaExport.Slot.occupant(s) == %{build: nil, io: nil} end, 3_000)
+    {sink, lines} = sink()
+    ex2 = exporter(q, sink, ctx, slot: s)
+    assert %{sent: 1} = run(ex2)
+    assert [_] = assemble(lines.())
   end
 
   defp feed_all(lines) do

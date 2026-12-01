@@ -348,6 +348,91 @@ defmodule Mjolnir.Relay.Quota do
   @export_fields ~w(admitted ok failed cancelled refused_limited refused_attempt refused_busy
                     inflight success success_burst success_numer attempt attempt_burst attempt_numer)a
 
+  @record_bytes 32 + 8 * length(@export_fields)
+  @u64 0x1_0000_0000_0000_0000
+
+  @doc "Export field order inside a copy record."
+  def export_fields, do: @export_fields
+
+  @doc "Bytes per copy record: a 32-byte owner id and #{length(@export_fields)} big-endian u64 fields."
+  def record_bytes, do: @record_bytes
+
+  defp u64?(n), do: is_integer(n) and n >= 0 and n < @u64
+
+  # One fixed record per canonical owner, appended in place with a single
+  # binary construction; the refilled and clamped values are computed as
+  # locals (`export_values/3`), so no row map, list or tuple is built per row.
+  # A key that is not a canonical 32-byte base58 id is only counted: its
+  # length is checked before it is decoded, so an oversized key costs
+  # nothing. A counter outside u64 marks the copy as overflowed (the whole
+  # snapshot fails), never saturated.
+  defp pack_record(owner, row, now, policy, {bin, bad, overflow}) do
+    with {:ok, raw} <- canonical_id(owner),
+         {:ok, s, sb, sn, a, ab, an} <- export_values(row, now, policy),
+         ad = Map.get(row, :admitted, 0),
+         ok = Map.get(row, :ok, 0),
+         fa = Map.get(row, :failed, 0),
+         ca = Map.get(row, :cancelled, 0),
+         rl = Map.get(row, :refused_limited, 0),
+         ra = Map.get(row, :refused_attempt, 0),
+         rb = Map.get(row, :refused_busy, 0),
+         inf = Map.get(row, :inflight, 0),
+         true <-
+           u64?(ad) and u64?(ok) and u64?(fa) and u64?(ca) and u64?(rl) and u64?(ra) and
+             u64?(rb) and u64?(inf) and u64?(s) and u64?(sb) and u64?(sn) and u64?(a) and
+             u64?(ab) and u64?(an) do
+      {<<bin::binary, raw::binary, ad::64, ok::64, fa::64, ca::64, rl::64, ra::64, rb::64,
+         inf::64, s::64, sb::64, sn::64, a::64, ab::64, an::64>>, bad, overflow}
+    else
+      :error -> {bin, bad + 1, overflow}
+      _ -> {bin, bad, true}
+    end
+  end
+
+  @doc false
+  # The success and attempt buckets exactly as `refill/2` then (when the
+  # captured policy differs from the adopted one) `clamp/2` would leave them.
+  def export_values(row, now, policy) do
+    now = max(now, row.at)
+    elapsed = now - row.at
+    success_numer = row.success_numer + row.success_rate * elapsed
+    attempt_numer = row.attempt_numer + row.attempt_rate * elapsed
+    success = min(row.success_burst, row.success + div(success_numer, 60_000))
+    attempt = min(row.attempt_burst, row.attempt + div(attempt_numer, 60_000))
+    sn = rem(success_numer, 60_000)
+    an = rem(attempt_numer, 60_000)
+
+    case policy do
+      nil ->
+        {:ok, success, row.success_burst, sn, attempt, row.attempt_burst, an}
+
+      cfg ->
+        {:ok, min(success, cfg.per_min), cfg.per_min, sn, min(attempt, cfg.fail_burst),
+         cfg.fail_burst, an}
+    end
+  end
+
+  @doc false
+  # Reference for tests: the same values through the map-building path.
+  def export_values_reference(row, now, policy) do
+    r = refill(row, now)
+    r = if policy, do: clamp(r, policy), else: r
+
+    {:ok, r.success, r.success_burst, r.success_numer, r.attempt, r.attempt_burst,
+     r.attempt_numer}
+  end
+
+  defp canonical_id(owner) when is_binary(owner) and byte_size(owner) in 32..44 do
+    with {:ok, raw} <- Mjolnir.Base58.decode(owner, 32),
+         ^owner <- Mjolnir.Base58.encode(raw) do
+      {:ok, raw}
+    else
+      _ -> :error
+    end
+  end
+
+  defp canonical_id(_), do: :error
+
   @impl true
   def init(state) do
     {nonce_fun, state} = Map.pop(state, :nonce_fun)
@@ -415,25 +500,41 @@ defmodule Mjolnir.Relay.Quota do
 
   def handle_call({:export_copy, cfg}, _from, state) do
     {state, now} = stamp(state)
-    id = state.next_snapshot_id
-    project = if state.config == cfg, do: & &1, else: &clamp(&1, cfg)
 
-    rows =
-      Enum.map(state.owners, fn {owner, row} ->
-        row = row |> refill(now) |> project.()
-        {owner, Map.new(@export_fields, &{&1, Map.get(row, &1, 0)})}
-      end)
+    # The size bound is checked before any copy work: at most `max_owners/0`
+    # rows of exactly `record_bytes/0` each.
+    if map_size(state.owners) > max_owners() do
+      {:reply, {:error, :owner_table_overflow}, state}
+    else
+      policy = if state.config == cfg, do: nil, else: cfg
 
-    copy = %{
-      process_nonce: state.process_nonce,
-      snapshot_id: id,
-      policy: cfg,
-      global: state.global,
-      refused_owner_table_full: Map.get(state, :refused_owner_table_full, 0),
-      rows: rows
-    }
+      {rows, unexportable, overflow} =
+        :maps.fold(
+          fn owner, row, acc -> pack_record(owner, row, now, policy, acc) end,
+          {<<>>, 0, false},
+          state.owners
+        )
 
-    {:reply, {:ok, copy}, %{state | next_snapshot_id: id + 1}}
+      global = state.global
+      refused = Map.get(state, :refused_owner_table_full, 0)
+
+      if overflow or not u64?(global) or not u64?(refused) do
+        {:reply, {:error, :counter_overflow}, state}
+      else
+        copy = %{
+          process_nonce: state.process_nonce,
+          snapshot_id: state.next_snapshot_id,
+          global: global,
+          refused_owner_table_full: refused,
+          owners: map_size(state.owners),
+          unexportable: unexportable,
+          # Exact size: appending left spare capacity (up to about 2x).
+          rows: :binary.copy(rows)
+        }
+
+        {:reply, {:ok, copy}, %{state | next_snapshot_id: state.next_snapshot_id + 1}}
+      end
+    end
   end
 
   def handle_call(:clear_clock, _from, state) do

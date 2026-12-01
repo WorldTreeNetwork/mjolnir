@@ -28,29 +28,72 @@ At every instant `admitted = ok + failed + cancelled + inflight`.
 
 **Residue:** the success and attempt buckets as refilled to the copy instant, with their fractional numerators, but not stored back. A snapshot never changes a row.
 
-## Copy and memory
+## Copy and memory (parent decision after 8cb1c4fc: options 1 and 2, gap not accepted)
+
+The parent did not accept the memory gap. They chose:
+- **1:** a compact quota reply
+- **2:** a bounded exporter backstop, keeping the accepted two-snapshot pending queue (option 3 rejected)
+
+The representation changed; no quota decision did.
 
 - **Policy, captured once.** Each attempt reads `relay.env` once (`QuotaExport.capture/1`): phase `owner_book` and a valid `Quota.config/1`, or nothing. That one policy drives the copy and the marker.
-- **The copy.** `Quota.export_copy(server, cfg, timeout)` is one `GenServer.call`. When `cfg` differs from the policy the quota last adopted, each row is refilled at its old rates to now and then clamped to `cfg`, which is exactly what `adopt/3` would do at the next mint. This is done on the copy only: no row is stored back and no decision changes, so the marker's policy and the rows' capacities always agree.
-- **Owner ids:** an owner key that is not a canonical 32-byte base58 id is counted in `owners_unexportable` and left out, so every emitted string needs no escaping. Rows are at most 512 encoded bytes, checked.
-- **Counter overflow:** counters are BEAM integers. A value at or above 2^64 cannot be expressed in the u64 schema, so the whole snapshot fails (`:counter_overflow`, counted once). It is checked before any field is turned into text. A counter is never saturated alone, which would break `admitted = ok + failed + cancelled + inflight`.
-- **Size:** lines are at most 32 KiB and a snapshot at most 4 MiB, both checked. 4096 owners encode to about 1.1 MB.
-- **Memory: what is enforced, what is by construction, and the remaining gap.**
-  - **Build (enforced).** Every build task runs with `max_heap_size` = 16 MiB (`build_heap_words`, 2 Mi words) and `include_shared_binaries: true`, so the copy as received, the row binaries, the lists, and the line binaries are all counted. The VM checks it at every GC. Past the cap the task is killed and the attempt is one counted failure; the exporter and the quota process are unaffected. The encoder turns the copy into row binaries, drops it, and collects before packing, so copied terms and output lines do not coexist.
-  - **Measured headroom under that cap, by bisecting the enforced cap with 4096 owners.** Before the drop-and-collect change, ordinary counters needed 10–12 MiB and every counter at 2^64 − 2 (the widest row the schema allows) needed 12–14 MiB. After it, the widest case needs 10–12 MiB. These are bisection bounds at 2 MiB resolution, on OTP 27 / macOS arm64. Test: the worst build passes under the default cap; a 1 MiB cap fails it once and counts it.
-  - **Exporter retained (by construction).** At most two pending snapshots and one being written, each checked ≤ 4 MiB of line bytes: ≤ 12 MiB of lines, plus one line held by the writer.
-  - **Gap, flagged.** Two allocations are not under any enforced budget:
-    - the quota process's transient copy while it answers `export_copy` (its refilled rows list next to its own state)
-    - the exporter process's own heap overhead around the retained binaries
-    - So there is no single proven bound on total BEAM memory for mint export, only the build cap plus the retained-line bound. Proposed bounded implementation, not done here:
-      1. the quota process replies with compact tuples (`{owner, c1..c14}`) for canonical owners only, so a 4096-row reply has a computable word bound
-      2. the exporter runs with its own `max_heap_size` backstop sized from 3 × 4 MiB plus that reply bound
-      3. or drop to one pending snapshot to halve the retained bound
-    - Each changes behavior the parent accepted (reply shape, a kill path for the exporter, queue depth), so each needs a decision.
+- **The compact copy (`Quota.export_copy/3`).** One `GenServer.call`.
+  - **Size first.** Before any copy work the quota process checks `map_size(owners) <= 4096` (else `:owner_table_overflow`). So the reply is at most 4096 × 144 = 589,824 bytes of rows, fixed before anything is built.
+  - **Records.** Each canonical owner becomes one 144-byte record: its 32-byte id, then 14 big-endian u64 fields in `Quota.export_fields/0` order. Records are appended in place into one binary, and the reply carries an exact-size copy of it (`:binary.copy/1`).
+  - **Per-row work.** The refilled and, when the captured policy differs from the adopted one, clamped values are computed as locals (`Quota.export_values/3`). No row map, list, or tuple is kept per row; the per-row garbage is O(1). A test checks them against the map-building path over 2,000 randomized rows, both with and without a policy change.
+  - **Owner keys.** A key that is not a canonical base58 32-byte id is counted in `owners_unexportable` and skipped. Its length (32..44) is checked before it is decoded, so a 10 MiB key costs nothing.
+  - **Overflow.** A counter outside u64 refuses the whole copy (`:counter_overflow`), never saturated alone. The same goes for `global` and `refused_owner_table_full`.
+  - Rows are never stored back and no decision changes.
+  - **Quota-side allocation, measured by tracing the quota process's own GC events during a worst-case copy** (4096 owners, counters at 2^64 − 2, with a policy change):
+    - growth of 2,174,112 bytes over a 2,545,496-byte heap, the same whether or not a full GC ran first (it was +5.09 MB with per-row maps)
+    - that is generational heap sizing around the state the quota process already holds, plus O(1) garbage per row; nothing per row is retained
+    - plus the rows binary, at most about 2 × 589,824 bytes of append capacity, released when the exact copy replaces it
+    - A test traces the GC and asserts growth ≤ 4 MiB.
+    - The quota process has no heap cap, by the parent's rule that export must never kill it.
+- **The build (`QuotaExport.Slot`).** Copy, generation, and encode run in one build process spawned by the slot.
+  - **Inputs, all bounded:**
+    - the reply: a small map, plus one shared binary of at most 589,824 bytes
+    - the sort keys: 4096 `{owner text ≤ 44 bytes, index}` pairs
+    - the lines
+  - **Encoding, in two passes:**
+    - The first pass builds each row only to measure it (and checks ≤ 512 bytes), which fixes the batch boundaries.
+    - The second appends rows straight into each line binary and keeps an exact copy.
+    - So no list of row binaries is ever held next to the lines.
+  - **Snapshot bound, derived and checked on every encode.** A snapshot is at most `snapshot_bound/0` = 4096 × 513 + 68 × 256 + 1024 = 2,119,424 bytes, well inside the 4 MiB contract.
+    - The 68 comes from 66 batches at 63 rows of ≤ 513 bytes per `32 KiB − 256`, plus a margin.
+    - The worst real snapshot (every counter at 2^64 − 1) is 2,029,511 bytes in 64 lines.
+  - **Backstop.** `max_heap_size` is 8 MiB with `include_shared_binaries`. It is a GC-checked backstop, not an instant peak guarantee: the bound comes from the bounded inputs above.
+    - The worst build needs between 4 and 6 MiB, found by bisecting the enforced cap with the worst case. It was 10–12 MiB before the compact copy.
+    - Past the backstop the build dies and the attempt counts once (tested with a 1 MiB cap).
+- **The exporter (backstop, option 2).** At most four snapshots are ever referenced, each ≤ `snapshot_bound`:
+  - two pending
+  - one transmitting
+  - one arriving from the build before the oldest pending one is dropped
+
+  That is ≤ 8.5 MB of line binaries, plus one line (≤ 32 KiB) held by the writer.
+  - **Collection.** When a snapshot leaves (sent, failed, or dropped) the exporter collects in `handle_continue`, after the callback has returned. A collection inside the callback cannot free it: `gen_server` still holds the previous state. Without this the test measured four snapshots still referenced where three were live.
+  - **Backstop.** The exporter runs with `max_heap_size` 16 MiB (`exporter_heap_words/0`), shared binaries included. Past it only the exporter is killed: the quota process and the slot live on, the linked writer dies, and the supervisor restarts the exporter. Tested: a 2 MiB backstop kills a blocked-writer exporter on its second worst-case snapshot. With the default backstop, a blocked writer holding one snapshot plus two pending keeps the exporter alive, and it holds ≤ 3 × `snapshot_bound` (measured).
+  - **Mailbox, bounded by construction:**
+    - `tick/1` is a call, so a caller cannot queue ticks faster than they are handled
+    - one periodic timer
+    - one build result or `DOWN`
+    - one build-timeout message
+    - one writer answer
+    - one line timer, cancelled when the line is written
+    - A test with the quota process suspended and 50 ticks sees a queue of ≤ 3 and no process growth.
 
 ## Lifecycle
 
-- **Event-driven.** A tick builds in a supervised task under one whole-snapshot deadline (5 s) that covers copy, generation, and encoding. A tick during a build is skipped, so there is at most one build. The exporter keeps answering calls and handles shutdown while a build waits on a blocked quota process.
+- **Event-driven.** A tick asks `QuotaExport.Slot` for the build, under one whole-snapshot deadline (5 s) that covers copy, generation, and encoding. A tick during our own build is skipped (not counted). A tick while the slot is held by an abandoned build fails and is counted. The exporter keeps answering calls and handles shutdown while a build waits on a blocked quota process.
+- **The slot: at most one build and one IO process, across exporter restarts.** `Slot` is a sibling of the exporter under the application supervisor, so an exporter crash or restart does not reset it.
+  - **Build process.** Unlinked, under the build backstop. The exporter abandons it at a deadline by `kill` plus `demonitor`, never waiting.
+  - **IO process.** All generation file IO runs in a separate process the slot spawns and **never kills**. Measured on OTP 27: killing a process blocked in a dirty IO call delivers its `DOWN` at once, but the dirty IO scheduler thread stays blocked until the syscall returns. A slot that tracked only the killed process would free itself while the thread is still held, so each tick could take another of the VM's few dirty IO threads. The never-killed IO process's `DOWN` means the syscall really returned.
+  - The slot refuses (`:busy`) while either process lives. So a hung fsync holds one process and one dirty IO thread, never more.
+  - **Raw file calls.** Every file call in that IO process is raw: `:file.read_link_info/2`, `:file.read_file/2`, `:file.write_file_info/2`, and `:file.delete/2` with `[:raw]`, raw `open`/`write`/`sync`, and `:prim_file.rename/2`. None goes through the node's `file_server`, which serializes every named file call in the node. Found while testing: a non-raw call blocked on a FIFO froze the file server, and with it `System.cmd/3` and every other non-raw file user. The `relay.env` read is raw too.
+  - **Test.** It opens a FIFO with no writer: a real, unkillable dirty IO block.
+    - 20 more ticks all fail at once, with the same IO process and no process growth.
+    - Shutdown takes under 700 ms.
+    - The IO process stays alive until a writer opens the FIFO. Then the slot frees, and a new exporter exports.
 - **Writing.** Lines go to the writer one at a time. Each line has a timeout message (2 s, never past the snapshot deadline). A timed-out line fails its snapshot once; the writer keeps that line, and nothing new is handed over until it answers. While it is busy, completed snapshots wait (at most two, the oldest dropped and counted).
 - **Shutdown, one absolute deadline (2 s).** `terminate/2`:
   1. kills an in-flight build (counted)
@@ -60,6 +103,8 @@ At every instant `admitted = ok + failed + cancelled + inflight`.
 
   Every wait, including the quota copy call, uses the remaining time. The child's shutdown timeout is 4 s.
 - **Writer lifetime.** On every stop the writer is reaped: an idle writer is told to stop, a writer blocked in an IO request is killed, and any writer still alive at the deadline is killed. A killed writer's request, at most one line, may still be written later by the group leader; nothing else of it remains. A hundred start/stop cycles leave no processes behind.
+
+- **Residual, stated.** The phase read of `relay.env` (raw) runs in the exporter process itself, once per tick and once in `terminate/2`. A filesystem that hangs on `/etc/mjolnir-relay` would block the exporter there, and the mint's own per-request read of the same file. Moving the capture into the build would change when `issued` counts and whether an off phase spawns a process. It is not done here.
 
 ## Output (narrowed claim)
 
@@ -97,9 +142,10 @@ Lines go to `:standard_io` with `IO.binwrite`, one request per whole line, prefi
   - A failure is latched for that nonce in that exporter (no export).
   - A restarted exporter allocates a new, normally higher, hint under the same nonce.
   - A rollback or clock step can repeat it. The test models exactly the review's probe (record 100 s ahead, restored after use): both exports have generation G + 1 and snapshot id 1, and their nonces differ.
+- **Generation file IO** runs in the slot's never-killed IO process with raw file calls (see Lifecycle). Our uid is taken from the temp file we just created (raw `read_link_info`), with no `/proc` or probe file.
 - **Directory sync** is native: `:file.open(dir, [:read, :raw, :directory])` plus `:file.sync/1`, which is fsync on the directory descriptor (`F_FULLFSYNC` on macOS). Each of open, sync, and close has its return checked. It replaces `sync DIR`, which BSD/macOS `sync` would have accepted while ignoring the argument.
   - It is verified on this platform: `:ok` on a directory, `{:error, {:sync_dir, :open, :enoent}}` for a missing one, and an injected `:eio` fails the allocation and latches.
-  - **Time bound.** The fsync runs on a dirty IO scheduler and cannot be interrupted, so it is bounded by the build deadline: the exporter abandons the task (kill plus demonitor, never `Task.shutdown`, which waits without limit for the task to die). A test injects a sync that never returns. The tick fails at its 200 ms deadline, and shutdown with the same hang in the final build takes under 700 ms.
+  - **Time bound.** The fsync runs on a dirty IO scheduler and cannot be interrupted. It runs in the slot's IO process, which the build waits for only until the snapshot deadline (`:io_timeout`, latched for that nonce). The exporter abandons the build at the deadline by `kill` plus `demonitor`, never `Task.shutdown`, which waits without limit. Tests: a sync that never returns fails the tick at 200 ms, and shutdown takes under 700 ms. A real blocked dirty IO call is covered by the FIFO test under Lifecycle.
 - **Operator requirement:** one node per state directory (required, not enforced). With option A this affects only the ordering hint, not identity. Other nodes' temp files are never deleted.
 
 ## Format
