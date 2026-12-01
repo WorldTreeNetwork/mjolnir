@@ -4,7 +4,7 @@
 # The measured closure (one path each, scratch lock, 2026-12-01) is the
 # nineteen names below. moq-webrtc stays path = native/vendor/moq-webrtc.
 # iroh-live stays rev 747b1bd. The committed relay lock resolves iroh 1.5.0
-# from the caret on 1.4.1. Do not retarget either.
+# (since 26e74f41) from the caret constraint 1.4.1. Do not downgrade either.
 
 [patch."https://github.com/moq-dev/moq"]
 # hang = { path = "$TREE/rs/hang" }

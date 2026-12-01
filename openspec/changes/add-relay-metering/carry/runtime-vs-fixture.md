@@ -43,7 +43,7 @@ The moq surface a carry may expose, all crate-level and off unless the relay cal
 - setup admit callback returning a guard that `supervise` or Iroh `run` drops
 - existing `Error::Cancel` and `Error::Unauthorized`
 
-Iroh stays `iroh` 1.4.1 through `iroh-live` `747b1bd`. `moq-transport-iroh` ignores `SendOptions`. That is an adapter limit, not a second meter.
+`iroh-live` stays `747b1bd`. The relay manifest says `iroh` caret `1.4.1`. The lock resolves registry `iroh` 1.5.0 (since `26e74f41`). Keep that resolution. Do not downgrade. `moq-transport-iroh` ignores `SendOptions`. That is an adapter limit, not a second meter. The scratch closure resolves registry `iroh` 1.5.0. The established loopback fixture is the transport check for that resolution, and it is not a public-network proof. This send-back did not re-run that fixture: a `--tests` build of the frozen postimage with `async,spike-fixture` stops on `DatagramSend` missing `handoff`.
 
 ## Crate identity
 
@@ -51,7 +51,7 @@ The constructed closure is one tree for every crate that today resolves to `http
 
 `moq-webrtc` has one path: `native/vendor/moq-webrtc`. That tree is the ingest delta. It is MIT OR Apache-2.0, Copyright 2023 Luke Curley and the moq authors, recorded in `NOTICE` and `VENDOR.md`. The closure must not replace it and `runtime.patch` must not edit `rs/moq-webrtc`.
 
-`iroh-live` `747b1bd` and `iroh` 1.4.1 stay. Their moq dependencies follow the same `[patch]` source. They do not keep the old rev beside the closure.
+`iroh-live` `747b1bd` stays. Resolved `iroh` 1.5.0 stays. The caret in the manifest is not the resolved version. Their moq dependencies follow the same `[patch]` source. They do not keep the old rev beside the closure.
 
 Retirement and rollback are in [`proposal.md`](proposal.md). The production pin stays `4a6f52248` until the artifact gate passes and a later wiring commit moves it.
 

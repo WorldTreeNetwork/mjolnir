@@ -1,7 +1,8 @@
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/coding/writer.rs /tmp/moq-runtime/rs/moq-net/src/coding/writer.rs
---- a/rs/moq-net/src/coding/writer.rs	2026-12-01 01:32:44.380963631 -0800
-+++ b/rs/moq-net/src/coding/writer.rs	2026-12-01 01:32:45.300883268 -0800
-@@ -43,7 +43,7 @@
+diff --git a/rs/moq-net/src/coding/writer.rs b/rs/moq-net/src/coding/writer.rs
+index 4765f3b..ef6ab62 100644
+--- a/rs/moq-net/src/coding/writer.rs
++++ b/rs/moq-net/src/coding/writer.rs
+@@ -43,7 +43,7 @@ impl<S: crate::transport::poll::SendStream, V: StreamCodes> Writer<S, V> {
  	/// transport delivered it.
  	/// A stream carrying several groups bills all of them to the first meter: a stream serves one
  	/// track, so they count alike.
@@ -10,7 +11,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/coding/writer.rs /tmp/m
  		if self.billing.is_none() && meter.is_tracked() {
  			self.billing = Some(Box::new(Billing::new(meter)));
  		}
-@@ -53,11 +53,12 @@
+@@ -53,11 +53,12 @@ impl<S: crate::transport::poll::SendStream, V: StreamCodes> Writer<S, V> {
  	///
  	/// It asks the transport nothing: this runs per frame on every subscriber stream, and the
  	/// serve loop's next park, close or drop bills what was delivered by then.
@@ -25,7 +26,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/coding/writer.rs /tmp/m
  	}
  
  	/// Mint an offset to ask the transport about once a write ends a frame, so a reset still
-@@ -142,6 +143,9 @@
+@@ -142,6 +143,9 @@ impl<S: crate::transport::poll::SendStream, V: StreamCodes> Writer<S, V> {
  					self.ask();
  				}
  				Err(err) => {
@@ -35,7 +36,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/coding/writer.rs /tmp/m
  					self.buffer.clear();
  					self.flushed = 0;
  					return Poll::Ready(Err(self.version.transport_error(err)));
-@@ -183,8 +187,15 @@
+@@ -183,8 +187,15 @@ impl<S: crate::transport::poll::SendStream, V: StreamCodes> Writer<S, V> {
  	/// stream never reorders around the buffer.
  	pub fn poll_write<Buf: bytes::Buf>(&mut self, waiter: &kio::Waiter, buf: &mut Buf) -> Poll<Result<usize, Error>> {
  		ready!(self.poll_flush(waiter))?;
@@ -53,7 +54,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/coding/writer.rs /tmp/m
  		self.written += written as u64;
  		self.ask();
  		Poll::Ready(Ok(written))
-@@ -431,6 +442,10 @@
+@@ -431,6 +442,10 @@ impl<O> Billing<O> {
  			}
  		}
  	}
@@ -64,7 +65,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/coding/writer.rs /tmp/m
  }
  
  /// A [`Writer`] whose stream has sent its FIN, waiting for the peer to acknowledge it.
-@@ -469,6 +484,9 @@
+@@ -469,6 +484,9 @@ impl<S: crate::transport::poll::SendStream, V> Closing<S, V> {
  impl<S: crate::transport::poll::SendStream, V> Drop for Closing<S, V> {
  	fn drop(&mut self) {
  		self.settle();
@@ -74,7 +75,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/coding/writer.rs /tmp/m
  	}
  }
  
-@@ -498,11 +516,80 @@
+@@ -498,11 +516,80 @@ impl<S: crate::transport::poll::SendStream> Writer<S, ietf::Version> {
  	}
  }
  
@@ -155,326 +156,28 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/coding/writer.rs /tmp/m
  		if let Some(mut stream) = self.stream.take() {
  			// Unlike the Quinn default, we abort the stream on drop.
  			//
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/demand_watch.rs /tmp/moq-runtime/rs/moq-net/src/demand_watch.rs
---- a/rs/moq-net/src/demand_watch.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/rs/moq-net/src/demand_watch.rs	2026-12-01 01:32:45.436088655 -0800
-@@ -0,0 +1,312 @@
-+//! Test observation of which publisher requests are still live.
+diff --git a/rs/moq-net/src/demand_watch.rs b/rs/moq-net/src/demand_watch.rs
+new file mode 100644
+index 0000000..3534b79
+--- /dev/null
++++ b/rs/moq-net/src/demand_watch.rs
+@@ -0,0 +1,11 @@
++//! Fixed pending-datagram deadline.
 +//!
-+//! Off unless [`watch`] is set. Production sessions pay one relaxed load per
-+//! arm, send, and route miss. The map is the relay's request identity: a
-+//! session slot count is not which subscribe is still being served.
++//! Proof watches, notes, and gates live in the test overlay. This module
++//! only answers how long a provisional datagram stays queued.
 +
-+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-+use std::sync::{Condvar, Mutex};
 +use std::time::Duration;
 +
-+
-+/// One observed datagram at a named boundary.
-+///
-+/// `publisher_send_ok` means `send_datagram` returned Ok. That is not client recv.
-+/// `insert_ok` means the client producer accepted the datagram.
-+/// `decode`, `bounds`, and `insert` are client errors that `unrouted` does not count.
-+#[derive(Clone, Debug)]
-+pub struct RouteNote {
-+	pub kind: &'static str,
-+	pub id: u64,
-+	pub name: String,
-+	pub arm: &'static str,
-+	pub track_token: usize,
-+	pub sequence: u64,
-+	pub wire_timestamp: u64,
-+	pub info_scale: String,
-+	pub route_scale: String,
-+	pub payload: Vec<u8>,
-+	pub raw_len: usize,
-+	pub raw_prefix: Vec<u8>,
-+	pub error: String,
-+}
-+
-+static ON: AtomicBool = AtomicBool::new(false);
-+static NEXT: AtomicU64 = AtomicU64::new(1);
-+static SENT: AtomicU64 = AtomicU64::new(0);
-+static DROPPED: AtomicU64 = AtomicU64::new(0);
-+static UNROUTED: AtomicU64 = AtomicU64::new(0);
-+static LIVE: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
-+static CHANGED: Condvar = Condvar::new();
-+static NOTES: Mutex<Vec<RouteNote>> = Mutex::new(Vec::new());
-+
-+struct Entry {
-+	token: u64,
-+	kind: &'static str,
-+	id: u64,
-+	name: String,
-+}
-+
-+#[derive(Clone, Debug)]
-+pub struct LiveRequest {
-+	pub id: u64,
-+	pub name: String,
-+}
-+
-+#[derive(Clone, Debug, Default)]
-+pub struct DemandSnap {
-+	pub datagrams: Vec<LiveRequest>,
-+	pub streams: Vec<LiveRequest>,
-+}
-+
-+#[derive(Clone, Debug, Default)]
-+pub struct WireCounts {
-+	pub sent: u64,
-+	pub dropped: u64,
-+	pub unrouted: u64,
-+}
-+
-+/// Live while the publisher request that armed it has not been dropped.
-+pub struct Lease {
-+	token: u64,
-+	armed: bool,
-+}
-+
-+impl Lease {
-+	pub(crate) fn arm(kind: &'static str, id: u64, name: &str) -> Self {
-+		if !ON.load(Ordering::Relaxed) {
-+			return Self { token: 0, armed: false };
-+		}
-+		let token = NEXT.fetch_add(1, Ordering::Relaxed);
-+		let mut live = lock();
-+		live.push(Entry {
-+			token,
-+			kind,
-+			id,
-+			name: name.to_string(),
-+		});
-+		drop(live);
-+		CHANGED.notify_all();
-+		Self { token, armed: true }
-+	}
-+}
-+
-+impl Drop for Lease {
-+	fn drop(&mut self) {
-+		if !self.armed {
-+			return;
-+		}
-+		let mut live = lock();
-+		if let Some(index) = live.iter().position(|entry| entry.token == self.token) {
-+			live.remove(index);
-+		}
-+		drop(live);
-+		CHANGED.notify_all();
-+	}
-+}
-+
-+fn lock() -> std::sync::MutexGuard<'static, Vec<Entry>> {
-+	LIVE.lock().unwrap_or_else(|err| err.into_inner())
-+}
-+
-+fn snap_of(live: &[Entry]) -> DemandSnap {
-+	let mut snap = DemandSnap::default();
-+	for entry in live {
-+		let request = LiveRequest {
-+			id: entry.id,
-+			name: entry.name.clone(),
-+		};
-+		match entry.kind {
-+			"datagram" => snap.datagrams.push(request),
-+			"stream" => snap.streams.push(request),
-+			_ => {}
-+		}
-+	}
-+	snap
-+}
-+
-+
-+fn notes_lock() -> std::sync::MutexGuard<'static, Vec<RouteNote>> {
-+	NOTES.lock().unwrap_or_else(|err| err.into_inner())
-+}
-+
-+impl RouteNote {
-+	pub(crate) fn raw(kind: &'static str, raw_len: usize, raw_prefix: Vec<u8>) -> Self {
-+		Self {
-+			kind,
-+			id: 0,
-+			name: String::new(),
-+			arm: "none",
-+			track_token: 0,
-+			sequence: 0,
-+			wire_timestamp: 0,
-+			info_scale: String::new(),
-+			route_scale: String::new(),
-+			payload: Vec::new(),
-+			raw_len,
-+			raw_prefix,
-+			error: String::new(),
-+		}
-+	}
-+
-+	pub(crate) fn decoded(
-+		kind: &'static str,
-+		id: u64,
-+		name: &str,
-+		arm: &'static str,
-+		track_token: usize,
-+		sequence: u64,
-+		wire_timestamp: u64,
-+		info_scale: &str,
-+		route_scale: &str,
-+		payload: Vec<u8>,
-+		raw_len: usize,
-+		raw_prefix: Vec<u8>,
-+	) -> Self {
-+		Self {
-+			kind,
-+			id,
-+			name: name.to_string(),
-+			arm,
-+			track_token,
-+			sequence,
-+			wire_timestamp,
-+			info_scale: info_scale.to_string(),
-+			route_scale: route_scale.to_string(),
-+			payload,
-+			raw_len,
-+			raw_prefix,
-+			error: String::new(),
-+		}
-+	}
-+
-+	pub(crate) fn error(mut self, err: &dyn std::fmt::Debug) -> Self {
-+		let text = format!("{err:?}");
-+		let head = text.split(['(', '{', ' ']).next().unwrap_or("Error");
-+		self.error = head.chars().take(48).collect();
-+		self
-+	}
-+
-+	pub(crate) fn kind(mut self, kind: &'static str) -> Self {
-+		self.kind = kind;
-+		self
-+	}
-+}
-+
-+pub fn route_notes() -> Vec<RouteNote> {
-+	notes_lock().clone()
-+}
-+
-+pub(crate) fn note_route(note: RouteNote) {
-+	if !ON.load(Ordering::Relaxed) {
-+		return;
-+	}
-+	let mut notes = notes_lock();
-+	if notes.len() < 64 {
-+		notes.push(note);
-+	}
-+}
-+
-+pub fn clear_notes() {
-+	notes_lock().clear();
-+}
-+
-+impl RouteNote {
-+	pub(crate) fn reason(mut self, reason: &'static str) -> Self {
-+		self.error = reason.to_string();
-+		self
-+	}
-+}
-+
-+static META_ARMED: AtomicBool = AtomicBool::new(false);
-+static META_RELEASED: AtomicBool = AtomicBool::new(false);
-+static META_WAKER: Mutex<Option<std::task::Waker>> = Mutex::new(None);
-+static PENDING_DEADLINE_NS: AtomicU64 = AtomicU64::new(2_000_000_000);
-+
-+/// How long a provisional datagram stays queued. The default is two seconds.
++/// How long a provisional datagram stays queued.
 +pub fn pending_deadline() -> Duration {
-+	Duration::from_nanos(PENDING_DEADLINE_NS.load(Ordering::Relaxed))
++    Duration::from_secs(2)
 +}
-+
-+pub fn set_pending_deadline(deadline: Duration) {
-+	PENDING_DEADLINE_NS.store(deadline.as_nanos().min(u128::from(u64::MAX)) as u64, Ordering::Relaxed);
-+}
-+
-+/// Hold every datagram-only TRACK_INFO until [`release_metadata_gate`]. Unarmed is a no-op.
-+pub fn arm_metadata_gate() {
-+	META_RELEASED.store(false, Ordering::Release);
-+	META_ARMED.store(true, Ordering::Release);
-+}
-+
-+pub fn release_metadata_gate() {
-+	META_RELEASED.store(true, Ordering::Release);
-+	if let Some(waker) = META_WAKER.lock().unwrap_or_else(|err| err.into_inner()).take() {
-+		waker.wake();
-+	}
-+}
-+
-+pub(crate) fn poll_metadata_gate(waiter: &kio::Waiter) -> std::task::Poll<()> {
-+	if !META_ARMED.load(Ordering::Acquire) || META_RELEASED.load(Ordering::Acquire) {
-+		return std::task::Poll::Ready(());
-+	}
-+	let mut slot = META_WAKER.lock().unwrap_or_else(|err| err.into_inner());
-+	*slot = Some(waiter.waker().clone());
-+	if META_RELEASED.load(Ordering::Acquire) {
-+		return std::task::Poll::Ready(());
-+	}
-+	std::task::Poll::Pending
-+}
-+
-+/// Record publisher request identity. `false` clears the map.
-+pub fn watch(on: bool) {
-+	ON.store(on, Ordering::Relaxed);
-+	if !on {
-+		lock().clear();
-+		CHANGED.notify_all();
-+	}
-+}
-+
-+pub fn snapshot() -> DemandSnap {
-+	snap_of(&lock())
-+}
-+
-+pub fn reset_counts() {
-+	SENT.store(0, Ordering::Relaxed);
-+	DROPPED.store(0, Ordering::Relaxed);
-+	UNROUTED.store(0, Ordering::Relaxed);
-+}
-+
-+pub fn counts() -> WireCounts {
-+	WireCounts {
-+		sent: SENT.load(Ordering::Relaxed),
-+		dropped: DROPPED.load(Ordering::Relaxed),
-+		unrouted: UNROUTED.load(Ordering::Relaxed),
-+	}
-+}
-+
-+pub(crate) fn note_sent(_id: u64) {
-+	if ON.load(Ordering::Relaxed) {
-+		SENT.fetch_add(1, Ordering::Relaxed);
-+	}
-+}
-+
-+pub(crate) fn note_dropped(_id: u64) {
-+	if ON.load(Ordering::Relaxed) {
-+		DROPPED.fetch_add(1, Ordering::Relaxed);
-+	}
-+}
-+
-+pub(crate) fn note_unrouted(_id: u64) {
-+	if ON.load(Ordering::Relaxed) {
-+		UNROUTED.fetch_add(1, Ordering::Relaxed);
-+	}
-+}
-+
-+/// Block until the map changes or `timeout` elapses. Call from `spawn_blocking`.
-+pub fn wait_change(timeout: Duration) -> DemandSnap {
-+	let guard = lock();
-+	let (guard, _) = CHANGED
-+		.wait_timeout(guard, timeout)
-+		.unwrap_or_else(|err| err.into_inner());
-+	snap_of(&guard)
-+}
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/ietf/publisher.rs /tmp/moq-runtime/rs/moq-net/src/ietf/publisher.rs
---- a/rs/moq-net/src/ietf/publisher.rs	2026-12-01 01:32:44.384766523 -0800
-+++ b/rs/moq-net/src/ietf/publisher.rs	2026-12-01 01:38:22.896530465 -0800
-@@ -7092,6 +7092,12 @@
+diff --git a/rs/moq-net/src/ietf/publisher.rs b/rs/moq-net/src/ietf/publisher.rs
+index 4bb8b07..0b00c3d 100644
+--- a/rs/moq-net/src/ietf/publisher.rs
++++ b/rs/moq-net/src/ietf/publisher.rs
+@@ -7092,6 +7092,12 @@ impl TrackServe {
  					return;
  				}
  			};
@@ -487,7 +190,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/ietf/publisher.rs /tmp/
  			let sent = emit_datagram(
  				&self.session,
  				self.version,
-@@ -7104,7 +7110,10 @@
+@@ -7104,7 +7110,10 @@ impl TrackServe {
  				&datagram,
  			);
  			if sent {
@@ -499,7 +202,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/ietf/publisher.rs /tmp/
  			}
  		}
  	}
-@@ -7470,7 +7479,9 @@
+@@ -7470,7 +7479,9 @@ impl FetchGroupWrite {
  							};
  							Publisher::buffer_fetch_object(stream, header)?;
  							stream.buffer_varint(frame.size)?;
@@ -510,7 +213,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/ietf/publisher.rs /tmp/
  							self.prior = Some(self.index);
  							self.index += 1;
  							self.state = FetchGroupState::Partial { frame, chunk: None };
-@@ -7561,7 +7572,9 @@
+@@ -7561,7 +7572,9 @@ impl FetchPayloadWrite {
  		stream: &mut Writer<Ranked<crate::transport::boxed::SendStream>, Version>,
  	) -> Poll<Result<(), Error>> {
  		stream.buffer_varint(self.payload.len() as u64)?;
@@ -521,7 +224,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/ietf/publisher.rs /tmp/
  		wait!(Size => stream.poll_flush(waiter))?;
  		// Nothing to write for an empty payload, so it returns at once.
  		Poll::Ready(wait!(Payload => stream.poll_write_all(waiter, &mut self.payload)))
-@@ -8363,12 +8376,14 @@
+@@ -8363,12 +8376,14 @@ fn buffer_object<W: crate::transport::poll::SendStream>(
  		writer.buffer_varint(object.status)?;
  	}
  	// A status object carries no frame.
@@ -538,10 +241,11 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/ietf/publisher.rs /tmp/
  /// One advertisement: the PUBLISH_NAMESPACE request stream it rides on.
  struct NamespaceRequest {
  	path: crate::Path,
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lib.rs /tmp/moq-runtime/rs/moq-net/src/lib.rs
---- a/rs/moq-net/src/lib.rs	2026-12-01 01:32:44.386875329 -0800
-+++ b/rs/moq-net/src/lib.rs	2026-12-01 01:39:36.182120565 -0800
-@@ -135,6 +135,7 @@
+diff --git a/rs/moq-net/src/lib.rs b/rs/moq-net/src/lib.rs
+index b9f9565..4d1b0d3 100644
+--- a/rs/moq-net/src/lib.rs
++++ b/rs/moq-net/src/lib.rs
+@@ -135,6 +135,7 @@ pub mod reconnect;
  pub mod server;
  #[cfg(feature = "async")]
  pub mod session;
@@ -549,10 +253,11 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lib.rs /tmp/moq-runtime
  pub mod stats;
  pub mod time;
  pub mod transport;
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/publisher.rs /tmp/moq-runtime/rs/moq-net/src/lite/publisher.rs
---- a/rs/moq-net/src/lite/publisher.rs	2026-12-01 01:32:44.387766523 -0800
-+++ b/rs/moq-net/src/lite/publisher.rs	2026-12-01 01:39:36.179797480 -0800
-@@ -29,6 +29,11 @@
+diff --git a/rs/moq-net/src/lite/publisher.rs b/rs/moq-net/src/lite/publisher.rs
+index 51dd6d7..94a261c 100644
+--- a/rs/moq-net/src/lite/publisher.rs
++++ b/rs/moq-net/src/lite/publisher.rs
+@@ -29,6 +29,11 @@ use crate::{
  
  use super::Version;
  
@@ -564,28 +269,16 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/publisher.rs /tmp/
  pub(super) mod routed;
  
  pub(super) struct PublisherConfig {
-@@ -2125,6 +2130,9 @@
- 			Self::Track(querying, legacy, held) => (querying, legacy, held),
- 			Self::Datagrams(consumer) => {
- 				let info = ready!(consumer.poll_info(waiter))?;
-+				// Test gate only. Unarmed it is ready. It holds this answer so a raw datagram
-+				// can be observed before its timescale is known. It does not change the bytes.
-+				ready!(crate::demand_watch::poll_metadata_gate(waiter));
- 				writer.set_priority(crate::coding::TRACK_INFO_SEND_ORDER);
- 				writer.buffer(&lite::TrackInfo {
- 					refresh: None,
-@@ -2274,6 +2282,10 @@
+@@ -2274,6 +2279,8 @@ enum SubscribeServe {
  		send: Option<DatagramSend>,
  		/// One past the highest key served, which SUBSCRIBE_FINISH declares as the end.
  		end: u64,
 +		/// Admitted before receive or send. Drop releases this wire demand once.
 +		pull: Option<std::sync::Arc<crate::stats::Pull>>,
-+		/// Relay-observed identity of this datagram request. Drop is its teardown.
-+		lease: crate::demand_watch::Lease,
  	},
  	/// The track finished: draining the in-flight group streams before the FIN.
  	Drain {
-@@ -2325,7 +2337,7 @@
+@@ -2325,7 +2332,7 @@ impl Request for SubscribeServe {
  			Legacy::new(shared.version, &broadcast, track).map(|legacy| legacy.adopting(&shared.held_datagrams));
  		let track = match broadcast.track(track) {
  			Ok(track) => track,
@@ -594,7 +287,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/publisher.rs /tmp/
  		};
  		let latest = track.latest_key();
  		let bounds = Bounds::new(&msg.ranges, !shared.version.has_ranges());
-@@ -2378,7 +2390,7 @@
+@@ -2378,7 +2385,7 @@ impl Request for SubscribeServe {
  							) else {
  								unreachable!()
  							};
@@ -603,7 +296,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/publisher.rs /tmp/
  							continue;
  						}
  					};
-@@ -2402,7 +2414,7 @@
+@@ -2402,7 +2409,7 @@ impl Request for SubscribeServe {
  					let mut track = match track {
  						Ok(track) => track,
  						Err(err) => {
@@ -612,24 +305,15 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/publisher.rs /tmp/
  							continue;
  						}
  					};
-@@ -2523,6 +2535,8 @@
+@@ -2523,6 +2530,7 @@ impl Request for SubscribeServe {
  					priority,
  					send,
  					end,
 +					pull: _,
-+					lease: _,
  				} => {
  					if send.is_none() {
  						let info = ready!(consumer.poll_info(waiter))?;
-@@ -2861,6 +2875,7 @@
- 		let body = body.encode_bytes(self.version)?;
- 		let max = self.session.max_datagram_size().min(lite::Datagram::MAX_SIZE);
- 		if body.len() > max {
-+			crate::demand_watch::note_dropped(self.id);
- 			tracing::debug!(sequence, size = body.len(), max, "dropping oversized datagram");
- 			return Ok(());
- 		}
-@@ -2868,8 +2883,19 @@
+@@ -2868,8 +2876,17 @@ impl DatagramSend {
  			group: self.group.as_ref(),
  			priority: crate::priority::in_group(sequence, 0, Order::Descending),
  		};
@@ -641,16 +325,14 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/publisher.rs /tmp/
 +		};
  		if self.session.send_datagram(body, options).is_ok() {
 -			self.stats.meter().datagram(size as u64);
-+			crate::demand_watch::note_sent(self.id);
 +			meter.datagram(n);
 +			meter.commit(&mut permit, n);
 +		} else {
-+			crate::demand_watch::note_dropped(self.id);
 +			meter.release(&mut permit, n);
  		}
  		Ok(())
  	}
-@@ -2877,6 +2903,7 @@
+@@ -2877,6 +2894,7 @@ impl DatagramSend {
  
  /// Answers a Datagrams stream (lite-07): DATAGRAMS_INFO, then the datagram track's
  /// datagrams from now until it ends.
@@ -658,7 +340,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/publisher.rs /tmp/
  struct DatagramServe {
  	consumer: datagram::Consumer,
  	id: u64,
-@@ -2998,16 +3025,27 @@
+@@ -2998,16 +3016,25 @@ impl SubscribeServe {
  	}
  
  	/// Serve `msg` from the name's datagram track, at the priority of its latest `update`.
@@ -675,7 +357,6 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/publisher.rs /tmp/
 +			crate::stats::PullAdmit::Held(pull) => Some(pull),
 +			crate::stats::PullAdmit::Absent => None,
 +		};
-+		let lease = crate::demand_watch::Lease::arm("datagram", msg.id, consumer.name());
 +		Ok(Self::Datagrams {
  			consumer,
  			id: msg.id,
@@ -684,12 +365,11 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/publisher.rs /tmp/
  			end: 0,
 -		}
 +			pull,
-+			lease,
 +		})
  	}
  }
  
-@@ -4315,10 +4353,14 @@
+@@ -4315,10 +4342,14 @@ fn buffer_frame_info<W: crate::transport::poll::SendStream>(
  	if !length_first {
  		writer.buffer_varint(size)?;
  	}
@@ -705,32 +385,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/publisher.rs /tmp/
  /// How a lite hop stamps a track's frames and a datagram track's datagrams.
  #[derive(Clone, Copy, Debug)]
  struct Stamp {
-@@ -4802,6 +4844,8 @@
- 	idle: Option<Box<Idle>>,
- 	/// Lite-05/06: the name's datagram track, which the subscription carries too.
- 	datagrams: Option<LegacyDatagrams>,
-+	/// Relay-observed identity of this stream request. Drop is its teardown.
-+	lease: crate::demand_watch::Lease,
- 	/// The Range ID of each requested range, in the order the model holds them.
- 	ids: Vec<u64>,
- 	/// How many ranges the SUBSCRIBE carried, whose starts SUBSCRIBE_START reports.
-@@ -4844,6 +4888,7 @@
- 		};
- 		let bounded = bounds.ends(ctx.version);
- 		let initial = bounds.ranges.len() as u64;
-+		let lease = crate::demand_watch::Lease::arm("stream", ctx.id, ctx.track_name.as_ref());
- 
- 		Self {
- 			ids: (0..initial).collect(),
-@@ -4867,6 +4912,7 @@
- 			children: kio::Tasks::new(),
- 			idle: None,
- 			datagrams: None,
-+			lease,
- 		}
- 	}
- 
-@@ -9915,6 +9961,14 @@
+@@ -9915,6 +9946,14 @@ mod tests {
  	use crate::{broadcast, coding::Encode};
  	use futures::FutureExt;
  
@@ -745,10 +400,258 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/publisher.rs /tmp/
  	/// A peer that declares no origin in its SETUP is split-horizoned by the identity
  	/// the caller assigned it, on the data plane and not just the announce filter.
  	/// Otherwise it can subscribe its way back to content that already flowed through
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp/moq-runtime/rs/moq-net/src/lite/subscriber.rs
---- a/rs/moq-net/src/lite/subscriber.rs	2026-12-01 01:32:44.389766523 -0800
-+++ b/rs/moq-net/src/lite/subscriber.rs	2026-12-01 01:42:01.819746885 -0800
-@@ -2,7 +2,7 @@
+@@ -12363,3 +12402,246 @@ mod tests {
+ 		assert!(groups[2].1 > groups[1].1, "the subscriber's priority dominates");
+ 	}
+ }
++
++#[cfg(test)]
++mod runtime_default_seams {
++	use super::*;
++	use crate::lite::test_transport::{Close, ScriptedSession, SinkSend, SinkSession};
++	use crate::model::ProduceTest;
++	use crate::{broadcast, coding::Encode};
++	use futures::FutureExt;
++	/// Fault injection on [`DatagramSend::send`], not a live QUIC queue.
++	///
++	/// `Log::fail_datagrams` makes the scripted transport return `Err`. A full
++	/// Quinn or in-memory datagram buffer returns `Ok` and drops inside the
++	/// driver, so it never reaches this release arm. A body larger than
++	/// `max_datagram_size` returns `Ok` before `reserve`. `Error::FrameTooLarge`
++	/// and `Producer::append`'s `Ok(sequence)` are not this arm.
++	#[kio::test]
++	async fn datagram_send_releases_unsent_once() {
++		use std::sync::{Arc, Mutex};
++
++		use crate::stats::{Flow, Notice, Permit, PermitIssuer, Receipt, Reserve, Session};
++
++		const N: u64 = 8;
++		let payload = bytes::Bytes::from(vec![0xA5u8; N as usize]);
++
++		struct Slot {
++			generation: u64,
++			live: Option<(u64, u64, Flow, u64)>,
++		}
++		struct Inner {
++			slots: Vec<Slot>,
++			committed: Vec<(u64, Flow, u64)>,
++			released: Vec<(u64, Flow, u64)>,
++		}
++		struct GramBook {
++			issuer: PermitIssuer,
++			inner: Mutex<Inner>,
++		}
++		impl GramBook {
++			fn new() -> Self {
++				Self {
++					issuer: PermitIssuer::new(),
++					inner: Mutex::new(Inner {
++						slots: (0..8)
++							.map(|_| Slot {
++								generation: 1,
++								live: None,
++							})
++							.collect(),
++						committed: Vec::new(),
++						released: Vec::new(),
++					}),
++				}
++			}
++			fn committed(&self, account: u64, flow: Flow) -> u64 {
++				self.inner
++					.lock()
++					.unwrap()
++					.committed
++					.iter()
++					.filter(|row| row.0 == account && row.1 == flow)
++					.map(|row| row.2)
++					.sum()
++			}
++			fn released(&self, account: u64, flow: Flow) -> Vec<u64> {
++				self.inner
++					.lock()
++					.unwrap()
++					.released
++					.iter()
++					.filter(|row| row.0 == account && row.1 == flow)
++					.map(|row| row.2)
++					.collect()
++			}
++		}
++		impl Reserve for GramBook {
++			fn issuer(&self) -> crate::stats::IssuerId {
++				self.issuer.id()
++			}
++			fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++				let mut inner = self.inner.lock().unwrap();
++				let index = inner.slots.iter().position(|slot| slot.live.is_none())?;
++				let generation = inner.slots[index].generation;
++				inner.slots[index].live = Some((account, range, flow, len));
++				Some(self.issuer.issue(index as u32, generation, account, range, len, flow))
++			}
++			fn commit(&self, notice: Notice) {
++				self.note(notice, true);
++			}
++			fn settle(&self, _notice: Notice) {}
++			fn release(&self, notice: Notice) {
++				self.note(notice, false);
++			}
++			fn begin_pull(&self, _account: u64) -> bool {
++				true
++			}
++			fn end_pull(&self, _account: u64) {}
++		}
++		impl GramBook {
++			fn note(&self, notice: Notice, commit: bool) {
++				let receipt: &Receipt = notice.receipt();
++				let mut inner = self.inner.lock().unwrap();
++				let slot = inner
++					.slots
++					.get_mut(receipt.slot() as usize)
++					.expect("slot");
++				let live = slot.live.expect("live reservation");
++				assert_eq!(live.0, receipt.account());
++				assert_eq!(live.3, receipt.len());
++				assert!(notice.amount() <= live.3);
++				slot.live = None;
++				slot.generation += 1;
++				let row = (receipt.account(), receipt.flow(), notice.amount());
++				if commit {
++					inner.committed.push(row);
++				} else {
++					inner.released.push(row);
++				}
++			}
++		}
++
++		let ingress_book = Arc::new(GramBook::new());
++		let fail_book = Arc::new(GramBook::new());
++		let ok_book = Arc::new(GramBook::new());
++		let wide_book = Arc::new(GramBook::new());
++		let room = crate::Path::new("grams").expect("path");
++		let ingress = Session::observer(ingress_book.clone());
++		let failed = Session::observer(fail_book.clone());
++		let unaffected = Session::observer(ok_book.clone());
++		let wide = Session::observer(wide_book.clone());
++		let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(ingress.ingress(&room));
++		let mut grams = producer
++			.create_datagrams("d", datagram::Info::default())
++			.expect("datagrams");
++		let mut fail_reader = grams.consume().with_stats(failed.egress(&room));
++		let mut ok_reader = grams.consume().with_stats(unaffected.egress(&room));
++		let mut wide_reader = grams.consume().with_stats(wide.egress(&room));
++		grams
++			.append(crate::Timestamp::unscaled(0), payload.clone())
++			.expect("append");
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++		assert!(ingress_book.released(ingress.account(), Flow::DatagramIngress).is_empty());
++
++		let fail_scope = fail_reader.delegate();
++		let ok_scope = ok_reader.delegate();
++		let wide_scope = wide_reader.delegate();
++		let fail_datagram = take_datagram(&mut fail_reader);
++		let ok_datagram = take_datagram(&mut ok_reader);
++		let wide_datagram = take_datagram(&mut wide_reader);
++		assert_eq!(fail_datagram.payload.len() as u64, N);
++		assert_eq!(
++			fail_book.committed(failed.account(), Flow::DatagramEgress),
++			0,
++			"delegated poll_recv does not charge local egress"
++		);
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), 0);
++
++		let version = Version::Lite06;
++		let wide_send = send_on(version, ScriptedSession::new(Vec::new()).with_datagrams(0), wide_scope);
++		assert!(wide_send.send(wide_datagram).is_ok());
++		assert_eq!(wide_book.committed(wide.account(), Flow::DatagramEgress), 0);
++		assert!(
++			wide_book.released(wide.account(), Flow::DatagramEgress).is_empty(),
++			"oversized for this transport returns before reserve"
++		);
++
++		let fail_session = ScriptedSession::new(Vec::new()).with_datagrams(1200);
++		let fail_log = fail_session.log.clone();
++		fail_log.fail_datagrams();
++		let fail_send = send_on(version, fail_session, fail_scope);
++		assert!(
++			fail_send.send(fail_datagram).is_ok(),
++			"transport Err releases and still returns Ok; it does not end the subscription"
++		);
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(fail_book.released(failed.account(), Flow::DatagramEgress), vec![N]);
++		assert!(fail_log.datagrams.lock().unwrap().is_empty(), "Err is not a recorded take");
++
++		let ok_session = ScriptedSession::new(Vec::new()).with_datagrams(1200);
++		let ok_log = ok_session.log.clone();
++		let ok_send = send_on(version, ok_session, ok_scope);
++		assert!(ok_send.send(ok_datagram).is_ok());
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), N);
++		assert!(ok_book.released(unaffected.account(), Flow::DatagramEgress).is_empty());
++		let taken = ok_log.datagrams.lock().unwrap().clone();
++		assert_eq!(taken.len(), 1);
++		assert!(
++			taken[0].windows(payload.len()).any(|window| window == payload.as_ref()),
++			"unaffected transport accepted the payload"
++		);
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++		assert!(ingress_book.released(ingress.account(), Flow::DatagramIngress).is_empty());
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(fail_book.released(failed.account(), Flow::DatagramEgress), vec![N]);
++
++		drop(fail_send);
++		drop(ok_send);
++		drop(wide_send);
++		drop(fail_reader);
++		drop(ok_reader);
++		drop(wide_reader);
++		drop(grams);
++		assert_eq!(
++			fail_book.released(failed.account(), Flow::DatagramEgress),
++			vec![N],
++			"dropping the sender and readers does not release the unsent datagram again"
++		);
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), N);
++		assert!(ok_book.released(unaffected.account(), Flow::DatagramEgress).is_empty());
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++
++		fn take_datagram(reader: &mut datagram::Consumer) -> datagram::Datagram {
++			match reader.poll_recv(&kio::Waiter::noop()) {
++				Poll::Ready(Ok(Some(datagram))) => datagram,
++				Poll::Ready(Ok(None)) => panic!("datagram track ended"),
++				Poll::Ready(Err(err)) => panic!("datagram recv {err}"),
++				Poll::Pending => panic!("datagram recv pending"),
++			}
++		}
++
++		fn send_on(version: Version, session: ScriptedSession, stats: crate::stats::Scope) -> DatagramSend {
++			let origin = crate::origin::Config::new(std::num::NonZeroU64::new(1).unwrap()).produce();
++			let peer_setup = crate::lite::PeerSetup::new(false, crate::transport::Address::Setup);
++			peer_setup.set(crate::lite::Setup::default()).unwrap();
++			let (_, goaway) = crate::goaway::Handle::new(true);
++			let publisher = Publisher::new(PublisherConfig {
++				runtime: crate::time::sim(),
++				session: crate::driver::Transport::new(session),
++				origin: origin.consume(),
++				version,
++				peer_setup,
++				goaway,
++				peer_node: None,
++				auth: crate::auth::Link::new(false),
++				peer_grant: Default::default(),
++				client: false,
++				subscriptions: Default::default(),
++				estimate: kio::Producer::default().weak(),
++			});
++			DatagramSend::new(&publisher.shared, 1, datagram::Info::default(), 0, stats)
++		}
++	}
++}
+diff --git a/rs/moq-net/src/lite/subscriber.rs b/rs/moq-net/src/lite/subscriber.rs
+index a985fd0..ff46d7a 100644
+--- a/rs/moq-net/src/lite/subscriber.rs
++++ b/rs/moq-net/src/lite/subscriber.rs
+@@ -2,7 +2,7 @@ use crate::driver::Transport;
  use crate::transport::poll::Session as _;
  use crate::{datagram, frame, group, origin, track};
  use std::{
@@ -757,7 +660,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  	sync::{Arc, atomic},
  	task::{Poll, ready},
  	time::Duration,
-@@ -118,6 +118,9 @@
+@@ -118,6 +118,9 @@ pub(super) struct Subscriber {
  	/// The instances minted for the paths the peer advertises without one, shared by the
  	/// announce streams.
  	minted: Minted,
@@ -767,7 +670,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  }
  
  /// The instance a session minted for each path a peer advertises without one (every
-@@ -161,6 +164,33 @@
+@@ -161,6 +164,33 @@ struct DatagramEntry {
  	producer: datagram::Producer,
  	/// The units of every datagram Timestamp on the wire, or `None` when they carry none.
  	timescale: Option<Timescale>,
@@ -801,7 +704,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  }
  
  /// What the sources ended, applied once the driver read the datagrams queued with it.
-@@ -531,6 +561,7 @@
+@@ -531,6 +561,7 @@ impl Subscriber {
  			announces: Default::default(),
  			viewers: Default::default(),
  			minted: Default::default(),
@@ -809,7 +712,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  		}
  	}
  
-@@ -860,18 +891,54 @@
+@@ -860,18 +891,54 @@ impl Subscriber {
  		let ends = std::mem::take(&mut *self.datagram_ends.lock());
  		for (id, producer) in ends.tracks {
  			self.datagrams.lock().remove(&id);
@@ -869,29 +772,20 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  	/// Decode one datagram body and hand it to the datagram track it was sent for, or return
  	/// the Subscribe ID it names when that subscription has no datagram track: one unknown,
  	/// ended, or not yet answered.
-@@ -879,33 +946,244 @@
+@@ -879,19 +946,123 @@ impl Subscriber {
  	/// A datagram track's subscription takes its datagrams. On lite-05/06 a stream track's
  	/// subscription carries its name's datagrams too, which go to that name's datagram track.
  	/// A body past the wire cap names no subscription.
-+	fn hold_provisional(&self, token: usize, raw: bytes::Bytes, note: crate::demand_watch::RouteNote) {
++	fn hold_provisional(&self, token: usize, raw: bytes::Bytes) {
 +		let mut pending = self.pending.lock();
 +		let route = pending.by_token.get(&token);
 +		let route_count = route.map(|queue| queue.len()).unwrap_or(0);
 +		let route_bytes = route.map(|queue| queue.iter().map(|body| body.raw.len()).sum()).unwrap_or(0);
-+		let reason = if route_count >= PENDING_ROUTE_COUNT {
-+			"route_count"
-+		} else if route_bytes.saturating_add(raw.len()) > PENDING_ROUTE_BYTES {
-+			"route_bytes"
-+		} else if pending.count >= PENDING_SESSION_COUNT {
-+			"session_count"
-+		} else if pending.bytes.saturating_add(raw.len()) > PENDING_SESSION_BYTES {
-+			"session_bytes"
-+		} else {
-+			""
-+		};
-+		if !reason.is_empty() {
-+			drop(pending);
-+			crate::demand_watch::note_route(note.kind("pending_drop").reason(reason));
++		let full = route_count >= PENDING_ROUTE_COUNT
++			|| route_bytes.saturating_add(raw.len()) > PENDING_ROUTE_BYTES
++			|| pending.count >= PENDING_SESSION_COUNT
++			|| pending.bytes.saturating_add(raw.len()) > PENDING_SESSION_BYTES;
++		if full {
 +			return;
 +		}
 +		pending.count += 1;
@@ -904,8 +798,6 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
 +				raw,
 +				at: self.runtime.now(),
 +			});
-+		drop(pending);
-+		crate::demand_watch::note_route(note.kind("pending_hold"));
 +	}
 +
 +	fn take_pending(&self, token: usize) -> VecDeque<PendingBody> {
@@ -920,14 +812,8 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
 +		queue
 +	}
 +
-+	fn drop_pending(&self, token: usize, reason: &'static str) {
-+		for body in self.take_pending(token) {
-+			let raw_len = body.raw.len();
-+			let raw_prefix: Vec<u8> = body.raw.iter().copied().take(24).collect();
-+			crate::demand_watch::note_route(
-+				crate::demand_watch::RouteNote::raw("pending_drop", raw_len, raw_prefix).reason(reason),
-+			);
-+		}
++	fn drop_pending(&self, token: usize, _reason: &'static str) {
++		let _ = self.take_pending(token);
 +	}
 +
 +	/// Discard provisional datagrams whose deadline has passed. The session clock wakes
@@ -935,34 +821,22 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
 +	fn expire_pending(&self) {
 +		let now = self.runtime.now();
 +		let limit = crate::demand_watch::pending_deadline();
-+		let expired: Vec<bytes::Bytes> = {
-+			let mut pending = self.pending.lock();
-+			let tokens: Vec<usize> = pending.by_token.keys().copied().collect();
-+			let mut expired = Vec::new();
-+			for token in tokens {
-+				let mut kept = VecDeque::new();
-+				let taken = pending.by_token.remove(&token).expect("token");
-+				for body in taken {
-+					if now.saturating_duration_since(body.at) >= limit {
-+						pending.count = pending.count.saturating_sub(1);
-+						pending.bytes = pending.bytes.saturating_sub(body.raw.len());
-+						expired.push(body.raw);
-+					} else {
-+						kept.push_back(body);
-+					}
-+				}
-+				if !kept.is_empty() {
-+					pending.by_token.insert(token, kept);
++		let mut pending = self.pending.lock();
++		let tokens: Vec<usize> = pending.by_token.keys().copied().collect();
++		for token in tokens {
++			let mut kept = VecDeque::new();
++			let taken = pending.by_token.remove(&token).expect("token");
++			for body in taken {
++				if now.saturating_duration_since(body.at) >= limit {
++					pending.count = pending.count.saturating_sub(1);
++					pending.bytes = pending.bytes.saturating_sub(body.raw.len());
++				} else {
++					kept.push_back(body);
 +				}
 +			}
-+			expired
-+		};
-+		for raw in expired {
-+			let raw_len = raw.len();
-+			let raw_prefix: Vec<u8> = raw.iter().copied().take(24).collect();
-+			crate::demand_watch::note_route(
-+				crate::demand_watch::RouteNote::raw("pending_drop", raw_len, raw_prefix).reason("deadline"),
-+			);
++			if !kept.is_empty() {
++				pending.by_token.insert(token, kept);
++			}
 +		}
 +	}
 +
@@ -987,60 +861,21 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
 +
  	fn route_datagram(&self, payload: bytes::Bytes) -> Result<Option<u64>, Error> {
 +		let raw = payload.clone();
-+		let raw_len = payload.len();
-+		let raw_prefix: Vec<u8> = payload.iter().copied().take(24).collect();
  		if payload.len() > lite::Datagram::MAX_SIZE {
-+			crate::demand_watch::note_route(crate::demand_watch::RouteNote::raw("oversize", raw_len, raw_prefix));
  			return Ok(None);
  		}
 -		let dg = lite::Datagram::decode(payload, self.version)?;
 -		let Some((mut producer, timescale)) = self.datagram_target(dg.subscribe) else {
 +		let dg = match lite::Datagram::decode(payload, self.version) {
 +			Ok(dg) => dg,
-+			Err(err) => {
-+				crate::demand_watch::note_route(crate::demand_watch::RouteNote::raw("decode", raw_len, raw_prefix).error(&err));
-+				return Err(err.into());
-+			}
++			Err(err) => return Err(err.into()),
 +		};
-+		let decoded: Vec<u8> = dg.payload.iter().copied().take(8).collect();
-+		let arm = self.datagram_arm(dg.subscribe);
 +		let Some((mut producer, timescale, provisional)) = self.datagram_target(dg.subscribe) else {
-+			crate::demand_watch::note_route(crate::demand_watch::RouteNote::decoded(
-+				"unrouted",
-+				dg.subscribe,
-+				"",
-+				arm,
-+				0,
-+				dg.sequence,
-+				dg.timestamp,
-+				"",
-+				"",
-+				decoded,
-+				raw_len,
-+				raw_prefix,
-+			));
  			return Ok(Some(dg.subscribe));
  		};
 -		// A scale-less datagram's timestamp is bare, which the track checks is its sequence.
--		let timestamp = match timescale {
--			Some(scale) => {
--				Timestamp::new(dg.timestamp, scale).map_err(|_| Error::BoundsExceeded(crate::coding::BoundsExceeded))?
 +		if provisional {
-+			let note = crate::demand_watch::RouteNote::decoded(
-+				"pending",
-+				dg.subscribe,
-+				producer.name(),
-+				arm,
-+				producer.track_token(),
-+				dg.sequence,
-+				dg.timestamp,
-+				&format!("{:?}", producer.info().timescale),
-+				"provisional",
-+				decoded,
-+				raw_len,
-+				raw_prefix,
-+			);
-+			self.hold_provisional(producer.track_token(), raw, note);
++			self.hold_provisional(producer.track_token(), raw);
 +			return Ok(None);
 +		}
 +		self.insert_routed(&mut producer, timescale, raw)
@@ -1052,67 +887,22 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
 +		timescale: Option<Timescale>,
 +		payload: bytes::Bytes,
 +	) -> Result<Option<u64>, Error> {
-+		let raw_len = payload.len();
-+		let raw_prefix: Vec<u8> = payload.iter().copied().take(24).collect();
 +		let dg = match lite::Datagram::decode(payload, self.version) {
 +			Ok(dg) => dg,
-+			Err(err) => {
-+				crate::demand_watch::note_route(crate::demand_watch::RouteNote::raw("decode", raw_len, raw_prefix).error(&err));
-+				return Err(err.into());
- 			}
++			Err(err) => return Err(err.into()),
 +		};
-+		let decoded: Vec<u8> = dg.payload.iter().copied().take(8).collect();
-+		let arm = self.datagram_arm(dg.subscribe);
-+		let timestamp = match timescale {
+ 		let timestamp = match timescale {
+-			Some(scale) => {
+-				Timestamp::new(dg.timestamp, scale).map_err(|_| Error::BoundsExceeded(crate::coding::BoundsExceeded))?
+-			}
 +			Some(scale) => match Timestamp::new(dg.timestamp, scale) {
 +				Ok(timestamp) => timestamp,
-+				Err(err) => {
-+					let note = crate::demand_watch::RouteNote::decoded(
-+						"bounds",
-+						dg.subscribe,
-+						producer.name(),
-+						arm,
-+						producer.track_token(),
-+						dg.sequence,
-+						dg.timestamp,
-+						&format!("{:?}", producer.info().timescale),
-+						&format!("{timescale:?}"),
-+						decoded,
-+						raw_len,
-+						raw_prefix,
-+					);
-+					crate::demand_watch::note_route(note.error(&err));
-+					return Err(Error::BoundsExceeded(crate::coding::BoundsExceeded));
-+				}
++				Err(_) => return Err(Error::BoundsExceeded(crate::coding::BoundsExceeded)),
 +			},
  			None => Timestamp::unscaled(dg.timestamp),
  		};
--		producer.insert(crate::datagram::Datagram {
-+		let note = crate::demand_watch::RouteNote::decoded(
-+			"insert",
-+			dg.subscribe,
-+			producer.name(),
-+			arm,
-+			producer.track_token(),
-+			dg.sequence,
-+			dg.timestamp,
-+			&format!("{:?}", producer.info().timescale),
-+			&format!("{timescale:?}"),
-+			decoded,
-+			raw_len,
-+			raw_prefix,
-+		);
-+		if let Err(err) = producer.insert(crate::datagram::Datagram {
- 			sequence: dg.sequence,
- 			timestamp,
- 			payload: dg.payload,
--		})?;
-+		}) {
-+			crate::demand_watch::note_route(note.error(&err));
-+			return Err(err);
-+		}
-+		crate::demand_watch::note_route(note.kind("insert_ok"));
- 		Ok(None)
+ 		producer.insert(crate::datagram::Datagram {
+@@ -903,9 +1074,9 @@ impl Subscriber {
  	}
  
  	/// The datagram track Subscribe ID `id` delivers to, and its datagrams' timescale.
@@ -1124,29 +914,16 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  		}
  		let key = match self.subscribes.lock().get(&id) {
  			Some(entry) => entry.legacy.clone()?,
-@@ -916,7 +1194,20 @@
+@@ -916,7 +1087,7 @@ impl Subscriber {
  		};
  		let legacy = self.legacy_datagrams.lock();
  		let entry = legacy.get(&key)?;
 -		Some((entry.producer.clone(), entry.timescale))
 +		Some((entry.producer.clone(), entry.timescale, entry.provisional))
-+	}
-+
-+
-+	fn datagram_arm(&self, id: u64) -> &'static str {
-+		if self.datagrams.lock().contains_key(&id) {
-+			return "map";
-+		}
-+		match self.subscribes.lock().get(&id) {
-+			Some(entry) if entry.legacy.is_some() => "legacy",
-+			Some(_) => "subscribe",
-+			None if self.datagram_ends.lock().subscribes.iter().any(|(ended, _)| *ended == id) => "ended",
-+			None => "missing",
-+		}
  	}
  
  	fn log_path<'a>(&'a self, path: &'a Path) -> crate::path::Rooted<'a> {
-@@ -1920,18 +2211,22 @@
+@@ -1920,18 +2091,22 @@ struct DatagramRecv {
  	/// Whether the last pass read the transport's queue empty, or the receive ended, rather
  	/// than stopping at its budget.
  	caught_up: bool,
@@ -1169,7 +946,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  		}
  	}
  
-@@ -1943,6 +2238,13 @@
+@@ -1943,6 +2118,13 @@ impl DatagramRecv {
  		if !self.enabled {
  			return Poll::Ready(Ok(()));
  		}
@@ -1183,15 +960,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  		if !hold {
  			for payload in std::mem::take(&mut self.held) {
  				self.route(payload, false);
-@@ -1978,6 +2280,7 @@
- 				self.subscriber
- 					.datagrams_unrouted
- 					.fetch_add(1, atomic::Ordering::Relaxed);
-+				crate::demand_watch::note_unrouted(subscribe);
- 				tracing::debug!(subscribe, "dropping datagram for a subscription with no datagram track");
- 			}
- 			Err(err) => tracing::debug!(%err, "dropping datagram"),
-@@ -2773,8 +3076,10 @@
+@@ -2773,8 +2955,10 @@ enum DatagramState {
  	},
  	/// Lite-05/06: waiting for the stream track's subscription.
  	Subscribe {
@@ -1203,7 +972,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  	},
  	/// Lite-07: subscribed, forwarding priority changes until the track ends or nobody
  	/// reads it.
-@@ -2837,28 +3142,31 @@
+@@ -2837,28 +3021,31 @@ impl DatagramServe {
  			DatagramEntry {
  				producer: producer.clone(),
  				timescale,
@@ -1245,7 +1014,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  	}
  
  	/// Yield to the driver once the route is registered, so it routes the datagrams it held
-@@ -2871,10 +3179,10 @@
+@@ -2871,10 +3058,10 @@ impl DatagramServe {
  
  	fn name(&self) -> &str {
  		match &self.state {
@@ -1260,7 +1029,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  			DatagramState::Ending { .. } | DatagramState::Finish { .. } | DatagramState::Done => "",
  		}
  	}
-@@ -2903,8 +3211,10 @@
+@@ -2903,8 +3090,10 @@ impl DatagramServe {
  						else {
  							unreachable!()
  						};
@@ -1273,7 +1042,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  					}
  					let mut stream = ready!(Stream::poll_open(
  						&self.subscriber.session,
-@@ -2955,22 +3265,30 @@
+@@ -2955,22 +3144,30 @@ impl DatagramServe {
  					return Self::poll_routed(waiter);
  				}
  				DatagramState::Subscribe { subscribing, .. } => {
@@ -1315,7 +1084,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  					self.state = DatagramState::Shared {
  						producer,
  						subscriber: Box::new(subscriber),
-@@ -3086,9 +3404,11 @@
+@@ -3086,9 +3283,11 @@ impl DatagramServe {
  	fn poll_unused(&self, waiter: &kio::Waiter) -> Poll<()> {
  		loop {
  			let closed = match &self.state {
@@ -1330,7 +1099,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  					ready!(request.poll_unused(waiter));
  					request.close_unused()
  				}
-@@ -3105,13 +3425,18 @@
+@@ -3105,13 +3304,18 @@ impl DatagramServe {
  	/// [`Subscriber::end_datagrams`].
  	fn abort(&mut self, err: Error) {
  		match std::mem::replace(&mut self.state, DatagramState::Done) {
@@ -1350,7 +1119,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  				stream.writer.abort(&err);
  				producer.abort(err);
  			}
-@@ -4186,6 +4511,7 @@
+@@ -4186,6 +4390,7 @@ mod tests {
  			DatagramEntry {
  				producer,
  				timescale: None,
@@ -1358,7 +1127,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  			},
  		);
  		assert!(recv.poll(&waiter, false).is_pending());
-@@ -4232,6 +4558,7 @@
+@@ -4232,6 +4437,7 @@ mod tests {
  			DatagramEntry {
  				producer: producer.clone(),
  				timescale: None,
@@ -1366,7 +1135,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  			},
  		);
  		for key in 0..QUEUED {
-@@ -6328,6 +6655,7 @@
+@@ -6328,6 +6534,7 @@ mod tests {
  				DatagramEntry {
  					producer,
  					timescale: Some(Timescale::MILLI),
@@ -1374,7 +1143,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  				},
  			);
  			let mut recv = || received.poll_recv(&kio::Waiter::noop());
-@@ -9932,6 +10260,7 @@
+@@ -9932,6 +10139,7 @@ mod tests {
  		}
  		assert!(track.closed().now_or_never().is_none());
  	}
@@ -1382,7 +1151,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  }
  
  /// The ranges a SUBSCRIBE carries for `subscription`, without the empty ones.
-@@ -11288,13 +11617,7 @@
+@@ -11288,13 +11496,7 @@ impl SharedDatagrams {
  			.create_unlisted_datagrams(serve.name.as_str(), info)
  			.ok()?;
  		let key = (serve.path.clone(), serve.name.clone());
@@ -1397,7 +1166,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  		Some(Self {
  			subscriber: serve.subscriber.clone(),
  			key,
-@@ -11318,14 +11641,7 @@
+@@ -11318,14 +11520,7 @@ impl SharedDatagrams {
  				.push((self.key.clone(), producer));
  			return;
  		};
@@ -1413,7 +1182,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  		producer.abort(err);
  	}
  }
-@@ -11574,13 +11890,12 @@
+@@ -11574,13 +11769,12 @@ impl TrackServeRun {
  						Some(subscribing) => subscribing.poll(waiter),
  						None => Poll::Pending,
  					};
@@ -1430,10 +1199,177 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/lite/subscriber.rs /tmp
  					};
  					let TrackRunState::Info {
  						request,
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/broadcast.rs /tmp/moq-runtime/rs/moq-net/src/model/broadcast.rs
---- a/rs/moq-net/src/model/broadcast.rs	2026-12-01 01:32:44.390683121 -0800
-+++ b/rs/moq-net/src/model/broadcast.rs	2026-12-01 01:32:45.304249825 -0800
-@@ -266,7 +266,7 @@
+@@ -13430,3 +13624,92 @@ impl kio::Task for FetchServeRun {
+ 		}
+ 	}
+ }
++
++#[cfg(test)]
++mod runtime_default_seams {
++	use super::*;
++
++	fn scratch_subscriber() -> Subscriber {
++		let (local, _peer) = crate::transport::memory::pair(Default::default());
++		let (origin, driver) = origin::Producer::new(origin::Config::new(std::num::NonZeroU64::new(1).unwrap()));
++		std::mem::forget(driver);
++		let (_handle, protocol) = crate::goaway::Handle::new(false);
++		Subscriber::new(SubscriberConfig {
++			runtime: crate::time::Deadlines::new(kio::clock::now()),
++			session: crate::driver::Transport::new(local),
++			origin,
++			recv_bandwidth: None,
++			version: Version::Lite06,
++			peer_setup: lite::PeerSetup::new(false, crate::transport::Address::Setup),
++			peer_node: None,
++			cost: None,
++			going_away: protocol.going_away,
++			auth: crate::auth::Link::new(false),
++		})
++	}
++
++	fn hold_raw(subscriber: &Subscriber, producer: &datagram::Producer, byte: u8) {
++		subscriber.hold_provisional(producer.track_token(), bytes::Bytes::from(vec![byte]));
++	}
++
++	#[test]
++	fn pending_deadline_is_fixed_two_seconds() {
++		assert_eq!(crate::demand_watch::pending_deadline(), std::time::Duration::from_secs(2));
++	}
++
++	#[test]
++	fn replaced_route_releases_its_queue_and_keeps_the_new_one() {
++		let subscriber = scratch_subscriber();
++		let path = Path::from_static("room");
++		let mut olds = Vec::new();
++		for index in 0..8 {
++			let producer = datagram::standalone(&format!("lane-{index}"));
++			subscriber.install_legacy((path.clone(), producer.name().to_string()), &producer, None, true);
++			for slot in 0..4 {
++				hold_raw(&subscriber, &producer, (index * 4 + slot) as u8);
++			}
++			olds.push(producer);
++		}
++		assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT);
++		let blocked = datagram::standalone("blocked");
++		subscriber.install_legacy((path.clone(), blocked.name().to_string()), &blocked, None, true);
++		hold_raw(&subscriber, &blocked, 0xFF);
++		assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT);
++		let old = olds[0].clone();
++		let old_token = old.track_token();
++		let replacement = datagram::standalone(old.name());
++		let new_token = replacement.track_token();
++		assert_ne!(old_token, new_token);
++		subscriber.install_legacy((path.clone(), old.name().to_string()), &replacement, Some(Timescale::MICRO), true);
++		assert!(subscriber.pending.lock().by_token.get(&old_token).is_none());
++		assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT - PENDING_ROUTE_COUNT);
++		let key = (path.clone(), old.name().to_string());
++		for _ in 0..PENDING_ROUTE_COUNT {
++			hold_raw(&subscriber, &replacement, 0xB2);
++		}
++		assert_eq!(subscriber.pending.lock().by_token.get(&new_token).map(|queue| queue.len()), Some(4));
++		subscriber.release_legacy(&key, &old);
++		assert_eq!(subscriber.pending.lock().by_token.get(&new_token).map(|queue| queue.len()), Some(4));
++		subscriber.release_legacy(&key, &replacement);
++		assert!(subscriber.pending.lock().by_token.get(&new_token).is_none());
++	}
++
++	#[test]
++	fn pending_deadline_drops_a_backdated_body_once() {
++		let subscriber = scratch_subscriber();
++		let producer = datagram::standalone("aged");
++		let token = producer.track_token();
++		subscriber.hold_provisional(token, bytes::Bytes::from_static(b"old"));
++		{
++			let mut pending = subscriber.pending.lock();
++			let queue = pending.by_token.get_mut(&token).unwrap();
++			let body = queue.front_mut().unwrap();
++			body.at = body.at.checked_sub(crate::demand_watch::pending_deadline()).expect("instant");
++		}
++		subscriber.expire_pending();
++		assert!(subscriber.pending.lock().by_token.get(&token).is_none());
++		assert_eq!(subscriber.pending.lock().count, 0);
++		subscriber.expire_pending();
++		assert_eq!(subscriber.pending.lock().count, 0);
++	}
++}
+diff --git a/rs/moq-net/src/lite/test_transport.rs b/rs/moq-net/src/lite/test_transport.rs
+index a3f895d..fffd7fa 100644
+--- a/rs/moq-net/src/lite/test_transport.rs
++++ b/rs/moq-net/src/lite/test_transport.rs
+@@ -79,6 +79,9 @@ pub struct Log {
+ 	orders: Arc<Mutex<Vec<(usize, i64)>>>,
+ 	/// Set by [`Self::fail_writes`].
+ 	writes_fail: Arc<AtomicBool>,
++	/// Set by [`Self::fail_datagrams`]. Fault injection only: a full live QUIC
++	/// datagram buffer still returns `Ok` and drops inside the driver.
++	datagrams_fail: Arc<AtomicBool>,
+ 	/// How many leading bytes of each send stream the peer acknowledged, or `None` when the
+ 	/// transport cannot tell. Only an advance wakes a stream's delivery waiters, as a QUIC
+ 	/// acknowledgement does: it never wakes `poll_closed`. See [`Self::ack`].
+@@ -124,6 +127,28 @@ impl Log {
+ 		self.writes_fail.store(true, Ordering::Relaxed);
+ 	}
+ 
++	/// Make later `send_datagram` calls return [`SinkError`] and record nothing.
++	///
++	/// This is fault injection for the lite serve path's release arm. It is not a
++	/// full Quinn datagram queue: that driver drops internally and returns `Ok`.
++	/// An in-memory transport does the same. `Error::FrameTooLarge` and an
++	/// `Ok(sequence)` from `Producer::append` are not this flag.
++	pub fn fail_datagrams(&self) {
++		self.datagrams_fail.store(true, Ordering::SeqCst);
++	}
++
++	fn accept_datagram(
++		&self,
++		payload: bytes::Bytes,
++		options: poll::SendOptions<'_, SinkGroup>,
++	) -> Result<(), SinkError> {
++		if self.datagrams_fail.load(Ordering::SeqCst) {
++			return Err(SinkError::default());
++		}
++		self.record_datagram(payload, options);
++		Ok(())
++	}
++
+ 	/// What every send stream did, in call order, tagged with the stream's id (its
+ 	/// creation order). Unlike [`Self::writes`] and [`Self::resets`], this keeps the
+ 	/// order across streams, so a test can check one stream's message against
+@@ -596,8 +621,7 @@ impl poll::Session for DeadStreamSession {
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
+@@ -858,8 +882,7 @@ impl poll::Session for SinkSession {
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
+@@ -1329,8 +1352,7 @@ impl poll::Session for ScriptedSession {
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
+diff --git a/rs/moq-net/src/model/broadcast.rs b/rs/moq-net/src/model/broadcast.rs
+index 9f091ce..b2f2c4e 100644
+--- a/rs/moq-net/src/model/broadcast.rs
++++ b/rs/moq-net/src/model/broadcast.rs
+@@ -266,7 +266,7 @@ impl Producer {
  
  	/// Attach an ingress stats scope, inherited by the tracks created on this
  	/// broadcast. Set by a tagged `origin::Producer` at `route`.
@@ -1442,7 +1378,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/broadcast.rs /tmp
  		self.stats = scope;
  		self
  	}
-@@ -999,7 +999,7 @@
+@@ -999,7 +999,7 @@ impl Clone for Consumer {
  impl Consumer {
  	/// Attach an egress stats scope, inherited by the tracks subscribed through this
  	/// handle. Set by a tagged `origin::Consumer` at the broadcast handoff.
@@ -1451,10 +1387,11 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/broadcast.rs /tmp
  		self.stats = scope;
  		self
  	}
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/datagram.rs /tmp/moq-runtime/rs/moq-net/src/model/datagram.rs
---- a/rs/moq-net/src/model/datagram.rs	2026-12-01 01:32:44.390766523 -0800
-+++ b/rs/moq-net/src/model/datagram.rs	2026-12-01 01:38:22.955888352 -0800
-@@ -125,6 +125,11 @@
+diff --git a/rs/moq-net/src/model/datagram.rs b/rs/moq-net/src/model/datagram.rs
+index fe40023..bddf48d 100644
+--- a/rs/moq-net/src/model/datagram.rs
++++ b/rs/moq-net/src/model/datagram.rs
+@@ -125,6 +125,11 @@ impl Info {
  	}
  }
  
@@ -1466,7 +1403,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/datagram.rs /tmp/
  #[derive(Default)]
  struct State {
  	// `None` while a request waits for a handler to accept it.
-@@ -302,19 +307,19 @@
+@@ -302,19 +307,19 @@ impl Producer {
  	/// is [`Error::TimestampMismatch`]. Keep payloads well under the 1200-byte minimum path
  	/// MTU: a hop drops a datagram that does not fit.
  	pub fn append<B: crate::IntoBytes>(&mut self, timestamp: Timestamp, payload: B) -> Result<u64> {
@@ -1498,7 +1435,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/datagram.rs /tmp/
  		Ok(sequence)
  	}
  
-@@ -323,8 +328,35 @@
+@@ -323,8 +328,35 @@ impl Producer {
  	/// [`Self::append`] continues past the highest sequence inserted. Nothing checks the
  	/// sequence otherwise: datagrams are unordered, so a repeat or an older one is delivered.
  	pub fn insert(&mut self, datagram: Datagram) -> Result<()> {
@@ -1535,7 +1472,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/datagram.rs /tmp/
  	}
  
  	fn push(&self, state: &mut State, mut datagram: Datagram) -> Result<()> {
-@@ -337,7 +369,6 @@
+@@ -337,7 +369,6 @@ impl Producer {
  		if datagram.timestamp.scale().is_none() && datagram.timestamp.value() != datagram.sequence {
  			return Err(Error::TimestampMismatch);
  		}
@@ -1543,7 +1480,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/datagram.rs /tmp/
  		state.push(datagram);
  		Ok(())
  	}
-@@ -424,6 +455,18 @@
+@@ -424,6 +455,18 @@ impl Producer {
  	pub(crate) fn is_clone(&self, other: &Self) -> bool {
  		self.state.same_channel(&other.state)
  	}
@@ -1562,7 +1499,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/datagram.rs /tmp/
  }
  
  impl Clone for Producer {
-@@ -577,7 +620,12 @@
+@@ -577,7 +620,12 @@ impl Consumer {
  		self.stats.clone()
  	}
  
@@ -1576,7 +1513,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/datagram.rs /tmp/
  		self.stats = scope;
  		self
  	}
-@@ -625,10 +673,19 @@
+@@ -625,10 +673,19 @@ impl Consumer {
  		let index = self.cursor.max(state.offset);
  		let datagram = state.buffer[(index - state.offset) as usize].clone();
  		drop(state);
@@ -1598,10 +1535,11 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/datagram.rs /tmp/
  		Poll::Ready(Ok(Some(datagram)))
  	}
  
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/frame.rs /tmp/moq-runtime/rs/moq-net/src/model/frame.rs
---- a/rs/moq-net/src/model/frame.rs	2026-12-01 01:32:44.390766523 -0800
-+++ b/rs/moq-net/src/model/frame.rs	2026-12-01 01:38:22.938279556 -0800
-@@ -1377,9 +1377,23 @@
+diff --git a/rs/moq-net/src/model/frame.rs b/rs/moq-net/src/model/frame.rs
+index 89ef406..8f1ed60 100644
+--- a/rs/moq-net/src/model/frame.rs
++++ b/rs/moq-net/src/model/frame.rs
+@@ -1377,9 +1377,23 @@ impl Producer {
  		if len > self.remaining() {
  			return Err(Error::WrongSize);
  		}
@@ -1628,10 +1566,11 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/frame.rs /tmp/moq
  	}
  
  	/// Poll until the group's writer may take more of this frame from upstream, at most
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/group.rs /tmp/moq-runtime/rs/moq-net/src/model/group.rs
---- a/rs/moq-net/src/model/group.rs	2026-12-01 01:32:44.391766522 -0800
-+++ b/rs/moq-net/src/model/group.rs	2026-12-01 01:38:22.941605897 -0800
-@@ -1818,6 +1818,7 @@
+diff --git a/rs/moq-net/src/model/group.rs b/rs/moq-net/src/model/group.rs
+index 585ecf9..fcb607a 100644
+--- a/rs/moq-net/src/model/group.rs
++++ b/rs/moq-net/src/model/group.rs
+@@ -1818,6 +1818,7 @@ impl Producer {
  		let origin = state.check_start(neighbors.as_ref(), timestamp)?;
  		debug_assert!(state.partial.is_none(), "a frame is already open");
  		let inflated = payload.len() as u64;
@@ -1639,7 +1578,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/group.rs /tmp/moq
  		let payload = match &mut state.flate {
  			Some(flate) => flate.deflate(&payload),
  			None => payload,
-@@ -1826,6 +1827,29 @@
+@@ -1826,6 +1827,29 @@ impl Producer {
  		if !state.trim(size) {
  			return Err(self.abort_too_large(state));
  		}
@@ -1669,7 +1608,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/group.rs /tmp/moq
  		let inflated = if state.flate.is_some() { inflated } else { 0 };
  		let frame = Cached {
  			timestamp,
-@@ -1833,11 +1857,13 @@
+@@ -1833,11 +1857,13 @@ impl Producer {
  			arrived: super::clock::now(),
  		};
  		let mut entry = Entry::plain(frame, inflated);
@@ -1685,7 +1624,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/group.rs /tmp/moq
  		}
  		let now = state.commit(entry);
  		state.next_index = next_index;
-@@ -1846,24 +1872,22 @@
+@@ -1846,24 +1872,22 @@ impl Producer {
  		self.handle.alive.checked.store(true, Ordering::Relaxed);
  		self.advance_largest(&state);
  		drop(state);
@@ -1713,7 +1652,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/group.rs /tmp/moq
  		Ok(())
  	}
  
-@@ -5112,6 +5136,12 @@
+@@ -5112,6 +5136,12 @@ impl Fetch {
  	}
  }
  
@@ -1726,10 +1665,11 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/group.rs /tmp/moq
  #[cfg(test)]
  impl Producer {
  	/// This group's key read as milliseconds: a first frame there starts the group where its
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq-runtime/rs/moq-net/src/model/track.rs
---- a/rs/moq-net/src/model/track.rs	2026-12-01 01:32:44.394766522 -0800
-+++ b/rs/moq-net/src/model/track.rs	2026-12-01 01:38:22.952252211 -0800
-@@ -6613,6 +6613,10 @@
+diff --git a/rs/moq-net/src/model/track.rs b/rs/moq-net/src/model/track.rs
+index 2da1a08..f0b40d1 100644
+--- a/rs/moq-net/src/model/track.rs
++++ b/rs/moq-net/src/model/track.rs
+@@ -6613,6 +6613,10 @@ impl Consumer {
  	}
  
  	fn fetching(&self, key: u64, request: FetchOptions) -> kio::Pending<Fetching> {
@@ -1740,7 +1680,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  		let FetchOptions {
  			options,
  			end: frame_end,
-@@ -6640,6 +6644,8 @@
+@@ -6640,6 +6644,8 @@ impl Consumer {
  				hit: Some(Box::new(group)),
  				stats: self.stats.clone(),
  				resume: None,
@@ -1749,7 +1689,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  			});
  		}
  
-@@ -6660,6 +6666,8 @@
+@@ -6660,6 +6666,8 @@ impl Consumer {
  				result: None,
  				hit: None,
  				stats: self.stats.clone(),
@@ -1758,7 +1698,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  				resume: Some(Box::new(resume.fetch_group(
  					key,
  					FetchOptions {
-@@ -6679,9 +6687,30 @@
+@@ -6679,9 +6687,30 @@ impl Consumer {
  				end: frame_end,
  			},
  			self.stats.clone(),
@@ -1789,7 +1729,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  	/// The group `back` groups before `latest` among those the cache holds, `latest` itself
  	/// counting as the first: `None` once fewer are held. What a wire's relative start counts
  	/// back to, since keys are starts and no arithmetic on them counts groups.
-@@ -6934,6 +6963,15 @@
+@@ -6934,6 +6963,15 @@ impl Subscribing {
  		// Wait until the track info is available
  		let info = ready!(self.state.poll(waiter, |state| state.poll_info()))
  			.map_err(|e| e.outcome.aborted().cloned().unwrap_or(Error::Dropped))??;
@@ -1805,7 +1745,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  
  		let resume = self.state.read().routes.clone();
  		let inner = match resume {
-@@ -6952,7 +6990,7 @@
+@@ -6952,7 +6990,7 @@ impl Subscribing {
  			info,
  			inner,
  			stats: self.stats.clone(),
@@ -1814,7 +1754,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  			largest: Reported::default(),
  			parks: false,
  		}))
-@@ -7013,6 +7051,7 @@
+@@ -7013,6 +7051,7 @@ impl Resolving {
  	}
  }
  
@@ -1822,7 +1762,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  impl kio::Task for Resolving {
  	type Output = Result<Info>;
  
-@@ -7086,6 +7125,10 @@
+@@ -7086,6 +7125,10 @@ pub struct Fetching {
  	stats: stats::Scope,
  	// A front's logical track: fetched from whichever route serves it. Boxed: rare.
  	resume: Option<Box<super::resume::Fetching>>,
@@ -1833,7 +1773,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  }
  
  impl Fetching {
-@@ -7097,6 +7140,7 @@
+@@ -7097,6 +7140,7 @@ impl Fetching {
  		key: u64,
  		request: FetchOptions,
  		stats: stats::Scope,
@@ -1841,7 +1781,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  	) -> Self {
  		let frames = group::Bounds {
  			start: request.options.frame_start,
-@@ -7126,6 +7170,8 @@
+@@ -7126,6 +7170,8 @@ impl Fetching {
  			max_delay: request.options.max_delay,
  			judges_drift: true,
  			result,
@@ -1850,7 +1790,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  			hit,
  			stats,
  			resume: None,
-@@ -7159,6 +7205,12 @@
+@@ -7159,6 +7205,12 @@ impl kio::Task for Fetching {
  
  impl Fetching {
  	fn poll_answer(&mut self, waiter: &kio::Waiter) -> Poll<Result<group::Consumer>> {
@@ -1863,7 +1803,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  		// Made before a front took its logical track, which caches nothing: the serving
  		// route answers instead.
  		if self.resume.is_none()
-@@ -7180,7 +7232,7 @@
+@@ -7180,7 +7232,7 @@ impl Fetching {
  		}
  		if let Some(resume) = &mut self.resume {
  			let group = ready!(kio::Task::poll(&mut **resume, waiter))?;
@@ -1872,7 +1812,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  		}
  		let (state, fills, key, frame_start, result) = (
  			&self.state,
-@@ -7214,7 +7266,7 @@
+@@ -7214,7 +7266,7 @@ impl Fetching {
  			group
  				.with_range(frame_start..)
  				.with_end(self.frame_end)
@@ -1881,7 +1821,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  				.with_expiry(expiry.clone())
  		};
  		if let Some(group) = &self.hit {
-@@ -9451,7 +9503,7 @@
+@@ -9451,7 +9503,7 @@ impl Cursor {
  		};
  		// The cursor judges the answer against its window when it hands it out.
  		let mut fetching =
@@ -1890,10 +1830,11 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/model/track.rs /tmp/moq
  		let heads = self.heads.get_or_insert_default();
  		match kio::Task::poll(&mut fetching, waiter) {
  			Poll::Pending => {
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runtime/rs/moq-net/src/stats.rs
---- a/rs/moq-net/src/stats.rs	2026-12-01 01:32:44.398766522 -0800
-+++ b/rs/moq-net/src/stats.rs	2026-12-01 01:40:19.712300205 -0800
-@@ -1058,7 +1058,7 @@
+diff --git a/rs/moq-net/src/stats.rs b/rs/moq-net/src/stats.rs
+index e386215..fca58cc 100644
+--- a/rs/moq-net/src/stats.rs
++++ b/rs/moq-net/src/stats.rs
+@@ -1058,7 +1058,7 @@ impl Registry {
  	pub(crate) fn publisher_meter(&self, path: impl Into<Path>, tier: &Tier) -> Meter {
  		Meter {
  			counters: self.entry(path).map(|entry| entry.tier(tier)),
@@ -1902,7 +1843,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  			side: Side::Publisher,
  			delegated: false,
  		}
-@@ -1334,6 +1334,10 @@
+@@ -1334,6 +1334,10 @@ impl Handle {
  			presence.bytes().join(traffic.clone(), (0, 0), sample);
  		}
  		Session {
@@ -1913,7 +1854,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  			inner: Some(SendCell::new(Arc::new(SessionInner {
  				registry: self.stats.clone(),
  				connected: matches!(context, Context::Session),
-@@ -1463,7 +1467,1159 @@
+@@ -1463,7 +1467,740 @@ impl Side {
  /// [`Session::default`] is the no-op context (disabled registry / untagged caller):
  /// every bump reached through it is silently dropped, so a handle can hold one
  /// unconditionally instead of threading an `Option`.
@@ -2577,425 +2518,6 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
 +	}
 +}
 +
-+/// Exercises the gate's ownership boundaries. Production admission does not call this.
-+pub fn pull_gate_probes() {
-+	use std::sync::atomic::{AtomicUsize, Ordering as Atom};
-+	use std::sync::{Condvar, Mutex};
-+	struct Probe {
-+		begin_wait: Mutex<bool>,
-+		begin_go: Condvar,
-+		begins: AtomicUsize,
-+		ends: AtomicUsize,
-+		edges: Mutex<Vec<bool>>,
-+		begin_ok: Mutex<bool>,
-+		panic_begin: AtomicUsize,
-+		panic_true: AtomicUsize,
-+		panic_end: AtomicUsize,
-+		panic_false: AtomicUsize,
-+		end_wait: Mutex<bool>,
-+		end_go: Condvar,
-+		true_wait: Mutex<bool>,
-+		true_go: Condvar,
-+		false_wait: Mutex<bool>,
-+		false_go: Condvar,
-+		reenter: AtomicUsize,
-+		reenter_gate: Mutex<Option<Arc<PullGate>>>,
-+		reenter_abort: Mutex<Option<AbortSlot>>,
-+		reenter_hook: Mutex<Option<Arc<dyn Reserve>>>,
-+	}
-+	impl Reserve for Probe {
-+		fn issuer(&self) -> IssuerId {
-+			PermitIssuer::new().id()
-+		}
-+		fn reserve(&self, _: u64, _: u64, _: u64, _: Flow) -> Option<Permit> {
-+			None
-+		}
-+		fn commit(&self, _: Notice) {}
-+		fn settle(&self, _: Notice) {}
-+		fn release(&self, _: Notice) {}
-+		fn begin_pull(&self, account: u64) -> bool {
-+			self.begins.fetch_add(1, Atom::SeqCst);
-+			if self.reenter.swap(0, Atom::SeqCst) == 1 {
-+				let gate = self.reenter_gate.lock().unwrap().clone().expect("reenter gate");
-+				let abort = self.reenter_abort.lock().unwrap().clone().expect("reenter abort");
-+				let hook = self.reenter_hook.lock().unwrap().clone().expect("reenter hook");
-+				let _ = Pull::begin(hook, account, gate, abort);
-+				return false;
-+			}
-+			if self.panic_begin.swap(0, Atom::SeqCst) == 1 {
-+				panic!("begin contract");
-+			}
-+			let mut wait = self.begin_wait.lock().unwrap();
-+			while *wait {
-+				wait = self.begin_go.wait(wait).unwrap();
-+			}
-+			*self.begin_ok.lock().unwrap()
-+		}
-+		fn end_pull(&self, _: u64) {
-+			self.ends.fetch_add(1, Atom::SeqCst);
-+			if self.panic_end.swap(0, Atom::SeqCst) == 1 {
-+				panic!("end contract");
-+			}
-+			let mut wait = self.end_wait.lock().unwrap();
-+			while *wait {
-+				wait = self.end_go.wait(wait).unwrap();
-+			}
-+		}
-+		fn session_pull(&self, _: u64, held: bool) {
-+			if held && self.panic_true.swap(0, Atom::SeqCst) == 1 {
-+				panic!("true contract");
-+			}
-+			if !held && self.panic_false.swap(0, Atom::SeqCst) == 1 {
-+				panic!("false contract");
-+			}
-+			self.edges.lock().unwrap().push(held);
-+			if held {
-+				let mut wait = self.true_wait.lock().unwrap();
-+				while *wait {
-+					wait = self.true_go.wait(wait).unwrap();
-+				}
-+			} else {
-+				let mut wait = self.false_wait.lock().unwrap();
-+				while *wait {
-+					wait = self.false_go.wait(wait).unwrap();
-+				}
-+			}
-+		}
-+	}
-+	fn hook(ok: bool) -> Arc<Probe> {
-+		Arc::new(Probe {
-+			begin_wait: Mutex::new(false),
-+			begin_go: Condvar::new(),
-+			begins: AtomicUsize::new(0),
-+			ends: AtomicUsize::new(0),
-+			edges: Mutex::new(Vec::new()),
-+			begin_ok: Mutex::new(ok),
-+			panic_begin: AtomicUsize::new(0),
-+			panic_true: AtomicUsize::new(0),
-+			panic_end: AtomicUsize::new(0),
-+			panic_false: AtomicUsize::new(0),
-+			end_wait: Mutex::new(false),
-+			end_go: Condvar::new(),
-+			true_wait: Mutex::new(false),
-+			true_go: Condvar::new(),
-+			false_wait: Mutex::new(false),
-+			false_go: Condvar::new(),
-+			reenter: AtomicUsize::new(0),
-+			reenter_gate: Mutex::new(None),
-+			reenter_abort: Mutex::new(None),
-+			reenter_hook: Mutex::new(None),
-+		})
-+	}
-+	fn phase(stats: &Session) -> &'static str {
-+		match stats.pull_gate.lock().phase {
-+			PullPhase::Idle => "idle",
-+			PullPhase::Admitting { .. } => "admitting",
-+			PullPhase::Held(_) => "held",
-+			PullPhase::Releasing { .. } => "releasing",
-+			PullPhase::Poison => "poison",
-+		}
-+	}
-+	fn session(hook: Arc<Probe>) -> Session {
-+		Session::observer(hook)
-+	}
-+	fn begin(stats: &Session, probe: &Arc<Probe>) -> Option<Arc<Pull>> {
-+		Pull::begin(Arc::clone(probe) as Arc<dyn Reserve>, stats.account, Arc::clone(&stats.pull_gate), stats.abort.clone())
-+	}
-+	// One poll. Refusal ready in that poll is the error, including when info is also ready.
-+	{
-+		let both = track_serve_outcome(Ok(()), std::task::Poll::Ready(1), std::task::Poll::Ready(Ok::<i32, i32>(2)));
-+		assert_eq!(both, Some(Err(1)), "refusal and info in one poll take the error");
-+		let info_first = track_serve_outcome(Ok(()), std::task::Poll::Pending, std::task::Poll::Ready(Ok::<i32, i32>(2)));
-+		assert_eq!(info_first, Some(Ok(2)), "info while subscribe is pending is a different arm");
-+		let waiting = track_serve_outcome::<i32, i32>(Ok(()), std::task::Poll::Pending, std::task::Poll::Pending);
-+		assert!(waiting.is_none());
-+	}
-+	// False begin: no end and no edge, then a later begin is admitted.
-+	{
-+		let probe = hook(false);
-+		let stats = session(Arc::clone(&probe));
-+		assert!(begin(&stats, &probe).is_none());
-+		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 0);
-+		assert!(probe.edges.lock().unwrap().is_empty());
-+		*probe.begin_ok.lock().unwrap() = true;
-+		let held = begin(&stats, &probe);
-+		assert!(held.is_some());
-+		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true]);
-+		drop(held);
-+		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true, false]);
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
-+	}
-+	// Two first operations: the second is refused while the first is inside begin.
-+	{
-+		let probe = hook(true);
-+		*probe.begin_wait.lock().unwrap() = true;
-+		let stats = session(Arc::clone(&probe));
-+		let gate = Arc::clone(&stats.pull_gate);
-+		let hook_b = Arc::clone(&probe) as Arc<dyn Reserve>;
-+		let started = Arc::new(std::sync::Barrier::new(2));
-+		let started_b = Arc::clone(&started);
-+		let worker = std::thread::spawn(move || {
-+			started_b.wait();
-+			Pull::begin(hook_b, 1, gate, AbortSlot::default())
-+		});
-+		started.wait();
-+		while probe.begins.load(Atom::SeqCst) == 0 {
-+			std::thread::yield_now();
-+		}
-+		let second = Pull::begin(Arc::clone(&probe) as Arc<dyn Reserve>, 1, Arc::clone(&stats.pull_gate), AbortSlot::default());
-+		assert!(second.is_none(), "admitting refuses the second first operation");
-+		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
-+		*probe.begin_wait.lock().unwrap() = false;
-+		probe.begin_go.notify_all();
-+		let first = worker.join().unwrap();
-+		assert!(first.is_some());
-+		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true]);
-+		// Explicit retry joins the held slot and does not begin again.
-+		let joined = Pull::begin(Arc::clone(&probe) as Arc<dyn Reserve>, 1, Arc::clone(&stats.pull_gate), AbortSlot::default());
-+		assert!(joined.is_some());
-+		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
-+		drop(joined);
-+		drop(first);
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
-+		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true, false]);
-+	}
-+	// Last release versus a new begin on the same gate.
-+	{
-+		let probe = hook(true);
-+		let stats = session(Arc::clone(&probe));
-+		let held = Pull::begin(Arc::clone(&probe) as Arc<dyn Reserve>, 1, Arc::clone(&stats.pull_gate), AbortSlot::default()).unwrap();
-+		*probe.end_wait.lock().unwrap() = true;
-+		let gate = Arc::clone(&stats.pull_gate);
-+		let hook_b = Arc::clone(&probe) as Arc<dyn Reserve>;
-+		let releaser = std::thread::spawn(move || drop(held));
-+		while probe.ends.load(Atom::SeqCst) == 0 {
-+			std::thread::yield_now();
-+		}
-+		let during = Pull::begin(hook_b, 1, gate, AbortSlot::default());
-+		assert!(during.is_none(), "releasing refuses a new begin");
-+		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
-+		*probe.end_wait.lock().unwrap() = false;
-+		probe.end_go.notify_all();
-+		releaser.join().unwrap();
-+		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true, false]);
-+		let again = begin(&stats, &probe);
-+		assert!(again.is_some());
-+		assert_eq!(probe.begins.load(Atom::SeqCst), 2);
-+		drop(again);
-+	}
-+	// Abandon before begin reserves anything.
-+	{
-+		let probe = hook(true);
-+		let stats = session(Arc::clone(&probe));
-+		let admit = match PullOpen::enter(
-+			Arc::clone(&probe) as Arc<dyn Reserve>,
-+			1,
-+			Arc::clone(&stats.pull_gate),
-+			AbortSlot::default(),
-+		) {
-+			Ok(admit) => admit,
-+			Err(_) => panic!("enter"),
-+		};
-+		drop(admit);
-+		assert_eq!(probe.begins.load(Atom::SeqCst), 0);
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 0);
-+		assert!(probe.edges.lock().unwrap().is_empty());
-+		assert!(begin(&stats, &probe).is_some());
-+	}
-+	// A panicking callback poisons the gate and does not publish Idle.
-+	{
-+		let probe = hook(true);
-+		probe.panic_begin.store(1, Atom::SeqCst);
-+		let stats = session(Arc::clone(&probe));
-+		assert!(begin(&stats, &probe).is_none());
-+		assert!(begin(&stats, &probe).is_none(), "poison stays refused");
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 0);
-+		assert!(probe.edges.lock().unwrap().is_empty());
-+	}
-+	{
-+		let probe = hook(true);
-+		probe.panic_true.store(1, Atom::SeqCst);
-+		let stats = session(Arc::clone(&probe));
-+		assert!(begin(&stats, &probe).is_none());
-+		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 0, "uncertain true is not compensated");
-+		assert!(begin(&stats, &probe).is_none());
-+	}
-+	{
-+		let probe = hook(true);
-+		let stats = session(Arc::clone(&probe));
-+		let held = begin(&stats, &probe).unwrap();
-+		probe.panic_end.store(1, Atom::SeqCst);
-+		drop(held);
-+		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true]);
-+		assert!(begin(&stats, &probe).is_none());
-+	}
-+	{
-+		let probe = hook(true);
-+		let stats = session(Arc::clone(&probe));
-+		let held = begin(&stats, &probe).unwrap();
-+		probe.panic_false.store(1, Atom::SeqCst);
-+		drop(held);
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
-+		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true]);
-+		assert!(begin(&stats, &probe).is_none());
-+	}
-+	// Joining a full counter refuses that operation and leaves the phase unchanged.
-+	{
-+		let probe = hook(true);
-+		let stats = session(Arc::clone(&probe));
-+		let held = begin(&stats, &probe).unwrap();
-+		{
-+			let mut inner = stats.pull_gate.lock();
-+			inner.phase = PullPhase::Held(usize::MAX);
-+		}
-+		assert!(begin(&stats, &probe).is_none(), "checked join overflow refuses");
-+		assert!(matches!(stats.pull_gate.lock().phase, PullPhase::Held(usize::MAX)));
-+		{
-+			let mut inner = stats.pull_gate.lock();
-+			inner.phase = PullPhase::Held(1);
-+		}
-+		drop(held);
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
-+	}
-+	// A live guard below one is a contract violation, not a release.
-+	{
-+		let probe = hook(true);
-+		let stats = session(Arc::clone(&probe));
-+		let held = begin(&stats, &probe).unwrap();
-+		{
-+			let mut inner = stats.pull_gate.lock();
-+			inner.phase = PullPhase::Held(0);
-+		}
-+		drop(held);
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 0, "underflow does not call end");
-+		assert!(begin(&stats, &probe).is_none(), "underflow poisons");
-+	}
-+	// `PullOpen::finish` and `Pull::release_last` call the hook on this thread.
-+	// Nothing awaits between enter and handoff, or between end and the false edge.
-+	// A hand-set `began` flag is not a begin. This probe does not insert a production await.
-+	// Refused first operation. The contender observes Admitting, not Held.
-+	{
-+		let probe = hook(false);
-+		*probe.begin_wait.lock().unwrap() = true;
-+		let stats = session(Arc::clone(&probe));
-+		let gate = Arc::clone(&stats.pull_gate);
-+		let hook_b = Arc::clone(&probe) as Arc<dyn Reserve>;
-+		let started = Arc::new(std::sync::Barrier::new(2));
-+		let started_b = Arc::clone(&started);
-+		let worker = std::thread::spawn(move || {
-+			started_b.wait();
-+			Pull::begin(hook_b, 1, gate, AbortSlot::default())
-+		});
-+		started.wait();
-+		while probe.begins.load(Atom::SeqCst) == 0 {
-+			std::thread::yield_now();
-+		}
-+		assert_eq!(phase(&stats), "admitting");
-+		let second = Pull::begin(
-+			Arc::clone(&probe) as Arc<dyn Reserve>,
-+			1,
-+			Arc::clone(&stats.pull_gate),
-+			AbortSlot::default(),
-+		);
-+		assert!(second.is_none(), "a refused first operation still occupies Admitting");
-+		assert_eq!(phase(&stats), "admitting");
-+		assert_ne!(phase(&stats), "held");
-+		*probe.begin_wait.lock().unwrap() = false;
-+		probe.begin_go.notify_all();
-+		let first = worker.join().unwrap();
-+		assert!(first.is_none(), "false begin returns no pull");
-+		assert!(probe.edges.lock().unwrap().is_empty(), "false begin emits no edge");
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 0, "false begin does not end");
-+		assert_eq!(phase(&stats), "idle");
-+		*probe.begin_ok.lock().unwrap() = true;
-+		let later = begin(&stats, &probe);
-+		assert!(later.is_some(), "a later begin is admitted after the refused first returns");
-+		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true]);
-+		drop(later);
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
-+	}
-+	// The true edge waits inside session_pull, before Held is published.
-+	{
-+		let probe = hook(true);
-+		*probe.true_wait.lock().unwrap() = true;
-+		let stats = session(Arc::clone(&probe));
-+		let gate = Arc::clone(&stats.pull_gate);
-+		let hook_b = Arc::clone(&probe) as Arc<dyn Reserve>;
-+		let started = Arc::new(std::sync::Barrier::new(2));
-+		let started_b = Arc::clone(&started);
-+		let worker = std::thread::spawn(move || {
-+			started_b.wait();
-+			Pull::begin(hook_b, 1, gate, AbortSlot::default())
-+		});
-+		started.wait();
-+		while probe.edges.lock().unwrap().as_slice() != [true] {
-+			std::thread::yield_now();
-+		}
-+		assert_eq!(phase(&stats), "admitting", "Held is published only after session_pull(true) returns");
-+		let during = Pull::begin(
-+			Arc::clone(&probe) as Arc<dyn Reserve>,
-+			1,
-+			Arc::clone(&stats.pull_gate),
-+			AbortSlot::default(),
-+		);
-+		assert!(during.is_none());
-+		assert_ne!(phase(&stats), "held");
-+		*probe.true_wait.lock().unwrap() = false;
-+		probe.true_go.notify_all();
-+		let first = worker.join().unwrap();
-+		assert!(first.is_some());
-+		assert_eq!(phase(&stats), "held");
-+		drop(first);
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
-+		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true, false]);
-+	}
-+	// The false edge waits inside session_pull, before Idle is published.
-+	{
-+		let probe = hook(true);
-+		let stats = session(Arc::clone(&probe));
-+		let held = begin(&stats, &probe).unwrap();
-+		*probe.false_wait.lock().unwrap() = true;
-+		let gate = Arc::clone(&stats.pull_gate);
-+		let hook_b = Arc::clone(&probe) as Arc<dyn Reserve>;
-+		let releaser = std::thread::spawn(move || drop(held));
-+		while probe.edges.lock().unwrap().as_slice() != [true, false] {
-+			std::thread::yield_now();
-+		}
-+		assert_eq!(phase(&stats), "releasing");
-+		assert_ne!(phase(&stats), "idle", "Idle is published only after session_pull(false) returns");
-+		let during = Pull::begin(hook_b, 1, gate, AbortSlot::default());
-+		assert!(during.is_none());
-+		assert_eq!(phase(&stats), "releasing");
-+		*probe.false_wait.lock().unwrap() = false;
-+		probe.false_go.notify_all();
-+		releaser.join().unwrap();
-+		assert_eq!(phase(&stats), "idle");
-+		let again = begin(&stats, &probe);
-+		assert!(again.is_some());
-+		assert_eq!(probe.begins.load(Atom::SeqCst), 2);
-+		drop(again);
-+	}
-+	// Callback re-entry poisons. This slot is unarmed; the live close is the relay session test.
-+	{
-+		let probe = hook(true);
-+		let stats = session(Arc::clone(&probe));
-+		probe.reenter.store(1, Atom::SeqCst);
-+		*probe.reenter_gate.lock().unwrap() = Some(Arc::clone(&stats.pull_gate));
-+		*probe.reenter_abort.lock().unwrap() = Some(AbortSlot::default());
-+		*probe.reenter_hook.lock().unwrap() = Some(Arc::clone(&probe) as Arc<dyn Reserve>);
-+		assert!(begin(&stats, &probe).is_none());
-+		assert_eq!(phase(&stats), "poison");
-+		assert_eq!(probe.begins.load(Atom::SeqCst), 1, "re-entry poisons before a second begin_pull");
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 0, "poison does not compensate");
-+		assert!(probe.edges.lock().unwrap().is_empty());
-+		assert!(begin(&stats, &probe).is_none(), "poison is not reused as Idle");
-+		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
-+		assert_eq!(probe.ends.load(Atom::SeqCst), 0);
-+	}
-+}
-+
 +/// Weak close for one protocol session. The stats session stores only [`AbortSlot`].
 +/// The connection keeps the strong [`SessionGate`] until supervision ends.
 +#[derive(Clone)]
@@ -3074,7 +2596,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  pub struct Session {
  	/// `None` for the no-op context (disabled registry or a `default()` handle).
  	///
-@@ -1471,6 +2627,26 @@
+@@ -1471,6 +2208,26 @@ pub struct Session {
  	/// holding a context would repeat that recursive Send proof; [`SendCell`]
  	/// checks it once here.
  	inner: Option<SendCell<Arc<SessionInner>>>,
@@ -3101,7 +2623,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  }
  
  /// Which peak a [`Session::hold`] raises.
-@@ -1537,6 +2713,37 @@
+@@ -1537,6 +2294,37 @@ struct Viewer {
  }
  
  impl Session {
@@ -3139,7 +2661,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  	#[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
  	pub(crate) fn control(&self, class: Message, bytes: usize, received: bool) {
  		let Some(inner) = &self.inner else { return };
-@@ -1682,7 +2889,16 @@
+@@ -1682,7 +2470,16 @@ impl Session {
  
  	fn scope(&self, path: impl Into<Path>, side: Side) -> Scope {
  		let Some(inner) = &self.inner else {
@@ -3157,7 +2679,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  		};
  		let path = path.into();
  		let resolved = inner.resolve(&path);
-@@ -1778,15 +2994,57 @@
+@@ -1778,15 +2575,57 @@ impl Drop for SessionInner {
  
  /// Payload bump handle carried by the group and frame model handles. Cheap to
  /// clone (an `Option<Arc>` plus a `Side`); empty when the broadcast is untracked.
@@ -3217,7 +2739,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  impl Meter {
  	fn counters(&self) -> Option<&Counters> {
  		self.counters.as_ref().map(|c| self.side.counters(c))
-@@ -1812,6 +3070,97 @@
+@@ -1812,6 +2651,97 @@ impl Meter {
  		}
  	}
  
@@ -3315,7 +2837,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  	/// Bump `groups` once (a group delivered/consumed on this side).
  	pub(crate) fn group(&self) {
  		if let Some(counters) = self.counters() {
-@@ -1845,7 +3194,7 @@
+@@ -1845,7 +2775,7 @@ impl Meter {
  	/// handle was tagged. A caller holding a count that has to land exactly once can
  	/// keep it rather than drop it into an untagged meter.
  	pub(crate) fn is_tracked(&self) -> bool {
@@ -3324,7 +2846,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  	}
  
  	/// Bump `inflated` by `n`, bytes a plain read inflated from a compressed group.
-@@ -1874,13 +3223,14 @@
+@@ -1874,13 +2804,14 @@ impl Meter {
  	}
  
  	fn session_bytes(&self, n: u64) {
@@ -3345,7 +2867,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  	}
  }
  
-@@ -1890,10 +3240,16 @@
+@@ -1890,10 +2821,16 @@ impl Meter {
  /// Offsets are the stream's. A frame's bytes count as they are delivered, and the frame once
  /// its last byte is.
  #[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
@@ -3364,7 +2886,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  	/// The stream offset billed through.
  	through: u64,
  }
-@@ -1910,7 +3266,25 @@
+@@ -1910,7 +2847,25 @@ impl Delivery {
  
  	/// A frame whose payload is the stream's `start..start + size`, after every earlier one.
  	pub(crate) fn frame(&mut self, start: u64, size: u64) {
@@ -3391,7 +2913,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  	}
  
  	/// Whether a frame's payload the stream took before offset `written` waits on delivery.
-@@ -1928,8 +3302,8 @@
+@@ -1928,8 +2883,8 @@ impl Delivery {
  		self.frames
  			.iter()
  			.rev()
@@ -3402,7 +2924,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  	}
  
  	/// Bill the payload before stream offset `through`, which never goes back.
-@@ -1938,9 +3312,12 @@
+@@ -1938,9 +2893,12 @@ impl Delivery {
  			return;
  		}
  		let (mut bytes, mut frames) = (0, 0);
@@ -3418,7 +2940,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  				break;
  			}
  			frames += 1;
-@@ -1950,6 +3327,31 @@
+@@ -1950,6 +2908,31 @@ impl Delivery {
  		self.meter.frames(frames);
  		self.meter.bytes(bytes);
  	}
@@ -3450,7 +2972,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  }
  
  /// The payload of a track a reader counts as it delivers it onward, rather than as it reads it.
-@@ -1980,6 +3382,16 @@
+@@ -1980,6 +2963,16 @@ impl Bill {
  	}
  }
  
@@ -3467,7 +2989,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  /// A per-`(broadcast, side)` scope, carried by the broadcast and track model
  /// handles. Created by a tagged origin at the broadcast handoff; hands out
  /// [`Meter`]s for the payload path and RAII guards for the subscription / announce
-@@ -2032,6 +3444,8 @@
+@@ -2032,6 +3025,8 @@ impl Scope {
  		self.session.inner.is_some() && self.resolved.is_some()
  	}
  
@@ -3476,7 +2998,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  	/// The counters for the session's current tier. Skips the registry unless the
  	/// tier changed since the last call, so the per-group path stays cheap.
  	fn counters(&self) -> Option<Arc<TierCounters>> {
-@@ -2054,12 +3468,39 @@
+@@ -2054,12 +3049,39 @@ impl Scope {
  			.map(|inner| inner.traffic.clone());
  		Meter {
  			counters,
@@ -3517,7 +3039,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  	/// Hand the payload counts of the meters this scope hands out from now on to the returned
  	/// [`Bill`].
  	pub(crate) fn bill(&mut self) -> Bill {
-@@ -2095,9 +3536,19 @@
+@@ -2095,9 +3117,19 @@ impl Scope {
  			counters,
  			side: self.side,
  			viewer,
@@ -3537,7 +3059,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  	/// Bump the `fetches` counter once (a coalesced group fetch served).
  	pub(crate) fn fetch(&self) {
  		if let Some(counters) = self.counters() {
-@@ -2134,6 +3585,8 @@
+@@ -2134,6 +3166,8 @@ pub(crate) struct Subscription {
  	side: Side,
  	/// `Some((session, path))` on the egress side, to release the viewer refcount.
  	viewer: Option<(Session, Path)>,
@@ -3546,7 +3068,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  }
  
  impl Drop for Subscription {
-@@ -2394,6 +3847,23 @@
+@@ -2394,6 +3428,23 @@ mod tests {
  		assert_eq!(regional_counters.subscriber.bytes.load(Relaxed), 7);
  	}
  
@@ -3570,10 +3092,61 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-net/src/stats.rs /tmp/moq-runti
  	/// Each label's sessions row carries the most any one of its sessions held against each
  	/// cap, which a slot released does not lower and a rollup does not sum.
  	#[test]
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/auth/refresh.rs /tmp/moq-runtime/rs/moq-relay/src/auth/refresh.rs
---- a/rs/moq-relay/src/auth/refresh.rs	2026-12-01 01:32:44.416778401 -0800
-+++ b/rs/moq-relay/src/auth/refresh.rs	2026-12-01 01:32:45.350908098 -0800
-@@ -1152,6 +1152,7 @@
+@@ -3465,3 +4516,49 @@ mod tests {
+ 		assert_eq!(missing.sessions_ended, 0);
+ 	}
+ }
++
++#[cfg(test)]
++mod runtime_default_seams {
++	use super::*;
++	use std::sync::atomic::{AtomicUsize, Ordering};
++
++	struct Book {
++		issuer: PermitIssuer,
++		begins: AtomicUsize,
++		ends: AtomicUsize,
++		releases: AtomicUsize,
++	}
++
++	impl Reserve for Book {
++		fn issuer(&self) -> IssuerId { self.issuer.id() }
++		fn reserve(&self, _account: u64, _range: u64, _len: u64, _flow: Flow) -> Option<Permit> {
++			None
++		}
++		fn commit(&self, _notice: Notice) {}
++		fn settle(&self, _notice: Notice) {}
++		fn release(&self, _notice: Notice) { self.releases.fetch_add(1, Ordering::SeqCst); }
++		fn begin_pull(&self, _account: u64) -> bool {
++			self.begins.fetch_add(1, Ordering::SeqCst);
++			true
++		}
++		fn end_pull(&self, _account: u64) { self.ends.fetch_add(1, Ordering::SeqCst); }
++	}
++
++	#[test]
++	fn pull_drop_ends_once_and_returns_idle() {
++		let book = Arc::new(Book {
++			issuer: PermitIssuer::new(),
++			begins: AtomicUsize::new(0),
++			ends: AtomicUsize::new(0),
++			releases: AtomicUsize::new(0),
++		});
++		let gate = PullGate::new();
++		let pull = Pull::begin(book.clone(), 7, Arc::clone(&gate), AbortSlot::default()).expect("admit");
++		assert!(matches!(gate.lock().phase, PullPhase::Held(1)));
++		drop(pull);
++		assert!(matches!(gate.lock().phase, PullPhase::Idle));
++		assert_eq!(book.begins.load(Ordering::SeqCst), 1);
++		assert_eq!(book.ends.load(Ordering::SeqCst), 1);
++		assert_eq!(book.releases.load(Ordering::SeqCst), 0);
++	}
++}
+diff --git a/rs/moq-relay/src/auth/refresh.rs b/rs/moq-relay/src/auth/refresh.rs
+index e3f3cd8..d7f0d1f 100644
+--- a/rs/moq-relay/src/auth/refresh.rs
++++ b/rs/moq-relay/src/auth/refresh.rs
+@@ -1152,6 +1152,7 @@ mod tests {
  				lease,
  				crate::shutdown::Observer::disabled().serve(),
  				None,
@@ -3581,7 +3154,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/auth/refresh.rs /tmp/
  			));
  			tokio::task::yield_now().await;
  			client.abort(moq_net::Error::Cancel);
-@@ -1184,7 +1185,7 @@
+@@ -1184,7 +1185,7 @@ mod tests {
  		client.abort(moq_net::Error::Cancel);
  		session.closed().await;
  		let supervised =
@@ -3590,50 +3163,32 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/auth/refresh.rs /tmp/
  		assert!(supervised.is_err());
  		assert_eq!(owner.closed().await.0, lease::Reason::Refused);
  	}
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/cluster.rs /tmp/moq-runtime/rs/moq-relay/src/cluster.rs
---- a/rs/moq-relay/src/cluster.rs	2026-12-01 01:32:44.416778401 -0800
-+++ b/rs/moq-relay/src/cluster.rs	2026-12-01 01:32:45.359508876 -0800
-@@ -1364,6 +1364,13 @@
+diff --git a/rs/moq-relay/src/cluster.rs b/rs/moq-relay/src/cluster.rs
+index 3fa6a96..39f1e8b 100644
+--- a/rs/moq-relay/src/cluster.rs
++++ b/rs/moq-relay/src/cluster.rs
+@@ -1364,6 +1364,9 @@ pub struct Cluster {
  	/// runtime so `/metrics` sees every refusal on the node.
  	pub(crate) refusals: crate::refusals::Refusals,
  
-+	/// Scratch setup slots. Shared by every clone of this cluster.
-+	/// `connection::start` does not reserve here. The shared budget is [`admit_root`].
-+	pub(crate) slots: std::sync::Arc<crate::slots::Slots>,
-+
 +	/// Called with the verified grant root, before SETUP OK.
 +	pub(crate) admit_root: std::sync::Arc<std::sync::RwLock<crate::setup_hold::AdmitRoot>>,
 +
  	/// Hands out the `conn` id every session logs under, inbound and outbound
  	/// alike, so one id space covers the whole process and an id in the `/nodes`
  	/// view always points at the same session in the logs.
-@@ -1535,6 +1542,12 @@
+@@ -1535,6 +1538,7 @@ impl Cluster {
  			lan_auth: Arc::new(std::sync::OnceLock::new()),
  			nodes,
  			refusals: crate::refusals::Refusals::new(&stats),
-+			slots: {
-+				let slots = crate::slots::Slots::from_env();
-+				crate::slots::publish(&slots);
-+				slots
-+			},
 +			admit_root: std::sync::Arc::new(std::sync::RwLock::new(crate::setup_hold::noop())),
  			connection_ids: Arc::default(),
  			critical: Default::default(),
  			origin,
-@@ -1545,6 +1558,22 @@
+@@ -1545,6 +1549,12 @@ impl Cluster {
  		Ok((cluster, Driver { work }))
  	}
  
-+	/// Cap simultaneous setup-or-live sessions per owner. `usize::MAX` is the default.
-+	pub fn set_slot_max(&self, max: usize) {
-+		self.slots.set_max(max);
-+	}
-+
-+	/// Live setup or session reservations for `owner` on this cluster.
-+	pub fn slot_count(&self, owner: &str) -> usize {
-+		self.slots.count(owner)
-+	}
-+
 +	/// Install the one session budget `connection::start` reserves. Replaces any
 +	/// earlier callback. The scratch slot map is not that budget.
 +	pub fn set_setup_admit(&self, admit: crate::setup_hold::AdmitRoot) {
@@ -3643,7 +3198,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/cluster.rs /tmp/moq-r
  	/// Admit a gateway session and scope both origin directions from its grant.
  	///
  	/// Waits on the decider for as long as the caller does; the caller owns the
-@@ -1627,10 +1656,18 @@
+@@ -1627,10 +1637,18 @@ impl Cluster {
  			)));
  		}
  
@@ -3666,10 +3221,11 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/cluster.rs /tmp/moq-r
  		tracing::info!(transport = %request.transport, ?request.role, tier = %token.tier, root = ?token.root,
  			publish = ?publisher.as_ref().map(origin::Producer::allowed),
  			subscribe = ?subscriber.as_ref().map(origin::Producer::allowed),
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/connection.rs /tmp/moq-runtime/rs/moq-relay/src/connection.rs
---- a/rs/moq-relay/src/connection.rs	2026-12-01 01:32:44.417263980 -0800
-+++ b/rs/moq-relay/src/connection.rs	2026-12-01 01:38:22.778593719 -0800
-@@ -142,6 +142,23 @@
+diff --git a/rs/moq-relay/src/connection.rs b/rs/moq-relay/src/connection.rs
+index eb5267d..a80c8ab 100644
+--- a/rs/moq-relay/src/connection.rs
++++ b/rs/moq-relay/src/connection.rs
+@@ -142,6 +142,23 @@ impl<R: Incoming> Connection<R> {
  			stats,
  		} = admitted;
  
@@ -3693,7 +3249,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/connection.rs /tmp/mo
  		// Accept the connection.
  		// NOTE: subscribe and publish seem backwards because of how relays work.
  		// We publish the tracks the client is allowed to subscribe to.
-@@ -149,6 +166,7 @@
+@@ -149,6 +166,7 @@ impl<R: Incoming> Connection<R> {
  		//
  		// moq-net defaults the unset side to a fresh no-op origin, which is fine for a
  		// publish-only or subscribe-only session.
@@ -3701,7 +3257,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/connection.rs /tmp/mo
  		let mut request = request.with_stats(stats).with_limits(lifecycle.cluster.limits(&lease));
  		if let Some(subscriber) = subscriber {
  			request = request.with_publisher(subscriber);
-@@ -166,7 +184,7 @@
+@@ -166,7 +184,7 @@ impl<R: Incoming> Connection<R> {
  		};
  		// Before SETUP OK, so the first requests see them: a peer's wider limits, and the
  		// caps the window then opens under. Other transports keep their own limits.
@@ -3710,7 +3266,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/connection.rs /tmp/mo
  		let serving = lifecycle.shutdown.serve();
  		// Bounded too: a peer that stalls the SETUP reply must not outlive the relay.
  		// Abandoning the reply refuses the session with the timeout code, which its stats count.
-@@ -174,20 +192,32 @@
+@@ -174,20 +192,32 @@ impl<R: Incoming> Connection<R> {
  			let shutdown = lifecycle.shutdown.clone();
  			lifecycle.on(shared.as_ref(), async move { shutdown.expired().await })
  		};
@@ -3747,7 +3303,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/connection.rs /tmp/mo
  					driven?;
  					result
  				})
-@@ -414,6 +444,7 @@
+@@ -414,6 +444,7 @@ pub async fn supervise(
  	lease: auth::Lease,
  	mut serving: crate::shutdown::Serving,
  	registration: Option<crate::session::Registration>,
@@ -3755,44 +3311,41 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/connection.rs /tmp/mo
  ) -> anyhow::Result<()> {
  	let mut lease = lease.authorizing(&session);
  	let mut shutdown = serving.shutdown.clone();
-@@ -457,8 +488,14 @@
+@@ -457,8 +488,10 @@ pub async fn supervise(
  	if let Some(registration) = &registration {
  		registration.closed();
  	}
 -	// Keep `serving` and the registration until the end report finishes.
 +	// Keep `serving`, the registration, and the setup guard until the end report
 +	// finishes. Lease close inside the select is not this return.
-+	// Spike seam: lease is already closed. Pause here, before the report await
-+	// and the guard drop, so a poll_closed probe can be acknowledged while the
-+	// Admission session is still held.
  	reported.await;
-+	crate::setup_hold::note_report_held();
 +	drop(hold);
  	result
  }
  
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/lib.rs /tmp/moq-runtime/rs/moq-relay/src/lib.rs
---- a/rs/moq-relay/src/lib.rs	2026-12-01 01:32:44.417263980 -0800
-+++ b/rs/moq-relay/src/lib.rs	2026-12-01 01:38:22.777452074 -0800
-@@ -32,6 +32,14 @@
+diff --git a/rs/moq-relay/src/lib.rs b/rs/moq-relay/src/lib.rs
+index 45655fe..c7aeeac 100644
+--- a/rs/moq-relay/src/lib.rs
++++ b/rs/moq-relay/src/lib.rs
+@@ -32,6 +32,12 @@ mod relay;
  pub mod runtime;
  pub mod session;
  pub mod shutdown;
 +mod setup_hold;
 +mod observe;
-+mod slots;
-+pub use setup_hold::{AdmitFail, AdmitRoot, SetupHold, clear_report_held, no_hold, report_held, set_report_hook};
++pub use setup_hold::{AdmitFail, AdmitRoot, SetupHold, no_hold};
 +pub use observe::set_account_of;
-+pub use observe::{account_session, last_account, lite06_only, set_lite06_only};
++pub use observe::{account_session, lite06_only, set_lite06_only};
 +pub use observe::install as install_observer;
-+pub use slots::{Guard, canonical_owner, count as slot_count};
  #[cfg(feature = "test-support")]
  pub mod sim;
  pub mod stats;
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/observe.rs /tmp/moq-runtime/rs/moq-relay/src/observe.rs
---- a/rs/moq-relay/src/observe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/rs/moq-relay/src/observe.rs	2026-12-01 01:32:45.362150136 -0800
-@@ -0,0 +1,81 @@
+diff --git a/rs/moq-relay/src/observe.rs b/rs/moq-relay/src/observe.rs
+new file mode 100644
+index 0000000..d1a0dd6
+--- /dev/null
++++ b/rs/moq-relay/src/observe.rs
+@@ -0,0 +1,71 @@
 +//! Registry-free observer attachment.
 +//!
 +//! A test installs one [`Reserve`] book. Each admitted session then gets
@@ -3859,25 +3412,16 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/observe.rs /tmp/moq-r
 +	LITE06_ONLY.load(std::sync::atomic::Ordering::SeqCst)
 +}
 +
-+static LAST_ACCOUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-+
-+/// Account id from the latest [`account_session`] result. Zero means the fallback session.
-+pub fn last_account() -> u64 {
-+	LAST_ACCOUNT.load(std::sync::atomic::Ordering::SeqCst)
-+}
-+
 +/// The observer session for `root`, or `Err` when the installed map refuses it.
 +/// No book still returns the fallback session and does not invent an account.
 +pub fn account_session(root: &str) -> Result<Session, ()> {
-+	session(root, Session::default).map(|stats| {
-+		LAST_ACCOUNT.store(stats.account(), std::sync::atomic::Ordering::SeqCst);
-+		stats
-+	}).map_err(|_| ())
++	session(root, Session::default).map_err(|_| ())
 +}
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/relay.rs /tmp/moq-runtime/rs/moq-relay/src/relay.rs
---- a/rs/moq-relay/src/relay.rs	2026-12-01 01:32:44.417974739 -0800
-+++ b/rs/moq-relay/src/relay.rs	2026-12-01 01:38:22.778022751 -0800
-@@ -187,6 +187,10 @@
+diff --git a/rs/moq-relay/src/relay.rs b/rs/moq-relay/src/relay.rs
+index 0d85876..e0e03b4 100644
+--- a/rs/moq-relay/src/relay.rs
++++ b/rs/moq-relay/src/relay.rs
+@@ -187,6 +187,10 @@ impl Relay {
  		if served.is_some() {
  			listen.tls = Default::default();
  		}
@@ -3888,7 +3432,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/relay.rs /tmp/moq-run
  
  		// Shared by whichever tokio listener serves QUIC, so one feed and one set of
  		// counters covers every worker.
-@@ -953,7 +957,8 @@
+@@ -953,7 +957,8 @@ fn spawn_connection(
  		.with_id(cluster.next_connection_id())
  		.with_shutdown(shutdown.clone())
  		.with_sessions(sessions.clone());
@@ -3898,18 +3442,19 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/relay.rs /tmp/moq-run
  }
  
  #[cfg(test)]
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/setup_hold.rs /tmp/moq-runtime/rs/moq-relay/src/setup_hold.rs
---- a/rs/moq-relay/src/setup_hold.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/rs/moq-relay/src/setup_hold.rs	2026-12-01 01:39:36.190903974 -0800
-@@ -0,0 +1,57 @@
+diff --git a/rs/moq-relay/src/setup_hold.rs b/rs/moq-relay/src/setup_hold.rs
+new file mode 100644
+index 0000000..125889a
+--- /dev/null
++++ b/rs/moq-relay/src/setup_hold.rs
+@@ -0,0 +1,33 @@
 +//! Embedder-owned setup guard. The relay does not keep a second session map.
 +//!
 +//! `connection::start` asks [`AdmitRoot`] after the lease is verified and before
 +//! SETUP OK. The returned hold moves into [`supervise`](crate::connection::supervise)
 +//! and drops only after transport close and the end report.
 +
-+use std::sync::atomic::{AtomicBool, Ordering};
-+use std::sync::{Arc, Mutex};
++use std::sync::Arc;
 +
 +#[derive(Debug)]
 +pub enum AdmitFail {
@@ -3936,142 +3481,11 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/setup_hold.rs /tmp/mo
 +pub fn no_hold() -> Box<dyn SetupHold> {
 +	Box::new(NoHold)
 +}
-+
-+static REPORT_HELD: AtomicBool = AtomicBool::new(false);
-+static REPORT_HOOK: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex::new(None);
-+
-+pub fn note_report_held() {
-+	REPORT_HELD.store(true, Ordering::SeqCst);
-+	let hook = REPORT_HOOK.lock().expect("report hook").clone();
-+	if let Some(hook) = hook {
-+		hook();
-+	}
-+}
-+
-+pub fn report_held() -> bool {
-+	REPORT_HELD.load(Ordering::SeqCst)
-+}
-+
-+pub fn clear_report_held() {
-+	REPORT_HELD.store(false, Ordering::SeqCst);
-+}
-+
-+pub fn set_report_hook(hook: Arc<dyn Fn() + Send + Sync>) {
-+	*REPORT_HOOK.lock().expect("report hook") = Some(hook);
-+}
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/src/slots.rs /tmp/moq-runtime/rs/moq-relay/src/slots.rs
---- a/rs/moq-relay/src/slots.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/rs/moq-relay/src/slots.rs	2026-12-01 01:39:36.190982932 -0800
-@@ -0,0 +1,105 @@
-+//! Scratch session slots. One live setup or session per owner, up to the cap.
-+//! Not a payload meter. The guard is reserved after a verified grant and dropped
-+//! on every exit before SETUP OK, and when supervision ends.
-+
-+use std::collections::HashMap;
-+use std::sync::atomic::{AtomicUsize, Ordering};
-+use std::sync::{Arc, Mutex};
-+
-+/// Whether the setup select includes the test gate. False unless `spike-fixture` is on.
-+pub fn hold_enabled() -> bool {
-+	false
-+}
-+
-+
-+
-+/// Owner segment of a verified root. Protected `t/<owner>/<room>` and open
-+/// `t/<owner>/~open/<room>` are the same owner. Anything else is not a tenant root.
-+///
-+/// This is string extraction only. It does not check a 32-byte base58 owner and it
-+/// does not verify a JWT. Callers that pass `t/alice/...` are a simulation.
-+pub fn canonical_owner(root: &str) -> Option<String> {
-+	let parts: Vec<&str> = root.split('/').filter(|part| !part.is_empty()).collect();
-+	// A wider protected root still bills the owner segment. Open is exactly four
-+	// parts. Anything else, including `t/~open/...` and a root with no room, is closed.
-+	let owner = match parts.as_slice() {
-+		["t", owner, _room] if *owner != "~open" => *owner,
-+		["t", owner, "~open", _room] if *owner != "~open" => *owner,
-+		["t", owner, mid, _, ..] if *owner != "~open" && *mid != "~open" => *owner,
-+		_ => return None,
-+	};
-+	if owner.is_empty() {
-+		None
-+	} else {
-+		Some(owner.to_string())
-+	}
-+}
-+
-+pub struct Slots {
-+	max: AtomicUsize,
-+	owners: Mutex<HashMap<String, usize>>,
-+}
-+
-+impl Slots {
-+	pub fn from_env() -> Arc<Self> {
-+		let max = std::env::var("MOQ_RELAY_SPIKE_SLOTS")
-+			.ok()
-+			.and_then(|raw| raw.parse().ok())
-+			.unwrap_or(usize::MAX);
-+		Arc::new(Self {
-+			max: AtomicUsize::new(max),
-+			owners: Mutex::new(HashMap::new()),
-+		})
-+	}
-+
-+	pub fn set_max(&self, max: usize) {
-+		self.max.store(max, Ordering::SeqCst);
-+	}
-+
-+	pub fn reserve(self: &Arc<Self>, owner: String) -> Result<Guard, ()> {
-+		let mut owners = self.owners.lock().expect("slots");
-+		let count = owners.entry(owner.clone()).or_default();
-+		if *count >= self.max.load(Ordering::SeqCst) {
-+			return Err(());
-+		}
-+		*count += 1;
-+		Ok(Guard { slots: Arc::clone(self), owner, held: true })
-+	}
-+
-+	pub fn count(&self, owner: &str) -> usize {
-+		self.owners.lock().expect("slots").get(owner).copied().unwrap_or(0)
-+	}
-+}
-+
-+/// Owns one reserved owner slot until dropped.
-+pub struct Guard {
-+	slots: Arc<Slots>,
-+	owner: String,
-+	held: bool,
-+}
-+
-+impl Drop for Guard {
-+	fn drop(&mut self) {
-+		if !self.held {
-+			return;
-+		}
-+		self.held = false;
-+		let mut owners = self.slots.owners.lock().expect("slots");
-+		if let Some(count) = owners.get_mut(&self.owner) {
-+			*count = count.saturating_sub(1);
-+		}
-+	}
-+}
-+
-+static LIVE: std::sync::OnceLock<std::sync::Weak<Slots>> = std::sync::OnceLock::new();
-+static LIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
-+
-+pub fn publish(slots: &Arc<Slots>) {
-+	let _ = LIVE.set(Arc::downgrade(slots));
-+	LIVE_COUNT.fetch_add(1, Ordering::SeqCst);
-+}
-+
-+/// Live slot count for an owner on the published table.
-+pub fn count(owner: &str) -> usize {
-+	LIVE.get().and_then(|weak| weak.upgrade()).map(|slots| slots.count(owner)).unwrap_or(0)
-+}
-diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/tests/integration/auth_lifetime.rs /tmp/moq-runtime/rs/moq-relay/tests/integration/auth_lifetime.rs
---- a/rs/moq-relay/tests/integration/auth_lifetime.rs	2026-12-01 01:32:44.419255094 -0800
-+++ b/rs/moq-relay/tests/integration/auth_lifetime.rs	2026-12-01 01:32:45.352775060 -0800
-@@ -1255,6 +1255,7 @@
+diff --git a/rs/moq-relay/tests/integration/auth_lifetime.rs b/rs/moq-relay/tests/integration/auth_lifetime.rs
+index fa0f003..33a66fd 100644
+--- a/rs/moq-relay/tests/integration/auth_lifetime.rs
++++ b/rs/moq-relay/tests/integration/auth_lifetime.rs
+@@ -1255,6 +1255,7 @@ async fn the_drain_waits_for_a_closed_session_to_report_its_end() {
  			lease,
  			observer.serve(),
  			Some(registration),
@@ -4079,7 +3493,7 @@ diff -ruN -x .git -x target /tmp/moq-base/rs/moq-relay/tests/integration/auth_li
  		)));
  	}
  	let tally = observer.changed().await;
-@@ -1692,6 +1693,7 @@
+@@ -1692,6 +1693,7 @@ async fn closes_at_expires(clock: &kio::clock::Installed, consumer: moq_auth::le
  		lease.expect("admitted"),
  		observer.serve(),
  		Some(registration),

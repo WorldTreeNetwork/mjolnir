@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Fetchable clean-CI recipe for the metering runtime patch.
+# Clean recipe for the metering runtime patch.
 # Does not edit production Cargo, the vendor tree, or the moq pin.
 # Usage: reproduce.sh DEST [--with-tests]
-# DEST is a git checkout. A missing DEST is cloned from MOQ_GIT
-# (default https://github.com/moq-dev/moq). A dirty tree or any HEAD
-# other than the public base is a failure.
+#
+# A missing DEST is created, the public base is fetched by full hash, and
+# HEAD is detached at that commit. An existing checkout that is dirty,
+# untracked, or not that commit is refused before any checkout or patch.
 set -euo pipefail
 
 BASE=4a6f522483168ace392718d68b58a402533c897d
+EXPECT_RUNTIME_SHA=0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070
+EXPECT_OVERLAY_SHA=cba5611f192402eb8a8c94ceb4b17e2244c8e9b3a85659b8f97cdf2f80df569d
+EXPECT_RUNTIME_TREE=414417c3c6e3499ff972e57ca99579f5d074ba0a
+EXPECT_POST_TREE=4f290268c7f6b3405433c903f3527d592759582b
 ROOT=$(cd "$(dirname "$0")" && pwd)
 DEST=${1:?destination checkout}
 WITH_TESTS=0
@@ -18,17 +23,20 @@ elif [ -n "${2:-}" ]; then
   exit 1
 fi
 
-if [ ! -d "$DEST/.git" ]; then
-  git clone "${MOQ_GIT:-https://github.com/moq-dev/moq}" "$DEST"
+if [ ! -e "$DEST" ]; then
+  mkdir -p "$DEST"
+  git -C "$DEST" init -q
+  git -C "$DEST" remote add origin "${MOQ_GIT:-https://github.com/moq-dev/moq}"
+  git -C "$DEST" fetch --depth 1 origin "$BASE"
+  git -C "$DEST" checkout -q --detach FETCH_HEAD
+elif [ ! -d "$DEST/.git" ]; then
+  echo "not a git checkout: $DEST" >&2
+  exit 1
 fi
 
 if [ -n "$(git -C "$DEST" status --porcelain)" ]; then
   echo "dirty tree, refuse: $DEST" >&2
   exit 1
-fi
-
-if ! git -C "$DEST" cat-file -e "${BASE}^{commit}" 2>/dev/null; then
-  git -C "$DEST" fetch --no-tags origin "$BASE"
 fi
 
 HEAD=$(git -C "$DEST" rev-parse HEAD)
@@ -37,11 +45,26 @@ if [ "$HEAD" != "$BASE" ]; then
   exit 1
 fi
 
+hash_of() {
+  sha256sum "$1" | awk '{print $1}'
+}
+
+GOT_RUNTIME=$(hash_of "$ROOT/runtime.patch")
+GOT_OVERLAY=$(hash_of "$ROOT/test-overlay.patch")
+if [ "$GOT_RUNTIME" != "$EXPECT_RUNTIME_SHA" ]; then
+  echo "runtime.patch hash $GOT_RUNTIME" >&2
+  exit 1
+fi
+if [ "$GOT_OVERLAY" != "$EXPECT_OVERLAY_SHA" ]; then
+  echo "test-overlay.patch hash $GOT_OVERLAY" >&2
+  exit 1
+fi
+
 if grep -E '^(---|\+\+\+) .*[ /]rs/moq-webrtc/' "$ROOT/runtime.patch" >/dev/null; then
   echo "runtime.patch touches rs/moq-webrtc" >&2
   exit 1
 fi
-if grep -E '^\+.*hook-spike = |^\+.*spike-fixture = |^\+.*resolving-hold = ' "$ROOT/runtime.patch" >/dev/null; then
+if grep -E '^\+.*(hook-spike|spike-fixture|resolving-hold) = ' "$ROOT/runtime.patch" >/dev/null; then
   echo "runtime.patch adds a scratch feature" >&2
   exit 1
 fi
@@ -51,4 +74,21 @@ if [ "$WITH_TESTS" = 1 ]; then
   patch -d "$DEST" --batch --fuzz=0 -p1 < "$ROOT/test-overlay.patch"
 fi
 
-echo "APPLIED base=$BASE runtime=$(sha256sum "$ROOT/runtime.patch" | awk '{print $1}') tests=$WITH_TESTS"
+if find "$DEST" -name '*.orig' -print | grep -q .; then
+  echo "patch left .orig files" >&2
+  exit 1
+fi
+
+git -C "$DEST" add -A
+TREE=$(git -C "$DEST" write-tree)
+if [ "$WITH_TESTS" = 1 ]; then
+  EXPECT=$EXPECT_POST_TREE
+else
+  EXPECT=$EXPECT_RUNTIME_TREE
+fi
+if [ "$TREE" != "$EXPECT" ]; then
+  echo "tree $TREE is not $EXPECT" >&2
+  exit 1
+fi
+
+echo "APPLIED base=$BASE tree=$TREE runtime=$GOT_RUNTIME tests=$WITH_TESTS"

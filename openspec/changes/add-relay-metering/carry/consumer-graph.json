@@ -1,0 +1,166 @@
+{
+  "packages": [
+    {
+      "name": "hang",
+      "version": "0.21.11",
+      "source": "patched-tree",
+      "manifest": "rs/hang/Cargo.toml"
+    },
+    {
+      "name": "kio",
+      "version": "0.6.2",
+      "source": "patched-tree",
+      "manifest": "rs/kio/Cargo.toml"
+    },
+    {
+      "name": "kio-macros",
+      "version": "0.1.0",
+      "source": "patched-tree",
+      "manifest": "rs/kio/macros/Cargo.toml"
+    },
+    {
+      "name": "moq-auth",
+      "version": "0.2.1",
+      "source": "patched-tree",
+      "manifest": "rs/moq-auth/Cargo.toml"
+    },
+    {
+      "name": "moq-congestion",
+      "version": "0.1.0",
+      "source": "patched-tree",
+      "manifest": "rs/moq-congestion/Cargo.toml"
+    },
+    {
+      "name": "moq-crypto",
+      "version": "0.0.11",
+      "source": "patched-tree",
+      "manifest": "rs/moq-crypto/Cargo.toml"
+    },
+    {
+      "name": "moq-json",
+      "version": "0.5.8",
+      "source": "patched-tree",
+      "manifest": "rs/moq-json/Cargo.toml"
+    },
+    {
+      "name": "moq-loc",
+      "version": "0.2.19",
+      "source": "patched-tree",
+      "manifest": "rs/moq-loc/Cargo.toml"
+    },
+    {
+      "name": "moq-msf",
+      "version": "0.5.1",
+      "source": "patched-tree",
+      "manifest": "rs/moq-msf/Cargo.toml"
+    },
+    {
+      "name": "moq-mux",
+      "version": "0.10.11",
+      "source": "patched-tree",
+      "manifest": "rs/moq-mux/Cargo.toml"
+    },
+    {
+      "name": "moq-net",
+      "version": "0.3.10",
+      "source": "patched-tree",
+      "manifest": "rs/moq-net/Cargo.toml"
+    },
+    {
+      "name": "moq-pattern",
+      "version": "0.1.2",
+      "source": "patched-tree",
+      "manifest": "rs/moq-pattern/Cargo.toml"
+    },
+    {
+      "name": "moq-quic",
+      "version": "0.1.0",
+      "source": "patched-tree",
+      "manifest": "rs/moq-quic/Cargo.toml"
+    },
+    {
+      "name": "moq-relay",
+      "version": "0.17.2",
+      "source": "patched-tree",
+      "manifest": "rs/moq-relay/Cargo.toml"
+    },
+    {
+      "name": "moq-sock",
+      "version": "0.2.0",
+      "source": "patched-tree",
+      "manifest": "rs/moq-sock/Cargo.toml"
+    },
+    {
+      "name": "moq-stats",
+      "version": "0.2.12",
+      "source": "patched-tree",
+      "manifest": "rs/moq-stats/Cargo.toml"
+    },
+    {
+      "name": "moq-tokio",
+      "version": "0.19.23",
+      "source": "patched-tree",
+      "manifest": "rs/moq-tokio/Cargo.toml"
+    },
+    {
+      "name": "moq-uring",
+      "version": "0.0.12",
+      "source": "patched-tree",
+      "manifest": "rs/moq-uring/Cargo.toml"
+    },
+    {
+      "name": "qmux",
+      "version": "0.7.0",
+      "source": "patched-tree",
+      "manifest": "rs/qmux/Cargo.toml"
+    },
+    {
+      "name": "moq-webrtc",
+      "version": "0.3.12",
+      "source": "vendor",
+      "manifest": "native/vendor/moq-webrtc/Cargo.toml"
+    },
+    {
+      "name": "iroh-live",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "iroh-live-node",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "moq-ext-access",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "moq-ext-adaptive",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "moq-ext-json",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "moq-transport-iroh",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "iroh",
+      "version": "1.5.0",
+      "source": "registry"
+    }
+  ],
+  "note": "Paths are relative to the patched public tree or the repo. No absolute author paths."
+}
