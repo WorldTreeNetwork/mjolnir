@@ -1,0 +1,38 @@
+diff --git a/rs/moq-net/src/lite/publisher.rs b/rs/moq-net/src/lite/publisher.rs
+index 76ef10553..c984b7cf7 100644
+--- a/rs/moq-net/src/lite/publisher.rs
++++ b/rs/moq-net/src/lite/publisher.rs
+@@ -7971,14 +7971,32 @@ mod serve_group_test {
+ 	fn datagram_send(version: Version, session: SinkSession) -> DatagramSend {
+ 		let session = crate::driver::Transport::new(session);
+ 		let group = session.send_group(crate::priority::group(3, 0));
++		let stats = crate::stats::Scope::default();
++		// This helper has no Shared. The handoff id is alloc_handoff's next id,
++		// which starts at 1, so it is not the absent id 0. request is this
++		// struct's subscribe id. side is cfg-test so the row is not a relay
++		// egress handoff. dialer false and an empty peer record that this
++		// helper has no client flag and no peer node.
++		#[cfg(feature = "spike-fixture")]
++		let handoff = crate::datagram_compose::alloc_handoff(crate::datagram_compose::Built {
++			request: 0,
++			path: stats.spike_path(),
++			side: "cfg-test",
++			tracked: stats.is_tagged(),
++			dialer: false,
++			peer: String::new(),
++			conn: format!("{:?}", session.address()),
++		});
+ 		DatagramSend {
+ 			session,
++			#[cfg(feature = "spike-fixture")]
++			handoff,
+ 			id: 0,
+ 			version,
+ 			stamp: Stamp::new(version, Some(crate::Timescale::MILLI)).unwrap(),
+ 			publisher: 0,
+ 			group,
+-			stats: crate::stats::Scope::default(),
++			stats,
+ 		}
+ 	}
+ 

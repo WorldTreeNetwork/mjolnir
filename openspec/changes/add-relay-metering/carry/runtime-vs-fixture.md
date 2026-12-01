@@ -43,7 +43,7 @@ The moq surface a carry may expose, all crate-level and off unless the relay cal
 - setup admit callback returning a guard that `supervise` or Iroh `run` drops
 - existing `Error::Cancel` and `Error::Unauthorized`
 
-`iroh-live` stays `747b1bd`. The relay manifest says `iroh` caret `1.4.1`. The lock resolves registry `iroh` 1.5.0 (since `26e74f41`). Keep that resolution. Do not downgrade. `moq-transport-iroh` ignores `SendOptions`. That is an adapter limit, not a second meter. The scratch closure resolves registry `iroh` 1.5.0. The established loopback fixture is the transport check for that resolution, and it is not a public-network proof. This send-back did not re-run that fixture: a `--tests` build of the frozen postimage with `async,spike-fixture` stops on `DatagramSend` missing `handoff`.
+`iroh-live` stays `747b1bd`. The relay manifest says `iroh` caret `1.4.1`. The lock resolves registry `iroh` 1.5.0 (since `26e74f41`). Keep that resolution. Do not downgrade. `moq-transport-iroh` ignores `SendOptions`. That is an adapter limit, not a second meter. The scratch closure resolves registry `iroh` 1.5.0. The established loopback fixture is the transport check for that resolution, and it is not a public-network proof. The unrepaired postimage fails `--tests` with `async,spike-fixture` because `fn datagram_send` omits `handoff`. `repair-test-overlay.patch` fills that cfg(test) field through `alloc_handoff`. The loopback was not re-run: the Framework host did not answer SSH.
 
 ## Crate identity
 
