@@ -6,6 +6,7 @@
 
 # Rust
 native/*/target/
+native/.moq-carry/
 native/target/
 *.rlib
 

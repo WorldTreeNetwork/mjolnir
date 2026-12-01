@@ -41,6 +41,31 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 x509-parser = "0.16"
 
+# Accepted carry: public base 4a6f52248 plus carry/runtime.patch
+# (SHA-256 0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070,
+# tree 414417c3c6e3499ff972e57ca99579f5d074ba0a). moq-carry.sh materializes
+# that tree at native/.moq-carry, outside this workspace. moq-webrtc is not in this table.
+[patch."https://github.com/moq-dev/moq"]
+hang = { path = "../.moq-carry/rs/hang" }
+kio = { path = "../.moq-carry/rs/kio" }
+kio-macros = { path = "../.moq-carry/rs/kio/macros" }
+moq-auth = { path = "../.moq-carry/rs/moq-auth" }
+moq-congestion = { path = "../.moq-carry/rs/moq-congestion" }
+moq-crypto = { path = "../.moq-carry/rs/moq-crypto" }
+moq-json = { path = "../.moq-carry/rs/moq-json" }
+moq-loc = { path = "../.moq-carry/rs/moq-loc" }
+moq-msf = { path = "../.moq-carry/rs/moq-msf" }
+moq-mux = { path = "../.moq-carry/rs/moq-mux" }
+moq-net = { path = "../.moq-carry/rs/moq-net" }
+moq-pattern = { path = "../.moq-carry/rs/moq-pattern" }
+moq-quic = { path = "../.moq-carry/rs/moq-quic" }
+moq-relay = { path = "../.moq-carry/rs/moq-relay" }
+moq-sock = { path = "../.moq-carry/rs/moq-sock" }
+moq-stats = { path = "../.moq-carry/rs/moq-stats" }
+moq-tokio = { path = "../.moq-carry/rs/moq-tokio" }
+moq-uring = { path = "../.moq-carry/rs/moq-uring" }
+qmux = { path = "../.moq-carry/rs/qmux" }
+
 [dev-dependencies]
 iroh-live = { git = "https://github.com/n0-computer/iroh-live", rev = "747b1bd" }
 rcgen = "0.13"

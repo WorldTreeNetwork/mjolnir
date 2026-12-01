@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod admission;
+mod owner_book;
 #[cfg(test)]
 mod assess_tenant;
 mod iroh_sessions;
@@ -25,6 +26,7 @@ use x509_parser::prelude::*;
 pub const DEFAULT_MAX_TTL: Duration = Duration::from_secs(3600);
 
 pub use admission::{Admission, Limits, Mode};
+pub use owner_book::OwnerBook;
 pub use iroh_sessions::IrohSessions;
 
 #[derive(Debug)]

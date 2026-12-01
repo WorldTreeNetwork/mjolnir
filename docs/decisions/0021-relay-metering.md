@@ -1,6 +1,6 @@
 # ADR 0021 — Relay tenant limits
 
-**Status:** Proposed. Contract only. No relay product, no production pin move, no deploy.
+**Status:** Proposed. Parent activated the carry closure and the default-off owner-book core after review `7fb9b922`. Payload enforcement, export, and deploy are not started. `mint_iroh` stays the partial phase.
 **Date:** 2026-11-28
 **Change:** [`add-relay-metering`](../../openspec/changes/add-relay-metering/proposal.md)
 **Node:** `mjolnir-rurh.4`
