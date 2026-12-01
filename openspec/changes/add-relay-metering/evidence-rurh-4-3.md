@@ -45,3 +45,25 @@ untouched) were on the N0 variant. Five clean runs on loopback is consistent
 with a public-path cause, but it is not proof, and no root cause is asserted.
 The 5-run sample cannot exclude a lower-rate failure here. The issue stays open
 for parent review.
+
+## Re-test on `234164f1` (parent fix: stop the denied node before releasing the incumbent)
+
+Review of `6e09ed26` found the denied second node stayed alive and auto-retrying,
+so it could race the explicit reconnect for the slot freed by closing the first
+session. `234164f1` names `second_node` and awaits `second_node.shutdown()` right
+after the denial checks, before the other-owner dial and before the incumbent closes.
+
+- Test file sha256 `71bc5cf4908c3a901e4ec0a68e0bc1c8a7a71fba7991be6b5702a23127b1f27f`
+  (confirmed on Framework after sync and again in the build log).
+- Framework `dorje@100.121.90.25`, rustc 1.98.1, `/tmp/moq-hook-target`, own
+  workspace `/tmp/mj-rurh43`, slot free (no cargo/rustc running, load ~2.7).
+- Carry prepared by `moq-carry.sh` before Cargo: tree `205fc771`, lock `449efdac`,
+  `iroh=1.5.0 iroh-live=747b1bd`. Source manifest `e28a161b…08fe`.
+  The test was recompiled (`Compiling mjolnir-relay`) before the runs.
+- `cargo test --locked --test iroh_session_cap`, 3 of 3 pass, 3.31 to 3.33 s:
+  `/tmp/mj-rurh43/logs/head-cap{1,2,3}-*.log`.
+- Not re-run: rustc 1.95 (earlier logs cover it) and the wider suite. The
+  earlier `loop-cap*`, `mutant-cap2`, `rel-*` logs are kept.
+
+Still not claimed: the cause of the five N0-era failures. This fix removes one
+race the loopback test itself had; three clean runs do not size a failure rate.
