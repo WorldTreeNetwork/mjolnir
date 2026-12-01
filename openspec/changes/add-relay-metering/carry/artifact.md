@@ -105,13 +105,19 @@ cargo test -p moq-net --offline --locked --lib --features async writer_drop_park
 cargo test -p moq-relay --offline --locked --lib setup_hold_lasts_through_the_end_report -- --test-threads=1
 ```
 
-`WRITER_STATUS=0` `2026-12-01T17:23:12Z`–`17:23:23Z` (1 passed, 3321 filtered). Unacked drop parks 32. Delivered ack settles 32. Reserved equals settled plus released plus debt. `HOLD_STATUS=0` `17:23:23Z`–`17:24:42Z` (1 passed, 325 filtered, no extra feature). The hold flag is false before `supervise` and true after the end report. Owner reason is `Refused`.
+`WRITER_STATUS=0` `2026-12-01T17:23:12Z`–`17:23:23Z` (1 passed, 3321 filtered). Unacked drop parks 32. Delivered ack settles 32. Reserved equals settled plus released plus debt. `HOLD_STATUS=0` `17:23:23Z`–`17:24:42Z` (1 passed, 325 filtered, no extra feature) only checks a flag around `supervise`. It does not show the hold still alive while `reported.await` is pending. Owner reason is `Refused`.
+
+## Review 932f52c6
+
+`consumer-graph.sh`, `iroh-loopback.sh`, and `wt-compile.sh` materialize the declared Git trees into a fresh scratch and refuse source-affecting dirt before that copy. Moq must match its index, including untracked files. Relay and vendor must match HEAD, including staged and untracked files. Copied blobs are checked with `git hash-object` against `git ls-tree`. `graph_paths.py` classifies only the exact resolved moq, vendor, and relay roots. `/foreign/vendor/moq-webrtc` and `/foreign/mjolnir_relay` are rejected. Moq ids are relative to the supplied root. Local `source-gate-checks.sh` returned `SOURCE_GATE_CHECKS=0` and `GRAPH_PATH_CHECKS=0` for unstaged Rust, staged vendor, staged relay, untracked source, and those foreign paths. No new `cargo metadata` run. Lock `449efdac` stays.
+
+`runtime-r4-test.patch` SHA-256 `944cf6e5ef8dfaf4142477067d8b11e9ea80590d1e6c44027181e80fef2e8674` replaces only the hold test. Combined tree `521dc9d8a04ad5d71f848c66769f23b06fdfc9a9`. `runtime.patch`, `runtime-r4.patch`, the historical postimage, and the repair tree are unchanged. The test's loopback responder counts the end body, then waits. After the end body is seen, the constructed hold's drop count is 0 and `supervise` is not finished. Releasing the ack drops the hold once. Moving `drop(hold)` above `reported.await` failed: `RED_STATUS=101` `2026-12-01T17:56:08Z`–`17:56:20Z`, panic at refresh.rs:1311, left 1 right 0, 0.02s. Restored tree `521dc9d8`. `HOLD_STATUS=0` `17:56:20Z`–`17:56:26Z`, 1 passed, 0.02s, 325 filtered. No global report hook. Production pin and wiring unchanged. Not artifact acceptance.
 
 ```
 cargo test --offline --locked --no-run --test datagram_compose --features spike-fixture
 ```
 
-`wt-compile.sh` on tree `c107fb07`, fixture `726670e0406c87f71944973cfbc4c12d5b5d7bb162f227e9549d4441cf57c4d2`, lock `449efdac`, `test-consumer.patch` `3ce7069d`. `WT_STATUS=0` `2026-12-01T17:27:41Z`–`17:29:01Z`. Finished in 1m 19s. Binary `datagram_compose-ebe29cbb8bde5453`. The lock hash was unchanged after the `[[test]]` entry. The test was not run. Iroh was not rerun. The successful raw log is [`loopback-2026-12-01-ok.log`](loopback-2026-12-01-ok.log). The host copy had already been removed at the previous slot release. Production pin and wiring stayed unchanged. This is not artifact acceptance. `owner_book` is not started.
+`wt-compile.sh` on tree `c107fb07`, fixture `726670e0406c87f71944973cfbc4c12d5b5d7bb162f227e9549d4441cf57c4d2`, lock `449efdac`, `test-consumer.patch` `3ce7069d`. `WT_STATUS=0` `2026-12-01T17:27:41Z`–`17:29:01Z`. Finished in 1m 19s. Binary `datagram_compose-ebe29cbb8bde5453`. The lock hash was unchanged after the `[[test]]` entry. The test was not run. Iroh was not rerun. The stored success file [`loopback-2026-12-01-ok.log`](loopback-2026-12-01-ok.log) is an unverified reconstructed summary, not an authenticated raw tee. It was not rerun. The host copy had already been removed at the previous slot release. Production pin and wiring stayed unchanged. This is not artifact acceptance. `owner_book` is not started.
 
 ## Counts
 

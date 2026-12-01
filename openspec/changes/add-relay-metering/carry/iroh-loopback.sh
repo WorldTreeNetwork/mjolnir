@@ -39,19 +39,11 @@ if [ "$lock_sha" != "$EXPECT_LOCK_SHA" ]; then
   echo "consumer.lock $lock_sha" >&2
   exit 1
 fi
-moq_tree=$(git -C "$MOQ" write-tree)
-relay_tree=$(git -C "$(git -C "$RELAY" rev-parse --show-toplevel)" rev-parse "HEAD:$(git -C "$RELAY" rev-parse --show-prefix | sed 's|/$||')")
-vendor_tree=$(git -C "$(git -C "$VENDOR" rev-parse --show-toplevel)" rev-parse "HEAD:$(git -C "$VENDOR" rev-parse --show-prefix | sed 's|/$||')")
-if [ "$moq_tree" != "$EXPECT_MOQ_TREE" ] || [ "$relay_tree" != "$EXPECT_RELAY_TREE" ] || [ "$vendor_tree" != "$EXPECT_VENDOR_TREE" ]; then
-  echo "input trees moq=$moq_tree relay=$relay_tree vendor=$vendor_tree" >&2
-  exit 1
-fi
-
-mkdir -p "$SHIFT/native/vendor"
-cp -a "$RELAY" "$SHIFT/native/mjolnir_relay"
-cp -a "$VENDOR" "$SHIFT/native/vendor/moq-webrtc"
-rm -rf "$SHIFT/native/mjolnir_relay/target" "$SHIFT/native/vendor/moq-webrtc/target"
-find "$SHIFT" -name .git -prune -exec rm -rf {} +
+# shellcheck source=source-gate.sh
+source "$ROOT/source-gate.sh"
+materialize_declared "$MOQ" "$RELAY" "$VENDOR" "$SHIFT" \
+  "$EXPECT_MOQ_TREE" "$EXPECT_RELAY_TREE" "$EXPECT_VENDOR_TREE"
+MOQ=$MOQ_CONSUMED
 
 patch -d "$SHIFT/native/mjolnir_relay" --batch --fuzz=0 -p1 < "$ROOT/test-consumer.patch"
 

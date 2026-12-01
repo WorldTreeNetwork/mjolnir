@@ -1,0 +1,165 @@
+--- a/rs/moq-relay/src/auth/refresh.rs
++++ b/rs/moq-relay/src/auth/refresh.rs
+@@ -1190,46 +1190,141 @@
+ 		assert_eq!(owner.closed().await.0, lease::Reason::Refused);
+ 	}
+ 
+-	struct LiveHold(std::sync::Arc<std::sync::atomic::AtomicBool>);
++	struct LiveHold(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+ 
+ 	impl crate::setup_hold::SetupHold for LiveHold {}
+ 
+ 	impl Drop for LiveHold {
+ 		fn drop(&mut self) {
+-			self.0.store(true, std::sync::atomic::Ordering::SeqCst);
++			self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+ 		}
+ 	}
+ 
+-	/// The setup guard is still held when supervise starts, and dropped only when
+-	/// supervise returns. That return is after `reported.await`. No report-pause hook.
++	/// Loopback auth server. Connect returns a grant. End waits on `release`.
++	/// `seen` becomes 1 once the end body is in hand and before the ack.
++	async fn hold_end_report(
++		grant_json: String,
++	) -> (
++		String,
++		std::sync::Arc<tokio::sync::Semaphore>,
++		std::sync::Arc<std::sync::atomic::AtomicUsize>,
++	) {
++		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++		let port = listener.local_addr().unwrap().port();
++		let release = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
++		let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
++		let gate = release.clone();
++		let arrived = seen.clone();
++		tokio::spawn(async move {
++			loop {
++				let Ok((mut sock, _)) = listener.accept().await else { break };
++				let gate = gate.clone();
++				let arrived = arrived.clone();
++				let grant_json = grant_json.clone();
++				tokio::spawn(async move {
++					use tokio::io::{AsyncReadExt, AsyncWriteExt};
++					let mut buf = Vec::new();
++					let mut tmp = [0u8; 4096];
++					let header_end = loop {
++						let n = sock.read(&mut tmp).await.unwrap();
++						if n == 0 { return; }
++						buf.extend_from_slice(&tmp[..n]);
++						if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
++							break i + 4;
++						}
++					};
++					let headers = String::from_utf8_lossy(&buf[..header_end]);
++					let len = headers.lines().find_map(|line| {
++						let (name, value) = line.split_once(':')?;
++						if name.eq_ignore_ascii_case("content-length") {
++							value.trim().parse::<usize>().ok()
++						} else {
++							None
++						}
++					}).unwrap_or(0);
++					while buf.len() < header_end + len {
++						let n = sock.read(&mut tmp).await.unwrap();
++						if n == 0 { return; }
++						buf.extend_from_slice(&tmp[..n]);
++					}
++					let body = &buf[header_end..header_end + len];
++					let end_event = b"\"event\":\"end\"";
++					let payload = if body.windows(end_event.len()).any(|w| w == end_event) {
++						arrived.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
++						let _permit = gate.acquire().await.unwrap();
++						b"{}".to_vec()
++					} else {
++						grant_json.into_bytes()
++					};
++					let head = format!(
++						"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
++						payload.len()
++					);
++					sock.write_all(head.as_bytes()).await.unwrap();
++					sock.write_all(&payload).await.unwrap();
++				});
++			}
++		});
++		(format!("http://127.0.0.1:{port}/"), release, seen)
++	}
++
++	/// The constructed hold stays alive while `reported.await` is pending, then drops once.
++	/// No global report hook. An early `drop(hold)` fails the pending assertion.
+ 	#[tokio::test(start_paused = true)]
+ 	async fn setup_hold_lasts_through_the_end_report() {
+-		let clock = manual();
+-		let (replacement, consumer) = lease::Producer::new(grant("a/**", 3000));
+-		let (owner, _registry, client, session, lease, _token) = renewed(&clock, consumer).await;
+-		let dropped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+-		replacement.revoke(lease::Reason::Refused);
++		let _clock = manual();
++		let mut grant = grant("a/**", 3000);
++		grant.revalidate = None;
++		let (url, release, seen) = hold_end_report(serde_json::to_string(&grant).unwrap()).await;
++		let auth = moq_auth::Client::new(url.parse().unwrap(), None).unwrap();
++		let request = moq_auth::Request::new("relay-1", moq_auth::Transport::Quic, "/room");
++		let consumer = auth.connect(request).await.unwrap();
++		let registry = moq_net::stats::Registry::new(Default::default());
++		let stats = registry
++			.tier(moq_net::stats::Tier::default())
++			.session(moq_net::stats::SessionInfo::new(moq_net::Path::from_static("room")));
++		let lease = crate::auth::Lease::new("/room", consumer).unwrap().with_stats(stats);
++		let (client, session, lease) = connect(lease).await;
+ 		client.abort(moq_net::Error::Cancel);
+ 		session.closed().await;
+-		assert!(
+-			!dropped.load(std::sync::atomic::Ordering::SeqCst),
+-			"the hold is not dropped before supervise"
+-		);
+-		let hold: Box<dyn crate::setup_hold::SetupHold> = Box::new(LiveHold(dropped.clone()));
+-		let supervised = crate::connection::supervise(
++
++		let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
++		let hold: Box<dyn crate::setup_hold::SetupHold> = Box::new(LiveHold(drops.clone()));
++		let supervised = tokio::spawn(crate::connection::supervise(
+ 			session,
+ 			lease,
+ 			crate::shutdown::Observer::disabled().serve(),
+ 			None,
+ 			hold,
+-		)
+-		.await;
+-		assert!(supervised.is_err());
++		));
++		for _ in 0..64 {
++			if seen.load(std::sync::atomic::Ordering::SeqCst) == 1 {
++				break;
++			}
++			tokio::task::yield_now().await;
++		}
++		assert_eq!(
++			seen.load(std::sync::atomic::Ordering::SeqCst),
++			1,
++			"the end report never reached the test responder"
++		);
++		assert_eq!(
++			drops.load(std::sync::atomic::Ordering::SeqCst),
++			0,
++			"the hold dropped while the end report was still pending"
++		);
+ 		assert!(
+-			dropped.load(std::sync::atomic::Ordering::SeqCst),
+-			"supervise dropped the hold after the end report"
++			!supervised.is_finished(),
++			"supervise returned before the end report was acknowledged"
+ 		);
+-		assert_eq!(owner.closed().await.0, lease::Reason::Refused);
++		release.add_permits(1);
++		let supervised = supervised.await.unwrap();
++		assert!(supervised.is_err());
++		assert_eq!(
++			drops.load(std::sync::atomic::Ordering::SeqCst),
++			1,
++			"the hold drops once, after the end report"
++		);
+ 	}
+ 
+ 	#[tokio::test(start_paused = true)]
