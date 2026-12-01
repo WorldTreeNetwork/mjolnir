@@ -1,0 +1,64 @@
+# Product relay export review: 28bd2d0d
+
+Disposition: **SEND-BACK**, relay export stage only. Exact target `28bd2d0d566a66255ad7dd26cb27775eeab65717`; accepted contract `design.md:172–182` and carry contract; enforcement `13f96fd5` accepted by `51fa5b66` remains accepted. Reader: user-designated fresh Codex review sub-agent. No product edits, deployment, enablement, delegates, issue closure, or full-gate acceptance. Mint snapshots are explicitly next scope, not a finding here.
+
+## R1 — P1: the actual construction and completed-buffer allocations exceed 16 MiB
+
+`export.rs:167–250` counts vector lengths and string lengths, not capacities. `copy_rows` grows `Vec<RoomCopy>` geometrically (`owner_book.rs:1043–1055`); the encoder grows pack strings, retains all packs while producing final strings, and grows each final header/string again. The copied structs, spare container storage, old/new encoded representations, and temporary JSON values coexist. Checking `copied + encoded` after allocation does not enforce the accepted hard construction budget.
+
+Independent allocator probe, using the exact shipped 4096-owner × 64-root saturation case (200-byte control-character roots), measured **20,673,364 bytes of additional peak live Rust allocations** during `construct`, excluding the already allocated book. It returned success with `accounted=11,450,290`, `encoded=8,967,514`. The returned lines' **String capacities alone total 17,932,738 bytes**, already above 16,777,216 before vector overhead. These are allocation-request sizes, not RSS or allocator metadata; allocator overhead would add more. Thus this is neither a conservative estimate nor merely fixed serializer overhead. Queuing these snapshots also invalidates the claimed four-budget bound.
+
+Repair must budget actual owned/container capacities and simultaneous encoding representations before growth, with an independently measured peak guard. Preserve every owner summary; omit room detail before exceeding the bound. The max-width owner-item test passes its logical 1 KiB reservation, but does not establish allocation usage for its section.
+
+## R2 — P1: write timeouts do not bound process shutdown; cancellation can orphan a writer
+
+`export.rs:382–409` uses `spawn_blocking` for synchronous writes. Timing out retains the handle but cannot stop the write. Tokio runtime teardown still waits for that blocking task. `StdoutSink` holds the process stdout lock throughout a blocked write (`export.rs:282–289`); ordinary tracing on stdout can then block too, including the final log at `main.rs:292`. The five-second future deadline is not an exit bound.
+
+Independent real-StdoutSink subprocess probe: 16 escaped 4096-byte roots, stdout connected to an unread pipe, final-export deadline 200 ms. Stderr printed `FINAL_RETURNED sent=false`, but runtime teardown never returned before the external two-second watchdog killed the subprocess. A finite 500 ms fake sink also made runtime drop wait roughly 472 ms after the bounded async attempts had already returned. A permanently blocked sink has no finite wait bound.
+
+There is a second ownership hole: cancellation of `transmit` while awaiting its local handle detaches that task before it reaches `self.stuck`. `final_export`'s outer timeout does exactly this when construction consumes part of the deadline: it computes `left` before awaiting `build` (`export.rs:471–475`). A deterministic probe occupied both blocking workers for 100 ms, then requested a 200 ms final export with a 500 ms sink. The outer deadline returned with one active writer; the subsequent transmit started another: **maximum simultaneous writers = 2**. Each failed snapshot counted once in this probe, but the single-writer invariant failed.
+
+Production additionally drops both periodic JoinHandles (`main.rs:253–258`) and calls final export immediately after cancellation (`285–291`). Cancellation only stops the builder at its next loop boundary; an in-flight build still enqueues. This contradicts `final_export`'s “after the periodic tasks stopped” precondition. Periodic and final construction can overlap, pending snapshots can arrive after final draining, and such unsent snapshots are not covered by the failure-count proof. The shipped periodic/final test explicitly joins both tasks, so it does not test production shutdown wiring.
+
+Repair the output ownership/cancellation design and join/quiesce periodic work within the overall shutdown policy. A timeout around uncancellable blocking stdout is insufficient. Test actual runtime/process exit, cancellation during build/write, shared stdout blockage, task completion, and exactly-once failure accounting for every discarded snapshot. Best effort permits losing an export, not an unbounded exit hold or an unowned writer.
+
+## R3 — P1: exported process generations can repeat after persistence failure
+
+`export.rs:254–274` ignores state-read failures, treats corrupt/exhausted state as absent, and returns the new generation even if saving fails. It uses wall-clock milliseconds as a uniqueness fallback. A valid stored generation `18446744073709550000` plus a directory at `owner-book-generation.tmp` deterministically makes writes fail: two successive calls both return **18446744073709550001**. A read-only state directory has the same stale-record mechanism. Both restarted books begin snapshot IDs at 1, so a consumer can merge unrelated processes under the same identity or deduplicate away legitimate data.
+
+Concurrent starts also perform unlocked read/increment/write and share one temporary pathname; no interprocess serialization prevents equal generations or replacement races. A simple independent 64-process run happened to return 64 distinct values; that run is not evidence of safety for the unsynchronized interleaving. No file or directory fsync makes rename crash-durable. Corrupt-record/clock fallback can regress or repeat identity after a rollback or rapid restart. The shipped corrupt-record test only checks `third >= first`, explicitly allowing reuse, and deliberately accepts regression after `u64::MAX`.
+
+Repair must guarantee distinct process identities under the supported crash/concurrency model, or refuse exporting when that guarantee cannot be established; warnings followed by reusing an identity do not meet the contract. Exercise failed reads/writes, corrupt/exhausted state, concurrent startup, and crash persistence. Default-off must retain the current absence of generation-file access.
+
+## R4 — P2: assembler byte limit is not its claimed memory bound
+
+`export.rs:555–558,609–611` parses arbitrary JSON into `Value`, clones arrays, and extends retained `Vec<Value>` before any decoded/container budget. The cumulative byte guard counts input characters only. Many tiny JSON values expand substantially in memory, and parsing plus cloning duplicates them.
+
+Independent probe: one **2,000,107-byte** valid-header batch with one million numeric owner entries is accepted as pending. It retains **32,000,002 additional allocated bytes**, with a **97,555,136-byte peak**, despite the claimed 16 MiB assembler memory bound. This is a reference consumer exposure, not a relay network-input exploit. Limit decoded item counts/types and actual storage, and avoid whole-array duplication before accepting a batch. The existing finite encoded/count limits do prevent literally infinite growth; they do not establish the documented cap.
+
+## R5 — P2: malformed batch shapes silently become an authoritative empty snapshot
+
+`export.rs:609` maps a missing or non-array `owners`/`rooms` field to an empty array. A batch with `owners:"lost", rooms:false`, followed by a matching final marker with owner/room counts zero, is accepted as a complete snapshot. The independent probe reproduced this without panic. The `units` field is not required/validated, and final-line owner/room payloads are ignored. Arbitrary non-object entries also pass count checking (as in R4).
+
+Reject malformed schema/field types and misplaced payload before treating a sequence as complete. Validate the expected byte units and row shape. Continue rejecting missing/duplicate/mixed batches and wrong marker counts. This is format/completeness validation, **not** a request for cryptographic tamper resistance: matching metadata and counts do not authenticate content, and a deliberate rewrite preserving shape/counts is outside that claim.
+
+## Verified portions and scope
+
+- Copying owner, occupied root (including inactive), retained and process aggregates happens under one book mutex; JSON encoding happens after release. No export mutation of byte counters, debt, residues, or live receipts was found. The shipped conservation/live-receipt test passes.
+- All-owner iteration and the logical maximum-width owner summary check pass. Root strings are bounded by the accepted book and escaping/UTF-8 tests pass. Room omission counts cover refused occupied slots, and slot generations are emitted. R1 concerns real storage accounting, not missing owner rows in that test.
+- Encoded length checks include JSON headers; batches are checked at 32 KiB, well below the 4 MiB contract. The written prefix and newline add 19 bytes beyond JSON. Generated headers have reserve slack; no over-32-KiB framed line was demonstrated. A single stdout lock spans prefix, JSON, newline and flush, so ordinary Rust stdout/tracing writers cannot interleave within one export line. Partial I/O failure remains a partial sequence, and R2 covers the lock's blocking consequence.
+- Normal periodic builds are sequential; the queue keeps two newest pending snapshots, drops oldest, and increments once per drop. Ordinary write-error/timeout paths increment once per failed snapshot and leave book totals intact. These passing paths do not cover shutdown cancellation/unjoined producer work.
+- Snapshot IDs use a checked sequence and fail closed on exhaustion. The valid saved-state sequential generation test passes; R3 limits restart acceptance.
+- The actual startup branch touches generation state only in `Mode::OwnerBook`. Baseline/default-off and `mint_iroh` remain outside this export path. Periodic scheduling starts at 60 seconds with delayed missed ticks. No export-triggered default-off filesystem side effect was found.
+- Assembler checks encoded input bounds, total-batch bound, one generation/id/total tuple, index range, uniqueness, complete coverage, and terminal marker counts; existing partial/mixed/duplicate/unmarked tests pass. No malformed-JSON panic was found. R4/R5 limit the stronger memory/schema claims.
+- The added live known-N read-back checks each transport owner's 32-byte ingress/egress root totals, settled 64 and live zero. It constructs directly from the enforcer (generation 1), so it does not validate main startup persistence or stdout/shutdown behavior.
+
+## Independent verification and provenance
+
+Local **Rust 1.95.0**, offline isolated harness: **51 shipped tests passed, 0 failed**, including all 10 export tests and the unchanged accepted accounting/enforcement tests. The harness copies exact target `admission.rs`, `owner_book.rs`, `enforce.rs`, and `export.rs`. It reuses the preceding review's exact successor setup/observe helpers and extracted permit/receipt/notice definitions; the stats Session container/transport context are stand-ins. This is source-level export/accounting evidence, not a full relay or live transport run.
+
+Additional probes use a counting global allocator around exact `construct` and `Assembler::push`, deterministic failed persistence, malformed shape acceptance, finite blocking-pool contention and slow sink cancellation, and a watchdog-bounded actual stdout subprocess. Allocator counters subtract the existing book/input baseline and run synchronously. Probe source: `review28bd2d0d-probes.rs` (binary for the isolated harness). Harness: `/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-review-28bd2d0d-c6ry78bo`. Reproduce with `cargo +1.95.0 test --offline --manifest-path <harness>/Cargo.toml --lib -- --test-threads=1` and `cargo +1.95.0 run --offline --manifest-path <harness>/Cargo.toml --bin probes`. For `blocked-stdout`, run that binary with stdout held unread and an external kill deadline; do not run it unguarded. Logs: `/tmp/mj-review-28-shipped.log`, `/tmp/mj-review-28-probes.log`, `/tmp/mj-review-28-stdout.log`.
+
+The builder's Framework **105 library / 5 live enforcement** passes, full integration result, manifest `5dfb1c46…`, and pinned 1.95 all-target check remain **builder-reported** from `carry/product-stage.md`. No heavy Framework build, deployment, or remote mutation was started. Accepted carry/enforcement are not reopened. Mint export and end-to-end full-meter validation remain later work; `.4` stays open.
+
+Follow-up beads (left open): R1 `mjolnir-rurh.4.4`, R2 `mjolnir-rurh.4.5`, R3 `mjolnir-rurh.4.6`, R4 `mjolnir-rurh.4.7`, R5 `mjolnir-rurh.4.8`.
