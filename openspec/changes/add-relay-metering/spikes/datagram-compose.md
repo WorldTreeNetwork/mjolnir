@@ -1,10 +1,10 @@
 # Negotiated datagram handoff
 
-Review `f7cad0d1` accepts the Iroh reader abort in `8e1c1600`. This row is the last index gap before phase C: a real negotiated moq-lite-06 relay, one verified owner, known-N ingress, then a labeled transport error at reader handoff. It does not repeat the scripted `DatagramSend` unit `c6cc42da` / `c1742201`. Pin `4a6f52248` is unchanged. The 28 frozen moq patches and the accepted Iroh gate `75f9b4951ace18acc3ac0161604490a045b455b75058435e5a588deb5ef05d2b` stay byte-identical.
+Review `f7cad0d1` accepts the Iroh reader abort in `8e1c1600`. This row is narrowly accepted by [review02c7682f](../reviews/review02c7682f.md) as a WebTransport composition with a labeled pre-send injection: a real negotiated moq-lite-06 relay, one verified owner, known-N ingress, then an injected release before the reader transport call. Iroh composition and handoff attribution remain finite evidence gaps before full matrix acceptance. It does not repeat the scripted `DatagramSend` unit `c6cc42da` / `c1742201`. Pin `4a6f52248` is unchanged. The 28 frozen moq patches and the accepted Iroh gate `75f9b4951ace18acc3ac0161604490a045b455b75058435e5a588deb5ef05d2b` stay byte-identical.
 
 ## What the fixture drives
 
-WebTransport only. `set_lite06_only(true)`. Publisher and both readers share owner `[0x31; 32]` so they see `t/<owner>/grams`. A second owner cannot subscribe to that broadcast. The book splits `DatagramIngress` from `DatagramEgress` on that one account.
+WebTransport only. `set_lite06_only(true)`. Publisher and both readers share owner `[0x31; 32]` so they see `t/<owner>/grams`. No second-owner connection is exercised in this fixture. The book splits `DatagramIngress` from `DatagramEgress` on that one account.
 
 The publisher is a remote session (`connect` established, `create_datagrams`), not `local_datagrams()`. Both readers return from `info()` before the payload. The payload is 32 bytes `0xA5` at `Timestamp::unscaled(0)`, sequence 0.
 
@@ -12,13 +12,13 @@ The publisher is a remote session (`connect` established, `create_datagrams`), n
 
 `Consumer::delegate()` runs before the relay `poll_recv`, so the local take does not commit egress. The client sessions have no observer, so their permits no-op. The book is the relay session.
 
-Observed book: ingress reserve 32 at range 0, ingress commit 32, ingress release empty. Egress reserve `[32, 32]`, one release 32, one commit 32, all range 0. Settle empty. Outstanding 0. Exactly one reader receives the 32 bytes. The other `recv` elapses. Publisher and both reader connections stay open at 400ms. Admission sessions stay at least 3.
+Observed book: ingress reserve 32 at range 0, ingress commit 32, ingress release empty. Egress reserve `[32, 32]`, one release 32, one commit 32, all range 0. Settle empty. Outstanding 0. Exactly one reader receives the 32 bytes. The other read has no payload; the green assertion accepts timeout, None or receive Err. Publisher and both reader connections stay open at 400ms. Admission sessions stay at least 3.
 
-Subscribe order is not handoff order. The red window at `08:18:11Z` delivered to the first subscriber and timed out the second, with handoff ids `[1, 2, 3]` and only two egress reserves. One `DatagramSend::new` did not send. The green run asserts one delivery and one miss. It does not print the ids again.
+Subscribe order is not handoff order. The red window at `08:18:11Z` delivered to the first subscriber and timed out the second, with handoff ids `[1, 2, 3]` and only two egress reserves. These process-wide ids include client-side constructions, whereas the book records only relay permits; an upstream untracked send is consistent with three ids. The log does not identify which id belongs to which session. The green run asserts one delivery and one miss. It does not print the ids again.
 
 ## Shared path
 
-WebTransport and Iroh readers both call lite `DatagramSend::send`, then `session.send_datagram`. This job runs WebTransport. It does not open an Iroh datagram session. No second matrix.
+WebTransport and Iroh readers both call lite `DatagramSend::send`, then `session.send_datagram`. This job runs WebTransport. It does not open an Iroh datagram session. Shared source does not prove equivalent adapter framing, size or scheduling behavior; see the review for the minimal Iroh composition proof.
 
 ## Not claimed
 
@@ -27,8 +27,8 @@ Not a full gate. Not export. Not debt bounds. Not enforcement. `sent == 1` is no
 ## Still open
 
 - Export, debt retention bounds, and enforcement. Phase C. Not started.
-- The extra handoff id. The `08:18:11Z` log allocated three ids and reserved egress twice. That third construction did not take a permit. The green run did not record the id list. It is not a second local take.
-- Iroh datagram was not a separate job. Both transports share `DatagramSend::send`. The Iroh session was not opened here.
+- Handoff attribution: three process-wide ids versus two relay-observed egress reserves is consistent with the ordinary upstream plus two downstream senders. It does not prove an idle construction or a leak. The green run omitted ids. Record role/session and permit/outcome correlation on the next targeted job.
+- Iroh datagram was not run. One targeted negotiated injected-failure composition with actual unaffected payload delivery is still required; no duplicate full profile matrix. See the review for exact bounds.
 
 ## Job
 

@@ -18,7 +18,7 @@ No WebTransport payload path. Datagram handoff is [datagram-compose.md](datagram
 
 ## Still open
 
-- Negotiated datagram handoff landed in [datagram-compose.md](datagram-compose.md). WebTransport only. Both transports share `DatagramSend::send`. Iroh datagram was not opened there.
+- WebTransport datagram injection composition is narrowly accepted in [review02c7682f](../reviews/review02c7682f.md). Iroh composition and tagged handoff attribution remain finite carry-ins; no full matrix acceptance or Phase C implementation authorization. Preserve `c6cc42da`.
 - Export, debt retention bounds, and enforcement. Phase C. Not started.
 
 ## Job

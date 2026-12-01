@@ -21,6 +21,8 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 
 8. Iroh payload weak-abort: `8e1c1600`, narrowly accepted in [review8e1c1600](../reviews/review8e1c1600.md). Negotiated loopback lite-06 closes only the refused reader with Cancel; A publisher and both B sessions remain open, B receives 32 bytes. Setup/pull cleanup deltas are once-only. A reconnect receives cached 0xA5 then newly produced 0xB6 after disarm. No public-network, full-ledger or datagram-composition claim.
 
+9. Negotiated WebTransport datagram composition: `02c7682f`, narrowly accepted in [review02c7682f](../reviews/review02c7682f.md). Verified remote ingress 32 once, pre-send injected egress release 32 once, other peer receives actual payload and commits 32, outstanding 0. Not an actual transport Err or Iroh composition.
+
 ## Source invariants
 
 - `frame::Producer::write` reserves the chunk that is about to be stored, at the byte offset already written. It does not reserve the declared size. `Error::WrongSize` returns before that reserve when the chunk is longer than `remaining`.
@@ -33,7 +35,7 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 
 ## Still open
 
-- Negotiated datagram handoff landed in [datagram-compose.md](datagram-compose.md). Do not repeat `c6cc42da`. One extra handoff id that did not reserve is recorded there. Iroh datagram was not a separate job.
+- Finite carry-ins: one targeted Iroh datagram composition and tagged handoff attribution, as bounded by [review02c7682f](../reviews/review02c7682f.md). Three process-wide construction ids do not establish a leak or an idle sender. Preserve the accepted WT injection and scripted `c6cc42da` rows. Phase C planning is ready; full feasibility acceptance and implementation authorization are not supplied.
 - Export, debt retention bounds, and enforcement. Phase C. Not started. Full feasibility is not accepted.
 
 ## This slice
