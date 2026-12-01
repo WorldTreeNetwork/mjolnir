@@ -1,0 +1,294 @@
+--- a/rs/moq-net/src/stats.rs
++++ b/rs/moq-net/src/stats.rs
+@@ -2119,6 +2119,23 @@
+ 	}
+ }
+ 
++/// The client poll order for one track serve. `Some(Err)` is refusal-before-info:
++/// the subscribe failure is ready in this poll, so it wins even when info is also ready.
++/// `Some(Ok)` is info ready while the subscribe is still pending. `None` waits.
++/// [`crate`] lite calls this from `TrackServeRun`. A fast network refusal can still
++/// observe info first, because TRACK_INFO is a separate stream.
++pub fn track_serve_outcome<T, E>(
++	started: Result<(), E>,
++	failed: std::task::Poll<E>,
++	fetched: std::task::Poll<Result<T, E>>,
++) -> Option<Result<T, E>> {
++	match (started, failed, fetched) {
++		(Err(err), _, _) | (_, std::task::Poll::Ready(err), _) => Some(Err(err)),
++		(_, _, std::task::Poll::Ready(res)) => Some(res),
++		(_, _, std::task::Poll::Pending) => None,
++	}
++}
++
+ /// Exercises the gate's ownership boundaries. Production admission does not call this.
+ pub fn pull_gate_probes() {
+ 	use std::sync::atomic::{AtomicUsize, Ordering as Atom};
+@@ -2136,6 +2153,14 @@
+ 		panic_false: AtomicUsize,
+ 		end_wait: Mutex<bool>,
+ 		end_go: Condvar,
++		true_wait: Mutex<bool>,
++		true_go: Condvar,
++		false_wait: Mutex<bool>,
++		false_go: Condvar,
++		reenter: AtomicUsize,
++		reenter_gate: Mutex<Option<Arc<PullGate>>>,
++		reenter_abort: Mutex<Option<AbortSlot>>,
++		reenter_hook: Mutex<Option<Arc<dyn Reserve>>>,
+ 	}
+ 	impl Reserve for Probe {
+ 		fn issuer(&self) -> IssuerId {
+@@ -2147,8 +2172,15 @@
+ 		fn commit(&self, _: Notice) {}
+ 		fn settle(&self, _: Notice) {}
+ 		fn release(&self, _: Notice) {}
+-		fn begin_pull(&self, _: u64) -> bool {
++		fn begin_pull(&self, account: u64) -> bool {
+ 			self.begins.fetch_add(1, Atom::SeqCst);
++			if self.reenter.swap(0, Atom::SeqCst) == 1 {
++				let gate = self.reenter_gate.lock().unwrap().clone().expect("reenter gate");
++				let abort = self.reenter_abort.lock().unwrap().clone().expect("reenter abort");
++				let hook = self.reenter_hook.lock().unwrap().clone().expect("reenter hook");
++				let _ = Pull::begin(hook, account, gate, abort);
++				return false;
++			}
+ 			if self.panic_begin.swap(0, Atom::SeqCst) == 1 {
+ 				panic!("begin contract");
+ 			}
+@@ -2176,6 +2208,17 @@
+ 				panic!("false contract");
+ 			}
+ 			self.edges.lock().unwrap().push(held);
++			if held {
++				let mut wait = self.true_wait.lock().unwrap();
++				while *wait {
++					wait = self.true_go.wait(wait).unwrap();
++				}
++			} else {
++				let mut wait = self.false_wait.lock().unwrap();
++				while *wait {
++					wait = self.false_go.wait(wait).unwrap();
++				}
++			}
+ 		}
+ 	}
+ 	fn hook(ok: bool) -> Arc<Probe> {
+@@ -2192,14 +2235,40 @@
+ 			panic_false: AtomicUsize::new(0),
+ 			end_wait: Mutex::new(false),
+ 			end_go: Condvar::new(),
++			true_wait: Mutex::new(false),
++			true_go: Condvar::new(),
++			false_wait: Mutex::new(false),
++			false_go: Condvar::new(),
++			reenter: AtomicUsize::new(0),
++			reenter_gate: Mutex::new(None),
++			reenter_abort: Mutex::new(None),
++			reenter_hook: Mutex::new(None),
+ 		})
+ 	}
++	fn phase(stats: &Session) -> &'static str {
++		match stats.pull_gate.lock().phase {
++			PullPhase::Idle => "idle",
++			PullPhase::Admitting { .. } => "admitting",
++			PullPhase::Held(_) => "held",
++			PullPhase::Releasing { .. } => "releasing",
++			PullPhase::Poison => "poison",
++		}
++	}
+ 	fn session(hook: Arc<Probe>) -> Session {
+ 		Session::observer(hook)
+ 	}
+ 	fn begin(stats: &Session, probe: &Arc<Probe>) -> Option<Arc<Pull>> {
+ 		Pull::begin(Arc::clone(probe) as Arc<dyn Reserve>, stats.account, Arc::clone(&stats.pull_gate), stats.abort.clone())
+ 	}
++	// One poll. Refusal ready in that poll is the error, including when info is also ready.
++	{
++		let both = track_serve_outcome(Ok(()), std::task::Poll::Ready(1), std::task::Poll::Ready(Ok::<i32, i32>(2)));
++		assert_eq!(both, Some(Err(1)), "refusal and info in one poll take the error");
++		let info_first = track_serve_outcome(Ok(()), std::task::Poll::Pending, std::task::Poll::Ready(Ok::<i32, i32>(2)));
++		assert_eq!(info_first, Some(Ok(2)), "info while subscribe is pending is a different arm");
++		let waiting = track_serve_outcome::<i32, i32>(Ok(()), std::task::Poll::Pending, std::task::Poll::Pending);
++		assert!(waiting.is_none());
++	}
+ 	// False begin: no end and no edge, then a later begin is admitted.
+ 	{
+ 		let probe = hook(false);
+@@ -2274,28 +2343,6 @@
+ 		assert_eq!(probe.begins.load(Atom::SeqCst), 2);
+ 		drop(again);
+ 	}
+-	// Abandon after a successful begin and before the true edge.
+-	{
+-		let probe = hook(true);
+-		let stats = session(Arc::clone(&probe));
+-		let mut admit = match PullOpen::enter(
+-			Arc::clone(&probe) as Arc<dyn Reserve>,
+-			1,
+-			Arc::clone(&stats.pull_gate),
+-			AbortSlot::default(),
+-		) {
+-			Ok(admit) => admit,
+-			Err(_) => panic!("enter"),
+-		};
+-		admit.began = true;
+-		drop(admit);
+-		assert_eq!(probe.begins.load(Atom::SeqCst), 0, "the probe did not call begin; the flag records a returned begin");
+-		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
+-		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true, false]);
+-		let again = begin(&stats, &probe);
+-		assert!(again.is_some());
+-		drop(again);
+-	}
+ 	// Abandon before begin reserves anything.
+ 	{
+ 		let probe = hook(true);
+@@ -2384,6 +2431,128 @@
+ 		assert_eq!(probe.ends.load(Atom::SeqCst), 0, "underflow does not call end");
+ 		assert!(begin(&stats, &probe).is_none(), "underflow poisons");
+ 	}
++	// `PullOpen::finish` and `Pull::release_last` call the hook on this thread.
++	// Nothing awaits between enter and handoff, or between end and the false edge.
++	// A hand-set `began` flag is not a begin. This probe does not insert a production await.
++	// Refused first operation. The contender observes Admitting, not Held.
++	{
++		let probe = hook(false);
++		*probe.begin_wait.lock().unwrap() = true;
++		let stats = session(Arc::clone(&probe));
++		let gate = Arc::clone(&stats.pull_gate);
++		let hook_b = Arc::clone(&probe) as Arc<dyn Reserve>;
++		let started = Arc::new(std::sync::Barrier::new(2));
++		let started_b = Arc::clone(&started);
++		let worker = std::thread::spawn(move || {
++			started_b.wait();
++			Pull::begin(hook_b, 1, gate, AbortSlot::default())
++		});
++		started.wait();
++		while probe.begins.load(Atom::SeqCst) == 0 {
++			std::thread::yield_now();
++		}
++		assert_eq!(phase(&stats), "admitting");
++		let second = Pull::begin(
++			Arc::clone(&probe) as Arc<dyn Reserve>,
++			1,
++			Arc::clone(&stats.pull_gate),
++			AbortSlot::default(),
++		);
++		assert!(second.is_none(), "a refused first operation still occupies Admitting");
++		assert_eq!(phase(&stats), "admitting");
++		assert_ne!(phase(&stats), "held");
++		*probe.begin_wait.lock().unwrap() = false;
++		probe.begin_go.notify_all();
++		let first = worker.join().unwrap();
++		assert!(first.is_none(), "false begin returns no pull");
++		assert!(probe.edges.lock().unwrap().is_empty(), "false begin emits no edge");
++		assert_eq!(probe.ends.load(Atom::SeqCst), 0, "false begin does not end");
++		assert_eq!(phase(&stats), "idle");
++		*probe.begin_ok.lock().unwrap() = true;
++		let later = begin(&stats, &probe);
++		assert!(later.is_some(), "a later begin is admitted after the refused first returns");
++		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true]);
++		drop(later);
++		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
++	}
++	// The true edge waits inside session_pull, before Held is published.
++	{
++		let probe = hook(true);
++		*probe.true_wait.lock().unwrap() = true;
++		let stats = session(Arc::clone(&probe));
++		let gate = Arc::clone(&stats.pull_gate);
++		let hook_b = Arc::clone(&probe) as Arc<dyn Reserve>;
++		let started = Arc::new(std::sync::Barrier::new(2));
++		let started_b = Arc::clone(&started);
++		let worker = std::thread::spawn(move || {
++			started_b.wait();
++			Pull::begin(hook_b, 1, gate, AbortSlot::default())
++		});
++		started.wait();
++		while probe.edges.lock().unwrap().as_slice() != [true] {
++			std::thread::yield_now();
++		}
++		assert_eq!(phase(&stats), "admitting", "Held is published only after session_pull(true) returns");
++		let during = Pull::begin(
++			Arc::clone(&probe) as Arc<dyn Reserve>,
++			1,
++			Arc::clone(&stats.pull_gate),
++			AbortSlot::default(),
++		);
++		assert!(during.is_none());
++		assert_ne!(phase(&stats), "held");
++		*probe.true_wait.lock().unwrap() = false;
++		probe.true_go.notify_all();
++		let first = worker.join().unwrap();
++		assert!(first.is_some());
++		assert_eq!(phase(&stats), "held");
++		drop(first);
++		assert_eq!(probe.ends.load(Atom::SeqCst), 1);
++		assert_eq!(probe.edges.lock().unwrap().as_slice(), &[true, false]);
++	}
++	// The false edge waits inside session_pull, before Idle is published.
++	{
++		let probe = hook(true);
++		let stats = session(Arc::clone(&probe));
++		let held = begin(&stats, &probe).unwrap();
++		*probe.false_wait.lock().unwrap() = true;
++		let gate = Arc::clone(&stats.pull_gate);
++		let hook_b = Arc::clone(&probe) as Arc<dyn Reserve>;
++		let releaser = std::thread::spawn(move || drop(held));
++		while probe.edges.lock().unwrap().as_slice() != [true, false] {
++			std::thread::yield_now();
++		}
++		assert_eq!(phase(&stats), "releasing");
++		assert_ne!(phase(&stats), "idle", "Idle is published only after session_pull(false) returns");
++		let during = Pull::begin(hook_b, 1, gate, AbortSlot::default());
++		assert!(during.is_none());
++		assert_eq!(phase(&stats), "releasing");
++		*probe.false_wait.lock().unwrap() = false;
++		probe.false_go.notify_all();
++		releaser.join().unwrap();
++		assert_eq!(phase(&stats), "idle");
++		let again = begin(&stats, &probe);
++		assert!(again.is_some());
++		assert_eq!(probe.begins.load(Atom::SeqCst), 2);
++		drop(again);
++	}
++	// Callback re-entry poisons. This slot is unarmed; the live close is the relay session test.
++	{
++		let probe = hook(true);
++		let stats = session(Arc::clone(&probe));
++		probe.reenter.store(1, Atom::SeqCst);
++		*probe.reenter_gate.lock().unwrap() = Some(Arc::clone(&stats.pull_gate));
++		*probe.reenter_abort.lock().unwrap() = Some(AbortSlot::default());
++		*probe.reenter_hook.lock().unwrap() = Some(Arc::clone(&probe) as Arc<dyn Reserve>);
++		assert!(begin(&stats, &probe).is_none());
++		assert_eq!(phase(&stats), "poison");
++		assert_eq!(probe.begins.load(Atom::SeqCst), 1, "re-entry poisons before a second begin_pull");
++		assert_eq!(probe.ends.load(Atom::SeqCst), 0, "poison does not compensate");
++		assert!(probe.edges.lock().unwrap().is_empty());
++		assert!(begin(&stats, &probe).is_none(), "poison is not reused as Idle");
++		assert_eq!(probe.begins.load(Atom::SeqCst), 1);
++		assert_eq!(probe.ends.load(Atom::SeqCst), 0);
++	}
+ }
+ 
+ /// Weak close for one protocol session. The stats session stores only [`AbortSlot`].
+--- a/rs/moq-net/src/lite/subscriber.rs
++++ b/rs/moq-net/src/lite/subscriber.rs
+@@ -11574,13 +11574,12 @@
+ 						Some(subscribing) => subscribing.poll(waiter),
+ 						None => Poll::Pending,
+ 					};
+-					let res = match (started, failed, fetched) {
+-						(Err(err), _, _) | (_, Poll::Ready(err), _) => Err(err),
+-						(_, _, Poll::Ready(res)) => res,
+-						(_, _, Poll::Pending) => {
++					let res = match crate::stats::track_serve_outcome(started, failed, fetched) {
++						None => {
+ 							let _ = fetches.poll(waiter);
+ 							return Poll::Pending;
+ 						}
++						Some(res) => res,
+ 					};
+ 					let TrackRunState::Info {
+ 						request,

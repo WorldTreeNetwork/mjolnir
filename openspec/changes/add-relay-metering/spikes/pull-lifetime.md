@@ -1,5 +1,21 @@
 # Pull slot lifetime on negotiated lite-06
 
+## Proof successor after review d9272628
+
+Review `d9272628` supports the `ba55a5e9` source repair and sends back only the proof claims. This successor does not change admission. `moq-4a6f52248-pull-proof.patch` applies `-p1` after the frozen pull-gate patch. It adds probe waits inside `session_pull(true)` and `session_pull(false)`, a refused-first case, callback re-entry poison, and `track_serve_outcome`. `TrackServeRun` uses that function for the same three arms. There is no production await. The hand-set `began` probe is removed. A hand-set flag is not a begin.
+
+`finish` and last release run the callbacks on the calling thread before they publish Held or Idle. Nothing in that path awaits, so a cancellation poll cannot land between the callbacks.
+
+The wire can still deliver TRACK_INFO before a fast reset, because that reply is its own stream. That is info-first, measured separately. Refusal-before-info is the one-poll arm: both ready, and the error wins. The same refused session polls an unrelated info query Pending, then that same query returns Ok. Four finished refusals on four names match `denied == 4`, with no waiter and no extra begin. Re-entry poisons and does not compensate. A panicking begin, before the book mutex, closes that reader session with Cancel, ends nothing, leaves the publisher up, and a new session admits.
+
+Framework, one offline job, existing `/tmp/moq-hook-target`, rustc 1.98.1, `CARGO_BUILD_JOBS=1`, `--offline`. `CARGO_BEGIN 2026-12-01T01:16:55Z`, `CARGO_END 2026-12-01T01:17:43Z`, `CARGO_STATUS=0`. Eleven tests passed, 22.04s. Binary `/tmp/moq-hook-target/debug/deps/pull_lifetime-c28f416055df261c`. Slot released `2026-12-01T01:17:44Z`. Not a full gate. The datagram-only `SubscribeServe` guard is still next. Fresh review of this successor is still owed.
+
+- `moq-4a6f52248-pull-proof.patch` `e069c4cc804557a13df624b7a5b39d15dfbccaa8c3dc0b830f2719e185698f6b`
+- `pull-lifetime.rs` `805800d3ad4f5dff63d8c8df9d9c50f136f0527c57928aa77b14048d293acf77`
+- pull-gate unchanged `1819530c0ab7511ed11e4b0c9f0ed317a10026464f11d9b8b1dc8862ba289fb8`
+- pull-slot unchanged `f03bbb409d9dcb9f349cd1edf82ac4889adaf4094f2026c891641175dd287aad`
+- historical refusal unchanged `9efab9724abe3e8182ab10ec64bf231c59843988fd2373d0117a3cd31ad1c97d`
+
 ## Parent option 1 supersedes the wire-change stop
 
 Assessment `85245099` option 1 is the parent decision. Advise `dec7a588` accepted the R2 machine in `bc0a07e1`. The successor is `moq-4a6f52248-pull-gate.patch`, applied `-p0` after the frozen pull-slot patch and the historical refusal patch. It removes `subscribe_refused_gen` from the active tree. `PullGate` is Idle, Admitting, Held(n), Releasing, then Poison. Admitting stays through `begin_pull` true and `session_pull(true)`. A false begin returns to Idle with no end and no edge. Contention during Admitting or Releasing is an immediate refusal, with no waiter. Callbacks run outside the gate mutex. A panicking callback poisons the gate, fires the session abort once, and does not publish Idle. A local Subscriber is not admission. The request is terminal `Unauthorized` before a new group. Same-name joins share the held slot. Another owner is separate. An explicit retry after the last drop reads a new frame. `pull_gate_probes` is the same-gate barrier for two first operations, last release against a new begin, provisional rollback, and poison. The distinct-session ticket race is book capacity, not that barrier. Datagram-only `SubscribeServe` is still unguarded. This run does not claim that path is metered.

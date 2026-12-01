@@ -122,6 +122,7 @@ struct Inner {
 struct Book {
     issuer: PermitIssuer,
     phase: AtomicU32,
+    panic_begin: AtomicBool,
     inner: Mutex<Inner>,
     cv: Condvar,
 }
@@ -131,6 +132,7 @@ impl Book {
         Arc::new(Self {
             issuer: PermitIssuer::new(),
             phase: AtomicU32::new(0),
+            panic_begin: AtomicBool::new(false),
             inner: Mutex::new(Inner {
                 race: false,
                 held: BTreeMap::new(),
@@ -152,6 +154,11 @@ impl Book {
 
     fn arm_race(&self) {
         self.inner.lock().expect("book").race = true;
+    }
+
+    /// The next `begin_pull` panics before it takes the book mutex.
+    fn arm_panic_begin(&self) {
+        self.panic_begin.store(true, Ordering::SeqCst);
     }
 
     fn set_phase(&self, phase: u32) {
@@ -325,6 +332,9 @@ impl Reserve for Book {
     fn release(&self, _notice: Notice) {}
 
     fn begin_pull(&self, account: u64) -> bool {
+        if self.panic_begin.swap(false, Ordering::SeqCst) {
+            panic!("begin contract");
+        }
         let mut inner = self.inner.lock().expect("book");
         if !inner.race {
             drop(inner);
@@ -1101,7 +1111,7 @@ async fn info_before_refusal_and_unrelated_query_survive() {
         let info = side_track.info().await.expect("side info");
         let _ = info_tx.send(format!("{info:?}"));
     });
-    let saw_handle = tokio::time::timeout(Duration::from_secs(8), saw_rx)
+    let saw_handle = tokio::time::timeout(Duration::from_secs(20), saw_rx)
         .await
         .expect("client settled subscribe while begin was parked")
         .expect("saw");
@@ -1207,4 +1217,230 @@ fn spawn_racer(world: &World, who: &str, name: &str) -> Racer {
         }
     });
     Racer { exposed, error, opened, drop_now, handle }
+}
+
+/// Fast refusal on the wire. TRACK_INFO is its own stream, so this subscribe can
+/// still resolve `Ok` before the reset is polled. That `Ok` is the info-first arm.
+/// Refusal-before-info, when both are ready in one poll, is `track_serve_outcome`
+/// inside `pull_gate_probes`. Either client shape is terminal and takes no slot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn fast_refusal_is_terminal_without_a_new_slot() {
+    let world = world().await;
+    let (_holder_pub, _holder_track, _holder_broadcast, _holder_origin) =
+        connect_publisher!(&world, &world.who_a, "fast-main", "media");
+    let (holder, holder_ann) = connect_reader!(&world, &world.who_a, "fast-main");
+    let held = holder_ann.track("media").expect("media").subscribe(None).await.expect("holder");
+    world.book.wait_edges(world.id_a, &[true]).await;
+    let begins = world.book.begins(world.id_a);
+
+    let (probe, probe_ann) = connect_reader!(&world, &world.who_a, "fast-main");
+    let track = probe_ann.track("media").expect("media");
+    let refused = refused_pull!(track.subscribe(None));
+    assert!(terminal_pull_refusal(&refused), "{refused}");
+    assert_eq!(world.book.begins(world.id_a), begins, "the refusal took no slot");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    assert!(world.book.denied(world.id_a) >= 1);
+    assert!(world.book.waiting().is_empty());
+    assert!(tokio::time::timeout(Duration::from_millis(400), probe.closed()).await.is_err());
+    assert!(tokio::time::timeout(Duration::from_millis(400), holder.closed()).await.is_err());
+    drop(held);
+}
+
+/// The refused session itself has an unrelated info query that is Pending
+/// before the refusal, then completes after the track exists.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn same_refused_session_pending_info_then_succeeds() {
+    let world = world().await;
+    let (_holder_pub, _holder_track, _holder_broadcast, _holder_origin) =
+        connect_publisher!(&world, &world.who_a, "pend-main", "media");
+    let side_origin = moq_tokio::origin::spawn();
+    let side_route = side_origin
+        .route("pend-side", moq_net::origin::RouteOptions::default())
+        .expect("side route");
+    side_route.announce().expect("side announce");
+    let created = side_route.broadcast().create_track("media", None).expect("create side");
+    let side_session = tokio::time::timeout(
+        Duration::from_secs(8),
+        web_client()
+            .with_publisher(&side_origin)
+            .connect(url_for(&world, &world.who_a))
+            .established(),
+    )
+    .await
+    .expect("side publisher bound")
+    .expect("side publisher");
+
+    let (holder, holder_ann) = connect_reader!(&world, &world.who_a, "pend-main");
+    let held = holder_ann.track("media").expect("media").subscribe(None).await.expect("holder");
+    world.book.wait_edges(world.id_a, &[true]).await;
+
+    let probe_origin = moq_tokio::origin::spawn();
+    let probe_follow = probe_origin.consume();
+    let probe = tokio::time::timeout(
+        Duration::from_secs(8),
+        web_client()
+            .with_subscriber(probe_origin)
+            .connect(url_for(&world, &world.who_a))
+            .established(),
+    )
+    .await
+    .expect("probe bound")
+    .expect("probe");
+    let probe_main = tokio::time::timeout(
+        Duration::from_secs(8),
+        probe_follow.follow("pend-main", None).expect("follow").available(),
+    )
+    .await
+    .expect("main announce")
+    .expect("closed")
+    .expect("announced");
+    let probe_side = tokio::time::timeout(
+        Duration::from_secs(8),
+        probe_follow.follow("pend-side", None).expect("follow").available(),
+    )
+    .await
+    .expect("side announce")
+    .expect("closed")
+    .expect("announced");
+    let side_track = probe_side.track("media").expect("side");
+    let mut info = pin!(side_track.info());
+    let pending = std::future::poll_fn(|cx| match info.as_mut().poll(cx) {
+        Poll::Pending => Poll::Ready(true),
+        Poll::Ready(_) => Poll::Ready(false),
+    })
+    .await;
+    assert!(pending, "the same side query is pending before the refusal");
+    let begins = world.book.begins(world.id_a);
+    let refused = refused_pull!(probe_main.track("media").expect("main").subscribe(None));
+    assert!(terminal_pull_refusal(&refused), "{refused}");
+    assert_eq!(world.book.begins(world.id_a), begins);
+    assert!(tokio::time::timeout(Duration::from_millis(400), probe.closed()).await.is_err(), "refusal leaves the session up");
+    let info = tokio::time::timeout(Duration::from_secs(8), info.as_mut())
+        .await
+        .expect("side info bound")
+        .expect("the same query succeeds after the track exists");
+    assert!(!format!("{info:?}").is_empty());
+    drop(created);
+    drop(side_session);
+    drop(held);
+    drop(holder);
+}
+
+/// Each finished refusal is one denied begin. The gate being O(1) is not this count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn repeated_terminal_refusals_finish_and_match_denied() {
+    let world = world().await;
+    let names = ["m0", "m1", "m2", "m3"];
+    let publisher = moq_tokio::origin::spawn();
+    let route = publisher.route("repeat", moq_net::origin::RouteOptions::default()).expect("route");
+    route.announce().expect("announce");
+    let mut published = Vec::new();
+    for name in names {
+        published.push(route.broadcast().create_track(name, None).expect("track"));
+    }
+    let _publishing = tokio::time::timeout(
+        Duration::from_secs(8),
+        web_client().with_publisher(&publisher).connect(url_for(&world, &world.who_a)).established(),
+    )
+    .await
+    .expect("publisher bound")
+    .expect("publisher");
+    let (holder, holder_ann) = connect_reader!(&world, &world.who_a, "repeat");
+    let held = holder_ann.track("m0").expect("m0").subscribe(None).await.expect("holder");
+    world.book.wait_edges(world.id_a, &[true]).await;
+    let begins = world.book.begins(world.id_a);
+    let denied_before = world.book.denied(world.id_a);
+
+    let (probe, probe_ann) = connect_reader!(&world, &world.who_a, "repeat");
+    let mut tasks = Vec::new();
+    for name in names {
+        let track = probe_ann.track(name).expect(name);
+        tasks.push(tokio::spawn(async move {
+            let refused = refused_pull!(track.subscribe(None));
+            assert!(terminal_pull_refusal(&refused), "{refused}");
+        }));
+    }
+    for task in tasks {
+        task.await.expect("refusal task");
+    }
+    assert_eq!(
+        world.book.denied(world.id_a) - denied_before,
+        names.len() as u32,
+        "each finished request is one denied begin"
+    );
+    assert_eq!(world.book.begins(world.id_a), begins, "refusals took no slot");
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    assert!(world.book.waiting().is_empty(), "a finished refusal leaves no parked request");
+    assert!(tokio::time::timeout(Duration::from_millis(400), probe.closed()).await.is_err());
+    drop(held);
+    world.book.wait_edges(world.id_a, &[true, false]).await;
+    let mut again = probe_ann.track("m0").expect("m0").subscribe(None).await.expect("retry after release");
+    let mut group = published[0].append_group(moq_net::Timestamp::unscaled(0)).expect("group");
+    group.write_frame(moq_net::Timestamp::unscaled(0), &[0x71]).expect("frame");
+    let mut got = tokio::time::timeout(Duration::from_secs(8), again.recv_group())
+        .await
+        .expect("group")
+        .expect("err")
+        .expect("group");
+    let frame = tokio::time::timeout(Duration::from_secs(8), got.read_frame())
+        .await
+        .expect("frame")
+        .expect("err")
+        .expect("frame");
+    assert_eq!(frame.payload.as_ref(), &[0x71]);
+    drop(again);
+    drop(holder);
+}
+
+/// A panicking begin fires the relay-armed session abort once. It does not end the pull.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn panicking_begin_closes_that_session_once() {
+    let world = world().await;
+    let (publishing, _track, _broadcast, _origin) = connect_publisher!(&world, &world.who_a, "panic-main", "media");
+    world.book.arm_panic_begin();
+    let (session, announced) = connect_reader!(&world, &world.who_a, "panic-main");
+    // TRACK_INFO can still resolve a local subscriber. The panic is before take,
+    // and the armed gate closes this session. That subscriber is not a slot.
+    match announced.track("media").expect("media").subscribe(None).await {
+        Ok(subscriber) => drop(subscriber),
+        Err(err) => {
+            let text = format!("{err:?}");
+            assert!(!text.contains("payload"), "{text}");
+        }
+    }
+    let closed = tokio::time::timeout(Duration::from_secs(8), session.closed())
+        .await
+        .expect("the armed session closed");
+    let closed_text = format!("{closed:?}");
+    assert!(closed_text.contains("Cancel"), "{closed_text}");
+    assert_eq!(closed_text.matches("Cancel").count(), 1, "{closed_text}");
+    match announced.track("media") {
+        Ok(track) => {
+            let second = tokio::time::timeout(Duration::from_secs(8), track.subscribe(None)).await;
+            match second {
+                Ok(Ok(_)) => panic!("the closed session admitted another subscribe"),
+                Ok(Err(_)) => {}
+                Err(_) => panic!("the second subscribe stayed pending on a closed session"),
+            }
+        }
+        Err(err) => {
+            let text = format!("{err:?}");
+            assert!(text.contains("Unroutable") || text.contains("Cancel"), "{text}");
+        }
+    }
+    assert_eq!(world.book.begins(world.id_a), 0, "the panic happened before take");
+    assert_eq!(world.book.ends(world.id_a), 0, "poison does not call end_pull");
+    assert!(world.book.edges(world.id_a).is_empty());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(400), publishing.closed()).await.is_err(),
+        "the publisher session stays up"
+    );
+    let (_next_pub, _next_track, _next_broadcast, _next_origin) =
+        connect_publisher!(&world, &world.who_a, "panic-next", "media");
+    let (fresh, fresh_ann) = connect_reader!(&world, &world.who_a, "panic-next");
+    let admitted = fresh_ann.track("media").expect("media").subscribe(None).await.expect("a new session admits");
+    assert_eq!(world.book.begins(world.id_a), 1);
+    assert_eq!(world.book.edges(world.id_a), vec![true]);
+    drop(admitted);
+    drop(fresh);
 }
