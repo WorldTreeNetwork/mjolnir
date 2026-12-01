@@ -59,6 +59,26 @@ The marker regression printed both inserts on one token `140463416209928`. Seque
 - fixture `8945e2cde62d85cf41590e29a7505731b0ee4af73ffbb6c5a71a410d5c6ada7b`
 - guard unchanged `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`
 
+## Provisional datagrams wait for the answer
+
+Review `73f537b9` accepts the post-answer conversion and the publisher guard. It sends back a valid early timed datagram. Provisional `None` was decoded as scale-less, so a raw timestamp that was not the sequence became `TimestampMismatch` and was dropped.
+
+`moq-4a6f52248-datagram-route-pending.patch` applies `-p1` after the adopt patch. A provisional route keeps the raw datagram. It does not build an unscaled timestamp. The answer's `register_shared` flushes that queue into the same producer at the answered scale. A confirmed route, including lite-07 scale-less `None`, is not provisional. Lite-05/06 still answers a scale-less track as milliseconds. No new wire field.
+
+A datagram-only subscribe does get `TRACK_INFO`. The publisher's datagram branch answers from the datagram track's info, and lite-05/06 writes milliseconds when that info has no scale. The unknown window is only the client route before that answer is adopted. The subscribe stays until that answer, an error, or cancellation. The queue does not. Its deadline drops the bytes and leaves the subscribe up, so a slow scale-less answer can still deliver a later datagram.
+
+Bounds, matching the 1200-byte datagram cap and the driver's 32-datagram pass: four datagrams or 4800 bytes on one route, and 32 datagrams or 38400 bytes on one session. The datagram that does not fit is dropped. A queued datagram older than two seconds is dropped. Cancellation, route removal, and session end drop what that route still holds. Each of those is `pending_drop` with `route_count`, `route_bytes`, `session_count`, `session_bytes`, `deadline`, or `cancel`. None of them is `TimestampMismatch`.
+
+The test gate holds datagram-only `TRACK_INFO` until `release_metadata_gate`. Unarmed, it is ready. `timed_raw_before_metadata_converts_on_release` sees provisional info, then `pending_hold` for wire timestamp `2_000_000` at sequence 0, with no insert, then after release the same consumer reads sequence 0, scale `MICRO`, value `2_000_000`. `timed_pending_overflow_and_cancel_drop` sees four holds and one `route_count` drop, then four `cancel` drops. `timed_pending_deadline_drops` uses a 200ms deadline and does not deliver that datagram after release. The answer-first MICRO conversion and the scale-less marker stay in the same job. The marker's first datagram was `pending_hold` then `insert_ok` at `Timescale::MILLI` on the same token; `0xE1` inserted at milliseconds. `sent` is still publisher `send_datagram` Ok.
+
+An earlier compile `2026-12-01T04:35:08Z`–`04:35:12Z` was `CARGO_STATUS=101` (`expire_pending` borrowed the queue twice). The next run `04:35:54Z`–`04:37:57Z` passed four tests and failed the overflow assertion because it required the last appended timestamp to be the one dropped. The datagram that did not fit was sequence 0. The assertion now counts four holds and one `route_count` drop.
+
+Framework, one offline job, existing `/tmp/moq-hook-target`, rustc 1.98.1, `CARGO_BUILD_JOBS=1`, `--offline`. Five filters. The four accepted guard tests were not repeated. `CARGO_BEGIN 2026-12-01T04:38:34Z`, `CARGO_END 2026-12-01T04:39:07Z`, `CARGO_STATUS=0`. 5 passed, 0.72s, 14 filtered. Binary `/tmp/moq-hook-target/debug/deps/pull_lifetime-d9f3ff51dccabd1e`. Slot released `2026-12-01T04:39:07Z`. Guard still `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`. Not a full gate and not a pin move.
+
+- pending patch `e6586bbcb44350caa0713b0c75aa1423660bf48e5c218d628f8296d6e07dd643`
+- fixture `78cfc19ff50132167f032287e5c247a046a54c25effd2d81dc58e1b30e661f71`
+- guard unchanged `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`
+
 ## Datagram-only SubscribeServe guard
 
 Review `ce43705e` accepts the held-query gap in `01bb4b09`. This successor is the R3 guard. `moq-4a6f52248-datagram-guard.patch` applies `-p1` after the frozen resolving-hold patch. `SubscribeServe::datagrams` is the one constructor for the Pending and NotFound fallbacks. It calls `admit_pull` before `poll_info`, `poll_recv`, or `DatagramSend`. `Refused` returns `Error::Unauthorized` and does not build the state. `Held` stays in the state until that request drops. A combined stream subscription still uses `LegacyDatagrams` and does not take a second pull. `HeldDatagrams` is not admitted.

@@ -1238,47 +1238,181 @@ async fn timed_answer_before_payload_converts_non_milli() {
     let _ = reader;
 }
 
+struct ReleaseMetadataGate;
+
+impl Drop for ReleaseMetadataGate {
+    fn drop(&mut self) {
+        moq_net::demand_watch::release_metadata_gate();
+        moq_net::demand_watch::set_pending_deadline(Duration::from_secs(2));
+    }
+}
+
+async fn wait_note(kind: &str, wire_timestamp: u64) -> moq_net::demand_watch::RouteNote {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Some(note) = moq_net::demand_watch::route_notes()
+            .into_iter()
+            .find(|note| note.kind == kind && note.wire_timestamp == wire_timestamp)
+        {
+            return note;
+        }
+        if std::time::Instant::now() >= deadline {
+            panic!("note {kind} timestamp {wire_timestamp} missing: {:?}", moq_net::demand_watch::route_notes());
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-async fn timed_early_payload_remains_after_answered_scale() {
+async fn timed_raw_before_metadata_converts_on_release() {
     let _stop = StopDemandWatch;
+    let _gate = ReleaseMetadataGate;
+    moq_net::demand_watch::clear_notes();
     moq_net::demand_watch::watch(true);
+    moq_net::demand_watch::arm_metadata_gate();
     let world = world().await;
     let scale = moq_net::Timescale::MICRO;
     let route = world
         .origin
-        .route(format!("t/{}/early", world.who_a), moq_net::origin::RouteOptions::default())
+        .route(format!("t/{}/held", world.who_a), moq_net::origin::RouteOptions::default())
         .expect("local route");
     route.announce().expect("announce");
     let mut grams = route
         .broadcast()
-        .create_datagrams("early", moq_net::datagram::Info::default().with_timescale(scale))
+        .create_datagrams("held", moq_net::datagram::Info::default().with_timescale(scale))
         .expect("timed datagrams");
-    let (reader, announced) = connect_reader!(&world, &world.who_a, "early");
-    let mut live = announced.datagrams("early").expect("datagram demand");
+    let (reader, announced) = connect_reader!(&world, &world.who_a, "held");
+    let mut live = announced.datagrams("held").expect("datagram demand");
     world.book.wait_edges(world.id_a, &[true]).await;
-    grams.append(moq_net::Timestamp::new(0, scale).expect("zero"), &[0xC0]).expect("early");
-    let first = tokio::time::timeout(Duration::from_secs(2), live.recv())
-        .await
-        .expect("early datagram")
-        .expect("err")
-        .expect("datagram");
-    assert_eq!(first.payload.as_ref(), &[0xC0]);
-    assert_eq!(first.timestamp.value(), 0);
-    assert_eq!(first.sequence, 0);
-    wait_answered_scale(&live, scale).await;
+    let before = live.info().await.expect("provisional info");
+    assert_eq!(before.timescale, None, "the answer is still held: {before:?}");
     let stamp = moq_net::Timestamp::new(2_000, moq_net::Timescale::MILLI).expect("2s");
-    grams.append(stamp, &[0xC2]).expect("after answer");
-    let second = tokio::time::timeout(Duration::from_secs(2), live.recv())
+    grams.append(stamp, &[0xC3]).expect("early timed");
+    let held = wait_note("pending_hold", 2_000_000).await;
+    assert_eq!(held.sequence, 0);
+    assert_ne!(held.wire_timestamp, held.sequence);
+    assert!(
+        moq_net::demand_watch::route_notes().iter().all(|note| note.kind != "insert_ok" && note.error != "TimestampMismatch"),
+        "raw datagram inserted or misdecoded before the answer: {:?}",
+        moq_net::demand_watch::route_notes()
+    );
+    moq_net::demand_watch::release_metadata_gate();
+    let got = tokio::time::timeout(Duration::from_secs(2), live.recv())
         .await
-        .expect("later datagram")
+        .expect("released datagram")
         .expect("err")
         .expect("datagram");
-    assert_eq!(second.payload.as_ref(), &[0xC2]);
-    assert_eq!(second.sequence, 1);
-    assert_eq!(second.timestamp.scale(), Some(scale));
-    assert_eq!(second.timestamp.value(), 2_000_000);
-    assert_ne!(second.timestamp.value(), second.sequence);
-    let _ = (reader, first);
+    assert_eq!(got.payload.as_ref(), &[0xC3]);
+    assert_eq!(got.sequence, 0);
+    assert_eq!(got.timestamp.scale(), Some(scale));
+    assert_eq!(got.timestamp.value(), 2_000_000);
+    assert_ne!(got.timestamp.value(), got.sequence);
+    let after = live.info().await.expect("answered info");
+    assert_eq!(after.timescale, Some(scale));
+    let _ = reader;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn timed_pending_overflow_and_cancel_drop() {
+    let _stop = StopDemandWatch;
+    let _gate = ReleaseMetadataGate;
+    moq_net::demand_watch::clear_notes();
+    moq_net::demand_watch::watch(true);
+    moq_net::demand_watch::arm_metadata_gate();
+    let world = world().await;
+    let scale = moq_net::Timescale::MICRO;
+    let route = world
+        .origin
+        .route(format!("t/{}/bound", world.who_a), moq_net::origin::RouteOptions::default())
+        .expect("local route");
+    route.announce().expect("announce");
+    let mut grams = route
+        .broadcast()
+        .create_datagrams("bound", moq_net::datagram::Info::default().with_timescale(scale))
+        .expect("timed datagrams");
+    let (reader, announced) = connect_reader!(&world, &world.who_a, "bound");
+    let live = announced.datagrams("bound").expect("datagram demand");
+    world.book.wait_edges(world.id_a, &[true]).await;
+    for seconds in 2..7 {
+        let stamp = moq_net::Timestamp::new(seconds * 1_000, moq_net::Timescale::MILLI).expect("stamp");
+        grams.append(stamp, &[0xC4]).expect("bounded");
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let notes = loop {
+        let notes = moq_net::demand_watch::route_notes();
+        let held = notes.iter().filter(|note| note.kind == "pending_hold").count();
+        let dropped = notes.iter().filter(|note| note.kind == "pending_drop" && note.error == "route_count").count();
+        if held == 4 && dropped == 1 {
+            break notes;
+        }
+        if std::time::Instant::now() >= deadline {
+            panic!("route bound was not four holds and one drop: {notes:?}");
+        }
+        tokio::task::yield_now().await;
+    };
+    assert_eq!(notes.iter().filter(|note| note.kind == "pending_hold").count(), 4, "{notes:?}");
+    assert!(
+        notes.iter().any(|note| note.kind == "pending_drop" && note.error == "route_count"),
+        "{notes:?}"
+    );
+    assert!(notes.iter().all(|note| note.error != "TimestampMismatch"), "{notes:?}");
+    drop(live);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let notes = moq_net::demand_watch::route_notes();
+        let cancelled = notes.iter().filter(|note| note.kind == "pending_drop" && note.error == "cancel").count();
+        if cancelled == 4 {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            panic!("held datagrams were not dropped on cancel: {notes:?}");
+        }
+        tokio::task::yield_now().await;
+    }
+    let _ = reader;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn timed_pending_deadline_drops() {
+    let _stop = StopDemandWatch;
+    let _gate = ReleaseMetadataGate;
+    moq_net::demand_watch::clear_notes();
+    moq_net::demand_watch::set_pending_deadline(Duration::from_millis(200));
+    moq_net::demand_watch::watch(true);
+    moq_net::demand_watch::arm_metadata_gate();
+    let world = world().await;
+    let scale = moq_net::Timescale::MICRO;
+    let route = world
+        .origin
+        .route(format!("t/{}/expire", world.who_a), moq_net::origin::RouteOptions::default())
+        .expect("local route");
+    route.announce().expect("announce");
+    let mut grams = route
+        .broadcast()
+        .create_datagrams("expire", moq_net::datagram::Info::default().with_timescale(scale))
+        .expect("timed datagrams");
+    let (reader, announced) = connect_reader!(&world, &world.who_a, "expire");
+    let mut live = announced.datagrams("expire").expect("datagram demand");
+    world.book.wait_edges(world.id_a, &[true]).await;
+    let stamp = moq_net::Timestamp::new(2_000, moq_net::Timescale::MILLI).expect("2s");
+    grams.append(stamp, &[0xC5]).expect("expiring");
+    let _ = wait_note("pending_hold", 2_000_000).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let notes = moq_net::demand_watch::route_notes();
+        if notes.iter().any(|note| note.kind == "pending_drop" && note.error == "deadline") {
+            assert!(notes.iter().all(|note| note.kind != "insert_ok" && note.error != "TimestampMismatch"), "{notes:?}");
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            panic!("provisional datagram outlived its deadline: {notes:?}");
+        }
+        tokio::task::yield_now().await;
+    }
+    moq_net::demand_watch::release_metadata_gate();
+    let late = tokio::time::timeout(Duration::from_millis(400), live.recv()).await;
+    assert!(late.is_err() || matches!(late, Ok(Ok(None)) | Ok(Err(_))), "dropped datagram was delivered: {late:?}");
+    let _ = reader;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]

@@ -1,0 +1,492 @@
+--- a/rs/moq-net/src/lite/subscriber.rs
++++ b/rs/moq-net/src/lite/subscriber.rs
+@@ -2,7 +2,7 @@
+ use crate::transport::poll::Session as _;
+ use crate::{datagram, frame, group, origin, track};
+ use std::{
+-	collections::{BTreeMap, BTreeSet, HashMap},
++	collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+ 	sync::{Arc, atomic},
+ 	task::{Poll, ready},
+ 	time::Duration,
+@@ -118,6 +118,9 @@
+ 	/// The instances minted for the paths the peer advertises without one, shared by the
+ 	/// announce streams.
+ 	minted: Minted,
++	/// Raw datagrams waiting for a provisional route's answer. Bounded per route and
++	/// per session. Dropping the subscriber drops what is left.
++	pending: Lock<PendingRoutes>,
+ }
+ 
+ /// The instance a session minted for each path a peer advertises without one (every
+@@ -161,6 +164,33 @@
+ 	producer: datagram::Producer,
+ 	/// The units of every datagram Timestamp on the wire, or `None` when they carry none.
+ 	timescale: Option<Timescale>,
++	/// Set until this subscribe's answer supplies the timescale. `None` on a provisional
++	/// route is not a confirmed scale-less track, so its raw datagrams are not decoded yet.
++	provisional: bool,
++}
++
++/// Raw datagrams kept while a route's timescale is still provisional.
++///
++/// One route holds at most four datagrams and four times the 1200-byte wire cap.
++/// One session holds at most 32 datagrams and 32 times that cap, the same count as
++/// one driver pass. A datagram that does not fit, or that is still queued when its
++/// deadline, cancellation, or session drop arrives, is discarded. That discard is
++/// loss of an unreliable datagram. It is not a timestamp mismatch.
++const PENDING_ROUTE_COUNT: usize = 4;
++const PENDING_ROUTE_BYTES: usize = 4 * lite::Datagram::MAX_SIZE;
++const PENDING_SESSION_COUNT: usize = 32;
++const PENDING_SESSION_BYTES: usize = 32 * lite::Datagram::MAX_SIZE;
++
++struct PendingBody {
++	raw: bytes::Bytes,
++	at: crate::time::Instant,
++}
++
++#[derive(Default)]
++struct PendingRoutes {
++	by_token: HashMap<usize, VecDeque<PendingBody>>,
++	count: usize,
++	bytes: usize,
+ }
+ 
+ /// What the sources ended, applied once the driver read the datagrams queued with it.
+@@ -531,6 +561,7 @@
+ 			announces: Default::default(),
+ 			viewers: Default::default(),
+ 			minted: Default::default(),
++			pending: Default::default(),
+ 		}
+ 	}
+ 
+@@ -860,14 +891,18 @@
+ 		let ends = std::mem::take(&mut *self.datagram_ends.lock());
+ 		for (id, producer) in ends.tracks {
+ 			self.datagrams.lock().remove(&id);
++			self.drop_pending(producer.track_token(), "cancel");
+ 			producer.finish();
+ 		}
+ 		for (key, producer) in ends.shared {
+ 			let mut shared = self.legacy_datagrams.lock();
+ 			if shared.get(&key).is_some_and(|entry| entry.producer.is_clone(&producer)) {
+ 				shared.remove(&key);
++				drop(shared);
++				self.drop_pending(producer.track_token(), "cancel");
++			} else {
++				drop(shared);
+ 			}
+-			drop(shared);
+ 			producer.finish();
+ 		}
+ 	}
+@@ -879,7 +914,120 @@
+ 	/// A datagram track's subscription takes its datagrams. On lite-05/06 a stream track's
+ 	/// subscription carries its name's datagrams too, which go to that name's datagram track.
+ 	/// A body past the wire cap names no subscription.
++	fn hold_provisional(&self, token: usize, raw: bytes::Bytes, note: crate::demand_watch::RouteNote) {
++		let mut pending = self.pending.lock();
++		let route = pending.by_token.get(&token);
++		let route_count = route.map(|queue| queue.len()).unwrap_or(0);
++		let route_bytes = route.map(|queue| queue.iter().map(|body| body.raw.len()).sum()).unwrap_or(0);
++		let reason = if route_count >= PENDING_ROUTE_COUNT {
++			"route_count"
++		} else if route_bytes.saturating_add(raw.len()) > PENDING_ROUTE_BYTES {
++			"route_bytes"
++		} else if pending.count >= PENDING_SESSION_COUNT {
++			"session_count"
++		} else if pending.bytes.saturating_add(raw.len()) > PENDING_SESSION_BYTES {
++			"session_bytes"
++		} else {
++			""
++		};
++		if !reason.is_empty() {
++			drop(pending);
++			crate::demand_watch::note_route(note.kind("pending_drop").reason(reason));
++			return;
++		}
++		pending.count += 1;
++		pending.bytes += raw.len();
++		pending
++			.by_token
++			.entry(token)
++			.or_default()
++			.push_back(PendingBody {
++				raw,
++				at: self.runtime.now(),
++			});
++		drop(pending);
++		crate::demand_watch::note_route(note.kind("pending_hold"));
++	}
++
++	fn take_pending(&self, token: usize) -> VecDeque<PendingBody> {
++		let mut pending = self.pending.lock();
++		let Some(queue) = pending.by_token.remove(&token) else {
++			return VecDeque::new();
++		};
++		for body in &queue {
++			pending.count = pending.count.saturating_sub(1);
++			pending.bytes = pending.bytes.saturating_sub(body.raw.len());
++		}
++		queue
++	}
++
++	fn drop_pending(&self, token: usize, reason: &'static str) {
++		for body in self.take_pending(token) {
++			let raw_len = body.raw.len();
++			let raw_prefix: Vec<u8> = body.raw.iter().copied().take(24).collect();
++			crate::demand_watch::note_route(
++				crate::demand_watch::RouteNote::raw("pending_drop", raw_len, raw_prefix).reason(reason),
++			);
++		}
++	}
++
++	/// Discard provisional datagrams whose deadline has passed. The session clock wakes
++	/// the datagram receiver for the earliest one.
++	fn expire_pending(&self) {
++		let now = self.runtime.now();
++		let limit = crate::demand_watch::pending_deadline();
++		let expired: Vec<bytes::Bytes> = {
++			let mut pending = self.pending.lock();
++			let tokens: Vec<usize> = pending.by_token.keys().copied().collect();
++			let mut expired = Vec::new();
++			for token in tokens {
++				let mut kept = VecDeque::new();
++				let taken = pending.by_token.remove(&token).expect("token");
++				for body in taken {
++					if now.saturating_duration_since(body.at) >= limit {
++						pending.count = pending.count.saturating_sub(1);
++						pending.bytes = pending.bytes.saturating_sub(body.raw.len());
++						expired.push(body.raw);
++					} else {
++						kept.push_back(body);
++					}
++				}
++				if !kept.is_empty() {
++					pending.by_token.insert(token, kept);
++				}
++			}
++			expired
++		};
++		for raw in expired {
++			let raw_len = raw.len();
++			let raw_prefix: Vec<u8> = raw.iter().copied().take(24).collect();
++			crate::demand_watch::note_route(
++				crate::demand_watch::RouteNote::raw("pending_drop", raw_len, raw_prefix).reason("deadline"),
++			);
++		}
++	}
++
++	fn next_pending_deadline(&self) -> Option<crate::time::Instant> {
++		let pending = self.pending.lock();
++		let limit = crate::demand_watch::pending_deadline();
++		pending
++			.by_token
++			.values()
++			.filter_map(|queue| queue.front())
++			.filter_map(|body| body.at.checked_add(limit))
++			.min()
++	}
++
++	fn flush_pending(&self, producer: &datagram::Producer, timescale: Option<Timescale>) {
++		let queued = self.take_pending(producer.track_token());
++		let mut producer = producer.clone();
++		for body in queued {
++			let _ = self.insert_routed(&mut producer, timescale, body.raw);
++		}
++	}
++
+ 	fn route_datagram(&self, payload: bytes::Bytes) -> Result<Option<u64>, Error> {
++		let raw = payload.clone();
+ 		let raw_len = payload.len();
+ 		let raw_prefix: Vec<u8> = payload.iter().copied().take(24).collect();
+ 		if payload.len() > lite::Datagram::MAX_SIZE {
+@@ -895,7 +1043,7 @@
+ 		};
+ 		let decoded: Vec<u8> = dg.payload.iter().copied().take(8).collect();
+ 		let arm = self.datagram_arm(dg.subscribe);
+-		let Some((mut producer, timescale)) = self.datagram_target(dg.subscribe) else {
++		let Some((mut producer, timescale, provisional)) = self.datagram_target(dg.subscribe) else {
+ 			crate::demand_watch::note_route(crate::demand_watch::RouteNote::decoded(
+ 				"unrouted",
+ 				dg.subscribe,
+@@ -911,7 +1059,45 @@
+ 				raw_prefix,
+ 			));
+ 			return Ok(Some(dg.subscribe));
++		};
++		if provisional {
++			let note = crate::demand_watch::RouteNote::decoded(
++				"pending",
++				dg.subscribe,
++				producer.name(),
++				arm,
++				producer.track_token(),
++				dg.sequence,
++				dg.timestamp,
++				&format!("{:?}", producer.info().timescale),
++				"provisional",
++				decoded,
++				raw_len,
++				raw_prefix,
++			);
++			self.hold_provisional(producer.track_token(), raw, note);
++			return Ok(None);
++		}
++		self.insert_routed(&mut producer, timescale, raw)
++	}
++
++	fn insert_routed(
++		&self,
++		producer: &mut datagram::Producer,
++		timescale: Option<Timescale>,
++		payload: bytes::Bytes,
++	) -> Result<Option<u64>, Error> {
++		let raw_len = payload.len();
++		let raw_prefix: Vec<u8> = payload.iter().copied().take(24).collect();
++		let dg = match lite::Datagram::decode(payload, self.version) {
++			Ok(dg) => dg,
++			Err(err) => {
++				crate::demand_watch::note_route(crate::demand_watch::RouteNote::raw("decode", raw_len, raw_prefix).error(&err));
++				return Err(err.into());
++			}
+ 		};
++		let decoded: Vec<u8> = dg.payload.iter().copied().take(8).collect();
++		let arm = self.datagram_arm(dg.subscribe);
+ 		let timestamp = match timescale {
+ 			Some(scale) => match Timestamp::new(dg.timestamp, scale) {
+ 				Ok(timestamp) => timestamp,
+@@ -963,9 +1149,9 @@
+ 	}
+ 
+ 	/// The datagram track Subscribe ID `id` delivers to, and its datagrams' timescale.
+-	fn datagram_target(&self, id: u64) -> Option<(datagram::Producer, Option<Timescale>)> {
++	fn datagram_target(&self, id: u64) -> Option<(datagram::Producer, Option<Timescale>, bool)> {
+ 		if let Some(entry) = self.datagrams.lock().get(&id) {
+-			return Some((entry.producer.clone(), entry.timescale));
++			return Some((entry.producer.clone(), entry.timescale, entry.provisional));
+ 		}
+ 		let key = match self.subscribes.lock().get(&id) {
+ 			Some(entry) => entry.legacy.clone()?,
+@@ -976,7 +1162,7 @@
+ 		};
+ 		let legacy = self.legacy_datagrams.lock();
+ 		let entry = legacy.get(&key)?;
+-		Some((entry.producer.clone(), entry.timescale))
++		Some((entry.producer.clone(), entry.timescale, entry.provisional))
+ 	}
+ 
+ 
+@@ -1993,18 +2179,22 @@
+ 	/// Whether the last pass read the transport's queue empty, or the receive ended, rather
+ 	/// than stopping at its budget.
+ 	caught_up: bool,
++	/// Wakes this poll when the oldest provisional datagram reaches its deadline.
++	expiry: kio::clock::Deadline,
+ }
+ 
+ impl DatagramRecv {
+ 	fn new(subscriber: Subscriber) -> Self {
+ 		let recv = subscriber.session.clone();
+ 		let enabled = subscriber.version.has_datagrams() && recv.max_datagram_size() > 0;
++		let expiry = kio::clock::Deadline::new(&subscriber.runtime);
+ 		Self {
+ 			subscriber,
+ 			recv,
+ 			enabled,
+ 			held: Vec::new(),
+ 			caught_up: true,
++			expiry,
+ 		}
+ 	}
+ 
+@@ -2016,6 +2206,13 @@
+ 		if !self.enabled {
+ 			return Poll::Ready(Ok(()));
+ 		}
++		self.subscriber.expire_pending();
++		if self.expiry.poll(waiter).is_ready() {
++			self.expiry.set(None);
++			self.subscriber.expire_pending();
++		}
++		self.expiry.set(self.subscriber.next_pending_deadline());
++		let _ = self.expiry.poll(waiter);
+ 		if !hold {
+ 			for payload in std::mem::take(&mut self.held) {
+ 				self.route(payload, false);
+@@ -2913,19 +3110,29 @@
+ 			DatagramEntry {
+ 				producer: producer.clone(),
+ 				timescale,
++				provisional: false,
+ 			},
+ 		);
++		self.subscriber.flush_pending(producer, timescale);
+ 	}
+ 
+ 	/// Lite-05/06: route the datagrams of the name's stream track subscription to `producer`.
+-	fn register_shared(&self, producer: &datagram::Producer, timescale: Option<Timescale>) {
++	///
++	/// `provisional` keeps raw datagrams until the answer. A confirmed scale, including a
++	/// lite-05/06 millisecond answer of a scale-less track, flushes that queue into this
++	/// same producer.
++	fn register_shared(&self, producer: &datagram::Producer, timescale: Option<Timescale>, provisional: bool) {
+ 		self.subscriber.legacy_datagrams.lock().insert(
+ 			(self.path.clone(), producer.name().to_string()),
+ 			DatagramEntry {
+ 				producer: producer.clone(),
+ 				timescale,
++				provisional,
+ 			},
+ 		);
++		if !provisional {
++			self.subscriber.flush_pending(producer, timescale);
++		}
+ 	}
+ 
+ 	/// Stop routing to `producer`, unless another track took the name since.
+@@ -2934,6 +3141,8 @@
+ 		let key = (self.path.clone(), producer.name().to_string());
+ 		if shared.get(&key).is_some_and(|entry| entry.producer.is_clone(producer)) {
+ 			shared.remove(&key);
++			drop(shared);
++			self.subscriber.drop_pending(producer.track_token(), "cancel");
+ 		}
+ 	}
+ 
+@@ -2980,7 +3189,7 @@
+ 							unreachable!()
+ 						};
+ 						let producer = request.accept(datagram::Info::default().with_priority(priority));
+-						self.register_shared(&producer, None);
++						self.register_shared(&producer, None, true);
+ 						self.state = DatagramState::Subscribe { subscribing, producer };
+ 						return Self::poll_routed(waiter);
+ 					}
+@@ -3056,7 +3265,7 @@
+ 					info.timescale = answered.timescale;
+ 					info.priority = answered.priority;
+ 					producer.adopt_info(info);
+-					self.register_shared(&producer, info.timescale);
++					self.register_shared(&producer, info.timescale, false);
+ 					self.state = DatagramState::Shared {
+ 						producer,
+ 						subscriber: Box::new(subscriber),
+@@ -3204,6 +3413,7 @@
+ 			}
+ 			DatagramState::Live { producer, stream, .. } => {
+ 				self.subscriber.datagrams.lock().remove(&self.id);
++				self.subscriber.drop_pending(producer.track_token(), "cancel");
+ 				stream.writer.abort(&err);
+ 				producer.abort(err);
+ 			}
+@@ -4278,6 +4488,7 @@
+ 			DatagramEntry {
+ 				producer,
+ 				timescale: None,
++				provisional: false,
+ 			},
+ 		);
+ 		assert!(recv.poll(&waiter, false).is_pending());
+@@ -4324,6 +4535,7 @@
+ 			DatagramEntry {
+ 				producer: producer.clone(),
+ 				timescale: None,
++				provisional: false,
+ 			},
+ 		);
+ 		for key in 0..QUEUED {
+@@ -6420,6 +6632,7 @@
+ 				DatagramEntry {
+ 					producer,
+ 					timescale: Some(Timescale::MILLI),
++					provisional: false,
+ 				},
+ 			);
+ 			let mut recv = || received.poll_recv(&kio::Waiter::noop());
+@@ -11385,6 +11598,7 @@
+ 			DatagramEntry {
+ 				producer: producer.clone(),
+ 				timescale: info.timescale,
++				provisional: false,
+ 			},
+ 		);
+ 		Some(Self {
+--- a/rs/moq-net/src/lite/publisher.rs
++++ b/rs/moq-net/src/lite/publisher.rs
+@@ -2125,6 +2125,9 @@
+ 			Self::Track(querying, legacy, held) => (querying, legacy, held),
+ 			Self::Datagrams(consumer) => {
+ 				let info = ready!(consumer.poll_info(waiter))?;
++				// Test gate only. Unarmed it is ready. It holds this answer so a raw datagram
++				// can be observed before its timescale is known. It does not change the bytes.
++				ready!(crate::demand_watch::poll_metadata_gate(waiter));
+ 				writer.set_priority(crate::coding::TRACK_INFO_SEND_ORDER);
+ 				writer.buffer(&lite::TrackInfo {
+ 					refresh: None,
+--- a/rs/moq-net/src/demand_watch.rs
++++ b/rs/moq-net/src/demand_watch.rs
+@@ -202,11 +202,61 @@
+ 		return;
+ 	}
+ 	let mut notes = notes_lock();
+-	if notes.len() < 16 {
++	if notes.len() < 64 {
+ 		notes.push(note);
++	}
++}
++
++pub fn clear_notes() {
++	notes_lock().clear();
++}
++
++impl RouteNote {
++	pub(crate) fn reason(mut self, reason: &'static str) -> Self {
++		self.error = reason.to_string();
++		self
++	}
++}
++
++static META_ARMED: AtomicBool = AtomicBool::new(false);
++static META_RELEASED: AtomicBool = AtomicBool::new(false);
++static META_WAKER: Mutex<Option<std::task::Waker>> = Mutex::new(None);
++static PENDING_DEADLINE_NS: AtomicU64 = AtomicU64::new(2_000_000_000);
++
++/// How long a provisional datagram stays queued. The default is two seconds.
++pub fn pending_deadline() -> Duration {
++	Duration::from_nanos(PENDING_DEADLINE_NS.load(Ordering::Relaxed))
++}
++
++pub fn set_pending_deadline(deadline: Duration) {
++	PENDING_DEADLINE_NS.store(deadline.as_nanos().min(u128::from(u64::MAX)) as u64, Ordering::Relaxed);
++}
++
++/// Hold every datagram-only TRACK_INFO until [`release_metadata_gate`]. Unarmed is a no-op.
++pub fn arm_metadata_gate() {
++	META_RELEASED.store(false, Ordering::Release);
++	META_ARMED.store(true, Ordering::Release);
++}
++
++pub fn release_metadata_gate() {
++	META_RELEASED.store(true, Ordering::Release);
++	if let Some(waker) = META_WAKER.lock().unwrap_or_else(|err| err.into_inner()).take() {
++		waker.wake();
+ 	}
+ }
+ 
++pub(crate) fn poll_metadata_gate(waiter: &kio::Waiter) -> std::task::Poll<()> {
++	if !META_ARMED.load(Ordering::Acquire) || META_RELEASED.load(Ordering::Acquire) {
++		return std::task::Poll::Ready(());
++	}
++	let mut slot = META_WAKER.lock().unwrap_or_else(|err| err.into_inner());
++	*slot = Some(waiter.waker().clone());
++	if META_RELEASED.load(Ordering::Acquire) {
++		return std::task::Poll::Ready(());
++	}
++	std::task::Poll::Pending
++}
++
+ /// Record publisher request identity. `false` clears the map.
+ pub fn watch(on: bool) {
+ 	ON.store(on, Ordering::Relaxed);
