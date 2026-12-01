@@ -1157,10 +1157,24 @@ async fn datagram_only_marker_after_relay_stream_teardown() {
     assert_eq!(world.book.ends(world.id_a), 0);
 
     drop(live);
-    assert_eq!(world.book.ends(world.id_a), 0, "one of two datagram requests released the session");
-    assert!(world.book.held(world.id_a) >= 1);
-    assert!(!named(&moq_net::demand_watch::snapshot().datagrams, "tone"));
-    assert!(named(&moq_net::demand_watch::snapshot().datagrams, "after"));
+    let left_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let left = loop {
+        let snap = moq_net::demand_watch::snapshot();
+        if !named(&snap.datagrams, "tone") && named(&snap.datagrams, "after") {
+            break snap;
+        }
+        if !named(&snap.datagrams, "after") {
+            panic!("the fresh datagram request left with tone: {snap:?}");
+        }
+        if std::time::Instant::now() >= left_deadline {
+            panic!("tone stayed after its consumer dropped: {snap:?}");
+        }
+        let _ = tokio::task::spawn_blocking(|| moq_net::demand_watch::wait_change(Duration::from_millis(50)))
+            .await
+            .expect("demand watch");
+    };
+    assert_eq!(world.book.ends(world.id_a), 0, "one of two datagram requests released the session: {left:?}");
+    assert!(world.book.held(world.id_a) >= 1, "{left:?}");
     drop(fresh);
     world.book.wait_edges(world.id_a, &[true, false]).await;
     assert_eq!(world.book.ends(world.id_a), 1, "the last datagram request releases once");
