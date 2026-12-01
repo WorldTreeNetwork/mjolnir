@@ -332,10 +332,10 @@ async fn known_n_on_webtransport_and_iroh() {
     assert_eq!(whole.process_generation, 1);
     for owner_byte in [a, b] {
         let root = format!("t/{}", owner(owner_byte));
-        let room = whole.rooms.iter().find(|room| room.root == root).expect("room");
+        let room = whole.rooms().find(|room| room.root == root).expect("room");
         assert_eq!(room.ingress[0], N as u64, "{root}");
         assert_eq!(room.egress[0], N as u64, "{root}");
-        let summary = whole.owners.iter().find(|o| o.owner == owner(owner_byte)).expect("owner");
+        let summary = whole.owners().find(|o| o.owner == owner(owner_byte)).expect("owner");
         assert_eq!(summary.settled, 2 * N as u64);
         assert_eq!(summary.live, 0);
     }

@@ -21,6 +21,8 @@ const EXPORT_PERIOD: Duration = Duration::from_secs(60);
 const EXPORT_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Bound on the whole final export at orderly shutdown.
 const EXPORT_FINAL_DEADLINE: Duration = Duration::from_secs(5);
+/// Bound on flushing queued log lines at exit.
+const LOG_FLUSH_DEADLINE: Duration = Duration::from_secs(2);
 
 struct Settings {
     host: String,
@@ -170,7 +172,10 @@ async fn main() -> anyhow::Result<()> {
     if cli_only()? {
         return Ok(());
     }
-    tracing_subscriber_lite();
+    // The one writer for stdout: ordinary logs and owner-book export lines.
+    // Logging never blocks on it (`carry/export-output.md`).
+    let out = mjolnir_relay::export::LineOut::spawn(Box::new(mjolnir_relay::export::FdSink::stdout()))?;
+    tracing_subscriber_lite(Arc::clone(&out));
     let locator = std::env::var_os("MJOLNIR_RELAY_LOCATOR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/run/mjolnir-relay/locator.json"));
@@ -250,23 +255,17 @@ async fn main() -> anyhow::Result<()> {
         keys_ok: keys_ok.clone(),
         max_ttl: settings.max_ttl,
     };
-    let iroh_router = mount_iroh(&relay, policy, &settings.state_dir, limits, &enforcement).await?;
+    let iroh_router = mount_iroh(&relay, policy, &settings.state_dir, limits, &enforcement, &out).await?;
 
     // Phase `owner_book` with a unique generation only: a snapshot every 60 s
     // to stdout, which the unit sends to the journal.
     let exporter = match (&enforcement, generation) {
-        (Enforcement::Book(enforcer), Some(_)) => match mjolnir_relay::export::Exporter::start(
+        (Enforcement::Book(enforcer), Some(_)) => Some(mjolnir_relay::export::Exporter::start(
             Arc::clone(enforcer),
-            Box::new(mjolnir_relay::export::FdSink::stdout()),
+            Arc::clone(&out),
             EXPORT_PERIOD,
             EXPORT_WRITE_TIMEOUT,
-        ) {
-            Ok(exporter) => Some(exporter),
-            Err(err) => {
-                tracing::error!(%err, "owner-book export disabled: writer thread");
-                None
-            }
-        },
+        )),
         _ => None,
     };
 
@@ -293,15 +292,17 @@ async fn main() -> anyhow::Result<()> {
 
     let result = relay.run().await;
     if let Some(exporter) = exporter {
-        // Orderly shutdown only, bounded by the deadline. No log line follows:
-        // a blocked journal must not hold the exit here.
+        // Orderly shutdown only, bounded by the deadline.
         let _ = exporter.shutdown(EXPORT_FINAL_DEADLINE).await;
     }
     if let Err(err) = clear_locator(&locator) {
         tracing::warn!(%err, "could not clear the guest relay locator at exit");
     }
-    result?;
     let _ = iroh_router.shutdown().await;
+    // Queued log lines get a bounded chance to reach the journal. A blocked
+    // stdout never holds the exit past this.
+    out.flush(LOG_FLUSH_DEADLINE);
+    result?;
     Ok(())
 }
 
@@ -311,6 +312,7 @@ async fn mount_iroh(
     state_dir: &Path,
     limits: mjolnir_relay::Limits,
     enforcement: &Enforcement,
+    out: &mjolnir_relay::export::LineOut,
 ) -> anyhow::Result<iroh::protocol::Router> {
     std::fs::create_dir_all(state_dir)?;
     let secret_path = state_dir.join("iroh-secret");
@@ -339,7 +341,8 @@ async fn mount_iroh(
         .alpns(alpns)
         .bind()
         .await?;
-    println!("iroh endpoint: {}", endpoint.id());
+    // Same text as before, through the one stdout writer.
+    out.log(format!("iroh endpoint: {}\n", endpoint.id()).into_bytes());
     let sessions = IrohSessions::new(relay.cluster().clone()).with_policy(policy);
     // `Closed` keeps the fail-closed limits, so the Iroh map refuses every session.
     let sessions = match enforcement {
@@ -449,11 +452,10 @@ fn notify_ready() {
 #[cfg(not(target_os = "linux"))]
 fn notify_ready() {}
 
-fn tracing_subscriber_lite() {
-    // Logs go to stdout under the same lock as owner-book export lines, so the
-    // two never interleave within a line.
+fn tracing_subscriber_lite(out: Arc<mjolnir_relay::export::LineOut>) {
+    // Each event is one whole line handed to the stdout writer without blocking.
     let _ = tracing_subscriber::fmt()
-        .with_writer(mjolnir_relay::export::LogWriter::stdout())
+        .with_writer(mjolnir_relay::export::LogWriter::new(out))
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),

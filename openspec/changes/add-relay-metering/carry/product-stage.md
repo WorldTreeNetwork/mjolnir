@@ -214,3 +214,49 @@ Unchanged: the accepted book, enforcement, `release_tail`, and the R2 pull bound
 - `x3-full`, manifest `1ae66fcd…` (equal to local), STATUS=0: lib 110, edge_tls 1, export_alloc 1, export_exit 2, iroh_expiry 1, iroh_session_cap 1, locator_lifecycle 1, mixed_admission 1, owner_book_closed 1, owner_book_enforce 5, roster_bounds 3, roster_http 3, webtransport 2.
 - Lib export tests repeated three more times, 15/15 each. The `export` name filter excluded the `export_exit` binary from those repeats, so it ran twice in total.
 - Pinned 1.95.0 `check --all-targets` STATUS=0.
+
+## Export send-back repair 2 (review abc9f89d of 5d82195d: R2, R4)
+
+Design first: [`export-output.md`](export-output.md) (`77b95130`), with the options for R2 and the chosen policy. R1, R3, and R5 are unchanged from `5d82195d`, as accepted.
+
+**R2 (`.4.5`).** `LOG_LOCK` is gone. `LineOut` owns stdout on one OS thread (`relay-out`) for ordinary logs and export batches alike, and writes whole lines one at a time.
+- The `tracing` writer (`LogWriter`) formats each event into its own buffer (≤ 16 KiB, cut and newline-terminated if longer) and offers it without blocking.
+- The log queue is at most 1 MiB and 4096 entries. When full, or when the output is broken, a line is dropped and counted, and the writer reports `mjolnir-relay: N log lines dropped (log queue full)` before its next log line.
+- Export keeps one line queued or in a write and waits async with no lock.
+- `iroh endpoint: <id>` keeps its exact text, now through the writer.
+- `main` flushes queued lines within 2 s before returning. The locator warning after export shutdown can no longer block.
+
+Evidence:
+
+| Test | Result |
+|---|---|
+| `blocked_export_never_stalls_logging_or_async_workers` (one-worker runtime, real unread pipe) | 55 heartbeats; slowest of 12 000 `tracing` events 88 µs; 7 905 dropped and reported in-band; second export failed in 100 ms; shutdown 126 ms; a `warn!` after shutdown returned; exactly one writer thread spawned; drained output only whole log, export, and note lines |
+| Child process (stdout an unread pipe) | 114 heartbeats; 6 000 logs, slowest 57 µs; post-shutdown `warn!` 81 µs; flush gave up at its 300 ms bound; runtime drop 0.2 ms; exit about 1.1 s |
+| No-interleave | logs + dropped = 200; in-band note count = dropped |
+
+**R4 (`.4.7`).**
+- A line is parsed only while `retained + PARSE_HEADROOM (256 KiB) ≤ 16 MiB`.
+- Parsed row vectors are retained as they are, in outer vectors reserved exactly from `total_batches`, so accepting a batch never reallocates retained rows.
+- `Assembled` exposes `owners()` and `rooms()` iterators and counts.
+
+Counting allocator (`tests/export_alloc.rs`):
+
+| Case | Peak |
+|---|---|
+| One line ≤ 32 KiB: minimal rooms | 49 589 |
+| minimal owners | 25 336 |
+| u64::MAX-wide owners | 12 860 |
+| escaped roots | 7 253 |
+| 4096-byte roots | 29 541 |
+| multibyte roots | 28 869 |
+| error at the end | 49 533 |
+| Review's sequence (seven 4096-byte roots, total 1001): refused before batch 561 at 16 523 848 retained | 16 523 853 live, leaked 0 |
+| Accepted maximal real snapshot | 2 757 344 |
+
+The headroom is 262 144; the budget is 16 777 216.
+
+**Framework.** Slot `2026-12-01T21:35:34Z`–`21:47:45Z`, carry `205fc771`, lock `449efdac…`, rust 1.98.1 shared target, manifest `0a17e4d7…` (equal to local).
+- `y1-focus`: lib 111, export_alloc 2, export_exit 2, STATUS=0.
+- `y1-full` (`--no-fail-fast`) STATUS=101: only `iroh_session_cap` failed (`.4.3`, public n0 path, a `mint_iroh` test with no exporter). Every other binary passed: lib 111, edge_tls 1, export_alloc 2, export_exit 2, iroh_expiry 1, locator_lifecycle 1, mixed_admission 1, owner_book_closed 1, owner_book_enforce 5, roster_bounds 3, roster_http 3, webtransport 2.
+- `y1-cap1`/`y1-cap2`: iroh_session_cap passed twice (119 s and 9 s).
+- Pinned 1.95.0 `check --all-targets` STATUS=0.

@@ -175,8 +175,8 @@ fn maximum_owners_and_rooms_saturate_room_detail_not_summaries() {
     assert_eq!(snapshot.buf.capacity(), snapshot.buf.len(), "encoded buffer grew");
     let whole = assemble(&snapshot);
     assert_eq!((whole.process_generation, whole.snapshot_id), (42, 9));
-    assert_eq!(whole.owners.len(), MAX_OWNERS);
-    let included = whole.rooms.len() as u64;
+    assert_eq!(whole.owner_count(), MAX_OWNERS);
+    let included = whole.room_count() as u64;
     let omitted = whole.complete.rooms_omitted;
     assert!(included > 1_000 && omitted > 200_000, "included {included} omitted {omitted}");
     assert_eq!(included + omitted, 64 * MAX_OWNERS as u64);
@@ -213,9 +213,9 @@ fn escaped_utf8_roots_round_trip_exactly() {
     }
     let snapshot = construct(&book, 1, 0).unwrap();
     let whole = assemble(&snapshot);
-    assert_eq!(whole.rooms.len(), names.len());
+    assert_eq!(whole.room_count(), names.len());
     for (name, generation) in names.iter().zip(&generations) {
-        let room = whole.rooms.iter().find(|room| &room.root == name).expect("root present");
+        let room = whole.rooms().find(|room| &room.root == name).expect("root present");
         assert_eq!(room.generation, *generation);
     }
     assert_eq!(whole.complete.rooms_omitted, 0);
@@ -246,14 +246,14 @@ async fn owner_room_retained_and_live_totals_agree() {
     let before = enforcer.owner_view(&who).unwrap();
 
     let (sink, _) = collect(Duration::ZERO, None);
-    let exporter = Exporter::new(Arc::clone(&enforcer), sink, Duration::from_secs(1)).unwrap();
+    let exporter = Exporter::new(Arc::clone(&enforcer), LineOut::spawn(sink).unwrap(), Duration::from_secs(1));
     let snapshot = exporter.build().await.unwrap();
     assert_eq!(snapshot.process_generation, 77);
     let whole = assemble(&snapshot);
     assert_eq!(enforcer.owner_view(&who).unwrap(), before, "export changed counters");
-    let owner = &whole.owners[0];
+    let owner = whole.owners().next().unwrap();
     let mut sum = [0u64; 3];
-    for flows in whole.rooms.iter().flat_map(|r| [r.ingress, r.egress]).chain([owner.retained_ingress, owner.retained_egress]) {
+    for flows in whole.rooms().flat_map(|r| [r.ingress, r.egress]).chain([owner.retained_ingress, owner.retained_egress]) {
         for k in 0..3 {
             sum[k] += flows[k];
         }
@@ -441,7 +441,7 @@ fn assembler_bounds_input_and_decoded_storage() {
         peak = peak.max(assembler.retained());
     }
     assert!(peak <= DECODED_MAX, "retained {peak}");
-    assert_eq!(whole.unwrap().owners.len(), MAX_OWNERS);
+    assert_eq!(whole.unwrap().owner_count(), MAX_OWNERS);
     eprintln!("ASSEMBLER_RETAINED peak={peak} cap={DECODED_MAX}");
 }
 
@@ -526,11 +526,8 @@ fn saturated_os_pipe_blocks_one_writer_and_bounds_every_wait() {
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let (read, write) = pipe();
     let enforcer = enforcer_with(600);
-    let exporter = runtime
-        .block_on(async {
-            Exporter::new(enforcer, Box::new(FdSink::new(std::os::fd::AsRawFd::as_raw_fd(&write))), Duration::from_millis(100))
-        })
-        .unwrap();
+    let out = LineOut::spawn(Box::new(FdSink::new(std::os::fd::AsRawFd::as_raw_fd(&write)))).unwrap();
+    let exporter = runtime.block_on(async { Exporter::new(enforcer, Arc::clone(&out), Duration::from_millis(100)) });
     let (failed_first, failed_second, waited) = runtime.block_on(async {
         let first = exporter.build().await.unwrap();
         assert!(first.encoded_len() > 128 * 1024, "snapshot {} bytes must overfill the pipe", first.encoded_len());
@@ -583,12 +580,14 @@ fn export_and_log_lines_never_interleave() {
         std::io::Read::read_to_end(&mut std::fs::File::from(read), &mut out).unwrap();
         out
     });
-    let exporter = Exporter::new(enforcer_with(300), Box::new(FdSink::new(fd)), Duration::from_secs(5)).unwrap();
+    let out = LineOut::spawn(Box::new(FdSink::new(fd))).unwrap();
+    let exporter = Exporter::new(enforcer_with(300), Arc::clone(&out), Duration::from_secs(5));
     let log_line = |t: usize| format!("log {t} {}\n", "x".repeat(6000));
     std::thread::scope(|scope| {
         for t in 0..4 {
+            let out = Arc::clone(&out);
             scope.spawn(move || {
-                let writer = LogWriter::new(fd);
+                let writer = LogWriter::new(out);
                 for _ in 0..50 {
                     let mut guard = tracing_subscriber::fmt::MakeWriter::make_writer(&writer);
                     guard.write_all(log_line(t).as_bytes()).unwrap();
@@ -602,22 +601,120 @@ fn export_and_log_lines_never_interleave() {
             }
         });
     });
+    assert!(out.flush(Duration::from_secs(5)));
+    let dropped = out.dropped();
     drop(exporter);
     drop(runtime);
     drop(write);
     let out = reader.join().unwrap();
-    let (mut logs, mut export) = (0, Vec::new());
+    let (mut logs, mut export, mut notes) = (0, Vec::new(), 0u64);
     for line in out.split_inclusive(|&b| b == b'\n') {
         if line.starts_with(b"log ") {
             let t = (line[4] - b'0') as usize;
             assert_eq!(line, log_line(t).as_bytes(), "log line damaged");
             logs += 1;
+        } else if let Some(rest) = line.strip_prefix(b"mjolnir-relay: ") {
+            let text = std::str::from_utf8(rest).unwrap();
+            notes += text.split(' ').next().unwrap().parse::<u64>().unwrap();
         } else {
             export.push(line.to_vec());
         }
     }
-    assert_eq!(logs, 200);
+    // Every log line arrived whole or was dropped and reported in-band.
+    assert_eq!(logs + dropped, 200, "logs {logs} dropped {dropped}");
+    assert_eq!(notes, dropped);
     assert_eq!(assemble_framed(&export).len(), 5, "export lines damaged");
+}
+
+/// Review 5d82195d R2: with export blocked on a real pipe nobody reads, a
+/// running service keeps going. On a one-worker runtime an async heartbeat
+/// keeps ticking and ordinary `tracing` events keep returning at once (dropped
+/// and counted, never blocking), a second export fails within its bound with
+/// no new writer, and shutdown returns by its deadline. Draining the pipe then
+/// shows only whole lines and the in-band drop report.
+#[test]
+fn blocked_export_never_stalls_logging_or_async_workers() {
+    let spawned_before = WRITERS_SPAWNED.load(Ordering::SeqCst);
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let (read, write) = pipe();
+    let out = LineOut::spawn(Box::new(FdSink::new(std::os::fd::AsRawFd::as_raw_fd(&write)))).unwrap();
+    let subscriber = tracing_subscriber::fmt().with_writer(LogWriter::new(Arc::clone(&out))).finish();
+    let _default = tracing::subscriber::set_default(subscriber);
+    let exporter = runtime.block_on(async {
+        Exporter::start(enforcer_with(600), Arc::clone(&out), Duration::from_secs(3600), Duration::from_millis(100))
+    });
+    let report = runtime.block_on(async {
+        let first = exporter.build().await.unwrap();
+        assert!(!exporter.transmit(first, None).await, "the unread pipe must block export");
+        assert!(exporter.writer_busy());
+        // The relay keeps running: heartbeat plus ordinary logging, same worker.
+        let ticks = Arc::new(AtomicU64::new(0));
+        let beat = {
+            let ticks = Arc::clone(&ticks);
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    ticks.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        };
+        let mut slowest = Duration::ZERO;
+        for n in 0..12_000u32 {
+            let started = StdInstant::now();
+            tracing::info!(n, "relay event while the journal is full");
+            slowest = slowest.max(started.elapsed());
+            if n % 100 == 0 {
+                tokio::task::yield_now().await;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let beats = ticks.load(Ordering::SeqCst);
+        let second = exporter.build().await.unwrap();
+        let started = StdInstant::now();
+        assert!(!exporter.transmit(second, None).await);
+        let second_took = started.elapsed();
+        let started = StdInstant::now();
+        exporter.shutdown(Duration::from_millis(200)).await;
+        let shutdown_took = started.elapsed();
+        // The cleanup path after export shutdown logs too, and returns.
+        tracing::warn!("could not clear the guest relay locator at exit");
+        beat.abort();
+        (beats, slowest, second_took, shutdown_took)
+    });
+    let (beats, slowest, second_took, shutdown_took) = report;
+    let dropped = out.dropped();
+    eprintln!(
+        "LOG_ISOLATION beats={beats} slowest_log={slowest:?} second_export={second_took:?} shutdown={shutdown_took:?} dropped={dropped}"
+    );
+    assert!(beats >= 30, "heartbeat stalled: {beats}");
+    assert!(slowest < Duration::from_millis(20), "a log call blocked for {slowest:?}");
+    assert!(second_took < Duration::from_millis(400), "second export took {second_took:?}");
+    assert!(shutdown_took < Duration::from_millis(400), "shutdown took {shutdown_took:?}");
+    assert!(dropped > 0, "the log queue never filled");
+    assert_eq!(WRITERS_SPAWNED.load(Ordering::SeqCst) - spawned_before, 1, "a second writer was started");
+    // Drain: everything that reached the pipe is whole lines.
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::fs::File::from(read), &mut bytes).unwrap();
+        bytes
+    });
+    assert!(out.flush(Duration::from_secs(10)), "the writer did not drain");
+    drop(write);
+    let bytes = reader.join().unwrap();
+    assert!(bytes.ends_with(b"\n"));
+    let mut saw_note = false;
+    for line in bytes.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+        if let Some(body) = line.strip_prefix(LINE_PREFIX.as_bytes()) {
+            assert!(serde_json::from_slice::<serde_json::Value>(body).is_ok(), "garbled export line");
+        } else if line.starts_with(b"mjolnir-relay: ") {
+            saw_note = true;
+        } else {
+            let text = std::str::from_utf8(line).expect("utf-8 log line");
+            assert!(text.contains("relay event") || text.contains("guest relay locator"), "garbled log line: {text}");
+        }
+    }
+    assert!(saw_note, "drops were not reported in-band");
+    drop(runtime);
 }
 
 /// A write error mid-snapshot ends that snapshot, marks the output broken, and
@@ -627,7 +724,7 @@ async fn partial_write_stops_the_snapshot_and_breaks_the_output() {
     let enforcer = enforcer_with(300);
     let before = enforcer.book().copy_rows(|_| true).unwrap();
     let (sink, lines) = collect(Duration::ZERO, Some(2));
-    let exporter = Exporter::new(Arc::clone(&enforcer), sink, Duration::from_secs(2)).unwrap();
+    let exporter = Exporter::new(Arc::clone(&enforcer), LineOut::spawn(sink).unwrap(), Duration::from_secs(2));
     let snapshot = exporter.build().await.unwrap();
     assert!(snapshot.line_count() > 3);
     assert!(!exporter.transmit(snapshot, None).await);
@@ -643,7 +740,7 @@ async fn partial_write_stops_the_snapshot_and_breaks_the_output() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn backpressure_keeps_two_newest_and_counts_each_drop() {
     let (sink, _) = collect(Duration::ZERO, None);
-    let exporter = Exporter::new(enforcer_with(10), sink, Duration::from_secs(1)).unwrap();
+    let exporter = Exporter::new(enforcer_with(10), LineOut::spawn(sink).unwrap(), Duration::from_secs(1));
     for _ in 0..5 {
         let snapshot = exporter.build().await.unwrap();
         exporter.enqueue(snapshot);
@@ -658,7 +755,7 @@ async fn backpressure_keeps_two_newest_and_counts_each_drop() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn snapshot_id_exhaustion_fails_closed() {
     let (sink, _) = collect(Duration::ZERO, None);
-    let exporter = Exporter::new(enforcer_with(10), sink, Duration::from_secs(1)).unwrap();
+    let exporter = Exporter::new(enforcer_with(10), LineOut::spawn(sink).unwrap(), Duration::from_secs(1));
     exporter.set_next_id(Some(u64::MAX));
     let last = exporter.build().await.unwrap();
     assert_eq!(last.snapshot_id, u64::MAX);
@@ -678,8 +775,9 @@ fn shutdown_quiesces_and_accounts_every_snapshot_once() {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let (sink, lines) = collect(delay, None);
         let exporter = runtime
-            .block_on(async { Exporter::start(enforcer_with(1_200), sink, Duration::from_millis(20), Duration::from_millis(200)) })
-            .unwrap();
+            .block_on(async {
+                Exporter::start(enforcer_with(1_200), LineOut::spawn(sink).unwrap(), Duration::from_millis(20), Duration::from_millis(200))
+            });
         let (sent, took) = runtime.block_on(async {
             tokio::time::sleep(Duration::from_millis(300)).await;
             let started = StdInstant::now();
@@ -711,8 +809,9 @@ fn blocked_writer_never_holds_shutdown_or_runtime_drop() {
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let (sink, _) = collect(Duration::from_secs(30), None);
     let exporter = runtime
-        .block_on(async { Exporter::start(enforcer_with(50), sink, Duration::from_millis(20), Duration::from_millis(100)) })
-        .unwrap();
+        .block_on(async {
+            Exporter::start(enforcer_with(50), LineOut::spawn(sink).unwrap(), Duration::from_millis(20), Duration::from_millis(100))
+        });
     let took = runtime.block_on(async {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let started = StdInstant::now();

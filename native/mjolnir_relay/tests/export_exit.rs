@@ -55,29 +55,68 @@ fn child_blocked_stdout() -> ! {
         owner[..4].copy_from_slice(&o.to_be_bytes());
         enforcer.book().admit(&owner).unwrap();
     }
-    let _ = tracing_subscriber::fmt().with_writer(mjolnir_relay::export::LogWriter::stdout()).try_init();
+    // As in `main`: one stdout writer, tracing through it.
+    let out = mjolnir_relay::export::LineOut::spawn(Box::new(mjolnir_relay::export::FdSink::stdout())).unwrap();
+    let _ = tracing_subscriber::fmt().with_writer(mjolnir_relay::export::LogWriter::new(std::sync::Arc::clone(&out))).try_init();
     let sent = runtime.block_on(async {
         let exporter = mjolnir_relay::export::Exporter::start(
             enforcer,
-            Box::new(mjolnir_relay::export::FdSink::stdout()),
+            std::sync::Arc::clone(&out),
             Duration::from_millis(50),
             Duration::from_millis(200),
-        )
-        .unwrap();
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        );
+        // A running relay: a heartbeat and ordinary logging while export blocks.
+        let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let beat = {
+            let ticks = std::sync::Arc::clone(&ticks);
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    ticks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            })
+        };
+        let mut slowest = Duration::ZERO;
+        for n in 0..6_000u32 {
+            let at = Instant::now();
+            tracing::info!(n, "relay event while stdout is full");
+            slowest = slowest.max(at.elapsed());
+            if n % 200 == 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
         let sent = exporter.shutdown(Duration::from_millis(300)).await;
+        // `main`'s tail after export shutdown: a warning, then router shutdown.
+        let at = Instant::now();
+        tracing::warn!("could not clear the guest relay locator at exit");
+        let warn_took = at.elapsed();
+        let beats = ticks.load(std::sync::atomic::Ordering::SeqCst);
+        beat.abort();
         eprintln!(
-            "CHILD shutdown_returned at={:?} final_sent={sent} issued={} sent={} failures={}",
+            "CHILD shutdown_returned at={:?} final_sent={sent} issued={} sent={} failures={} beats={beats} slowest_log={slowest:?} warn_after={warn_took:?} dropped={}",
             started.elapsed(),
             exporter.snapshots_issued(),
             exporter.snapshots_sent(),
-            exporter.export_failures()
+            exporter.export_failures(),
+            out.dropped()
         );
+        assert!(beats >= 40, "heartbeat stalled: {beats}");
+        assert!(slowest < Duration::from_millis(20), "a log call blocked for {slowest:?}");
+        assert!(warn_took < Duration::from_millis(20));
         sent
     });
+    // `main`'s bounded flush with stdout still unread.
+    let flushing = Instant::now();
+    let flushed = out.flush(Duration::from_millis(300));
+    let flush_took = flushing.elapsed();
     let dropping = Instant::now();
     drop(runtime);
-    eprintln!("CHILD runtime_dropped took={:?} total={:?} sent={sent}", dropping.elapsed(), started.elapsed());
+    eprintln!(
+        "CHILD runtime_dropped took={:?} flushed={flushed} flush_took={flush_took:?} total={:?} sent={sent}",
+        dropping.elapsed(),
+        started.elapsed()
+    );
     std::process::exit(0);
 }
 

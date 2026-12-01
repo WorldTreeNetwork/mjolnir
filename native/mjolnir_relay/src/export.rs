@@ -16,14 +16,15 @@
 //! - **Batches.** JSON lines of at most [`BATCH_MAX`] (32 KiB, under the 4 MiB
 //!   contract, one journald entry). Each carries `process_generation`,
 //!   `snapshot_id`, `batch_index`, `total_batches`; the last is the marker.
-//! - **Output.** One OS thread owns the [`Sink`] for the life of the exporter:
-//!   one writer, never a second. It is not a tokio blocking task, so runtime
-//!   teardown does not wait for it, and process exit ends it even inside a
-//!   blocked `write(2)`. The production sink writes raw fd 1 (stdout, sent to
-//!   the journal by the unit) under [`LOG_LOCK`], which the relay's `tracing`
-//!   writer ([`LogWriter`]) also takes, so export lines and log lines never
-//!   interleave. A failed or partial write marks the output broken: no further
-//!   export lines are written.
+//! - **Output.** [`LineOut`]: one OS thread owns stdout (the journal, through
+//!   the unit) for ordinary log lines and export batches alike, and writes whole
+//!   lines one at a time, so they never interleave. Nothing else writes fd 1 and
+//!   no caller takes a lock the writer holds across a syscall. Log events are
+//!   offered without blocking into a bounded queue (dropped and counted when
+//!   full, `carry/export-output.md`); an export batch waits, async and bounded,
+//!   for its one slot and its write. A failed write marks the output broken.
+//!   The writer is not a tokio blocking task: runtime teardown does not wait
+//!   for it and process exit ends it even inside a blocked `write(2)`.
 //! - **Accounting.** A [`Snapshot`] armed by the exporter adds one to
 //!   `export_failures` when it is dropped without being fully written, whatever
 //!   path drops it (backpressure, write failure, timeout, cancellation,
@@ -497,9 +498,12 @@ pub fn encode(copy: &BookCopy, snapshot_id: u64, export_failures: u64) -> Result
 // ---------------------------------------------------------------------------
 // Output
 
-/// Serializes every write to the relay's log descriptor: export lines and
-/// `tracing` lines never interleave.
-pub static LOG_LOCK: Mutex<()> = Mutex::new(());
+/// Most bytes of ordinary log lines waiting for the writer.
+pub const LOG_QUEUE_BYTES: usize = 1024 * 1024;
+/// Most entries (log lines and the one export line) waiting for the writer.
+pub const LINE_SLOTS: usize = 4096;
+/// Longest ordinary log line; a longer event is cut and newline-terminated.
+pub const LOG_LINE_MAX: usize = 16 * 1024;
 
 /// Write all of `bytes` to `fd` with `write(2)`. A partial write followed by an
 /// error is an error.
@@ -522,13 +526,14 @@ fn write_fd(fd: RawFd, mut bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Where batch lines go. Called only on the exporter's writer thread, one whole
-/// framed line (prefix, JSON, newline) per call.
+/// Where whole lines go. Called only on the [`LineOut`] writer thread, one
+/// complete line per call.
 pub trait Sink: Send + 'static {
     fn write_line(&mut self, line: &[u8]) -> io::Result<()>;
 }
 
-/// A borrowed descriptor, written under [`LOG_LOCK`]. The descriptor is not closed.
+/// A borrowed descriptor written with blocking `write(2)`. Only the writer
+/// thread calls it, so no lock is needed and no caller waits on it.
 pub struct FdSink {
     fd: RawFd,
 }
@@ -539,7 +544,7 @@ impl FdSink {
         Self { fd: libc::STDOUT_FILENO }
     }
 
-    /// Any descriptor that outlives the exporter.
+    /// Any descriptor that outlives the writer thread.
     pub fn new(fd: RawFd) -> Self {
         Self { fd }
     }
@@ -547,67 +552,13 @@ impl FdSink {
 
 impl Sink for FdSink {
     fn write_line(&mut self, line: &[u8]) -> io::Result<()> {
-        let _lock = LOG_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         write_fd(self.fd, line)
     }
 }
 
-/// `tracing` writer for the relay: the same descriptor under the same lock.
-#[derive(Clone, Copy)]
-pub struct LogWriter {
-    fd: RawFd,
-}
-
-impl LogWriter {
-    pub fn stdout() -> Self {
-        Self { fd: libc::STDOUT_FILENO }
-    }
-
-    pub fn new(fd: RawFd) -> Self {
-        Self { fd }
-    }
-}
-
-/// One log event's writes, under [`LOG_LOCK`].
-pub struct LogGuard {
-    fd: RawFd,
-    _lock: std::sync::MutexGuard<'static, ()>,
-}
-
-impl Write for LogGuard {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        write_fd(self.fd, buf)?;
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogWriter {
-    type Writer = LogGuard;
-    fn make_writer(&'a self) -> LogGuard {
-        LogGuard { fd: self.fd, _lock: LOG_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
-    }
-}
-
-struct Job {
-    line: Vec<u8>,
-    done: tokio::sync::oneshot::Sender<io::Result<()>>,
-}
-
-struct OutState {
-    busy: AtomicBool,
-    broken: AtomicBool,
-    idle: tokio::sync::Notify,
-}
-
-/// The single writer thread and its one-slot handoff.
-struct Output {
-    tx: Mutex<Option<std::sync::mpsc::SyncSender<Job>>>,
-    state: Arc<OutState>,
-    /// One handoff at a time, whoever calls.
-    turn: tokio::sync::Mutex<()>,
+enum Entry {
+    Log(Vec<u8>),
+    Export(Vec<u8>, tokio::sync::oneshot::Sender<io::Result<()>>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -617,69 +568,182 @@ enum Sent {
     Late,
 }
 
-impl Output {
-    fn spawn(mut sink: Box<dyn Sink>) -> io::Result<Self> {
-        let state = Arc::new(OutState {
-            busy: AtomicBool::new(false),
-            broken: AtomicBool::new(false),
-            idle: tokio::sync::Notify::new(),
-        });
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(1);
-        let thread = Arc::clone(&state);
-        std::thread::Builder::new().name("owner-book-export".into()).spawn(move || {
-            for job in rx {
-                let result = if thread.broken.load(Ordering::SeqCst) {
-                    Err(io::Error::other("export output broken"))
-                } else {
-                    sink.write_line(&job.line)
-                };
-                if result.is_err() {
-                    thread.broken.store(true, Ordering::SeqCst);
+#[cfg(test)]
+static WRITERS_SPAWNED: AtomicU64 = AtomicU64::new(0);
+
+/// The relay's one writer for stdout: ordinary log lines and export batches.
+/// See `carry/export-output.md`. Logging never blocks; export waits without a
+/// lock; the thread writes whole lines one at a time.
+pub struct LineOut {
+    tx: std::sync::mpsc::SyncSender<Entry>,
+    /// Entries handed off and not yet written.
+    queued: Arc<AtomicU64>,
+    log_bytes: Arc<std::sync::atomic::AtomicUsize>,
+    dropped: Arc<AtomicU64>,
+    /// An export line is queued or being written.
+    export_busy: Arc<AtomicBool>,
+    broken: Arc<AtomicBool>,
+    idle: Arc<tokio::sync::Notify>,
+    turn: tokio::sync::Mutex<()>,
+}
+
+impl LineOut {
+    /// Start the writer thread that owns `sink` for the life of the process.
+    pub fn spawn(mut sink: Box<dyn Sink>) -> io::Result<Arc<Self>> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Entry>(LINE_SLOTS);
+        let queued = Arc::new(AtomicU64::new(0));
+        let log_bytes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let dropped = Arc::new(AtomicU64::new(0));
+        let export_busy = Arc::new(AtomicBool::new(false));
+        let broken = Arc::new(AtomicBool::new(false));
+        let idle = Arc::new(tokio::sync::Notify::new());
+        let (q, lb, dr, eb, br, id) = (
+            Arc::clone(&queued),
+            Arc::clone(&log_bytes),
+            Arc::clone(&dropped),
+            Arc::clone(&export_busy),
+            Arc::clone(&broken),
+            Arc::clone(&idle),
+        );
+        std::thread::Builder::new().name("relay-out".into()).spawn(move || {
+            let mut reported = 0u64;
+            let mut write = |sink: &mut Box<dyn Sink>, line: &[u8]| -> io::Result<()> {
+                if br.load(Ordering::SeqCst) {
+                    return Err(io::Error::other("relay output broken"));
                 }
-                drop(job.line);
-                thread.busy.store(false, Ordering::SeqCst);
-                thread.idle.notify_waiters();
-                let _ = job.done.send(result);
+                let result = sink.write_line(line);
+                if result.is_err() {
+                    br.store(true, Ordering::SeqCst);
+                }
+                result
+            };
+            for entry in rx {
+                match entry {
+                    Entry::Log(line) => {
+                        let lost = dr.load(Ordering::SeqCst);
+                        if lost > reported {
+                            let note = format!("mjolnir-relay: {} log lines dropped (log queue full)\n", lost - reported);
+                            reported = lost;
+                            let _ = write(&mut sink, note.as_bytes());
+                        }
+                        let _ = write(&mut sink, &line);
+                        lb.fetch_sub(line.len(), Ordering::SeqCst);
+                    }
+                    Entry::Export(line, done) => {
+                        let result = write(&mut sink, &line);
+                        drop(line);
+                        eb.store(false, Ordering::SeqCst);
+                        id.notify_waiters();
+                        let _ = done.send(result);
+                    }
+                }
+                q.fetch_sub(1, Ordering::SeqCst);
             }
         })?;
-        Ok(Self { tx: Mutex::new(Some(tx)), state, turn: tokio::sync::Mutex::new(()) })
+        #[cfg(test)]
+        WRITERS_SPAWNED.fetch_add(1, Ordering::SeqCst);
+        Ok(Arc::new(Self {
+            tx,
+            queued,
+            log_bytes,
+            dropped,
+            export_busy,
+            broken,
+            idle,
+            turn: tokio::sync::Mutex::new(()),
+        }))
     }
 
-    /// Wait until the writer is idle, up to `until`.
-    async fn idle(&self, until: Instant) -> bool {
+    /// Offer one whole log line. Never blocks: when the queue is full (bytes or
+    /// entries) or the output is broken, the line is dropped and counted.
+    pub fn log(&self, line: Vec<u8>) {
+        let len = line.len();
+        if self.broken.load(Ordering::SeqCst)
+            || self.log_bytes.fetch_add(len, Ordering::SeqCst) + len > LOG_QUEUE_BYTES
+        {
+            self.log_bytes.fetch_sub(len, Ordering::SeqCst);
+            self.dropped.fetch_add(1, Ordering::SeqCst);
+            return;
+        }
+        self.queued.fetch_add(1, Ordering::SeqCst);
+        if self.tx.try_send(Entry::Log(line)).is_err() {
+            self.queued.fetch_sub(1, Ordering::SeqCst);
+            self.log_bytes.fetch_sub(len, Ordering::SeqCst);
+            self.dropped.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Log lines dropped so far.
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::SeqCst)
+    }
+
+    pub fn broken(&self) -> bool {
+        self.broken.load(Ordering::SeqCst)
+    }
+
+    /// Wait, on the calling thread, until every queued line was written or
+    /// `deadline` passed. Never waits longer. For the end of `main`.
+    pub fn flush(&self, deadline: Duration) -> bool {
+        let until = std::time::Instant::now() + deadline;
+        while self.queued.load(Ordering::SeqCst) > 0 {
+            if std::time::Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        true
+    }
+
+    async fn export_idle(&self, until: Instant) -> bool {
         loop {
-            let wait = self.state.idle.notified();
+            let wait = self.idle.notified();
             tokio::pin!(wait);
             wait.as_mut().enable();
-            if !self.state.busy.load(Ordering::SeqCst) {
+            if !self.export_busy.load(Ordering::SeqCst) {
                 return true;
             }
             if tokio::time::timeout_at(until, wait).await.is_err() {
-                return !self.state.busy.load(Ordering::SeqCst);
+                return !self.export_busy.load(Ordering::SeqCst);
             }
         }
     }
 
-    /// Hand one framed line to the writer and wait for it, up to `until`.
-    async fn send(&self, line: Vec<u8>, until: Instant) -> Sent {
+    /// Hand one export line to the writer and wait for it to be written, up to
+    /// `until`. At most one export line is queued or in a write at a time.
+    async fn export(&self, line: Vec<u8>, until: Instant) -> Sent {
         let Ok(_turn) = tokio::time::timeout_at(until, self.turn.lock()).await else {
             return Sent::Late;
         };
-        if self.state.broken.load(Ordering::SeqCst) {
+        if self.broken() {
             return Sent::Failed;
         }
-        if !self.idle(until).await {
+        if !self.export_idle(until).await {
             return Sent::Late;
         }
         let (done, result) = tokio::sync::oneshot::channel();
-        self.state.busy.store(true, Ordering::SeqCst);
-        let handed = match self.tx.lock() {
-            Ok(tx) => tx.as_ref().map(|tx| tx.try_send(Job { line, done }).is_ok()).unwrap_or(false),
-            Err(_) => false,
-        };
-        if !handed {
-            self.state.busy.store(false, Ordering::SeqCst);
-            return Sent::Failed;
+        self.export_busy.store(true, Ordering::SeqCst);
+        let mut entry = Entry::Export(line, done);
+        loop {
+            self.queued.fetch_add(1, Ordering::SeqCst);
+            match self.tx.try_send(entry) {
+                Ok(()) => break,
+                Err(std::sync::mpsc::TrySendError::Full(back)) => {
+                    self.queued.fetch_sub(1, Ordering::SeqCst);
+                    // Log lines fill the slots; wait for room without blocking a worker.
+                    if Instant::now() >= until {
+                        self.export_busy.store(false, Ordering::SeqCst);
+                        return Sent::Late;
+                    }
+                    entry = back;
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                    self.queued.fetch_sub(1, Ordering::SeqCst);
+                    self.export_busy.store(false, Ordering::SeqCst);
+                    return Sent::Failed;
+                }
+            }
         }
         match tokio::time::timeout_at(until, result).await {
             Ok(Ok(Ok(()))) => Sent::Written,
@@ -688,13 +752,61 @@ impl Output {
         }
     }
 
-    fn broken(&self) -> bool {
-        self.state.broken.load(Ordering::SeqCst)
-    }
-
     #[cfg(test)]
-    fn busy(&self) -> bool {
-        self.state.busy.load(Ordering::SeqCst)
+    fn export_busy(&self) -> bool {
+        self.export_busy.load(Ordering::SeqCst)
+    }
+}
+
+/// `tracing` writer for the relay: each event becomes one whole line offered to
+/// [`LineOut::log`]. Never blocks.
+#[derive(Clone)]
+pub struct LogWriter {
+    out: Arc<LineOut>,
+}
+
+impl LogWriter {
+    pub fn new(out: Arc<LineOut>) -> Self {
+        Self { out }
+    }
+}
+
+/// One log event's bytes, handed off when the event is done.
+pub struct LogGuard {
+    out: Arc<LineOut>,
+    buf: Vec<u8>,
+}
+
+impl Write for LogGuard {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let room = LOG_LINE_MAX.saturating_sub(self.buf.len());
+        self.buf.extend_from_slice(&buf[..buf.len().min(room)]);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for LogGuard {
+    fn drop(&mut self) {
+        if self.buf.is_empty() {
+            return;
+        }
+        if self.buf.last() != Some(&b'\n') {
+            if self.buf.len() >= LOG_LINE_MAX {
+                self.buf.truncate(LOG_LINE_MAX - 1);
+            }
+            self.buf.push(b'\n');
+        }
+        self.out.log(std::mem::take(&mut self.buf));
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogWriter {
+    type Writer = LogGuard;
+    fn make_writer(&'a self) -> LogGuard {
+        LogGuard { out: Arc::clone(&self.out), buf: Vec::new() }
     }
 }
 
@@ -709,7 +821,7 @@ pub struct Exporter {
     next_id: Mutex<Option<u64>>,
     pending: Mutex<VecDeque<Snapshot>>,
     ready: tokio::sync::Notify,
-    output: Output,
+    out: Arc<LineOut>,
     batch_timeout: Duration,
     closed: AtomicBool,
     stop: CancellationToken,
@@ -718,34 +830,30 @@ pub struct Exporter {
 
 impl Exporter {
     /// An exporter with its writer thread and no periodic tasks.
-    pub fn new(
-        enforcer: Arc<crate::enforce::Enforcer>,
-        sink: Box<dyn Sink>,
-        batch_timeout: Duration,
-    ) -> io::Result<Arc<Self>> {
-        Ok(Arc::new(Self {
+    pub fn new(enforcer: Arc<crate::enforce::Enforcer>, out: Arc<LineOut>, batch_timeout: Duration) -> Arc<Self> {
+        Arc::new(Self {
             enforcer,
             failures: Arc::new(AtomicU64::new(0)),
             sent: AtomicU64::new(0),
             next_id: Mutex::new(Some(1)),
             pending: Mutex::new(VecDeque::with_capacity(PENDING)),
             ready: tokio::sync::Notify::new(),
-            output: Output::spawn(sink)?,
+            out,
             batch_timeout,
             closed: AtomicBool::new(false),
             stop: CancellationToken::new(),
             tasks: Mutex::new(Vec::new()),
-        }))
+        })
     }
 
     /// [`Self::new`] plus the periodic builder and the sender.
     pub fn start(
         enforcer: Arc<crate::enforce::Enforcer>,
-        sink: Box<dyn Sink>,
+        out: Arc<LineOut>,
         period: Duration,
         batch_timeout: Duration,
-    ) -> io::Result<Arc<Self>> {
-        let this = Self::new(enforcer, sink, batch_timeout)?;
+    ) -> Arc<Self> {
+        let this = Self::new(enforcer, out, batch_timeout);
         let builder = {
             let this = Arc::clone(&this);
             tokio::spawn(async move {
@@ -770,7 +878,7 @@ impl Exporter {
                     // writer is busy, pending stays bounded by backpressure.
                     tokio::select! {
                         () = this.stop.cancelled() => return,
-                        _ = this.output.idle(Instant::now() + Duration::from_secs(3600)) => {}
+                        _ = this.out.export_idle(Instant::now() + Duration::from_secs(3600)) => {}
                     }
                     let Some(snapshot) = this.dequeue() else {
                         tokio::select! {
@@ -790,7 +898,7 @@ impl Exporter {
             tasks.push(builder);
             tasks.push(sender);
         }
-        Ok(this)
+        this
     }
 
     pub fn export_failures(&self) -> u64 {
@@ -892,7 +1000,7 @@ impl Exporter {
             if let Some(until) = until {
                 deadline = deadline.min(until);
             }
-            if self.output.send(framed, deadline).await != Sent::Written {
+            if self.out.export(framed, deadline).await != Sent::Written {
                 return false;
             }
         }
@@ -928,21 +1036,18 @@ impl Exporter {
         let sent = tokio::time::timeout_at(until, attempt).await.unwrap_or(false);
         let left = self.pending.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default();
         drop(left);
-        // The writer thread ends when its channel closes; a blocked write ends
-        // with the process.
-        if let Ok(mut tx) = self.output.tx.lock() {
-            tx.take();
-        }
+        // The writer thread is shared with ordinary logs and is not closed here;
+        // `main` flushes it within its own deadline.
         sent
     }
 
     #[cfg(test)]
     fn writer_busy(&self) -> bool {
-        self.output.busy()
+        self.out.export_busy()
     }
 
     pub fn output_broken(&self) -> bool {
-        self.output.broken()
+        self.out.broken()
     }
 }
 
@@ -1077,28 +1182,57 @@ struct BatchIn {
     complete: Option<Complete>,
 }
 
-/// A complete snapshot as a consumer sees it.
+/// Headroom reserved, below [`DECODED_MAX`], for decoding one line of at most
+/// [`BATCH_MAX`]: row vectors with their growth slack, strings, escape
+/// scratch, and error values. Checked before a line is parsed.
+pub const PARSE_HEADROOM: usize = 256 * 1024;
+
+/// A complete snapshot as a consumer sees it. Rows stay in the batches they
+/// arrived in; iterate with [`Self::owners`] and [`Self::rooms`].
 #[derive(Debug, PartialEq, Eq)]
 pub struct Assembled {
     pub process_generation: u64,
     pub snapshot_id: u64,
-    pub owners: Vec<OwnerRow>,
-    pub rooms: Vec<RoomRow>,
+    owner_batches: Vec<Vec<OwnerRow>>,
+    room_batches: Vec<Vec<RoomRow>>,
     pub complete: Complete,
+}
+
+impl Assembled {
+    pub fn owners(&self) -> impl Iterator<Item = &OwnerRow> + '_ {
+        self.owner_batches.iter().flatten()
+    }
+
+    pub fn rooms(&self) -> impl Iterator<Item = &RoomRow> + '_ {
+        self.room_batches.iter().flatten()
+    }
+
+    pub fn owner_count(&self) -> usize {
+        self.owner_batches.iter().map(Vec::len).sum()
+    }
+
+    pub fn room_count(&self) -> usize {
+        self.room_batches.iter().map(Vec::len).sum()
+    }
 }
 
 /// Consumer-side reference. One `(generation, snapshot_id, total)` at a time,
 /// batches strictly in order, owner rows before room rows, then the marker.
 /// Anything else is rejected and the partial sequence discarded, never merged.
-/// Input lines are refused over [`BATCH_MAX`] before parsing. Retained decoded
-/// rows are capped at [`DECODED_MAX`] by capacity, reserved exactly.
+///
+/// Memory: a line over [`BATCH_MAX`] is refused before parsing, and a line is
+/// parsed only while `retained + PARSE_HEADROOM <= DECODED_MAX`. Parsed row
+/// vectors are kept as they are (no copy, no growth) in outer vectors reserved
+/// once from `total_batches`. `retained` counts their capacities and strings.
 #[derive(Default)]
 pub struct Assembler {
     current: Option<(u64, u64, u64)>,
     next: u64,
     rooms_started: bool,
-    owners: Vec<OwnerRow>,
-    rooms: Vec<RoomRow>,
+    owner_batches: Vec<Vec<OwnerRow>>,
+    room_batches: Vec<Vec<RoomRow>>,
+    owners: usize,
+    rooms: usize,
     retained: usize,
 }
 
@@ -1112,14 +1246,14 @@ impl Assembler {
         Err(reject)
     }
 
-    /// Bytes of decoded rows held for the current sequence.
+    /// Bytes of decoded rows and containers held for the current sequence.
     pub fn retained(&self) -> usize {
         self.retained
     }
 
     /// Feed one batch line (without the log prefix). `Ok(Some)` is a complete snapshot.
     pub fn push(&mut self, line: &[u8]) -> Result<Option<Assembled>, Reject> {
-        if line.len() > BATCH_MAX {
+        if line.len() > BATCH_MAX || self.retained + PARSE_HEADROOM > DECODED_MAX {
             return self.fail(Reject::TooLarge);
         }
         let batch: BatchIn = match serde_json::from_slice(line) {
@@ -1136,7 +1270,17 @@ impl Assembler {
         }
         match self.current {
             None if index != 0 => return self.fail(Reject::Incomplete),
-            None => self.current = Some((generation, id, total)),
+            None => {
+                let slots = total as usize;
+                if self.owner_batches.try_reserve_exact(slots).is_err()
+                    || self.room_batches.try_reserve_exact(slots).is_err()
+                {
+                    return self.fail(Reject::TooLarge);
+                }
+                self.retained = self.owner_batches.capacity() * std::mem::size_of::<Vec<OwnerRow>>()
+                    + self.room_batches.capacity() * std::mem::size_of::<Vec<RoomRow>>();
+                self.current = Some((generation, id, total));
+            }
             Some(current) if current != (generation, id, total) => return self.fail(Reject::Mixed),
             Some(_) if index < self.next => return self.fail(Reject::Duplicate),
             Some(_) if index > self.next => return self.fail(Reject::Incomplete),
@@ -1157,30 +1301,28 @@ impl Assembler {
                 {
                     return self.fail(Reject::Shape);
                 }
-                if self.owners.len() + owners.len() > MAX_OWNERS
-                    || self.rooms.len() + rooms.len() > MAX_OWNERS * ROOT_SLOTS
-                {
+                if self.owners + owners.len() > MAX_OWNERS || self.rooms + rooms.len() > MAX_OWNERS * ROOT_SLOTS {
                     return self.fail(Reject::TooLarge);
                 }
-                let added = owners.len() * std::mem::size_of::<OwnerRow>()
+                let added = owners.capacity() * std::mem::size_of::<OwnerRow>()
                     + owners.iter().map(|o| o.owner.capacity()).sum::<usize>()
-                    + rooms.len() * std::mem::size_of::<RoomRow>()
+                    + rooms.capacity() * std::mem::size_of::<RoomRow>()
                     + rooms.iter().map(|r| r.root.capacity()).sum::<usize>();
-                if self.retained + added > DECODED_MAX
-                    || self.owners.try_reserve_exact(owners.len()).is_err()
-                    || self.rooms.try_reserve_exact(rooms.len()).is_err()
-                {
+                if self.retained + added > DECODED_MAX {
                     return self.fail(Reject::TooLarge);
                 }
                 self.retained += added;
                 self.rooms_started |= !rooms.is_empty();
-                self.owners.extend(owners);
-                self.rooms.extend(rooms);
+                self.owners += owners.len();
+                self.rooms += rooms.len();
+                // Reserved from `total_batches`: neither push reallocates.
+                self.owner_batches.push(owners);
+                self.room_batches.push(rooms);
                 Ok(None)
             }
             (true, None, None, Some(complete)) => {
-                if complete.owners != self.owners.len() as u64
-                    || complete.rooms != self.rooms.len() as u64
+                if complete.owners != self.owners as u64
+                    || complete.rooms != self.rooms as u64
                     || complete.owners > complete.max_owners
                     || complete.owner_table_full != (complete.owners >= complete.max_owners)
                 {
@@ -1189,8 +1331,8 @@ impl Assembler {
                 let done = Assembled {
                     process_generation: generation,
                     snapshot_id: id,
-                    owners: std::mem::take(&mut self.owners),
-                    rooms: std::mem::take(&mut self.rooms),
+                    owner_batches: std::mem::take(&mut self.owner_batches),
+                    room_batches: std::mem::take(&mut self.room_batches),
                     complete,
                 };
                 self.reset();
