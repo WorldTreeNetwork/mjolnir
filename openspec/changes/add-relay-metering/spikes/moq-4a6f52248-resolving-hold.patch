@@ -1,0 +1,281 @@
+--- a/rs/moq-net/Cargo.toml
++++ b/rs/moq-net/Cargo.toml
+@@ -38,6 +38,9 @@
+ # peer without MoQ Solicit. Meant for dev-dependencies. Off by default and left out of docs.rs.
+ test-support = []
+ 
++# Scratch hold for one relay Resolving query. Off unless a test enables it.
++resolving-hold = []
++
+ [[bin]]
+ name = "hook_stream"
+ required-features = ["hook-spike"]
+--- a/rs/moq-relay/Cargo.toml
++++ b/rs/moq-relay/Cargo.toml
+@@ -44,6 +44,7 @@
+ # Setup-branch trace, connection-task capture, and the hold gate. Off unless a
+ # fixture names it. Integration tests do not turn on cfg(test) for this library.
+ spike-fixture = []
++resolving-hold = ["moq-net/resolving-hold"]
+ 
+ [dependencies]
+ anyhow = { workspace = true, features = ["backtrace"] }
+--- a/rs/moq-net/src/model/track.rs
++++ b/rs/moq-net/src/model/track.rs
+@@ -6967,6 +6967,8 @@
+ 			crate::stats::PullAdmit::Refused => {
+ 				// Terminal for this request. A local Subscriber or TRACK_INFO is not admission.
+ 				// The stream resets as StreamError::Unauthorized (0x3b). The session stays up.
++				#[cfg(feature = "resolving-hold")]
++				self.stats.hold_note_refusal();
+ 				return Poll::Ready(Err(Error::Unauthorized));
+ 			}
+ 			crate::stats::PullAdmit::Absent => None,
+@@ -7044,6 +7046,15 @@
+ 
+ 	/// Poll until the track's [`Info`] is known, without subscribing to its groups.
+ 	pub fn poll_ok(&self, waiter: &kio::Waiter) -> Poll<Result<Info>> {
++		#[cfg(feature = "resolving-hold")]
++		{
++			if let Some(err) = self.stats.hold_red_error() {
++				return Poll::Ready(Err(err));
++			}
++			if self.stats.hold_poll(waiter.waker()).is_pending() {
++				return Poll::Pending;
++			}
++		}
+ 		// Wait until the track info is available
+ 		let info = ready!(self.state.poll(waiter, |state| state.poll_info()))
+ 			.map_err(|e| e.outcome.aborted().cloned().unwrap_or(Error::Dropped))??;
+@@ -7051,6 +7062,13 @@
+ 	}
+ }
+ 
++
++#[cfg(feature = "resolving-hold")]
++impl Drop for Resolving {
++	fn drop(&mut self) {
++		self.stats.hold_cancel();
++	}
++}
+ impl kio::Task for Resolving {
+ 	type Output = Result<Info>;
+ 
+--- a/rs/moq-net/src/stats.rs
++++ b/rs/moq-net/src/stats.rs
+@@ -4947,3 +4947,215 @@
+ 		assert_eq!(missing.sessions_ended, 0);
+ 	}
+ }
++
++#[cfg(feature = "resolving-hold")]
++mod resolving_hold {
++	use std::sync::{Condvar, Mutex};
++	use std::task::Waker;
++	use std::time::Duration;
++
++	use crate::Error;
++
++	struct Hold {
++		armed: bool,
++		needle: String,
++		red: bool,
++		release: bool,
++		cancelled: bool,
++		session_gen: u64,
++		opened_session_gen: u64,
++		arrived_token: Option<usize>,
++		refusal_token: Option<usize>,
++		waker: Option<Waker>,
++	}
++
++	fn blank() -> Hold {
++		Hold {
++			armed: false,
++			needle: String::new(),
++			red: false,
++			release: false,
++			cancelled: false,
++			session_gen: 0,
++			opened_session_gen: 0,
++			arrived_token: None,
++			refusal_token: None,
++			waker: None,
++		}
++	}
++
++	fn pair() -> &'static (Mutex<Hold>, Condvar) {
++		use std::sync::OnceLock;
++		static CELL: OnceLock<(Mutex<Hold>, Condvar)> = OnceLock::new();
++		CELL.get_or_init(|| (Mutex::new(blank()), Condvar::new()))
++	}
++
++	pub fn arm(needle: &str, red: bool) {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		*hold = blank();
++		hold.armed = true;
++		hold.needle = needle.to_string();
++		hold.red = red;
++		cv.notify_all();
++	}
++
++	pub fn disarm() {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		let waker = hold.waker.take();
++		*hold = blank();
++		drop(hold);
++		if let Some(waker) = waker {
++			waker.wake();
++		}
++		cv.notify_all();
++	}
++
++	pub fn wait_arrived() -> usize {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		let deadline = std::time::Instant::now() + Duration::from_secs(8);
++		while hold.arrived_token.is_none() {
++			let now = std::time::Instant::now();
++			if now >= deadline {
++				panic!("relay Resolving did not arrive");
++			}
++			let (guard, status) = cv.wait_timeout(hold, deadline - now).expect("hold");
++			hold = guard;
++			if status.timed_out() && hold.arrived_token.is_none() {
++				panic!("relay Resolving did not arrive");
++			}
++		}
++		hold.arrived_token.expect("arrived")
++	}
++
++	pub fn still_held(token: usize) -> bool {
++		let (lock, _) = pair();
++		let hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		hold.armed && !hold.release && !hold.cancelled && hold.arrived_token == Some(token) && hold.waker.is_some()
++	}
++
++	pub fn refusal_token() -> Option<usize> {
++		let (lock, _) = pair();
++		lock.lock().unwrap_or_else(|err| err.into_inner()).refusal_token
++	}
++
++	pub fn release() {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		hold.release = true;
++		let waker = hold.waker.clone();
++		drop(hold);
++		if let Some(waker) = waker {
++			waker.wake();
++		}
++		cv.notify_all();
++	}
++
++	pub fn poll(token: usize, path: &str, waker: &Waker) -> std::task::Poll<()> {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		if !hold.armed || !path.contains(&hold.needle) {
++			return std::task::Poll::Ready(());
++		}
++		if hold.release {
++			return std::task::Poll::Ready(());
++		}
++		if hold.arrived_token.is_none() {
++			hold.arrived_token = Some(token);
++			hold.opened_session_gen = hold.session_gen;
++		}
++		hold.waker = Some(waker.clone());
++		cv.notify_all();
++		std::task::Poll::Pending
++	}
++
++	pub fn red_error(token: usize, path: &str) -> Option<Error> {
++		let (lock, _) = pair();
++		let hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		if hold.armed && hold.release && hold.red && path.contains(&hold.needle) && hold.arrived_token == Some(token) && hold.session_gen != hold.opened_session_gen {
++			Some(Error::Unauthorized)
++		} else {
++			None
++		}
++	}
++
++	pub fn note_refusal(token: usize) {
++		let (lock, _) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		if !hold.armed {
++			return;
++		}
++		hold.refusal_token = Some(token);
++		if hold.red && hold.arrived_token == Some(token) {
++			hold.session_gen = hold.session_gen.saturating_add(1);
++		}
++	}
++
++	pub fn cancel(token: usize, path: &str) {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		if hold.armed && path.contains(&hold.needle) && hold.arrived_token == Some(token) && !hold.release {
++			hold.cancelled = true;
++			cv.notify_all();
++		}
++	}
++}
++
++#[cfg(feature = "resolving-hold")]
++impl Scope {
++	fn hold_token(&self) -> usize {
++		std::sync::Arc::as_ptr(&self.session.pull_gate) as usize
++	}
++
++	fn hold_path(&self) -> String {
++		self.path.as_str().to_string()
++	}
++
++	pub(crate) fn hold_poll(&self, waker: &std::task::Waker) -> std::task::Poll<()> {
++		resolving_hold::poll(self.hold_token(), &self.hold_path(), waker)
++	}
++
++	pub(crate) fn hold_red_error(&self) -> Option<crate::Error> {
++		resolving_hold::red_error(self.hold_token(), &self.hold_path())
++	}
++
++	pub(crate) fn hold_note_refusal(&self) {
++		resolving_hold::note_refusal(self.hold_token());
++	}
++
++	pub(crate) fn hold_cancel(&self) {
++		resolving_hold::cancel(self.hold_token(), &self.hold_path());
++	}
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn arm_resolving_hold(needle: &str, red: bool) {
++	resolving_hold::arm(needle, red);
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn disarm_resolving_hold() {
++	resolving_hold::disarm();
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn wait_resolving_arrived() -> usize {
++	resolving_hold::wait_arrived()
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn resolving_still_held(token: usize) -> bool {
++	resolving_hold::still_held(token)
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn resolving_refusal_token() -> Option<usize> {
++	resolving_hold::refusal_token()
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn release_resolving_hold() {
++	resolving_hold::release();
++}

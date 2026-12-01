@@ -1,5 +1,16 @@
 # Pull slot lifetime on negotiated lite-06
 
+## Relay hold after review ca725278
+
+Review `ca725278` accepts the other R1/R2 limits of `e069c4cc` and sends back only the client Pending schedule. This successor does not change admission. `moq-4a6f52248-resolving-hold.patch` applies `-p1` after the frozen pull-proof patch. Feature `resolving-hold` is scratch-only. When armed, the matching `Resolving::poll_ok` on that session returns Pending and keeps the waker. The test waits on that relay arrival, refuses the other request on the same session, checks the query is still held, then releases it. The red arm bumps a test-only generation and the released query is Unauthorized. The fixed arm returns Ok and the same session reads `[0x71]`. No sleep orders the steps. One slot, and drop or disarm clears it. The production gate is unchanged when the feature is off.
+
+Framework, one offline job, existing `/tmp/moq-hook-target`, rustc 1.98.1, `CARGO_BUILD_JOBS=1`, `--offline`. Test `same_refused_session_pending_info_then_succeeds`. `CARGO_BEGIN 2026-12-01T01:35:19Z`, `CARGO_END 2026-12-01T01:37:55Z`, `CARGO_STATUS=0`. One passed, 0.92s, ten filtered. Binary `/tmp/moq-hook-target/debug/deps/pull_lifetime-d9f3ff51dccabd1e`. Slot released `2026-12-01T01:37:55Z`. An earlier same-slot compile at `01:34:53Z` failed because `gen` is reserved (`CARGO_STATUS=101`). Not a full gate. Datagram-only `SubscribeServe` is still next. Fresh review of this barrier is still owed.
+
+- `moq-4a6f52248-resolving-hold.patch` `389c294220c1b9cba3fbe2dbbfe9790d5a6323cc5c1a55f8dc978e35674bb603`
+- `pull-lifetime.rs` `8dafa02b649540ada8303eb2730b868164be09c915b4b3e5c45f6265fdb3a54c`
+- pull-proof unchanged `e069c4cc804557a13df624b7a5b39d15dfbccaa8c3dc0b830f2719e185698f6b`
+- pull-gate unchanged `1819530c0ab7511ed11e4b0c9f0ed317a10026464f11d9b8b1dc8862ba289fb8`
+
 ## Proof successor after review d9272628
 
 Review `d9272628` supports the `ba55a5e9` source repair and sends back only the proof claims. This successor does not change admission. `moq-4a6f52248-pull-proof.patch` applies `-p1` after the frozen pull-gate patch. It adds probe waits inside `session_pull(true)` and `session_pull(false)`, a refused-first case, callback re-entry poison, and `track_serve_outcome`. `TrackServeRun` uses that function for the same three arms. There is no production await. The hand-set `began` probe is removed. A hand-set flag is not a begin.

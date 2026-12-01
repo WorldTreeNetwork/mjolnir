@@ -1246,12 +1246,20 @@ async fn fast_refusal_is_terminal_without_a_new_slot() {
     drop(held);
 }
 
-/// The refused session itself has an unrelated info query that is Pending
-/// before the refusal, then completes after the track exists.
-#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-async fn same_refused_session_pending_info_then_succeeds() {
+struct ResolvingHoldGuard;
+
+impl Drop for ResolvingHoldGuard {
+    fn drop(&mut self) {
+        moq_net::stats::disarm_resolving_hold();
+    }
+}
+
+/// `red` restores the old session generation: the held query then fails.
+/// Otherwise the same relay Resolving request returns Ok and the session reads a new frame.
+async fn relay_query_held_across_refusal(red: bool) -> bool {
+    let _guard = ResolvingHoldGuard;
     let world = world().await;
-    let (_holder_pub, _holder_track, _holder_broadcast, _holder_origin) =
+    let (_holder_pub, mut holder_track, _holder_broadcast, _holder_origin) =
         connect_publisher!(&world, &world.who_a, "pend-main", "media");
     let side_origin = moq_tokio::origin::spawn();
     let side_route = side_origin
@@ -1302,28 +1310,84 @@ async fn same_refused_session_pending_info_then_succeeds() {
     .expect("side announce")
     .expect("closed")
     .expect("announced");
+
+    moq_net::stats::arm_resolving_hold("pend-side", red);
     let side_track = probe_side.track("media").expect("side");
-    let mut info = pin!(side_track.info());
-    let pending = std::future::poll_fn(|cx| match info.as_mut().poll(cx) {
-        Poll::Pending => Poll::Ready(true),
-        Poll::Ready(_) => Poll::Ready(false),
+    let info = side_track.info();
+    let arrived = tokio::task::spawn_blocking(moq_net::stats::wait_resolving_arrived);
+    tokio::pin!(arrived);
+    let mut info = pin!(info);
+    let token = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::select! {
+            joined = &mut arrived => joined.expect("arrival join"),
+            ready = info.as_mut() => panic!("the relay answered before the hold: {ready:?}"),
+        }
     })
-    .await;
-    assert!(pending, "the same side query is pending before the refusal");
+    .await
+    .expect("arrival bound");
+    assert!(
+        std::future::poll_fn(|cx| match info.as_mut().poll(cx) {
+            Poll::Pending => Poll::Ready(true),
+            Poll::Ready(_) => Poll::Ready(false),
+        })
+        .await,
+        "the held relay query has not answered the client"
+    );
     let begins = world.book.begins(world.id_a);
     let refused = refused_pull!(probe_main.track("media").expect("main").subscribe(None));
     assert!(terminal_pull_refusal(&refused), "{refused}");
+    assert_eq!(moq_net::stats::resolving_refusal_token(), Some(token), "the refusal is the same relay session");
+    assert!(moq_net::stats::resolving_still_held(token), "the relay query is still unresolved");
     assert_eq!(world.book.begins(world.id_a), begins);
+    moq_net::stats::release_resolving_hold();
+    let info = tokio::time::timeout(Duration::from_secs(8), info.as_mut()).await.expect("side info bound");
+    let ok = match info {
+        Ok(info) => !format!("{info:?}").is_empty(),
+        Err(err) => {
+            let text = format!("{err:?}");
+            assert!(terminal_pull_refusal(&text), "{text}");
+            false
+        }
+    };
     assert!(tokio::time::timeout(Duration::from_millis(400), probe.closed()).await.is_err(), "refusal leaves the session up");
-    let info = tokio::time::timeout(Duration::from_secs(8), info.as_mut())
-        .await
-        .expect("side info bound")
-        .expect("the same query succeeds after the track exists");
-    assert!(!format!("{info:?}").is_empty());
+    if ok {
+        drop(held);
+        world.book.wait_edges(world.id_a, &[true, false]).await;
+        let mut again = probe_main.track("media").expect("main").subscribe(None).await.expect("same session retry");
+        let mut group = holder_track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
+        group.write_frame(moq_net::Timestamp::unscaled(0), &[0x71]).expect("frame");
+        let mut got = tokio::time::timeout(Duration::from_secs(8), again.recv_group())
+            .await
+            .expect("group")
+            .expect("err")
+            .expect("group");
+        let frame = tokio::time::timeout(Duration::from_secs(8), got.read_frame())
+            .await
+            .expect("frame")
+            .expect("err")
+            .expect("frame");
+        assert_eq!(frame.payload.as_ref(), &[0x71]);
+        drop(again);
+    }
     drop(created);
     drop(side_session);
-    drop(held);
     drop(holder);
+    ok
+}
+
+/// The unrelated query is a relay Resolving request on the refused session.
+/// It has arrived and is held unresolved across the terminal refusal.
+/// Restoring the old session generation fails that query. The fixed path returns Ok.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn same_refused_session_pending_info_then_succeeds() {
+    assert!(
+        !relay_query_held_across_refusal(true).await,
+        "old session generation fails the held query"
+    );
+    assert!(
+        relay_query_held_across_refusal(false).await,
+        "the held query resolves Ok and the same session reads a new frame"
+    );
 }
 
 /// Each finished refusal is one denied begin. The gate being O(1) is not this count.
