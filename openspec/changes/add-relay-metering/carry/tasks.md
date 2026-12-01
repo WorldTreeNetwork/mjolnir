@@ -14,6 +14,6 @@ Architecture review of exact `9b9304ea`: send-back `10c20c7d`, `../reviews/revie
 - [x] C2 amended: conservation identity, slot release separate from reservation end, late settle once, snapshot does not erase, live and parked caps, checked overflow.
 - [x] C3 amended: parent `design.md` lines 172–182 are the export contract. This summary is subordinate.
 - [x] Fresh architecture accept of exact `eb88c59b528ae96d7c07ab08c0c5ead95e616e55`: `../reviews/revieweb88c59b-architecture-advise.md`. C1–C3 accepted; retained-live overflow refusal and cancellation saturation tradeoff recorded. Construction/artifact/product gates below remain open.
-- [ ] Parent authorization to construct `carry/runtime.patch`.
+- [x] Parent authorization to construct `carry/runtime.patch`. Recorded in [`artifact.md`](artifact.md). This checkbox is construction, not artifact acceptance.
 - [ ] Clean-CI artifact record accepted. Production Cargo still unchanged until the following task.
 - [ ] Product wiring acceptance for phase `owner_book`. `mint_iroh` stays the partial phase. No deploy in that change.

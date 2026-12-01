@@ -103,4 +103,4 @@ Recompile the retained fixtures only as scratch, feature opt-in. Do not add them
 
 ## Consolidated artifact
 
-`carry/runtime.patch` is not in this commit. [`apply-evidence.sh`](apply-evidence.sh) only checks the 31 evidence overlays onto a caller-supplied pristine base. It is not the shipping artifact and not the artifact gate. The gate is the clean-CI closure in [`proposal.md`](proposal.md), and it runs before any production Cargo change.
+`carry/runtime.patch` and `carry/test-overlay.patch` are the constructed artifact in [`artifact.md`](artifact.md). [`apply-evidence.sh`](apply-evidence.sh) still only checks the 31 evidence overlays. It is not the shipping artifact and not the artifact gate. The gate is a review of that record, then the clean-CI closure in [`proposal.md`](proposal.md), before any production Cargo change.

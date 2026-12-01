@@ -1,0 +1,5232 @@
+diff -ruN -x .git -x target /tmp/moq-runtime/Cargo.lock /tmp/moq-post-clean/Cargo.lock
+--- a/Cargo.lock	2026-12-01 01:39:47.045751633 -0800
++++ b/Cargo.lock	2026-12-01 01:32:45.000000000 -0800
+@@ -3045,6 +3045,13 @@
+ ]
+ 
+ [[package]]
++name = "hook-ext"
++version = "0.0.0"
++dependencies = [
++ "moq-net",
++]
++
++[[package]]
+ name = "http"
+ version = "1.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/hook-ext/Cargo.toml /tmp/moq-post-clean/rs/hook-ext/Cargo.toml
+--- a/rs/hook-ext/Cargo.toml	1969-12-31 16:00:00.000000000 -0800
++++ b/rs/hook-ext/Cargo.toml	2026-12-01 01:32:45.000000000 -0800
+@@ -0,0 +1,14 @@
++[package]
++name = "hook-ext"
++description = "External observer for the moq-net hook spike. Not a product crate."
++version = "0.0.0"
++edition = "2024"
++rust-version.workspace = true
++publish = false
++
++[[bin]]
++name = "hook-ext"
++path = "src/main.rs"
++
++[dependencies]
++moq-net = { path = "../moq-net", features = ["hook-spike"] }
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/hook-ext/src/main.rs /tmp/moq-post-clean/rs/hook-ext/src/main.rs
+--- a/rs/hook-ext/src/main.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/rs/hook-ext/src/main.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -0,0 +1,390 @@
++//! External account book. It implements [`Reserve`] with the public issuer API.
++//! It does not import `hook_spike::Accounts`.
++
++use std::sync::{Arc, Mutex};
++
++use moq_net::hook_spike::{probe_delivered, probe_frame, run_external};
++use moq_net::stats::{Flow, IssuerId, Notice, Permit, PermitIssuer, Receipt, Reserve};
++
++struct Live {
++	generation: u64,
++	account: u64,
++	range: u64,
++	flow: Flow,
++	reserved: u64,
++	remaining: u64,
++}
++
++struct Slot {
++	generation: u64,
++	retired: bool,
++	live: Option<Live>,
++}
++
++struct Inner {
++	residue: u64,
++	cap: u64,
++	slots: Vec<Slot>,
++	settled: u64,
++	debt: u64,
++}
++
++struct Book {
++	issuer: PermitIssuer,
++	inner: Mutex<Inner>,
++}
++
++impl Book {
++	fn new(cap: u64, slots: usize) -> Arc<Self> {
++		Arc::new(Self {
++			issuer: PermitIssuer::new(),
++			inner: Mutex::new(Inner {
++				residue: cap,
++				cap,
++				slots: (0..slots)
++					.map(|_| Slot {
++						generation: 1,
++						retired: false,
++						live: None,
++					})
++					.collect(),
++				settled: 0,
++				debt: 0,
++			}),
++		})
++	}
++
++	fn issuer_id(&self) -> IssuerId {
++		self.issuer.id()
++	}
++
++	fn settled(&self) -> u64 {
++		self.inner.lock().expect("book").settled
++	}
++	fn residue(&self) -> u64 {
++		self.inner.lock().expect("book").residue
++	}
++	fn debt(&self) -> u64 {
++		self.inner.lock().expect("book").debt
++	}
++	fn active(&self) -> usize {
++		self.inner.lock().expect("book").slots.iter().filter(|slot| slot.live.is_some()).count()
++	}
++
++	fn same(issuer: IssuerId, live: &Live, receipt: &Receipt) -> bool {
++		receipt.issuer() == issuer
++			&& live.generation == receipt.generation()
++			&& live.account == receipt.account()
++			&& live.range == receipt.range()
++			&& live.flow == receipt.flow()
++			&& live.reserved == receipt.len()
++	}
++
++	fn advance(slot: &mut Slot) {
++		slot.live = None;
++		match slot.generation.checked_add(1) {
++			Some(next) => slot.generation = next,
++			None => slot.retired = true,
++		}
++	}
++
++	fn accept(&self, notice: &Notice) -> bool {
++		let issuer = self.issuer.id();
++		let receipt = notice.receipt();
++		if receipt.issuer() != issuer {
++			return false;
++		}
++		let mut inner = self.inner.lock().expect("book");
++		let Some(slot) = inner.slots.get_mut(receipt.slot() as usize) else {
++			return false;
++		};
++		let Some(live) = slot.live.as_mut() else {
++			return false;
++		};
++		if !Self::same(issuer, live, receipt) || notice.amount() > live.remaining {
++			return false;
++		}
++		live.remaining -= notice.amount();
++		let done = live.remaining == 0;
++		inner.settled += notice.amount();
++		if done {
++			let index = receipt.slot() as usize;
++			Self::advance(&mut inner.slots[index]);
++		}
++		true
++	}
++}
++
++impl Reserve for Book {
++	fn issuer(&self) -> IssuerId {
++		self.issuer.id()
++	}
++
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		let mut inner = self.inner.lock().expect("book");
++		if len > inner.residue {
++			return None;
++		}
++		let index = inner.slots.iter().position(|slot| !slot.retired && slot.live.is_none())?;
++		let generation = inner.slots[index].generation;
++		inner.residue -= len;
++		inner.slots[index].live = Some(Live {
++			generation,
++			account,
++			range,
++			flow,
++			reserved: len,
++			remaining: len,
++		});
++		drop(inner);
++		Some(self.issuer.issue(index as u32, generation, account, range, len, flow))
++	}
++
++	fn commit(&self, notice: Notice) {
++		let _ = self.accept(&notice);
++	}
++	fn settle(&self, notice: Notice) {
++		let _ = self.accept(&notice);
++	}
++	fn release(&self, notice: Notice) {
++		let issuer = self.issuer.id();
++		let receipt = notice.receipt();
++		if receipt.issuer() != issuer {
++			return;
++		}
++		let mut inner = self.inner.lock().expect("book");
++		let amount = notice.amount();
++		let index = receipt.slot() as usize;
++		let (refund, done) = {
++			let Some(slot) = inner.slots.get_mut(index) else {
++				return;
++			};
++			let Some(live) = slot.live.as_mut() else {
++				return;
++			};
++			if !Self::same(issuer, live, receipt) || amount > live.remaining {
++				return;
++			}
++			live.remaining -= amount;
++			(amount, live.remaining == 0)
++		};
++		inner.residue = inner.cap.min(inner.residue.saturating_add(refund));
++		if done {
++			Self::advance(&mut inner.slots[index]);
++		}
++	}
++	fn park(&self, notice: Notice) {
++		let issuer = self.issuer.id();
++		let receipt = notice.receipt();
++		if receipt.issuer() != issuer {
++			return;
++		}
++		let mut inner = self.inner.lock().expect("book");
++		let Some(slot) = inner.slots.get_mut(receipt.slot() as usize) else {
++			return;
++		};
++		let Some(live) = slot.live.as_ref() else {
++			return;
++		};
++		if !Self::same(issuer, live, receipt) {
++			return;
++		}
++		let remaining = live.remaining;
++		let index = receipt.slot() as usize;
++		Self::advance(&mut inner.slots[index]);
++		inner.debt = inner.debt.saturating_add(remaining);
++	}
++	fn begin_pull(&self, _account: u64) -> bool {
++		true
++	}
++	fn end_pull(&self, _account: u64) {}
++}
++
++fn foreign_boundaries() {
++	let home = Book::new(1_000, 2);
++	let other = Book::new(1_000, 2);
++	let mut home_permit = home.reserve(7, 10, 20, Flow::Egress).expect("home");
++	let mut other_permit = other.reserve(7, 99, 20, Flow::Ingress).expect("other");
++	assert_eq!(home_permit.receipt().account(), other_permit.receipt().account());
++	assert_ne!(home_permit.receipt().issuer(), other_permit.receipt().issuer());
++	assert_ne!(home_permit.receipt().range(), other_permit.receipt().range());
++	assert_ne!(home_permit.receipt().flow(), other_permit.receipt().flow());
++
++	let home_residue = home.residue();
++	let other_residue = other.residue();
++	let forwarded = home_permit.notice(10).expect("forwarded slice");
++	other.settle(forwarded);
++	other.release(home_permit.notice(10).expect("rest"));
++	assert!(home_permit.notice(1).is_none(), "repeated notice cannot rebuild a spent remainder");
++	assert_eq!(home.residue(), home_residue, "foreign delivery does not refund the issuer");
++	assert_eq!(other.residue(), other_residue, "foreign delivery does not refund the receiver");
++	assert_eq!(other.settled(), 0);
++	assert_eq!(home.settled(), 0);
++	assert_eq!(other.debt(), 0);
++
++	let copied = other_permit.receipt().clone();
++	let first = other_permit.notice(4).expect("first slice");
++	assert!(other.settle_ok(first));
++	assert_eq!(other.settled(), 4);
++	let second = other_permit.notice(4).expect("second slice");
++	assert!(other.settle_ok(second));
++	assert_eq!(other.settled(), 8, "a later slice is a new notice, not a replay");
++	assert_eq!(other_permit.remaining(), 12);
++	assert_eq!(
++		copied,
++		other_permit.receipt().clone(),
++		"the copied receipt did not move the reservation"
++	);
++	assert_eq!(copied.issuer(), other_permit.receipt().issuer());
++	assert!(other_permit.notice(13).is_none(), "a notice longer than the remainder is refused");
++	assert_eq!(other_permit.remaining(), 12, "a refused notice does not spend");
++	let rest = other_permit.notice(12).expect("rest");
++	assert!(other.settle_ok(rest));
++	assert!(other_permit.notice(1).is_none());
++	assert_eq!(other.settled(), 20);
++	assert_eq!(other.active(), 0);
++
++	let mut parked = other.reserve(7, 3, 8, Flow::Egress).expect("park");
++	let stale = parked.receipt().clone();
++	let abandon = parked.notice(8).expect("abandon");
++	other.park(abandon);
++	assert_eq!(other.debt(), 8);
++	assert_eq!(other.residue(), other_residue - 8, "park does not refund the abandoned bytes");
++	let mut reused = other.reserve(7, 4, 8, Flow::Ingress).expect("reuse");
++	assert_eq!(reused.receipt().slot(), stale.slot());
++	assert_ne!(reused.receipt().generation(), stale.generation());
++	let settled = other.settled();
++	let debt = other.debt();
++	let residue = other.residue();
++	// The stale receipt cannot build a notice. A notice from the new permit is a different identity.
++	let live = reused.notice(8).expect("live");
++	assert_ne!(live.receipt().generation(), stale.generation());
++	drop(live);
++	assert_eq!(other.settled(), settled);
++	assert_eq!(other.debt(), debt);
++	assert_eq!(other.residue(), residue);
++	println!("hook-ext foreign_unrefunded=1 repeat_boundary=1 wrong_length_refused=1");
++}
++
++trait SettleOk {
++	fn settle_ok(&self, notice: Notice) -> bool;
++}
++
++impl SettleOk for Book {
++	fn settle_ok(&self, notice: Notice) -> bool {
++		self.accept(&notice)
++	}
++}
++
++/// Returns a permit from this book's issuer with the requested account, but not the requested tuple.
++struct Forward {
++	book: Arc<Book>,
++	kind: ForwardKind,
++}
++
++enum ForwardKind {
++	Range,
++	Flow,
++	Len,
++}
++
++impl Reserve for Forward {
++	fn issuer(&self) -> IssuerId {
++		self.book.issuer_id()
++	}
++
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		let (range, len, flow) = match self.kind {
++			ForwardKind::Range => (range.saturating_add(89), len, flow),
++			ForwardKind::Flow => (range, len, Flow::Ingress),
++			ForwardKind::Len => (range, 4, flow),
++		};
++		let permit = self.book.reserve(account, range, len, flow)?;
++		assert_eq!(permit.receipt().issuer(), self.book.issuer_id(), "same issuer");
++		assert_eq!(permit.receipt().account(), account, "requested account");
++		Some(permit)
++	}
++
++	fn commit(&self, notice: Notice) {
++		self.book.commit(notice);
++	}
++	fn settle(&self, notice: Notice) {
++		self.book.settle(notice);
++	}
++	fn release(&self, notice: Notice) {
++		self.book.release(notice);
++	}
++	fn begin_pull(&self, account: u64) -> bool {
++		self.book.begin_pull(account)
++	}
++	fn end_pull(&self, account: u64) {
++		self.book.end_pull(account);
++	}
++}
++
++fn forwarded_refused(kind: ForwardKind) {
++	let book = Book::new(1_000, 2);
++	let hook = Arc::new(Forward {
++		book: book.clone(),
++		kind,
++	});
++	let residue_before = book.residue();
++	assert!(!probe_frame(hook, 40), "a forwarded mismatch is not admitted");
++	assert_eq!(book.settled(), 0, "refusal does not settle");
++	assert_eq!(book.debt(), 0);
++	assert!(book.residue() < residue_before, "the book already reserved; the meter does not refund it");
++	assert_eq!(book.active(), 1, "the planted reservation stays live");
++}
++
++fn retained_across_reuse() {
++	let book = Book::new(1_000, 1);
++	let mut permit = book.reserve(7, 10, 20, Flow::Egress).expect("issued");
++	let cloned = permit.receipt().clone();
++	let again = permit.receipt().clone();
++	assert_eq!(cloned, again, "receipt clones share one immutable identity");
++	assert_eq!(cloned.issuer(), book.issuer_id());
++	let notice = permit.notice(20).expect("one notice");
++	assert!(permit.notice(20).is_none(), "a receipt clone does not mint a second notice");
++	assert_eq!(notice.receipt().clone(), cloned);
++	let old = cloned.issuer();
++	drop(permit);
++	drop(book);
++
++	let fresh = Book::new(1_000, 1);
++	assert_ne!(fresh.issuer_id(), old, "a new book does not compare equal to the retained issuer");
++	let mut live = fresh.reserve(7, 10, 20, Flow::Egress).expect("new book");
++	let residue = fresh.residue();
++	let settled = fresh.settled();
++	fresh.settle(notice);
++	assert_eq!(fresh.residue(), residue, "the retained notice does not refund the new book");
++	assert_eq!(fresh.settled(), settled, "the retained notice does not credit the new book");
++	assert_eq!(fresh.active(), 1);
++	assert_eq!(live.remaining(), 20);
++	let live_notice = live.notice(20).expect("the new permit still notices once");
++	assert!(live.notice(1).is_none());
++	fresh.settle(live_notice);
++	assert_eq!(fresh.settled(), 20);
++	println!("hook-ext retained_notice=1 receipt_clone_once=1");
++}
++
++fn main() {
++	foreign_boundaries();
++	forwarded_refused(ForwardKind::Range);
++	forwarded_refused(ForwardKind::Flow);
++	forwarded_refused(ForwardKind::Len);
++	println!("hook-ext forwarded_refused=3");
++	retained_across_reuse();
++	let book = Book::new(10_000, 4);
++	let adapter: Arc<dyn Reserve> = book.clone();
++	run_external(adapter.clone());
++	drop(adapter);
++	assert_eq!(book.settled(), 40, "dropping the adapter leaves the settled total");
++	assert_eq!(book.debt(), 0);
++	assert_eq!(book.active(), 0);
++	let again: Arc<dyn Reserve> = book.clone();
++	assert!(probe_delivered(again.clone(), 8));
++	drop(again);
++	assert_eq!(book.settled(), 48, "a new adapter charges the same book");
++	assert_eq!(book.debt(), 0);
++	println!("hook-ext settled=48 book_survived=1 slots=4 external_reserve=1");
++}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/Cargo.toml /tmp/moq-post-clean/rs/moq-net/Cargo.toml
+--- a/rs/moq-net/Cargo.toml	2026-12-01 01:46:07.986811913 -0800
++++ b/rs/moq-net/Cargo.toml	2026-12-01 01:32:45.000000000 -0800
+@@ -21,6 +21,8 @@
+ # poll methods. Off by default: enable it where you connect, accept, or `.await`. The poll
+ # methods and explicit-time model drivers stay available without it.
+ async = ["dep:futures", "kio/async", "kio/runtime"]
++# Scratch-only. Builds `hook_stream`, which drives a registry-free observer. Not a product feature.
++hook-spike = ["async", "kio/sim"]
+ 
+ # Exposes the wire codecs to the `fuzz/` harness and the announce, codec, path, varint, frame, and canonical storage benches,
+ # session views of an origin to the viewers bench, the lite publisher's run loop to the
+@@ -35,6 +37,27 @@
+ # `Client::with_solicit` and `Server::with_solicit`, which let a test act as a moq-transport
+ # peer without MoQ Solicit. Meant for dev-dependencies. Off by default and left out of docs.rs.
+ test-support = []
++# Labeled datagram handoff fault. Off unless a relay fixture names it.
++spike-fixture = []
++
++# Scratch hold for one relay Resolving query. Off unless a test enables it.
++resolving-hold = []
++
++[[bin]]
++name = "hook_stream"
++required-features = ["hook-spike"]
++
++[[bin]]
++name = "model_chunk"
++required-features = ["hook-spike"]
++
++[[bin]]
++name = "partial_fetch"
++required-features = ["hook-spike"]
++
++[[bin]]
++name = "post_reserve_abort"
++required-features = ["hook-spike"]
+ 
+ [dependencies]
+ arrayvec = "0.7"
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/bin/hook_stream.rs /tmp/moq-post-clean/rs/moq-net/src/bin/hook_stream.rs
+--- a/rs/moq-net/src/bin/hook_stream.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/rs/moq-net/src/bin/hook_stream.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -0,0 +1,3 @@
++fn main() {
++	moq_net::hook_spike::run();
++}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/bin/model_chunk.rs /tmp/moq-post-clean/rs/moq-net/src/bin/model_chunk.rs
+--- a/rs/moq-net/src/bin/model_chunk.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/rs/moq-net/src/bin/model_chunk.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -0,0 +1,3 @@
++fn main() {
++	moq_net::hook_spike::model_chunk_partial_then_cancel();
++}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/bin/partial_fetch.rs /tmp/moq-post-clean/rs/moq-net/src/bin/partial_fetch.rs
+--- a/rs/moq-net/src/bin/partial_fetch.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/rs/moq-net/src/bin/partial_fetch.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -0,0 +1,3 @@
++fn main() {
++	moq_net::hook_spike::partial_fetch_cancel();
++}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/bin/post_reserve_abort.rs /tmp/moq-post-clean/rs/moq-net/src/bin/post_reserve_abort.rs
+--- a/rs/moq-net/src/bin/post_reserve_abort.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/rs/moq-net/src/bin/post_reserve_abort.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -0,0 +1,3 @@
++fn main() {
++	moq_net::hook_spike::post_reserve_abort();
++}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/datagram_compose.rs /tmp/moq-post-clean/rs/moq-net/src/datagram_compose.rs
+--- a/rs/moq-net/src/datagram_compose.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/rs/moq-net/src/datagram_compose.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -0,0 +1,112 @@
++//! LABELED INJECTION and a bounded construction trace.
++//! Scratch only (`spike-fixture`). Not a production label series.
++//! `DatagramSend::send` still releases after reserve and before `send_datagram`
++//! when this id is armed. That branch is not an adapter `Err`.
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::Mutex;
++
++const CAP: usize = 32;
++
++static NEXT: AtomicU64 = AtomicU64::new(1);
++static ARMED: AtomicU64 = AtomicU64::new(0);
++
++#[derive(Clone, Debug)]
++pub struct Built {
++    pub request: u64,
++    pub path: String,
++    pub side: &'static str,
++    pub tracked: bool,
++    pub dialer: bool,
++    pub peer: String,
++    pub conn: String,
++}
++
++#[derive(Clone, Debug)]
++pub struct HandoffRow {
++    pub id: u64,
++    pub request: u64,
++    pub path: String,
++    pub side: &'static str,
++    pub tracked: bool,
++    pub dialer: bool,
++    pub peer: String,
++    pub conn: String,
++    pub account: Option<u64>,
++    pub slot: Option<u32>,
++    pub permit_tracked: Option<bool>,
++    pub outcome: &'static str,
++    pub dropped: bool,
++}
++
++static LOG: Mutex<Vec<HandoffRow>> = Mutex::new(Vec::new());
++
++fn with_row(id: u64, f: impl FnOnce(&mut HandoffRow)) {
++    let mut log = LOG.lock().expect("handoff log");
++    if let Some(row) = log.iter_mut().find(|row| row.id == id) {
++        f(row);
++    }
++}
++
++pub fn alloc_handoff(built: Built) -> u64 {
++    let id = NEXT.fetch_add(1, Ordering::SeqCst);
++    {
++        let mut log = LOG.lock().expect("handoff log");
++        if log.len() < CAP {
++            log.push(HandoffRow {
++                id,
++                request: built.request,
++                path: built.path,
++                side: built.side,
++                tracked: built.tracked,
++                dialer: built.dialer,
++                peer: built.peer,
++                conn: built.conn,
++                account: None,
++                slot: None,
++                permit_tracked: None,
++                outcome: "constructed",
++                dropped: false,
++            });
++        }
++    }
++    if ARMED
++        .compare_exchange(u64::MAX, id, Ordering::SeqCst, Ordering::SeqCst)
++        .is_ok()
++    {
++        return id;
++    }
++    id
++}
++
++pub fn handoff_rows() -> Vec<HandoffRow> {
++    LOG.lock().expect("handoff log").clone()
++}
++
++/// Compatibility view for the retained WebTransport fixture.
++pub fn handoff_ids() -> Vec<u64> {
++    handoff_rows().into_iter().map(|row| row.id).collect()
++}
++
++pub fn arm_next_handoff() {
++    ARMED.store(u64::MAX, Ordering::SeqCst);
++}
++
++pub(crate) fn injected_handoff_err(id: u64) -> bool {
++    id != 0 && ARMED.load(Ordering::SeqCst) == id
++}
++
++pub(crate) fn note_permit(id: u64, account: u64, slot: u32, tracked: bool) {
++    with_row(id, |row| {
++        row.account = Some(account);
++        row.slot = Some(slot);
++        row.permit_tracked = Some(tracked);
++    });
++}
++
++pub(crate) fn note_outcome(id: u64, outcome: &'static str) {
++    with_row(id, |row| row.outcome = outcome);
++}
++
++pub(crate) fn note_drop(id: u64) {
++    with_row(id, |row| row.dropped = true);
++}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/hook_spike.rs /tmp/moq-post-clean/rs/moq-net/src/hook_spike.rs
+--- a/rs/moq-net/src/hook_spike.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/rs/moq-net/src/hook_spike.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -0,0 +1,1786 @@
++//! Registry-free observer. Asserts permit identity. Not a meter.
++
++use std::collections::HashMap;
++use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
++use std::sync::{Arc, Mutex};
++use std::task::Poll;
++
++use bytes::{Buf, Bytes};
++
++use crate::coding::Writer;
++use crate::stats::{Flow, IssuerId, Notice, Permit, PermitIssuer, Receipt, Reserve, Session};
++use crate::transport::poll::{Acked, SendStream};
++use crate::{Error, Timestamp, broadcast, datagram};
++
++/// Run the matrix. Panics when an invariant fails.
++pub fn run() {
++	let debt = known_n();
++	refusal_boundary();
++	chunks_and_refund();
++	writer_identity();
++	deliberate_pending();
++	terminal_failure();
++	rate_survives_drop();
++	pull_admission();
++	datagram_directions();
++	bounded_accounts();
++	same_slot_and_exhausted();
++	assert_eq!(debt, 0, "completed transfer left debt");
++	println!("hook-spike pin=4a6f52248 matrix=asserted completed_debt={debt}");
++	println!("unresolved_drop_debt stays debt; it is not settled known-N");
++	println!("gated: webtransport setup is moq-relay connection ownership, not the web decider");
++	println!("gated: ietf fetch state machine and live QUIC datagram send are patched, not driven");
++	println!("batched write_frames is cfg(test) and is not a relay path");
++}
++
++/// Same slot is reused at a new generation. A stale receipt cannot settle, release, or park it.
++/// Generation `u64::MAX` retires the slot instead of wrapping to 0.
++fn same_slot_and_exhausted() {
++	let book = Accounts::new(1_000, 1);
++	let mut permit = book.open(7, 10, 20, Flow::Egress).expect("slot");
++	let stale = permit.receipt().clone();
++	let notice = permit.notice(20).expect("full release");
++	assert!(permit.notice(1).is_none(), "the private remainder was taken once");
++	book.release_notice(notice);
++	assert_eq!(book.active(), 0);
++	assert_eq!(book.residue(), 1_000);
++
++	let mut again = book.open(7, 99, 20, Flow::Ingress).expect("same slot");
++	assert_eq!(again.receipt().slot(), stale.slot());
++	assert_ne!(again.receipt().generation(), stale.generation());
++	assert_ne!(again.receipt().range(), stale.range());
++	assert_ne!(again.receipt().flow(), stale.flow());
++	let settled = book.settled();
++	let residue = book.residue();
++	let debt = book.debt();
++	book.settle_receipt(&stale, 20);
++	book.release_receipt(&stale, 20);
++	book.park_receipt(&stale);
++	book.settle_receipt(again.receipt(), 21);
++	assert_eq!(book.settled(), settled, "stale settle and a too-long settle do not count");
++	assert_eq!(book.residue(), residue, "stale release does not refund");
++	assert_eq!(book.debt(), debt, "stale park does not add debt");
++	assert_eq!(again.remaining(), 20);
++	assert_eq!(book.active(), 1);
++	let live = again.notice(20).expect("live notice");
++	book.settle_notice(live);
++	assert_eq!(book.settled(), settled + 20);
++	assert!(again.notice(1).is_none());
++
++	let foreign_book = Accounts::new(1_000, 1);
++	let session = Session::observer(foreign_book.adapter());
++	let mut foreign = book.open(session.account(), 10, 20, Flow::Egress).expect("foreign permit");
++	let before_home = book.residue();
++	let before_other = foreign_book.residue();
++	session.hook_meter().settle(&mut foreign, 10);
++	session.hook_meter().release(&mut foreign, 10);
++	session.hook_meter().park(&mut foreign);
++	assert_eq!(foreign.remaining(), 20, "a foreign meter does not spend the permit");
++	assert_eq!(book.residue(), before_home, "foreign reject does not refund the issuer");
++	assert_eq!(foreign_book.residue(), before_other, "foreign reject does not refund the other book");
++	assert_eq!(foreign_book.settled(), 0);
++	drop(foreign);
++
++	let exhausted = Accounts::new(1_000, 1);
++	exhausted.force_slot(0, u64::MAX);
++	let mut last = exhausted.open(1, 1, 5, Flow::Egress).expect("max generation");
++	assert_eq!(last.receipt().generation(), u64::MAX);
++	let done = last.notice(5).expect("release max");
++	exhausted.release_notice(done);
++	assert_eq!(exhausted.residue(), 1_000);
++	assert!(exhausted.open(1, 1, 5, Flow::Egress).is_none(), "an exhausted slot is not generation 0");
++	println!("same_slot stale_ignored=1 generation_max_retired=1 foreign_unrefunded=1");
++}
++
++fn hold_terminal(book_adapter: &Arc<dyn Reserve>, gate: &Arc<AtomicU8>, len: usize) -> crate::coding::Terminal<Pipe> {
++	let session = Session::observer(book_adapter.clone());
++	let mut writer = Writer::new(Pipe::gate(gate.clone()), crate::lite::Version::Lite05);
++	writer.bill(session.hook_meter());
++	assert!(writer.frame(len as u64));
++	writer.buffer_raw(&vec![7u8; len]);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	let terminal = writer.into_terminal();
++	drop(session);
++	terminal
++}
++
++/// Cycles past the slot cap, a late ack on a retained terminal, and a stale generation
++/// after that slot is reused. Debt is one number. Completed reservations leave no row.
++fn bounded_accounts() {
++	let book = Accounts::new(1_000_000, 2);
++	let adapter = book.adapter();
++	for cycle in 0..8 {
++		let session = Session::observer(adapter.clone());
++		let mut writer = Writer::new(Pipe::hold(), crate::lite::Version::Lite05);
++		writer.bill(session.hook_meter());
++		assert!(writer.frame(10), "cycle {cycle} under the slot cap");
++		writer.buffer_raw(&[1u8; 10]);
++		assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++		assert_eq!(book.active(), 1);
++		drop(writer);
++		drop(session);
++		assert_eq!(book.active(), 0, "abandon frees the slot");
++	}
++	assert_eq!(book.debt(), 80, "eight abandoned writes are one aggregate");
++	assert_eq!(book.settled(), 0);
++	let before_refill = book.residue();
++	book.refill(80);
++	assert_eq!(book.residue(), before_refill + 80);
++	assert_eq!(book.debt(), 80, "refill restores rate credit and keeps the debt");
++
++	let gate_a = Arc::new(AtomicU8::new(0));
++	let gate_b = Arc::new(AtomicU8::new(0));
++	let mut terminal_a = hold_terminal(&adapter, &gate_a, 10);
++	let terminal_b = hold_terminal(&adapter, &gate_b, 10);
++	assert_eq!(book.active(), 2);
++	let refused = Session::observer(adapter.clone());
++	let mut third = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
++	third.bill(refused.hook_meter());
++	assert!(!third.frame(10), "slot cap refuses even when residue remains");
++	drop(third);
++	drop(refused);
++	assert_eq!(book.active(), 2);
++	assert_eq!(book.debt(), 80);
++
++	assert!(terminal_a.poll(&kio::Waiter::noop()).is_pending());
++	gate_a.store(1, Ordering::SeqCst);
++	assert_eq!(terminal_a.poll(&kio::Waiter::noop()), Poll::Ready(true));
++	assert_eq!(terminal_a.poll(&kio::Waiter::noop()), Poll::Ready(true));
++	assert_eq!(book.settled(), 10, "late ack settles the retained terminal once");
++	assert_eq!(book.active(), 1);
++	drop(terminal_a);
++
++	let stale = book.receipts();
++	assert_eq!(stale.len(), 1);
++	drop(terminal_b);
++	assert_eq!(book.debt(), 90);
++	assert_eq!(book.active(), 0);
++	let session = Session::observer(adapter.clone());
++	let mut reused = Writer::new(Pipe::hold(), crate::lite::Version::Lite05);
++	reused.bill(session.hook_meter());
++	assert!(reused.frame(10), "a freed slot can be reserved again");
++	reused.buffer_raw(&[2u8; 10]);
++	assert!(matches!(reused.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	drop(session);
++	let fresh = book.receipts();
++	assert_eq!(fresh.len(), 1);
++	assert_ne!(fresh[0].generation(), stale[0].generation());
++	book.settle_receipt(&stale[0], 10);
++	assert_eq!(book.settled(), 10, "a stale generation does not settle the reused slot");
++	assert_eq!(book.active(), 1);
++	drop(reused);
++	assert_eq!(book.debt(), 100);
++	assert_eq!(book.active(), 0);
++
++	let persisted = book.settled();
++	let persisted_debt = book.debt();
++	drop(adapter);
++	assert_eq!(book.settled(), persisted);
++	assert_eq!(book.debt(), persisted_debt);
++	let again = book.adapter();
++	assert!(probe_delivered(again, 8));
++	assert_eq!(book.settled(), persisted + 8, "the same process book survives a new adapter");
++	println!(
++		"bounded slots=2 cycles=8 debt={} settled={} active={} stale_generation_ignored=1",
++		book.debt(),
++		book.settled(),
++		book.active()
++	);
++}
++
++fn known_n() -> u64 {
++	let publisher = Ledger::new(64, 4);
++	let reader_a = Ledger::new(64, 4);
++	let reader_b = Ledger::new(64, 4);
++	let room = crate::Path::new("room").expect("room");
++	let source = Session::observer(publisher.clone());
++	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(source.ingress(&room));
++	let mut video = producer.create_track("video", None).expect("video");
++	let mut audio = producer.create_track("audio", None).expect("audio");
++	video
++		.write_frame(Timestamp::unscaled(0), Bytes::from(vec![1u8; 16]))
++		.expect("video");
++	audio
++		.write_frame(Timestamp::unscaled(0), Bytes::from(vec![2u8; 16]))
++		.expect("audio");
++	assert_eq!(publisher.committed(), 32);
++	fanout(&reader_a, &reader_b, 16);
++	assert_eq!(reader_a.settled(), 0, "exhausted reader took nothing");
++	assert_eq!(reader_b.settled(), 16, "the other reader still settles");
++	let both_a = Ledger::new(64, 4);
++	let both_b = Ledger::new(64, 4);
++	settle_open(&both_a, 16);
++	settle_open(&both_b, 16);
++	assert_eq!(both_a.settled(), 16, "first reader egress");
++	assert_eq!(both_b.settled(), 16, "second reader egress");
++	both_a.assert_settled_books();
++	both_b.assert_settled_books();
++	publisher.assert_settled_books();
++	reader_a.assert_settled_books();
++	reader_b.assert_settled_books();
++	publisher.debt() + reader_a.debt() + reader_b.debt() + both_a.debt() + both_b.debt()
++}
++
++fn fanout(reader_a: &Arc<Ledger>, reader_b: &Arc<Ledger>, size: u64) {
++	let mut blocked = Writer::new(Pipe::record(), crate::lite::Version::Lite05);
++	blocked.bill(meter(reader_a));
++	let mut open = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
++	open.bill(meter(reader_b));
++	reader_a.deny_over.store(8, Ordering::SeqCst);
++	RECORDED.store(0, Ordering::SeqCst);
++	let denied = crate::lite::hook_buffer_frame(&mut blocked, size);
++	assert!(matches!(denied, Err(Error::Cancel)), "fanout false: {denied:?}");
++	drop(blocked);
++	assert_eq!(RECORDED.load(Ordering::SeqCst), 0, "a refused reader was handed payload");
++	assert!(crate::lite::hook_buffer_frame(&mut open, size).is_ok());
++	open.buffer_raw(&vec![7u8; size as usize]);
++	assert!(matches!(open.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	open.poll_settle(&kio::Waiter::noop());
++	assert_eq!(reader_a.settled(), 0);
++	assert_eq!(reader_b.settled(), size);
++	reader_a.deny_over.store(u64::MAX, Ordering::SeqCst);
++}
++
++fn settle_open(reader: &Arc<Ledger>, size: u64) {
++	let mut open = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
++	open.bill(meter(reader));
++	assert!(crate::lite::hook_buffer_frame(&mut open, size).is_ok());
++	open.buffer_raw(&vec![7u8; size as usize]);
++	assert!(matches!(open.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	open.poll_settle(&kio::Waiter::noop());
++}
++
++fn refusal_boundary() {
++	let owner = Ledger::new(64, 4);
++	let session = Session::observer(owner.clone());
++	let mut writer = Writer::new(Pipe::record(), crate::lite::Version::Lite05);
++	writer.bill(session.egress(&crate::Path::new("lite").unwrap()).meter());
++	owner.deny_over.store(4, Ordering::SeqCst);
++	RECORDED.store(0, Ordering::SeqCst);
++	let denied = crate::lite::hook_buffer_frame(&mut writer, 16);
++	assert!(matches!(denied, Err(Error::Cancel)));
++	drop(writer);
++	assert_eq!(RECORDED.load(Ordering::SeqCst), 0, "refused lite frame wrote payload");
++	let mut ietf = Writer::new(Pipe::record(), crate::ietf::Version::Draft18);
++	ietf.bill(session.egress(&crate::Path::new("ietf").unwrap()).meter());
++	let denied = crate::ietf::hook_buffer_object(&mut ietf, 16);
++	assert!(matches!(denied, Err(Error::Cancel)));
++	drop(ietf);
++	assert_eq!(RECORDED.load(Ordering::SeqCst), 0, "refused ietf object wrote payload");
++	let refused = owner.refused();
++	assert!(refused.contains(&session.account()), "refuse ran for {refused:?}");
++}
++
++fn chunks_and_refund() {
++	let owner = Ledger::new(24, 4);
++	let room = crate::Path::new("chunks").expect("chunks");
++	let session = Session::observer(owner.clone());
++	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(session.ingress(&room));
++	let track = producer.create_track("c", None).expect("track");
++	let group = track.append_group(Timestamp::unscaled(3)).expect("group");
++	let mut frame = group
++		.create_frame(crate::frame::Info {
++			size: 32,
++			timestamp: Timestamp::unscaled(3),
++		})
++		.expect("frame");
++	frame.write(Bytes::from(vec![1u8; 16])).expect("first chunk");
++	let second = frame.write(Bytes::from(vec![1u8; 16]));
++	assert!(matches!(second, Err(Error::Cancel)), "second chunk: {second:?}");
++	assert_eq!(owner.committed(), 16, "only the accepted chunk commits");
++	drop(frame);
++	let group = track.append_group(Timestamp::unscaled(4)).expect("group 4");
++	let mut frame = group
++		.create_frame(crate::frame::Info {
++			size: 8,
++			timestamp: Timestamp::unscaled(4),
++		})
++		.expect("frame 4");
++	let before = owner.committed();
++	crate::stats::fail_next_chunk();
++	let failed = frame.write(Bytes::from(vec![3u8; 8]));
++	assert!(matches!(failed, Err(Error::ProtocolViolation)), "{failed:?}");
++	assert_eq!(owner.committed(), before);
++	assert_eq!(owner.released(), 8, "post-reserve failure refunds that permit");
++	owner.assert_settled_books();
++}
++
++/// One open model frame. Two chunks commit, one chunk is larger than the burst
++/// while residue would hold it, one chunk fits the burst but not the residue,
++/// then the unfinished producer is dropped. The declared tail is never reserved.
++pub fn model_chunk_partial_then_cancel() {
++	let owner = Ledger::new(48, 4);
++	owner.deny_over.store(20, Ordering::SeqCst);
++	let room = crate::Path::new("model-chunk").expect("path");
++	let session = Session::observer(owner.clone());
++	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(session.ingress(&room));
++	let track = producer.create_track("m", None).expect("track");
++	let mut reader = track.subscribe(None);
++	let group = track.append_group(Timestamp::unscaled(7)).expect("group");
++	let mut frame = group
++		.create_frame(crate::frame::Info {
++			size: 64,
++			timestamp: Timestamp::unscaled(7),
++		})
++		.expect("frame");
++	let waiter = kio::Waiter::noop();
++
++	frame.write(Bytes::from(vec![0x11; 16])).expect("first chunk");
++	assert_eq!(frame.remaining(), 48);
++	assert_eq!(owner.committed(), 16);
++	assert_eq!(owner.residue(), 32);
++	assert_eq!(owner.released(), 0);
++
++	let before_refuse = owner.refused().len();
++	let over = frame.write(Bytes::from(vec![0x44; 24]));
++	assert!(matches!(over, Err(Error::Cancel)), "over-burst: {over:?}");
++	assert_eq!(frame.remaining(), 48, "an over-burst chunk is not stored");
++	assert_eq!(owner.committed(), 16);
++	assert_eq!(owner.residue(), 32, "over-burst is refused before open");
++	assert_eq!(owner.released(), 0);
++	assert_eq!(owner.refused().len(), before_refuse + 1);
++
++	frame.write(Bytes::from(vec![0x22; 16])).expect("second chunk");
++	assert_eq!(frame.remaining(), 32);
++	assert_eq!(owner.committed(), 32);
++	assert_eq!(owner.residue(), 16);
++	assert_eq!(owner.released(), 0);
++
++	let exhausted = frame.write(Bytes::from(vec![0x33; 20]));
++	assert!(matches!(exhausted, Err(Error::Cancel)), "exhaustion: {exhausted:?}");
++	assert_eq!(frame.remaining(), 32, "an exhausted chunk is not stored");
++	assert_eq!(owner.committed(), 32);
++	assert_eq!(owner.residue(), 16, "exhaustion does not consume residue");
++	assert_eq!(owner.released(), 0);
++	assert_eq!(owner.refused().len(), before_refuse + 2);
++
++	frame.write(Bytes::from(vec![0x55; 8])).expect("third accepted chunk");
++	assert_eq!(frame.remaining(), 24);
++	assert_eq!(owner.committed(), 40);
++	assert_eq!(owner.residue(), 8);
++	assert_eq!(owner.released(), 0);
++
++	let past = frame.write(Bytes::from(vec![0x66; 32]));
++	assert!(matches!(past, Err(Error::WrongSize)), "past the declared remainder: {past:?}");
++	assert_eq!(owner.committed(), 40, "WrongSize is before reserve");
++	assert_eq!(owner.residue(), 8);
++	assert_eq!(owner.released(), 0);
++	assert_eq!(owner.refused().len(), before_refuse + 2);
++
++	let mut group = match reader.poll_recv_group(&waiter) {
++		Poll::Ready(Ok(Some(group))) => group,
++		_ => panic!("the open group was not readable"),
++	};
++	let mut live = match group.poll_next_frame(&waiter) {
++		Poll::Ready(Ok(Some(frame))) => frame,
++		_ => panic!("the partial frame was not readable"),
++	};
++	let mut got = Vec::new();
++	loop {
++		match live.poll_read_chunk(&waiter) {
++			Poll::Ready(Ok(Some(chunk))) => got.extend_from_slice(&chunk),
++			Poll::Pending => break,
++			other => panic!("partial read: {other:?}"),
++		}
++	}
++	let mut expect = vec![0x11; 16];
++	expect.extend(std::iter::repeat(0x22).take(16));
++	expect.extend(std::iter::repeat(0x55).take(8));
++	assert_eq!(got, expect, "only the three accepted chunks are visible");
++
++	drop(frame);
++	assert_eq!(owner.committed(), 40, "dropping the parked frame keeps the commits");
++	assert_eq!(owner.released(), 0, "the unwritten tail was never reserved");
++	assert_eq!(owner.debt(), 0);
++	assert_eq!(owner.residue(), 8);
++	assert_eq!(owner.active(), 0);
++	owner.assert_settled_books();
++	match live.poll_read_chunk(&waiter) {
++		Poll::Ready(Err(Error::Dropped)) => {}
++		other => panic!("parked cancel should surface Dropped, got {other:?}"),
++	}
++
++	let group = track.append_group(Timestamp::unscaled(8)).expect("later group");
++	let mut frame = group
++		.create_frame(crate::frame::Info {
++			size: 4,
++			timestamp: Timestamp::unscaled(8),
++		})
++		.expect("later frame");
++	frame.write(Bytes::from_static(&[0x77, 0x77, 0x77, 0x77])).expect("later chunk");
++	let group = frame.finish().expect("finish");
++	group.finish().expect("group finish");
++	assert_eq!(owner.committed(), 44);
++	assert_eq!(owner.released(), 0);
++	assert_eq!(owner.residue(), 4);
++	owner.assert_settled_books();
++	println!("model-chunk committed=44 released=0 parked_tail_unreserved=24");
++}
++
++fn writer_identity() {
++	let owner = Ledger::new(10_000, 4);
++	let mut first = Writer::new(Pipe::partial(12), crate::lite::Version::Lite05);
++	first.bill(meter(&owner));
++	assert!(first.frame(40));
++	let mut buf = &([9u8; 40])[..];
++	assert!(matches!(
++		first.poll_write(&kio::Waiter::noop(), &mut buf),
++		Poll::Ready(Ok(12))
++	));
++	assert!(matches!(
++		first.poll_write(&kio::Waiter::noop(), &mut buf),
++		Poll::Ready(Err(_))
++	));
++	assert_eq!(owner.released(), 28);
++	drop(first);
++	assert_eq!(owner.debt(), 12, "the written prefix stays unresolved debt");
++	let mut second = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
++	second.bill(meter(&owner));
++	assert!(second.frame(40));
++	second.buffer_raw(&[8u8; 40]);
++	assert!(matches!(
++		second.poll_flush(&kio::Waiter::noop()),
++		Poll::Ready(Ok(()))
++	));
++	second.poll_settle(&kio::Waiter::noop());
++	second.poll_settle(&kio::Waiter::noop());
++	assert_eq!(owner.settled(), 40, "the second writer settles only itself");
++	assert_eq!(owner.debt(), 12, "the first permit was not settled by the second");
++	let mut moved = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
++	moved.bill(meter(&owner));
++	assert!(moved.frame(4));
++	moved.buffer_raw(&[1, 2, 3, 4]);
++	let mut moved = moved.with_version(crate::lite::Version::Lite07);
++	assert!(matches!(
++		moved.poll_flush(&kio::Waiter::noop()),
++		Poll::Ready(Ok(()))
++	));
++	let mut closing = moved.closing().expect("closing");
++	assert!(matches!(closing.poll(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	drop(closing);
++	owner.assert_settled_books();
++}
++
++fn deliberate_pending() {
++	let owner = Ledger::new(10_000, 4);
++	let gate = Arc::new(AtomicU8::new(0));
++	let mut writer = Writer::new(Pipe::gate(gate.clone()), crate::lite::Version::Lite05);
++	writer.bill(meter(&owner));
++	assert!(writer.frame(40));
++	writer.buffer_raw(&[6u8; 40]);
++	assert!(matches!(
++		writer.poll_flush(&kio::Waiter::noop()),
++		Poll::Ready(Ok(()))
++	));
++	let mut terminal = writer.into_terminal();
++	assert!(terminal.poll(&kio::Waiter::noop()).is_pending(), "ack has not arrived");
++	assert_eq!(owner.settled(), 0, "pending is not delivery");
++	assert_eq!(owner.debt(), 0, "the terminal still owns the reservation");
++	gate.store(1, Ordering::SeqCst);
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true), "second poll does not settle again");
++	assert_eq!(owner.settled(), 40);
++	assert_eq!(owner.debt(), 0);
++	drop(terminal);
++	owner.assert_settled_books();
++
++	let dropped = Ledger::new(10_000, 4);
++	let mut writer = Writer::new(Pipe::hold(), crate::lite::Version::Lite05);
++	writer.bill(meter(&dropped));
++	assert!(writer.frame(40));
++	writer.buffer_raw(&[6u8; 40]);
++	assert!(matches!(
++		writer.poll_flush(&kio::Waiter::noop()),
++		Poll::Ready(Ok(()))
++	));
++	drop(writer);
++	assert_eq!(dropped.settled(), 0, "reset on drop is not delivery");
++	assert_eq!(dropped.released(), 0, "drop does not refund bytes the stream took");
++	assert_eq!(dropped.debt(), 40, "unresolved after the stream is reset");
++
++	let bare = Ledger::new(10_000, 4);
++	let mut writer = Writer::new(Pipe::hold(), crate::lite::Version::Lite05);
++	writer.bill(meter(&bare));
++	assert!(writer.frame(40));
++	drop(writer);
++	assert_eq!(bare.released(), 40, "nothing written is released, not parked");
++	assert_eq!(bare.debt(), 0);
++	assert_eq!(bare.residue(), 10_000, "an unwritten cancel returns rate credit");
++	bare.assert_settled_books();
++}
++
++fn terminal_failure() {
++	let owner = Ledger::new(10_000, 4);
++	let gate = Arc::new(AtomicU8::new(0));
++	let mut writer = Writer::new(Pipe::gate(gate.clone()), crate::lite::Version::Lite05);
++	writer.bill(meter(&owner));
++	assert!(writer.frame(40));
++	writer.buffer_raw(&[5u8; 40]);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	let mut terminal = writer.into_terminal();
++	assert!(terminal.poll(&kio::Waiter::noop()).is_pending());
++	gate.store(2, Ordering::SeqCst);
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(false));
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(false), "failure stays failure");
++	assert_eq!(owner.settled(), 0);
++	assert_eq!(owner.debt(), 40);
++	assert_eq!(owner.residue(), 10_000 - 40, "failed delivery does not refund and does not shrink the cap");
++	drop(terminal);
++}
++
++fn rate_survives_drop() {
++	let owner = Ledger::new(40, 4);
++	let gate = Arc::new(AtomicU8::new(0));
++	let session = Session::observer(owner.clone());
++	let mut writer = Writer::new(Pipe::gate(gate.clone()), crate::lite::Version::Lite05);
++	writer.bill(session.hook_meter());
++	assert!(writer.frame(40));
++	writer.buffer_raw(&[2u8; 40]);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	let mut terminal = writer.into_terminal();
++	assert!(terminal.poll(&kio::Waiter::noop()).is_pending());
++	drop(session);
++	assert_eq!(owner.debt(), 0, "still waiting, not yet debt");
++	assert_eq!(owner.residue(), 0);
++	owner.refill(40);
++	assert_eq!(owner.residue(), 40, "refill restores rate credit while the write is outstanding");
++	assert_eq!(owner.active(), 1, "the retained terminal still holds its observation slot");
++	gate.store(1, Ordering::SeqCst);
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
++	assert_eq!(owner.settled(), 40);
++	assert_eq!(owner.residue(), 40, "settlement does not debit residue again");
++	drop(terminal);
++	assert_eq!(owner.settled(), 40, "dropping the terminal does not erase the cumulative");
++}
++
++/// Two writer frames, then a third reserve that quota refuses, then a scripted
++/// write error. The unwritten tail is released once. Written bytes stay unsettled
++/// until the terminal observes delivery, including after the session handle is dropped.
++///
++/// Not canonicalization and not a scatter/gather cancel. The budget pipe is fault
++/// injection, not a live QUIC window.
++#[cfg(test)]
++#[test]
++fn multi_chunk_remainder() {
++	let owner = Ledger::new(30, 4);
++	let session = Session::observer(owner.clone());
++	let account = session.account();
++	let ack = Arc::new(AtomicU8::new(0));
++	let mut writer = Writer::new(Pipe::budget(18, ack.clone()), crate::lite::Version::Lite05);
++	writer.bill(session.hook_meter());
++
++	assert!(writer.frame(10), "first chunk reserves");
++	writer.buffer_raw(&[1u8; 10]);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	assert_eq!(writer.written(), 10);
++
++	assert!(writer.frame(20), "second chunk reserves");
++	assert!(!writer.frame(4), "third chunk is quota exhaustion");
++	assert_eq!(owner.released(), 0, "a refused reserve releases nothing");
++	assert!(owner.refused().contains(&account));
++	assert_eq!(owner.settled(), 0);
++	assert_eq!(owner.committed(), 0, "reserve is not a commit");
++
++	writer.buffer_raw(&[2u8; 20]);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Err(_))));
++	assert_eq!(writer.written(), 18);
++	assert_eq!(owner.released(), 12, "only the unwritten tail of the second chunk");
++	assert_eq!(owner.settled(), 0, "bytes the stream took are not delivered yet");
++	assert_eq!(owner.committed(), 0);
++	assert_eq!(
++		owner.held(),
++		vec![
++			(0, Flow::Egress, 10, 10),
++			(10, Flow::Egress, 20, 8),
++		]
++	);
++
++	let mut terminal = writer.into_terminal();
++	assert_eq!(owner.released(), 12, "moving to the terminal does not release the tail again");
++	assert!(terminal.poll(&kio::Waiter::noop()).is_pending());
++	assert_eq!(owner.settled(), 0);
++	assert_eq!(owner.active(), 2);
++
++	drop(session);
++	assert_eq!(owner.active(), 2, "the session handle is gone and the terminal still holds both rows");
++	assert_eq!(owner.settled(), 0);
++	assert_eq!(owner.released(), 12);
++
++	ack.store(1, Ordering::SeqCst);
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
++	assert_eq!(owner.settled(), 18, "settles the written 10 and the written 8, not the released 12");
++	assert_eq!(owner.released(), 12);
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
++	assert_eq!(owner.settled(), 18, "a repeated observation does not settle again");
++	assert_eq!(owner.released(), 12, "a repeated observation does not release again");
++	assert!(owner.held().is_empty());
++	owner.assert_settled_books();
++	drop(terminal);
++	assert_eq!(owner.settled(), 18);
++	assert_eq!(owner.released(), 12);
++	assert_eq!(owner.debt(), 0);
++}
++
++/// Canonicalization after a real reserve, plus buffered and scatter cancellation.
++///
++/// `write_frame` reserves, drops the model lock, re-locks, and only then calls
++/// `canonicalize`. A shared-content size mismatch is `ProtocolViolation` and
++/// releases that permit once. The single-threaded call cannot change
++/// `next_index` between those two locks, so the revalidation `Cancel` arm is
++/// the same release and is not a separate race. A later write on the aborted
++/// group returns before reserve.
++///
++/// Scatter is `poll_write` of a two-chunk `Buf` through `poll_write_buf`.
++/// Buffered is `poll_flush` of a raw buffer. Neither settles the ledger by hand.
++/// `fail_next_chunk` is not used.
++#[cfg(test)]
++#[test]
++fn canon_conflict_and_scatter_cancel() {
++	let owner = Ledger::new(4_000, 4);
++	let session = Session::observer(owner.clone());
++	let (n, err) = crate::model::group::write_shared_size_conflict(session.hook_meter());
++	assert!(matches!(err, crate::Error::ProtocolViolation), "{err:?}");
++	assert!(n > 0);
++	assert_eq!(owner.released(), n, "the conflicting frame is released once");
++	assert_eq!(owner.committed(), 0);
++	assert_eq!(owner.settled(), 0);
++	assert_eq!(owner.debt(), 0);
++	assert_eq!(owner.active(), 0, "the released row is retired");
++	assert_eq!(owner.residue(), 4_000, "release returns the credit once");
++	drop(session);
++	assert_eq!(owner.released(), n, "dropping the observer does not release again");
++
++	let owner = Ledger::new(100, 4);
++	let session = Session::observer(owner.clone());
++	let mut writer = Writer::new(Pipe::budget(8, Arc::new(AtomicU8::new(0))), crate::lite::Version::Lite05);
++	writer.bill(session.hook_meter());
++	assert!(writer.frame(16));
++	let mut scattered = Bytes::from_static(b"aaaaaaaa").chain(Bytes::from_static(b"bbbbbbbb"));
++	assert!(matches!(
++		writer.poll_write(&kio::Waiter::noop(), &mut scattered),
++		Poll::Ready(Ok(8))
++	));
++	assert_eq!(writer.written(), 8);
++	assert_eq!(owner.released(), 0);
++	assert!(matches!(
++		writer.poll_write(&kio::Waiter::noop(), &mut scattered),
++		Poll::Ready(Err(_))
++	));
++	assert_eq!(owner.released(), 8, "the unwritten scatter tail");
++	assert_eq!(owner.held(), vec![(0, Flow::Egress, 16, 8)]);
++	assert_eq!(owner.residue(), 100 - 16 + 8);
++	assert!(matches!(
++		writer.poll_write(&kio::Waiter::noop(), &mut scattered),
++		Poll::Ready(Err(_))
++	));
++	assert_eq!(owner.released(), 8, "a second write error does not release again");
++	assert_eq!(owner.residue(), 92);
++	drop(writer);
++	assert_eq!(owner.released(), 8, "drop parks the written prefix instead of releasing it");
++	assert_eq!(owner.debt(), 8);
++	assert_eq!(owner.committed(), 0);
++	assert_eq!(owner.settled(), 0);
++	assert!(owner.held().is_empty());
++	assert_eq!(owner.residue(), 92);
++	drop(session);
++
++	let owner = Ledger::new(100, 4);
++	let session = Session::observer(owner.clone());
++	let mut writer = Writer::new(Pipe::budget(4, Arc::new(AtomicU8::new(0))), crate::lite::Version::Lite05);
++	writer.bill(session.hook_meter());
++	assert!(writer.frame(12));
++	writer.buffer_raw(&[7u8; 12]);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Err(_))));
++	assert_eq!(writer.written(), 4);
++	assert_eq!(owner.released(), 8);
++	assert_eq!(owner.held(), vec![(0, Flow::Egress, 12, 4)]);
++	assert_eq!(owner.residue(), 100 - 12 + 8);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	assert_eq!(owner.released(), 8, "the empty flush does not release again");
++	drop(writer);
++	assert_eq!(owner.released(), 8);
++	assert_eq!(owner.debt(), 4);
++	assert_eq!(owner.committed(), 0);
++	assert_eq!(owner.settled(), 0);
++	assert!(owner.held().is_empty());
++	assert_eq!(owner.residue(), 96);
++	drop(session);
++	assert_eq!(owner.released(), 8);
++	assert_eq!(owner.debt(), 4);
++}
++
++fn pull_admission() {
++	let owner = Ledger::new(10_000, 1);
++	let room = crate::Path::new("pulls").expect("pulls");
++	let ingress = Session::observer(Ledger::new(10_000, 4).clone());
++	let egress = Session::observer(owner.clone());
++	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(ingress.ingress(&room));
++	let consumer = producer.consume().with_stats(egress.egress(&room));
++	let mut track = producer.create_track("video", None).expect("video");
++	track
++		.write_frame(Timestamp::unscaled(0), Bytes::from(vec![1u8; 4]))
++		.unwrap();
++	let read = consumer.track("video").unwrap();
++	let first = read.subscribe(None);
++	let second = read.subscribe(None);
++	let first_ok = ready(first.poll_ok(&kio::Waiter::noop()));
++	let second_ok = ready(second.poll_ok(&kio::Waiter::noop()));
++	assert_eq!(owner.ops(), 2);
++	assert_eq!(owner.slots(), 1, "two subscribes are one session slot");
++	let other = Session::observer(owner.clone());
++	assert!(
++		!Reserve::begin_pull(owner.as_ref(), other.account()),
++		"a second session at the cap is refused"
++	);
++	assert_eq!(owner.slots(), 1);
++	drop(second_ok);
++	drop(second);
++	assert_eq!(owner.slots(), 1);
++	drop(first_ok);
++	drop(first);
++	assert_eq!(owner.slots(), 0);
++	assert_eq!(owner.ops(), 0);
++	let fetch = read.fetch_group(0, None);
++	assert_eq!(owner.slots(), 1, "fetch takes the freed slot");
++	drop(fetch);
++	assert_eq!(owner.slots(), 0, "dropping a fetch rolls the slot back");
++	owner.fail_pulls.store(true, Ordering::SeqCst);
++	let mut refused = read.fetch_group(0, None);
++	let refused = kio::Task::poll(&mut *refused, &kio::Waiter::noop());
++	assert!(matches!(refused, Poll::Ready(Err(Error::Unauthorized))));
++	assert_eq!(owner.slots(), 0, "a refused fetch exposes nothing and holds nothing");
++	let events = owner.events();
++	assert!(events.contains(&(egress.account(), true)));
++	assert!(events.contains(&(egress.account(), false)));
++}
++
++fn datagram_directions() {
++	let publisher = Ledger::new(64, 4);
++	let reader = Ledger::new(64, 4);
++	let denied = Ledger::new(4, 4);
++	let room = crate::Path::new("grams").expect("grams");
++	let source = Session::observer(publisher.clone());
++	let sink = Session::observer(reader.clone());
++	let block = Session::observer(denied.clone());
++	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(source.ingress(&room));
++	let mut grams = producer.create_datagrams("d", datagram::Info::default()).unwrap();
++	// Join before the append. A consumer is live from its join and never sees an earlier datagram.
++	let mut live = grams.consume().with_stats(sink.egress(&room));
++	let mut stopped = grams.consume().with_stats(block.egress(&room));
++	let mut delegated = grams.consume().with_stats(sink.egress(&room));
++	grams
++		.append(Timestamp::unscaled(0), Bytes::from(vec![3u8; 8]))
++		.unwrap();
++	assert_eq!(publisher.flow_committed(Flow::DatagramIngress), 8);
++	assert_eq!(publisher.flow_committed(Flow::DatagramEgress), 0);
++	let got = ready_io(live.poll_recv(&kio::Waiter::noop())).unwrap();
++	assert_eq!(got.payload.len(), 8);
++	assert_eq!(reader.flow_committed(Flow::DatagramEgress), 8);
++	let err = ready_io_err(stopped.poll_recv(&kio::Waiter::noop()));
++	assert!(matches!(err, Err(Error::Cancel)));
++	assert_eq!(denied.committed(), 0);
++	let again = ready_io_err(stopped.poll_recv(&kio::Waiter::noop()));
++	assert!(matches!(again, Err(Error::Cancel)), "refusal did not hand off the datagram");
++	let wire = delegated.delegate();
++	let taken = ready_io(delegated.poll_recv(&kio::Waiter::noop())).unwrap();
++	assert_eq!(taken.payload.len(), 8);
++	assert_eq!(reader.flow_committed(Flow::DatagramEgress), 8, "delegated take does not charge again");
++	drop(wire);
++	publisher.assert_settled_books();
++	reader.assert_settled_books();
++}
++
++/// Drive one real writer, then its retained terminal, for an observer outside this crate.
++/// Drive one real writer. The permit moves into the terminal. Delivery settles it once.
++/// Dropping `hook` is the caller's job; the process account book is not this adapter.
++pub fn run_external(hook: Arc<dyn Reserve>) {
++	let session = Session::observer(hook);
++	let gate = Arc::new(AtomicU8::new(0));
++	let mut writer = Writer::new(Pipe::gate(gate.clone()), crate::lite::Version::Lite05);
++	writer.bill(session.hook_meter());
++	assert!(writer.frame(40), "bound permit should reserve");
++	writer.buffer_raw(&[4u8; 40]);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	let mut terminal = writer.into_terminal();
++	assert!(terminal.poll(&kio::Waiter::noop()).is_pending());
++	gate.store(1, Ordering::SeqCst);
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
++	assert_eq!(terminal.poll(&kio::Waiter::noop()), Poll::Ready(true));
++	drop(terminal);
++	drop(session);
++}
++
++/// Write `len` bytes and let the ack pipe settle them. False when reserve is refused.
++pub fn probe_delivered(hook: Arc<dyn Reserve>, len: u64) -> bool {
++	let session = Session::observer(hook);
++	let mut writer = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
++	writer.bill(session.hook_meter());
++	if !writer.frame(len) {
++		return false;
++	}
++	let buf = vec![1u8; len as usize];
++	writer.buffer_raw(&buf);
++	assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++	writer.poll_settle(&kio::Waiter::noop());
++	drop(writer);
++	true
++}
++
++/// One frame reserve. `false` means the meter refused the permit and did not release it.
++pub fn probe_frame(hook: Arc<dyn Reserve>, len: u64) -> bool {
++	let session = Session::observer(hook);
++	let mut writer = Writer::new(Pipe::ack(), crate::lite::Version::Lite05);
++	writer.bill(session.hook_meter());
++	let ok = writer.frame(len);
++	drop(writer);
++	ok
++}
++
++fn meter(owner: &Arc<Ledger>) -> crate::stats::Meter {
++	let wire = crate::Path::new("wire").expect("wire");
++	Session::observer(owner.clone()).egress(&wire).meter()
++}
++
++fn ready<T>(poll: Poll<Result<T, Error>>) -> T {
++	match poll {
++		Poll::Ready(Ok(value)) => value,
++		Poll::Ready(Err(err)) => panic!("ready: {err}"),
++		Poll::Pending => panic!("pending"),
++	}
++}
++
++fn ready_io(poll: Poll<Result<Option<datagram::Datagram>, Error>>) -> Result<datagram::Datagram, Error> {
++	match poll {
++		Poll::Ready(Ok(Some(value))) => Ok(value),
++		Poll::Ready(Ok(None)) => panic!("ended"),
++		Poll::Ready(Err(err)) => Err(err),
++		Poll::Pending => panic!("pending"),
++	}
++}
++
++fn ready_io_err(poll: Poll<Result<Option<datagram::Datagram>, Error>>) -> Result<datagram::Datagram, Error> {
++	ready_io(poll)
++}
++
++struct Live {
++	generation: u64,
++	account: u64,
++	range: u64,
++	flow: Flow,
++	reserved: u64,
++	remaining: u64,
++}
++
++struct Obs {
++	generation: u64,
++	retired: bool,
++	live: Option<Live>,
++}
++
++struct Book {
++	ops: HashMap<u64, u64>,
++	pulls: Vec<u64>,
++	events: Vec<(u64, bool)>,
++	refused: Vec<u64>,
++	/// Rate credit still available. Refill raises it. Debt does not lower the cap.
++	residue: u64,
++	cap: u64,
++	observation: Vec<Obs>,
++	settled_total: u64,
++	released_total: u64,
++	committed_total: u64,
++	debt: u64,
++	ingress: u64,
++	egress: u64,
++	datagram_ingress: u64,
++	datagram_egress: u64,
++	issuer: IssuerId,
++}
++
++/// Process-owned account book. Clone shares the same `Arc`. Dropping a [`Session`]
++/// or a [`Reserve`] adapter does not drop this book.
++#[derive(Clone)]
++pub struct Accounts {
++	cap: u64,
++	max_sessions: usize,
++	issuer: PermitIssuer,
++	book: Arc<Mutex<Book>>,
++}
++
++struct Ledger {
++	accounts: Accounts,
++	deny_over: AtomicU64,
++	fail_pulls: AtomicBool,
++	rejected: AtomicU64,
++}
++
++static RECORDED: AtomicU64 = AtomicU64::new(0);
++
++const MATRIX_SLOTS: usize = 64;
++
++impl Accounts {
++	/// `max_slots` is the observation cap. It is independent of the byte residue.
++	pub fn new(cap: u64, max_slots: usize) -> Self {
++		Self::with_pulls(cap, max_slots, usize::MAX)
++	}
++
++	fn with_pulls(cap: u64, max_slots: usize, max_sessions: usize) -> Self {
++		let issuer = PermitIssuer::new();
++		Self {
++			cap,
++			max_sessions,
++			issuer: issuer.clone(),
++			book: Arc::new(Mutex::new(Book {
++				ops: HashMap::new(),
++				pulls: Vec::new(),
++				events: Vec::new(),
++				refused: Vec::new(),
++				residue: cap,
++				cap,
++				observation: (0..max_slots)
++					.map(|_| Obs {
++						generation: 1,
++						retired: false,
++						live: None,
++					})
++					.collect(),
++				settled_total: 0,
++				released_total: 0,
++				committed_total: 0,
++				debt: 0,
++				ingress: 0,
++				egress: 0,
++				datagram_ingress: 0,
++				datagram_egress: 0,
++				issuer: issuer.id(),
++			})),
++		}
++	}
++
++	pub fn issuer(&self) -> IssuerId {
++		self.issuer.id()
++	}
++
++	/// Disposable observer. Dropping it leaves this book in place.
++	pub fn adapter(&self) -> Arc<dyn Reserve> {
++		Arc::new(Adapter {
++			accounts: self.clone(),
++		})
++	}
++
++	pub fn settled(&self) -> u64 {
++		self.book.lock().expect("book").settled_total
++	}
++	pub fn released(&self) -> u64 {
++		self.book.lock().expect("book").released_total
++	}
++	pub fn debt(&self) -> u64 {
++		self.book.lock().expect("book").debt
++	}
++	pub fn residue(&self) -> u64 {
++		self.book.lock().expect("book").residue
++	}
++	pub fn active(&self) -> usize {
++		self.book.lock().expect("book").observation.iter().filter(|slot| slot.live.is_some()).count()
++	}
++	pub fn refill(&self, credit: u64) {
++		let mut book = self.book.lock().expect("book");
++		book.residue = book.cap.min(book.residue.saturating_add(credit));
++	}
++	pub fn receipts(&self) -> Vec<Receipt> {
++		let issuer = self.issuer.id();
++		let book = self.book.lock().expect("book");
++		book.observation
++			.iter()
++			.enumerate()
++			.filter_map(|(index, slot)| {
++				let live = slot.live.as_ref()?;
++				Some(Receipt::observed(
++					issuer.clone(),
++					index as u32,
++					live.generation,
++					live.account,
++					live.range,
++					live.flow,
++					live.reserved,
++				))
++			})
++			.collect()
++	}
++
++	fn open(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		let mut book = self.book.lock().expect("book");
++		if len > book.residue {
++			return None;
++		}
++		let index = book.observation.iter().position(|slot| !slot.retired && slot.live.is_none())?;
++		let generation = book.observation[index].generation;
++		book.residue -= len;
++		book.observation[index].live = Some(Live {
++			generation,
++			account,
++			range,
++			flow,
++			reserved: len,
++			remaining: len,
++		});
++		Some(self.issuer.issue(index as u32, generation, account, range, len, flow))
++	}
++
++	fn apply(&self, notice: Notice, kind: Kind) {
++		self.bump(notice.receipt(), notice.amount(), kind);
++	}
++	fn commit(&self, notice: Notice) {
++		self.apply(notice, Kind::Commit);
++	}
++	fn settle_notice(&self, notice: Notice) {
++		self.apply(notice, Kind::Settle);
++	}
++	fn release_notice(&self, notice: Notice) {
++		self.apply(notice, Kind::Release);
++	}
++	fn park_notice(&self, notice: Notice) {
++		let mut book = self.book.lock().expect("book");
++		book.abandon(notice.receipt());
++	}
++
++	fn settle_receipt(&self, receipt: &Receipt, len: u64) {
++		self.bump(receipt, len, Kind::Settle);
++	}
++	fn release_receipt(&self, receipt: &Receipt, len: u64) {
++		self.bump(receipt, len, Kind::Release);
++	}
++	fn park_receipt(&self, receipt: &Receipt) {
++		let mut book = self.book.lock().expect("book");
++		book.abandon(receipt);
++	}
++
++	fn force_slot(&self, index: usize, generation: u64) {
++		let mut book = self.book.lock().expect("book");
++		let slot = &mut book.observation[index];
++		assert!(slot.live.is_none());
++		slot.generation = generation;
++		slot.retired = false;
++	}
++}
++
++struct Adapter {
++	accounts: Accounts,
++}
++
++impl Reserve for Adapter {
++	fn issuer(&self) -> IssuerId {
++		self.accounts.issuer()
++	}
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		self.accounts.open(account, range, len, flow)
++	}
++	fn commit(&self, notice: Notice) {
++		self.accounts.commit(notice);
++	}
++	fn settle(&self, notice: Notice) {
++		self.accounts.settle_notice(notice);
++	}
++	fn release(&self, notice: Notice) {
++		self.accounts.release_notice(notice);
++	}
++	fn park(&self, notice: Notice) {
++		self.accounts.park_notice(notice);
++	}
++	fn begin_pull(&self, _account: u64) -> bool {
++		true
++	}
++	fn end_pull(&self, _account: u64) {}
++}
++
++impl Ledger {
++	fn new(cap: u64, max_sessions: usize) -> Arc<Self> {
++		Arc::new(Self {
++			accounts: Accounts::with_pulls(cap, MATRIX_SLOTS, max_sessions),
++			deny_over: AtomicU64::new(u64::MAX),
++			fail_pulls: AtomicBool::new(false),
++			rejected: AtomicU64::new(0),
++		})
++	}
++
++	fn committed(&self) -> u64 {
++		self.accounts.book.lock().expect("book").committed_total
++	}
++	fn settled(&self) -> u64 {
++		self.accounts.settled()
++	}
++	fn released(&self) -> u64 {
++		self.accounts.book.lock().expect("book").released_total
++	}
++	fn residue(&self) -> u64 {
++		self.accounts.residue()
++	}
++	fn refill(&self, credit: u64) {
++		self.accounts.refill(credit);
++	}
++	fn debt(&self) -> u64 {
++		self.accounts.debt()
++	}
++	fn rejected(&self) -> u64 {
++		self.rejected.load(Ordering::SeqCst)
++	}
++	fn ops(&self) -> u64 {
++		self.accounts.book.lock().expect("book").ops.values().sum()
++	}
++	fn slots(&self) -> usize {
++		self.accounts.book.lock().expect("book").pulls.len()
++	}
++	fn active(&self) -> usize {
++		self.accounts.active()
++	}
++	fn refused(&self) -> Vec<u64> {
++		self.accounts.book.lock().expect("book").refused.clone()
++	}
++	fn events(&self) -> Vec<(u64, bool)> {
++		self.accounts.book.lock().expect("book").events.clone()
++	}
++	/// Live observation rows: range, flow, reserved length, unreported remainder.
++	fn held(&self) -> Vec<(u64, Flow, u64, u64)> {
++		let book = self.accounts.book.lock().expect("book");
++		book.observation
++			.iter()
++			.filter_map(|slot| {
++				let live = slot.live.as_ref()?;
++				Some((live.range, live.flow, live.reserved, live.remaining))
++			})
++			.collect()
++	}
++	fn flow_committed(&self, flow: Flow) -> u64 {
++		let book = self.accounts.book.lock().expect("book");
++		match flow {
++			Flow::Ingress => book.ingress,
++			Flow::Egress => book.egress,
++			Flow::DatagramIngress => book.datagram_ingress,
++			Flow::DatagramEgress => book.datagram_egress,
++		}
++	}
++	fn assert_settled_books(&self) {
++		let book = self.accounts.book.lock().expect("book");
++		let active: u64 = book.observation.iter().filter_map(|slot| slot.live.as_ref()).map(|live| live.remaining).sum();
++		assert_eq!(
++			book.cap,
++			book.residue + active + book.debt + book.settled_total + book.committed_total,
++			"residue + pending + debt + settled + committed"
++		);
++	}
++	fn guard(&self) {
++		assert!(!crate::stats::model_held(), "hook ran under a model lock");
++		IN_HOOK.with(|flag| {
++			assert!(!flag.get(), "hook re-entered");
++			flag.set(true);
++		});
++	}
++	fn unguard(&self) {
++		IN_HOOK.with(|flag| flag.set(false));
++	}
++}
++
++std::thread_local! {
++	static IN_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++impl Reserve for Ledger {
++	fn issuer(&self) -> IssuerId {
++		self.accounts.issuer()
++	}
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		self.guard();
++		let result = (|| {
++			if len > self.deny_over.load(Ordering::SeqCst) || len > self.accounts.cap {
++				return None;
++			}
++			self.accounts.open(account, range, len, flow)
++		})();
++		self.unguard();
++		result
++	}
++
++	fn commit(&self, notice: Notice) {
++		self.guard();
++		self.accounts.commit(notice);
++		self.unguard();
++	}
++	fn settle(&self, notice: Notice) {
++		self.guard();
++		self.accounts.settle_notice(notice);
++		self.unguard();
++	}
++	fn release(&self, notice: Notice) {
++		self.guard();
++		self.accounts.release_notice(notice);
++		self.unguard();
++	}
++	fn park(&self, notice: Notice) {
++		self.guard();
++		self.accounts.park_notice(notice);
++		self.unguard();
++	}
++	fn refuse(&self, account: u64) {
++		self.guard();
++		self.accounts.book.lock().expect("book").refused.push(account);
++		self.unguard();
++	}
++	fn begin_pull(&self, account: u64) -> bool {
++		self.guard();
++		let result = (|| {
++			if self.fail_pulls.load(Ordering::SeqCst) {
++				return false;
++			}
++			let mut book = self.accounts.book.lock().expect("book");
++			let ops = book.ops.get(&account).copied().unwrap_or(0);
++			if ops == 0 && book.pulls.len() >= self.accounts.max_sessions {
++				return false;
++			}
++			if ops == 0 {
++				book.pulls.push(account);
++			}
++			book.ops.insert(account, ops + 1);
++			true
++		})();
++		self.unguard();
++		result
++	}
++	fn end_pull(&self, account: u64) {
++		self.guard();
++		let mut book = self.accounts.book.lock().expect("book");
++		let ops = book.ops.get_mut(&account).expect("pull");
++		*ops -= 1;
++		if *ops == 0 {
++			book.ops.remove(&account);
++			book.pulls.retain(|slot| *slot != account);
++		}
++		self.unguard();
++	}
++	fn session_pull(&self, account: u64, held: bool) {
++		self.guard();
++		self.accounts.book.lock().expect("book").events.push((account, held));
++		self.unguard();
++	}
++}
++
++enum Kind {
++	Commit,
++	Settle,
++	Release,
++}
++
++impl Book {
++	fn same(issuer: IssuerId, live: &Live, receipt: &Receipt) -> bool {
++		receipt.issuer() == issuer
++			&& live.generation == receipt.generation()
++			&& live.account == receipt.account()
++			&& live.range == receipt.range()
++			&& live.flow == receipt.flow()
++			&& live.reserved == receipt.len()
++	}
++
++	fn advance(slot: &mut Obs) {
++		slot.live = None;
++		match slot.generation.checked_add(1) {
++			Some(next) => slot.generation = next,
++			None => slot.retired = true,
++		}
++	}
++
++	fn abandon(&mut self, receipt: &Receipt) {
++		let issuer = self.issuer.clone();
++		let Some(slot) = self.observation.get_mut(receipt.slot() as usize) else {
++			return;
++		};
++		let Some(live) = slot.live.as_ref() else {
++			return;
++		};
++		if !Self::same(issuer, live, receipt) {
++			return;
++		}
++		let remaining = live.remaining;
++		Self::advance(slot);
++		self.debt = self.debt.saturating_add(remaining);
++	}
++
++	fn bump(&mut self, receipt: &Receipt, len: u64, kind: Kind) -> bool {
++		let issuer = self.issuer.clone();
++		let index = receipt.slot() as usize;
++		let (flow, done) = {
++			let Some(slot) = self.observation.get_mut(index) else {
++				return false;
++			};
++			let Some(live) = slot.live.as_mut() else {
++				return false;
++			};
++			if !Self::same(issuer, live, receipt) || len > live.remaining {
++				return false;
++			}
++			live.remaining -= len;
++			(live.flow, live.remaining == 0)
++		};
++		match kind {
++			Kind::Commit => {
++				self.committed_total += len;
++				match flow {
++					Flow::Ingress => self.ingress += len,
++					Flow::Egress => self.egress += len,
++					Flow::DatagramIngress => self.datagram_ingress += len,
++					Flow::DatagramEgress => self.datagram_egress += len,
++				}
++			}
++			Kind::Settle => self.settled_total += len,
++			Kind::Release => {
++				self.released_total += len;
++				self.residue = self.cap.min(self.residue.saturating_add(len));
++			}
++		}
++		if done {
++			Self::advance(&mut self.observation[index]);
++		}
++		true
++	}
++}
++
++impl Accounts {
++	fn bump(&self, receipt: &Receipt, len: u64, kind: Kind) {
++		let mut book = self.book.lock().expect("book");
++		let _ = book.bump(receipt, len, kind);
++	}
++}
++
++#[derive(Clone)]
++enum PipeKind {
++	Record,
++	Hold,
++	Ack,
++	Partial(usize),
++	Gate(Arc<AtomicU8>),
++}
++
++struct Pipe {
++	kind: PipeKind,
++	partial_used: bool,
++	/// Bytes this pipe will still accept. `None` keeps the kind's own write rule.
++	/// A later write at zero returns an error. This is a scripted seam, not a live queue.
++	budget: Option<usize>,
++	/// Acknowledgement gate for [`Self::budget`]. `0` pending, `1` delivered.
++	budget_ack: Option<Arc<AtomicU8>>,
++}
++
++impl Pipe {
++	fn make(kind: PipeKind) -> Self {
++		Self {
++			kind,
++			partial_used: false,
++			budget: None,
++			budget_ack: None,
++		}
++	}
++	fn record() -> Self {
++		Self::make(PipeKind::Record)
++	}
++	fn hold() -> Self {
++		Self::make(PipeKind::Hold)
++	}
++	fn ack() -> Self {
++		Self::make(PipeKind::Ack)
++	}
++	fn partial(n: usize) -> Self {
++		Self::make(PipeKind::Partial(n))
++	}
++	fn gate(flag: Arc<AtomicU8>) -> Self {
++		Self::make(PipeKind::Gate(flag))
++	}
++	/// Accept `bytes` across writes, then fail. Acknowledgements wait on `ack`.
++	fn budget(bytes: usize, ack: Arc<AtomicU8>) -> Self {
++		Self {
++			budget: Some(bytes),
++			budget_ack: Some(ack),
++			..Self::make(PipeKind::Hold)
++		}
++	}
++}
++
++#[derive(Debug, Clone, thiserror::Error)]
++#[error("pipe closed")]
++struct PipeError;
++
++impl crate::transport::Error for PipeError {
++	fn session_error(&self) -> Option<(u32, String)> {
++		None
++	}
++}
++
++impl SendStream for Pipe {
++	type Error = PipeError;
++	type Group = crate::transport::poll::Ungrouped;
++	type Offset = ();
++
++	fn offset(&self) -> Self::Offset {}
++
++	fn poll_acked(&self, _: &kio::Waiter, _: &Self::Offset) -> Poll<Result<Acked, Self::Error>> {
++		if let Some(flag) = &self.budget_ack {
++			return match flag.load(Ordering::SeqCst) {
++				0 => Poll::Pending,
++				1 => Poll::Ready(Ok(Acked::Delivered)),
++				_ => Poll::Ready(Err(PipeError)),
++			};
++		}
++		match &self.kind {
++			PipeKind::Ack => Poll::Ready(Ok(Acked::Delivered)),
++			PipeKind::Hold | PipeKind::Partial(_) => Poll::Pending,
++			PipeKind::Record => Poll::Ready(Ok(Acked::Delivered)),
++			PipeKind::Gate(flag) => match flag.load(Ordering::SeqCst) {
++				0 => Poll::Pending,
++				1 => Poll::Ready(Ok(Acked::Delivered)),
++				_ => Poll::Ready(Err(PipeError)),
++			},
++		}
++	}
++
++	fn poll_write(&mut self, _: &kio::Waiter, buf: &[u8]) -> Poll<Result<usize, Self::Error>> {
++		if let Some(left) = self.budget.as_mut() {
++			if *left == 0 {
++				return Poll::Ready(Err(PipeError));
++			}
++			let n = (*left).min(buf.len());
++			*left -= n;
++			return Poll::Ready(Ok(n));
++		}
++		match self.kind {
++			PipeKind::Partial(n) if !self.partial_used => {
++				self.partial_used = true;
++				Poll::Ready(Ok(n.min(buf.len())))
++			}
++			PipeKind::Partial(_) => Poll::Ready(Err(PipeError)),
++			PipeKind::Record => {
++				RECORDED.fetch_add(buf.len() as u64, Ordering::SeqCst);
++				Poll::Ready(Ok(buf.len()))
++			}
++			PipeKind::Hold | PipeKind::Ack | PipeKind::Gate(_) => Poll::Ready(Ok(buf.len())),
++		}
++	}
++
++	fn set_priority(&mut self, _: i64) {}
++	fn set_group(&mut self, group: &Self::Group) {
++		match *group {}
++	}
++	fn finish(&mut self) -> Result<(), Self::Error> {
++		Ok(())
++	}
++	fn reset(&mut self, _: u32) {}
++	fn poll_closed(&self, _: &kio::Waiter) -> Poll<Result<(), Self::Error>> {
++		Poll::Ready(Ok(()))
++	}
++}
++
++/// A real [`Writer`] terminal whose acknowledgement is still held.
++///
++/// [`HeldWrite::deliver`] flips the scripted pipe gate. That gate is the same
++/// budget seam as `multi_chunk_remainder`: fault injection, not a live QUIC window.
++pub struct HeldWrite {
++	terminal: crate::coding::Terminal<Pipe>,
++	ack: Arc<AtomicU8>,
++}
++
++impl HeldWrite {
++	pub fn poll(&mut self) -> Poll<bool> {
++		self.terminal.poll(&kio::Waiter::noop())
++	}
++
++	/// Let the scripted pipe report delivery. Does not settle the book itself.
++	pub fn deliver(&self) {
++		self.ack.store(1, Ordering::SeqCst);
++	}
++}
++
++impl Accounts {
++	/// Reserve, write, and flush exactly `n` egress bytes on this book.
++	///
++	/// The [`Writer`] becomes a [`Terminal`] before its drop can reset the stream.
++	/// The local observer session is dropped here. The terminal still owns the rows.
++	pub fn charge_known(&self, n: usize) -> HeldWrite {
++		let ack = Arc::new(AtomicU8::new(0));
++		let session = Session::observer(self.adapter());
++		let mut writer = Writer::new(Pipe::budget(n, ack.clone()), crate::lite::Version::Lite05);
++		writer.bill(session.hook_meter());
++		assert!(writer.frame(n as u64), "known-N reserve");
++		writer.buffer_raw(&vec![0xA5; n]);
++		assert!(matches!(writer.poll_flush(&kio::Waiter::noop()), Poll::Ready(Ok(()))));
++		assert_eq!(writer.written(), n as u64, "the pipe took the whole known-N");
++		let terminal = writer.into_terminal();
++		drop(session);
++		HeldWrite { terminal, ack }
++	}
++}
++
++struct Trace {
++	inner: Arc<Ledger>,
++	log: Mutex<Vec<(&'static str, u64, u64, Flow)>>,
++}
++
++impl Trace {
++	fn new(cap: u64) -> Self {
++		Self {
++			inner: Ledger::new(cap, 8),
++			log: Mutex::new(Vec::new()),
++		}
++	}
++
++	fn push(&self, kind: &'static str, range: u64, amount: u64, flow: Flow) {
++		self.log.lock().expect("trace").push((kind, range, amount, flow));
++	}
++
++	fn rows(&self, kind: &str) -> Vec<(u64, u64, Flow)> {
++		self.log
++			.lock()
++			.expect("trace")
++			.iter()
++			.filter(|row| row.0 == kind)
++			.map(|row| (row.1, row.2, row.3))
++			.collect()
++	}
++}
++
++impl Reserve for Trace {
++	fn issuer(&self) -> IssuerId {
++		Reserve::issuer(&*self.inner)
++	}
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		let permit = Reserve::reserve(&*self.inner, account, range, len, flow)?;
++		self.push("reserve", range, len, flow);
++		Some(permit)
++	}
++	fn commit(&self, notice: Notice) {
++		self.push("commit", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::commit(&*self.inner, notice);
++	}
++	fn settle(&self, notice: Notice) {
++		self.push("settle", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::settle(&*self.inner, notice);
++	}
++	fn release(&self, notice: Notice) {
++		self.push("release", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::release(&*self.inner, notice);
++	}
++	fn park(&self, notice: Notice) {
++		self.push("park", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::park(&*self.inner, notice);
++	}
++	fn refuse(&self, account: u64) {
++		Reserve::refuse(&*self.inner, account);
++	}
++	fn begin_pull(&self, account: u64) -> bool {
++		Reserve::begin_pull(&*self.inner, account)
++	}
++	fn end_pull(&self, account: u64) {
++		Reserve::end_pull(&*self.inner, account);
++	}
++	fn session_pull(&self, account: u64, held: bool) {
++		Reserve::session_pull(&*self.inner, account, held);
++	}
++}
++
++/// FetchServe delivers 8 of 32 payload bytes, then the requester FINs.
++/// The book moves only through these callbacks. The other owner is a second book.
++pub fn partial_fetch_cancel() {
++	let owner = Arc::new(Trace::new(64));
++	let other = Arc::new(Trace::new(8));
++	kio::clock::sim::run(crate::lite::drive_partial_fetch(
++		owner.clone(),
++		other.clone(),
++	));
++	assert_eq!(owner.rows("reserve"), vec![
++		(0, 32, Flow::Ingress),
++		(2, 32, Flow::Egress),
++	]);
++	assert_eq!(owner.rows("commit"), vec![(0, 32, Flow::Ingress)]);
++	assert_eq!(owner.rows("settle"), vec![(2, 8, Flow::Egress)]);
++	assert_eq!(owner.rows("release"), vec![(2, 24, Flow::Egress)]);
++	assert!(owner.rows("park").is_empty(), "park {:?}", owner.rows("park"));
++	assert_eq!(owner.inner.committed(), 32);
++	assert_eq!(owner.inner.settled(), 8);
++	assert_eq!(owner.inner.released(), 24);
++	assert_eq!(owner.inner.debt(), 0);
++	assert_eq!(owner.inner.flow_committed(Flow::Ingress), 32);
++	assert_eq!(owner.inner.flow_committed(Flow::Egress), 0);
++	assert_eq!(owner.inner.ops(), 0, "the fetch pull returned to zero");
++	let pull = owner.inner.events();
++	assert_eq!(pull.len(), 2, "fetch session pull {pull:?}");
++	assert_eq!(pull[0].0, pull[1].0);
++	assert!(pull[0].1 && !pull[1].1, "fetch pull did not close {pull:?}");
++	owner.inner.assert_settled_books();
++
++	assert_eq!(other.rows("reserve"), vec![
++		(0, 4, Flow::Ingress),
++		(2, 4, Flow::Egress),
++	]);
++	assert_eq!(other.rows("commit"), vec![(0, 4, Flow::Ingress)]);
++	assert_eq!(other.rows("settle"), vec![(2, 4, Flow::Egress)]);
++	assert!(other.rows("release").is_empty(), "{:?}", other.rows("release"));
++	assert!(other.rows("park").is_empty(), "{:?}", other.rows("park"));
++	assert_eq!(other.inner.committed(), 4);
++	assert_eq!(other.inner.settled(), 4);
++	assert_eq!(other.inner.released(), 0);
++	assert_eq!(other.inner.debt(), 0);
++	assert_eq!(other.inner.ops(), 0);
++	let other_pull = other.inner.events();
++	assert_eq!(other_pull.len(), 2, "other pull {other_pull:?}");
++	assert_eq!(other_pull[0].0, other_pull[1].0);
++	assert!(other_pull[0].1 && !other_pull[1].1);
++	other.inner.assert_settled_books();
++	println!("partial-fetch ingress_committed=32 egress_settled=8 egress_released=24 debt=0 other_committed=4 other_settled=4 pull_edges=1");
++}
++struct AbortTrace {
++	inner: Arc<Ledger>,
++	log: Mutex<Vec<(&'static str, u64, u64, Flow)>>,
++	arm: Mutex<Option<crate::model::group::Handle>>,
++}
++
++impl AbortTrace {
++	fn new(cap: u64) -> Self {
++		Self {
++			inner: Ledger::new(cap, 8),
++			log: Mutex::new(Vec::new()),
++			arm: Mutex::new(None),
++		}
++	}
++
++	fn arm(&self, handle: crate::model::group::Handle) {
++		*self.arm.lock().expect("arm") = Some(handle);
++	}
++
++	fn push(&self, kind: &'static str, range: u64, amount: u64, flow: Flow) {
++		self.log.lock().expect("trace").push((kind, range, amount, flow));
++	}
++
++	fn rows(&self, kind: &str) -> Vec<(u64, u64, Flow)> {
++		self.log
++			.lock()
++			.expect("trace")
++			.iter()
++			.filter(|row| row.0 == kind)
++			.map(|row| (row.1, row.2, row.3))
++			.collect()
++	}
++}
++
++impl Reserve for AbortTrace {
++	fn issuer(&self) -> IssuerId {
++		Reserve::issuer(&*self.inner)
++	}
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		let permit = Reserve::reserve(&*self.inner, account, range, len, flow)?;
++		self.push("reserve", range, len, flow);
++		let armed = self.arm.lock().expect("arm").take();
++		if let Some(handle) = armed {
++			handle.abort(crate::Error::Cancel).expect("abort during reserve");
++		}
++		Some(permit)
++	}
++	fn commit(&self, notice: Notice) {
++		self.push("commit", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::commit(&*self.inner, notice);
++	}
++	fn settle(&self, notice: Notice) {
++		self.push("settle", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::settle(&*self.inner, notice);
++	}
++	fn release(&self, notice: Notice) {
++		self.push("release", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::release(&*self.inner, notice);
++	}
++	fn park(&self, notice: Notice) {
++		self.push("park", notice.receipt().range(), notice.amount(), notice.receipt().flow());
++		Reserve::park(&*self.inner, notice);
++	}
++	fn refuse(&self, account: u64) {
++		Reserve::refuse(&*self.inner, account);
++	}
++	fn begin_pull(&self, account: u64) -> bool {
++		Reserve::begin_pull(&*self.inner, account)
++	}
++	fn end_pull(&self, account: u64) {
++		Reserve::end_pull(&*self.inner, account);
++	}
++	fn session_pull(&self, account: u64, held: bool) {
++		Reserve::session_pull(&*self.inner, account, held);
++	}
++}
++
++/// `write_frame` reserves outside the group lock. The reserve callback aborts that
++/// copy before canonicalize. The error arm releases the permit once. The book is
++/// not edited by hand.
++pub fn post_reserve_abort() {
++	let owner = Arc::new(AbortTrace::new(64));
++	let other = Arc::new(AbortTrace::new(8));
++	let room = crate::Path::new("post-reserve").expect("path");
++	let session = Session::observer(owner.clone());
++	let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(session.ingress(&room));
++	let track = producer.create_track("a", None).expect("track");
++	let mut reader = track.subscribe(None);
++	let mut group = track.append_group(Timestamp::unscaled(1)).expect("group");
++	owner.arm(group.handle());
++	let payload = Bytes::from_static(&[0xA1, 0xA1, 0xA1, 0xA1, 0xA1, 0xA1, 0xA1, 0xA1]);
++	let first = group.write_frame(Timestamp::unscaled(1), payload);
++	assert!(matches!(first, Err(Error::Cancel)), "first write {first:?}");
++	assert_eq!(owner.rows("reserve"), vec![(0, 8, Flow::Ingress)]);
++	assert!(owner.rows("commit").is_empty(), "commit {:?}", owner.rows("commit"));
++	assert_eq!(owner.rows("release"), vec![(0, 8, Flow::Ingress)]);
++	assert!(owner.rows("park").is_empty(), "park {:?}", owner.rows("park"));
++	assert!(owner.rows("settle").is_empty(), "settle {:?}", owner.rows("settle"));
++	assert_eq!(owner.inner.committed(), 0);
++	assert_eq!(owner.inner.settled(), 0);
++	assert_eq!(owner.inner.released(), 8);
++	assert_eq!(owner.inner.debt(), 0);
++	assert_eq!(owner.inner.residue(), 64);
++	assert_eq!(owner.inner.active(), 0);
++	owner.inner.assert_settled_books();
++
++	let again = group.write_frame(Timestamp::unscaled(1), Bytes::from_static(&[0xA2; 8]));
++	assert!(matches!(again, Err(Error::Cancel)), "second write {again:?}");
++	assert_eq!(owner.rows("reserve"), vec![(0, 8, Flow::Ingress)], "second write reserved");
++	assert_eq!(owner.rows("release"), vec![(0, 8, Flow::Ingress)], "second write released");
++	assert_eq!(owner.inner.committed(), 0);
++	assert_eq!(owner.inner.released(), 8);
++	assert_eq!(owner.inner.debt(), 0);
++	owner.inner.assert_settled_books();
++
++	let waiter = kio::Waiter::noop();
++	match reader.poll_recv_group(&waiter) {
++		Poll::Ready(Ok(Some(mut live))) => match live.poll_next_frame(&waiter) {
++			Poll::Ready(Ok(Some(_frame))) => panic!("aborted group stored a payload"),
++			Poll::Ready(Ok(None)) => {}
++			Poll::Ready(Err(_)) => {}
++			Poll::Pending => panic!("aborted group still has an open frame"),
++		},
++		Poll::Ready(Ok(None)) => {}
++		Poll::Ready(Err(_)) => {}
++		Poll::Pending => {}
++	}
++
++	let other_room = crate::Path::new("other-owner").expect("path");
++	let other_session = Session::observer(other.clone());
++	let other_producer =
++		broadcast::Producer::new(broadcast::Info::new()).with_stats(other_session.ingress(&other_room));
++	let other_track = other_producer.create_track("b", None).expect("track");
++	let mut other_group = other_track.append_group(Timestamp::unscaled(2)).expect("group");
++	other_group
++		.write_frame(Timestamp::unscaled(2), Bytes::from_static(&[0x77, 0x77, 0x77, 0x77]))
++		.expect("other frame");
++	assert_eq!(other.rows("reserve"), vec![(0, 4, Flow::Ingress)]);
++	assert_eq!(other.rows("commit"), vec![(0, 4, Flow::Ingress)]);
++	assert!(other.rows("release").is_empty(), "{:?}", other.rows("release"));
++	assert!(other.rows("park").is_empty(), "{:?}", other.rows("park"));
++	assert_eq!(other.inner.committed(), 4);
++	assert_eq!(other.inner.released(), 0);
++	assert_eq!(other.inner.debt(), 0);
++	assert_eq!(other.inner.settled(), 0);
++	assert_eq!(other.inner.residue(), 4);
++	other.inner.assert_settled_books();
++	assert_eq!(owner.inner.committed(), 0, "other owner moved the aborted book");
++	assert_eq!(owner.inner.released(), 8);
++	println!("post-reserve-abort reserved=8 released=8 committed=0 debt=0 second_before_reserve=1 other_committed=4 other_released=0");
++}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/ietf/mod.rs /tmp/moq-post-clean/rs/moq-net/src/ietf/mod.rs
+--- a/rs/moq-net/src/ietf/mod.rs	2026-12-01 01:38:22.888835292 -0800
++++ b/rs/moq-net/src/ietf/mod.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -38,6 +38,8 @@
+ mod publish_namespace;
+ #[cfg(feature = "async")]
+ mod publisher;
++#[cfg(feature = "hook-spike")]
++pub(crate) use publisher::hook_buffer_object;
+ mod request;
+ #[cfg(feature = "async")]
+ mod request_stream;
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/ietf/publisher.rs /tmp/moq-post-clean/rs/moq-net/src/ietf/publisher.rs
+--- a/rs/moq-net/src/ietf/publisher.rs	2026-12-01 01:38:22.896530465 -0800
++++ b/rs/moq-net/src/ietf/publisher.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -8383,6 +8383,28 @@
+ }
+ 
+ /// Calls [`buffer_object`] so a refused frame is visible outside this module.
++#[cfg(feature = "hook-spike")]
++pub(crate) fn hook_buffer_object<W: crate::transport::poll::SendStream>(
++	writer: &mut Writer<W, Version>,
++	size: u64,
++) -> Result<(), Error> {
++	buffer_object(
++		writer,
++		Object {
++			delta: 0,
++			group_gap: None,
++			size,
++			inflated: None,
++			status: 0,
++			fields: None,
++		},
++		ObjectEncoding {
++			extensions: false,
++			version: Version::Draft18,
++			source: None,
++		},
++	)
++}
+ 
+ /// One advertisement: the PUBLISH_NAMESPACE request stream it rides on.
+ struct NamespaceRequest {
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/lib.rs /tmp/moq-post-clean/rs/moq-net/src/lib.rs
+--- a/rs/moq-net/src/lib.rs	2026-12-01 01:39:36.182120565 -0800
++++ b/rs/moq-net/src/lib.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -136,7 +136,16 @@
+ #[cfg(feature = "async")]
+ pub mod session;
+ pub mod demand_watch;
++
++/// Scratch proof that replacing a datagram route releases the displaced queue.
++pub fn replaced_route_releases_its_queue_and_keeps_the_new_one() {
++	lite::replaced_route_releases_its_queue_and_keeps_the_new_one();
++}
+ pub mod stats;
++#[cfg(feature = "spike-fixture")]
++pub mod datagram_compose;
++#[cfg(feature = "hook-spike")]
++pub mod hook_spike;
+ pub mod time;
+ pub mod transport;
+ 
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/lite/mod.rs /tmp/moq-post-clean/rs/moq-net/src/lite/mod.rs
+--- a/rs/moq-net/src/lite/mod.rs	2026-12-01 01:39:36.182326520 -0800
++++ b/rs/moq-net/src/lite/mod.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -32,6 +32,10 @@
+ mod probe;
+ #[cfg(feature = "async")]
+ mod publisher;
++#[cfg(feature = "hook-spike")]
++pub(crate) use publisher::hook_buffer_frame;
++#[cfg(feature = "hook-spike")]
++pub(crate) use publisher::drive_partial_fetch;
+ #[cfg(all(feature = "async", any(test, feature = "fuzz")))]
+ pub use publisher::CoverageBench;
+ #[cfg(feature = "async")]
+@@ -43,12 +47,16 @@
+ mod subscribe;
+ #[cfg(feature = "async")]
+ mod subscriber;
+-#[cfg(all(test, feature = "async"))]
++#[cfg(all(feature = "async", any(test, feature = "hook-spike")))]
+ pub(crate) mod test_transport;
+ mod track;
+ mod tracks;
+ mod version;
+ 
++pub fn replaced_route_releases_its_queue_and_keeps_the_new_one() {
++	subscriber::replaced_route_releases_its_queue_and_keeps_the_new_one();
++}
++
+ pub use announce::*;
+ pub use auth::*;
+ pub(crate) use compress::*;
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/lite/publisher.rs /tmp/moq-post-clean/rs/moq-net/src/lite/publisher.rs
+--- a/rs/moq-net/src/lite/publisher.rs	2026-12-01 01:39:36.179797480 -0800
++++ b/rs/moq-net/src/lite/publisher.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -32,7 +32,171 @@
+ /// Partial lite-06 FETCH. The version is the moq-lite-06 token a lite-06-only
+ /// SETUP selects. This function does not open a WebTransport session.
+ /// `with_send_window` is an injected window. `Log::ack` is an injected ack.
++#[cfg(feature = "hook-spike")]
++pub(crate) async fn drive_partial_fetch(
++	owner: std::sync::Arc<dyn crate::stats::Reserve>,
++	other: std::sync::Arc<dyn crate::stats::Reserve>,
++) {
++	const PAYLOAD: usize = 32;
++	const PREFIX: usize = 8;
++	// Two header bytes (zigzag timestamp 0, size 32) plus the payload prefix.
++	// Injected window, not a QUIC credit update.
++	const INJECTED_WINDOW: usize = 2 + PREFIX;
++	let negotiated: crate::Version = "moq-lite-06".parse().expect("moq-lite-06");
++	assert_eq!(negotiated, crate::Version::lite(Version::Lite06));
++	let version = Version::Lite06;
++
++	let publish = crate::stats::Session::observer(owner.clone());
++	let fetch = crate::stats::Session::observer(owner);
++	drive_one(
++		version,
++		&publish,
++		&fetch,
++		"fetch-a",
++		vec![0xF6; PAYLOAD],
++		Some(INJECTED_WINDOW),
++		true,
++	)
++	.await;
++
++	let publish_b = crate::stats::Session::observer(other.clone());
++	let fetch_b = crate::stats::Session::observer(other);
++	drive_one(
++		version,
++		&publish_b,
++		&fetch_b,
++		"fetch-b",
++		vec![0xB2; 4],
++		None,
++		false,
++	)
++	.await;
++}
+ 
++#[cfg(feature = "hook-spike")]
++async fn drive_one(
++	version: Version,
++	publish: &crate::stats::Session,
++	fetch: &crate::stats::Session,
++	name: &str,
++	payload: Vec<u8>,
++	injected_window: Option<usize>,
++	cancel: bool,
++) {
++	let (origin, driver) = crate::origin::Producer::new(crate::origin::Config::new(
++		std::num::NonZeroU64::new(1).unwrap(),
++	));
++	kio::clock::sim::spawn(crate::time::run(driver));
++	let origin = origin.with_stats(publish.clone());
++	let broadcast = origin
++		.route(name, crate::origin::RouteOptions::hidden())
++		.expect("route");
++	let track = broadcast
++		.broadcast()
++		.create_track(
++			"video",
++			track::Info::default()
++				.with_timescale(crate::Timescale::MILLI)
++				.with_max_age(None),
++		)
++		.expect("track");
++	broadcast.announce().expect("announce");
++	let mut group = track
++		.append_group(crate::Timestamp::from_millis(0).expect("ts"))
++		.expect("group");
++	group
++		.write_frame(crate::Timestamp::from_millis(0).expect("ts"), payload.clone())
++		.expect("frame");
++	group.finish().expect("finish");
++
++	let peer_setup = crate::lite::PeerSetup::new(false, crate::transport::Address::Setup);
++	peer_setup.set(crate::lite::Setup::default()).expect("setup");
++	let (_, goaway) = crate::goaway::Handle::new(true);
++	let publisher = Publisher::new(PublisherConfig {
++		runtime: crate::time::Deadlines::new(kio::clock::now()),
++		session: crate::driver::Transport::new(super::test_transport::ScriptedSession::new(Vec::new())),
++		origin: origin.consume().with_stats(fetch.clone()),
++		version,
++		peer_setup,
++		goaway,
++		peer_node: None,
++		auth: crate::auth::Link::new(false),
++		peer_grant: Default::default(),
++		client: false,
++		subscriptions: Default::default(),
++		estimate: kio::Producer::default().weak(),
++	});
++	let mut script = Vec::new();
++	lite::Fetch {
++		instance: None,
++		node: None,
++		broadcast: crate::Path::new(name).expect("path"),
++		track: "video".into(),
++		priority: 0,
++		max_delay: None,
++		group: 0,
++		start_frame: 0,
++		end_frame: None,
++	}
++	.encode(&mut crate::coding::Encoder::new(&mut script, version.into()), version)
++	.expect("encode fetch");
++	let mut session = super::test_transport::ScriptedSession::new(script);
++	if let Some(window) = injected_window {
++		session = session.with_send_window(window);
++	}
++	let log = session.log.clone();
++	let waiter = kio::Waiter::noop();
++	if !cancel {
++		// Injected ack for the whole reply, set before the write. Not a QUIC ACK frame.
++		log.ack(u64::MAX);
++	}
++	let (send, recv) = match <super::test_transport::ScriptedSession as crate::transport::poll::Session>::poll_open_bi(
++		&session,
++		&waiter,
++		Default::default(),
++	) {
++		Poll::Ready(Ok(streams)) => streams,
++		Poll::Ready(Err(_)) => panic!("{name} open failed"),
++		Poll::Pending => panic!("{name} open parked"),
++	};
++	let stream = crate::coding::Stream {
++		writer: Writer::new(crate::transport::boxed::SendStream::new(send), version),
++		reader: crate::coding::Reader::new(crate::transport::boxed::RecvStream::new(recv), version),
++	};
++	let mut serve = RequestServe::<FetchServe>::new(publisher.shared.clone(), stream);
++	let writes = log.writes.clone();
++	let held = kio::wait(|waiter| match serve.poll(waiter) {
++		Poll::Pending if cancel && !writes.lock().expect("writes").is_empty() => Poll::Ready(true),
++		Poll::Pending => Poll::Pending,
++		Poll::Ready(Ok(())) => Poll::Ready(false),
++		Poll::Ready(Err(err)) => panic!("{name} serve {err}"),
++	})
++	.await;
++	let written = log.writes.lock().expect("writes").len();
++	let delivered = log.writes.lock().expect("writes").iter().filter(|byte| **byte == payload[0]).count();
++	if cancel {
++		assert!(held, "{name} did not park");
++		assert_eq!(delivered, 8, "{name} payload prefix written={written}");
++		assert_eq!(written, 10, "{name} injected window accepted {written} bytes");
++		// Injected ack of that prefix only. Not a QUIC ACK frame.
++		log.ack(written as u64);
++		match serve.poll(&waiter) {
++			Poll::Pending => {}
++			Poll::Ready(Ok(())) => panic!("{name} settle poll finished"),
++			Poll::Ready(Err(err)) => panic!("{name} settle poll {err}"),
++		}
++		session.close(super::test_transport::Close::Fin);
++		match serve.poll(&waiter) {
++			Poll::Ready(Ok(())) => {}
++			Poll::Ready(Err(err)) => panic!("{name} cancel {err}"),
++			Poll::Pending => panic!("{name} cancel parked"),
++		}
++	} else {
++		assert!(!held, "{name} parked a full windowless fetch, written={written}");
++		assert_eq!(delivered, payload.len(), "{name} payload");
++	}
++	drop(serve);
++}
+ 
+ pub(super) mod routed;
+ 
+@@ -2827,14 +2991,29 @@
+ 	group: Option<GroupOf<Transport>>,
+ 	/// Counts each datagram the transport takes, under the session's current tier.
+ 	stats: crate::stats::Scope,
++	/// LABELED INJECTION. Assigned when this reader handoff is built. Absent unless spike-fixture.
++	#[cfg(feature = "spike-fixture")]
++	handoff: u64,
+ }
+ 
+ impl DatagramSend {
+ 	fn new(shared: &Shared, id: u64, info: datagram::Info, priority: i8, stats: crate::stats::Scope) -> Self {
+ 		let session = shared.session.clone();
++		#[cfg(feature = "spike-fixture")]
++		let handoff = crate::datagram_compose::alloc_handoff(crate::datagram_compose::Built {
++			request: id,
++			path: stats.spike_path(),
++			side: "egress",
++			tracked: stats.is_tagged(),
++			dialer: shared.client,
++			peer: format!("{:?}", shared.peer_node),
++			conn: format!("{:?}", session.address()),
++		});
+ 		let group = session.send_group(crate::priority::group(priority, info.priority));
+ 		Self {
+ 			session,
++			#[cfg(feature = "spike-fixture")]
++			handoff,
+ 			id,
+ 			version: shared.version,
+ 			stamp: Stamp {
+@@ -2889,13 +3068,35 @@
+ 			meter.refuse();
+ 			return Err(Error::Cancel);
+ 		};
++		// LABELED INJECTION (spike-fixture only). The armed reader handoff is a
++		// transport error after reserve. It is not a live queue drop. Every other
++		// handoff still calls session.send_datagram.
++		#[cfg(feature = "spike-fixture")]
++		let receipt = permit.receipt();
++		#[cfg(feature = "spike-fixture")]
++		crate::datagram_compose::note_permit(
++			self.handoff,
++			receipt.account(),
++			receipt.slot(),
++			receipt.tracked(),
++		);
++		#[cfg(feature = "spike-fixture")]
++		if crate::datagram_compose::injected_handoff_err(self.handoff) {
++			meter.release(&mut permit, n);
++			crate::datagram_compose::note_outcome(self.handoff, "injected_presend");
++			return Ok(());
++		}
+ 		if self.session.send_datagram(body, options).is_ok() {
++			#[cfg(feature = "spike-fixture")]
++			crate::datagram_compose::note_outcome(self.handoff, "send_ok");
+ 			crate::demand_watch::note_sent(self.id);
+ 			meter.datagram(n);
+ 			meter.commit(&mut permit, n);
+ 		} else {
+ 			crate::demand_watch::note_dropped(self.id);
+ 			meter.release(&mut permit, n);
++			#[cfg(feature = "spike-fixture")]
++			crate::datagram_compose::note_outcome(self.handoff, "send_err");
+ 		}
+ 		Ok(())
+ 	}
+@@ -2904,6 +3105,13 @@
+ /// Answers a Datagrams stream (lite-07): DATAGRAMS_INFO, then the datagram track's
+ /// datagrams from now until it ends.
+ 
++#[cfg(feature = "spike-fixture")]
++impl Drop for DatagramSend {
++	fn drop(&mut self) {
++		crate::datagram_compose::note_drop(self.handoff);
++	}
++}
++
+ struct DatagramServe {
+ 	consumer: datagram::Consumer,
+ 	id: u64,
+@@ -4360,6 +4568,22 @@
+ }
+ 
+ /// Calls [`buffer_frame_info`] so the spike can see a refused frame leave no payload.
++#[cfg(feature = "hook-spike")]
++pub(crate) fn hook_buffer_frame<W: crate::transport::poll::SendStream>(
++	writer: &mut Writer<W, Version>,
++	size: u64,
++) -> Result<(), Error> {
++	let mut prev = 0;
++	buffer_frame_info(
++		writer,
++		Version::Lite05,
++		crate::Timestamp::unscaled(0),
++		None,
++		size,
++		None,
++		&mut prev,
++	)
++}
+ 
+ /// How a lite hop stamps a track's frames and a datagram track's datagrams.
+ #[derive(Clone, Copy, Debug)]
+@@ -9968,6 +10192,234 @@
+ 	/// driver, so it never reaches this release arm. A body larger than
+ 	/// `max_datagram_size` returns `Ok` before `reserve`. `Error::FrameTooLarge`
+ 	/// and `Producer::append`'s `Ok(sequence)` are not this arm.
++	#[cfg(feature = "hook-spike")]
++	#[kio::test]
++	async fn datagram_send_releases_unsent_once() {
++		use std::sync::{Arc, Mutex};
++
++		use crate::stats::{Flow, Notice, Permit, PermitIssuer, Receipt, Reserve, Session};
++
++		const N: u64 = 8;
++		let payload = bytes::Bytes::from(vec![0xA5u8; N as usize]);
++
++		struct Slot {
++			generation: u64,
++			live: Option<(u64, u64, Flow, u64)>,
++		}
++		struct Inner {
++			slots: Vec<Slot>,
++			committed: Vec<(u64, Flow, u64)>,
++			released: Vec<(u64, Flow, u64)>,
++		}
++		struct GramBook {
++			issuer: PermitIssuer,
++			inner: Mutex<Inner>,
++		}
++		impl GramBook {
++			fn new() -> Self {
++				Self {
++					issuer: PermitIssuer::new(),
++					inner: Mutex::new(Inner {
++						slots: (0..8)
++							.map(|_| Slot {
++								generation: 1,
++								live: None,
++							})
++							.collect(),
++						committed: Vec::new(),
++						released: Vec::new(),
++					}),
++				}
++			}
++			fn committed(&self, account: u64, flow: Flow) -> u64 {
++				self.inner
++					.lock()
++					.unwrap()
++					.committed
++					.iter()
++					.filter(|row| row.0 == account && row.1 == flow)
++					.map(|row| row.2)
++					.sum()
++			}
++			fn released(&self, account: u64, flow: Flow) -> Vec<u64> {
++				self.inner
++					.lock()
++					.unwrap()
++					.released
++					.iter()
++					.filter(|row| row.0 == account && row.1 == flow)
++					.map(|row| row.2)
++					.collect()
++			}
++		}
++		impl Reserve for GramBook {
++			fn issuer(&self) -> crate::stats::IssuerId {
++				self.issuer.id()
++			}
++			fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++				let mut inner = self.inner.lock().unwrap();
++				let index = inner.slots.iter().position(|slot| slot.live.is_none())?;
++				let generation = inner.slots[index].generation;
++				inner.slots[index].live = Some((account, range, flow, len));
++				Some(self.issuer.issue(index as u32, generation, account, range, len, flow))
++			}
++			fn commit(&self, notice: Notice) {
++				self.note(notice, true);
++			}
++			fn settle(&self, _notice: Notice) {}
++			fn release(&self, notice: Notice) {
++				self.note(notice, false);
++			}
++			fn begin_pull(&self, _account: u64) -> bool {
++				true
++			}
++			fn end_pull(&self, _account: u64) {}
++		}
++		impl GramBook {
++			fn note(&self, notice: Notice, commit: bool) {
++				let receipt: &Receipt = notice.receipt();
++				let mut inner = self.inner.lock().unwrap();
++				let slot = inner
++					.slots
++					.get_mut(receipt.slot() as usize)
++					.expect("slot");
++				let live = slot.live.expect("live reservation");
++				assert_eq!(live.0, receipt.account());
++				assert_eq!(live.3, receipt.len());
++				assert!(notice.amount() <= live.3);
++				slot.live = None;
++				slot.generation += 1;
++				let row = (receipt.account(), receipt.flow(), notice.amount());
++				if commit {
++					inner.committed.push(row);
++				} else {
++					inner.released.push(row);
++				}
++			}
++		}
++
++		let ingress_book = Arc::new(GramBook::new());
++		let fail_book = Arc::new(GramBook::new());
++		let ok_book = Arc::new(GramBook::new());
++		let wide_book = Arc::new(GramBook::new());
++		let room = crate::Path::new("grams").expect("path");
++		let ingress = Session::observer(ingress_book.clone());
++		let failed = Session::observer(fail_book.clone());
++		let unaffected = Session::observer(ok_book.clone());
++		let wide = Session::observer(wide_book.clone());
++		let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(ingress.ingress(&room));
++		let mut grams = producer
++			.create_datagrams("d", datagram::Info::default())
++			.expect("datagrams");
++		let mut fail_reader = grams.consume().with_stats(failed.egress(&room));
++		let mut ok_reader = grams.consume().with_stats(unaffected.egress(&room));
++		let mut wide_reader = grams.consume().with_stats(wide.egress(&room));
++		grams
++			.append(crate::Timestamp::unscaled(0), payload.clone())
++			.expect("append");
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++		assert!(ingress_book.released(ingress.account(), Flow::DatagramIngress).is_empty());
++
++		let fail_scope = fail_reader.delegate();
++		let ok_scope = ok_reader.delegate();
++		let wide_scope = wide_reader.delegate();
++		let fail_datagram = take_datagram(&mut fail_reader);
++		let ok_datagram = take_datagram(&mut ok_reader);
++		let wide_datagram = take_datagram(&mut wide_reader);
++		assert_eq!(fail_datagram.payload.len() as u64, N);
++		assert_eq!(
++			fail_book.committed(failed.account(), Flow::DatagramEgress),
++			0,
++			"delegated poll_recv does not charge local egress"
++		);
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), 0);
++
++		let version = Version::Lite06;
++		let wide_send = send_on(version, ScriptedSession::new(Vec::new()).with_datagrams(0), wide_scope);
++		assert!(wide_send.send(wide_datagram).is_ok());
++		assert_eq!(wide_book.committed(wide.account(), Flow::DatagramEgress), 0);
++		assert!(
++			wide_book.released(wide.account(), Flow::DatagramEgress).is_empty(),
++			"oversized for this transport returns before reserve"
++		);
++
++		let fail_session = ScriptedSession::new(Vec::new()).with_datagrams(1200);
++		let fail_log = fail_session.log.clone();
++		fail_log.fail_datagrams();
++		let fail_send = send_on(version, fail_session, fail_scope);
++		assert!(
++			fail_send.send(fail_datagram).is_ok(),
++			"transport Err releases and still returns Ok; it does not end the subscription"
++		);
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(fail_book.released(failed.account(), Flow::DatagramEgress), vec![N]);
++		assert!(fail_log.datagrams.lock().unwrap().is_empty(), "Err is not a recorded take");
++
++		let ok_session = ScriptedSession::new(Vec::new()).with_datagrams(1200);
++		let ok_log = ok_session.log.clone();
++		let ok_send = send_on(version, ok_session, ok_scope);
++		assert!(ok_send.send(ok_datagram).is_ok());
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), N);
++		assert!(ok_book.released(unaffected.account(), Flow::DatagramEgress).is_empty());
++		let taken = ok_log.datagrams.lock().unwrap().clone();
++		assert_eq!(taken.len(), 1);
++		assert!(
++			taken[0].windows(payload.len()).any(|window| window == payload.as_ref()),
++			"unaffected transport accepted the payload"
++		);
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++		assert!(ingress_book.released(ingress.account(), Flow::DatagramIngress).is_empty());
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(fail_book.released(failed.account(), Flow::DatagramEgress), vec![N]);
++
++		drop(fail_send);
++		drop(ok_send);
++		drop(wide_send);
++		drop(fail_reader);
++		drop(ok_reader);
++		drop(wide_reader);
++		drop(grams);
++		assert_eq!(
++			fail_book.released(failed.account(), Flow::DatagramEgress),
++			vec![N],
++			"dropping the sender and readers does not release the unsent datagram again"
++		);
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), N);
++		assert!(ok_book.released(unaffected.account(), Flow::DatagramEgress).is_empty());
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++
++		fn take_datagram(reader: &mut datagram::Consumer) -> datagram::Datagram {
++			match reader.poll_recv(&kio::Waiter::noop()) {
++				Poll::Ready(Ok(Some(datagram))) => datagram,
++				Poll::Ready(Ok(None)) => panic!("datagram track ended"),
++				Poll::Ready(Err(err)) => panic!("datagram recv {err}"),
++				Poll::Pending => panic!("datagram recv pending"),
++			}
++		}
++
++		fn send_on(version: Version, session: ScriptedSession, stats: crate::stats::Scope) -> DatagramSend {
++			let origin = crate::origin::Config::new(std::num::NonZeroU64::new(1).unwrap()).produce();
++			let peer_setup = crate::lite::PeerSetup::new(false, crate::transport::Address::Setup);
++			peer_setup.set(crate::lite::Setup::default()).unwrap();
++			let (_, goaway) = crate::goaway::Handle::new(true);
++			let publisher = Publisher::new(PublisherConfig {
++				runtime: crate::time::sim(),
++				session: crate::driver::Transport::new(session),
++				origin: origin.consume(),
++				version,
++				peer_setup,
++				goaway,
++				peer_node: None,
++				auth: crate::auth::Link::new(false),
++				peer_grant: Default::default(),
++				client: false,
++				subscriptions: Default::default(),
++				estimate: kio::Producer::default().weak(),
++			});
++			DatagramSend::new(&publisher.shared, 1, datagram::Info::default(), 0, stats)
++		}
++	}
+ 
+ 	/// A peer that declares no origin in its SETUP is split-horizoned by the identity
+ 	/// the caller assigned it, on the data plane and not just the announce filter.
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/lite/subscriber.rs /tmp/moq-post-clean/rs/moq-net/src/lite/subscriber.rs
+--- a/rs/moq-net/src/lite/subscriber.rs	2026-12-01 01:42:01.819746885 -0800
++++ b/rs/moq-net/src/lite/subscriber.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -13745,3 +13745,97 @@
+ 		}
+ 	}
+ }
++
++fn scratch_subscriber() -> Subscriber {
++	let (local, _peer) = crate::transport::memory::pair(Default::default());
++	let (origin, driver) = origin::Producer::new(origin::Config::new(std::num::NonZeroU64::new(1).unwrap()));
++	std::mem::forget(driver);
++	let (_handle, protocol) = crate::goaway::Handle::new(false);
++	Subscriber::new(SubscriberConfig {
++		runtime: crate::time::Deadlines::new(kio::clock::now()),
++		session: crate::driver::Transport::new(local),
++		origin,
++		recv_bandwidth: None,
++		version: Version::Lite06,
++		peer_setup: lite::PeerSetup::new(false, crate::transport::Address::Setup),
++		peer_node: None,
++		cost: None,
++		going_away: protocol.going_away,
++		auth: crate::auth::Link::new(false),
++	})
++}
++
++fn hold_raw(subscriber: &Subscriber, producer: &datagram::Producer, byte: u8) {
++	subscriber.hold_provisional(
++		producer.track_token(),
++		bytes::Bytes::from(vec![byte]),
++		crate::demand_watch::RouteNote::raw("pending", 1, vec![byte]),
++	);
++}
++
++/// A replacement keeps the new name and releases the old queue at once.
++/// Filling the session, then replacing one route, admits another datagram
++/// without waiting for the deadline.
++pub(crate) fn replaced_route_releases_its_queue_and_keeps_the_new_one() {
++	let subscriber = scratch_subscriber();
++	let path = Path::from_static("room");
++	let mut olds = Vec::new();
++	for index in 0..8 {
++		let producer = datagram::standalone(&format!("lane-{index}"));
++		subscriber.install_legacy((path.clone(), producer.name().to_string()), &producer, None, true);
++		for slot in 0..4 {
++			hold_raw(&subscriber, &producer, (index * 4 + slot) as u8);
++		}
++		olds.push(producer);
++	}
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT);
++	let blocked = datagram::standalone("blocked");
++	subscriber.install_legacy((path.clone(), blocked.name().to_string()), &blocked, None, true);
++	hold_raw(&subscriber, &blocked, 0xFF);
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT, "the session ceiling held");
++
++	let old = olds[0].clone();
++	let old_token = old.track_token();
++	let replacement = datagram::standalone(old.name());
++	let new_token = replacement.track_token();
++	assert_ne!(old_token, new_token);
++	subscriber.install_legacy(
++		(path.clone(), old.name().to_string()),
++		&replacement,
++		Some(Timescale::MICRO),
++		true,
++	);
++	assert!(subscriber.pending.lock().by_token.get(&old_token).is_none());
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT - PENDING_ROUTE_COUNT);
++	let key = (path.clone(), old.name().to_string());
++	assert!(subscriber.legacy_datagrams.lock().get(&key).unwrap().producer.is_clone(&replacement));
++	for _ in 0..PENDING_ROUTE_COUNT {
++		hold_raw(&subscriber, &replacement, 0xB2);
++	}
++	assert_eq!(subscriber.pending.lock().by_token.get(&new_token).map(|queue| queue.len()), Some(4));
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT);
++	subscriber.release_legacy(&key, &old);
++	assert!(subscriber.legacy_datagrams.lock().get(&key).unwrap().producer.is_clone(&replacement));
++	assert_eq!(subscriber.pending.lock().by_token.get(&new_token).map(|queue| queue.len()), Some(4));
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT);
++	subscriber.release_legacy(&key, &replacement);
++	assert!(subscriber.legacy_datagrams.lock().get(&key).is_none());
++	assert!(subscriber.pending.lock().by_token.get(&new_token).is_none());
++	assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT - PENDING_ROUTE_COUNT);
++
++	let again = datagram::standalone("again");
++	subscriber.install_legacy((path.clone(), again.name().to_string()), &again, None, true);
++	hold_raw(&subscriber, &again, 0xB3);
++	assert_eq!(
++		subscriber.pending.lock().by_token.get(&again.track_token()).map(|queue| queue.len()),
++		Some(1)
++	);
++
++	let same = datagram::standalone("same");
++	subscriber.install_legacy((path.clone(), same.name().to_string()), &same, None, true);
++	hold_raw(&subscriber, &same, 0xB4);
++	let before = subscriber.pending.lock().count;
++	subscriber.install_legacy((path, same.name().to_string()), &same, Some(Timescale::MILLI), false);
++	assert!(subscriber.pending.lock().by_token.get(&same.track_token()).is_none());
++	assert_eq!(subscriber.pending.lock().count, before - 1);
++}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/lite/test_transport.rs /tmp/moq-post-clean/rs/moq-net/src/lite/test_transport.rs
+--- a/rs/moq-net/src/lite/test_transport.rs	2026-12-01 01:46:53.826736598 -0800
++++ b/rs/moq-net/src/lite/test_transport.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -79,6 +79,9 @@
+ 	orders: Arc<Mutex<Vec<(usize, i64)>>>,
+ 	/// Set by [`Self::fail_writes`].
+ 	writes_fail: Arc<AtomicBool>,
++	/// Set by [`Self::fail_datagrams`]. Fault injection only: a full live QUIC
++	/// datagram buffer still returns `Ok` and drops inside the driver.
++	datagrams_fail: Arc<AtomicBool>,
+ 	/// How many leading bytes of each send stream the peer acknowledged, or `None` when the
+ 	/// transport cannot tell. Only an advance wakes a stream's delivery waiters, as a QUIC
+ 	/// acknowledgement does: it never wakes `poll_closed`. See [`Self::ack`].
+@@ -124,6 +127,28 @@
+ 		self.writes_fail.store(true, Ordering::Relaxed);
+ 	}
+ 
++	/// Make later `send_datagram` calls return [`SinkError`] and record nothing.
++	///
++	/// This is fault injection for the lite serve path's release arm. It is not a
++	/// full Quinn datagram queue: that driver drops internally and returns `Ok`.
++	/// An in-memory transport does the same. `Error::FrameTooLarge` and an
++	/// `Ok(sequence)` from `Producer::append` are not this flag.
++	pub fn fail_datagrams(&self) {
++		self.datagrams_fail.store(true, Ordering::SeqCst);
++	}
++
++	fn accept_datagram(
++		&self,
++		payload: bytes::Bytes,
++		options: poll::SendOptions<'_, SinkGroup>,
++	) -> Result<(), SinkError> {
++		if self.datagrams_fail.load(Ordering::SeqCst) {
++			return Err(SinkError::default());
++		}
++		self.record_datagram(payload, options);
++		Ok(())
++	}
++
+ 	/// What every send stream did, in call order, tagged with the stream's id (its
+ 	/// creation order). Unlike [`Self::writes`] and [`Self::resets`], this keeps the
+ 	/// order across streams, so a test can check one stream's message against
+@@ -596,8 +621,7 @@
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
+@@ -858,8 +882,7 @@
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
+@@ -1329,8 +1352,7 @@
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/model/datagram.rs /tmp/moq-post-clean/rs/moq-net/src/model/datagram.rs
+--- a/rs/moq-net/src/model/datagram.rs	2026-12-01 01:38:22.955888352 -0800
++++ b/rs/moq-net/src/model/datagram.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -625,6 +625,7 @@
+ 		self.stats.admit_pull()
+ 	}
+ 
++	#[cfg_attr(not(feature = "hook-spike"), allow(dead_code))]
+ 	pub(crate) fn with_stats(mut self, scope: stats::Scope) -> Self {
+ 		self.stats = scope;
+ 		self
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/model/frame.rs /tmp/moq-post-clean/rs/moq-net/src/model/frame.rs
+--- a/rs/moq-net/src/model/frame.rs	2026-12-01 01:38:22.938279556 -0800
++++ b/rs/moq-net/src/model/frame.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -1382,6 +1382,11 @@
+ 			self.stats.refuse();
+ 			return Err(Error::Cancel);
+ 		};
++		#[cfg(feature = "hook-spike")]
++		if crate::stats::take_chunk_fault() {
++			self.stats.release(&mut permit, len as u64);
++			return Err(Error::ProtocolViolation);
++		}
+ 		match self.buf.write_chunk(chunk) {
+ 			Ok(()) => {
+ 				// Stats stay a counter. The hook commits only after the chunk lands.
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/model/group.rs /tmp/moq-post-clean/rs/moq-net/src/model/group.rs
+--- a/rs/moq-net/src/model/group.rs	2026-12-01 01:38:22.941605897 -0800
++++ b/rs/moq-net/src/model/group.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -5141,6 +5141,27 @@
+ /// Reserve happens before `canonicalize`. The returned length is the reserved
+ /// size. The error is whatever that write returned. A second write on the same
+ /// producer runs too, so a caller can see that the abort did not reserve again.
++#[cfg(all(test, feature = "hook-spike"))]
++pub(crate) fn write_shared_size_conflict(meter: stats::Meter) -> (u64, crate::Error) {
++	let cache = cache::Track::new(cache::Pool::unbounded(), Default::default(), kio::Weak::new());
++	let info = track::Info::default();
++	let mut first = Producer::new(Info::from(0u64), info.clone(), cache.clone());
++	first
++		.write_frame(crate::Timestamp::unscaled(first.start), Bytes::from_static(b"canonical-row"))
++		.expect("first copy accepts");
++	let content = first.handle.activate_content().expect("content loads").expect("content");
++	let mut copy = Producer::new(Info::from(0u64), info, cache).with_meter(meter);
++	copy.handle.share_content(content);
++	let other = Bytes::from_static(b"different-len!");
++	let n = other.len() as u64;
++	let err = match copy.write_frame(crate::Timestamp::unscaled(copy.start), other) {
++		Ok(()) => panic!("shared content accepted a different length"),
++		Err(err) => err,
++	};
++	let again = copy.write_frame(crate::Timestamp::unscaled(copy.start), Bytes::from_static(b"x"));
++	assert!(again.is_err(), "the aborted group refuses the next frame");
++	(n, err)
++}
+ 
+ #[cfg(test)]
+ impl Producer {
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/model/track.rs /tmp/moq-post-clean/rs/moq-net/src/model/track.rs
+--- a/rs/moq-net/src/model/track.rs	2026-12-01 01:38:22.952252211 -0800
++++ b/rs/moq-net/src/model/track.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -6967,6 +6967,8 @@
+ 			crate::stats::PullAdmit::Refused => {
+ 				// Terminal for this request. A local Subscriber or TRACK_INFO is not admission.
+ 				// The stream resets as StreamError::Unauthorized (0x3b). The session stays up.
++				#[cfg(feature = "resolving-hold")]
++				self.stats.hold_note_refusal();
+ 				return Poll::Ready(Err(Error::Unauthorized));
+ 			}
+ 			crate::stats::PullAdmit::Absent => None,
+@@ -7044,6 +7046,15 @@
+ 
+ 	/// Poll until the track's [`Info`] is known, without subscribing to its groups.
+ 	pub fn poll_ok(&self, waiter: &kio::Waiter) -> Poll<Result<Info>> {
++		#[cfg(feature = "resolving-hold")]
++		{
++			if let Some(err) = self.stats.hold_red_error() {
++				return Poll::Ready(Err(err));
++			}
++			if self.stats.hold_poll(waiter.waker()).is_pending() {
++				return Poll::Pending;
++			}
++		}
+ 		// Wait until the track info is available
+ 		let info = ready!(self.state.poll(waiter, |state| state.poll_info()))
+ 			.map_err(|e| e.outcome.aborted().cloned().unwrap_or(Error::Dropped))??;
+@@ -7052,6 +7063,12 @@
+ }
+ 
+ 
++#[cfg(feature = "resolving-hold")]
++impl Drop for Resolving {
++	fn drop(&mut self) {
++		self.stats.hold_cancel();
++	}
++}
+ impl kio::Task for Resolving {
+ 	type Output = Result<Info>;
+ 
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/stats.rs /tmp/moq-post-clean/rs/moq-net/src/stats.rs
+--- a/rs/moq-net/src/stats.rs	2026-12-01 01:40:19.712300205 -0800
++++ b/rs/moq-net/src/stats.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -1764,9 +1764,19 @@
+ 	}
+ }
+ 
++#[cfg(feature = "hook-spike")]
++static CHUNK_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
+ /// The next hooked chunk write fails after its reserve and refunds that permit.
++#[cfg(feature = "hook-spike")]
++pub(crate) fn fail_next_chunk() {
++	CHUNK_FAULT.store(true, std::sync::atomic::Ordering::SeqCst);
++}
+ 
++#[cfg(feature = "hook-spike")]
++pub(crate) fn take_chunk_fault() -> bool {
++	CHUNK_FAULT.swap(false, std::sync::atomic::Ordering::SeqCst)
++}
+ 
+ /// Synchronous reserve-before-commit observer.
+ ///
+@@ -2743,6 +2753,10 @@
+ 	}
+ 
+ 	/// Egress meter for one scratch observer. The path is not a broadcast name.
++	#[cfg(feature = "hook-spike")]
++	pub fn hook_meter(&self) -> Meter {
++		self.egress(&crate::Path::new("hook-ext").expect("path")).meter()
++	}
+ 
+ 	#[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
+ 	pub(crate) fn control(&self, class: Message, bytes: usize, received: bool) {
+@@ -3445,6 +3459,10 @@
+ 	}
+ 
+ 	/// Scratch path for one datagram handoff trace. Not a production label.
++	#[cfg(feature = "spike-fixture")]
++	pub(crate) fn spike_path(&self) -> String {
++		self.path.to_string()
++	}
+ 
+ 	/// The counters for the session's current tier. Skips the registry unless the
+ 	/// tier changed since the last call, so the per-group path stays cheap.
+@@ -4935,3 +4953,215 @@
+ 		assert_eq!(missing.sessions_ended, 0);
+ 	}
+ }
++
++#[cfg(feature = "resolving-hold")]
++mod resolving_hold {
++	use std::sync::{Condvar, Mutex};
++	use std::task::Waker;
++	use std::time::Duration;
++
++	use crate::Error;
++
++	struct Hold {
++		armed: bool,
++		needle: String,
++		red: bool,
++		release: bool,
++		cancelled: bool,
++		session_gen: u64,
++		opened_session_gen: u64,
++		arrived_token: Option<usize>,
++		refusal_token: Option<usize>,
++		waker: Option<Waker>,
++	}
++
++	fn blank() -> Hold {
++		Hold {
++			armed: false,
++			needle: String::new(),
++			red: false,
++			release: false,
++			cancelled: false,
++			session_gen: 0,
++			opened_session_gen: 0,
++			arrived_token: None,
++			refusal_token: None,
++			waker: None,
++		}
++	}
++
++	fn pair() -> &'static (Mutex<Hold>, Condvar) {
++		use std::sync::OnceLock;
++		static CELL: OnceLock<(Mutex<Hold>, Condvar)> = OnceLock::new();
++		CELL.get_or_init(|| (Mutex::new(blank()), Condvar::new()))
++	}
++
++	pub fn arm(needle: &str, red: bool) {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		*hold = blank();
++		hold.armed = true;
++		hold.needle = needle.to_string();
++		hold.red = red;
++		cv.notify_all();
++	}
++
++	pub fn disarm() {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		let waker = hold.waker.take();
++		*hold = blank();
++		drop(hold);
++		if let Some(waker) = waker {
++			waker.wake();
++		}
++		cv.notify_all();
++	}
++
++	pub fn wait_arrived() -> usize {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		let deadline = std::time::Instant::now() + Duration::from_secs(8);
++		while hold.arrived_token.is_none() {
++			let now = std::time::Instant::now();
++			if now >= deadline {
++				panic!("relay Resolving did not arrive");
++			}
++			let (guard, status) = cv.wait_timeout(hold, deadline - now).expect("hold");
++			hold = guard;
++			if status.timed_out() && hold.arrived_token.is_none() {
++				panic!("relay Resolving did not arrive");
++			}
++		}
++		hold.arrived_token.expect("arrived")
++	}
++
++	pub fn still_held(token: usize) -> bool {
++		let (lock, _) = pair();
++		let hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		hold.armed && !hold.release && !hold.cancelled && hold.arrived_token == Some(token) && hold.waker.is_some()
++	}
++
++	pub fn refusal_token() -> Option<usize> {
++		let (lock, _) = pair();
++		lock.lock().unwrap_or_else(|err| err.into_inner()).refusal_token
++	}
++
++	pub fn release() {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		hold.release = true;
++		let waker = hold.waker.clone();
++		drop(hold);
++		if let Some(waker) = waker {
++			waker.wake();
++		}
++		cv.notify_all();
++	}
++
++	pub fn poll(token: usize, path: &str, waker: &Waker) -> std::task::Poll<()> {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		if !hold.armed || !path.contains(&hold.needle) {
++			return std::task::Poll::Ready(());
++		}
++		if hold.release {
++			return std::task::Poll::Ready(());
++		}
++		if hold.arrived_token.is_none() {
++			hold.arrived_token = Some(token);
++			hold.opened_session_gen = hold.session_gen;
++		}
++		hold.waker = Some(waker.clone());
++		cv.notify_all();
++		std::task::Poll::Pending
++	}
++
++	pub fn red_error(token: usize, path: &str) -> Option<Error> {
++		let (lock, _) = pair();
++		let hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		if hold.armed && hold.release && hold.red && path.contains(&hold.needle) && hold.arrived_token == Some(token) && hold.session_gen != hold.opened_session_gen {
++			Some(Error::Unauthorized)
++		} else {
++			None
++		}
++	}
++
++	pub fn note_refusal(token: usize) {
++		let (lock, _) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		if !hold.armed {
++			return;
++		}
++		hold.refusal_token = Some(token);
++		if hold.red && hold.arrived_token == Some(token) {
++			hold.session_gen = hold.session_gen.saturating_add(1);
++		}
++	}
++
++	pub fn cancel(token: usize, path: &str) {
++		let (lock, cv) = pair();
++		let mut hold = lock.lock().unwrap_or_else(|err| err.into_inner());
++		if hold.armed && path.contains(&hold.needle) && hold.arrived_token == Some(token) && !hold.release {
++			hold.cancelled = true;
++			cv.notify_all();
++		}
++	}
++}
++
++#[cfg(feature = "resolving-hold")]
++impl Scope {
++	fn hold_token(&self) -> usize {
++		std::sync::Arc::as_ptr(&self.session.pull_gate) as usize
++	}
++
++	fn hold_path(&self) -> String {
++		self.path.as_str().to_string()
++	}
++
++	pub(crate) fn hold_poll(&self, waker: &std::task::Waker) -> std::task::Poll<()> {
++		resolving_hold::poll(self.hold_token(), &self.hold_path(), waker)
++	}
++
++	pub(crate) fn hold_red_error(&self) -> Option<crate::Error> {
++		resolving_hold::red_error(self.hold_token(), &self.hold_path())
++	}
++
++	pub(crate) fn hold_note_refusal(&self) {
++		resolving_hold::note_refusal(self.hold_token());
++	}
++
++	pub(crate) fn hold_cancel(&self) {
++		resolving_hold::cancel(self.hold_token(), &self.hold_path());
++	}
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn arm_resolving_hold(needle: &str, red: bool) {
++	resolving_hold::arm(needle, red);
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn disarm_resolving_hold() {
++	resolving_hold::disarm();
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn wait_resolving_arrived() -> usize {
++	resolving_hold::wait_arrived()
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn resolving_still_held(token: usize) -> bool {
++	resolving_hold::still_held(token)
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn resolving_refusal_token() -> Option<usize> {
++	resolving_hold::refusal_token()
++}
++
++#[cfg(feature = "resolving-hold")]
++pub fn release_resolving_hold() {
++	resolving_hold::release();
++}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-net/src/transport/boxed.rs /tmp/moq-post-clean/rs/moq-net/src/transport/boxed.rs
+--- a/rs/moq-net/src/transport/boxed.rs	2026-12-01 01:38:22.961620304 -0800
++++ b/rs/moq-net/src/transport/boxed.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -273,7 +273,7 @@
+ 
+ impl SendStream {
+ 	/// Box a stream, keeping its own send-group type behind the boundary.
+-	#[cfg(test)]
++	#[cfg(any(test, feature = "hook-spike"))]
+ 	pub(crate) fn new(stream: impl poll::SendStream<Group: Send + Sync, Offset: Send + Sync> + Send + Sync) -> Self {
+ 		Self(Sender::Own(Box::new(stream)))
+ 	}
+@@ -447,7 +447,7 @@
+ 
+ impl RecvStream {
+ 	/// Box a stream outside any session, which therefore never pauses.
+-	#[cfg(test)]
++	#[cfg(any(test, feature = "hook-spike"))]
+ 	pub(crate) fn new(stream: impl poll::RecvStream + Send + Sync) -> Self {
+ 		Self::budgeted(stream, Weak::<Shared<super::memory::Session>>::new())
+ 	}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-relay/Cargo.toml /tmp/moq-post-clean/rs/moq-relay/Cargo.toml
+--- a/rs/moq-relay/Cargo.toml	2026-12-01 01:38:22.616308079 -0800
++++ b/rs/moq-relay/Cargo.toml	2026-12-01 01:32:45.000000000 -0800
+@@ -41,6 +41,10 @@
+ # them on a simulated QUIC host.
+ test-support = ["kio/sim", "moq-tokio/test-support"]
+ jemalloc = ["moq-tokio/jemalloc"]
++# Setup-branch trace, connection-task capture, and the hold gate. Off unless a
++# fixture names it. Integration tests do not turn on cfg(test) for this library.
++spike-fixture = []
++resolving-hold = ["moq-net/resolving-hold"]
+ 
+ [dependencies]
+ anyhow = { workspace = true, features = ["backtrace"] }
+@@ -146,6 +150,14 @@
+ [target.'cfg(unix)'.dev-dependencies]
+ libc = "0.2"
+ 
++[[test]]
++name = "wt_setup"
++required-features = ["spike-fixture"]
++
++[[test]]
++name = "fanout"
++required-features = ["spike-fixture"]
++
+ [[bench]]
+ name = "http_idle"
+ harness = false
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-relay/src/connection.rs /tmp/moq-post-clean/rs/moq-relay/src/connection.rs
+--- a/rs/moq-relay/src/connection.rs	2026-12-01 01:38:22.778593719 -0800
++++ b/rs/moq-relay/src/connection.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -196,10 +196,23 @@
+ 		// gate is one arm of that select, so drain and expiry drop `slot` without
+ 		// a manual notify. With the gate off, this is drain against `request.ok`.
+ 		let mut expired = std::pin::pin!(expired);
++		#[cfg(feature = "spike-fixture")]
++		if crate::slots::hold_enabled() {
++			tokio::select! {
++				biased;
++				_ = &mut expired => anyhow::bail!("the SETUP reply was still pending at the drain deadline"),
++				_ = request.expired() => anyhow::bail!("setup deadline before SETUP OK"),
++				_ = crate::slots::hold_gate() => {}
++			}
++		}
+ 		let (session, driver) = tokio::select! {
+ 			biased;
+ 			_ = &mut expired => anyhow::bail!("the SETUP reply was still pending at the drain deadline"),
+ 			reply = request.ok() => {
++				#[cfg(feature = "spike-fixture")]
++				if reply.is_err() {
++					crate::slots::note_setup(crate::slots::SetupBranch::OkErr);
++				}
+ 				reply?
+ 			}
+ 		};
+@@ -207,6 +220,8 @@
+ 			session.abort(moq_net::Error::Cancel);
+ 			anyhow::bail!("setup guard promote");
+ 		}
++		#[cfg(feature = "spike-fixture")]
++		crate::slots::note_setup(crate::slots::SetupBranch::Supervised);
+ 
+ 		tracing::info!(version = %session.version(), %transport, "negotiated");
+ 		// Joined rather than awaited in turn, for a driver that runs only when polled. A
+@@ -493,6 +508,8 @@
+ 	// Spike seam: lease is already closed. Pause here, before the report await
+ 	// and the guard drop, so a poll_closed probe can be acknowledged while the
+ 	// Admission session is still held.
++	#[cfg(feature = "spike-fixture")]
++	crate::setup_hold::pause_before_report().await;
+ 	reported.await;
+ 	crate::setup_hold::note_report_held();
+ 	drop(hold);
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-relay/src/lib.rs /tmp/moq-post-clean/rs/moq-relay/src/lib.rs
+--- a/rs/moq-relay/src/lib.rs	2026-12-01 01:38:22.777452074 -0800
++++ b/rs/moq-relay/src/lib.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -38,8 +38,15 @@
+ pub use setup_hold::{AdmitFail, AdmitRoot, SetupHold, clear_report_held, no_hold, report_held, set_report_hook};
+ pub use observe::set_account_of;
+ pub use observe::{account_session, last_account, lite06_only, set_lite06_only};
++#[cfg(feature = "spike-fixture")]
++pub use setup_hold::{arm_report_pause, release_report_pause, report_pause_watch};
+ pub use observe::install as install_observer;
+ pub use slots::{Guard, canonical_owner, count as slot_count};
++#[cfg(feature = "spike-fixture")]
++pub use slots::{
++	HOLD, SetupBranch, arm_hold, capture_connections, clear_setup, disarm_hold, record_branches, setup_branches,
++	take_connection, wait_for_hold, waiting as slot_waiting, Slots,
++};
+ #[cfg(feature = "test-support")]
+ pub mod sim;
+ pub mod stats;
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-relay/src/relay.rs /tmp/moq-post-clean/rs/moq-relay/src/relay.rs
+--- a/rs/moq-relay/src/relay.rs	2026-12-01 01:38:22.778022751 -0800
++++ b/rs/moq-relay/src/relay.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -958,6 +958,9 @@
+ 		.with_shutdown(shutdown.clone())
+ 		.with_sessions(sessions.clone());
+ 	let task = tokio::spawn(conn.run());
++	#[cfg(feature = "spike-fixture")]
++	crate::slots::retain_connection(task);
++	#[cfg(not(feature = "spike-fixture"))]
+ 	drop(task);
+ }
+ 
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-relay/src/setup_hold.rs /tmp/moq-post-clean/rs/moq-relay/src/setup_hold.rs
+--- a/rs/moq-relay/src/setup_hold.rs	2026-12-01 01:39:36.190903974 -0800
++++ b/rs/moq-relay/src/setup_hold.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -55,3 +55,34 @@
+ pub fn set_report_hook(hook: Arc<dyn Fn() + Send + Sync>) {
+ 	*REPORT_HOOK.lock().expect("report hook") = Some(hook);
+ }
++
++static PAUSE: AtomicBool = AtomicBool::new(false);
++static REACHED: Mutex<Option<tokio::sync::watch::Sender<bool>>> = Mutex::new(None);
++static RELEASE: tokio::sync::Notify = tokio::sync::Notify::const_new();
++
++/// Arm the one pause before the end-report await. Off unless the test calls this.
++pub fn arm_report_pause() {
++	let (tx, _) = tokio::sync::watch::channel(false);
++	*REACHED.lock().expect("pause") = Some(tx);
++	PAUSE.store(true, Ordering::SeqCst);
++}
++
++pub fn report_pause_watch() -> tokio::sync::watch::Receiver<bool> {
++	REACHED.lock().expect("pause").as_ref().expect("report pause armed").subscribe()
++}
++
++pub fn release_report_pause() {
++	PAUSE.store(false, Ordering::SeqCst);
++	RELEASE.notify_waiters();
++}
++
++/// Reached after lease close and transport close, before `reported.await` and the guard drop.
++pub async fn pause_before_report() {
++	if !PAUSE.swap(false, Ordering::SeqCst) {
++		return;
++	}
++	if let Some(tx) = REACHED.lock().expect("pause").as_ref() {
++		let _ = tx.send(true);
++	}
++	RELEASE.notified().await;
++}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-relay/src/slots.rs /tmp/moq-post-clean/rs/moq-relay/src/slots.rs
+--- a/rs/moq-relay/src/slots.rs	2026-12-01 01:39:36.190982932 -0800
++++ b/rs/moq-relay/src/slots.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -3,15 +3,134 @@
+ //! on every exit before SETUP OK, and when supervision ends.
+ 
+ use std::collections::HashMap;
+-use std::sync::atomic::{AtomicUsize, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+ use std::sync::{Arc, Mutex};
+ 
+ /// Whether the setup select includes the test gate. False unless `spike-fixture` is on.
+ pub fn hold_enabled() -> bool {
+-	false
++	#[cfg(feature = "spike-fixture")]
++	{
++		HOLD_ON.load(Ordering::SeqCst)
++	}
++	#[cfg(not(feature = "spike-fixture"))]
++	{
++		false
++	}
+ }
+ 
++#[cfg(feature = "spike-fixture")]
++mod fixture {
++	use super::*;
++
++	/// Test gate. Notifying it lets `request.ok` run. Compiled only with `spike-fixture`.
++	pub static HOLD: tokio::sync::Notify = tokio::sync::Notify::const_new();
++	pub static HOLD_ON: AtomicBool = AtomicBool::new(false);
++	static WAITING: AtomicBool = AtomicBool::new(false);
++	static RECORD: AtomicBool = AtomicBool::new(false);
++
++	const BRANCH_CAP: usize = 8;
++	const CONN_CAP: usize = 4;
++
++	pub fn arm_hold() {
++		HOLD_ON.store(true, Ordering::SeqCst);
++		WAITING.store(false, Ordering::SeqCst);
++	}
++
++	pub fn disarm_hold() {
++		HOLD_ON.store(false, Ordering::SeqCst);
++		WAITING.store(false, Ordering::SeqCst);
++		HOLD.notify_waiters();
++	}
++
++	pub fn waiting() -> bool {
++		WAITING.load(Ordering::SeqCst)
++	}
++
++	pub async fn wait_for_hold() {
++		let waited = kio::clock::timeout(std::time::Duration::from_secs(2), async {
++			while !WAITING.load(Ordering::SeqCst) {
++				tokio::task::yield_now().await;
++			}
++		})
++		.await;
++		assert!(waited.is_ok(), "setup gate was not reached");
++	}
++
++	struct ClearWait;
++	impl Drop for ClearWait {
++		fn drop(&mut self) {
++			WAITING.store(false, Ordering::SeqCst);
++		}
++	}
++
++	pub async fn hold_gate() {
++		let _clear = ClearWait;
++		WAITING.store(true, Ordering::SeqCst);
++		HOLD.notified().await;
++	}
++
++	#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++	pub enum SetupBranch {
++		OkErr,
++		Supervised,
++	}
++
++	static BRANCHES: Mutex<Vec<SetupBranch>> = Mutex::new(Vec::new());
++
++	pub fn record_branches(on: bool) {
++		RECORD.store(on, Ordering::SeqCst);
++		if !on {
++			BRANCHES.lock().expect("branches").clear();
++		}
++	}
++
++	pub fn clear_setup() {
++		BRANCHES.lock().expect("branches").clear();
++	}
++
++	pub fn note_setup(branch: SetupBranch) {
++		if !RECORD.load(Ordering::SeqCst) {
++			return;
++		}
++		let mut branches = BRANCHES.lock().expect("branches");
++		if branches.len() < BRANCH_CAP {
++			branches.push(branch);
++		}
++	}
++
++	pub fn setup_branches() -> Vec<SetupBranch> {
++		BRANCHES.lock().expect("branches").clone()
++	}
++
++	static CAPTURE_CONN: AtomicBool = AtomicBool::new(false);
++	static CONNS: Mutex<Vec<tokio::task::JoinHandle<()>>> = Mutex::new(Vec::new());
++
++	pub fn capture_connections(on: bool) {
++		CAPTURE_CONN.store(on, Ordering::SeqCst);
++		CONNS.lock().expect("conns").clear();
++	}
++
++	pub fn retain_connection(task: tokio::task::JoinHandle<()>) {
++		if !CAPTURE_CONN.load(Ordering::SeqCst) {
++			return;
++		}
++		let mut conns = CONNS.lock().expect("conns");
++		if conns.len() >= CONN_CAP {
++			return;
++		}
++		conns.push(task);
++	}
++
++	pub fn take_connection() -> Option<tokio::task::JoinHandle<()>> {
++		CONNS.lock().expect("conns").pop()
++	}
++}
+ 
++#[cfg(feature = "spike-fixture")]
++pub use fixture::{
++	HOLD, HOLD_ON, SetupBranch, arm_hold, capture_connections, clear_setup, disarm_hold, hold_gate, note_setup,
++	record_branches, retain_connection, setup_branches, take_connection, wait_for_hold, waiting,
++};
+ 
+ /// Owner segment of a verified root. Protected `t/<owner>/<room>` and open
+ /// `t/<owner>/~open/<room>` are the same owner. Anything else is not a tenant root.
+@@ -42,6 +161,10 @@
+ 
+ impl Slots {
+ 	pub fn from_env() -> Arc<Self> {
++		#[cfg(feature = "spike-fixture")]
++		if std::env::var("MOQ_RELAY_SPIKE_HOLD").ok().as_deref() == Some("1") {
++			HOLD_ON.store(true, Ordering::SeqCst);
++		}
+ 		let max = std::env::var("MOQ_RELAY_SPIKE_SLOTS")
+ 			.ok()
+ 			.and_then(|raw| raw.parse().ok())
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-relay/tests/fanout.rs /tmp/moq-post-clean/rs/moq-relay/tests/fanout.rs
+--- a/rs/moq-relay/tests/fanout.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/rs/moq-relay/tests/fanout.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -0,0 +1,1006 @@
++//! One publisher group, two reader sessions, through a disposable relay.
++//!
++//! The book is installed before admission. `cluster::scope` hands each session
++//! `Session::observer`. The test never calls `settle`. Ingress is the model's
++//! commit. Egress is the wire writer's delivery. Slots are the setup guard.
++
++use std::collections::{BTreeMap, BTreeSet};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{Arc, Mutex};
++use std::time::Duration;
++
++use moq_net::stats::{Flow, IssuerId, Notice, Permit, PermitIssuer, Receipt, Reserve};
++use moq_relay::{Config, Relay, install_observer};
++
++const TIMEOUT: Duration = Duration::from_secs(8);
++const PAYLOAD: [u8; 32] = [0xA5; 32];
++
++struct Live {
++	generation: u64,
++	account: u64,
++	range: u64,
++	flow: Flow,
++	reserved: u64,
++	remaining: u64,
++}
++
++struct Slot {
++	generation: u64,
++	retired: bool,
++	live: Option<Live>,
++}
++
++struct Totals {
++	ingress_commit: BTreeMap<u64, u64>,
++	egress_settle: BTreeMap<u64, u64>,
++	datagram_ingress: BTreeMap<u64, u64>,
++	datagram_egress: BTreeMap<u64, u64>,
++}
++
++struct Inner {
++	slots: Vec<Slot>,
++	totals: Totals,
++}
++
++struct Book {
++	issuer: PermitIssuer,
++	inner: Mutex<Inner>,
++	/// Fetch and subscribe admission. False refuses before the operation is exposed.
++	refuse_pulls: AtomicBool,
++	/// `u64::MAX` allows every datagram-egress reserve. Any other value is how many may proceed.
++	egress_budget: AtomicU64,
++	pull_edges: Mutex<Vec<(u64, bool)>>,
++	egress_releases: AtomicU64,
++}
++
++impl Book {
++	fn new(slots: usize) -> Arc<Self> {
++		Arc::new(Self {
++			issuer: PermitIssuer::new(),
++			inner: Mutex::new(Inner {
++				slots: (0..slots)
++					.map(|_| Slot {
++						generation: 1,
++						retired: false,
++						live: None,
++					})
++					.collect(),
++				totals: Totals {
++					ingress_commit: BTreeMap::new(),
++					egress_settle: BTreeMap::new(),
++					datagram_ingress: BTreeMap::new(),
++					datagram_egress: BTreeMap::new(),
++				},
++			}),
++			refuse_pulls: AtomicBool::new(false),
++			egress_budget: AtomicU64::new(u64::MAX),
++			pull_edges: Mutex::new(Vec::new()),
++			egress_releases: AtomicU64::new(0),
++		})
++	}
++
++	fn edges(&self) -> Vec<(u64, bool)> {
++		self.pull_edges.lock().expect("edges").clone()
++	}
++
++	fn same(issuer: IssuerId, live: &Live, receipt: &Receipt) -> bool {
++		receipt.issuer() == issuer
++			&& live.generation == receipt.generation()
++			&& live.account == receipt.account()
++			&& live.range == receipt.range()
++			&& live.flow == receipt.flow()
++			&& live.reserved == receipt.len()
++	}
++
++	fn accept(&self, notice: &Notice) -> bool {
++		let issuer = self.issuer.id();
++		let receipt = notice.receipt();
++		if receipt.issuer() != issuer {
++			return false;
++		}
++		let mut inner = self.inner.lock().expect("book");
++		let Some(slot) = inner.slots.get_mut(receipt.slot() as usize) else {
++			return false;
++		};
++		let Some(live) = slot.live.as_mut() else {
++			return false;
++		};
++		if !Self::same(issuer, live, receipt) || notice.amount() > live.remaining {
++			return false;
++		}
++		live.remaining -= notice.amount();
++		let done = live.remaining == 0;
++		if done {
++			let index = receipt.slot() as usize;
++			inner.slots[index].live = None;
++			match inner.slots[index].generation.checked_add(1) {
++				Some(next) => inner.slots[index].generation = next,
++				None => inner.slots[index].retired = true,
++			}
++		}
++		true
++	}
++
++	fn totals(&self) -> (BTreeMap<u64, u64>, BTreeMap<u64, u64>) {
++		let inner = self.inner.lock().expect("book");
++		(inner.totals.ingress_commit.clone(), inner.totals.egress_settle.clone())
++	}
++
++	fn datagrams(&self) -> (BTreeMap<u64, u64>, BTreeMap<u64, u64>) {
++		let inner = self.inner.lock().expect("book");
++		(inner.totals.datagram_ingress.clone(), inner.totals.datagram_egress.clone())
++	}
++}
++
++impl Reserve for Book {
++	fn issuer(&self) -> IssuerId {
++		self.issuer.id()
++	}
++
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		if flow == Flow::DatagramEgress {
++			let budget = self.egress_budget.load(Ordering::SeqCst);
++			if budget != u64::MAX {
++				loop {
++					let current = self.egress_budget.load(Ordering::SeqCst);
++					if current == 0 {
++						return None;
++					}
++					if self
++						.egress_budget
++						.compare_exchange(current, current - 1, Ordering::SeqCst, Ordering::SeqCst)
++						.is_ok()
++					{
++						break;
++					}
++				}
++			}
++		}
++		let mut inner = self.inner.lock().expect("book");
++		let index = inner.slots.iter().position(|slot| !slot.retired && slot.live.is_none())?;
++		let generation = inner.slots[index].generation;
++		inner.slots[index].live = Some(Live {
++			generation,
++			account,
++			range,
++			flow,
++			reserved: len,
++			remaining: len,
++		});
++		drop(inner);
++		Some(self.issuer.issue(index as u32, generation, account, range, len, flow))
++	}
++
++	fn commit(&self, notice: Notice) {
++		if !self.accept(&notice) {
++			return;
++		}
++		let account = notice.receipt().account();
++		let amount = notice.amount();
++		let mut inner = self.inner.lock().expect("book");
++		match notice.receipt().flow() {
++			Flow::Ingress => *inner.totals.ingress_commit.entry(account).or_default() += amount,
++			Flow::DatagramIngress => *inner.totals.datagram_ingress.entry(account).or_default() += amount,
++			Flow::DatagramEgress => *inner.totals.datagram_egress.entry(account).or_default() += amount,
++			Flow::Egress => {}
++		}
++	}
++
++	fn settle(&self, notice: Notice) {
++		if !self.accept(&notice) {
++			return;
++		}
++		if notice.receipt().flow() == Flow::Egress {
++			let mut inner = self.inner.lock().expect("book");
++			*inner.totals.egress_settle.entry(notice.receipt().account()).or_default() += notice.amount();
++		}
++	}
++
++	fn release(&self, notice: Notice) {
++		if notice.receipt().flow() == Flow::DatagramEgress {
++			self.egress_releases.fetch_add(1, Ordering::SeqCst);
++		}
++		let _ = self.accept(&notice);
++	}
++
++	fn begin_pull(&self, _account: u64) -> bool {
++		!self.refuse_pulls.load(Ordering::SeqCst)
++	}
++
++	fn end_pull(&self, _account: u64) {}
++
++	fn session_pull(&self, account: u64, held: bool) {
++		self.pull_edges.lock().expect("edges").push((account, held));
++	}
++}
++
++fn client() -> moq_tokio::Client {
++	let mut config = moq_tokio::connect::Config::default();
++	config.tls.insecure = Some(true);
++	config.bind = Some("127.0.0.1:0".parse().expect("bind"));
++	config.websocket.enabled = Some(false);
++	config.init(Default::default()).expect("client").with_reconnect(false)
++}
++
++async fn load() -> (Relay, std::net::SocketAddr) {
++	let _ = rind_rustls::default_provider().unwrap().install_default();
++	let mut config = Config::default();
++	config.listen.bind = Some("127.0.0.1:0".parse().unwrap());
++	config.listen.tls.generate = vec!["localhost".into()];
++	config.auth.public = vec![moq_auth::Pattern::all()];
++	let relay = Relay::load(config).await.expect("load").with_signals(false);
++	let addr = relay.quic_addr().expect("quic");
++	(relay, addr)
++}
++
++fn url(addr: std::net::SocketAddr, root: &str) -> url::Url {
++	format!("https://{addr}/{root}").parse().unwrap()
++}
++
++#[tokio::test]
++async fn one_group_two_reader_sessions_settle_known_n() {
++	let book = Book::new(64);
++	install_observer(book.clone());
++	let (relay, addr) = load().await;
++	let cluster = relay.cluster().clone();
++	let running = tokio::spawn(async move { relay.run().await });
++
++	let n = PAYLOAD.len() as u64;
++	let root = "t/fan/studio";
++	let publisher = moq_tokio::origin::spawn();
++	let broadcast = publisher
++		.route("live", moq_net::origin::RouteOptions::default())
++		.expect("broadcast");
++	let track = broadcast.broadcast().create_track("video", None).expect("track");
++	let publish = kio::clock::timeout(
++		TIMEOUT,
++		client().with_publisher(&publisher).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("publisher timed out")
++	.expect("publisher");
++
++	let mut readers = Vec::new();
++	let mut held = Vec::new();
++	let mut waiting = Vec::new();
++	for _ in 0..2 {
++		let subscriber = moq_tokio::origin::spawn();
++		let subscribed = subscriber.consume();
++		let session = kio::clock::timeout(
++			TIMEOUT,
++			client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++		)
++		.await
++		.expect("reader timed out")
++		.expect("reader");
++		let broadcast = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++			.await
++			.expect("announce timeout")
++			.expect("announce closed")
++			.expect("announce");
++		let track = broadcast.track("video").expect("track");
++		let groups = kio::clock::timeout(TIMEOUT, track.subscribe(None))
++			.await
++			.expect("subscribe timeout")
++			.expect("subscribe");
++		readers.push(session);
++		held.push(subscribed);
++		waiting.push(groups);
++	}
++	assert_eq!(cluster.slot_count("fan"), 3, "three sessions, one owner slot key");
++
++	let mut group = track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
++	group
++		.write_frame(moq_net::Timestamp::unscaled(0), PAYLOAD.as_slice())
++		.expect("frame");
++	group.finish().expect("finish");
++
++	for groups in &mut waiting {
++		let mut got = kio::clock::timeout(TIMEOUT, groups.recv_group())
++			.await
++			.expect("group timeout")
++			.expect("group err")
++			.expect("group");
++		let frame = kio::clock::timeout(TIMEOUT, got.read_frame())
++			.await
++			.expect("frame timeout")
++			.expect("frame err")
++			.expect("frame");
++		assert_eq!(frame.payload.as_ref(), PAYLOAD.as_slice());
++	}
++
++	let ready = kio::clock::timeout(TIMEOUT, async {
++		loop {
++			let (ingress, egress) = book.totals();
++			let ingress_n = ingress.values().filter(|v| **v == n).count();
++			let egress_n = egress.values().filter(|v| **v == n).count();
++			if ingress_n == 1 && egress_n == 2 {
++				break;
++			}
++			tokio::task::yield_now().await;
++		}
++	})
++	.await;
++	let (ingress, egress) = book.totals();
++	eprintln!("fanout ingress={ingress:?} egress={egress:?}");
++	assert!(ready.is_ok(), "settlement did not reach one ingress and two egress of {n}");
++	assert_eq!(ingress.len(), 1);
++	assert_eq!(egress.len(), 2);
++	assert!(ingress.values().all(|value| *value == n), "ingress account was not exactly {n}: {ingress:?}");
++	assert!(egress.values().all(|value| *value == n), "egress account was not exactly {n}: {egress:?}");
++	assert!(ingress.keys().all(|account| !egress.contains_key(account)));
++	drop(waiting);
++	drop(held);
++	drop(readers);
++	drop(publish);
++	drop(publisher);
++	let slots_gone = kio::clock::timeout(TIMEOUT, async {
++		while cluster.slot_count("fan") != 0 {
++			tokio::task::yield_now().await;
++		}
++	})
++	.await;
++	assert!(slots_gone.is_ok(), "session slots did not release");
++	tokio::task::yield_now().await;
++	let (after_ingress, after_egress) = book.totals();
++	assert_eq!(after_ingress, ingress);
++	assert_eq!(after_egress, egress);
++	eprintln!("fanout book-alive ingress={after_ingress:?} egress={after_egress:?}");
++	eprintln!("fanout cases=known_n_two_sessions");
++
++	running.abort();
++	let _ = book.totals();
++}
++
++#[tokio::test]
++async fn one_fetch_settles_egress_once() {
++	let book = Book::new(64);
++	install_observer(book.clone());
++	let (relay, addr) = load().await;
++	let running = tokio::spawn(async move { relay.run().await });
++	let n = PAYLOAD.len() as u64;
++	let root = "t/fetch/studio";
++	let publisher = moq_tokio::origin::spawn();
++	let broadcast = publisher
++		.route("live", moq_net::origin::RouteOptions::default())
++		.expect("broadcast");
++	let track = broadcast.broadcast().create_track("video", None).expect("track");
++	let publish = kio::clock::timeout(
++		TIMEOUT,
++		client().with_publisher(&publisher).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("publisher")
++	.expect("publisher session");
++	let mut group = track.append_group(moq_net::Timestamp::unscaled(0)).expect("group");
++	group
++		.write_frame(moq_net::Timestamp::unscaled(0), PAYLOAD.as_slice())
++		.expect("frame");
++	group.finish().expect("finish");
++
++	let subscriber = moq_tokio::origin::spawn();
++	let subscribed = subscriber.consume();
++	let session = kio::clock::timeout(
++		TIMEOUT,
++		client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("reader")
++	.expect("reader session");
++	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++		.await
++		.expect("announce")
++		.expect("closed")
++		.expect("broadcast");
++	let track = announced.track("video").expect("track");
++	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(0, None))
++		.await
++		.expect("fetch timeout")
++		.expect("fetch");
++	let frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
++		.await
++		.expect("frame timeout")
++		.expect("frame err")
++		.expect("frame");
++	assert_eq!(frame.payload.as_ref(), PAYLOAD.as_slice());
++
++	let ready = kio::clock::timeout(TIMEOUT, async {
++		loop {
++			let (ingress, egress) = book.totals();
++			if ingress.values().filter(|v| **v == n).count() == 1 && egress.values().filter(|v| **v == n).count() == 1 {
++				break;
++			}
++			tokio::task::yield_now().await;
++		}
++	})
++	.await;
++	let (ingress, egress) = book.totals();
++	eprintln!("fetch ingress={ingress:?} egress={egress:?}");
++	assert!(ready.is_ok(), "fetch did not settle one ingress and one egress of {n}");
++	assert_eq!(ingress.len(), 1);
++	assert_eq!(egress.len(), 1);
++	assert_eq!(ingress.values().copied().sum::<u64>(), n);
++	assert_eq!(egress.values().copied().sum::<u64>(), n);
++	drop(fetched);
++	drop(session);
++	drop(subscribed);
++	drop(publish);
++	drop(publisher);
++	let (after_ingress, after_egress) = book.totals();
++	assert_eq!(after_ingress, ingress);
++	assert_eq!(after_egress, egress);
++	eprintln!("fetch cases=one_group_fetch");
++	running.abort();
++}
++
++#[tokio::test]
++async fn datagram_same_name_two_readers_and_oversize_releases() {
++	let book = Book::new(64);
++	install_observer(book.clone());
++	let (relay, addr) = load().await;
++	let running = tokio::spawn(async move { relay.run().await });
++	let root = "t/gram/studio";
++	let publisher = moq_tokio::origin::spawn();
++	let broadcast = publisher
++		.route("live", moq_net::origin::RouteOptions::default())
++		.expect("broadcast");
++	let _stream = broadcast.broadcast().create_track("audio", None).expect("same-name stream");
++	let mut grams = broadcast
++		.broadcast()
++		.create_datagrams("audio", moq_net::datagram::Info::default())
++		.expect("datagrams");
++	let publish = kio::clock::timeout(
++		TIMEOUT,
++		client().with_publisher(&publisher).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("publisher")
++	.expect("publisher session");
++	eprintln!("datagram negotiated={:?}", publish.version());
++
++	let mut readers = Vec::new();
++	for _ in 0..2 {
++		let subscriber = moq_tokio::origin::spawn();
++		let subscribed = subscriber.consume();
++		let session = kio::clock::timeout(
++			TIMEOUT,
++			client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++		)
++		.await
++		.expect("reader")
++		.expect("reader session");
++		let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++			.await
++			.expect("announce")
++			.expect("closed")
++			.expect("broadcast");
++		let _track = announced.track("audio").expect("same-name stream");
++		let mut live = announced.datagrams("audio").expect("datagram track");
++		kio::clock::timeout(TIMEOUT, live.info()).await.expect("subscribe").expect("info");
++		readers.push((session, subscribed, live));
++	}
++
++	let payload = [0x11u8; 8];
++	grams
++		.append(moq_net::Timestamp::unscaled(0), payload.as_slice())
++		.expect("append");
++	for (_, _, live) in &mut readers {
++		let got = kio::clock::timeout(TIMEOUT, live.recv()).await.expect("recv").expect("err").expect("datagram");
++		assert_eq!(got.payload.as_ref(), payload.as_slice());
++		let again = kio::clock::timeout(std::time::Duration::from_millis(50), live.recv()).await;
++		assert!(again.is_err(), "a second local take delivered another datagram");
++	}
++	let ready = kio::clock::timeout(TIMEOUT, async {
++		loop {
++			let (ingress, egress) = book.datagrams();
++			if ingress.values().filter(|v| **v == 8).count() == 1 && egress.values().filter(|v| **v == 8).count() == 2 {
++				break;
++			}
++			tokio::task::yield_now().await;
++		}
++	})
++	.await;
++	let (ingress, egress) = book.datagrams();
++	eprintln!("datagram ingress={ingress:?} egress={egress:?}");
++	assert!(ready.is_ok(), "datagram handoff did not commit 8 once and 8 on each reader");
++	assert_eq!(ingress.len(), 1);
++	assert_eq!(egress.len(), 2);
++	assert_eq!(ingress.values().copied().sum::<u64>(), 8);
++	assert_eq!(egress.values().copied().sum::<u64>(), 16);
++	let (stream_in, stream_out) = book.totals();
++	assert!(stream_in.is_empty() && stream_out.is_empty(), "datagram bytes landed on the stream maps");
++
++	let before = book.datagrams();
++	let huge = vec![0u8; 65536];
++	let refused = grams.append(moq_net::Timestamp::unscaled(1), huge);
++	eprintln!("datagram oversize={refused:?}");
++	match refused {
++		Err(moq_net::Error::FrameTooLarge) => {}
++		other => panic!("client model did not refuse FrameTooLarge: {other:?}"),
++	}
++	assert_eq!(
++		book.datagrams(),
++		before,
++		"publisher client has no relay book; this is not a relay refund"
++	);
++	let wide = vec![0u8; 4000];
++	let wire = grams.append(moq_net::Timestamp::unscaled(2), wide);
++	eprintln!("datagram wire-wide={wire:?} note=sequence-not-queue");
++	tokio::task::yield_now().await;
++	let after = book.datagrams();
++	assert_eq!(after.1, before.1, "wide datagram committed egress");
++	eprintln!(
++		"datagram cases=same_name_two_readers,client_model_too_large,wire_wider_than_max_not_queue,no_second_take"
++	);
++	drop(readers);
++	drop(publish);
++	drop(publisher);
++	running.abort();
++}
++
++/// `read` is a poll of a frame the producer has not written. The group stays open.
++/// A timeout here would drop `read`. This leaves it pending.
++async fn holds_open<F: std::future::Future + Unpin>(read: &mut F, wait: Duration) {
++	tokio::select! {
++		_ = tokio::time::sleep(wait) => {}
++		_ = read => panic!("unwritten frame resolved while the producer group was still open"),
++	}
++}
++
++fn held_flags(edges: &[(u64, bool)], account: u64) -> Vec<bool> {
++	edges.iter().filter(|(id, _)| *id == account).map(|(_, held)| *held).collect()
++}
++
++fn sole_new_account(before: &[(u64, bool)], after: &[(u64, bool)]) -> u64 {
++	let prior: BTreeSet<u64> = before.iter().map(|(id, _)| *id).collect();
++	let mut fresh: Vec<u64> = after
++		.iter()
++		.map(|(id, _)| *id)
++		.filter(|id| !prior.contains(id))
++		.collect();
++	fresh.sort_unstable();
++	fresh.dedup();
++	assert_eq!(
++		fresh.len(),
++		1,
++		"expected one new pull account, before={before:?} after={after:?}"
++	);
++	fresh[0]
++}
++
++fn write_group(track: &moq_net::track::Producer, key: u64) {
++	let mut group = track
++		.append_group(moq_net::Timestamp::unscaled(key))
++		.expect("group");
++	group
++		.write_frame(moq_net::Timestamp::unscaled(key), PAYLOAD.as_slice())
++		.expect("frame");
++	group.finish().expect("finish");
++}
++
++#[tokio::test]
++async fn fetch_refusal_exposes_nothing_and_last_pull_drops() {
++	let book = Book::new(64);
++	install_observer(book.clone());
++	let (relay, addr) = load().await;
++	let running = tokio::spawn(async move { relay.run().await });
++	let root = "t/refuse/studio";
++	let publisher = moq_tokio::origin::spawn();
++	let broadcast = publisher
++		.route("live", moq_net::origin::RouteOptions::default())
++		.expect("broadcast");
++	let published = broadcast.broadcast().create_track("video", None).expect("track");
++	let publish = kio::clock::timeout(
++		TIMEOUT,
++		client().with_publisher(&publisher).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("publisher")
++	.expect("publisher session");
++	write_group(&published, 0);
++
++	// subscribe(None) returns before a pull exists. The group read is what opens it.
++	let subscriber = moq_tokio::origin::spawn();
++	let subscribed = subscriber.consume();
++	let session = kio::clock::timeout(
++		TIMEOUT,
++		client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("reader")
++	.expect("reader session");
++	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++		.await
++		.expect("announce")
++		.expect("closed")
++		.expect("broadcast");
++	let track = announced.track("video").expect("track");
++	let before = book.edges();
++	let mut groups = kio::clock::timeout(TIMEOUT, track.subscribe(None))
++		.await
++		.expect("subscribe timeout")
++		.expect("subscribe");
++	write_group(&published, 1);
++	let mut got = kio::clock::timeout(TIMEOUT, groups.recv_group())
++		.await
++		.expect("group timeout")
++		.expect("group err")
++		.expect("group");
++	let sub_frame = kio::clock::timeout(TIMEOUT, got.read_frame())
++		.await
++		.expect("subscribe frame timeout")
++		.expect("subscribe frame err")
++		.expect("subscribe frame");
++	assert_eq!(sub_frame.payload.as_ref(), PAYLOAD.as_slice());
++	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(1, None))
++		.await
++		.expect("fetch timeout")
++		.expect("fetch");
++	let fetch_frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
++		.await
++		.expect("frame timeout")
++		.expect("frame err")
++		.expect("frame");
++	assert_eq!(fetch_frame.payload.as_ref(), PAYLOAD.as_slice());
++	let both = book.edges();
++	let account = sole_new_account(&before, &both);
++	assert_eq!(held_flags(&both, account), vec![true], "both live pulls are one session edge");
++	drop(fetch_frame);
++	drop(fetched);
++	tokio::time::sleep(Duration::from_millis(200)).await;
++	let after_fetch = book.edges();
++	assert_eq!(
++		held_flags(&after_fetch, account),
++		vec![true],
++		"dropping the fetch while the subscribe is still reading ended account {account}: {after_fetch:?}"
++	);
++	drop(sub_frame);
++	drop(got);
++	drop(groups);
++	tokio::time::sleep(Duration::from_millis(200)).await;
++	let after_subscribe = book.edges();
++	assert_eq!(
++		held_flags(&after_subscribe, account),
++		vec![true, false],
++		"the subscribe drop alone did not end account {account} before the session closed: {after_subscribe:?}"
++	);
++	drop(session);
++	drop(subscribed);
++
++	// Same still-open group. Do not append a successor. Delay::max defaults to zero,
++	// so a later group convicts this one (TrackState::poll_drifted) and a read parked
++	// on it returns Error::Old. That Old is the live-edge cleanup measured on
++	// 2026-11-29, not a second frame that is still pending. Frame 1 stays unwritten
++	// and the producer stays unfinished until the end edge is recorded.
++	// Order: drop the subscribe first. The pending fetch of this same group is last.
++	let broadcast_b = publisher
++		.route("live-b", moq_net::origin::RouteOptions::default())
++		.expect("broadcast b");
++	let published_b = broadcast_b.broadcast().create_track("video", None).expect("track b");
++	let mut open_b = published_b
++		.append_group(moq_net::Timestamp::unscaled(0))
++		.expect("group b");
++	open_b
++		.write_frame(moq_net::Timestamp::unscaled(0), PAYLOAD.as_slice())
++		.expect("frame b0");
++	let subscriber = moq_tokio::origin::spawn();
++	let subscribed = subscriber.consume();
++	let session = kio::clock::timeout(
++		TIMEOUT,
++		client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("reverse reader")
++	.expect("reverse reader session");
++	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live-b", None).unwrap().available())
++		.await
++		.expect("announce")
++		.expect("closed")
++		.expect("broadcast");
++	let track = announced.track("video").expect("track");
++	let before = book.edges();
++	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(0, None))
++		.await
++		.expect("reverse fetch timeout")
++		.expect("reverse fetch");
++	let fetch_frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
++		.await
++		.expect("reverse frame timeout")
++		.expect("reverse frame err")
++		.expect("reverse frame");
++	assert_eq!(fetch_frame.payload.as_ref(), PAYLOAD.as_slice());
++	let mut groups_b;
++	let mut got_b;
++	let sub_frame_b;
++	let account;
++	{
++		let mut next_b = std::pin::pin!(fetched.read_frame());
++		holds_open(&mut next_b, Duration::from_millis(200)).await;
++		groups_b = kio::clock::timeout(TIMEOUT, track.subscribe(None))
++			.await
++			.expect("reverse subscribe timeout")
++			.expect("reverse subscribe");
++		got_b = kio::clock::timeout(TIMEOUT, groups_b.recv_group())
++			.await
++			.expect("reverse group timeout")
++			.expect("reverse group err")
++			.expect("reverse group");
++		sub_frame_b = kio::clock::timeout(TIMEOUT, got_b.read_frame())
++			.await
++			.expect("reverse subscribe frame timeout")
++			.expect("reverse subscribe frame err")
++			.expect("reverse subscribe frame");
++		assert_eq!(sub_frame_b.payload.as_ref(), PAYLOAD.as_slice());
++		holds_open(&mut next_b, Duration::from_millis(200)).await;
++		let both = book.edges();
++		account = sole_new_account(&before, &both);
++		assert_eq!(
++			held_flags(&both, account),
++			vec![true],
++			"an incomplete fetch and a read subscribe of the same open group share one edge"
++		);
++		drop(sub_frame_b);
++		drop(got_b);
++		drop(groups_b);
++		tokio::time::sleep(Duration::from_millis(200)).await;
++		holds_open(&mut next_b, Duration::from_millis(50)).await;
++		let after_subscribe = book.edges();
++		assert_eq!(
++			held_flags(&after_subscribe, account),
++			vec![true],
++			"subscribe drop ended account {account} while the second fetch frame was still pending: {after_subscribe:?}"
++		);
++		drop(fetch_frame);
++	}
++	drop(fetched);
++	tokio::time::sleep(Duration::from_millis(200)).await;
++	assert_eq!(
++		held_flags(&book.edges(), account),
++		vec![true, false],
++		"dropping the pending fetch was not the end edge for account {account}: {:?}",
++		book.edges()
++	);
++	open_b.finish().expect("finish b");
++	drop(session);
++	drop(subscribed);
++
++	// Order: drop the pending fetch first. The subscribe of the same open group is last.
++	let broadcast_d = publisher
++		.route("live-d", moq_net::origin::RouteOptions::default())
++		.expect("broadcast d");
++	let published_d = broadcast_d.broadcast().create_track("video", None).expect("track d");
++	let mut open_d = published_d
++		.append_group(moq_net::Timestamp::unscaled(0))
++		.expect("group d");
++	open_d
++		.write_frame(moq_net::Timestamp::unscaled(0), PAYLOAD.as_slice())
++		.expect("frame d0");
++	let subscriber = moq_tokio::origin::spawn();
++	let subscribed = subscriber.consume();
++	let session = kio::clock::timeout(
++		TIMEOUT,
++		client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("fetch-first reader")
++	.expect("fetch-first reader session");
++	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live-d", None).unwrap().available())
++		.await
++		.expect("announce")
++		.expect("closed")
++		.expect("broadcast");
++	let track = announced.track("video").expect("track");
++	let before = book.edges();
++	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(0, None))
++		.await
++		.expect("fetch-first timeout")
++		.expect("fetch-first fetch");
++	let fetch_frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
++		.await
++		.expect("fetch-first frame timeout")
++		.expect("fetch-first frame err")
++		.expect("fetch-first frame");
++	assert_eq!(fetch_frame.payload.as_ref(), PAYLOAD.as_slice());
++	let mut groups_d;
++	let mut got_d;
++	let sub_frame_d;
++	let account;
++	{
++		let mut next_d = std::pin::pin!(fetched.read_frame());
++		holds_open(&mut next_d, Duration::from_millis(200)).await;
++		groups_d = kio::clock::timeout(TIMEOUT, track.subscribe(None))
++			.await
++			.expect("fetch-first subscribe timeout")
++			.expect("fetch-first subscribe");
++		got_d = kio::clock::timeout(TIMEOUT, groups_d.recv_group())
++			.await
++			.expect("fetch-first group timeout")
++			.expect("fetch-first group err")
++			.expect("fetch-first group");
++		sub_frame_d = kio::clock::timeout(TIMEOUT, got_d.read_frame())
++			.await
++			.expect("fetch-first subscribe frame timeout")
++			.expect("fetch-first subscribe frame err")
++			.expect("fetch-first subscribe frame");
++		assert_eq!(sub_frame_d.payload.as_ref(), PAYLOAD.as_slice());
++		holds_open(&mut next_d, Duration::from_millis(200)).await;
++		let both = book.edges();
++		account = sole_new_account(&before, &both);
++		assert_eq!(
++			held_flags(&both, account),
++			vec![true],
++			"an incomplete fetch and a read subscribe of the same open group share one edge"
++		);
++		drop(fetch_frame);
++	}
++	drop(fetched);
++	tokio::time::sleep(Duration::from_millis(200)).await;
++	let after_fetch = book.edges();
++	assert_eq!(
++		held_flags(&after_fetch, account),
++		vec![true],
++		"dropping the pending fetch while the subscribe is still held ended account {account}: {after_fetch:?}"
++	);
++	drop(sub_frame_d);
++	drop(got_d);
++	drop(groups_d);
++	tokio::time::sleep(Duration::from_millis(200)).await;
++	assert_eq!(
++		held_flags(&book.edges(), account),
++		vec![true, false],
++		"the subscribe drop alone did not end account {account} before the session closed: {:?}",
++		book.edges()
++	);
++	open_d.finish().expect("finish d");
++	drop(session);
++	drop(subscribed);
++
++	let broadcast_c = publisher
++		.route("live-c", moq_net::origin::RouteOptions::default())
++		.expect("broadcast c");
++	let published_c = broadcast_c.broadcast().create_track("video", None).expect("track c");
++	write_group(&published_c, 0);
++	book.refuse_pulls.store(true, Ordering::SeqCst);
++	let subscriber = moq_tokio::origin::spawn();
++	let subscribed = subscriber.consume();
++	let session = kio::clock::timeout(
++		TIMEOUT,
++		client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("second reader")
++	.expect("second reader session");
++	let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live-c", None).unwrap().available())
++		.await
++		.expect("announce")
++		.expect("closed")
++		.expect("broadcast");
++	let track = announced.track("video").expect("track");
++	let before_edges = book.edges();
++	let (before_in, before_out) = book.totals();
++	let refused = kio::clock::timeout(Duration::from_secs(2), track.fetch_group(0, None)).await;
++	let err = match refused {
++		Ok(Err(err)) => err,
++		Ok(Ok(_)) => panic!("refused fetch was exposed"),
++		Err(_) => panic!("refused fetch hung"),
++	};
++	let explicit = matches!(
++		err,
++		moq_net::Error::Unauthorized | moq_net::Error::Stream(moq_net::StreamError::Unauthorized)
++	);
++	assert!(explicit, "fetch refusal was not Unauthorized: {err}");
++	eprintln!("fetch refusal={err}");
++	assert_eq!(book.totals().0, before_in);
++	assert_eq!(book.totals().1, before_out);
++	assert_eq!(book.edges(), before_edges, "a refused fetch took a session pull");
++	book.refuse_pulls.store(false, Ordering::SeqCst);
++	let mut fetched = kio::clock::timeout(TIMEOUT, track.fetch_group(0, None))
++		.await
++		.expect("permitted fetch timeout")
++		.expect("permitted fetch");
++	let frame = kio::clock::timeout(TIMEOUT, fetched.read_frame())
++		.await
++		.expect("permitted frame timeout")
++		.expect("permitted frame err")
++		.expect("permitted frame");
++	assert_eq!(frame.payload.as_ref(), PAYLOAD.as_slice());
++	let permitted = book.edges();
++	let account = sole_new_account(&before_edges, &permitted);
++	assert_eq!(
++		held_flags(&permitted, account),
++		vec![true],
++		"the same session did not open a pull after the refusal was cleared: {permitted:?}"
++	);
++	eprintln!("fetch cases=subscribe_then_fetch,same_open_group_fetch_last,same_open_group_subscribe_last,refusal_then_same_session_fetch");
++	drop(frame);
++	drop(fetched);
++	drop(session);
++	drop(subscribed);
++	drop(publish);
++	drop(publisher);
++	running.abort();
++}
++
++#[tokio::test]
++async fn datagram_second_egress_reserve_refuses_without_refunding_ingress() {
++	let book = Book::new(64);
++	book.egress_budget.store(1, Ordering::SeqCst);
++	install_observer(book.clone());
++	let (relay, addr) = load().await;
++	let running = tokio::spawn(async move { relay.run().await });
++	let root = "t/gramcap/studio";
++	let publisher = moq_tokio::origin::spawn();
++	let broadcast = publisher
++		.route("live", moq_net::origin::RouteOptions::default())
++		.expect("broadcast");
++	let mut grams = broadcast
++		.broadcast()
++		.create_datagrams("audio", moq_net::datagram::Info::default())
++		.expect("datagrams");
++	let publish = kio::clock::timeout(
++		TIMEOUT,
++		client().with_publisher(&publisher).connect(url(addr, root)).established(),
++	)
++	.await
++	.expect("publisher")
++	.expect("publisher session");
++	let mut readers = Vec::new();
++	for _ in 0..2 {
++		let subscriber = moq_tokio::origin::spawn();
++		let subscribed = subscriber.consume();
++		let session = kio::clock::timeout(
++			TIMEOUT,
++			client().with_subscriber(subscriber).connect(url(addr, root)).established(),
++		)
++		.await
++		.expect("reader")
++		.expect("reader session");
++		let announced = kio::clock::timeout(TIMEOUT, subscribed.follow("live", None).unwrap().available())
++			.await
++			.expect("announce")
++			.expect("closed")
++			.expect("broadcast");
++		let mut live = announced.datagrams("audio").expect("datagram track");
++		kio::clock::timeout(TIMEOUT, live.info()).await.expect("subscribe").expect("info");
++		readers.push((session, subscribed, live));
++	}
++	let payload = [0x22u8; 8];
++	grams
++		.append(moq_net::Timestamp::unscaled(0), payload.as_slice())
++		.expect("append");
++	let mut got = 0;
++	let mut missed = 0;
++	for (_, _, live) in &mut readers {
++		match kio::clock::timeout(Duration::from_millis(800), live.recv()).await {
++			Ok(Ok(Some(frame))) => {
++				assert_eq!(frame.payload.as_ref(), payload.as_slice());
++				got += 1;
++			}
++			other => {
++				eprintln!("datagram second-reader={other:?}");
++				missed += 1;
++			}
++		}
++	}
++	let (ingress, egress) = book.datagrams();
++	eprintln!(
++		"datagram cap ingress={ingress:?} egress={egress:?} got={got} missed={missed} releases={}",
++		book.egress_releases.load(Ordering::SeqCst)
++	);
++	assert_eq!(got, 1, "one reader was handed the datagram");
++	assert_eq!(missed, 1, "the other reader was not handed the datagram");
++	assert_eq!(ingress.len(), 1);
++	assert_eq!(ingress.values().copied().sum::<u64>(), 8);
++	assert_eq!(egress.len(), 1);
++	assert_eq!(egress.values().copied().sum::<u64>(), 8);
++	assert_eq!(
++		book.egress_releases.load(Ordering::SeqCst),
++		0,
++		"reserve refusal is not a send_datagram Err release"
++	);
++	eprintln!("datagram cases=one_egress_reserve,second_reader_no_handoff,ingress_stays,not_a_queue_error");
++	drop(readers);
++	drop(publish);
++	drop(publisher);
++	running.abort();
++}
+diff -ruN -x .git -x target /tmp/moq-runtime/rs/moq-relay/tests/wt_setup.rs /tmp/moq-post-clean/rs/moq-relay/tests/wt_setup.rs
+--- a/rs/moq-relay/tests/wt_setup.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/rs/moq-relay/tests/wt_setup.rs	2026-12-01 01:32:45.000000000 -0800
+@@ -0,0 +1,358 @@
++//! Real WebTransport clients through `connection::start`: the slot is taken only
++//! after a verified grant and before `request.ok`, and it is released on cancel,
++//! handshake timeout, and session close. A second owner is a different root.
++
++use std::time::Duration;
++
++use moq_auth::{Grant, Pattern, Patterns};
++use moq_relay::{Config, Relay, arm_hold, disarm_hold};
++
++const TIMEOUT: Duration = Duration::from_secs(8);
++
++fn grant_for(path: &str) -> Grant {
++	let root = path.trim_start_matches('/').to_string();
++	let patterns: Patterns = [Pattern::all()].into_iter().collect();
++	let mut grant = Grant::new(patterns.clone(), patterns);
++	grant.root = Some(root);
++	grant.expires = Some(kio::clock::wall() + Duration::from_secs(3600));
++	grant
++}
++
++fn client_version(version: Option<&str>) -> moq_tokio::Client {
++	let mut config = moq_tokio::connect::Config::default();
++	config.tls.insecure = Some(true);
++	config.bind = Some("127.0.0.1:0".parse().expect("bind"));
++	// Stay on WebTransport. A WebSocket fallback would not exercise `request.ok`.
++	config.websocket.delay = Some(Duration::from_secs(60).into());
++	if let Some(version) = version {
++		config.version = vec![version.parse().expect("client version")];
++	}
++	config.init(Default::default()).expect("client").with_reconnect(false)
++}
++
++async fn load_version(version: Option<&str>) -> (Relay, moq_relay::shutdown::Trigger, std::net::SocketAddr) {
++	let _ = rind_rustls::default_provider().unwrap().install_default();
++	let mut config = Config::default();
++	config.listen.bind = Some("127.0.0.1:0".parse().unwrap());
++	config.listen.tls.generate = vec!["localhost".into()];
++	config.listen.timeout = Some(Duration::from_millis(400).into());
++	config.drain_timeout = Some(Duration::from_millis(200).into());
++	if let Some(version) = version {
++		config.listen.version = vec![version.parse().expect("listen version")];
++	}
++	let relay = Relay::load(config).await.expect("load").with_signals(false);
++	relay.cluster().set_slot_max(1);
++	let trigger = relay.shutdown_trigger().clone();
++	let addr = relay.quic_addr().expect("quic");
++	(relay, trigger, addr)
++}
++
++fn url(addr: std::net::SocketAddr, root: &str) -> url::Url {
++	format!("https://{addr}/{root}").parse().unwrap()
++}
++
++fn moq_class(err: &moq_net::Error) -> &'static str {
++	match err {
++		moq_net::Error::Timeout => "timeout",
++		moq_net::Error::Cancel => "cancel",
++		moq_net::Error::TooManyRequests => "cap",
++		moq_net::Error::Session(moq_net::SessionError::TooManyRequests) => "cap",
++		moq_net::Error::Session(moq_net::SessionError::Timeout) => "timeout",
++		moq_net::Error::Transport(_) => "transport",
++		_ => "moq-other",
++	}
++}
++
++fn class_of(err: &moq_tokio::Error) -> &'static str {
++	match err {
++		moq_tokio::Error::ConnectTimeout(_) => "connect-timeout",
++		moq_tokio::Error::MoqNet(inner) => moq_class(inner),
++		moq_tokio::Error::TransportRace { quic, websocket } => {
++			let quic = class_of(quic);
++			if quic != "unclassified" {
++				quic
++			} else {
++				class_of(websocket)
++			}
++		}
++		moq_tokio::Error::Io(_) => "io",
++		moq_tokio::Error::Connect(_) => "connect",
++		_ => "unclassified",
++	}
++}
++
++async fn expect_refused(result: Result<moq_tokio::Connection, moq_tokio::Error>, allowed: &[&str]) {
++	match result {
++		Ok(conn) => {
++			let _ = conn.close().await;
++			panic!("dial was accepted");
++		}
++		Err(err) => {
++			let class = class_of(&err);
++			eprintln!("wt-setup refusal class={class}");
++			assert!(
++				allowed.contains(&class),
++				"refusal class {class} is not in {allowed:?}: {err}"
++			);
++		}
++	}
++}
++
++async fn until(what: &str, mut done: impl FnMut() -> bool) {
++	let waited = kio::clock::timeout(TIMEOUT, async {
++		while !done() {
++			tokio::task::yield_now().await;
++		}
++	})
++	.await;
++	assert!(waited.is_ok(), "{what}");
++}
++
++async fn load() -> (Relay, moq_relay::shutdown::Trigger, std::net::SocketAddr) {
++	load_version(None).await
++}
++
++fn dial(addr: std::net::SocketAddr, root: &str) -> tokio::task::JoinHandle<Result<moq_tokio::Connection, moq_tokio::Error>> {
++	dial_version(addr, root, None)
++}
++
++fn dial_version(
++	addr: std::net::SocketAddr,
++	root: &str,
++	version: Option<&'static str>,
++) -> tokio::task::JoinHandle<Result<moq_tokio::Connection, moq_tokio::Error>> {
++	let url = url(addr, root);
++	tokio::spawn(async move { client_version(version).connect(url).established().await })
++}
++
++#[tokio::test]
++async fn webtransport_setup_guard_owns_cancel_timeout_and_the_other_owner() {
++	let (mut relay, _relay_shutdown, addr) = load().await;
++	let cluster = relay.cluster().clone();
++	let mut admissions = relay.admissions().expect("embedded admissions");
++	let running = tokio::spawn(async move { relay.run().await });
++	let started = std::time::Instant::now();
++	let mark = |event: &str| eprintln!("wt-setup t={:?} {event}", started.elapsed());
++	moq_relay::record_branches(true);
++	eprintln!("wt-setup identity=simulation decider=fixed-grant verifier=none roots=t/<label>");
++
++	// No grant yet. The handshake deadline closes the dial before reserve.
++	let hung = dial(addr, "t/nobody/lobby");
++	let hung = kio::clock::timeout(TIMEOUT, hung).await.expect("timeout task").expect("join");
++	expect_refused(hung, &["timeout"]).await;
++	assert_eq!(cluster.slot_count("nobody"), 0);
++	mark("pre-grant timeout slot=0");
++
++	let decider = tokio::spawn(async move {
++		while let Some(admission) = admissions.next().await {
++			let grant = grant_for(&admission.request.path);
++			admission.grant(moq_auth::lease::Consumer::fixed(grant));
++		}
++	});
++
++	// Bob establishes and stays live. The gate is off, so request.ok runs.
++	let bob = dial(addr, "t/bob/studio");
++	let bob = kio::clock::timeout(TIMEOUT, bob)
++		.await
++		.expect("bob")
++		.expect("join")
++		.expect("bob session");
++	let _keep_bob = &bob;
++	assert_eq!(cluster.slot_count("bob"), 1);
++	mark("bob established");
++
++	// Post-reservation setup deadline. The gate is armed so the slot is visible,
++	// and request.expired is in that select. Nobody notifies the gate.
++	arm_hold();
++	let alice = dial(addr, "t/alice/studio");
++	until("alice reserved", || cluster.slot_count("alice") == 1).await;
++	mark("alice slot=1 before setup deadline");
++	until("setup deadline releases alice", || cluster.slot_count("alice") == 0).await;
++	let alice = kio::clock::timeout(TIMEOUT, alice).await.expect("alice deadline").expect("join");
++	expect_refused(alice, &["timeout"]).await;
++	assert_eq!(cluster.slot_count("bob"), 1);
++	mark("alice setup deadline slot=0 bob=1");
++
++	// The same owner is admitted again. An open room shares alice's cap.
++	disarm_hold();
++	let alice = dial(addr, "t/alice/studio");
++	let alice = kio::clock::timeout(TIMEOUT, alice)
++		.await
++		.expect("alice again")
++		.expect("join")
++		.expect("alice session");
++	assert_eq!(cluster.slot_count("alice"), 1);
++	let alice_open = dial(addr, "t/alice/~open/lobby");
++	let alice_open = kio::clock::timeout(TIMEOUT, alice_open)
++		.await
++		.expect("alice open")
++		.expect("join");
++	expect_refused(alice_open, &["cap"]).await;
++	assert_eq!(cluster.slot_count("alice"), 1, "open and protected share the owner cap");
++	assert_eq!(cluster.slot_count("bob"), 1);
++	mark("alice established; open room refused; bob=1");
++
++	drop(alice);
++	until("close releases alice", || cluster.slot_count("alice") == 0).await;
++	assert_eq!(cluster.slot_count("bob"), 1);
++
++	// Abort the accepted connection task, not the relay accept loop.
++	moq_relay::clear_setup();
++	moq_relay::capture_connections(true);
++	arm_hold();
++	let eve = dial(addr, "t/eve/studio");
++	until("eve reserved", || cluster.slot_count("eve") == 1).await;
++	moq_relay::wait_for_hold().await;
++	let eve_task = moq_relay::take_connection().expect("eve connection task");
++	let drop_at = std::time::Instant::now();
++	eve_task.abort();
++	let eve_end = eve_task.await.expect_err("connection task was aborted");
++	assert!(eve_end.is_cancelled());
++	until("dropped setup releases eve", || cluster.slot_count("eve") == 0).await;
++	let drop_elapsed = drop_at.elapsed();
++	assert!(
++		drop_elapsed < std::time::Duration::from_millis(250),
++		"connection abort waited for the deadline: {drop_elapsed:?}"
++	);
++	assert!(moq_relay::setup_branches().is_empty(), "aborted setup never reached request.ok");
++	assert_eq!(cluster.slot_count("bob"), 1, "bob's connection task was not aborted");
++	assert!(!running.is_finished(), "the relay accept loop is still running");
++	mark(&format!("eve connection-task abort elapsed={drop_elapsed:?} branches=[] bob=1"));
++	let _ = eve.abort();
++	moq_relay::capture_connections(false);
++	disarm_hold();
++	running.abort();
++	decider.abort();
++
++	// moq-lite-02 keeps the server SETUP on the bidi stream. request.ok waits for
++	// that flush. A cancelled client makes the flush fail, which is the Err branch.
++	// Lite-06 start_lite returns Ok before the peer is read, so it cannot show this.
++	const NEGOTIATED: &str = "moq-lite-02";
++	moq_relay::clear_setup();
++	disarm_hold();
++	let (mut relay, _relay_shutdown, addr) = load_version(Some(NEGOTIATED)).await;
++	let cluster = relay.cluster().clone();
++	let mut admissions = relay.admissions().expect("embedded admissions");
++	let running = tokio::spawn(async move { relay.run().await });
++	let decider_dave = tokio::spawn(async move {
++		while let Some(admission) = admissions.next().await {
++			let grant = grant_for(&admission.request.path);
++			admission.grant(moq_auth::lease::Consumer::fixed(grant));
++		}
++	});
++	let bob = dial_version(addr, "t/bob/studio", Some(NEGOTIATED));
++	let bob = kio::clock::timeout(TIMEOUT, bob)
++		.await
++		.expect("bob negotiated")
++		.expect("join")
++		.expect("bob session");
++	assert_eq!(cluster.slot_count("bob"), 1);
++	mark("bob established on moq-lite-02");
++	// Bob's own request.ok is Supervised. The latch below is only Dave's reply.
++	moq_relay::clear_setup();
++	arm_hold();
++	let dave = dial_version(addr, "t/dave/studio", Some(NEGOTIATED));
++	until("dave reserved", || cluster.slot_count("dave") == 1).await;
++	moq_relay::wait_for_hold().await;
++	assert!(moq_relay::slot_waiting());
++	dave.abort();
++	match dave.await {
++		Err(join) => assert!(join.is_cancelled(), "client task ended without cancel"),
++		Ok(_) => panic!("client task finished instead of cancelling"),
++	}
++	// Let the cancelled client's CONNECTION_CLOSE reach the server before the flush.
++	// poll_flush returns Ok while the local QUIC buffer still accepts the SETUP.
++	tokio::time::sleep(Duration::from_millis(50)).await;
++	let ok_at = std::time::Instant::now();
++	moq_relay::HOLD.notify_waiters();
++	until("ok failure releases dave", || cluster.slot_count("dave") == 0).await;
++	let ok_elapsed = ok_at.elapsed();
++	assert!(
++		ok_elapsed < std::time::Duration::from_millis(250),
++		"cleanup used the deadline: {ok_elapsed:?}"
++	);
++	assert_eq!(moq_relay::setup_branches(), vec![moq_relay::SetupBranch::OkErr]);
++	assert_eq!(cluster.slot_count("bob"), 1);
++	mark(&format!(
++		"dave request.ok Err version={NEGOTIATED} elapsed={ok_elapsed:?} branch=OkErr bob=1"
++	));
++	disarm_hold();
++	drop(bob);
++	decider_dave.abort();
++	running.abort();
++
++	// Drain while the gate is held, on a fresh relay. No notify.
++	disarm_hold();
++	let (mut relay, relay_shutdown, addr) = load().await;
++	let cluster = relay.cluster().clone();
++	let mut admissions = relay.admissions().expect("embedded admissions");
++	let running = tokio::spawn(async move { relay.run().await });
++	let decider_2 = tokio::spawn(async move {
++		while let Some(admission) = admissions.next().await {
++			let grant = grant_for(&admission.request.path);
++			admission.grant(moq_auth::lease::Consumer::fixed(grant));
++		}
++	});
++	let bob = dial(addr, "t/bob/studio");
++	let bob = kio::clock::timeout(TIMEOUT, bob)
++		.await
++		.expect("bob 2")
++		.expect("join")
++		.expect("bob session");
++	assert_eq!(cluster.slot_count("bob"), 1);
++	arm_hold();
++	let carol = dial(addr, "t/carol/studio");
++	until("carol reserved", || cluster.slot_count("carol") == 1).await;
++	mark("carol slot=1 drain armed");
++	relay_shutdown.start();
++	until("drain releases carol", || cluster.slot_count("carol") == 0).await;
++	let carol = kio::clock::timeout(TIMEOUT, carol).await.expect("carol").expect("join");
++	expect_refused(carol, &["cancel"]).await;
++	assert_eq!(
++		cluster.slot_count("bob"),
++		0,
++		"the same drain closes an already supervised session; no notify"
++	);
++	mark("drain released carol=0 bob=0 class=cancel");
++	drop(bob);
++	decider.abort();
++	decider_2.abort();
++	running.abort();
++	eprintln!("wt-setup cases=pregrant,post_reserve_timeout,established_cap,request_ok_branch,connection_abort,drain");
++}
++
++#[test]
++fn wide_root_shares_owner_and_malformed_is_closed() {
++	use std::sync::{Arc, Barrier};
++
++	assert_eq!(moq_relay::canonical_owner("t/alice/studio").as_deref(), Some("alice"));
++	assert_eq!(moq_relay::canonical_owner("t/alice/~open/room").as_deref(), Some("alice"));
++	assert_eq!(moq_relay::canonical_owner("t/alice/extra/room").as_deref(), Some("alice"));
++	assert_eq!(moq_relay::canonical_owner("t/alice/a/b/c").as_deref(), Some("alice"));
++	assert!(moq_relay::canonical_owner("t/~open/room").is_none());
++	assert!(moq_relay::canonical_owner("t/alice/~open/room/more").is_none());
++	assert!(moq_relay::canonical_owner("t/alice").is_none());
++	assert!(moq_relay::canonical_owner("x/alice/studio").is_none());
++	assert!(moq_relay::canonical_owner("").is_none());
++
++	let slots = moq_relay::Slots::from_env();
++	slots.set_max(1);
++	let gate = Arc::new(Barrier::new(2));
++	let hold = Arc::new(Barrier::new(2));
++	let mut joins = Vec::new();
++	for _ in 0..2 {
++		let slots = slots.clone();
++		let gate = gate.clone();
++		let hold = hold.clone();
++		joins.push(std::thread::spawn(move || {
++			gate.wait();
++			let reserved = slots.reserve("alice".into());
++			hold.wait();
++			reserved.is_ok()
++		}));
++	}
++	let admitted = joins.into_iter().map(|join| join.join().expect("join")).filter(|ok| *ok).count();
++	assert_eq!(admitted, 1, "one owner cap admits one racer");
++	assert!(slots.reserve("bob".into()).is_ok(), "a second owner is independent");
++	eprintln!("wt-setup cases=wide_root,malformed_closed,owner_lock");
++}

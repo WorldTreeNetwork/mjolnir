@@ -1,0 +1,28 @@
+# CI-only patch table. Not a production Cargo.toml.
+# Point every package that still requests https://github.com/moq-dev/moq
+# at the tree reproduce.sh just patched. Do not list moq-webrtc.
+# The measured closure (one path each, scratch lock, 2026-12-01) is the
+# nineteen names below. moq-webrtc stays path = native/vendor/moq-webrtc.
+# iroh-live stays rev 747b1bd. The committed relay lock resolves iroh 1.5.0
+# from the caret on 1.4.1. Do not retarget either.
+
+[patch."https://github.com/moq-dev/moq"]
+# hang = { path = "$TREE/rs/hang" }
+# kio = { path = "$TREE/rs/kio" }
+# kio-macros = { path = "$TREE/rs/kio/macros" }
+# moq-auth = { path = "$TREE/rs/moq-auth" }
+# moq-congestion = { path = "$TREE/rs/moq-congestion" }
+# moq-crypto = { path = "$TREE/rs/moq-crypto" }
+# moq-json = { path = "$TREE/rs/moq-json" }
+# moq-loc = { path = "$TREE/rs/moq-loc" }
+# moq-msf = { path = "$TREE/rs/moq-msf" }
+# moq-mux = { path = "$TREE/rs/moq-mux" }
+# moq-net = { path = "$TREE/rs/moq-net" }
+# moq-pattern = { path = "$TREE/rs/moq-pattern" }
+# moq-quic = { path = "$TREE/rs/moq-quic" }
+# moq-relay = { path = "$TREE/rs/moq-relay" }
+# moq-sock = { path = "$TREE/rs/moq-sock" }
+# moq-stats = { path = "$TREE/rs/moq-stats" }
+# moq-tokio = { path = "$TREE/rs/moq-tokio" }
+# moq-uring = { path = "$TREE/rs/moq-uring" }
+# qmux = { path = "$TREE/rs/qmux" }
