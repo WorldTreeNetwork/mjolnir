@@ -32,7 +32,7 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 ## Still open
 
 - Negotiated datagram transport failure or size rejection across a verified owner reader, with reservation, commit, release, and unaffected traffic. Do not repeat `c6cc42da`.
-- Iroh payload weak-abort, and any negotiated payload profile beyond the accepted lite-06 WebTransport path. A prose preference is not enforcement.
+- Iroh payload weak-abort: landed in [iroh-quota-abort.md](iroh-quota-abort.md). One reader closes. The same owner's publisher and the other owner's reader stay up, and the other reader receives 32 new bytes. A later reader on the refused owner connects after the book allows the size. Do not rerun it as a new proof.
 - Export, debt retention bounds, and enforcement. Not started. Full feasibility is not accepted.
 
 ## This slice

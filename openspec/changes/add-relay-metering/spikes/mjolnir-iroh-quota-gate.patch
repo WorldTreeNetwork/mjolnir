@@ -1,0 +1,41 @@
+--- a/native/mjolnir_relay/src/iroh_sessions.rs
++++ b/native/mjolnir_relay/src/iroh_sessions.rs
+@@ -108,8 +108,12 @@
+             driver,
+             authorization,
+             mut guard,
++            stats,
+         } = self.admit(connection).await?;
++        // Strong for this run. An admit-local drop leaves a dead weak handle.
++        let gate = moq_net::stats::SessionGate::hold(&stats, &session);
+         self.run(session, driver, &authorization, &mut guard).await;
++        drop(gate);
+         Ok(())
+     }
+ 
+@@ -186,7 +190,8 @@
+                 return Err(AcceptError::from_err(rejection));
+             }
+         };
+-        let publish = publish.with_stats(stats.clone());
++                let gate_stats = stats.clone();
++let publish = publish.with_stats(stats.clone());
+         let serving = serving.with_stats(stats.clone());
+         let (session, driver) = match tokio::time::timeout(
+             moq_transport_iroh::HANDSHAKE_TIMEOUT,
+@@ -224,6 +229,7 @@
+             driver,
+             authorization,
+             guard,
++            stats: gate_stats,
+         })
+     }
+ 
+@@ -304,6 +310,7 @@
+     driver: moq_net::Driver,
+     authorization: Authorization,
+     guard: Guard,
++    stats: moq_net::stats::Session,
+ }
+ 
+ async fn expiry(authorization: &Authorization) {

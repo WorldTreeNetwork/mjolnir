@@ -26,7 +26,7 @@ No WebTransport SETUP. No wire FETCH. No `next_index` movement. No production pa
 ## Still open
 
 - Negotiated datagram transport failure or size rejection across a verified owner reader, plus unaffected traffic. Do not repeat `c6cc42da`.
-- Iroh payload weak-abort, and any negotiated payload profile beyond the accepted lite-06 WebTransport path.
+- Iroh payload weak-abort: landed in [iroh-quota-abort.md](iroh-quota-abort.md). Loopback lite-06. The gate is held for `IrohSessions::run`. A's reader closes `Cancel`. B receives 32 bytes `0xA5`. A reconnects after the book allows the size. Do not rerun it as a new proof.
 - Export, debt retention bounds, and enforcement.
 
 ## Job
