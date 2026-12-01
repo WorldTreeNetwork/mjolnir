@@ -1,5 +1,14 @@
 --- a/rs/moq-net/src/lite/subscriber.rs
 +++ b/rs/moq-net/src/lite/subscriber.rs
+@@ -2963,7 +2963,7 @@
+ 						Poll::Pending => return Poll::Pending,
+ 						Poll::Ready(answered) => answered,
+ 					};
+-					let DatagramState::Subscribe { producer, .. } =
++					let DatagramState::Subscribe { mut producer, .. } =
+ 						std::mem::replace(&mut self.state, DatagramState::Done)
+ 					else {
+ 						unreachable!()
 @@ -2976,9 +2976,13 @@
  							return Poll::Ready(Err(err));
  						}
