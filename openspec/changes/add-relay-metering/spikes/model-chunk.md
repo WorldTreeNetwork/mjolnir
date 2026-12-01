@@ -2,7 +2,7 @@
 
 Review `49945731` accepts `aeb28012`: a displaced datagram route drops its raw queue once, and a held consumer recovers `0xC6` at `3_000_000` MICRO after `pending_drop` / `deadline`. The R3 guard (`506ff8fb`), scale-less delivery (`f2f9601b`), and the timed-queue positives (`73f537b9`, `0924b776`, `49945731`) stay inside those reviews. This is not a full meter, not every R3 schedule, and not a pin move. `mjolnir-rurh.4` stays open.
 
-Fresh review [review328fc3f7](../reviews/review328fc3f7.md) accepts the model-chunk increment at its local ingress seam and corrects this index. Partial FETCH/parked-operation byte cancellation remains open; local producer Drop is not that proof.
+Fresh review [review328fc3f7](../reviews/review328fc3f7.md) accepts the model-chunk increment at its local ingress seam and corrects this index. The successor [reviewed6638ea](../reviews/reviewed6638ea.md) accepts partial FETCH/parked-operation byte cancellation at the scripted lite-06 RequestServe seam; local producer Drop alone is not that proof.
 
 The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e521f1a1`), minus every later accept. They are not a new wishlist.
 
@@ -14,6 +14,8 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 4. Two Writer frame reservations, scripted partial-write tail, and terminal settlement: `a385d657` (`4e68b6f3`). Canonical size-conflict refund and scripted scatter/buffered write-error then Drop: `892a88ce`. Retained Terminal after setup release: `19b47dce` (`8827e8f8`). `write_frames` is test/fuzz-only at this pin and is not a production gate.
 
 5. Local model multi-chunk partial acceptance, over-burst and residue refusal, WrongSize ordering, unfinished producer Drop and subsequent group charge: `328fc3f7`, reviewed in `review328fc3f7.md`. This is a 64-byte frame larger than the 48-byte budget and 20-byte burst, not a multi-segment allocation proof.
+
+6. Partial FETCH cancellation through actual RequestServe<FetchServe>, with injected window/ACK: `ed6638ea`, reviewed in [reviewed6638ea](../reviews/reviewed6638ea.md). Ingress 32 committed, egress 8 settled/24 released, debt 0, one pull open/close, independent subsequent owner 4/4. No real WebTransport SETUP or negotiation run.
 
 ## Source invariants
 
@@ -28,7 +30,6 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 ## Still open
 
 - Negotiated datagram transport failure or size rejection across a verified owner reader, with reservation, commit, release, and unaffected traffic. Do not repeat `c6cc42da`.
-- Partial FETCH byte accounting is the successor in [partial-fetch.md](partial-fetch.md). The local producer Drop in this note is still not that proof.
 - Reachable post-reserve `write_frame` relock failure on external group abort: the next residual. `Handle::abort` / `abort_open` can close the copy while the model lock is released around reserve. `modify` then errors, and the `write_frame` error arm releases the full reserved size once, before store or commit. A later write must not reserve again. The FetchServe harness does not open that relock window. Do not manufacture a private `next_index` race. Canonical size-conflict refund stays a different accepted case.
 - Iroh payload weak-abort, and any negotiated payload profile beyond the accepted lite-06 WebTransport path. A prose preference is not enforcement.
 - Export, debt retention bounds, and enforcement. Not started. Full feasibility is not accepted.
