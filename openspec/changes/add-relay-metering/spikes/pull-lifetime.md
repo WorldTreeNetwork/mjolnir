@@ -18,6 +18,23 @@ Counter boundaries. `sent` increments only after the publisher `send_datagram` r
 - fixture `36e9bf46a4c596d19c55f429587805f874b20c9f6f950abbe0f2340ff4fa6bf0`
 - guard unchanged `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`
 
+## Route scale after the early accept
+
+The instrumented rerun is also `CARGO_STATUS=101`. It is not a pass. `CARGO_BEGIN 2026-12-01T03:52:45Z`, `CARGO_END 2026-12-01T03:54:36Z`, rustc 1.98.1, one offline job, existing `/tmp/moq-hook-target`. Filter `datagram_only_marker_after_relay_stream_teardown`. 0 passed; 1 failed; 14 filtered; 2.03s. Slot released `2026-12-01T03:54:37Z`. Guard still `dc6bdbac847773477724ef40204490ba4b50c418a00ae0bf735007e991ae6c7f`.
+
+`[0xD5]` inserted. After the relay stream teardown, `[0xE1]` was decoded and rejected:
+
+```
+insert_ok id=1 name=tone arm=legacy token=140575353793880 sequence=0 wire_timestamp=0 info_scale=None route_scale=None payload=[213] raw=[1, 0, 0, 213]
+insert    id=1 name=tone arm=legacy token=140575353793880 sequence=1 wire_timestamp=1 info_scale=None route_scale=Some(Timescale::MILLI) payload=[225] raw=[1, 1, 1, 225] error=TimestampMismatch
+```
+
+`213` is `0xD5`. `225` is `0xE1`. The raw prefix is subscribe id, sequence, timestamp, payload. The same producer token served both. Sequence and timestamp stepped from 0 to 1. The route arm stayed `legacy`. Nothing recreated the producer.
+
+`sent: 1` is still only the publisher `send_datagram` Ok. This log also shows the client decoded the body. `dropped` and `unrouted` stayed 0 because `TimestampMismatch` is the insert error, which those counters do not observe. The held consumer's `recv` stayed pending because insert did not put the byte in that producer.
+
+The guard accepts the datagram producer scale-less, with route scale `None`, so a datagram can arrive before the stream track answers. When that subscribe later answers, it re-registers the same producer with the stream track's timescale. Lite-06 reports milliseconds for a scale-less track. The producer info stays `None`, so `Producer::push` refuses the millisecond timestamp. `moq-4a6f52248-datagram-route-scale.patch` is the successor: the re-register uses `producer.info().timescale`. The guard file is not edited. The product pin is not edited. Delivery is not claimed until that successor is run.
+
 ## Datagram-only SubscribeServe guard
 
 Review `ce43705e` accepts the held-query gap in `01bb4b09`. This successor is the R3 guard. `moq-4a6f52248-datagram-guard.patch` applies `-p1` after the frozen resolving-hold patch. `SubscribeServe::datagrams` is the one constructor for the Pending and NotFound fallbacks. It calls `admit_pull` before `poll_info`, `poll_recv`, or `DatagramSend`. `Refused` returns `Error::Unauthorized` and does not build the state. `Held` stays in the state until that request drops. A combined stream subscription still uses `LegacyDatagrams` and does not take a second pull. `HeldDatagrams` is not admitted.

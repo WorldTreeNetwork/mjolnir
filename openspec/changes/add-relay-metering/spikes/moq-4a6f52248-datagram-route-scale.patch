@@ -1,0 +1,14 @@
+--- a/rs/moq-net/src/lite/subscriber.rs
++++ b/rs/moq-net/src/lite/subscriber.rs
+@@ -2976,9 +2976,9 @@
+ 							return Poll::Ready(Err(err));
+ 						}
+ 					};
+-					let info = subscriber.info();
++					let _info = subscriber.info();
+ 					let priority = subscriber.subscription().priority;
+-					self.register_shared(&producer, info.timescale);
++					self.register_shared(&producer, producer.info().timescale);
+ 					self.state = DatagramState::Shared {
+ 						producer,
+ 						subscriber: Box::new(subscriber),
