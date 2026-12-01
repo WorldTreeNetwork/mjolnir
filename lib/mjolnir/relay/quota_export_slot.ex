@@ -72,7 +72,14 @@ defmodule Mjolnir.Relay.QuotaExport.Slot do
 
         receive do
           {:io_result, ^pid, result} ->
-            Process.demonitor(mon, [:flush])
+            # It exits right after answering; wait for that, so the slot
+            # never sees it alive when the next IO is asked for.
+            receive do
+              {:DOWN, ^mon, :process, _, _} -> :ok
+            after
+              max(until - now(), 0) -> Process.demonitor(mon, [:flush])
+            end
+
             result
 
           {:DOWN, ^mon, :process, _, reason} ->
@@ -127,7 +134,20 @@ defmodule Mjolnir.Relay.QuotaExport.Slot do
     {:reply, {:ok, pid}, %{state | pid: pid, ref: ref}}
   end
 
-  # Only the current build may start IO, and only one IO at a time.
+  # Only the current build may start IO, and only one IO at a time. An IO
+  # process that already answered and exited may not have had its DOWN
+  # handled yet (a build makes its configuration read, then its generation
+  # IO): a dead IO process holds nothing.
+  def handle_call({:io, _fun, build} = req, from, %{pid: build, io: io} = state)
+      when io != nil do
+    if Process.alive?(io) do
+      {:reply, {:error, :busy}, state}
+    else
+      Process.demonitor(state.io_ref, [:flush])
+      handle_call(req, from, %{state | io: nil, io_ref: nil})
+    end
+  end
+
   def handle_call({:io, fun, build}, _from, %{pid: build, io: nil} = state) do
     {pid, ref} =
       spawn_monitor(fn ->

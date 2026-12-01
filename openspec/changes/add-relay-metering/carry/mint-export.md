@@ -4,7 +4,7 @@ Spec "Export is a bounded snapshot": the relay **and the mint** each attempt a c
 
 ## Phases
 
-Phase `owner_book` only, decided on each tick from the same `relay.env` the mint reads on each call, through `Quota.config/1`.
+Phase `owner_book` only, decided on each attempt, inside the build, from the same `relay.env` the mint reads on each call, through `Quota.config/1`.
 - **Flag off, `mint_iroh`, another phase, or an invalid configuration:** no snapshot, no generation-file access. The design defers the periodic snapshot for `mint_iroh`.
 - **Quota outcomes:** unchanged. Gates, refunds, clamps, and the `mint_iroh` configuration are not touched.
 
@@ -36,7 +36,7 @@ The parent did not accept the memory gap. They chose:
 
 The representation changed; no quota decision did.
 
-- **Policy, captured once.** Each attempt reads `relay.env` once (`QuotaExport.capture/1`): phase `owner_book` and a valid `Quota.config/1`, or nothing. That one policy drives the copy and the marker.
+- **Policy, captured once.** Each attempt's build reads `relay.env` once, inside the slot (see Lifecycle), and `QuotaExport.phase/1` gives phase `owner_book` with a valid `Quota.config/1`, or `off`. That one policy drives the copy and the marker.
 - **The compact copy (`Quota.export_copy/3`).** One `GenServer.call`.
   - **Size first.** Before any copy work the quota process checks `map_size(owners) <= 4096` (else `:owner_table_overflow`). So the reply is at most 4096 × 144 = 589,824 bytes of rows, fixed before anything is built.
   - **Records.** Each canonical owner becomes one 144-byte record: its 32-byte id, then 14 big-endian u64 fields in `Quota.export_fields/0` order. Records are appended in place into one binary, and the reply carries an exact-size copy of it (`:binary.copy/1`).
@@ -104,7 +104,19 @@ The representation changed; no quota decision did.
   Every wait, including the quota copy call, uses the remaining time. The child's shutdown timeout is 4 s.
 - **Writer lifetime.** On every stop the writer is reaped: an idle writer is told to stop, a writer blocked in an IO request is killed, and any writer still alive at the deadline is killed. A killed writer's request, at most one line, may still be written later by the group leader; nothing else of it remains. A hundred start/stop cycles leave no processes behind.
 
-- **Residual, stated.** The phase read of `relay.env` (raw) runs in the exporter process itself, once per tick and once in `terminate/2`. A filesystem that hangs on `/etc/mjolnir-relay` would block the exporter there, and the mint's own per-request read of the same file. Moving the capture into the build would change when `issued` counts and whether an off phase spawns a process. It is not done here.
+- **The export-side `relay.env` read is bounded (parent decision).** The exporter does no file IO of its own. Each attempt's build first reads `relay.env` (raw) in the slot's never-killed IO process, captures the phase and policy once, and only then copies and encodes under that one policy. So the copy and the marker always agree.
+  - **Counting.** Every requested attempt is counted once in `issued`, also at shutdown, and settles as exactly one of `sent`, a failure, or `off`. A tick during our own build is skipped and is not an attempt.
+  - **Outcomes of the read:**
+    - **Successful:** a missing or unreadable file, another phase, or an invalid configuration is `off`. Nothing else happens: no copy, no generation access.
+    - **Does not return by the deadline:** the attempt fails (`{:config, :io_timeout}`). The slot stays held by the IO process until the read really returns, so later attempts, after an exporter restart too, fail at once and are counted. The process count does not grow, and the 2 s shutdown is not delayed.
+  - **Results are tagged** `{exporter incarnation, attempt}`. Only the attempt in flight is applied. A stale result after a restart, or of an abandoned build, is applied nowhere, so a new policy is never paired with an old copy.
+  - **Test.** `relay.env` is a FIFO with no writer, a real stalled read.
+    - 50 ticks: every attempt fails and is counted; there is one IO process, no process growth, and a mailbox of ≤ 3.
+    - Node file IO and `System.cmd` still complete.
+    - After an exporter kill and restart, attempts fail and are counted, and shutdown takes under 700 ms.
+    - **Recovery** (the read returns, then a real file): the slot frees. The first snapshot has id 1 and `export_failures` 0, and there is exactly one generation record and no temp file.
+  - **Off read from a real file:** the state directory stays empty.
+  - **Out of scope:** the mint's own per-request read of `relay.env` (`Mjolnir.Relay.Mint`) is unchanged. This does not fix a filesystem stall on the mint request path.
 
 ## Output (narrowed claim)
 

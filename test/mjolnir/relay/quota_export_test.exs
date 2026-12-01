@@ -183,7 +183,8 @@ defmodule Mjolnir.Relay.QuotaExportTest do
       {sink, lines} = sink()
       ex = exporter(q, sink, ctx, env: env)
       stats = run(ex)
-      assert stats.issued == 0 and stats.failures == 0
+      # One requested attempt, read successfully, off: nothing else.
+      assert stats.issued == 1 and stats.off == 1 and stats.failures == 0 and stats.sent == 0
       assert lines.() == []
     end
 
@@ -529,10 +530,10 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     {sink, lines} = sink()
     # mint_iroh numbers pass Quota.config but the phase is not owner_book.
     ex = exporter(q, sink, ctx, env: env("mint_iroh"))
-    assert run(ex).issued == 0
+    assert %{issued: 1, off: 1, sent: 0, failures: 0} = run(ex)
     assert lines.() == []
-    assert QuotaExport.capture(env: env("mint_iroh")) == :off
-    assert {:ok, %{per_min: 120}} = QuotaExport.capture(env: env())
+    assert QuotaExport.phase(env("mint_iroh")) == :off
+    assert {:ok, %{per_min: 120}} = QuotaExport.phase(env())
   end
 
   test "R5: a counter beyond u64 fails the snapshot once instead of saturating", ctx do
@@ -1169,6 +1170,104 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     ex2 = exporter(q, sink, ctx, slot: s)
     assert %{sent: 1} = run(ex2)
     assert [_] = assemble(lines.())
+  end
+
+  # -- parent decision: the export-side relay.env read is bounded --------------
+
+  defp env_text(map), do: Enum.map_join(map, "", fn {k, v} -> "#{k}=#{v}\n" end)
+
+  test "config read from a real file: off reads nothing else, owner_book exports", ctx do
+    path = Path.join(ctx.tmp_dir, "relay.env")
+    File.write!(path, env_text(env("mint_iroh")))
+    state_dir = Path.join(ctx.tmp_dir, "state") |> tap(&File.mkdir_p!/1)
+    q = quota()
+    {sink, lines} = sink()
+    ex = exporter(q, sink, ctx, env: nil, env_path: path, state_dir: state_dir)
+    assert %{issued: 1, off: 1, sent: 0, failures: 0} = run(ex)
+    assert File.ls!(state_dir) == [] and lines.() == []
+    # A missing file is a successful read of nothing: off.
+    File.rm!(path)
+    assert %{issued: 2, off: 2, failures: 0} = run(ex)
+    File.write!(path, env_text(env()))
+    assert %{issued: 3, sent: 1, failures: 0} = run(ex)
+    assert [%{snapshot_id: 1}] = assemble(lines.())
+    assert File.ls!(state_dir) == ["quota-generation"]
+  end
+
+  test "config read stall: bounded ticks, restart and shutdown; node file IO goes on; clean recovery",
+       ctx do
+    fifo = Path.join(ctx.tmp_dir, "relay.env")
+    {_, 0} = System.cmd("mkfifo", [fifo])
+    unblock = fn -> System.cmd("sh", ["-c", "exec 3<>\"$1\"; exec 3>&-", "sh", fifo]) end
+    on_exit(unblock)
+    state_dir = Path.join(ctx.tmp_dir, "state") |> tap(&File.mkdir_p!/1)
+    q = quota()
+    s = slot()
+    {sink, lines} = sink()
+    opts = [slot: s, env: nil, env_path: fifo, state_dir: state_dir, final_deadline: 300]
+    ex = exporter(q, sink, ctx, [snapshot_deadline: 150] ++ opts)
+
+    # The read blocks in a real dirty IO call (open of a FIFO with no writer).
+    :ok = QuotaExport.tick(ex)
+    assert wait_until(fn -> QuotaExport.Slot.occupant(s).io != nil end)
+    io = QuotaExport.Slot.occupant(s).io
+    before = length(Process.list())
+
+    for _ <- 1..50 do
+      :ok = QuotaExport.tick(ex)
+      Process.sleep(5)
+    end
+
+    assert wait_until(fn -> not QuotaExport.stats(ex).building end, 1_000)
+    stats = QuotaExport.stats(ex)
+    assert stats.issued >= 2 and stats.failures == stats.issued
+    assert stats.sent == 0 and stats.off == 0
+    assert QuotaExport.Slot.occupant(s).io == io and Process.alive?(io)
+    assert length(Process.list()) - before <= 1
+    assert {:message_queue_len, n} = Process.info(ex, :message_queue_len)
+    assert n <= 3
+
+    # The rest of the node's file IO is not held by it.
+    probe = Path.join(ctx.tmp_dir, "probe")
+
+    {t, _} =
+      :timer.tc(fn ->
+        File.write!(probe, "x")
+        "x" = File.read!(probe)
+        _ = File.ls!(ctx.tmp_dir)
+        {_, 0} = System.cmd("true", [])
+      end)
+
+    assert t < 1_000_000, "node file IO took #{t} us"
+
+    # Exporter crash and restart: the slot is still held; attempts fail, counted.
+    Process.exit(ex, :kill)
+    ex2 = exporter(q, sink, ctx, [snapshot_deadline: 150] ++ opts)
+    assert %{issued: 1, failures: 1, sent: 0} = run(ex2)
+    # Shutdown (with its final attempt) returns by its deadline.
+    started = System.monotonic_time(:millisecond)
+    GenServer.stop(ex2, :shutdown, 5_000)
+    assert System.monotonic_time(:millisecond) - started < 700
+    assert QuotaExport.Slot.occupant(s).io == io
+    assert lines.() == [] and File.ls!(state_dir) == []
+
+    # The read returns: the IO process ends, the slot frees. Its stale result
+    # went to a build that is gone and is applied nowhere.
+    unblock.()
+    assert wait_until(fn -> QuotaExport.Slot.occupant(s) == %{build: nil, io: nil} end, 3_000)
+    File.rm!(fifo)
+    File.write!(fifo, env_text(env()))
+    {sink3, lines3} = sink()
+    ex3 = exporter(q, sink3, ctx, opts)
+    assert %{issued: 1, sent: 1, failures: 0, off: 0} = run(ex3)
+    # No copy ever ran during the stall: the first snapshot id is 1; one
+    # generation record, no temp files; this exporter's failures start at 0.
+    [snapshot] = assemble(lines3.())
+    assert snapshot.snapshot_id == 1 and snapshot.complete["export_failures"] == 0
+    assert File.ls!(state_dir) == ["quota-generation"]
+
+    assert File.read!(Path.join(state_dir, "quota-generation")) ==
+             "#{snapshot.process_generation}\n"
   end
 
   defp feed_all(lines) do

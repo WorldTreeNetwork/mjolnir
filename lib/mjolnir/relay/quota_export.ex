@@ -3,9 +3,12 @@ defmodule Mjolnir.Relay.QuotaExport do
   Mint quota snapshot, phase `owner_book` only. Design:
   `openspec/changes/add-relay-metering/carry/mint-export.md`.
 
-  An event-driven process. Each tick captures the phase and policy once from
-  `relay.env`, then asks `QuotaExport.Slot` to run the build (compact quota
-  copy, generation, encode) under one whole-snapshot deadline. The slot holds
+  An event-driven process. Each requested attempt is counted once (`issued`)
+  and ends in exactly one of `sent`, `failures` or `off`. It asks
+  `QuotaExport.Slot` to run the build under one whole-snapshot deadline: read
+  `relay.env` (raw, in the slot's never-killed IO process) and capture the
+  phase and policy once, then the compact quota copy, generation and encode
+  under that one policy. This process does no file IO of its own. The slot holds
   at most one build process system-wide, until that process is really gone.
   Lines go one at a time to a single writer process; each line has its own
   timeout, so this process never blocks and handles shutdown at any point. At
@@ -93,7 +96,12 @@ defmodule Mjolnir.Relay.QuotaExport do
     )
   end
 
-  @doc "Counters: `%{failures:, sent:, issued:, pending:, writer_busy:, building:, transmitting:}`. `issued` counts started attempts."
+  @doc """
+  Counters: `%{issued:, sent:, failures:, off:, pending:, writer_busy:, building:,
+  transmitting:}`. `issued` counts requested attempts (a tick during our own
+  build is skipped and not requested); each settles once as `sent`, a failure,
+  or `off` (the configuration was read and is not `owner_book`, or invalid).
+  """
   def stats(server \\ __MODULE__), do: GenServer.call(server, :stats)
 
   @doc """
@@ -139,6 +147,9 @@ defmodule Mjolnir.Relay.QuotaExport do
       # %{snapshot:, lines:, ref:, timer:, until:} while a snapshot is being written.
       current: nil,
       issued: 0,
+      off: 0,
+      # Tags build results: {this exporter incarnation, attempt number}.
+      incarnation: make_ref(),
       failures: 0,
       sent: 0,
       # {process_nonce, generation | :failed}, the ordering hint for one nonce
@@ -162,21 +173,15 @@ defmodule Mjolnir.Relay.QuotaExport do
     collect({:noreply, start_build(state)})
   end
 
-  def handle_info({:build_result, pid, result}, %{building: %{pid: pid} = b} = state) do
+  # Only the result of the attempt in flight, tagged with this exporter's
+  # incarnation and attempt number, is applied.
+  def handle_info(
+        {:build_result, pid, {tag, result}},
+        %{building: %{pid: pid, tag: tag} = b} = state
+      ) do
     Process.demonitor(b.mon, [:flush])
     Process.cancel_timer(b.timer)
-    state = %{state | building: nil}
-
-    state =
-      case result do
-        {:ok, snapshot, generation} ->
-          state |> Map.put(:generation, generation) |> enqueue(snapshot) |> pump()
-
-        {:error, _reason, generation} ->
-          fail(%{state | generation: generation})
-      end
-
-    collect({:noreply, state})
+    collect({:noreply, apply_result(%{state | building: nil}, result)})
   end
 
   def handle_info({:build_timeout, mon}, %{building: %{mon: mon} = b} = state) do
@@ -240,15 +245,9 @@ defmodule Mjolnir.Relay.QuotaExport do
 
     state =
       if state.busy == nil and remaining(until) > 0 do
-        case capture(state.opts) do
-          {:ok, cfg} ->
-            case build_now(state, cfg, until) do
-              {:ok, snapshot, state} -> finish_sync(enqueue(state, snapshot), until)
-              {:error, state} -> state
-            end
-
-          :off ->
-            state
+        case build_now(state, until) do
+          {:ok, snapshot, state} -> finish_sync(enqueue(state, snapshot), until)
+          {:done, state} -> state
         end
       else
         state
@@ -263,6 +262,7 @@ defmodule Mjolnir.Relay.QuotaExport do
       failures: state.failures,
       sent: state.sent,
       issued: state.issued,
+      off: state.off,
       pending: :queue.len(state.pending),
       writer_busy: state.busy != nil,
       building: state.building != nil,
@@ -272,22 +272,14 @@ defmodule Mjolnir.Relay.QuotaExport do
 
   # -- phase -----------------------------------------------------------------
 
-  # The phase and policy, read once per attempt.
+  # Phase and policy from one configuration map: `{:ok, cfg}` or `:off`.
   @doc false
-  def capture(opts) do
-    with {:ok, env} <- current_env(opts),
-         true <- owner_book?(env),
+  def phase(env) when is_map(env) do
+    with true <- owner_book?(env),
          {:ok, cfg} <- Quota.config(env) do
       {:ok, cfg}
     else
       _ -> :off
-    end
-  end
-
-  defp current_env(opts) do
-    case Keyword.get(opts, :env) do
-      env when is_map(env) -> {:ok, env}
-      nil -> read_env(opts[:env_path])
     end
   end
 
@@ -346,66 +338,76 @@ defmodule Mjolnir.Relay.QuotaExport do
 
   defp fail(state), do: %{state | failures: state.failures + 1}
 
-  # One build of ours at a time; a tick during it is skipped. A tick while the
-  # slot is still held by an abandoned build fails and is counted.
+  # One build of ours at a time; a tick during it is skipped (not an attempt).
+  # Every other tick is one attempt, counted at once; if the slot is still held
+  # (an abandoned build, or IO that has not returned) it fails and is counted.
   defp start_build(%{building: b} = state) when b != nil, do: state
 
   defp start_build(state) do
-    case capture(state.opts) do
-      {:ok, cfg} ->
-        until = deadline(state.opts[:snapshot_deadline])
-        state = %{state | issued: state.issued + 1}
+    until = deadline(state.opts[:snapshot_deadline])
+    {tag, state} = next_attempt(state)
 
-        case launch(state, cfg, until) do
-          {:ok, pid, mon} ->
-            timer = Process.send_after(self(), {:build_timeout, mon}, remaining(until))
-            %{state | building: %{pid: pid, mon: mon, timer: timer}}
+    case launch(state, tag, until) do
+      {:ok, pid, mon} ->
+        timer = Process.send_after(self(), {:build_timeout, mon}, remaining(until))
+        %{state | building: %{pid: pid, mon: mon, timer: timer, tag: tag}}
 
-          {:error, _} ->
-            fail(state)
-        end
-
-      :off ->
-        state
+      {:error, _} ->
+        fail(state)
     end
   end
+
+  defp next_attempt(state) do
+    n = state.issued + 1
+    {{state.incarnation, n}, %{state | issued: n}}
+  end
+
+  defp apply_result(state, {:ok, snapshot, generation}),
+    do: state |> Map.put(:generation, generation) |> enqueue(snapshot) |> pump()
+
+  defp apply_result(state, {:off, _generation}), do: %{state | off: state.off + 1}
+
+  defp apply_result(state, {:error, _reason, generation}),
+    do: fail(%{state | generation: generation})
 
   # Synchronous build for `terminate/2`, bounded by `until`. A build still
   # running at the deadline is abandoned, never awaited.
-  defp build_now(state, cfg, until) do
-    state = %{state | issued: state.issued + 1}
+  defp build_now(state, until) do
+    {tag, state} = next_attempt(state)
 
-    case launch(state, cfg, until) do
+    case launch(state, tag, until) do
       {:ok, pid, mon} ->
         receive do
-          {:build_result, ^pid, {:ok, snapshot, generation}} ->
+          {:build_result, ^pid, {^tag, {:ok, snapshot, generation}}} ->
             Process.demonitor(mon, [:flush])
             {:ok, snapshot, %{state | generation: generation}}
 
-          {:build_result, ^pid, {:error, _, generation}} ->
+          {:build_result, ^pid, {^tag, result}} ->
             Process.demonitor(mon, [:flush])
-            {:error, fail(%{state | generation: generation})}
+            {:done, apply_result(state, result)}
 
           {:DOWN, ^mon, :process, _, _} ->
-            {:error, fail(state)}
+            {:done, fail(state)}
         after
           remaining(until) ->
             abandon(%{pid: pid, mon: mon, timer: nil})
-            {:error, fail(state)}
+            {:done, fail(state)}
         end
 
       {:error, _} ->
-        {:error, fail(state)}
+        {:done, fail(state)}
     end
   end
 
-  defp launch(state, cfg, until) do
+  defp launch(state, tag, until) do
     input = %{
+      tag: tag,
+      env: Keyword.get(state.opts, :env),
+      env_path: state.opts[:env_path],
       quota: state.opts[:quota],
       state_dir: state.opts[:state_dir],
       dir_sync: Keyword.get(state.opts, :dir_sync, &sync_dir/1),
       slot: state.opts[:slot],
-      cfg: cfg,
       until: until,
       failures: state.failures,
       generation: state.generation
@@ -417,7 +419,7 @@ defmodule Mjolnir.Relay.QuotaExport do
          {:ok, pid} <-
            Slot.run(
              state.opts[:slot],
-             fn -> build(input) end,
+             fn -> {input.tag, build(input)} end,
              state.opts[:build_heap_words],
              wait
            ) do
@@ -437,9 +439,35 @@ defmodule Mjolnir.Relay.QuotaExport do
     :ok
   end
 
-  # Runs in the slot's build process: copy, generation, encode. Returns the
-  # generation latch too.
+  # Runs in the slot's build process: configuration, copy, generation, encode,
+  # all under one captured policy. Returns the generation latch too.
   defp build(input) do
+    case configuration(input) do
+      {:ok, cfg} -> build_with(Map.put(input, :cfg, cfg))
+      :off -> {:off, input.generation}
+      {:error, reason} -> {:error, {:config, reason}, input.generation}
+    end
+  end
+
+  # The phase and policy for this attempt, read once. The file read is raw and
+  # runs in the slot's IO process: a hung filesystem holds that process (and
+  # the slot) until the read returns, never this build past its deadline,
+  # never the exporter, never the node's file server. A missing or unreadable
+  # file is a successful read of nothing: off. Only a read that does not
+  # return in time is a failure.
+  defp configuration(%{env: env}) when is_map(env), do: phase(env)
+
+  defp configuration(input) do
+    path = input.env_path
+
+    case Slot.io(input.slot, fn -> read_env(path) end, input.until) do
+      {:ok, env} -> phase(env)
+      {:error, :no_env} -> :off
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp build_with(input) do
     with {:ok, copy} <- copy(input),
          {:ok, generation, latch} <-
            generation(input.generation, copy.process_nonce, input) do
