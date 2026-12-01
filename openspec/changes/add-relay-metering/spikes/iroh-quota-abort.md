@@ -18,7 +18,7 @@ No WebTransport payload path. Datagram handoff is [datagram-compose.md](datagram
 
 ## Still open
 
-- WebTransport datagram injection composition is narrowly accepted in [review02c7682f](../reviews/review02c7682f.md). Iroh composition and tagged handoff attribution remain finite carry-ins; no full matrix acceptance or Phase C implementation authorization. Preserve `c6cc42da`.
+- Iroh datagram composition and the handoff trace are recorded in [datagram-compose-iroh.md](datagram-compose-iroh.md). Pre-send injection, not an adapter Err. Phase C is not started.
 - Export, debt retention bounds, and enforcement. Phase C. Not started.
 
 ## Job

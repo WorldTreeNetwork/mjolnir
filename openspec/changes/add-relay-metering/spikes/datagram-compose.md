@@ -1,6 +1,6 @@
 # Negotiated datagram handoff
 
-Review `f7cad0d1` accepts the Iroh reader abort in `8e1c1600`. This row is narrowly accepted by [review02c7682f](../reviews/review02c7682f.md) as a WebTransport composition with a labeled pre-send injection: a real negotiated moq-lite-06 relay, one verified owner, known-N ingress, then an injected release before the reader transport call. Iroh composition and handoff attribution remain finite evidence gaps before full matrix acceptance. It does not repeat the scripted `DatagramSend` unit `c6cc42da` / `c1742201`. Pin `4a6f52248` is unchanged. The 28 frozen moq patches and the accepted Iroh gate `75f9b4951ace18acc3ac0161604490a045b455b75058435e5a588deb5ef05d2b` stay byte-identical.
+Review `f7cad0d1` accepts the Iroh reader abort in `8e1c1600`. This row is narrowly accepted by [review02c7682f](../reviews/review02c7682f.md) as a WebTransport composition with a labeled pre-send injection: a real negotiated moq-lite-06 relay, one verified owner, known-N ingress, then an injected release before the reader transport call. Iroh composition and handoff attribution are recorded in [datagram-compose-iroh.md](datagram-compose-iroh.md). It does not repeat the scripted `DatagramSend` unit `c6cc42da` / `c1742201`. Pin `4a6f52248` is unchanged. The 28 frozen moq patches and the accepted Iroh gate `75f9b4951ace18acc3ac0161604490a045b455b75058435e5a588deb5ef05d2b` stay byte-identical.
 
 ## What the fixture drives
 

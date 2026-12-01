@@ -35,8 +35,7 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 
 ## Still open
 
-- Finite carry-ins: one targeted Iroh datagram composition and tagged handoff attribution, as bounded by [review02c7682f](../reviews/review02c7682f.md). Three process-wide construction ids do not establish a leak or an idle sender. Preserve the accepted WT injection and scripted `c6cc42da` rows. Phase C planning is ready; full feasibility acceptance and implementation authorization are not supplied.
-- Export, debt retention bounds, and enforcement. Phase C. Not started. Full feasibility is not accepted.
+- Iroh datagram composition and the handoff trace are recorded in [datagram-compose-iroh.md](datagram-compose-iroh.md). Id 1 is the untracked publisher send. Ids 2 and 3 are the tracked relay permits, one release and one commit. Not an Iroh transport Err. Phase C is not started. Full feasibility acceptance is a review.
 
 ## This slice
 
