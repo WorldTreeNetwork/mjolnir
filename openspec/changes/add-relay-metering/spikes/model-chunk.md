@@ -2,14 +2,18 @@
 
 Review `49945731` accepts `aeb28012`: a displaced datagram route drops its raw queue once, and a held consumer recovers `0xC6` at `3_000_000` MICRO after `pending_drop` / `deadline`. The R3 guard (`506ff8fb`), scale-less delivery (`f2f9601b`), and the timed-queue positives (`73f537b9`, `0924b776`, `49945731`) stay inside those reviews. This is not a full meter, not every R3 schedule, and not a pin move. `mjolnir-rurh.4` stays open.
 
+Fresh review [review328fc3f7](../reviews/review328fc3f7.md) accepts the model-chunk increment at its local ingress seam and corrects this index. Partial FETCH/parked-operation byte cancellation remains open; local producer Drop is not that proof.
+
 The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e521f1a1`), minus every later accept. They are not a new wishlist.
 
 ## Closed inside the recorded seams
 
 1. Verified account composition. Full 32-byte owner table `8390c00d`. Full-owner WebTransport ingress `d8c0f593` of `098d0365`. Same book is not a quota ledger.
-2. Pull and refusal lifetime. Pull slot `f03bbb40`, historical refusal `9efab972`, gate `1819530c`, proof `e069c4cc`, resolving hold `389c2942` (`ce43705e` accepts the held query only), datagram guard `dc6bdbac` (`506ff8fb`), scale-less marker, post-answer MICRO, early provisional queue, and replacement plus deadline recovery. Payload-quota weak abort on negotiated lite-06 WebTransport is `e56a78ea` (`d3baa693`). Do not rerun it.
+2. Accepted pull occupancy and refusal lifetime seams (not partial-FETCH cancellation byte accounting). Pull slot `f03bbb40`, historical refusal `9efab972`, gate `1819530c`, proof `e069c4cc`, resolving hold `389c2942` (`ce43705e` accepts the held query only), datagram guard `dc6bdbac` (`506ff8fb`), scale-less marker, post-answer MICRO, early provisional queue, and replacement plus deadline recovery. Payload-quota weak abort on negotiated lite-06 WebTransport is `e56a78ea` (`d3baa693`). Do not rerun it.
 3. Direct scripted datagram size rejection and injected send-Err, with an unaffected scripted reader: `c6cc42da` (`c1742201`). Not a negotiated composition.
 4. Two Writer frame reservations, scripted partial-write tail, and terminal settlement: `a385d657` (`4e68b6f3`). Canonical size-conflict refund and scripted scatter/buffered write-error then Drop: `892a88ce`. Retained Terminal after setup release: `19b47dce` (`8827e8f8`). `write_frames` is test/fuzz-only at this pin and is not a production gate.
+
+5. Local model multi-chunk partial acceptance, over-burst and residue refusal, WrongSize ordering, unfinished producer Drop and subsequent group charge: `328fc3f7`, reviewed in `review328fc3f7.md`. This is a 64-byte frame larger than the 48-byte budget and 20-byte burst, not a multi-segment allocation proof.
 
 ## Source invariants
 
@@ -18,13 +22,14 @@ The rows below are the finite list from review `8827e8f8` of `bbe809e6` (and `e5
 - Ledger `deny_over` runs before `open`. A chunk with `len > deny_over` is over-burst even when `len <= residue`. A chunk with `len <= deny_over` and `len > residue` is exhaustion. `len > deny_over` is strict, so a chunk equal to the burst is not over-burst.
 - `Book::refill` can raise residue without retiring `committed_total`. `assert_settled_books` then fails because it still counts those commits against the cap. This slice does not refill.
 - Dropping an unfinished `frame::Producer` aborts that group with `Error::Dropped` (`cancel_on_drop` is false). It does not walk the meter. Committed chunks stay committed. The unwritten declared tail was never a permit, so release stays 0 and debt stays 0. That is not the Writer path, where a reserved frame releases its unwritten tail and parks the written prefix.
-- The post-reserve `write_frame` relock returns `Error::Cancel` when `next_index` moved or the group already finished. One producer holds the open frame, so this process cannot move that index. The arm is real and unreached. It is not the accepted canonical size-conflict refund, and it is not `fail_next_chunk`.
+- In `group::Producer::write_frame`, the changed-index/finished conditional after successful relock is defensive under the current ownership invariant: the non-Clone Producer exclusively writes its own GroupState; shared-content producers have separate GroupStates, not shared next_index/outcome. Only that Producer advances next_index or finishes that copy. An abortable Handle can nevertheless close that state during reserve; this takes the preceding `modify` error/refund arm. The conditional needs no artificial race. The reachable abort-between-reserve-and-relock refund remains an unexercised branch, distinct from accepted canonical size conflict and `fail_next_chunk`. See the review for source references.
 - Queue `Ok` while a datagram is dropped is still not `Err` and not a refund. `sent == 1` is still the publisher send, not a client delivery.
 
 ## Still open
 
 - Negotiated datagram transport failure or size rejection across a verified owner reader, with reservation, commit, release, and unaffected traffic. Do not repeat `c6cc42da`.
-- The single-threaded post-reserve relock (`next_index` changed, or the group finished between the two locks). Not reachable from one producer without a new seam.
+- Actual partial FETCH / parked-operation cancellation with byte accounting beyond accepted occupancy: observe the operation pending after a known prefix, cancel its real owner, and account for committed/settled, outstanding, released and debt bytes without double refund. The local untagged read returning Pending followed by producer Drop does not cancel a FETCH or parked transport writer. A focused proof or a complete ownership/lifecycle invariant may discharge an equivalent boundary; no new protocol or exhaustive schedule matrix is required.
+- Reachable post-reserve `write_frame` relock failure on external group abort: retain one controlled once-only refund proof with no commit/store, or a complete existing-proof equivalence. Do not manufacture changed-index/finished concurrency contrary to the per-copy ownership invariant above.
 - Iroh payload weak-abort, and any negotiated payload profile beyond the accepted lite-06 WebTransport path. A prose preference is not enforcement.
 - Export, debt retention bounds, and enforcement. Not started. Full feasibility is not accepted.
 
@@ -52,7 +57,9 @@ Framework `dorje@100.121.90.25`. rustc 1.98.1. `CARGO_BUILD_JOBS=1`. `--offline`
 
 - `2026-12-01T05:21:07Z`–`05:21:15Z` `CARGO_STATUS=101`. `Poll<Result<Option<Consumer>, Error>>` is not `Debug`.
 - `2026-12-01T05:22:05Z` `CARGO_STATUS=101`. A refill made residue + committed exceed the cap (`48` vs `80`). The assertion was not weakened. The refill was removed.
-- `2026-12-01T05:23:11Z`–`05:23:15Z` `CARGO_STATUS=0`. `model_chunk` printed `committed=44 released=0 parked_tail_unreserved=24`.
+- Builder-reported, not independently rerun: `2026-12-01T05:23:11Z`–`05:23:15Z` `CARGO_STATUS=0`. The `cargo run` binary `model_chunk` printed `committed=44 released=0 parked_tail_unreserved=24`.
+
+This is a binary assertion run, not a test-harness pass count. Exact source and clean-apply recipe are recorded in [the review](../reviews/review328fc3f7.md).
 
 `/tmp/moq-admit` and `/tmp/moq-model-base` were removed. The target directory stayed. The laptop driver applies this patch after route-replace; its filter is still the six datagram tests, which do not enable `hook-spike`.
 
