@@ -355,7 +355,7 @@ fn assembler_rejects_malformed_shapes_and_fields() {
     let cases: Vec<(&str, Vec<Vec<u8>>, Reject)> = vec![
         ("owners not an array", vec![line(",\"owners\":\"lost\",\"rooms\":false}"), end(0, 0)], Reject::Schema),
         ("missing rooms", vec![line(",\"owners\":[1]}"), end(0, 0)], Reject::Schema),
-        ("missing rooms with valid owner", vec![line(&format!(",\"owners\":[{good_owner}]}}")), end(1, 0)], Reject::Shape),
+        ("missing rooms with valid owner", vec![line(&format!(",\"owners\":[{good_owner}]}}")), end(1, 0)], Reject::Schema),
         ("empty batch", vec![line(",\"owners\":[],\"rooms\":[]}"), end(0, 0)], Reject::Shape),
         ("non-object entries", vec![line(",\"owners\":[1,2,3],\"rooms\":[]}"), end(3, 0)], Reject::Schema),
         ("extra field", vec![line(&format!(",\"owners\":[{good_owner}],\"rooms\":[],\"extra\":1}}")), end(1, 0)], Reject::Schema),
@@ -374,7 +374,7 @@ fn assembler_rejects_malformed_shapes_and_fields() {
         (
             "payload on the marker",
             vec![line(&format!(",\"owners\":[{good_owner}],\"rooms\":[]}}")), format!("{},\"owners\":[]{}", header(1, 2), marker(1, 0)).into_bytes()],
-            Reject::Shape,
+            Reject::Schema,
         ),
         ("marker early", vec![format!("{}{}", header(0, 2), marker(0, 0)).into_bytes()], Reject::Shape),
         (
@@ -634,11 +634,11 @@ fn export_and_log_lines_never_interleave() {
 /// shows only whole lines and the in-band drop report.
 #[test]
 fn blocked_export_never_stalls_logging_or_async_workers() {
-    let spawned_before = WRITERS_SPAWNED.load(Ordering::SeqCst);
+    let spawned_before = writers_spawned();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let (read, write) = pipe();
     let out = LineOut::spawn(Box::new(FdSink::new(std::os::fd::AsRawFd::as_raw_fd(&write)))).unwrap();
-    let subscriber = tracing_subscriber::fmt().with_writer(LogWriter::new(Arc::clone(&out))).finish();
+    let subscriber = log_subscriber(Arc::clone(&out));
     let _default = tracing::subscriber::set_default(subscriber);
     let exporter = runtime.block_on(async {
         Exporter::start(enforcer_with(600), Arc::clone(&out), Duration::from_secs(3600), Duration::from_millis(100))
@@ -691,7 +691,7 @@ fn blocked_export_never_stalls_logging_or_async_workers() {
     assert!(second_took < Duration::from_millis(400), "second export took {second_took:?}");
     assert!(shutdown_took < Duration::from_millis(400), "shutdown took {shutdown_took:?}");
     assert!(dropped > 0, "the log queue never filled");
-    assert_eq!(WRITERS_SPAWNED.load(Ordering::SeqCst) - spawned_before, 1, "a second writer was started");
+    assert_eq!(writers_spawned() - spawned_before, 1, "a second writer was started");
     // Drain: everything that reached the pipe is whole lines.
     let reader = std::thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -822,4 +822,130 @@ fn blocked_writer_never_holds_shutdown_or_runtime_drop() {
     let started = StdInstant::now();
     drop(runtime);
     assert!(started.elapsed() < Duration::from_millis(500), "runtime drop waited {:?}", started.elapsed());
+}
+
+/// A sink that blocks every write until released.
+struct Gate {
+    open: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    lines: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Sink for Gate {
+    fn write_line(&mut self, line: &[u8]) -> io::Result<()> {
+        let (lock, cvar) = &*self.open;
+        let mut open = lock.lock().unwrap();
+        while !*open {
+            open = cvar.wait(open).unwrap();
+        }
+        self.lines.lock().unwrap().push(line.to_vec());
+        Ok(())
+    }
+}
+
+fn gate() -> (Box<dyn Sink>, Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>, Arc<Mutex<Vec<Vec<u8>>>>) {
+    let open = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    (Box::new(Gate { open: Arc::clone(&open), lines: Arc::clone(&lines) }), open, lines)
+}
+
+fn release(open: &(std::sync::Mutex<bool>, std::sync::Condvar)) {
+    *open.0.lock().unwrap() = true;
+    open.1.notify_all();
+}
+
+/// Review c3917748 R2: an export cancelled while it waits for a queue slot
+/// (every slot holds a log line) frees the export slot; once the logs drain a
+/// new export is written. No second writer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn export_cancelled_before_enqueue_frees_its_slot() {
+    let spawned = writers_spawned();
+    let (sink, open, lines) = gate();
+    let out = LineOut::spawn(sink).unwrap();
+    // The writer takes one entry and blocks on it; fill every other slot.
+    for n in 0..(LINE_SLOTS + 8) {
+        out.log(format!("log {n}\n").into_bytes());
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(out.log_counts().dropped_at_offer > 0, "the queue never filled");
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(50),
+        out.export(b"first export\n".to_vec(), Instant::now() + Duration::from_secs(10)),
+    )
+    .await;
+    assert!(cancelled.is_err(), "the export should still be waiting for a slot");
+    assert!(!out.export_busy(), "a cancelled export kept the slot");
+    release(&open);
+    assert!(out.flush(Duration::from_secs(5)));
+    assert_eq!(out.export(b"second export\n".to_vec(), Instant::now() + Duration::from_secs(2)).await, Sent::Written);
+    assert!(!out.export_busy());
+    let written = lines.lock().unwrap();
+    assert!(written.iter().any(|l| l == b"second export\n"));
+    assert!(!written.iter().any(|l| l == b"first export\n"), "a cancelled-before-enqueue line was written");
+    assert_eq!(writers_spawned() - spawned, 1);
+}
+
+/// An export cancelled after it was queued: the writer still owns the slot and
+/// writes that line whole; a newer request waits for it instead of starting a
+/// second write; the old acknowledgement does not free the newer request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn export_cancelled_in_flight_keeps_the_writer_owner() {
+    let (sink, open, lines) = gate();
+    let out = LineOut::spawn(sink).unwrap();
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(50),
+        out.export(b"in flight\n".to_vec(), Instant::now() + Duration::from_secs(10)),
+    )
+    .await;
+    assert!(cancelled.is_err());
+    assert!(out.export_busy(), "the writer owns the queued line");
+    // A newer request cannot take the slot while the old line is unwritten.
+    assert_eq!(out.export(b"too soon\n".to_vec(), Instant::now() + Duration::from_millis(50)).await, Sent::Late);
+    let out2 = Arc::clone(&out);
+    let newer = tokio::spawn(async move { out2.export(b"newer\n".to_vec(), Instant::now() + Duration::from_secs(5)).await });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    release(&open);
+    assert_eq!(newer.await.unwrap(), Sent::Written);
+    assert!(out.flush(Duration::from_secs(2)));
+    assert!(!out.export_busy());
+    let written = lines.lock().unwrap().clone();
+    assert_eq!(written, vec![b"in flight\n".to_vec(), b"newer\n".to_vec()]);
+}
+
+/// Review c3917748 R2: every log line is written, dropped at offer, or lost
+/// after acceptance, exactly once; the byte reservation never underflows.
+#[test]
+fn log_loss_accounting_is_exact_and_saturating() {
+    let (sink, lines) = collect(Duration::ZERO, Some(1));
+    let out = LineOut::spawn(sink).unwrap();
+    for n in 0..5 {
+        out.log(format!("line {n}\n").into_bytes());
+    }
+    assert!(out.flush(Duration::from_secs(2)));
+    assert!(out.broken());
+    let counts = out.log_counts();
+    assert_eq!(counts.accepted, 5);
+    assert_eq!(counts.written, 1);
+    assert_eq!(counts.lost_after_accept, 4, "{counts:?}");
+    assert_eq!(out.queued_log_bytes(), 0);
+    // After the break: refused at offer, no reservation, no underflow.
+    out.log(b"late\n".to_vec());
+    let counts = out.log_counts();
+    assert_eq!((counts.accepted, counts.dropped_at_offer), (5, 1));
+    assert_eq!(out.queued_log_bytes(), 0);
+    assert_eq!(out.dropped(), 5);
+    assert_eq!(lines.lock().unwrap().len(), 1);
+    // Saturation, not wrap.
+    out.shared.dropped_at_offer.store(u64::MAX, Ordering::SeqCst);
+    out.log(b"more\n".to_vec());
+    assert_eq!(out.log_counts().dropped_at_offer, u64::MAX);
+    assert_eq!(out.dropped(), u64::MAX);
+    // Capacity, not length, is reserved: a line whose buffer is larger than the
+    // queue is dropped at offer even if its text is short.
+    let (sink, _) = collect(Duration::ZERO, None);
+    let fresh = LineOut::spawn(sink).unwrap();
+    let mut wide = Vec::with_capacity(LOG_QUEUE_BYTES + 1);
+    wide.extend_from_slice(b"x\n");
+    fresh.log(wide);
+    assert_eq!(fresh.log_counts().dropped_at_offer, 1);
+    assert_eq!(fresh.queued_log_bytes(), 0);
 }

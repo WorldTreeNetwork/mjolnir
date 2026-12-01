@@ -138,48 +138,77 @@ fn owner_row(n: u32, wide: bool) -> String {
     )
 }
 
-/// Parse peak of one line on a fresh assembler, above what existed before.
-fn parse_peak(line: &[u8]) -> (usize, bool) {
-    let mut assembler = mjolnir_relay::export::Assembler::default();
+/// Peak above the state before one push, and what the push kept.
+fn push_peak(assembler: &mut mjolnir_relay::export::Assembler, line: &[u8]) -> (usize, usize, Result<bool, mjolnir_relay::export::Reject>) {
     let before = LIVE.load(Ordering::SeqCst);
+    let retained_before = assembler.retained();
     PEAK.store(before, Ordering::SeqCst);
-    let ok = assembler.push(line).is_ok();
+    let result = assembler.push(line).map(|done| done.is_some());
     let peak = PEAK.load(Ordering::SeqCst) - before;
-    drop(assembler);
-    (peak, ok)
+    let kept = assembler.retained().saturating_sub(retained_before);
+    (peak, kept, result)
 }
 
-/// Review 5d82195d R4: the decoding headroom covers worst-case lines of at most
-/// 32 KiB, and the whole operation, including a rejection, stays inside 16 MiB.
+/// Review c3917748 R4: decoding is measured before it allocates. A malformed
+/// line allocates nothing; an accepted line allocates exactly what it keeps;
+/// with a near-full assembler the whole operation stays inside 16 MiB.
 #[test]
-fn assembler_parse_peak_stays_inside_headroom_and_budget() {
+fn assembler_peak_is_exact_and_inside_the_cap() {
     let _serial = serial();
-    use mjolnir_relay::export::{Assembler, Reject, DECODED_MAX, PARSE_HEADROOM};
-    let shapes: Vec<(&str, Vec<u8>)> = vec![
-        ("minimal rooms", fill(0, 2, false, |_| room("r"))),
-        ("minimal owners", fill(0, 2, true, |i| owner_row(i, false))),
-        ("wide owners", fill(0, 2, true, |i| owner_row(i, true))),
-        ("escaped roots", fill(0, 2, false, |_| room(&"\u{1}".repeat(400)))),
-        ("long plain roots", fill(0, 2, false, |_| room(&"r".repeat(4096)))),
-        ("multibyte roots", fill(0, 2, false, |_| room(&"\u{1f600}".repeat(1000)))),
-        ("error at the end", {
-            let mut line = fill(0, 2, false, |_| room("r"));
-            let at = line.len() - 2;
-            line[at] = b'x';
-            line
-        }),
+    use mjolnir_relay::export::{Assembler, Reject, BATCH_MAX, DECODED_MAX};
+    let pad = |prefix: String, suffix: &str, fill: char| {
+        let mut line = prefix;
+        while line.len() + fill.len_utf8() + suffix.len() <= BATCH_MAX {
+            line.push(fill);
+        }
+        line.push_str(suffix);
+        line.into_bytes()
+    };
+    let head = r#"{"format":1,"units":"bytes","process_generation":9,"snapshot_id":1,"batch_index":0,"total_batches":2,"owners":[],"rooms":["#;
+    let seq_row = r#"[1,0,1,"r",[0,0,0],[0,0,0],0]"#;
+    let mut malformed: Vec<(String, Vec<u8>)> = Vec::new();
+    // The review's lines: sequence-form rows then a DEL-filled wrong-type value.
+    for n in [257usize, 513, 600, 1025] {
+        let prefix = format!("{head}{},[\"", vec![seq_row; n].join(","));
+        if prefix.len() + 4 < BATCH_MAX {
+            malformed.push((format!("seq-rows-then-del-{n}"), pad(prefix, "\"]]}", '\u{7f}')));
+        }
+    }
+    for c in ['\u{7f}', '\u{85}', '\u{202e}', 'a'] {
+        malformed.push((format!("unknown-key-{c:?}"), pad("{\"".into(), "\":0}", c)));
+        malformed.push((format!("wrong-number-{c:?}"), pad("{\"format\":\"".into(), "\"}", c)));
+    }
+    // Canonical rows, then one wrong-type row at the end, padded with DEL.
+    let rows = vec![room("r"); 300].join(",");
+    malformed.push((
+        "canonical-rows-then-bad-account".into(),
+        pad(format!("{head}{rows},{{\"account\":\""), "\"}]}", '\u{7f}'),
+    ));
+    for (name, line) in &malformed {
+        assert!(line.len() <= BATCH_MAX, "{name} {}", line.len());
+        let mut assembler = Assembler::default();
+        let (peak, kept, result) = push_peak(&mut assembler, line);
+        eprintln!("MALFORMED {name}: len={} peak={peak} result={result:?}", line.len());
+        assert!(result.is_err(), "{name} accepted");
+        assert_eq!((peak, kept), (0, 0), "{name}: a rejected line allocated");
+    }
+    // Accepted worst shapes: the most rows a 32 KiB line can hold.
+    let accepted: Vec<(&str, Vec<u8>)> = vec![
+        ("max minimal rooms", fill(0, 2, false, |_| room("r"))),
+        ("max owners", fill(0, 2, true, |i| owner_row(i, false))),
+        ("max escaped roots", fill(0, 2, false, |_| room(&"\u{1}".repeat(400)))),
+        ("max multibyte roots", fill(0, 2, false, |_| room(&"\u{1f600}".repeat(1000)))),
     ];
-    let mut worst = 0;
-    for (name, line) in &shapes {
-        assert!(line.len() <= mjolnir_relay::export::BATCH_MAX, "{name}: {}", line.len());
-        let (peak, ok) = parse_peak(line);
-        eprintln!("PARSE {name}: line={} peak={peak} accepted={ok}", line.len());
-        assert!(peak <= PARSE_HEADROOM, "{name}: parse peak {peak} > {PARSE_HEADROOM}");
-        worst = worst.max(peak);
+    for (name, line) in &accepted {
+        let mut assembler = Assembler::default();
+        let (peak, kept, result) = push_peak(&mut assembler, line);
+        eprintln!("ACCEPTED {name}: len={} peak={peak} kept={kept}", line.len());
+        assert_eq!(result, Ok(false), "{name}");
+        assert_eq!(peak, kept, "{name}: allocated beyond what it keeps");
     }
 
-    // The review's sequence: seven 4096-byte roots per line, total 1001, until
-    // the assembler refuses. Lines are built before the baseline.
+    // Near the cap: legal batches until the next would not fit, then the
+    // review's malformed line, then a legal line that does not fit.
     let total = 1001;
     let lines: Vec<Vec<u8>> = (0..total - 1)
         .map(|i| {
@@ -187,57 +216,81 @@ fn assembler_parse_peak_stays_inside_headroom_and_budget() {
             format!("{},\"owners\":[],\"rooms\":[{}]}}", header(i, total), rows.join(",")).into_bytes()
         })
         .collect();
+    let bad = malformed.iter().find(|(n, _)| n == "seq-rows-then-del-513").unwrap().1.clone();
     let base = LIVE.load(Ordering::SeqCst);
     PEAK.store(base, Ordering::SeqCst);
     let mut assembler = Assembler::default();
-    let mut refused_at = None;
-    let mut retained_before = 0;
-    for (i, line) in lines.iter().enumerate() {
-        retained_before = assembler.retained();
+    let mut accepted_batches = 0;
+    for line in &lines {
         match assembler.push(line) {
-            Ok(_) => {}
-            Err(Reject::TooLarge) => {
-                refused_at = Some(i);
-                break;
-            }
-            Err(other) => panic!("batch {i}: {other:?}"),
+            Ok(_) => accepted_batches += 1,
+            Err(Reject::TooLarge) => break,
+            Err(other) => panic!("batch {accepted_batches}: {other:?}"),
         }
     }
-    let peak = PEAK.load(Ordering::SeqCst) - base;
-    let refused_at = refused_at.expect("the assembler never reached its cap");
-    assert_eq!(assembler.retained(), 0, "a refusal keeps nothing");
+    let retained = assembler.retained();
+    let peak_legal = PEAK.load(Ordering::SeqCst) - base;
+    // Rebuild to the same point, then push the malformed line there.
+    let mut assembler = Assembler::default();
+    for line in &lines[..accepted_batches] {
+        assembler.push(line).unwrap();
+    }
+    let before_bad = LIVE.load(Ordering::SeqCst) - base;
+    PEAK.store(LIVE.load(Ordering::SeqCst), Ordering::SeqCst);
+    assert_eq!(assembler.push(&bad), Err(Reject::Schema));
+    let peak_bad = PEAK.load(Ordering::SeqCst) - base;
+    assert_eq!(assembler.retained(), 0);
     drop(assembler);
     let after = LIVE.load(Ordering::SeqCst) - base;
     eprintln!(
-        "ASSEMBLER_LIMIT refused_at={refused_at} retained_before={retained_before} peak_live={peak} cap={DECODED_MAX} worst_line_parse={worst} headroom={PARSE_HEADROOM} leaked={after}"
+        "NEAR_CAP accepted={accepted_batches} retained={retained} peak_legal={peak_legal} live_before_bad={before_bad} peak_with_bad={peak_bad} cap={DECODED_MAX} leaked={after}"
     );
-    assert!(peak <= DECODED_MAX, "assembler peak {peak} > {DECODED_MAX}");
+    assert!(peak_legal <= DECODED_MAX, "legal peak {peak_legal}");
+    assert!(peak_bad <= DECODED_MAX, "malformed-line peak {peak_bad}");
+    assert_eq!(peak_bad, before_bad, "the malformed line allocated near the cap");
     assert_eq!(after, 0);
-    drop(lines);
+}
 
-    // An accepted maximal real snapshot also stays inside the cap.
-    let book = mjolnir_relay::OwnerBook::with_owner_cap(4096, 5).unwrap();
-    for o in 0..4096u32 {
-        let mut owner = [5u8; 32];
-        owner[..4].copy_from_slice(&o.to_be_bytes());
-        let account = book.admit(&owner).unwrap();
-        book.open_root(account, &vec![b'r'; 4096]).unwrap();
-    }
-    let snapshot = mjolnir_relay::export::construct(&book, 1, 0).unwrap();
-    let lines: Vec<Vec<u8>> = snapshot.lines().map(<[u8]>::to_vec).collect();
-    drop(snapshot);
-    let base = LIVE.load(Ordering::SeqCst);
-    PEAK.store(base, Ordering::SeqCst);
-    let mut assembler = Assembler::default();
-    let mut whole = None;
-    for line in &lines {
-        if let Some(done) = assembler.push(line).unwrap() {
-            whole = Some(done);
+/// Review c3917748 R2: an oversized event through the relay's real subscriber
+/// is bounded while it is formatted, not after.
+#[test]
+fn oversized_tracing_event_is_bounded_while_formatting() {
+    let _serial = serial();
+    use mjolnir_relay::export::{log_subscriber, LineOut, Sink, LOG_LINE_MAX};
+    struct Keep(std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>);
+    impl Sink for Keep {
+        fn write_line(&mut self, line: &[u8]) -> std::io::Result<()> {
+            self.0.lock().unwrap().push(line.to_vec());
+            Ok(())
         }
     }
-    let whole = whole.expect("complete");
-    let peak = PEAK.load(Ordering::SeqCst) - base;
-    eprintln!("ASSEMBLER_ACCEPTED owners={} rooms={} peak_live={peak}", whole.owner_count(), whole.room_count());
-    assert_eq!(whole.owner_count(), 4096);
-    assert!(peak <= DECODED_MAX, "accepted peak {peak}");
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let out = LineOut::spawn(Box::new(Keep(std::sync::Arc::clone(&lines)))).unwrap();
+    let subscriber = log_subscriber(std::sync::Arc::clone(&out));
+    let huge = "x".repeat(8 * 1024 * 1024);
+    let wide_span = "s".repeat(1024 * 1024);
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info!("warmup");
+        assert!(out.flush(std::time::Duration::from_secs(2)));
+        let base = LIVE.load(Ordering::SeqCst);
+        PEAK.store(base, Ordering::SeqCst);
+        tracing::info!(message = %huge);
+        tracing::info!(field = ?huge, "debug-formatted");
+        let span = tracing::info_span!("wide", value = %wide_span);
+        for _ in 0..8 {
+            span.record("value", wide_span.as_str());
+        }
+        span.in_scope(|| tracing::warn!("inside a wide span"));
+        assert!(out.flush(std::time::Duration::from_secs(2)));
+        let peak = PEAK.load(Ordering::SeqCst) - base;
+        eprintln!("OVERSIZE_LOG peak={peak} line_max={LOG_LINE_MAX}");
+        // The formatting buffer, one span's stored fields, one handed-off line,
+        // and the kept copy in this test's sink: a few line bounds, never MiB.
+        assert!(peak <= 16 * LOG_LINE_MAX, "formatting peak {peak}");
+    });
+    let lines = lines.lock().unwrap();
+    for line in lines.iter() {
+        assert!(line.len() <= LOG_LINE_MAX && line.ends_with(b"\n"), "line {}", line.len());
+    }
+    assert!(lines.iter().filter(|l| l.len() == LOG_LINE_MAX).count() >= 2, "oversized events were not cut");
 }

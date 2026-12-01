@@ -260,3 +260,28 @@ The headroom is 262 144; the budget is 16 777 216.
 - `y1-full` (`--no-fail-fast`) STATUS=101: only `iroh_session_cap` failed (`.4.3`, public n0 path, a `mint_iroh` test with no exporter). Every other binary passed: lib 111, edge_tls 1, export_alloc 2, export_exit 2, iroh_expiry 1, locator_lifecycle 1, mixed_admission 1, owner_book_closed 1, owner_book_enforce 5, roster_bounds 3, roster_http 3, webtransport 2.
 - `y1-cap1`/`y1-cap2`: iroh_session_cap passed twice (119 s and 9 s).
 - Pinned 1.95.0 `check --all-targets` STATUS=0.
+
+## Export send-back repair 3 (review 6be7255b of c3917748: R2, R4)
+
+Policy and mechanism: [`export-output.md`](export-output.md) "Repair 3". R1, R3, and R5 are unchanged, as are the accepted heartbeat, flush, and permanent-failure behaviour.
+
+Counting-allocator and pipe evidence:
+
+| Case | Result |
+|---|---|
+| 8 MiB `info!`, 8 MiB `?` field, 1 MiB span field recorded 8× (real subscriber) | 103 172 bytes peak (review probe: 16 793 568); every line ≤ 16 KiB, cut lines exactly 16 KiB |
+| All 13 malformed lines (sequence-form rows then a DEL wrong-type value at 257/513/600/1025 rows, DEL/NEL/RLO/ASCII unknown keys and wrong numbers, canonical rows then a bad account) | 0 bytes allocated, `Schema` |
+| Accepted worst-shape lines | peak = kept exactly (32 688, 22 200, 6 544, 28 768) |
+| Near the cap: 571 legal batches, then the review's 513-row DEL line | peak 16 762 732 ≤ 16 777 216; the malformed line added 0 bytes; leaked 0 |
+| Cancel before enqueue (4096 slots full of logs, export cancelled while waiting) | slot freed; after the drain a new export is written and the cancelled line never is; one writer |
+| Cancel in flight | writer keeps ownership; a newer request is `Late`, then written after the old line; order `in flight`, `newer` |
+| Loss accounting | 5 accepted = 1 written + 4 lost after accept; bytes back to 0; a refused line after the break reserves nothing; saturates at `u64::MAX`; capacity, not length, is reserved |
+
+Framework slots `2026-12-01T22:03:55Z`–`22:09:49Z` and `22:10:11Z`–`22:14:20Z`, carry `205fc771`, lock `449efdac…`.
+
+- `z1-focus`, manifest `bd2979b0…`: lib 114, export_alloc 3, export_exit 2.
+- `z1-full`: STATUS=0, every binary including iroh_session_cap.
+- `z1-rep1..3` (`--test-threads=2`): STATUS=101. The heartbeat test's writer count was a process-global counter, and a concurrent test's own writer was counted (left 2, right 1). The counter is now thread-local; product code is unchanged.
+- `z2-rep` at 2, 2, 4, 4, and 1 threads, manifest `37e83b6c…`: 19/19 each.
+- `z2-full`, same manifest (equal to local): STATUS=101, only iroh_session_cap (`.4.3`, not an export test). Lib 114, export_alloc 3, export_exit 2, and every other binary passed.
+- Pinned 1.95.0 `check --all-targets` STATUS=0 on `37e83b6c…`.

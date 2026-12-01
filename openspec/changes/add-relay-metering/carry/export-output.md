@@ -33,3 +33,25 @@ R2 (`mjolnir-rurh.4.5`): the export writer held `LOG_LOCK` across a blocking `wr
 Before parsing a line, the assembler requires `retained + PARSE_HEADROOM ≤ 16 MiB`. `PARSE_HEADROOM` is 256 KiB, a measured upper bound for decoding any line of at most 32 KiB: row vectors with their growth slack, strings, escape scratch, and error values. A counting-allocator test checks it against worst-case shapes.
 
 Parsed row vectors are kept as they are, one per batch, in an outer vector reserved exactly once from `total_batches`, so accepting a batch never reallocates or copies retained rows. The completed snapshot exposes rows through iterators over those batches.
+
+## Repair 3 (review 6be7255b of c3917748)
+
+**Formatting bound.** `log_subscriber` is the relay's subscriber:
+- default format, no ANSI, `RUST_LOG` filter (default `info`), installed with `try_init` so the `log` crate is still bridged
+- `BoundedFormat` and `BoundedFields` hand the inner formatter a writer that stops at `LOG_LINE_MAX`, so tracing-subscriber's thread-local formatting buffer and stored span fields never grow past 16 KiB, whatever a field holds
+- a cut line ends with a newline
+- the policy applies with export off too: ordinary logging is best-effort and bounded, not synchronous
+
+**Export slot.** The slot holds an owner id, taken by `compare_exchange` and released by an RAII guard on drop (cancellation, timeout, panic), unless the line was queued. In that case the writer releases it after the write, only for that owner id.
+
+**Loss accounting.** Each log line ends in exactly one counter, all saturating:
+- `written`
+- `dropped_at_offer` (queue capacity or entries full, or output broken)
+- `lost_after_accept` (write failed or output broken)
+
+Byte reservations count buffer capacity and are taken and released by compare-and-swap, so a refused line never releases bytes it did not take.
+
+**R4.** The reference assembler reads only the encoder's canonical form: fixed key order, no whitespace, no unknown, duplicate, or null fields, no sequence-form rows.
+- A first pass validates and measures without allocating, so every malformed line is rejected with nothing allocated.
+- The batch's exact storage is computed from that pass and checked against 16 MiB together with what is retained. Only then is it allocated and decoded on a second pass.
+- `PARSE_HEADROOM` is gone: the peak of a push is the retained storage plus exactly what that push keeps.

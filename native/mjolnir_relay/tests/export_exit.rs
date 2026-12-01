@@ -57,7 +57,7 @@ fn child_blocked_stdout() -> ! {
     }
     // As in `main`: one stdout writer, tracing through it.
     let out = mjolnir_relay::export::LineOut::spawn(Box::new(mjolnir_relay::export::FdSink::stdout())).unwrap();
-    let _ = tracing_subscriber::fmt().with_writer(mjolnir_relay::export::LogWriter::new(std::sync::Arc::clone(&out))).try_init();
+    let _ = tracing_subscriber::util::SubscriberInitExt::try_init(mjolnir_relay::export::log_subscriber(std::sync::Arc::clone(&out)));
     let sent = runtime.block_on(async {
         let exporter = mjolnir_relay::export::Exporter::start(
             enforcer,

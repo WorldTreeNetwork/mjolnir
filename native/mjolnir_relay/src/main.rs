@@ -453,12 +453,7 @@ fn notify_ready() {
 fn notify_ready() {}
 
 fn tracing_subscriber_lite(out: Arc<mjolnir_relay::export::LineOut>) {
-    // Each event is one whole line handed to the stdout writer without blocking.
-    let _ = tracing_subscriber::fmt()
-        .with_writer(mjolnir_relay::export::LogWriter::new(out))
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .try_init();
+    // Bounded while formatting, handed to the stdout writer without blocking.
+    // `try_init` also bridges the `log` crate, as `fmt().try_init()` did.
+    let _ = tracing_subscriber::util::SubscriberInitExt::try_init(mjolnir_relay::export::log_subscriber(out));
 }
