@@ -116,6 +116,10 @@ defmodule Mjolnir.Application do
           # A caller exit releases that caller's reservation and leaves the map.
           Mjolnir.Relay.Quota,
 
+          # Mint quota snapshot, phase `owner_book` only (reads relay.env each
+          # tick; off, mint_iroh, or invalid exports nothing and touches no file).
+          Mjolnir.Relay.QuotaExport,
+
           # In-flight browser logins against IdentiKey Connect (mjolnir-wrug.3)
           Mjolnir.Auth.Login,
 

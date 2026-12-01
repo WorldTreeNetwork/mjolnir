@@ -274,3 +274,23 @@ The relay unit, `mjolnir-relay-renew.timer`,
 The scripts under `/usr/local/lib/mjolnir-relay/` stay, so a later
 issue still runs without the controller release. Another deploy does
 not start the unit.
+
+## Quota snapshots (phase `owner_book` only)
+
+Off by default. With `MJOLNIR_RELAY_LIMITS=true` and `MJOLNIR_RELAY_LIMITS_PHASE=owner_book`, both processes write a cumulative snapshot every 60 s and a best-effort final one on orderly shutdown. Each snapshot is a sequence of JSON lines of at most 32 KiB, so one line is one journal entry.
+
+| Process | Journal | Line prefix | `kind` / `units` |
+|---|---|---|---|
+| Relay | `journalctl -u mjolnir-relay` | `owner_book_export ` | owner book, `bytes` |
+| Mint (Mjolnir controller) | `journalctl -u mjolnir` | `mint_quota_export ` | `mint_quota`, `mints` |
+
+- **Identity.** Every line carries `process_generation`, `snapshot_id`, `batch_index`, and `total_batches`; the last line holds `complete`. Use only a whole sequence; never merge a partial one with another.
+- **Generation.** A new generation is recorded on each start:
+  - relay: `/var/lib/mjolnir-relay-state/owner-book-generation`
+  - mint: `/var/lib/mjolnir/relay-mint/quota-generation`
+
+  If that record cannot be read or written safely, the process keeps enforcing limits and exports nothing.
+- **Loss.** Snapshots are best effort and counted in `export_failures`. Relay log lines that could not be queued are reported in-band as `mjolnir-relay: N log lines dropped`.
+- **Content.** No token, key, `sub`, or room text is ever in a mint snapshot; owner ids are the only identifiers.
+
+Reference consumers: `Mjolnir.Relay.QuotaExport.Assembler` (mint) and `mjolnir_relay::export::Assembler` (relay). Design: `openspec/changes/add-relay-metering/carry/{export-output,mint-export}.md`.

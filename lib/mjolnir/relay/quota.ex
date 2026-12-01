@@ -26,6 +26,9 @@ defmodule Mjolnir.Relay.Quota do
     MJOLNIR_RELAY_ROOM_BREAKOUT
   )
 
+  @doc "The owner-table ceiling both configuration paths enforce."
+  def max_owners, do: 4096
+
   def child_spec(opts) do
     %{
       id: __MODULE__,
@@ -178,7 +181,7 @@ defmodule Mjolnir.Relay.Quota do
 
     cond do
       not known and owner_count >= cfg.max_owners ->
-        {{:error, 503, "relay_unavailable"}, state}
+        {{:error, 503, "relay_unavailable"}, bump(state, :refused_owner_table_full)}
 
       true ->
         row = Map.get(state.owners, owner, fresh(cfg, now))
@@ -186,13 +189,14 @@ defmodule Mjolnir.Relay.Quota do
 
         cond do
           row.success < 1 ->
-            {{:error, 429, "mint_limited"}, put_row(state, owner, row)}
+            {{:error, 429, "mint_limited"}, put_row(state, owner, bump(row, :refused_limited))}
 
           row.attempt < 1 ->
-            {{:error, 429, "mint_attempt_limited"}, put_row(state, owner, row)}
+            {{:error, 429, "mint_attempt_limited"},
+             put_row(state, owner, bump(row, :refused_attempt))}
 
           row.inflight >= cfg.inflight or state.global >= cfg.inflight_global ->
-            {{:error, 503, "mint_busy"}, put_row(state, owner, row)}
+            {{:error, 503, "mint_busy"}, put_row(state, owner, bump(row, :refused_busy))}
 
           true ->
             row = %{
@@ -201,6 +205,8 @@ defmodule Mjolnir.Relay.Quota do
                 attempt: row.attempt - 1,
                 inflight: row.inflight + 1
             }
+
+            row = bump(row, :admitted)
 
             {{:ok, row}, %{put_row(state, owner, row) | global: state.global + 1}}
         end
@@ -223,12 +229,20 @@ defmodule Mjolnir.Relay.Quota do
   end
 
   defp apply_outcome(row, :ok) do
-    %{row | attempt: min(row.attempt_burst, row.attempt + 1)}
+    bump(%{row | attempt: min(row.attempt_burst, row.attempt + 1)}, :ok)
   end
 
-  defp apply_outcome(row, outcome) when outcome in [:error, :cancel] do
-    %{row | success: min(row.success_burst, row.success + 1)}
+  defp apply_outcome(row, :error) do
+    bump(%{row | success: min(row.success_burst, row.success + 1)}, :failed)
   end
+
+  defp apply_outcome(row, :cancel) do
+    bump(%{row | success: min(row.success_burst, row.success + 1)}, :cancelled)
+  end
+
+  # Cumulative counters for the snapshot. They never feed a decision. A row or
+  # state built without them (older callers, tests) starts them at zero.
+  defp bump(map, key), do: Map.update(map, key, 1, &(&1 + 1))
 
   defp fresh(cfg, now) do
     %{
@@ -241,7 +255,14 @@ defmodule Mjolnir.Relay.Quota do
       attempt_rate: cfg.fail_per_min,
       attempt_numer: 0,
       inflight: 0,
-      at: now
+      at: now,
+      admitted: 0,
+      ok: 0,
+      failed: 0,
+      cancelled: 0,
+      refused_limited: 0,
+      refused_attempt: 0,
+      refused_busy: 0
     }
   end
 
@@ -288,8 +309,23 @@ defmodule Mjolnir.Relay.Quota do
 
   defp put_row(state, owner, row), do: %{state | owners: Map.put(state.owners, owner, row)}
 
+  @doc """
+  A consistent copy for the snapshot, taken in one call: every row refilled to
+  now (not stored back), its counters and residue, and the process counters.
+  `incarnation` changes whenever this process starts, so an export generation
+  can follow the account space. No IO.
+  """
+  def export_copy(server \\ __MODULE__, timeout \\ 5_000) do
+    GenServer.call(server, :export_copy, timeout)
+  end
+
+  @export_fields ~w(admitted ok failed cancelled refused_limited refused_attempt refused_busy
+                    inflight success success_burst success_numer attempt attempt_burst attempt_numer)a
+
   @impl true
-  def init(state), do: {:ok, state}
+  def init(state) do
+    {:ok, Map.put(state, :incarnation, System.unique_integer([:positive, :monotonic]))}
+  end
 
   @impl true
   def handle_call({:gate, owner, caller, cfg}, _from, state) do
@@ -329,6 +365,25 @@ defmodule Mjolnir.Relay.Quota do
       end
 
     {:reply, clock, %{state | clock: clock}}
+  end
+
+  def handle_call(:export_copy, _from, state) do
+    {state, now} = stamp(state)
+
+    rows =
+      Enum.map(state.owners, fn {owner, row} ->
+        row = refill(row, now)
+        {owner, Map.new(@export_fields, &{&1, Map.get(row, &1, 0)})}
+      end)
+
+    copy = %{
+      incarnation: Map.get(state, :incarnation),
+      global: state.global,
+      refused_owner_table_full: Map.get(state, :refused_owner_table_full, 0),
+      rows: rows
+    }
+
+    {:reply, copy, state}
   end
 
   def handle_call(:clear_clock, _from, state) do
