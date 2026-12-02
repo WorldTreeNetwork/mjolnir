@@ -71,5 +71,8 @@ qmux = { path = "../.moq-carry/rs/qmux" }
 [dev-dependencies]
 iroh-live = { git = "https://github.com/n0-computer/iroh-live", rev = "747b1bd" }
 rcgen = "0.13"
+# Same crates moq-webrtc already locks. The roster test mints a real Opus offer.
+rind-str0m = "=0.25.2"
+str0m = { version = "=0.25.0", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 url = "2"

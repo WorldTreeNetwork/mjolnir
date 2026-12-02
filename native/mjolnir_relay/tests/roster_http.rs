@@ -479,32 +479,301 @@ async fn dial_token(live: &LiveRelay, minted: &str) -> mjolnir_relay::moq_sessio
     .expect("dial")
 }
 
-async fn path_available(session: &mjolnir_relay::moq_session::Shared, name: &str, budget: Duration) -> bool {
-    let follow = session.subscribe.consume().follow(name, None).expect("follow");
-    matches!(tokio::time::timeout(budget, follow.available()).await, Ok(Ok(Ok(_))))
+fn follow_path(session: &mjolnir_relay::moq_session::Shared, name: &str) -> moq_net::origin::Following {
+    session.subscribe.consume().follow(name, None).expect("follow")
 }
 
-/// A live roster stays on the session that already authenticated. An invalid
-/// key reload is asserted as `Err` and closes new admissions. Drain then ends
-/// that forwarding and releases the pool. Nothing in the snapshot is restored.
-#[tokio::test]
-async fn live_roster_survives_invalid_reload_until_drain() {
-    let (live, root) = live_relay(11, "reload").await;
-    let publisher = token(&live.signing, &root, "alice/**", "alice/**");
-    let published = dial_token(&live, &publisher).await;
-    let route = published
-        .publish
-        .route("alice/cam", moq_net::origin::RouteOptions::default())
-        .expect("route");
-    route.announce().expect("announce");
+/// The next `available` must resolve inside `budget`. A timeout fails the test.
+async fn until_published(follow: &mut moq_net::origin::Following, budget: Duration) {
+    match tokio::time::timeout(budget, follow.available()).await {
+        Ok(Ok(Some(_))) => {}
+        other => panic!("known path was not published inside {budget:?}: {other:?}"),
+    }
+}
 
-    let subscriber = token(&live.signing, &root, "alice/**", "**");
-    let mut stream = TcpStream::connect(live.addr).await.unwrap();
-    stream.write_all(request(&subscriber, &root).as_bytes()).await.unwrap();
-    let snapshot = read_until(&mut stream, "event: snapshot", Duration::from_secs(3)).await;
-    assert!(snapshot.contains("alice/cam"), "{snapshot}");
-    assert_eq!(live.edge.link_count(), 1);
-    assert_eq!(live.edge.runner_count(), 0);
+/// The path that was handed out must go offline. Timeout, a replacement, or a
+/// subscriber-side close are failures.
+async fn until_offline(follow: &mut moq_net::origin::Following, budget: Duration) {
+    match tokio::time::timeout(budget, follow.available()).await {
+        Ok(Ok(None)) => {}
+        Ok(Ok(Some(_))) => panic!("path was replaced instead of going offline"),
+        Ok(Err(err)) => panic!("follow failed instead of reporting offline: {err}"),
+        Err(_) => panic!("follow did not go offline inside {budget:?}; an elapsed timeout is not closure"),
+    }
+}
+
+async fn stays_unpublished(follow: &mut moq_net::origin::Following, budget: Duration) {
+    match tokio::time::timeout(budget, follow.available()).await {
+        Err(_) => {}
+        Ok(Ok(Some(_))) => panic!("a path that must stay unpublished became available"),
+        Ok(other) => panic!("negative follow ended early: {other:?}"),
+    }
+}
+
+/// Opus sendonly offer, minted the same way the WHIP client does.
+fn opus_offer() -> String {
+    let crypto = rind_str0m::default_provider().expect("rind crypto provider");
+    let mut rtc = str0m::RtcConfig::new()
+        .set_crypto_provider(Arc::new(crypto))
+        .set_dtls_version(str0m::config::DtlsVersion::Dtls12)
+        .clear_codecs()
+        .enable_opus(true, false)
+        .build(std::time::Instant::now());
+    let mut api = rtc.sdp_api();
+    api.add_media(str0m::media::MediaKind::Audio, str0m::media::Direction::SendOnly, None, None, None);
+    let (offer, _pending) = api.apply().expect("opus offer");
+    offer.to_sdp_string()
+}
+
+struct HttpResponse {
+    status: u16,
+    body: String,
+}
+
+async fn http_exchange(addr: std::net::SocketAddr, request: &str, budget: Duration) -> HttpResponse {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    let deadline = Instant::now() + budget;
+    let header_end = loop {
+        if Instant::now() >= deadline {
+            panic!("HTTP headers did not finish: {}", String::from_utf8_lossy(&raw));
+        }
+        if let Some(at) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break at + 4;
+        }
+        read_some(&mut stream, &mut raw, deadline).await;
+    };
+    let head = String::from_utf8_lossy(&raw[..header_end]).into_owned();
+    let status: u16 = head
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("0")
+        .parse()
+        .unwrap_or(0);
+    let headers_end = head.find("\r\n\r\n").unwrap_or(head.len());
+    let header_text = &head[..headers_end];
+    let mut body = raw[header_end..].to_vec();
+    if header_value(header_text, "transfer-encoding").eq_ignore_ascii_case("chunked") {
+        body = read_chunked(&mut stream, body, deadline).await;
+    } else if let Ok(len) = header_value(header_text, "content-length").parse::<usize>() {
+        while body.len() < len {
+            if Instant::now() >= deadline {
+                panic!("HTTP body stopped at {} of {len}", body.len());
+            }
+            read_some(&mut stream, &mut body, deadline).await;
+        }
+        body.truncate(len);
+    }
+    HttpResponse { status, body: String::from_utf8_lossy(&body).into_owned() }
+}
+
+fn header_value<'a>(headers: &'a str, name: &str) -> &'a str {
+    headers
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(name).then(|| value.trim())
+        })
+        .unwrap_or("")
+}
+
+async fn read_some(stream: &mut TcpStream, buf: &mut Vec<u8>, deadline: Instant) {
+    let mut tmp = [0u8; 2048];
+    let left = deadline.saturating_duration_since(Instant::now());
+    match tokio::time::timeout(left, stream.read(&mut tmp)).await {
+        Ok(Ok(0)) => panic!("HTTP connection closed before the expected bytes: {}", String::from_utf8_lossy(buf)),
+        Ok(Ok(n)) => buf.extend_from_slice(&tmp[..n]),
+        Ok(Err(err)) => panic!("HTTP read error: {err}"),
+        Err(_) => panic!("HTTP read elapsed: {}", String::from_utf8_lossy(buf)),
+    }
+}
+
+async fn read_chunked(stream: &mut TcpStream, mut pending: Vec<u8>, deadline: Instant) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let line_at = loop {
+            if let Some(at) = pending.windows(2).position(|w| w == b"\r\n") {
+                break at;
+            }
+            if Instant::now() >= deadline {
+                panic!("chunk size did not finish");
+            }
+            read_some(stream, &mut pending, deadline).await;
+        };
+        let line = String::from_utf8_lossy(&pending[..line_at]).into_owned();
+        let size = usize::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16).expect("chunk size");
+        let mut rest = pending[line_at + 2..].to_vec();
+        if size == 0 {
+            return out;
+        }
+        while rest.len() < size + 2 {
+            if Instant::now() >= deadline {
+                panic!("chunk payload did not finish");
+            }
+            read_some(stream, &mut rest, deadline).await;
+        }
+        out.extend_from_slice(&rest[..size]);
+        pending = rest[size + 2..].to_vec();
+    }
+}
+
+struct Sse {
+    stream: TcpStream,
+    pending: Vec<u8>,
+    chunked: bool,
+    decoded: Vec<u8>,
+}
+
+struct SseFrame {
+    event: String,
+    data: String,
+}
+
+impl Sse {
+    async fn open(addr: std::net::SocketAddr, request: &str, budget: Duration) -> (u16, Self) {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        let deadline = Instant::now() + budget;
+        let header_end = loop {
+            if let Some(at) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                break at + 4;
+            }
+            if Instant::now() >= deadline {
+                panic!("roster headers did not finish: {}", String::from_utf8_lossy(&raw));
+            }
+            read_some(&mut stream, &mut raw, deadline).await;
+        };
+        let head = String::from_utf8_lossy(&raw[..header_end]).into_owned();
+        let status = head.split_whitespace().nth(1).unwrap_or("0").parse().unwrap_or(0);
+        let chunked = header_value(&head, "transfer-encoding").eq_ignore_ascii_case("chunked");
+        Ok::<_, ()>((status, Self { stream, pending: raw[header_end..].to_vec(), chunked, decoded: Vec::new() }))
+            .unwrap()
+    }
+
+    /// One SSE event, ending at the blank line. Returns when the body ends instead.
+    async fn frame_or_end(&mut self, budget: Duration) -> Result<SseFrame, &'static str> {
+        let deadline = Instant::now() + budget;
+        loop {
+            if let Some(frame) = take_frame(&mut self.decoded) {
+                return Ok(frame);
+            }
+            if Instant::now() >= deadline {
+                return Err("timeout");
+            }
+            if self.chunked {
+                match take_chunk(&mut self.pending) {
+                    Some(Chunk::Data(bytes)) => self.decoded.extend_from_slice(&bytes),
+                    Some(Chunk::End) => return Err("eof"),
+                    None => {
+                        let left = deadline.saturating_duration_since(Instant::now());
+                        let mut tmp = [0u8; 2048];
+                        match tokio::time::timeout(left, self.stream.read(&mut tmp)).await {
+                            Ok(Ok(0)) => return Err("eof"),
+                            Ok(Ok(n)) => self.pending.extend_from_slice(&tmp[..n]),
+                            Ok(Err(_)) => return Err("reset"),
+                            Err(_) => return Err("timeout"),
+                        }
+                    }
+                }
+            } else {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let mut tmp = [0u8; 2048];
+                match tokio::time::timeout(left, self.stream.read(&mut tmp)).await {
+                    Ok(Ok(0)) => return Err("eof"),
+                    Ok(Ok(n)) => self.decoded.extend_from_slice(&tmp[..n]),
+                    Ok(Err(_)) => return Err("reset"),
+                    Err(_) => return Err("timeout"),
+                }
+            }
+        }
+    }
+
+    async fn frame(&mut self, budget: Duration) -> SseFrame {
+        match self.frame_or_end(budget).await {
+            Ok(frame) => frame,
+            Err(why) => panic!("roster frame did not complete ({why})"),
+        }
+    }
+}
+
+enum Chunk {
+    Data(Vec<u8>),
+    End,
+}
+
+fn take_chunk(pending: &mut Vec<u8>) -> Option<Chunk> {
+    let at = pending.windows(2).position(|w| w == b"\r\n")?;
+    let line = std::str::from_utf8(&pending[..at]).ok()?;
+    let size = usize::from_str_radix(line.split(';').next()?.trim(), 16).ok()?;
+    let rest = at + 2;
+    if size == 0 {
+        return Some(Chunk::End);
+    }
+    if pending.len() < rest + size + 2 {
+        return None;
+    }
+    let data = pending[rest..rest + size].to_vec();
+    pending.drain(..rest + size + 2);
+    Some(Chunk::Data(data))
+}
+
+fn take_frame(buf: &mut Vec<u8>) -> Option<SseFrame> {
+    let at = buf.windows(2).position(|w| w == b"\n\n")?;
+    let text = String::from_utf8_lossy(&buf[..at]).into_owned();
+    buf.drain(..at + 2);
+    let mut event = String::new();
+    let mut data = String::new();
+    for line in text.split('\n') {
+        let line = line.trim_end_matches('\r');
+        if let Some(value) = line.strip_prefix("event:") {
+            event = value.trim().to_string();
+        } else if let Some(value) = line.strip_prefix("data:") {
+            data.push_str(value.trim());
+        }
+    }
+    Some(SseFrame { event, data })
+}
+
+fn whip_request(token: &str, root: &str, room: &str, broadcast: &str, offer: &str) -> String {
+    format!(
+        "POST /whip/{room}/{broadcast} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nX-Mjolnir-Root: {root}\r\nContent-Type: application/sdp\r\nAccept: application/sdp\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{offer}",
+        offer.len()
+    )
+}
+
+/// A real WHIP offer starts a media runner and announces a known path. An invalid
+/// key reload is `Err` and the next POST is refused. That runner keeps the path
+/// up. Drain closes the pooled session; a later independent announce is still served.
+#[tokio::test]
+async fn live_media_survives_invalid_reload_until_drain() {
+    let (live, root) = live_relay(11, "reload").await;
+    let room = "reload";
+    let marker = "cam/live";
+    let publisher = token(&live.signing, &root, "cam/**", "cam/**");
+    let subscriber = token(&live.signing, &root, "cam/**", "**");
+    let watch = dial_token(&live, &subscriber).await;
+    assert!(watch.connection().connected());
+    let mut follow = follow_path(&watch, marker);
+
+    let offer = opus_offer();
+    let posted = http_exchange(
+        live.addr,
+        &whip_request(&publisher, &root, room, marker, &offer),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(posted.status, 201, "WHIP did not accept the real offer: {} {}", posted.status, posted.body);
+    assert!(posted.body.contains("m=audio"), "WHIP answer was not SDP: {}", posted.body);
+    let ready = Instant::now() + Duration::from_secs(3);
+    while live.edge.runner_count() < 1 {
+        assert!(Instant::now() < ready, "media runner never started");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    until_published(&mut follow, Duration::from_secs(3)).await;
+    let runners = live.edge.runner_count();
+    assert!(runners >= 1);
 
     let bad = live._dir.path().join("keys.json");
     std::fs::write(&bad, "not-keys").unwrap();
@@ -512,124 +781,129 @@ async fn live_roster_survives_invalid_reload_until_drain() {
     assert!(reloaded.is_err(), "invalid key reload must fail closed: {reloaded:?}");
     assert!(!live.edge.admissions_open());
 
-    let mut refused = TcpStream::connect(live.addr).await.unwrap();
-    refused.write_all(request(&subscriber, &root).as_bytes()).await.unwrap();
-    let refused_body = read_until(&mut refused, "\r\n\r\n", Duration::from_secs(2)).await;
-    assert!(
-        refused_body.contains("403"),
-        "new roster was admitted after the invalid reload: {refused_body}"
-    );
-    assert!(!refused_body.contains("event: snapshot"), "{refused_body}");
+    let again = opus_offer();
+    let refused = http_exchange(
+        live.addr,
+        &whip_request(&publisher, &root, room, "cam/refused", &again),
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(refused.status, 403, "new POST was not refused: {} {}", refused.status, refused.body);
+    assert!(refused.body.contains("bad_token"), "refusal was not bad_token: {}", refused.body);
+    assert!(live.edge.runner_count() >= 1, "invalid reload stopped the old runner");
+    assert!(watch.connection().connected(), "the receiver died during the invalid reload");
+    let mut still = follow_path(&watch, marker);
+    until_published(&mut still, Duration::from_secs(2)).await;
 
-    let late = published
-        .publish
-        .route("alice/late", moq_net::origin::RouteOptions::default())
-        .expect("late route");
-    late.announce().expect("late announce");
-    let forwarded = read_until(&mut stream, "alice/late", Duration::from_secs(3)).await;
-    assert!(
-        forwarded.contains("alice/late"),
-        "already-authenticated roster stopped forwarding after the refused reload: {forwarded}"
-    );
-
+    let pooled = live.edge.watch_pooled_close(&publisher).expect("the media session was not pooled");
     live.edge.drain();
-    let ended = read_until(&mut stream, "this-needle-is-absent", Duration::from_secs(2)).await;
-    assert!(
-        !ended.contains("alice/after-drain"),
-        "drain left the roster stream open: {ended}"
-    );
-    let mut tmp = [0u8; 64];
-    let eof = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut tmp)).await;
-    assert!(matches!(eof, Ok(Ok(0)) | Ok(Err(_)) | Err(_)), "roster socket stayed readable after drain: {eof:?}");
-    for _ in 0..40 {
-        if live.edge.roster_drives() == 0 && live.edge.link_count() == 0 && live.edge.refs(&subscriber) == 0 {
-            break;
-        }
+    match tokio::time::timeout(Duration::from_secs(2), pooled).await {
+        Ok(()) => {}
+        Err(_) => panic!("pooled relay session did not close; an elapsed timeout is not closure"),
+    }
+    until_offline(&mut follow, Duration::from_secs(3)).await;
+    assert!(watch.connection().connected(), "drain closed the independent receiver");
+    let settled = Instant::now() + Duration::from_secs(2);
+    while live.edge.link_count() != 0 || live.edge.runner_count() != 0 {
+        assert!(Instant::now() < settled, "pooled link or runner stayed after the session closed");
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    assert_eq!(live.edge.roster_drives(), 0);
-    assert_eq!(live.edge.refs(&subscriber), 0);
-    assert_eq!(live.edge.link_count(), 0);
-    assert_eq!(live.edge.runner_count(), 0);
-    assert_eq!(live.edge.session_count(), 0);
+
+    let later = token(&live.signing, &root, "after/**", "after/**");
+    let later_pub = dial_token(&live, &later).await;
+    let route = later_pub
+        .publish
+        .route("after/drain", moq_net::origin::RouteOptions::default())
+        .expect("post-drain route");
+    route.announce().expect("post-drain announce");
+    let later_sub = dial_token(&live, &token(&live.signing, &root, "after/**", "after/**")).await;
+    let mut later_follow = follow_path(&later_sub, "after/drain");
+    until_published(&mut later_follow, Duration::from_secs(3)).await;
+    assert!(later_sub.connection().connected(), "fixture relay was gone after drain");
+    assert_eq!(live.edge.link_count(), 0, "the drained edge grew a new link");
     drop(route);
-    drop(late);
-    drop(published);
+    drop(later_pub);
 }
 
-/// Same canonical owner and room name are two identities:
-/// `t/<owner>/~open/<room>` and `t/<owner>/<room>`. Each side sees only its
-/// own announce. The edge still refuses the protected root.
+/// Same canonical owner and the same room name are two identities:
+/// `t/<owner>/~open/<room>` and `t/<owner>/<room>`. Each side's own path is
+/// present. The other path is absent. The edge still refuses the protected root.
 #[tokio::test]
 async fn open_and_protected_same_name_do_not_cross_announce() {
     let (live, open_root) = live_relay(12, "mixroom").await;
     let owner = open_root.split('/').nth(1).unwrap().to_string();
     let protected_root = format!("t/{owner}/mixroom");
+    let open_only = "open/only";
+    let protected_only = "prot/only";
 
-    let open_pub = token(&live.signing, &open_root, "alice/**", "alice/**");
-    let open_session = dial_token(&live, &open_pub).await;
-    let prot_pub = token(&live.signing, &protected_root, "alice/**", "alice/**");
-    let prot_session = dial_token(&live, &prot_pub).await;
-    let prot_watch = dial_token(&live, &token(&live.signing, &protected_root, "alice/**", "alice/**")).await;
+    let open_sub = token(&live.signing, &open_root, "open/**", "**");
+    let (status, mut open_sse) = Sse::open(live.addr, &request(&open_sub, &open_root), Duration::from_secs(3)).await;
+    assert_eq!(status, 200, "open roster was not accepted");
+    let snapshot = open_sse.frame(Duration::from_secs(3)).await;
+    assert_eq!(snapshot.event, "snapshot", "first complete frame was not the snapshot: {}", snapshot.event);
+    let listed: Vec<String> = serde_json::from_str(&snapshot.data).expect("snapshot JSON");
+    assert!(listed.is_empty(), "snapshot was not empty before either side published: {listed:?}");
 
-    let prot_route = prot_session
-        .publish
-        .route("alice/cam", moq_net::origin::RouteOptions::default())
-        .expect("protected route");
-    prot_route.announce().expect("protected announce");
-    assert!(
-        path_available(&prot_watch, "alice/cam", Duration::from_secs(3)).await,
-        "protected subscriber missed its own announce"
-    );
-
-    let open_sub = token(&live.signing, &open_root, "alice/**", "**");
-    let mut open_stream = TcpStream::connect(live.addr).await.unwrap();
-    open_stream.write_all(request(&open_sub, &open_root).as_bytes()).await.unwrap();
-    let open_snapshot = read_until(&mut open_stream, "event: snapshot", Duration::from_secs(3)).await;
-    assert!(open_snapshot.contains("HTTP/1.1 200"), "{open_snapshot}");
-    assert!(
-        !open_snapshot.contains("alice/cam"),
-        "open roster listed the protected announce: {open_snapshot}"
-    );
-
-    let mut prot_edge = TcpStream::connect(live.addr).await.unwrap();
-    prot_edge
-        .write_all(request(&prot_pub, &protected_root).as_bytes())
-        .await
-        .unwrap();
-    let prot_http = read_until(&mut prot_edge, "\r\n\r\n", Duration::from_secs(2)).await;
-    assert!(
-        prot_http.contains("403") || prot_http.contains("room_not_open"),
-        "protected root was admitted by the edge: {prot_http}"
-    );
-
+    let open_session = dial_token(&live, &token(&live.signing, &open_root, "open/**", "open/**")).await;
+    let prot_session = dial_token(&live, &token(&live.signing, &protected_root, "prot/**", "prot/**")).await;
+    let prot_watch = dial_token(&live, &token(&live.signing, &protected_root, "prot/**", "**")).await;
     let open_route = open_session
         .publish
-        .route("alice/cam", moq_net::origin::RouteOptions::default())
+        .route(open_only, moq_net::origin::RouteOptions::default())
         .expect("open route");
     open_route.announce().expect("open announce");
-    let open_present = read_until(&mut open_stream, "alice/cam", Duration::from_secs(3)).await;
-    assert!(open_present.contains("alice/cam"), "open roster missed its own announce: {open_present}");
-    assert!(
-        path_available(&prot_watch, "alice/cam", Duration::from_millis(500)).await,
-        "protected live control died when the open room announced the same path"
-    );
+    let prot_route = prot_session
+        .publish
+        .route(protected_only, moq_net::origin::RouteOptions::default())
+        .expect("protected route");
+    prot_route.announce().expect("protected announce");
+
+    let mut saw_open = false;
+    let mut saw_protected = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !saw_open && Instant::now() < deadline {
+        let frame = open_sse.frame(deadline.saturating_duration_since(Instant::now())).await;
+        if frame.event == "snapshot" {
+            let paths: Vec<String> = serde_json::from_str(&frame.data).expect("snapshot JSON");
+            assert!(!paths.iter().any(|path| path == protected_only), "open snapshot listed {protected_only}: {paths:?}");
+            saw_open = paths.iter().any(|path| path == open_only);
+        } else {
+            let path: String = serde_json::from_str(&frame.data).unwrap_or_default();
+            assert_ne!(path, protected_only, "open roster received the protected path in {}", frame.event);
+            if frame.event == "present" && path == open_only {
+                saw_open = true;
+            }
+        }
+    }
+    assert!(saw_open, "open roster never completed a frame containing {open_only}");
+
+    let mut prot_own = follow_path(&prot_watch, protected_only);
+    let mut prot_cross = follow_path(&prot_watch, open_only);
+    until_published(&mut prot_own, Duration::from_secs(3)).await;
+    stays_unpublished(&mut prot_cross, Duration::from_millis(500)).await;
+    match open_sse.frame_or_end(Duration::from_millis(400)).await {
+        Err("timeout") => {}
+        Ok(frame) => {
+            let path: String = serde_json::from_str(&frame.data).unwrap_or_default();
+            assert_ne!(path, protected_only, "open roster gained {protected_only} in {} while both publishers were live", frame.event);
+        }
+        Err(why) => panic!("open roster ended while both publishers were live: {why}"),
+    }
+    assert!(open_session.connection().connected(), "open publisher died");
+    assert!(prot_session.connection().connected(), "protected publisher died");
+    assert!(prot_watch.connection().connected(), "protected receiver died");
+
+    let protected_edge = http_exchange(live.addr, &request(&token(&live.signing, &protected_root, "prot/**", "**"), &protected_root), Duration::from_secs(2)).await;
+    assert_eq!(protected_edge.status, 403, "protected root was admitted: {}", protected_edge.body);
+    assert!(protected_edge.body.contains("room_not_open"), "protected refusal was not room_not_open: {}", protected_edge.body);
 
     drop(open_route);
-    let open_absent = read_until(&mut open_stream, "event: absent", Duration::from_secs(3)).await;
-    assert!(open_absent.contains("alice/cam"), "open leave did not arrive: {open_absent}");
-    assert!(
-        path_available(&prot_watch, "alice/cam", Duration::from_secs(2)).await,
-        "dropping the open route removed the protected announce"
-    );
+    let gone = open_sse.frame(Duration::from_secs(3)).await;
+    assert_eq!(gone.event, "absent", "leave frame was not absent: {}", gone.event);
+    let gone_path: String = serde_json::from_str(&gone.data).expect("absent payload");
+    assert_eq!(gone_path, open_only, "absent payload was not {open_only}: {gone_path}");
+    let mut prot_still = follow_path(&prot_watch, protected_only);
+    until_published(&mut prot_still, Duration::from_secs(2)).await;
+    stays_unpublished(&mut prot_cross, Duration::from_millis(400)).await;
     drop(prot_route);
-    assert!(
-        !path_available(&prot_watch, "alice/cam", Duration::from_millis(800)).await,
-        "protected subscriber still saw alice/cam after its own route was dropped"
-    );
-    let after = read_until(&mut open_stream, "event: present", Duration::from_millis(400)).await;
-    assert!(
-        !after.contains("alice/cam"),
-        "open roster gained the protected leave or a cross announce: {after}"
-    );
 }

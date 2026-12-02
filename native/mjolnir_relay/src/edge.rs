@@ -458,6 +458,15 @@ impl Edge {
         self.pool.lock().expect("pool").moq_paths.clone()
     }
 
+    /// Completes when this token's pooled relay session is closed.
+    /// Take it before drain; the slot is gone afterwards. Nothing else calls it.
+    pub fn watch_pooled_close(&self, token: &str) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>> {
+        let shared = self.pool.lock().expect("pool").links.get(token)?.shared.clone()?;
+        Some(Box::pin(async move {
+            shared.closed().await;
+        }))
+    }
+
     /// Keep the last 32 attached paths. The unit trace asserts two entries;
     /// the cap stops a long test from growing without bound either.
     #[cfg(test)]
@@ -2472,19 +2481,113 @@ mod tests {
         assert_eq!(edge.runner_count(), 0);
     }
 
-    #[tokio::test]
-    async fn drain_is_not_cleared_by_a_good_reload() {
+    /// A file that is not a trusted nonempty public set is not evidence of `reload_keys`'s Ok branch.
+    #[test]
+    fn invalid_key_file_is_not_a_good_reload() {
         let (set, token, root) = mint_shaped_open();
-        let edge = Edge::new(set.clone());
-        edge.drain();
-        assert!(!edge.admissions_open());
+        let edge = Edge::new(set);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("keys.json");
         std::fs::write(&path, "{\"keys\":[]}").unwrap();
         let reloaded = edge.reload_keys(&path);
-        assert!(reloaded.is_err(), "a non-root key file must not load");
+        assert!(reloaded.is_err(), "an empty or untrusted key file must not load");
         assert!(!edge.admissions_open());
         assert!(edge.admit(Some(&token), Some(&root), None, Op::Publish, "alice/cam", SystemTime::now()).is_err());
+    }
+
+    /// Ok replaces the verify set and sets `keys_ok`. It does not drop a session already
+    /// attached, and it does not clear `draining`, so a later Ok reload still refuses admission.
+    #[tokio::test]
+    async fn good_reload_replaces_keys_and_does_not_clear_drain() {
+        let owner = owner();
+        let root = format!("t/{owner}/~open/standup");
+        let (old_set, old_token) = sign("alice/**", "**", &root, Duration::from_secs(600));
+        let edge = Edge::new(old_set);
+        edge.enable_test_dial();
+        let checked = edge
+            .admit(Some(&old_token), Some(&root), Some("standup"), Op::Publish, "alice/cam", SystemTime::now())
+            .unwrap();
+        edge.attach(&checked, "m=audio 9 RTP/AVP 111", "v=0\r\n", SystemTime::now())
+            .await
+            .unwrap();
+        assert_eq!(edge.session_count(), 1);
+
+        let next = Key::generate(Algorithm::EdDSA, Some(moq_auth::KeyId::decode("edge-next").unwrap())).unwrap();
+        let public = KeySet { keys: vec![std::sync::Arc::new(next.public().unwrap())] };
+        let path = place_root_public_keys(&public.to_str().unwrap());
+        let reloaded = edge.reload_keys(&path);
+        assert!(reloaded.is_ok(), "trusted public key file must load: {reloaded:?}");
+        assert!(edge.admissions_open(), "a good reload on a live edge reopens keys_ok");
+        assert_eq!(edge.session_count(), 1, "a good reload dropped the session started under the old key");
+        assert!(
+            edge.admit(Some(&old_token), Some(&root), None, Op::Publish, "alice/cam", SystemTime::now()).is_err(),
+            "the old key was still admitted after rotation"
+        );
+        let now = kio::clock::wall();
+        let next_token = next
+            .sign(
+                &Claims::default()
+                    .with_root(&root)
+                    .with_publish(["alice/**".parse().unwrap()])
+                    .with_subscribe(["**".parse().unwrap()])
+                    .with_issued(now)
+                    .with_expires(now + Duration::from_secs(600)),
+            )
+            .unwrap();
+        assert!(
+            edge.admit(Some(&next_token), Some(&root), Some("standup"), Op::Publish, "alice/other", SystemTime::now()).is_ok(),
+            "a token signed by the new key was refused while the edge was not draining"
+        );
+        assert_eq!(edge.session_count(), 1, "admitting with the new key disturbed the old session");
+
+        edge.drain();
+        assert!(!edge.admissions_open());
+        assert_eq!(edge.session_count(), 0);
+        let again = edge.reload_keys(&path);
+        assert!(again.is_ok(), "a second good reload must still return Ok: {again:?}");
+        assert!(!edge.admissions_open(), "Ok reload cleared drain");
+        assert!(
+            edge.admit(Some(&next_token), Some(&root), Some("standup"), Op::Publish, "alice/other", SystemTime::now()).is_err(),
+            "drain still refused admission after a good reload"
+        );
+        let _ = std::process::Command::new("sudo").args(["-n", "rm", "-rf", path.parent().unwrap().to_str().unwrap()]).status();
+    }
+
+    /// `key_file_trusted` requires the file and its parent to be uid 0 and not group/other writable.
+    /// `/tmp` itself fails that check, so the file lives in a root-owned directory created with `sudo -n`.
+    fn place_root_public_keys(json: &str) -> std::path::PathBuf {
+        let probe = std::process::Command::new("sudo").args(["-n", "true"]).status();
+        let Ok(probe) = probe else {
+            panic!("PENDING good reload: sudo -n is not available, so a trusted key file cannot return Ok");
+        };
+        assert!(probe.success(), "PENDING good reload: sudo -n true failed ({probe}); Ok reload is not claimed");
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("mjolnir-edge-keys-{}-{nanos}", std::process::id()));
+        let dir_s = dir.to_str().expect("utf8 temp").to_string();
+        let path = dir.join("verify.json");
+        let path_s = path.to_str().expect("utf8 temp").to_string();
+        let mkdir = std::process::Command::new("sudo").args(["-n", "mkdir", "-p", &dir_s]).status().expect("sudo mkdir");
+        assert!(mkdir.success(), "PENDING good reload: could not create a root-owned key directory");
+        let chown = std::process::Command::new("sudo").args(["-n", "chown", "0:0", &dir_s]).status().expect("sudo chown");
+        assert!(chown.success(), "PENDING good reload: could not chown the key directory to root");
+        let mode = std::process::Command::new("sudo").args(["-n", "chmod", "755", &dir_s]).status().expect("sudo chmod");
+        assert!(mode.success(), "PENDING good reload: could not mode the key directory 755");
+        let mut tee = std::process::Command::new("sudo")
+            .args(["-n", "tee", &path_s])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("sudo tee");
+        use std::io::Write;
+        tee.stdin.take().unwrap().write_all(json.as_bytes()).unwrap();
+        let wrote = tee.wait().expect("sudo tee wait");
+        assert!(wrote.success(), "PENDING good reload: could not write the key file as root");
+        let file_mode = std::process::Command::new("sudo").args(["-n", "chmod", "644", &path_s]).status().expect("chmod file");
+        assert!(file_mode.success(), "PENDING good reload: could not mode the key file 644");
+        let file_own = std::process::Command::new("sudo").args(["-n", "chown", "0:0", &path_s]).status().expect("chown file");
+        assert!(file_own.success(), "PENDING good reload: could not chown the key file to root");
+        path
     }
 
     #[test]
