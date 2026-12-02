@@ -10,12 +10,14 @@ defmodule Mjolnir.Relay.QuotaExport do
   phase and policy once, then the compact quota copy, generation and encode
   under that one policy. This process does no file IO of its own. The slot holds
   at most one build process system-wide, until that process is really gone.
-  Lines go one at a time to a single writer process; each line has its own
+  Lines go one at a time to the slot's single writer, which outlives this
+  process and takes a line only when it holds none; each line has its own
   timeout, so this process never blocks and handles shutdown at any point. At
-  most two completed snapshots wait. A snapshot that is not fully written
-  counts once in `export_failures`. `terminate/2` works under one absolute
-  deadline for everything and always reaps the writer. This process runs
-  under its own heap backstop; a snapshot never changes a quota row.
+  most two completed snapshots wait. Every attempt is opened and settled once
+  in the quota process, which owns the exported `export_failures` for its
+  incarnation. `terminate/2` works under one absolute deadline for
+  everything. This process runs under its own heap backstop; a snapshot never
+  changes a quota row.
   """
   use GenServer
 
@@ -56,6 +58,14 @@ defmodule Mjolnir.Relay.QuotaExport do
     slot: Slot,
     device: :standard_io
   ]
+
+  # Export-side file input caps (bytes): relay.env, and the generation record
+  # (at most 20 digits and a newline).
+  @config_max 64 * 1024
+  @generation_max 32
+  @read_chunk 4 * 1024
+  def config_max, do: @config_max
+  def generation_max, do: @generation_max
 
   def batch_max, do: @batch_max
   def snapshot_max, do: @snapshot_max
@@ -134,12 +144,15 @@ defmodule Mjolnir.Relay.QuotaExport do
     opts = Keyword.put_new_lazy(opts, :env_path, &env_path/0)
     opts = Keyword.put_new_lazy(opts, :state_dir, &state_dir/0)
     sink = Keyword.get(opts, :sink, {:device, opts[:device]})
-    writer = spawn_link(fn -> writer_loop(sink) end)
+    incarnation = make_ref()
+    # Attempt accounting lives in the quota process (casts, never waited on).
+    GenServer.cast(opts[:quota], {:export_register, incarnation, self()})
 
     state = %{
       opts: opts,
-      writer: writer,
-      # Ref of the line the writer holds, until it answers (even after a timeout).
+      sink: sink,
+      # Ref of our line held by the slot's writer, until it answers (even after
+      # a timeout).
       busy: nil,
       pending: :queue.new(),
       # %{pid:, mon:, timer:} while a build runs for this process.
@@ -148,9 +161,11 @@ defmodule Mjolnir.Relay.QuotaExport do
       current: nil,
       issued: 0,
       off: 0,
-      # Tags build results: {this exporter incarnation, attempt number}.
-      incarnation: make_ref(),
+      # Tags attempts: {this exporter incarnation, attempt number}.
+      incarnation: incarnation,
       failures: 0,
+      # The reason of the latest local failure (operator aid; not exported).
+      last_failure: nil,
       sent: 0,
       # {process_nonce, generation | :failed}, the ordering hint for one nonce
       generation: nil,
@@ -181,31 +196,27 @@ defmodule Mjolnir.Relay.QuotaExport do
       ) do
     Process.demonitor(b.mon, [:flush])
     Process.cancel_timer(b.timer)
-    collect({:noreply, apply_result(%{state | building: nil}, result)})
+    collect({:noreply, apply_result(%{state | building: nil}, tag, result)})
   end
 
   def handle_info({:build_timeout, mon}, %{building: %{mon: mon} = b} = state) do
     abandon(b)
-    {:noreply, fail(%{state | building: nil})}
+    {:noreply, fail(%{state | building: nil}, b.tag, :build_timeout)}
   end
 
   # The build died without a result: its heap backstop, or a crash.
-  def handle_info({:DOWN, mon, :process, _, _}, %{building: %{mon: mon} = b} = state) do
+  def handle_info({:DOWN, mon, :process, _, why}, %{building: %{mon: mon} = b} = state) do
     Process.cancel_timer(b.timer)
-    {:noreply, fail(%{state | building: nil})}
+    {:noreply, fail(%{state | building: nil}, b.tag, {:build_down, why})}
   end
 
   def handle_info({:written, ref, result}, %{busy: ref} = state) do
     collect({:noreply, state |> Map.put(:busy, nil) |> line_done(ref, result) |> pump()})
   end
 
-  def handle_info({:line_timeout, ref}, %{current: %{ref: ref}} = state) do
+  def handle_info({:line_timeout, ref}, %{current: %{ref: ref} = current} = state) do
     # The writer keeps the line (busy stays set); this snapshot is lost.
-    collect({:noreply, release(fail(%{state | current: nil}))})
-  end
-
-  def handle_info({:EXIT, writer, reason}, %{writer: writer} = state) do
-    {:stop, {:writer_exited, reason}, %{state | writer: nil}}
+    collect({:noreply, release(fail(%{state | current: nil}, current.snapshot.tag))})
   end
 
   # Late results of abandoned builds, stale timers: at most one of each.
@@ -237,23 +248,21 @@ defmodule Mjolnir.Relay.QuotaExport do
 
         b ->
           abandon(b)
-          fail(%{state | building: nil})
+          fail(%{state | building: nil}, b.tag)
       end
 
     # Finish what is being written and what is pending, then one final snapshot.
     state = finish_sync(state, until)
 
-    state =
-      if state.busy == nil and remaining(until) > 0 do
-        case build_now(state, until) do
-          {:ok, snapshot, state} -> finish_sync(enqueue(state, snapshot), until)
-          {:done, state} -> state
-        end
-      else
-        state
+    if state.busy == nil and remaining(until) > 0 do
+      case build_now(state, until) do
+        {:ok, snapshot, state} -> finish_sync(enqueue(state, snapshot), until)
+        {:done, state} -> state
       end
+    end
 
-    stop_writer(state, until)
+    # The writer belongs to the slot and outlives this process: a line it
+    # still holds stays owned there until the IO server answers.
     :ok
   end
 
@@ -263,6 +272,7 @@ defmodule Mjolnir.Relay.QuotaExport do
       sent: state.sent,
       issued: state.issued,
       off: state.off,
+      last_failure: state.last_failure,
       pending: :queue.len(state.pending),
       writer_busy: state.busy != nil,
       building: state.building != nil,
@@ -291,7 +301,10 @@ defmodule Mjolnir.Relay.QuotaExport do
   # The mint's own env reading (`Mjolnir.Relay.Mint`), for the phase only.
   @doc false
   def read_env(path) do
-    case :file.read_file(path, [:raw]) do
+    case read_capped(path, @config_max) do
+      {:error, :too_large} ->
+        {:error, :config_too_large}
+
       {:ok, text} ->
         map =
           text
@@ -307,6 +320,46 @@ defmodule Mjolnir.Relay.QuotaExport do
 
       {:error, _} ->
         {:error, :no_env}
+    end
+  end
+
+  @doc """
+  Read at most `max` bytes of `path` through a raw descriptor, in chunks of at
+  most #{@read_chunk} bytes, never more than `max + 1` in all: a file (or FIFO,
+  or a file still growing) that holds more is refused with
+  `{:error, :too_large}` as soon as the excess byte arrives, before anything is
+  parsed. Peak: what was read (≤ `max`) plus one chunk, then one copy of at
+  most `max` bytes. A size check alone would not do: a FIFO has no size and a
+  file can grow after it.
+  """
+  def read_capped(path, max) when is_integer(max) and max >= 0 do
+    case :file.open(path, [:read, :raw, :binary]) do
+      {:ok, fd} ->
+        try do
+          read_chunks(fd, max, 0, [])
+        after
+          :file.close(fd)
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp read_chunks(fd, max, size, acc) do
+    case :file.read(fd, min(@read_chunk, max + 1 - size)) do
+      {:ok, data} ->
+        size = size + byte_size(data)
+
+        if size > max,
+          do: {:error, :too_large},
+          else: read_chunks(fd, max, size, [acc | data])
+
+      :eof ->
+        {:ok, IO.iodata_to_binary(acc)}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -336,7 +389,15 @@ defmodule Mjolnir.Relay.QuotaExport do
 
   # -- build -----------------------------------------------------------------
 
-  defp fail(state), do: %{state | failures: state.failures + 1}
+  # Local operational count plus the once-per-attempt settlement in the quota
+  # process, which owns the exported `export_failures`.
+  defp fail(state, tag, reason \\ :output),
+    do: settle(%{state | failures: state.failures + 1, last_failure: reason}, tag, :failed)
+
+  defp settle(state, {eid, n}, outcome) do
+    GenServer.cast(state.opts[:quota], {:export_settle, eid, n, outcome})
+    state
+  end
 
   # One build of ours at a time; a tick during it is skipped (not an attempt).
   # Every other tick is one attempt, counted at once; if the slot is still held
@@ -352,23 +413,30 @@ defmodule Mjolnir.Relay.QuotaExport do
         timer = Process.send_after(self(), {:build_timeout, mon}, remaining(until))
         %{state | building: %{pid: pid, mon: mon, timer: timer, tag: tag}}
 
-      {:error, _} ->
-        fail(state)
+      {:error, reason} ->
+        fail(state, tag, {:launch, reason})
     end
   end
 
+  # An attempt is opened in the quota process when it is requested.
   defp next_attempt(state) do
     n = state.issued + 1
+    GenServer.cast(state.opts[:quota], {:export_open, state.incarnation, n})
     {{state.incarnation, n}, %{state | issued: n}}
   end
 
-  defp apply_result(state, {:ok, snapshot, generation}),
-    do: state |> Map.put(:generation, generation) |> enqueue(snapshot) |> pump()
+  defp apply_result(state, tag, {:ok, snapshot, generation}) do
+    state
+    |> Map.put(:generation, generation)
+    |> enqueue(Map.put(snapshot, :tag, tag))
+    |> pump()
+  end
 
-  defp apply_result(state, {:off, _generation}), do: %{state | off: state.off + 1}
+  defp apply_result(state, tag, {:off, _generation}),
+    do: settle(%{state | off: state.off + 1}, tag, :off)
 
-  defp apply_result(state, {:error, _reason, generation}),
-    do: fail(%{state | generation: generation})
+  defp apply_result(state, tag, {:error, reason, generation}),
+    do: fail(%{state | generation: generation}, tag, reason)
 
   # Synchronous build for `terminate/2`, bounded by `until`. A build still
   # running at the deadline is abandoned, never awaited.
@@ -380,22 +448,22 @@ defmodule Mjolnir.Relay.QuotaExport do
         receive do
           {:build_result, ^pid, {^tag, {:ok, snapshot, generation}}} ->
             Process.demonitor(mon, [:flush])
-            {:ok, snapshot, %{state | generation: generation}}
+            {:ok, Map.put(snapshot, :tag, tag), %{state | generation: generation}}
 
           {:build_result, ^pid, {^tag, result}} ->
             Process.demonitor(mon, [:flush])
-            {:done, apply_result(state, result)}
+            {:done, apply_result(state, tag, result)}
 
           {:DOWN, ^mon, :process, _, _} ->
-            {:done, fail(state)}
+            {:done, fail(state, tag)}
         after
           remaining(until) ->
             abandon(%{pid: pid, mon: mon, timer: nil})
-            {:done, fail(state)}
+            {:done, fail(state, tag)}
         end
 
       {:error, _} ->
-        {:done, fail(state)}
+        {:done, fail(state, tag)}
     end
   end
 
@@ -409,7 +477,6 @@ defmodule Mjolnir.Relay.QuotaExport do
       dir_sync: Keyword.get(state.opts, :dir_sync, &sync_dir/1),
       slot: state.opts[:slot],
       until: until,
-      failures: state.failures,
       generation: state.generation
     }
 
@@ -473,7 +540,7 @@ defmodule Mjolnir.Relay.QuotaExport do
            generation(input.generation, copy.process_nonce, input) do
       %{snapshot_id: id, process_nonce: nonce} = copy
 
-      case encode(copy, input.cfg, generation, input.failures) do
+      case encode(copy, input.cfg, generation) do
         {:ok, lines} ->
           {:ok, %{id: id, nonce: nonce, generation: generation, lines: lines}, latch}
 
@@ -611,7 +678,7 @@ defmodule Mjolnir.Relay.QuotaExport do
       {:ok, info} ->
         case File.Stat.from_record(info) do
           %File.Stat{type: :regular, mode: mode, uid: ^uid} when Bitwise.band(mode, 0o022) == 0 ->
-            parse_generation(:file.read_file(path, [:raw]))
+            parse_generation(read_capped(path, @generation_max))
 
           _ ->
             {:error, :permissions}
@@ -664,7 +731,9 @@ defmodule Mjolnir.Relay.QuotaExport do
   appends rows straight into each line binary, so no list of row binaries is
   ever held next to the lines.
   """
-  def encode(copy, cfg, generation, failures) do
+  def encode(copy, cfg, generation) do
+    failures = Map.get(copy, :export_failures, 0)
+
     cond do
       not nonce?(copy.process_nonce) ->
         {:error, :nonce}
@@ -850,8 +919,8 @@ defmodule Mjolnir.Relay.QuotaExport do
     queue = :queue.in(snapshot, state.pending)
 
     if :queue.len(queue) > @pending do
-      {_, queue} = :queue.out(queue)
-      release(fail(%{state | pending: queue}))
+      {{:value, dropped}, queue} = :queue.out(queue)
+      release(fail(%{state | pending: queue}, dropped.tag))
     else
       %{state | pending: queue}
     end
@@ -880,13 +949,14 @@ defmodule Mjolnir.Relay.QuotaExport do
   defp send_line(%{current: %{lines: [line | _], until: until} = current} = state) do
     wait = min(state.opts[:write_timeout], remaining(until))
 
-    if wait > 0 do
-      ref = make_ref()
-      send(state.writer, {:line, self(), ref, [@prefix, line, ?\n]})
+    # The slot's writer takes the line only when it holds none, whoever sent
+    # that one (an earlier exporter too): nothing queues behind a hung write.
+    with true <- wait > 0 || {:error, :deadline},
+         {:ok, ref} <- Slot.write(state.opts[:slot], state.sink, [@prefix, line, ?\n], wait) do
       timer = Process.send_after(self(), {:line_timeout, ref}, wait)
       %{state | busy: ref, current: Map.merge(current, %{ref: ref, timer: timer})}
     else
-      release(fail(%{state | current: nil}))
+      {:error, _} -> release(fail(%{state | current: nil}, current.snapshot.tag))
     end
   end
 
@@ -894,14 +964,19 @@ defmodule Mjolnir.Relay.QuotaExport do
     Process.cancel_timer(current.timer)
 
     case rest do
-      [] -> release(%{state | current: nil, sent: state.sent + 1})
-      _ -> send_line(%{state | current: %{current | lines: rest}})
+      [] ->
+        release(
+          settle(%{state | current: nil, sent: state.sent + 1}, current.snapshot.tag, :sent)
+        )
+
+      _ ->
+        send_line(%{state | current: %{current | lines: rest}})
     end
   end
 
   defp line_done(%{current: %{ref: ref} = current} = state, ref, _error) do
     Process.cancel_timer(current.timer)
-    release(fail(%{state | current: nil}))
+    release(fail(%{state | current: nil}, current.snapshot.tag))
   end
 
   # A late answer to a line whose snapshot already timed out.
@@ -931,33 +1006,11 @@ defmodule Mjolnir.Relay.QuotaExport do
         after
           remaining(until) ->
             # Out of time: whatever is unsent is counted once.
-            unsent = :queue.len(state.pending) + if(state.current, do: 1, else: 0)
-            %{state | pending: :queue.new(), current: nil, failures: state.failures + unsent}
-        end
-    end
-  end
+            unsent =
+              :queue.to_list(state.pending) ++ List.wrap(state.current && state.current.snapshot)
 
-  # The writer never outlives the exporter. An idle writer stops; a writer
-  # blocked in an IO request is killed (that request, at most one line, may
-  # still be written by the group leader).
-  defp stop_writer(%{writer: nil}, _until), do: :ok
-
-  defp stop_writer(%{writer: writer, busy: busy}, until) do
-    mon = Process.monitor(writer)
-    Process.unlink(writer)
-
-    if busy == nil, do: send(writer, :stop), else: Process.exit(writer, :kill)
-
-    receive do
-      {:DOWN, ^mon, :process, _, _} -> :ok
-    after
-      min(remaining(until), 100) ->
-        Process.exit(writer, :kill)
-
-        receive do
-          {:DOWN, ^mon, :process, _, _} -> :ok
-        after
-          100 -> :ok
+            state = %{state | pending: :queue.new(), current: nil}
+            Enum.reduce(unsent, state, &fail(&2, &1.tag))
         end
     end
   end
@@ -965,33 +1018,18 @@ defmodule Mjolnir.Relay.QuotaExport do
   defp deadline(ms), do: System.monotonic_time(:millisecond) + ms
   defp remaining(until), do: max(until - System.monotonic_time(:millisecond), 0)
 
-  # The only process that writes export lines.
-  defp writer_loop(sink) do
-    receive do
-      :stop ->
-        :ok
-
-      {:line, from, ref, iodata} ->
-        result =
-          try do
-            write(sink, iodata)
-          catch
-            kind, reason -> {:error, {kind, reason}}
-          end
-
-        send(from, {:written, ref, result})
-        writer_loop(sink)
-    end
-  end
-
-  defp write({:device, device}, iodata) do
+  @doc false
+  # One write, in the slot's writer process. An exception or exit in a
+  # function sink is the callback's own failure (an error result); a device
+  # request that never gets a reply keeps the writer, and its line, owned.
+  def write({:device, device}, iodata) do
     case IO.binwrite(device, iodata) do
       :ok -> :ok
       other -> {:error, other}
     end
   end
 
-  defp write({:fun, fun}, iodata), do: fun.(IO.iodata_to_binary(iodata))
+  def write({:fun, fun}, iodata), do: fun.(IO.iodata_to_binary(iodata))
 end
 
 defmodule Mjolnir.Relay.QuotaExport.Assembler do

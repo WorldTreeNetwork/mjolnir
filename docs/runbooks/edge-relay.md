@@ -286,7 +286,7 @@ Off by default. With `MJOLNIR_RELAY_LIMITS=true` and `MJOLNIR_RELAY_LIMITS_PHASE
 
 - **Identity.** Every line carries `snapshot_id`, `batch_index`, and `total_batches`; the last line holds `complete`. Use only a whole sequence; never merge a partial one with another.
   - relay: `(process_generation, snapshot_id)`.
-  - mint (`"format":2`): `(process_nonce, snapshot_id)`. `process_nonce` is 32 random hex characters drawn when the quota process starts. One nonce is one cumulative counter space: compare snapshots only within a nonce, and treat a new nonce as counters starting again from zero. An exporter restart keeps the nonce and continues the ids. Format 1 mint lines are refused by the consumer.
+  - mint (`"format":2`): `(process_nonce, snapshot_id)`. `process_nonce` is 32 random hex characters drawn when the quota process starts. One nonce is one cumulative counter space: compare snapshots only within a nonce, and treat a new nonce as counters starting again from zero. This includes `export_failures`, which the quota process owns: an exporter restart keeps it. An exporter restart keeps the nonce and continues the ids. Format 1 mint lines are refused by the consumer.
 - **Generation.** A new generation is recorded on each start:
   - relay: `/var/lib/mjolnir-relay-state/owner-book-generation` (identity)
   - mint: `/var/lib/mjolnir/relay-mint/quota-generation` (ordering hint only; a restored disk can repeat it)

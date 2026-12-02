@@ -23,6 +23,18 @@ defmodule Mjolnir.Relay.QuotaExport.Slot do
   then is refused with `:busy`. A hung fsync holds one process and one dirty
   IO thread, never more.
 
+  Output is a third, separate operation class: one writer process, owned
+  here and linked to the slot, never killed by an exporter. It holds at most
+  one line, sent to the IO server as one request. `write/4` hands it a line
+  only when it holds none, whoever sent the last one (an earlier exporter
+  too), so exporter-origin requests at the IO server never exceed one, across
+  any number of exporter restarts. A request that never gets a reply keeps
+  the writer busy and every new line is refused (`:busy`) until the reply
+  arrives or the IO server dies (which ends the request with an error). A
+  function sink that raises or exits ends its write with an error result.
+  Config, generation and output never wait on each other: separate processes,
+  and the slot itself never blocks.
+
   A worker first waits for `:go` (sent after the requester has monitored it),
   at most `@go_timeout` ms, so a requester that dies in between never leaves
   a worker behind.
@@ -99,11 +111,25 @@ defmodule Mjolnir.Relay.QuotaExport.Slot do
 
   defp now, do: System.monotonic_time(:millisecond)
 
+  @doc """
+  Hand one line to the slot's writer for `sink`: `{:ok, ref}`, then the caller
+  gets `{:written, ref, result}`; or `{:error, :busy}` while the writer holds a
+  line (anyone's), or `{:error, :slot_unavailable}`.
+  """
+  def write(slot, sink, iodata, timeout) do
+    GenServer.call(slot, {:write, sink, iodata, self()}, timeout)
+  catch
+    :exit, _ -> {:error, :slot_unavailable}
+  end
+
   @doc "The live build and IO processes: `%{build: pid | nil, io: pid | nil}`."
   def occupant(slot), do: GenServer.call(slot, :occupant)
 
+  @doc "The writer: `%{pid: pid | nil, busy: boolean}`."
+  def output(slot), do: GenServer.call(slot, :output)
+
   @impl true
-  def init(:ok), do: {:ok, %{pid: nil, ref: nil, io: nil, io_ref: nil}}
+  def init(:ok), do: {:ok, %{pid: nil, ref: nil, io: nil, io_ref: nil, out: nil}}
 
   @impl true
   def handle_call({:run, _fun, _heap, _owner}, _from, state)
@@ -125,7 +151,7 @@ defmodule Mjolnir.Relay.QuotaExport.Slot do
           max_heap_size: %{
             size: heap,
             kill: true,
-            error_logger: false,
+            error_logger: true,
             include_shared_binaries: true
           }
         ]
@@ -166,6 +192,23 @@ defmodule Mjolnir.Relay.QuotaExport.Slot do
   def handle_call(:occupant, _from, state),
     do: {:reply, %{build: state.pid, io: state.io}, state}
 
+  def handle_call(:output, _from, %{out: nil} = state),
+    do: {:reply, %{pid: nil, busy: false}, state}
+
+  def handle_call(:output, _from, %{out: out} = state),
+    do: {:reply, %{pid: out.pid, busy: out.busy != nil}, state}
+
+  def handle_call({:write, _sink, _iodata, _to}, _from, %{out: %{busy: busy}} = state)
+      when busy != nil,
+      do: {:reply, {:error, :busy}, state}
+
+  def handle_call({:write, sink, iodata, to}, _from, state) do
+    out = writer_for(state.out, sink)
+    ref = make_ref()
+    send(out.pid, {:line, ref, iodata, to, self()})
+    {:reply, {:ok, ref}, %{state | out: %{out | busy: ref}}}
+  end
+
   @impl true
   def handle_info({:DOWN, ref, :process, _, _}, %{ref: ref} = state),
     do: {:noreply, %{state | pid: nil, ref: nil}}
@@ -173,5 +216,44 @@ defmodule Mjolnir.Relay.QuotaExport.Slot do
   def handle_info({:DOWN, ref, :process, _, _}, %{io_ref: ref} = state),
     do: {:noreply, %{state | io: nil, io_ref: nil}}
 
+  # The writer answered: it holds no line now.
+  def handle_info({:out_done, ref}, %{out: %{busy: ref} = out} = state),
+    do: {:noreply, %{state | out: %{out | busy: nil}}}
+
+  def handle_info({:DOWN, ref, :process, _, _}, %{out: %{mon: ref}} = state),
+    do: {:noreply, %{state | out: nil}}
+
   def handle_info(_msg, state), do: {:noreply, state}
+
+  # An idle writer for another sink is stopped and replaced.
+  defp writer_for(%{sink: sink} = out, sink), do: out
+
+  defp writer_for(out, sink) do
+    if out do
+      send(out.pid, :stop)
+      Process.demonitor(out.mon, [:flush])
+    end
+
+    pid = spawn_link(fn -> writer_loop(sink) end)
+    %{pid: pid, mon: Process.monitor(pid), sink: sink, busy: nil}
+  end
+
+  defp writer_loop(sink) do
+    receive do
+      :stop ->
+        :ok
+
+      {:line, ref, iodata, to, slot} ->
+        result =
+          try do
+            Mjolnir.Relay.QuotaExport.write(sink, iodata)
+          catch
+            kind, reason -> {:error, {kind, reason}}
+          end
+
+        send(to, {:written, ref, result})
+        send(slot, {:out_done, ref})
+        writer_loop(sink)
+    end
+  end
 end

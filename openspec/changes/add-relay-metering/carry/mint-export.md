@@ -118,6 +118,46 @@ The representation changed; no quota decision did.
   - **Off read from a real file:** the state directory stays empty.
   - **Out of scope:** the mint's own per-request read of `relay.env` (`Mjolnir.Relay.Mint`) is unchanged. This does not fix a filesystem stall on the mint request path.
 
+## Review 687b83e8 repairs (M1–M3)
+
+**M1: `export_failures` belongs to the quota incarnation.** The nonce, snapshot ids, and now the exported failure count all live in `Quota`. An exporter restart cannot lower it.
+- **Protocol** (casts only; the exporter never waits on the quota process):
+  1. The exporter registers once and is monitored.
+  2. Each requested attempt `{exporter id, n}` is opened when requested.
+  3. It is settled exactly once as `:sent`, `:off`, or `:failed`.
+- **Exactly once.** Only an open attempt can settle. A repeated or late settlement finds nothing and counts nothing (tested). Casts from one exporter arrive in order, and its `DOWN` arrives after all of them. When an exporter dies, every attempt it still had open (building, pending, transmitting) becomes a failure, once.
+- **Bounded.** The open set is capped at 64; past that the oldest is settled as failed.
+- The marker's `export_failures` is the quota's value at copy time. Exporter-local `stats().failures` stays as an operational count, with `last_failure` holding the latest reason.
+- **Tests:**
+  - **The review's probe:** fail, succeed, kill, restart, succeed. The two markers read 1 and 1, not 1 and 0.
+  - **Restart cycles:** 20 more restarts with mixed outcomes and kills keep the markers non-decreasing, under one nonce, with ids increasing.
+  - **Killed with open attempts:** an exporter killed while holding one transmitting and two pending snapshots transfers exactly 3 failures, and stale settlements after that change nothing.
+  - **Stall recovery:** the stall test's recovery snapshot now carries the cumulative count instead of 0. The earlier assertion of 0 accepted the counter loss.
+
+**M2: file inputs are capped before anything is kept.** `QuotaExport.read_capped/2` reads through a raw descriptor in 4 KiB chunks and never asks for more than `max + 1` bytes in all. The excess byte refuses the read (`:too_large`) before anything is parsed. A stat check would not do: a FIFO has no size and a file can grow.
+- **Caps:**
+  - `relay.env` is capped at 64 KiB (`config_max/0`); past it the attempt fails, `{:config, :config_too_large}`, counted.
+  - The generation record is capped at 32 bytes (`generation_max/0`); a 1 MiB record is refused as `{:read, :too_large}`.
+- The same function and constants serve production and tests. The IO process stays never-killed and uncapped by design (killing it would bring back the dirty-thread problem); its input is what is bounded.
+- **Measured through the production slot path, with a 24 MiB config file:** the IO process held ≤ 2 × 64 KiB + 8 KiB of binaries and ≤ 1 MiB of memory (asserted), against the review's 25,165,832 bytes before. The slot process stayed ≤ 256 KiB.
+- An endless FIFO stream (`yes`) is refused at the cap in under 2 s.
+- The slot process holds no results: build and IO results go straight to their requesters.
+
+**M3: one exporter-origin output request, across exporter restarts.** The writer belongs to the slot (linked to it, never killed by an exporter), so ownership of the one line it holds survives exporter restarts.
+- `Slot.write/4` hands it a line only when it holds none, whoever sent the last one. Nothing is ever queued behind a hung request, and a refused line fails its snapshot, counted.
+- **How a held request ends:**
+  - the IO server answers, or
+  - the IO server dies (`IO.binwrite` returns an error)
+- **A function sink that raises or exits** is that write's own error. The writer is free again, which is distinct from a request still queued.
+- An exporter stop never waits on the writer: the 2 s shutdown and the other node IO are unchanged.
+- **Tests:**
+  - **100 restarts against a blocked IO server:** each exporter ticks and stops. The server's queue never exceeds 1 (the review measured 1, 2, 3, 4 before). Every later attempt fails and is counted.
+  - **Recovery:** after release, the held line completes, the same writer carries one whole new snapshot, and the server received exactly 1 + 2 lines.
+  - **Error paths:** IO-server death and a raising sink each free the writer.
+- **Residual, stated:** if the slot process itself dies, its linked writer dies and a request it held stays at the IO server. That is the slot's lifetime, not an exporter's.
+
+**Full-suite timing note.** Under a loaded full `mix test`, an attempt in "4096 owners" timed out against the test helper's 1 s deadline. No build heap kill was logged then: only the two intended 1 MiB kills appear in every run. The helper now uses the production 5 s deadline. Separately, one worst-case-test failure with a 10 s deadline happened before build-kill logging was on and was not reproduced in 6 later full runs or 400 repetitions under CPU load. Its cause is unidentified; the build backstop now logs its kills (`error_logger: true`), so a recurrence will show whether it was the cap.
+
 ## Output (narrowed claim)
 
 Lines go to `:standard_io` with `IO.binwrite`, one request per whole line, prefixed `mint_quota_export `. They do not go through Logger, whose console backend truncates.

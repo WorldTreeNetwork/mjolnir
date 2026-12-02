@@ -74,7 +74,9 @@ defmodule Mjolnir.Relay.QuotaExportTest do
           env: env(),
           state_dir: ctx.tmp_dir,
           write_timeout: 200,
-          snapshot_deadline: 1_000,
+          # The production default: generation IO fsyncs (F_FULLFSYNC on
+          # macOS), which a loaded full suite can slow past a second.
+          snapshot_deadline: 5_000,
           final_deadline: 500
         ],
         opts
@@ -161,8 +163,8 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     {:ok, copy} = Quota.export_copy(q, c, 5_000)
     after_copy = :sys.get_state(q)
     # Only the clock stamp and the snapshot id counter move.
-    assert Map.drop(before, [:last, :next_snapshot_id]) ==
-             Map.drop(after_copy, [:last, :next_snapshot_id])
+    assert Map.drop(before, [:last, :next_snapshot_id, :export]) ==
+             Map.drop(after_copy, [:last, :next_snapshot_id, :export])
 
     assert after_copy.next_snapshot_id == before.next_snapshot_id + 1
     [{_, row}] = records(copy.rows)
@@ -206,7 +208,7 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     {sink, lines} = sink()
     ex = exporter(q, sink, ctx)
     stats = run(ex)
-    assert stats.sent == 1 and stats.failures == 0
+    assert stats.sent == 1 and stats.failures == 0, "failed: #{inspect(stats.last_failure)}"
     lines = lines.()
 
     assert Enum.all?(
@@ -459,26 +461,34 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     :sys.resume(q)
   end
 
-  test "R3: the writer never outlives the exporter, on any stop", ctx do
+  test "R3/M3: the writer is the slot's, one per slot; a stop neither kills nor leaks it", ctx do
     q = quota()
+    s = slot()
+    {sink, lines} = sink()
 
     for reason <- [:normal, :shutdown, {:shutdown, :x}] do
-      {sink, _} = sink()
-      ex = exporter(q, sink, ctx, env: %{})
-      writer = :sys.get_state(ex).writer
+      ex = exporter(q, sink, ctx, slot: s)
       GenServer.stop(ex, reason, 2_000)
-      refute Process.alive?(writer), "writer alive after #{inspect(reason)} stop"
     end
 
-    # A writer blocked mid-line is killed too, within the deadline.
+    # Each stop sent its final snapshot through the same writer.
+    %{pid: writer, busy: false} = QuotaExport.Slot.output(s)
+    assert Process.alive?(writer) and length(assemble(lines.())) == 3
+
+    # A writer blocked mid-line is never killed by a stop; its line stays
+    # owned and nothing new is handed to it until it answers.
     for n <- 1..20, do: {:ok, _} = gate(q, owner(n), open_cfg())
-    {sink, _} = sink(delay: 10_000)
-    ex = exporter(q, sink, ctx, write_timeout: 50, final_deadline: 200)
+    {slow, _} = sink(delay: 1_000)
+    ex = exporter(q, slow, ctx, slot: s, write_timeout: 50, final_deadline: 200)
     QuotaExport.tick(ex)
-    assert wait_until(fn -> QuotaExport.stats(ex).writer_busy end)
-    writer = :sys.get_state(ex).writer
+    assert wait_until(fn -> QuotaExport.Slot.output(s).busy end)
+    started = System.monotonic_time(:millisecond)
     GenServer.stop(ex, :normal, 2_000)
-    refute Process.alive?(writer)
+    assert System.monotonic_time(:millisecond) - started < 700
+    %{pid: blocked, busy: true} = QuotaExport.Slot.output(s)
+    assert Process.alive?(blocked)
+    assert QuotaExport.Slot.write(s, slow, "x", 100) == {:error, :busy}
+    assert wait_until(fn -> not QuotaExport.Slot.output(s).busy end, 3_000)
   end
 
   test "R3: repeated start and stop leaves no processes behind", ctx do
@@ -519,8 +529,8 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     # The quota process itself is unchanged: no row was clamped or stored.
     after_export = :sys.get_state(q)
 
-    assert Map.drop(before, [:last, :next_snapshot_id]) ==
-             Map.drop(after_export, [:last, :next_snapshot_id])
+    assert Map.drop(before, [:last, :next_snapshot_id, :export]) ==
+             Map.drop(after_export, [:last, :next_snapshot_id, :export])
 
     assert after_export.owners[owner(1)].success_burst == 120
   end
@@ -555,10 +565,10 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     assert %{failures: 1, sent: 0} = run(ex)
     assert lines.() == []
 
-    assert QuotaExport.encode(copy, cfg(), 1, 0x1_0000_0000_0000_0000) ==
+    assert QuotaExport.encode(%{copy | export_failures: 0x1_0000_0000_0000_0000}, cfg(), 1) ==
              {:error, :counter_overflow}
 
-    assert {:ok, _} = QuotaExport.encode(copy, cfg(), 1, 0)
+    assert {:ok, _} = QuotaExport.encode(copy, cfg(), 1)
   end
 
   test "R5: duplicate owners and oversized sequences are rejected", ctx do
@@ -567,12 +577,12 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
     # The same owner twice, with a matching marker.
     {:ok, dups} =
-      QuotaExport.encode(%{copy | rows: copy.rows <> copy.rows, snapshot_id: 2}, cfg(), 1, 0)
+      QuotaExport.encode(%{copy | rows: copy.rows <> copy.rows, snapshot_id: 2}, cfg(), 1)
 
     assert feed_all(dups) == {:error, :duplicate_owner}
     # Owners out of order across batches are rejected the same way.
     rows = pack(for n <- 1..200, do: {owner(n), elem(hd(records(copy.rows)), 1)})
-    {:ok, ordered} = QuotaExport.encode(%{copy | rows: rows, snapshot_id: 3}, cfg(), 1, 0)
+    {:ok, ordered} = QuotaExport.encode(%{copy | rows: rows, snapshot_id: 3}, cfg(), 1)
     assert {:ok, _} = feed_all(ordered)
     swapped = [Enum.at(ordered, 1), Enum.at(ordered, 0) | Enum.drop(ordered, 2)]
     assert {:error, _} = feed_all(swapped)
@@ -751,7 +761,7 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     row = elem(hd(base_rows(q)), 1)
     rows = for n <- 1..200, do: {owner(n), row}
     {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
-    {:ok, lines} = QuotaExport.encode(%{copy | rows: pack(rows)}, cfg(), 7, 0)
+    {:ok, lines} = QuotaExport.encode(%{copy | rows: pack(rows)}, cfg(), 7)
     assert length(lines) > 2
     assert {:ok, %{process_generation: 7}} = feed_all(lines)
     nonce = copy.process_nonce
@@ -808,7 +818,7 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     row = elem(hd(base_rows(q)), 1)
     rows = for n <- 1..200, do: {owner(n), row}
     {:ok, copy} = Quota.export_copy(q, cfg(), 5_000)
-    {:ok, lines} = QuotaExport.encode(%{copy | rows: pack(rows)}, cfg(), 1, 0)
+    {:ok, lines} = QuotaExport.encode(%{copy | rows: pack(rows)}, cfg(), 1)
     raw = Enum.map(lines, &(QuotaExport.prefix() <> &1))
     log = "12:00:00.000 [info] something else"
     [l0, l1 | tail] = raw
@@ -964,7 +974,9 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     # Everything but the one shared binary is a handful of words.
     assert :erts_debug.flat_size(Map.delete(copy, :rows)) < 64
     # The whole worst-case snapshot stays under the derived bound.
-    {:ok, lines} = QuotaExport.encode(copy, open_cfg(), @max_u64 - 1, @max_u64 - 1)
+    {:ok, lines} =
+      QuotaExport.encode(%{copy | export_failures: @max_u64 - 1}, open_cfg(), @max_u64 - 1)
+
     bytes = Enum.sum(Enum.map(lines, &byte_size/1))
 
     assert bytes <= QuotaExport.snapshot_bound() and
@@ -1034,8 +1046,11 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     assert %{failures: 1, sent: 0} = run(tight)
     assert Process.alive?(tight) and Process.alive?(q)
     {sink, lines} = sink()
-    ex = exporter(q, sink, ctx)
-    assert %{sent: 1, failures: 0} = run(ex)
+    # About 50 ms alone; the test helper's 1 s deadline is too tight under a
+    # loaded full suite (seen once), and this test is about the heap cap.
+    ex = exporter(q, sink, ctx, snapshot_deadline: 10_000)
+    stats = run(ex)
+    assert %{sent: 1, failures: 0} = stats, "failed: #{inspect(stats.last_failure)}"
     assert [%{owners: o}] = assemble(lines.())
     assert length(o) == 4096
   end
@@ -1076,7 +1091,6 @@ defmodule Mjolnir.Relay.QuotaExportTest do
       )
 
     mon = Process.monitor(small)
-    writer = :sys.get_state(small).writer
 
     for _ <- 1..3 do
       try do
@@ -1090,7 +1104,9 @@ defmodule Mjolnir.Relay.QuotaExportTest do
 
     assert_receive {:DOWN, ^mon, :process, _, :killed}, 10_000
     assert Process.alive?(q) and Process.alive?(s)
-    refute Process.alive?(writer)
+    # The line it had handed over stays owned by the slot's writer.
+    assert %{pid: writer, busy: true} = QuotaExport.Slot.output(s)
+    assert Process.alive?(writer)
   end
 
   test "blocked quota: repeated ticks keep one build, a bounded mailbox and process count", ctx do
@@ -1257,17 +1273,262 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     assert wait_until(fn -> QuotaExport.Slot.occupant(s) == %{build: nil, io: nil} end, 3_000)
     File.rm!(fifo)
     File.write!(fifo, env_text(env()))
+    # Every failed attempt of the stalled and the restarted exporter is in the
+    # quota's count, once; none is still open.
+    owned = :sys.get_state(q).export
+    assert owned.open == %{}
+    assert owned.failures == stats.failures + 2
     {sink3, lines3} = sink()
     ex3 = exporter(q, sink3, ctx, opts)
     assert %{issued: 1, sent: 1, failures: 0, off: 0} = run(ex3)
     # No copy ever ran during the stall: the first snapshot id is 1; one
-    # generation record, no temp files; this exporter's failures start at 0.
+    # generation record, no temp files. The marker carries the quota's
+    # cumulative failures, not this new exporter's zero.
     [snapshot] = assemble(lines3.())
-    assert snapshot.snapshot_id == 1 and snapshot.complete["export_failures"] == 0
+    assert snapshot.snapshot_id == 1
+    assert snapshot.complete["export_failures"] == owned.failures
     assert File.ls!(state_dir) == ["quota-generation"]
 
     assert File.read!(Path.join(state_dir, "quota-generation")) ==
              "#{snapshot.process_generation}\n"
+  end
+
+  # -- review 687b83e8: M1 counter lifetime, M2 file input caps, M3 output ---
+
+  # A sink that fails while `flag` is true.
+  defp flaky_sink do
+    flag = :atomics.new(1, [])
+    {sink, lines} = sink()
+    {:fun, ok} = sink
+
+    fun = fn line ->
+      if :atomics.get(flag, 1) == 1, do: {:error, :probe}, else: ok.(line)
+    end
+
+    {{:fun, fun}, lines, fn on -> :atomics.put(flag, 1, if(on, do: 1, else: 0)) end}
+  end
+
+  test "M1: export_failures is the quota incarnation's; exporter restarts never lower it", ctx do
+    q = quota()
+    {:ok, t} = gate(q, owner(1), cfg())
+    :ok = settle(q, t, :ok)
+    s = slot()
+    {sink, lines, failing} = flaky_sink()
+
+    # The review's probe: fail, succeed, kill the exporter, restart, succeed.
+    failing.(true)
+    ex = exporter(q, sink, ctx, slot: s, final_deadline: 1)
+    assert %{failures: 1} = run(ex)
+    failing.(false)
+    assert %{sent: 1} = run(ex)
+    Process.exit(ex, :kill)
+    ex = exporter(q, sink, ctx, slot: s, final_deadline: 1)
+    assert %{sent: 1, failures: 0} = run(ex)
+
+    # Then 20 more restarts with mixed outcomes and kills.
+    last =
+      Enum.reduce(1..20, ex, fn i, ex ->
+        failing.(rem(i, 3) == 0)
+        run(ex)
+        failing.(false)
+        run(ex)
+        if rem(i, 2) == 0, do: Process.exit(ex, :kill), else: GenServer.stop(ex, :normal)
+        exporter(q, sink, ctx, slot: s, final_deadline: 1)
+      end)
+
+    GenServer.stop(last, :normal)
+    snapshots = assemble(lines.())
+    assert Enum.map(snapshots, & &1.process_nonce) |> Enum.uniq() |> length() == 1
+    failures = Enum.map(snapshots, & &1.complete["export_failures"])
+    assert hd(failures) == 1 and Enum.at(failures, 1) == 1
+    assert failures == Enum.sort(failures), "export_failures went backwards: #{inspect(failures)}"
+    ids = Enum.map(snapshots, & &1.snapshot_id)
+    assert ids == Enum.sort(ids) and ids == Enum.uniq(ids)
+    owned = :sys.get_state(q).export
+    assert owned.open == %{} and owned.failures >= List.last(failures)
+  end
+
+  test "M1: open attempts of a killed exporter transfer once; late settlements count nothing",
+       ctx do
+    q = quota()
+    for n <- 1..10, do: {:ok, _} = gate(q, owner(n), open_cfg())
+    s = slot()
+    # A writer that never finishes: one transmitting, two pending.
+    {sink, _} = sink(delay: 60_000)
+    ex = exporter(q, sink, ctx, slot: s, write_timeout: 60_000, snapshot_deadline: 60_000)
+
+    for _ <- 1..3 do
+      QuotaExport.tick(ex)
+      assert wait_until(fn -> not QuotaExport.stats(ex).building end, 5_000)
+    end
+
+    assert %{pending: 2, transmitting: true, failures: 0} = QuotaExport.stats(ex)
+    eid = :sys.get_state(ex).incarnation
+    assert map_size(:sys.get_state(q).export.open) == 3
+    Process.exit(ex, :kill)
+    assert wait_until(fn -> :sys.get_state(q).export.open == %{} end)
+    assert :sys.get_state(q).export.failures == 3
+    # A stale or repeated settlement of those attempts changes nothing.
+    for n <- 1..3, outcome <- [:failed, :sent] do
+      GenServer.cast(q, {:export_settle, eid, n, outcome})
+    end
+
+    assert :sys.get_state(q).export.failures == 3
+  end
+
+  test "M2: config and generation reads are capped before anything is kept", ctx do
+    assert QuotaExport.config_max() == 64 * 1024
+    big = Path.join(ctx.tmp_dir, "relay.env")
+    File.write!(big, "IGNORED=" <> :binary.copy("x", 24 * 1024 * 1024))
+    exact = Path.join(ctx.tmp_dir, "exact")
+    File.write!(exact, :binary.copy("a", QuotaExport.config_max()))
+    assert {:ok, text} = QuotaExport.read_capped(exact, QuotaExport.config_max())
+    assert byte_size(text) == QuotaExport.config_max()
+    assert QuotaExport.read_capped(big, QuotaExport.config_max()) == {:error, :too_large}
+    assert QuotaExport.read_env(big) == {:error, :config_too_large}
+
+    # Through the production path (slot IO process): the attempt fails, counted,
+    # and what that process holds stays near the cap, never the file.
+    q = quota()
+    s = slot()
+    {sink, lines} = sink()
+    ex = exporter(q, sink, ctx, slot: s, env: nil, env_path: big)
+    assert %{issued: 1, failures: 1, sent: 0, off: 0} = run(ex)
+    assert lines.() == []
+    me = self()
+
+    {:ok, worker} =
+      QuotaExport.Slot.run(
+        s,
+        fn ->
+          QuotaExport.Slot.io(
+            s,
+            fn ->
+              result = QuotaExport.read_env(big)
+              {:binary, bins} = Process.info(self(), :binary)
+              {:memory, mem} = Process.info(self(), :memory)
+              send(me, {:held, result, Enum.sum(Enum.map(bins, &elem(&1, 1))), mem})
+            end,
+            System.monotonic_time(:millisecond) + 5_000
+          )
+        end,
+        div(8 * 1024 * 1024, 8),
+        1_000
+      )
+
+    send(worker, :go)
+    assert_receive {:held, {:error, :config_too_large}, bins, mem}, 5_000
+    assert bins <= 2 * QuotaExport.config_max() + 8 * 1024, "IO process held #{bins} binary bytes"
+    assert mem <= 1024 * 1024, "IO process memory #{mem}"
+    {:memory, slot_mem} = Process.info(s, :memory)
+    assert slot_mem <= 256 * 1024, "slot memory #{slot_mem}"
+
+    # An endless FIFO stream stops at the cap.
+    fifo = Path.join(ctx.tmp_dir, "stream")
+    {_, 0} = System.cmd("mkfifo", [fifo])
+
+    port =
+      Port.open({:spawn_executable, "/bin/sh"}, [
+        :binary,
+        args: ["-c", "yes 0123456789 > \"$1\"", "sh", fifo]
+      ])
+
+    {t, result} = :timer.tc(fn -> QuotaExport.read_capped(fifo, QuotaExport.config_max()) end)
+    assert result == {:error, :too_large} and t < 2_000_000
+    Port.close(port)
+
+    # The generation record is capped too: a 1 MiB record is refused.
+    state_dir = Path.join(ctx.tmp_dir, "state") |> tap(&File.mkdir_p!/1)
+    record = Path.join(state_dir, "quota-generation")
+    File.write!(record, :binary.copy("9", 1024 * 1024))
+    File.chmod!(record, 0o600)
+    assert QuotaExport.next_generation(state_dir) == {:error, {:read, :too_large}}
+  end
+
+  # An IO server that queues requests and replies only once released.
+  defp io_server do
+    spawn(fn ->
+      receive do
+        :release -> :ok
+      end
+
+      io_serve([])
+    end)
+  end
+
+  defp io_serve(got) do
+    receive do
+      {:io_request, from, ref, req} ->
+        data =
+          case req do
+            {:put_chars, :unicode, d} -> d
+            {:put_chars, d} -> d
+            {:put_chars, _enc, d} -> d
+            _ -> ""
+          end
+
+        send(from, {:io_reply, ref, :ok})
+        io_serve([IO.iodata_to_binary(data) | got])
+
+      {:lines, to} ->
+        send(to, {:lines, Enum.reverse(got)})
+        io_serve(got)
+    end
+  end
+
+  test "M3: a blocked IO server holds at most one exporter request across 100 restarts; recovery",
+       ctx do
+    q = quota()
+    {:ok, t} = gate(q, owner(1), cfg())
+    :ok = settle(q, t, :ok)
+    s = slot()
+    device = io_server()
+    sink = {:device, device}
+    max_queue = :counters.new(1, [])
+
+    for _ <- 1..100 do
+      ex = exporter(q, sink, ctx, slot: s, write_timeout: 20, final_deadline: 50)
+      run(ex)
+      GenServer.stop(ex, :normal)
+      {:message_queue_len, n} = Process.info(device, :message_queue_len)
+      if n > :counters.get(max_queue, 1), do: :counters.put(max_queue, 1, n)
+    end
+
+    assert :counters.get(max_queue, 1) == 1
+    %{pid: writer, busy: true} = QuotaExport.Slot.output(s)
+    # Every attempt behind the hung request failed and is counted once.
+    assert :sys.get_state(q).export.failures >= 199
+
+    # The IO server answers: the held line completes, the slot frees, and the
+    # next exporter's snapshot goes out whole through the same writer.
+    send(device, :release)
+    assert wait_until(fn -> not QuotaExport.Slot.output(s).busy end)
+    ex = exporter(q, sink, ctx, slot: s)
+    assert %{sent: 1} = run(ex)
+    assert QuotaExport.Slot.output(s).pid == writer
+    send(device, {:lines, self()})
+    assert_receive {:lines, got}
+    # The one line held since the first exporter, then one whole snapshot.
+    assert length(got) == 1 + 2
+    [snapshot] = got |> tl() |> Enum.map(&String.trim_trailing(&1, "\n")) |> assemble()
+    assert snapshot.complete["export_failures"] == :sys.get_state(q).export.failures
+  end
+
+  test "M3: IO server death ends the request with an error; a raising sink is its own failure",
+       ctx do
+    q = quota()
+    s = slot()
+    device = spawn(fn -> receive do: (:die -> exit(:gone)) end)
+    ex = exporter(q, {:device, device}, ctx, slot: s, write_timeout: 50, final_deadline: 50)
+    run(ex)
+    assert QuotaExport.Slot.output(s).busy
+    send(device, :die)
+    assert wait_until(fn -> not QuotaExport.Slot.output(s).busy end)
+    GenServer.stop(ex, :normal)
+    raising = {:fun, fn _ -> raise "sink broke" end}
+    ex = exporter(q, raising, ctx, slot: s)
+    assert %{failures: 1, sent: 0} = run(ex)
+    assert %{busy: false} = QuotaExport.Slot.output(s)
   end
 
   defp feed_all(lines) do
