@@ -19,11 +19,14 @@ diff --git a/nix/nixpkgs-inode-handles.nix b/nix/nixpkgs-inode-handles.nix
 new file mode 100644
 --- /dev/null
 +++ b/nix/nixpkgs-inode-handles.nix
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,25 @@
 +# Local runner input for the pinned quest nixpkgs.
-+# Copies that tree, refuses any other launcher hash, then applies the
-+# one-line nix-store readonly argv patch. Does not bump flake.lock.
-+# Other virtiofs shares keep the upstream argv.
++# Copies that tree, refuses any other launcher hash, then applies
++# --inode-file-handles=never on every share this launcher starts.
++# Does not bump flake.lock. No capability, seccomp, or mount change.
++# Readonly host store and 0700 private scratch both stay on O_PATH.
++# This test does not migrate virtiofsd. cache=always holds one O_PATH
++# fd per indexed nix-store inode; scratch shares use cache=auto (1s).
 +{ bootPkgs, nixpkgs }:
 +bootPkgs.runCommand "nixpkgs-nix-store-inode-handles"
 +  {
@@ -46,19 +49,15 @@ diff --git a/nix/virtiofsd-nix-store-handles.patch b/nix/virtiofsd-nix-store-han
 new file mode 100644
 --- /dev/null
 +++ b/nix/virtiofsd-nix-store-handles.patch
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,11 @@
 +diff --git a/nixos/modules/virtualisation/run-virtiofsd-qemu/run_virtiofsd_qemu/__init__.py b/nixos/modules/virtualisation/run-virtiofsd-qemu/run_virtiofsd_qemu/__init__.py
 +--- a/nixos/modules/virtualisation/run-virtiofsd-qemu/run_virtiofsd_qemu/__init__.py
 ++++ b/nixos/modules/virtualisation/run-virtiofsd-qemu/run_virtiofsd_qemu/__init__.py
-+@@ -19,6 +19,11 @@ async def virtiofsd(virtiofs_dir: Path, tag: str, source: Path, cache: str, fla
++@@ -19,6 +19,7 @@ async def virtiofsd(virtiofs_dir: Path, tag: str, source: Path, cache: str, flag
 +         f"--socket-path={socket_path}",
 +         f"--shared-dir={source.resolve()}",
 +         f"--{flag}",
-++        *(
-++            ["--inode-file-handles=never"]
-++            if tag == "nix-store" and flag == "readonly"
-++            else []
-++        ),
+++        "--inode-file-handles=never",
 +         "--sandbox=none",
 +         "--seccomp=none",
 +         f"--cache={cache}",

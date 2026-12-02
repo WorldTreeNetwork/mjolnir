@@ -33,11 +33,19 @@ Fd budget: `cache=always` on the nix-store share uses a 86400s timeout (`src/mai
 
 One local-runner change: pass `--inode-file-handles=never` for every share this launcher starts. Drop the `nix-store`/`readonly` condition. Do not add a tag list. `certs`, if a later config enables it, would hit the same `prefer` capset. No new capability, no seccomp change, no host mount change.
 
+## Accepted source
+
+Parent accepted the proposal above (`90f046d0`). The standalone inner patch and `0005` now insert `"--inode-file-handles=never"` after `f"--{flag}"` for every share this launcher starts. The `tag`/`flag` condition is gone. The hash guard is still `ec687673bed4d229c69f4faafbc2d184897ada61bd6598d23ec8704eacd6c1d3`. The pinned nixpkgs input is unchanged. No capability, seccomp, or mount change. This is local runner environment repair. It is not product acceptance and not an upstream nixpkgs change.
+
+The table above is the r2 evaluated config, where only the readonly nix-store share had `never`. Readonly host store versus private scratch: `nix-store` is `builtins.storeDir`, guest mount read-only, with guest writes in the overlay upper. `xchg` and `shared` are mode `0700` directories for the VM lifetime, not the store and not the host source tree. None of these shares migrate virtiofsd (CLI default `find-paths`) or reopen handles after dropping fds. An `O_PATH` fd names the inode after rename or unlink of the directory entry. A file handle is that identity without holding the fd, which is why `prefer` requests `CAP_DAC_READ_SEARCH`. Fd cost: `cache=always` on nix-store keeps one `O_PATH` fd per indexed store inode for the test (86400s). Scratch shares use `cache=auto` (1s). The r2 hard nofile was 524288. Overflow is not shown.
+
+`ci-handles-20261202.md` keeps the ruff one-line rejection (`715642bb…`). `ci-handles-vm-r2-20261202.md` keeps the per-tag `shared` refusal (`e326cc80…`) and the four-line ruff layout that passed (`a1db897b`). This note does not replace those.
+
 Per-share gates are how `shared` and `xchg` are still on `prefer` after 0005. Another tag repeats that.
 
 `CAP_DAC_READ_SEARCH` on the container would let `prefer` complete `capset` and use handles, which is the fd-saving path in `passthrough/mod.rs`. The reconstructed seccomp profile allows `open_by_handle_at` when that capability is present, for every process in the container. That is wider than this test, which does not need handles. It is still narrower than `--privileged` or `CAP_SYS_ADMIN`. Not the proposal.
 
-## Validation, not run
+## Finite future validation, not run
 
 1. Build only `run-virtiofsd-qemu` from the patched nixpkgs and show the flag is unconditional.
 2. One 30s startup under the reconstructed unprivileged container: three argv shapes (nix-store readonly `cache=always`, xchg writeback `cache=auto`, shared writeback `cache=auto`), each process alive and its socket accepting a connection.

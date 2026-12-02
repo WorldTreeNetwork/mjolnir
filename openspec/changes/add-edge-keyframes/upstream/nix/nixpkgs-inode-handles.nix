@@ -1,7 +1,10 @@
 # Local runner input for the pinned quest nixpkgs.
-# Copies that tree, refuses any other launcher hash, then applies the
-# one-line nix-store readonly argv patch. Does not bump flake.lock.
-# Other virtiofs shares keep the upstream argv.
+# Copies that tree, refuses any other launcher hash, then applies
+# --inode-file-handles=never on every share this launcher starts.
+# Does not bump flake.lock. No capability, seccomp, or mount change.
+# Readonly host store and 0700 private scratch both stay on O_PATH.
+# This test does not migrate virtiofsd. cache=always holds one O_PATH
+# fd per indexed nix-store inode; scratch shares use cache=auto (1s).
 { bootPkgs, nixpkgs }:
 bootPkgs.runCommand "nixpkgs-nix-store-inode-handles"
   {
