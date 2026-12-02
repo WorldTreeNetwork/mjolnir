@@ -453,3 +453,70 @@ installed (mise has 1.3.14; `~/.bun/bin` has 1.3.3).
 G3-unscaled and G4 (a typed authentication failure with a forged "52" message
 is still charged) pass on both: they are coverage controls for behaviour that
 was already correct.
+
+## Integration (b): product bridges in a real browser over real QUIC (2026-12-02, Framework)
+
+**Harness.** `clients/call-crypto/browser/` (`main.ts`, `vite.config.ts`,
+`drive.mjs`, `run.sh`), with evidence in `logs/c2-browser-wire.log`.
+- **Bridge:** the accepted `bridge.ts` at `304d0397`, unchanged (sha256
+  `921195a8…`).
+- **Relay:** disposable `moq-relay` at moq 4a6f52248 plus the product
+  `mjolnir_relay` web decider, run as the prebuilt keyframe-lane `harness`
+  binary (sha256 `e30cbee5…`). Nothing was built.
+- **Page:** a Vite dev server over a `git archive` of the pinned JS with a
+  frozen-lockfile install, using WebCodecs only (no libav).
+- **Browser and media:** Chromium 158, synthetic canvas plus oscillator.
+- **Playwright fallback.** It is justified twice over: `preview_status`
+  reports `available:false`, and the relay's QUIC loopback on the Framework is
+  unreachable from the Mac preview browser.
+- **Trust.** The reused binary predates the ≤ 14-day certificate fix, so
+  certificate-hash pinning is refused. The errors are quoted in the log; trust
+  was configured with `--webtransport-developer-mode` after two quoted
+  failures.
+
+**Product run** (default negotiation = **moq-lite-06** over WebTransport): PASS.
+
+| Check | Result |
+|---|---|
+| Join | 42 distinct painted frames, 127 decoded, audio peak 439.45 Hz |
+| Late audio | The first applied manifest had no audio; a later one did |
+| Wire TRACK_INFO vs manifest | `metadata_difference ["timescale"]` for the scale-less `data` track (wire 1000, authenticated null); C1 window for `data` = 0 |
+| Periodic refresh | 3 manifests applied in 3 s |
+| Reconnect (make-before-break) | **Same epoch re-accepted** (`accepted` ×2) through a new session; 74 new frames and 440 Hz after it |
+| Opaque scan | The token-only tap read 298 ciphertext frames from all 5 physical tracks with **0** marker hits (display name, `DATA-MARKER`, `bridge.tracks`, `catalog.json`, `timescale`, `maxAgeMs`, `"video"`, `"audio"`, `displayName`). Only the encrypted path was announced. |
+| Retire | Settled; reader got `instance_ended`; 0 new frames afterwards |
+| Network | 911 requests, 0 content-key leaks |
+
+**Plaintext positive control** (same relay, media published directly): the
+tap found the markers (display name, 31 `DATA-MARKER`, catalog keys), so the
+scan detects plaintext. The wire reported timescale 1000 for the scale-less
+track.
+
+**Limits.**
+- `moq-lite-07-wip` was refused by this relay build (`remote error: 21
+  (unsupported versions)`). The lite-07 control remains the in-memory L3.
+- One harness-only reconnect bug was fixed before the passing run: the first
+  version closed the old session before swapping the connector's origin, and
+  a criterion that counted buffered frames hid the failed re-probe. Now a
+  second `accepted` and frames painted after it are required.
+
+**Bridge observation for the parent and review (not changed; bridge frozen).**
+A session drop surfaces as track-level `remote error: 0` on each media track.
+`#runTrack` charges these to C1's per-track failure budget (3 resubscribe
+charges per reconnect here). The 9.7 repair classified only group errors. At
+6 per minute, repeated reconnects could reach `unavailable_retryable` for a
+track. A typed track-level classification, like the group one, is the likely
+minimal fix and needs a decision.
+
+**I2 (Firefox → native emitted codec): gated, not measured.** Firefox 148.0.2
+(Playwright 1.59.1 matched to the installed firefox-1511) could not open
+WebTransport to this relay. Firefox has no developer-mode switch, and
+`ignoreHTTPSErrors` does not cover WebTransport certificate-hash rules.
+Requirements:
+1. A relay whose certificate can be pinned: ≤ 14 days with an IP SAN, valid
+   on the run date. The current harness source hardcodes `not_after
+   2026-12-03`, so a rolling-date certificate is needed.
+2. The native protected reader (H1/H2, native lane) for decode.
+
+The page already exports `window.codecs()` (the decrypted catalog codec) for
+that run. Nothing was inferred from the opaque bridge.

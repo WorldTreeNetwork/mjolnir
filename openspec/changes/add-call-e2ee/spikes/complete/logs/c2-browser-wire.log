@@ -1,0 +1,38 @@
+# C2 integration (b): PRODUCT bridges in a real browser over real QUIC WebTransport (Framework, 2026-12-02)
+# Disposable relay: /tmp/kf-after/debug/harness `relay` = moq-relay (moq 4a6f52248) + mjolnir_relay::spawn_web_decider (product token admission)
+#   harness sha256=e30cbee53636ffb0a2fde78a7aa79ba7c7acd6cbe39631459183e671662e0367 (prebuilt 2026-11-27, reused; no new build)
+# Page: clients/call-crypto/browser/{index.html,main.ts,vite.config.ts}; bridge.ts sha256=921195a8b55c19d75bdfe3189734d4e4a4145860fd8c64896d69859671c20cfd (= accepted 304d0397)
+# Pinned JS: git archive of moq 4a6f522483168ace392718d68b58a402533c897d; bun 1.4.5 install --frozen-lockfile --ignore-scripts (bun.lock sha256=57106f14...c131); Vite 8.3.6 dev server; WebCodecs only (libav plugin is build-only; no Nix/libav WASM)
+# Browser: Chromium 158.0.8127.107 (Arch) via Playwright 1.49.1 driver (clients/call-crypto/browser/drive.mjs). Synthetic media: canvas.captureStream(30) + 440 Hz OscillatorNode
+# Preview tool: preview_status -> {"available":false}; also unsupported here: the relay binds QUIC/UDP on the Framework loopback, unreachable from the Mac preview browser (ssh forwards TCP only)
+# Trust: reused harness cert is valid 1975..4096 (predates the <=14-day fix) so serverCertificateHashes is refused (QUIC_TLS_CERTIFICATE_UNKNOWN, quoted below);
+#   attempts: (1) --ignore-certificate-errors-spki-list -> same error; (2) + localhost host-resolver -> same error; (3) + --webtransport-developer-mode -> connected
+# Command: HARNESS=/tmp/kf-after/debug/harness P=/tmp/mjC2-proof ./run.sh control product product:moq-lite-07-wip   (rc=1: lite-07 run refused, see below)
+# Quoted refused-trust error: net::ERR_QUIC_PROTOCOL_ERROR.QUIC_TLS_CERTIFICATE_UNKNOWN (TLS handshake failure (ENCRYPTION_HANDSHAKE) 46: certificate unknown ... CERTIFICATE_VERIFY_FAILED)
+=== run control default
+pub: connected webtransport moq-lite-06
+tap: connected webtransport moq-lite-06
+pub: audio started after 3000 ms
+RESULT {"mode":"control","versions":"default","browser":"158.0.8127.107","trust":"spki-flag (cert 774680 days)","steps":{"published":{"path":"alice/plain","physicalNamesContainSemantic":true},"controlScan":{"frames":508,"hits":{"E2EE-TEST-DISPLAY-ALICE-57":1,"timescale":1,"\"video\"":1,"\"audio\"":1,"displayName":1,"DATA-MARKER":31}},"controlInfo":{"audio:info":{"timescale":1000000},"video:info":{"timescale":1000000},"catalog.json:info":{"timescale":1000},"data:info":{"timescale":1000}}},"network":{"requests":607,"contentKeyLeaks":0},"ok":true}
+=== run product default
+pub: connected webtransport moq-lite-06
+sub: connected webtransport moq-lite-06
+sub: event {"kind":"accepted","epoch":"01a23649-b398-7067-ab67-f704984000c9"}
+sub: event {"kind":"metadata_difference","track":"data","fields":["timescale"]}
+tap: connected webtransport moq-lite-06
+pub: audio started after 3000 ms
+sub: connected webtransport moq-lite-06
+sub: event {"kind":"track_failed","track":"audio","error":"remote error: 0","action":"resubscribe"}
+sub: event {"kind":"track_failed","track":"video","error":"remote error: 0","action":"resubscribe"}
+sub: event {"kind":"track_failed","track":"catalog.json","error":"remote error: 0","action":"resubscribe"}
+sub: event {"kind":"instance_ended","epoch":"01a23649-b398-7067-ab67-f704984000c9"}
+sub: event {"kind":"accepted","epoch":"01a23649-b398-7067-ab67-f704984000c9"}
+sub: event {"kind":"instance_ended","epoch":"01a23649-b398-7067-ab67-f704984000c9"}
+RESULT {"mode":"product","versions":"default","browser":"158.0.8127.107","trust":"spki-flag (cert 774680 days)","steps":{"published":{"path":"alice/<opaque>/01a23649-b398-7067-ab67-f704984000c9","physicalNamesContainSemantic":false},"session":["connected webtransport moq-lite-06"],"join":{"ok":true,"uniqueFrames":42,"samples":122880,"rms":0.6279113056559714,"peak":1.0367255210876465,"peakHz":439.453125,"decodedVideo":127,"videoError":""},"lateAudio":{"manifestWithoutAudioFirst":true,"laterWithAudio":true},"metadata":{"differences":[{"kind":"metadata_difference","track":"data","fields":["timescale"]}],"dataWindow":"0"},"refresh":{"appliedIn3s":3},"reconnect":{"ok":true,"uniqueFrames":74,"samples":393216,"rms":0.6697486358103141,"peak":1.0367255210876465,"peakHz":439.453125,"decodedVideo":212,"videoError":"","acceptedEpochs":2,"sameEpoch":true,"eventsSinceJoin":["accepted","metadata_difference:data","track_failed:audio:resubscribe","track_failed:video:resubscribe","track_failed:catalog.json:resubscribe","instance_ended","accepted"],"sessions":["connected webtransport moq-lite-06","connected webtransport moq-lite-06"],"trackFailures":3},"tap":{"frames":298,"hits":{},"info":{"data:info":{"timescale":1000},"audio:info":{"timescale":1000000},"video:info":{"timescale":1000000},"catalog.json:info":{"timescale":1000},"bridge.tracks:info":{"timescale":1000}},"errors":{"audio":"Stream: remote error: 52"},"announced":["present alice/<opaque>/01a23649-b398-7067-ab67-f704984000c9"]},"retire":{"settled":true,"instanceEnded":true,"framesAfter":0,"pubEvents":[]},"readerEventKinds":["accepted","manifest_applied","metadata_difference","frame_refused","track_failed","instance_ended"]},"network":{"requests":911,"contentKeyLeaks":0},"ok":true}
+=== run product moq-lite-07-wip
+pub: ERROR Session: remote error: 21 (unsupported versions)
+RESULT {"mode":"product","versions":"moq-lite-07-wip","browser":"158.0.8127.107","trust":"spki-flag (cert 774680 days)","steps":{},"error":"Error: pub: Session: remote error: 21 (unsupported versions)\n    at fromClose (http://127.0.0.1:18126/@fs/home/dorje/c2-proof/moq/js/net/src/error.ts:513:9)\n    at open (file:///home/dorje/c2-proof/call-crypto/browser/drive.mjs:41:18)\n    at async file:///home/dorje/c2-proof/call-crypto/browser/drive.mjs:72:15","ok":false}
+
+# I2 attempt (Firefox 148.0.2 publisher via Playwright 1.59.1 matched to firefox-1511, ignoreHTTPSErrors; codec=h264):
+pub: ERROR dialRace@http://127.0.0.1:18126/@fs/home/dorje/c2-proof/moq/js/net/src/connection/connect.ts:326:9
+RESULT {"mode":"i2","versions":"default","browser":"158.0.8127.107","trust":"spki-flag (cert 774680 days)","steps":{},"error":"Error: pub: dialRace@http://127.0.0.1:18126/@fs/home/dorje/c2-proof/moq/js/net/src/connection/connect.ts:326:9\nconnectInner@http://127.0.0.1:18126/@fs/home/dorje/c2-proof/moq/js/net/src/connection/connect.ts:272:35\nestablish@http://127.0.0.1:18126/@fs/home/dorje/c2-proof/moq/js/net/src/connection/connect.ts:182:30\nconnect@http://127.0.0.1:18126/@fs/home/dorje/c2-proof/moq/js/net/src/connection/connect.ts:154:9\nsession@http://127.0.0.1:18126/main.ts:46:29\npub@http://127.0.0.1:18126/main.ts:73:20\n@http://127.0.0.1:18126/main.ts:381:19\n\n    at open (file:///home
