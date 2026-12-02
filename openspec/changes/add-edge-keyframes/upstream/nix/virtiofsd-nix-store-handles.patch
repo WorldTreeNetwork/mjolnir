@@ -1,11 +1,15 @@
 diff --git a/nixos/modules/virtualisation/run-virtiofsd-qemu/run_virtiofsd_qemu/__init__.py b/nixos/modules/virtualisation/run-virtiofsd-qemu/run_virtiofsd_qemu/__init__.py
 --- a/nixos/modules/virtualisation/run-virtiofsd-qemu/run_virtiofsd_qemu/__init__.py
 +++ b/nixos/modules/virtualisation/run-virtiofsd-qemu/run_virtiofsd_qemu/__init__.py
-@@ -19,6 +19,7 @@ async def virtiofsd(virtiofs_dir: Path, tag: str, source: Path, cache: str, fla
+@@ -19,6 +19,11 @@ async def virtiofsd(virtiofs_dir: Path, tag: str, source: Path, cache: str, fla
          f"--socket-path={socket_path}",
          f"--shared-dir={source.resolve()}",
          f"--{flag}",
-+        *(["--inode-file-handles=never"] if tag == "nix-store" and flag == "readonly" else []),
++        *(
++            ["--inode-file-handles=never"]
++            if tag == "nix-store" and flag == "readonly"
++            else []
++        ),
          "--sandbox=none",
          "--seccomp=none",
          f"--cache={cache}",
