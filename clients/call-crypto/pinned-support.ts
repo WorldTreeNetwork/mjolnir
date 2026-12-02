@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { Origin, Path, Time } from "@moq/net";
 import { Duration } from "@moq/clock";
 import { Broadcast, Credential, Epoch } from "@moq/e2ee";
-import { DecryptBridge, EncryptBridge, type BridgeEvent } from "./bridge.ts";
+import { DecryptBridge, EncryptBridge, followConnector, type BridgeEvent } from "./bridge.ts";
 import { InstancePolicy } from "./reader-policy.ts";
 
 export const enc = new TextEncoder();
@@ -63,8 +63,8 @@ export async function world(opts: { tracks?: Record<string, number | null>; refr
   const dec = new DecryptBridge({
     policy: new InstancePolicy({ profile: "moq-e2ee-01-wip", kid: 1, label: LABEL, opaque }),
     credential: c,
-    connect: async (epoch) => {
-      const r = await follow(relay, abs(epoch), 300);
+    connect: async (epoch, signal) => {
+      const r = await followConnector(relay, abs)(epoch, signal);
       return r && connectEdit ? connectEdit(r, epoch) : r;
     },
     local: subLocal,

@@ -1,0 +1,41 @@
+# Red/green for review 23db37c9 (mjolnir-rurh.9.6 round 3). bun 1.3.14
+## A. Reviewer's Q1-Q4 observation probes against the REPAIRED code: each must FAIL (defect gone)
+AssertionError: Expected values to be strictly equal:
+(fail) Q1 timed-out connect operations accumulate and close cannot settle until caller releases them [5.39ms]
+AssertionError: false == true
+(fail) Q2 manifest refresh queues unbounded owned tasks behind one held encryption [52.99ms]
+(fail) Q3 parking discards the actual mirror while retaining its replay mark [5000.75ms]
+(fail) Q4 probe LRU rebinds a spent generation for the identical epoch [5000.57ms]
+ 0 pass
+ 4 fail
+## B. Round-3 regressions against REVIEWED bridge.ts 5f6fac0c (+ followConnector shim): RED, with reasons
+AssertionError: Expected values to be strictly equal:
+(fail) V8 probe generations: bounded, fail closed when full, never rebound (Q4 inverse) [3051.98ms]
+AssertionError: Expected values to be strictly equal:
+(fail) W1 acceptance releases only below-mark generations; those epochs are never probed again [37.88ms]
+error: timeout: snapshot 100
+(fail) W2 (Q3 inverse) parking keeps the actual mirror: the same mirror group continues after re-listing [4012.75ms]
+error: timeout: snapshot 100
+(fail) W2b park/re-add with failures: failures stay charged to C1; reopens are rate-bounded per epoch [4013.03ms]
+AssertionError: no second connector call while one is outstanding
+(fail) W3 (Q1 inverse) uncancellable connector: one outstanding call, no task growth, close settles, late remotes closed [29.96ms]
+error: timeout: deadline closed the following
+(fail) W3b cancellable connector: deadline and close while connecting release the Following [4009.31ms]
+AssertionError: tasks 202
+(fail) W4 (Q2 inverse) manifest refreshes coalesce behind a held seal; retire clears the pending write [65.24ms]
+AssertionError: tasks 102
+(fail) W4b media copies (active + draining) stay bounded behind a held seal [329.30ms]
+ 0 pass
+ 8 fail
+## B2. W2/W2b/W3b re-run on the old code with the shim tolerating the old signal-less connect call (B's W2/W2b timeouts were shim-caused: old code calls connect(epoch) without a signal)
+(fail) W2 (Q3 inverse) parking keeps the actual mirror: the same mirror group continues after re-listing [48.86ms]
+error: timeout: deadline closed the following
+(fail) W3b cancellable connector: deadline and close while connecting release the Following [4017.11ms]
+ 1 pass
+ 2 fail
+Reasons (B2): W2 fails at the continuation read: the ORIGINAL mirror group returns undefined (ended by parking) instead of frame1 - the Q3 defect. W3b: the old code never aborts the connector, so the Following is not closed by the deadline. W2b PASSES on old code: it is the combined removal/re-add/failure coverage the review asked for (C1 charging and reopen rate), not a regression of a defect present at 5f6fac0c; its new epoch-scoped reopen budget is by construction (EpochState.reopens) and is not separately exercised across a session replacement.
+Reasons (B): V8 old code rebinds after LRU eviction (no probe_refused; bindings 2). W1 old code keeps below-mark generations (3, expected 0). W3 old code issues a connector call per timed-out probe (20 outstanding). W4 202 tasks behind one held seal. W4b 102 tasks behind one held seal (copies Map bounded, tasks not).
+A (repaired): Q1 asserts 20 outstanding calls (now 1); Q2 asserts >=201 tasks (now <=2); Q3 waits for the old mirror group to END, which no longer happens (test times out = defect absent); Q4 waits for probe_failed/probe_ended of the 257th distinct epoch, which is now probe_refused (fail closed), so it times out.
+## C. Same regressions against the repaired code: GREEN
+ 8 pass
+ 0 fail

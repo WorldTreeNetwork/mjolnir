@@ -148,3 +148,7 @@ explicit removal-contract decision; cancel/bound pending connections; coalesce
 and bound publisher pending manifest work. F4 registry provenance and F5 encoding
 pass. Node124/Bun159/strictTS pass. C1 and separate I2/C5/browser/native gates
 are unchanged; no C2 completion or bead closure.
+
+## C2 round 3 (2026-12-02, mjolnir-rurh.9.6)
+
+Repairs for re-review 23db37c9 R1–R4: non-rebinding probe generations (fail closed at 256, release only below mark, single policy owner); parking keeps mirror with mark (epoch-scoped reopen budget, failures charged via C1); cancellable single-outstanding connector; coalesced manifest writes and bounded media copies incl. draining. C1/manifest/pins unchanged. Evidence `spikes/complete/c2-finding.md` round 3, `logs/c2-bridge-r3.log`, `logs/c2-r3-redgreen.log`. Parent decision requested: removal = transport park with persistent mirror. C2 stays open.

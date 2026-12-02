@@ -180,3 +180,69 @@ repaired code, and all 12 V regressions fail against the reviewed sources. V2,
 V7 and V8 also read the new `load` diagnostics, so part of their red on old
 code is a missing getter; their behavioural assertions are the plateau and
 silence checks.
+
+## Round 3: repairs for re-review 23db37c9 (mjolnir-rurh.9.6)
+
+C1, `manifest.ts` and the pin scripts are unchanged (the review accepted F4 and
+F5). Evidence:
+- `logs/c2-bridge-r3.log` (`scripts/test.sh`: node 124/124, bun 165/165, tsc
+  6.0.3 strict 0);
+- `logs/c2-r3-redgreen.log`, which includes the failure reasons.
+
+**R1, probe key accounting.**
+- **Never rebound.** `#gens` no longer evicts reusable epochs. When it is full
+  at 256, it releases only epochs strictly below the accepted mark, which C1
+  never selects again. If it is still full, a probe of a new epoch is refused
+  without transport: `probe_refused` with reason `generation_limit`, and
+  `probeEnded` so C1 backs off and keeps fairness. Acceptance also releases
+  below-mark generations.
+- **Single owner.** A `DecryptBridge` takes ownership of its `InstancePolicy`,
+  and a second bridge on the same policy throws. So no epoch's key accounting
+  is rebound within the policy's life.
+- **Tests.** V8: 256 probes, then a new epoch is refused. The spent bad-tag
+  epoch re-announced is probed under the same generation (one binding). W1:
+  acceptance releases the three below-mark generations, and those epochs are
+  not probed again.
+- **Trade-off.** 256 distinct unaccepted epochs can block probing of further
+  new epochs until the mark moves. This is fail-closed denial, which the spec
+  already places outside these bounds ("bounds limit work, not a relay's power
+  to deny service").
+
+**R2, mirror kept with its mark.**
+- Parking now closes only the transport subscription. The mirror track, its
+  open groups, the C1 handle, the mark and the budget all stay, so re-listing
+  continues the same mirror groups. W2 is the inverse of Q3: the consumer
+  holding the original mirror group receives frame 1 after removal and
+  re-adding.
+- A frame is marked only in the same synchronous step that mirrors it.
+- The reopen budget (6 per name per 60 s) is now epoch-scoped, in
+  `EpochState.reopens`. A live handle reopens uncharged. A handle that a
+  failure retired reopens only through C1's charged `track()` or
+  `retry_wait`.
+- W2b covers failure → charged; park/re-add → uncharged; failure → charged;
+  6 reopens → `reopen_rate`. It also passes on the old code, being coverage
+  rather than a defect regression. Persistence across a session replacement
+  holds by construction and is not separately exercised.
+- The parent should confirm this is the removal contract: removal parks the
+  transport only, and the mirror persists for the mark's life.
+
+**R3, pending connections.**
+- `connect(epoch, signal)` is owned and cancellable. The deadline and close
+  abort it, and `followConnector` closes its Following on abort (W3b).
+- At most one connector call is outstanding. No new probe starts while one is
+  pending, and a remote that resolves late is closed. The probe task itself
+  settles at the abort.
+- W3 (inverse of Q1): 20 timeouts with a connector that ignores the signal
+  leave 1 outstanding call and ≤1 task. `close()` resolves at once, and no
+  callback fires afterwards.
+
+**R4, publisher pending work.**
+- **Manifest.** One write in flight, and further refreshes and track changes
+  coalesce into one pending write. W4 (inverse of Q2): 200 ticks behind a held
+  seal leave ≤2 tasks, then exactly one coalesced write. Retiring with one
+  write held and one pending causes no new seal and settles.
+- **Media.** Admission counts active plus draining copies, where draining
+  means rotated out and aborted but its queued write is still in the pinned
+  pump. The oldest active copy is aborted to make room, and if every slot is
+  draining the group is refused (`pending_limit`). W4b: 100 paced groups
+  behind a held seal leave copies ≤32 and tasks ≤36, with one seal.

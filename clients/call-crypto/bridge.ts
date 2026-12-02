@@ -59,10 +59,17 @@ export const BRIDGE_LIMITS = Object.freeze({
   publisherNames: 128,
   /** Concurrent group copies per published track; the oldest is finished to admit a newer one. */
   publisherGroupsPerTrack: 32,
-  /** Probe-only consuming generations remembered per reader (the accepted epoch's is kept apart). */
+  /**
+   * Probe-only consuming generations per reader (the accepted epoch's is kept apart). Never
+   * evicted while reusable: when full, only epochs below the accepted mark (which C1 never selects
+   * again) are released; otherwise a probe of a new epoch is refused (fail closed), so no epoch's
+   * key accounting is ever rebound within the policy's life.
+   */
   probeGenerations: LIMITS.candidates,
-  /** Re-opens of a parked (removed, then listed again) track per rolling window, per name. */
+  /** Re-opens of a parked (removed, then listed again) track per rolling window, per name, per epoch. */
   reopensPerWindow: LIMITS.resubscribesPerTrack,
+  /** Manifest writes in flight per publisher; further refreshes coalesce into one pending write. */
+  manifestInFlight: 1,
   /** Rounds of settling owned tasks on retire/close before reporting a leak. */
   settleRounds: 64,
 });
@@ -76,6 +83,7 @@ export type BridgeEvent =
   | { kind: "frame_refused"; track: string; group: bigint; index: number; result: string }
   | { kind: "track_failed"; track: string; error: string; action: string }
   | { kind: "accepted" | "refreshed" | "probe_failed" | "probe_timeout" | "probe_ended" | "instance_ended"; epoch: string }
+  | { kind: "probe_refused"; epoch: string; reason: "generation_limit" }
   | { kind: "listing_refused"; track: string; reason: string }
   | { kind: "listing_duplicate"; track: string }
   | { kind: "group_refused"; track: string; start: bigint; error: string }
@@ -135,7 +143,13 @@ export type EncryptOptions = Readonly<{
   report?: Report;
 }>;
 
-type Pump = { sub: NetTrack.Subscriber; copies: Map<bigint, { local: NetGroup.Consumer; out: Group.Producer }> };
+type Copy = { local: NetGroup.Consumer; out: Group.Producer };
+/**
+ * `copies`: groups being copied. `draining`: rotated-out copies whose task has not settled (an
+ * aborted group's queued write settles only when the pinned serial pump reaches it). Admission
+ * counts both, so asynchronous work per track is bounded even while a seal is held.
+ */
+type Pump = { sub: NetTrack.Subscriber; copies: Map<bigint, Copy>; draining: Set<Copy> };
 type Published = { out: Track.Producer; newest: bigint; pump: Pump | undefined };
 
 /**
@@ -158,6 +172,7 @@ export class EncryptBridge {
   #bc: Broadcast.Producer | undefined;
   #manifest: Track.Producer | undefined;
   #manifestGroups = new Set<Group.Producer>();
+  #manifestPending = false;
   #lastManifest = -1n;
   #tracks = new Map<string, Published>();
   #listed = new Map<string, TrackMeta>();
@@ -185,7 +200,7 @@ export class EncryptBridge {
   /** Diagnostics: distinct names created, live group copies, pending owned tasks. */
   get load(): Readonly<{ names: number; copies: number; tasks: number }> {
     let copies = 0;
-    for (const t of this.#tracks.values()) copies += t.pump?.copies.size ?? 0;
+    for (const t of this.#tracks.values()) copies += (t.pump?.copies.size ?? 0) + (t.pump?.draining.size ?? 0);
     return { names: this.#tracks.size, copies, tasks: this.#tasks.size };
   }
 
@@ -267,7 +282,7 @@ export class EncryptBridge {
     this.#publish();
     // One pump per name: a re-listing replaces the previous local subscription.
     this.#stopPump(t);
-    const pump: Pump = { sub: plain.track(ev.name).subscribe(SUB), copies: new Map() };
+    const pump: Pump = { sub: plain.track(ev.name).subscribe(SUB), copies: new Map(), draining: new Set() };
     t.pump = pump;
     this.#tasks.spawn(this.#pump(ev.name, t, pump));
   }
@@ -280,6 +295,7 @@ export class EncryptBridge {
     for (const c of p.copies.values()) {
       c.local.close();
       c.out.finish();
+      p.draining.add(c);
     }
     p.copies.clear();
   }
@@ -293,6 +309,20 @@ export class EncryptBridge {
           g.close();
           continue;
         }
+        // Bound: rotate the oldest active copy out (abort: its queued write is rejected before
+        // nonce admission); if every slot is still draining, refuse this group before allocating.
+        if (pump.copies.size + pump.draining.size >= BRIDGE_LIMITS.publisherGroupsPerTrack && pump.copies.size > 0) {
+          const [start, oldest] = pump.copies.entries().next().value!;
+          pump.copies.delete(start);
+          pump.draining.add(oldest);
+          oldest.local.close();
+          oldest.out.abort(new Error("rotated"));
+        }
+        if (pump.copies.size + pump.draining.size >= BRIDGE_LIMITS.publisherGroupsPerTrack) {
+          this.#report({ kind: "group_refused", track: name, start: g.start, error: "pending_limit" });
+          g.close();
+          continue;
+        }
         t.newest = g.start;
         let out: Group.Producer;
         try {
@@ -302,14 +332,7 @@ export class EncryptBridge {
           g.close();
           continue;
         }
-        // Bound concurrent copies: finish the oldest to admit this one.
-        while (pump.copies.size >= BRIDGE_LIMITS.publisherGroupsPerTrack) {
-          const [start, oldest] = pump.copies.entries().next().value!;
-          pump.copies.delete(start);
-          oldest.local.close();
-          oldest.out.finish();
-        }
-        const copy = { local: g, out };
+        const copy: Copy = { local: g, out };
         pump.copies.set(g.start, copy);
         this.#tasks.spawn(this.#copy(name, pump, copy));
       }
@@ -320,7 +343,7 @@ export class EncryptBridge {
     }
   }
 
-  async #copy(name: string, pump: Pump, c: { local: NetGroup.Consumer; out: Group.Producer }): Promise<void> {
+  async #copy(name: string, pump: Pump, c: Copy): Promise<void> {
     try {
       for (let f = await c.local.readFrame(); f; f = await c.local.readFrame()) {
         // Fence immediately before the seal is enqueued.
@@ -334,13 +357,24 @@ export class EncryptBridge {
       this.#report({ kind: "group_refused", track: name, start: c.local.start, error: errName(e) });
     } finally {
       if (pump.copies.get(c.local.start) === c) pump.copies.delete(c.local.start);
+      pump.draining.delete(c);
       c.local.close();
     }
   }
 
-  /** Write one complete current snapshot in a new, strictly greater manifest group. */
+  /**
+   * Write one complete current snapshot in a new, strictly greater manifest group. At most
+   * `manifestInFlight` writes are outstanding; calls meanwhile coalesce into ONE pending write of
+   * the then-current snapshot, issued when the in-flight write settles. Bounded regardless of how
+   * many refresh ticks or track changes arrive while a seal is held.
+   */
   #publish(): void {
     if (!this.#manifest || this.#retired) return;
+    if (this.#manifestGroups.size >= BRIDGE_LIMITS.manifestInFlight) {
+      this.#manifestPending = true;
+      return;
+    }
+    this.#manifestPending = false;
     const nowMs = BigInt(Math.floor(Date.now()));
     const start = nowMs > this.#lastManifest ? nowMs : this.#lastManifest + 1n;
     this.#lastManifest = start;
@@ -351,7 +385,10 @@ export class EncryptBridge {
       g
         .writeFrame(Time.Timestamp.fromMillis(Number(start)), bytes)
         .then(() => g.finish())
-        .finally(() => this.#manifestGroups.delete(g)),
+        .finally(() => {
+          this.#manifestGroups.delete(g);
+          if (this.#manifestPending && !this.#retired) this.#publish();
+        }),
     );
   }
 
@@ -364,6 +401,7 @@ export class EncryptBridge {
       this.#retired = true;
       this.#timers.clear(this.#refresh);
       const err = new Retired();
+      this.#manifestPending = false;
       for (const g of this.#manifestGroups) g.abort(err);
       this.#manifest?.abort(err);
       for (const t of this.#tracks.values()) {
@@ -400,13 +438,15 @@ type EpochState = {
   meta: Map<string, TrackMeta>;
   route: ReturnType<Origin.Producer["route"]> | undefined;
   announced: boolean;
+  /** Mirrors live as long as the epoch's marks: parking never closes or resets them. */
   mirrors: Map<string, MirrorTrack>;
+  /** Re-open times per name, epoch-scoped so session replacement cannot refill it. */
+  reopens: Map<string, number[]>;
 };
 type Media = {
   handle: TrackHandle;
   track: OwnedTrack | undefined;
   parked: boolean;
-  reopens: number[];
 };
 type Session = {
   sub: Subscription;
@@ -421,8 +461,14 @@ type Session = {
 export type DecryptOptions = Readonly<{
   policy: InstancePolicy;
   credential: Credential;
-  /** Resolve the relay broadcast for `<label>/<opaque>/<epoch>`, or undefined if gone. */
-  connect: (epoch: string) => Promise<NetBroadcast.Consumer | undefined>;
+  /**
+   * Resolve the relay broadcast for `<label>/<opaque>/<epoch>`, or undefined if gone. Owned and
+   * cancellable: when `signal` aborts (probe deadline, bridge close) the connector must release
+   * whatever it holds (e.g. close its Following) and settle promptly. A connector that ignores the
+   * signal is tolerated but bounded: the bridge starts no further probe while one connector call
+   * is outstanding, and closes a remote that resolves late. See `followConnector`.
+   */
+  connect: (epoch: string, signal: AbortSignal) => Promise<NetBroadcast.Consumer | undefined>;
   /** Local-only origin the watch component reads. The caller must never attach it to a session. */
   local: Origin.Producer;
   localPath: Path.Valid;
@@ -430,6 +476,8 @@ export type DecryptOptions = Readonly<{
   timers?: Timers;
   report?: Report;
 }>;
+
+const owned = new WeakSet<InstancePolicy>();
 
 export class DecryptBridge {
   #o: DecryptOptions;
@@ -446,13 +494,19 @@ export class DecryptBridge {
    * epochs were probed (at most 12 probes per rolling minute, one failed open each).
    */
   #gens = new Map<string, Generation.Consumer>();
-  #probe: { sub: Subscription; epoch: string; reader?: ProtectedReader; timer: unknown; done: boolean } | undefined;
+  #probe: { sub: Subscription; epoch: string; reader?: ProtectedReader; timer: unknown; done: boolean; abort: AbortController } | undefined;
+  /** The single outstanding connector call (settled or not), so pending connections never pile up. */
+  #connecting: Promise<unknown> | undefined;
   #session: Session | undefined;
   #wake: unknown;
   #closed = false;
   #tasks = new Tasks();
 
   constructor(o: DecryptOptions) {
+    // One bridge owns a policy for its life: generation accounting below is per policy life, so a
+    // second bridge on the same policy could rebind keys this one has spent.
+    if (owned.has(o.policy)) throw new TypeError("policy already owned by a DecryptBridge");
+    owned.add(o.policy);
     this.#o = o;
     this.#p = o.policy;
     this.#now = o.now ?? (() => performance.now());
@@ -468,14 +522,22 @@ export class DecryptBridge {
     return this.#epochs.get(epoch)?.gate.applied?.group;
   }
   /** Diagnostics: retained state sizes, for bound tests. */
-  get load(): Readonly<{ epochs: number; generations: number; media: number; meta: number; mirrors: number; tasks: number }> {
+  get load(): Readonly<{ epochs: number; generations: number; media: number; meta: number; mirrors: number; tasks: number; connecting: number }> {
     let meta = 0;
     let mirrors = 0;
     for (const es of this.#epochs.values()) {
       meta += es.meta.size;
       mirrors += es.mirrors.size;
     }
-    return { epochs: this.#epochs.size, generations: this.#gens.size, media: this.#session?.media.size ?? 0, meta, mirrors, tasks: this.#tasks.size };
+    return {
+      epochs: this.#epochs.size,
+      generations: this.#gens.size,
+      media: this.#session?.media.size ?? 0,
+      meta,
+      mirrors,
+      tasks: this.#tasks.size,
+      connecting: this.#connecting ? 1 : 0,
+    };
   }
 
   #emit(e: BridgeEvent): void {
@@ -506,7 +568,7 @@ export class DecryptBridge {
     if (this.#closed) return;
     this.#timers.clear(this.#wake);
     this.#wake = undefined;
-    if (!this.#probe) {
+    if (!this.#probe && !this.#connecting) {
       const now = this.#now();
       const epoch = this.#p.nextCandidate(now);
       if (epoch && epoch !== this.#session?.es.epoch) this.#tasks.spawn(this.#startProbe(epoch, now));
@@ -514,35 +576,63 @@ export class DecryptBridge {
     this.#wake = this.#timers.set(() => this.#kick(), 250);
   }
 
-  #generation(epoch: string): Generation.Consumer {
+  /** The accepted epoch (C1's mark as this bridge knows it), if any. */
+  #mark(): string | undefined {
+    let m: string | undefined;
+    for (const e of this.#epochs.keys()) if (m === undefined || e > m) m = e;
+    return m;
+  }
+
+  /**
+   * The one consuming generation for `epoch` for the policy's life, or undefined when the probe
+   * cache is full of reusable epochs (fail closed). An epoch's generation is released only when
+   * the epoch falls below the accepted mark, after which C1 never selects it again; so no
+   * reusable epoch is ever rebound to fresh key accounting.
+   */
+  #generation(epoch: string): Generation.Consumer | undefined {
     const accepted = this.#epochs.get(epoch);
     if (accepted) return accepted.generation;
-    let g = this.#gens.get(epoch);
-    if (g) {
-      this.#gens.delete(epoch);
-    } else {
-      g = this.#o.credential.consume(epoch as Epoch.Valid);
-      while (this.#gens.size >= BRIDGE_LIMITS.probeGenerations) this.#gens.delete(this.#gens.keys().next().value!);
+    const known = this.#gens.get(epoch);
+    if (known) return known;
+    if (this.#gens.size >= BRIDGE_LIMITS.probeGenerations) {
+      this.#releaseBelowMark();
+      if (this.#gens.size >= BRIDGE_LIMITS.probeGenerations) return undefined;
     }
+    const g = this.#o.credential.consume(epoch as Epoch.Valid);
     this.#gens.set(epoch, g);
     return g;
+  }
+
+  #releaseBelowMark(): void {
+    const mark = this.#mark();
+    if (mark === undefined) return;
+    for (const e of [...this.#gens.keys()]) if (e < mark) this.#gens.delete(e);
   }
 
   async #startProbe(epoch: string, now: number): Promise<void> {
     const sub = this.#p.subscribe(epoch, now);
     if (!sub) return;
-    const probe = { sub, epoch, reader: undefined as ProtectedReader | undefined, timer: undefined as unknown, done: false };
+    const probe = {
+      sub,
+      epoch,
+      reader: undefined as ProtectedReader | undefined,
+      timer: undefined as unknown,
+      done: false,
+      abort: new AbortController(),
+    };
     this.#probe = probe;
     const gone = () => probe.done || this.#closed;
     const finish = (kind: "probe_timeout" | "probe_failed" | "probe_ended" | undefined) => {
       if (probe.done) return;
       probe.done = true;
+      probe.abort.abort();
       this.#timers.clear(probe.timer);
       if (this.#probe === probe) this.#probe = undefined;
       if (kind) this.#emit({ kind, epoch });
       this.#kick();
     };
-    // The policy owns the 1500 ms deadline from subscription; this timer releases all probe work.
+    // The policy owns the 1500 ms deadline from subscription; this timer releases all probe work:
+    // it aborts the connector call and closes the probe's reader and subscriptions.
     probe.timer = this.#timers.set(() => {
       if (gone()) return;
       this.#p.tick(this.#now());
@@ -550,14 +640,21 @@ export class DecryptBridge {
       finish("probe_timeout");
     }, LIMITS.probeDeadlineMs + 1);
     let reader: ProtectedReader | undefined;
+    const generation = this.#generation(epoch);
+    if (!generation) {
+      // Fail closed without transport: C1 treats it like a manifest subscription ended early.
+      this.#p.probeEnded(sub, this.#now());
+      this.#emit({ kind: "probe_refused", epoch, reason: "generation_limit" });
+      return finish(undefined);
+    }
     try {
-      const remote = await this.#o.connect(epoch);
+      const remote = await this.#connect(epoch, probe.abort.signal);
       if (gone()) return remote?.close();
       if (!remote) {
         this.#p.probeEnded(sub, this.#now());
         return finish("probe_ended");
       }
-      reader = new ProtectedReader(remote, this.#generation(epoch));
+      reader = new ProtectedReader(remote, generation);
       probe.reader = reader;
       const manifest = await reader.open(MANIFEST, SUB);
       for (;;) {
@@ -597,6 +694,41 @@ export class DecryptBridge {
     }
   }
 
+  /**
+   * Call the connector once, owning the call: the returned promise settles at the latest when
+   * `signal` aborts. The underlying call stays registered as the single outstanding connection
+   * until it settles; a remote it yields after the abort is closed and never used.
+   */
+  #connect(epoch: string, signal: AbortSignal): Promise<NetBroadcast.Consumer | undefined> {
+    const call = Promise.resolve().then(() => this.#o.connect(epoch, signal));
+    const tracked = call.then(
+      (remote) => {
+        if (signal.aborted) remote?.close();
+      },
+      () => {},
+    );
+    this.#connecting = tracked;
+    void tracked.then(() => {
+      if (this.#connecting === tracked) this.#connecting = undefined;
+      this.#kick();
+    });
+    return new Promise((resolve, reject) => {
+      const onAbort = () => resolve(undefined);
+      if (signal.aborted) return onAbort();
+      signal.addEventListener("abort", onAbort, { once: true });
+      call.then(
+        (r) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(r);
+        },
+        (e) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(e);
+        },
+      );
+    });
+  }
+
   #accept(sub: Subscription, epoch: string, reader: ProtectedReader, manifest: OwnedTrack, first: OwnedGroup, f: OwnedFrame): void {
     const prior = this.#session;
     if (prior) this.#teardown(prior);
@@ -616,10 +748,12 @@ export class DecryptBridge {
         route: undefined,
         announced: false,
         mirrors: new Map(),
+        reopens: new Map(),
       };
       this.#epochs.set(epoch, es);
       this.#gens.delete(epoch);
     }
+    this.#releaseBelowMark();
     const session: Session = { sub, es, reader, media: new Map(), opens: Promise.resolve(), retries: new Set(), ended: false };
     this.#session = session;
     this.#emit({ kind: "accepted", epoch });
@@ -703,7 +837,7 @@ export class DecryptBridge {
       // Admitted: only now allocate metadata and the mirror track.
       this.#updateMeta(es, name, meta);
       this.#mirror(es, name);
-      const media: Media = { handle: r, track: undefined, parked: false, reopens: [] };
+      const media: Media = { handle: r, track: undefined, parked: false };
       session.media.set(name, media);
       this.#tasks.spawn(this.#runTrack(session, name, media));
     }
@@ -723,27 +857,42 @@ export class DecryptBridge {
     es.meta.set(name, meta);
   }
 
+  /**
+   * Park a name dropped from the snapshot: close its transport subscription only. Its local
+   * mirror track and open mirror groups, its C1 handle, mark and resubscription budget all stay,
+   * so a re-listing continues the same mirror groups strictly above the mark. A frame is marked
+   * only in the same synchronous step that writes it to the mirror, so cancelling an in-flight
+   * read cannot mark a frame the mirror lacks.
+   */
   #park(session: Session, name: string, m: Media): void {
     m.parked = true;
     m.track?.close();
     m.track = undefined;
-    const mirror = session.es.mirrors.get(name);
-    if (mirror) {
-      for (const g of mirror.groups.values()) g.finish();
-      mirror.out.close();
-      session.es.mirrors.delete(name);
-    }
     this.#emit({ kind: "track_parked", track: name });
   }
 
+  /**
+   * Re-open a parked name. A live (never failed) handle re-opens uncharged to C1's failure
+   * budget, rate-bounded per name per epoch; a handle a failure retired goes through C1's charged
+   * `track()` / `retry_wait`, exactly as a failure resubscription would.
+   */
   #reopen(session: Session, name: string, m: Media): void {
+    const es = session.es;
     const now = this.#now();
-    m.reopens = m.reopens.filter((t) => t > now - LIMITS.windowMs);
-    if (m.reopens.length >= BRIDGE_LIMITS.reopensPerWindow) return this.#emit({ kind: "track_refused", track: name, reason: "reopen_rate" });
-    if (!m.handle.current) return; // a failure path owns the restart
-    m.reopens.push(now);
+    const times = (es.reopens.get(name) ?? []).filter((t) => t > now - LIMITS.windowMs);
+    es.reopens.set(name, times);
+    if (times.length >= BRIDGE_LIMITS.reopensPerWindow) return this.#emit({ kind: "track_refused", track: name, reason: "reopen_rate" });
+    if (!m.handle.current) {
+      const r = this.#restartHandle(session, name);
+      if (!(r instanceof TrackHandle)) {
+        this.#emit({ kind: "track_refused", track: name, reason: "reason" in r ? r.reason : r.kind });
+        if (r.kind === "unavailable_retryable" && r.reason === "retry_wait") this.#scheduleRetry(session, name, r.retryAt);
+        return;
+      }
+      m.handle = r;
+    }
+    times.push(now);
     m.parked = false;
-    this.#mirror(session.es, name);
     this.#emit({ kind: "track_reopened", track: name });
     this.#tasks.spawn(this.#runTrack(session, name, m));
   }
@@ -922,6 +1071,7 @@ export class DecryptBridge {
       const probe = this.#probe;
       if (probe) {
         probe.done = true;
+        probe.abort.abort();
         this.#timers.clear(probe.timer);
         probe.reader?.close();
         this.#probe = undefined;
@@ -942,4 +1092,42 @@ export class DecryptBridge {
 export async function labelPath(label: string, credential: Credential, epoch: string): Promise<string> {
   const opaque = await credential.path("call");
   return `${label}/${opaque}/${epoch}`;
+}
+
+/**
+ * A cancellable connector over an origin's `follow`: resolves the active broadcast at `pathFor`,
+ * or undefined if the follow closes. On abort it closes the Following and resolves undefined.
+ * The returned consumer's `close()` also closes the Following that keeps it alive.
+ */
+export function followConnector(origin: Origin.Producer, pathFor: (epoch: string) => Path.Valid): DecryptOptions["connect"] {
+  return (epoch, signal) =>
+    new Promise((resolve) => {
+      const following = origin.follow(pathFor(epoch));
+      let settled = false;
+      const done = (v: NetBroadcast.Consumer | undefined) => {
+        if (settled) return v?.close();
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        if (!v) following.close();
+        resolve(v);
+      };
+      const onAbort = () => done(undefined);
+      if (signal.aborted) return onAbort();
+      signal.addEventListener("abort", onAbort, { once: true });
+      void (async () => {
+        for (;;) {
+          if (settled) return;
+          const front = following.active.peek();
+          if (front) {
+            const closeBoth = () => {
+              front.close();
+              following.close();
+            };
+            return done(new Proxy(front, { get: (t, k) => (k === "close" ? closeBoth : ((v) => (typeof v === "function" ? v.bind(t) : v))(Reflect.get(t, k, t))) }));
+          }
+          const closed = await Promise.race([following.active.changed().then(() => false), following.closed.then(() => true)]);
+          if (closed) return done(undefined);
+        }
+      })().catch(() => done(undefined));
+    });
 }
