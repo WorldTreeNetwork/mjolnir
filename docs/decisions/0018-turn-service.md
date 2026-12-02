@@ -14,7 +14,7 @@
 4. The controller mints TURN REST credentials. The username is `<expiry>:<class>.<owner>` and no more. Only owners on an **operator list** get one. Room mint grows `ice_servers` for a listed owner on a protected room. General use is `POST /api/turn/credentials`, scope `turn:relay`, and the list.
 5. Two egress filters. The daemon's peer blacklist, and a netfilter table of its own, installed before the daemon starts, that drops everything the daemon's **whole uid** sends to local, broadcast, multicast and the written private ranges, and all IPv6, with **no source-port-3478 exemption**, no blanket loopback accept and no generic established accept. A host-wide **25 Mbit/s** cap on **all public egress of that uid** and a **sweep and watchdog** ride the same flag.
 6. The shared secret is root-only and is not the relay signing key. Rotation overlaps two secrets for the longest credential life plus 60 s. A live allocation survives the reload (observed).
-7. eturnal enforces no allocation bound and offers no lifetime ceiling (observed). `strict_expiry` stops Refresh and a new Allocate. The sweep is bounded cleanup: more than 10 allocations per owner, summed across usernames and classes, evicts every username of that owner. It is not an instant quota. A failed sweep stops the daemon with the filter intact.
+7. eturnal enforces no allocation bound and offers no lifetime ceiling (observed). `strict_expiry` stops Refresh and a new Allocate. The sweep is bounded cleanup in one transaction with zero cleanup retries: more than 10 allocations per owner, summed across usernames and classes, evicts every username of that owner, and a second over-limit observation of the owner in one activation fails the host closed. It is not an instant quota. A failed sweep stops the daemon with the filter intact.
 8. Open-room TURN credentials are held (`c2` is reserved, not minted). Future A, `<expiry>:c2.<owner>`, has its own pre-issuance gate.
 9. Do not enable on production until a fresh advise accepts this text, a browser on another network has relayed through a test install, and Duke says so.
 
@@ -28,7 +28,7 @@ Recorded in bead `mjolnir-rurh.10` from Duke's reply "sounds good. dns is set. a
 
 **D3.** Keep eturnal with a reaper. `strict_expiry` alone is insufficient. The allocation-limit spike numbers bear this out: 12 of 12 allocations on one username with the key unset, `max_allocations: 2` still allowed 4, 24 of 24 distinct usernames from one source, every lifetime request granted 600, no lifetime key, eviction only by exact `disconnect <username>`.
 
-**D4.** The username carries expiry, class and owner only. Room and participant are in the mint log. Cost accepted: a TURN session line cannot be tied to a room without the mint log. Consequence recorded: two same-class mints by one owner in one second are one credential.
+**D4.** The username carries expiry, class and owner only. Room and participant are in the mint log. Cost accepted: a TURN session line cannot be tied to a room without the mint log. Consequence recorded (a clarification by the author and parent, not Duke's words): mints with equal owner, class, **expiry** and signing secret are one credential, whatever the room or participant. "In one second" is not enough, because a `c1` expiry is the room token's and a rotation changes the password. Mint logs identify the **set** of mints that share a username. They never attribute one allocation to one room or participant.
 
 **D5.** Host-wide cap 25 Mbit/s until metering.
 
@@ -62,10 +62,21 @@ The parent adopted the architecture review `reviews/2026-12-02-architecture-10bc
 
 **Gates.** The F2 feasibility run is a small pre-implementation gate. The ufw, reboot, flood, TCP and browser items are release gates after implementation.
 
+## Parent decisions, 2026-12-02, second review
+
+The parent adopted `reviews/2026-12-02-architecture-ebb2b2d9.md` R1–R3 as its choices, not Duke's words.
+
+**R1.** The sweep is one snapshot, one disconnect per distinct selected username and one fresh verification within 5 s, with **zero cleanup retries**. It verifies no expired username, no session for a selected owner (a new username included) and no owner over 10. A violation fails the host closed. The second over-limit observation of one owner within one daemon activation fails closed without another cleanup. The set of such owners is bounded at 1,024, is not reset by a clean sweep, fails closed on overflow or state loss, and resets only on an explicit new activation.
+
+**R2.** Readiness has states `BOOTSTRAPPING` (60 s, inbound closed), `READY` (the first sweep success only) and `FAILED` (latched). Each daemon start is a new activation, readiness is invalidated before start, stop and restart, and old workers never write the current file. Age is strictly `0 <= age < 65,000 ms` on `CLOCK_BOOTTIME`. The watchdog's 5 s covers scheduling and the firewall operation, kills the cgroup even if that operation fails, and keeps the egress table. Files are opened without following links and validated on the descriptor. The control uid gets a protected cookie copy, a trusted control capability that the controller never holds.
+
+**R3.** See D4: equality is owner, class, **expiry** and signing secret. Mint logs identify the set of mints that share a username and never one allocation's room or participant. That is a clarification by the author and parent. D4 itself is unchanged.
+
+**F2 probe.** The review's exact bounded probe is recorded as a specification in `spikes/f2-feasibility-probe.md`. It has not been run.
+
 ## Decisions that remain open
 
-- The F2 feasibility result.
-- The repeat count for "repeated over-limit observations fail closed", an implementation choice bounded by no unbounded retries.
+- The F2 feasibility result: the probe has not been run, and the architecture acceptance review is pending.
 - Production enable. Duke's word.
 
 ## Consequences

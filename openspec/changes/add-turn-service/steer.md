@@ -23,6 +23,16 @@ Recorded as the parent's choices under its in-scope authority, adopting the inde
 - **Correction.** The removed-secret Refresh answer `438 Stale Nonce` was not retried on the new nonce, so it is not a final rejection.
 - **Gates.** The F2 feasibility run is a small pre-implementation gate. The ufw, reboot, flood, TCP and browser items are release gates after implementation. They are separate.
 
+### Parent decisions, 2026-12-02, second review (`reviews/2026-12-02-architecture-ebb2b2d9.md`)
+
+Recorded as the parent's choices, after reading the full review at `b4bffdd8`. Not Duke's words. The review sent back with minimal documentation amendments R1–R3 and a bounded F2 probe.
+
+- **R1, finite policy.** One list snapshot, one disconnect per distinct username, one fresh verification within the 5 s, **zero cleanup retries**. Verify no expired username, no session for the target owner (a new username included), no owner over 10. A violation fails the host closed. A **second** over-limit observation of the same owner within one daemon activation fails closed without another cleanup. A bounded set of 1,024 owners, no reset by a clean sweep, state loss or overflow fails closed, reset only by an explicit new activation.
+- **R2, readiness lifecycle.** `BOOTSTRAPPING` for 60 s with inbound closed, then `READY` only on the first sweep success, `FAILED` latched. Activation identity per daemon start plus boot. Invalidate before start, stop and restart. Old workers never write the current file. Strict `0 <= age < 65,000 ms`, absolute `CLOCK_BOOTTIME` (suspend-aware), used consistently. The watchdog's 5 s includes polling, scheduling and the firewall operation, and if the firewall step fails the cgroup and sockets are still terminated by the deadline, with the egress table retained. All files are validated: symlinks, the opened descriptor, parents, count bounds, and allowlist duplicates counted before deduplication.
+- **R3.** The control uid gets a protected cookie copy or trusted capability, not the controller. ADR equality is owner, class, **expiry** and signing secret, and logs identify a set, never one allocation.
+- **F2 probe.** The review's exact bounded probe is recorded in `spikes/f2-feasibility-probe.md` as a specification. **Not run.** The architecture acceptance review stays pending, separately.
+- **Judgement calls I made, for the reviewer to check.** The two-second forward-drift bound between Unix and uptime deltas, the 2-second firewall sub-timeout inside the 5, the activation lock mechanism, the oneshot start-timeout enforcement of the transaction deadline, and the file shapes (nine fields, 15-digit numbers). All are tagged [A] in `design.md`.
+
 ## Orchestrator rules for this pass
 
 - Parent goal "finish autonomous and meter": `mjolnir-rurh.4` is closed and folded as `relay-metering`, **MoQ only**. That does not remove the TURN allowlist (1) or the cap (5). They stay until a TURN-specific meter is specified and Duke approves it. `relay-metering` has no TURN content.
@@ -42,7 +52,7 @@ Recorded as the parent's choices under its in-scope authority, adopting the inde
 |---|---|---|
 | B1 lifecycle | spec "egress filter", design "Lifecycle invariant" | Pre-start retained. One lab ruleset failed; control path PROPOSED and pending an isolated feasibility run (F2). |
 | B2 kernel rule | same | Whole uid, own table, no port. Gaps stated: no ufw-active run, no reboot, no broadcast. Old S2 evidence reworded to what ran. |
-| B3 per-owner bound | D1, D3, design "Reaper", spike table | Allowlist plus the adopted cleanup policy (F3). Bounded cleanup, not a quota. |
+| B3 per-owner bound | D1, D3, design "Reaper", spike table | Allowlist plus the adopted cleanup policy (F3), made finite by R1 (zero cleanup retries, two observations per owner per activation). Bounded cleanup, not a quota. |
 | B4 rotation overlap | spec "Rotation" | Longest credential life (3600) + 60 s, emergency replacement. |
 | B5 half-configured mint | spec "Credentials" | Defined as a file read on every mint. Any fault omits `ice_servers`. |
 | B6 IPv6 | spec "egress filter" | In the spec, with a scenario. Address-family list owed. |
