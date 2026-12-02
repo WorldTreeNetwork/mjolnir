@@ -90,3 +90,20 @@ certificate topology fixture, Bun 1.4.4 execution, VM build or full CI ran.
 Fresh source review is required, followed by pinned Nix evaluation and
 regular/symlink/hardlink certificate isolation fixtures before a VM build.
 The base derivation still has not been built. Strict full CI remains open.
+
+### Remaining R3 repair after c2aadfa7
+
+A successful separate `python3 worklet-prepare.py CHECKOUT` is now required.
+It checks exact source/lock/Bun identities, runs only the explicit frozen install
+with scripts disabled and a 300-second process-group bound, and saves the command,
+status and log hash as a receipt. A failed preparation removes the old receipt.
+This preparation has NOT run here; it is not invoked by the experiment runner.
+
+The runner validates that receipt and its retained log before materialization.
+Every disposable base/port control and instrumented source must resolve and
+actually import Vite 8.3.8, direct rolldown 1.3.2 and Vite-internal rolldown 1.2.19
+from Vite's real executable entry, as required by the pinned Bun lock. Missing
+entries, wrong versions and load errors refuse before ANY worklet test. Real
+paths and versions are recorded separately for all four disposable sources.
+Python syntax passes. No frozen installation or matched Linux execution ran;
+source re-review and the previously named Nix/topology gates remain owed.
