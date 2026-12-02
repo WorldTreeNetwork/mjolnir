@@ -1,10 +1,10 @@
 # WorldTree iroh relay
 
-WorldTree clients can use `https://iroh-relay.worldtree.network` as their
-relay URL. Supply the shared token through the client's secret store and
-attach it to the WorldTree relay with `RelayConfig::with_auth_token`.
-The operator copy is `IROH_RELAY_ACCESS_TOKEN` in the root-owned, mode
-0600 file `/etc/mjolnir/iroh-relay.env` on Mjolnir.
+Set the relay URL to `https://iroh-relay.worldtree.network` in a stock iroh
+client. Any Ed25519 endpoint key can connect. The client signs the relay's
+fresh challenge with its private key, and the relay verifies the signature
+against the endpoint ID before admitting it. This requires no enrollment or
+shared token.
 
 The gateway terminates TLS on TCP 443 and forwards WebSockets to
 `iroh-relay.service` on loopback TCP 3340. Its DNS-only A record points
@@ -26,9 +26,6 @@ install -m 0755 "$stage/iroh-relay" /usr/local/bin/iroh-relay
 rm -rf "$stage"
 install -m 0644 priv/iroh-relay/relay.toml /etc/mjolnir/iroh-relay.toml
 install -m 0644 scripts/systemd/iroh-relay.service /etc/systemd/system/
-if ! test -e /etc/mjolnir/iroh-relay.env; then
-  (umask 077; token=$(openssl rand -hex 32) && echo "IROH_RELAY_ACCESS_TOKEN=$token" > /etc/mjolnir/iroh-relay.env)
-fi
 systemctl daemon-reload
 systemctl enable iroh-relay
 systemctl restart iroh-relay
@@ -41,4 +38,4 @@ On a fresh host, point DNS at the gateway and issue the named certificate
 from the running release using
 `Mjolnir.API.Certs.issue("iroh-relay.worldtree.network", domain: false)`.
 Check public HTTPS with `curl -fsS https://iroh-relay.worldtree.network/ping`
-(empty 200 response). The probe is public. Client forwarding requires the token.
+(empty 200 response). The probe is public. To verify forwarding, connect two fresh endpoint keys and send a datagram through the relay.
