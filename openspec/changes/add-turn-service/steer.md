@@ -1,6 +1,6 @@
 # Steer — add-turn-service
 
-Orchestrator record for the amendment of 2026-12-01, over the send-back `reviews/2026-11-25-advise.md`. The contract stays **not accepted**. No product code, no host, no DNS, no install, no firewall, no service, no certificate, no deploy. Production enable is unanswered. A fresh advise (Astra) is owed.
+Orchestrator record for the amendment of 2026-12-01, over the send-back `reviews/2026-11-25-advise.md`, extended 2026-12-02 with the parent's choices after `reviews/2026-12-02-architecture-10bc095f.md`. The contract stays **not accepted**. No product code, no host, no DNS, no install, no firewall, no service, no certificate, no deploy. Production enable is unanswered. A fresh advise (Astra) is owed.
 
 ## What Duke decided (2026-11-25), recorded exactly
 
@@ -11,6 +11,17 @@ Duke's reply, "sounds good. dns is set. also for rtc.", was recorded on `mjolnir
 3. Keep eturnal with a reaper. `strict_expiry` alone is insufficient. Confirm against the allocation-limit spike numbers.
 4. The username carries expiry, class and owner only. Room and participant go in the mint log.
 5. Host-wide cap 25 Mbit/s.
+
+## Parent decisions, 2026-12-02
+
+Recorded as the parent's choices under its in-scope authority, adopting the independent architecture review at `23fe56bd` (Astra, send-back on F1–F3, read at `10bc095f`). They are not Duke's words and do not replace the quote above. D4 is not re-opened.
+
+- **F1 = C.** An open-room mint omits TURN entirely. `c2` stays reserved. Future A, `<expiry>:c2.<owner>`, is a separate contract that needs explicit parent adoption, an amendment of `add-open-room-kind` D5 and the `.10.1` handoff, and review. No other lane is edited here.
+- **F2.** The pre-start whole-uid filter is retained. The control strategy is PROPOSED: a dedicated control caller uid with the cookie only, a pinned loopback endpoint, and a narrowly verified reply-direction allowance. It needs an isolated feasibility run. No blanket loopback accept, no generic `ESTABLISHED` accept ahead of the drops, no 3478 exemption. "This lab ruleset failed" replaces "refuted". A daemon that cannot start or be controlled is unavailable with the filter intact.
+- **F3.** The review's cleanup policy: more than 10 allocations per owner summed across usernames and classes evicts every exact username of that owner; sweeps start at most 60 s apart; 5 s total transaction; 5 s independent stop; stale at 65 s; a proposed 70 s post-expiry window, measured later. Bounded cleanup, not an instant quota and not fairness. The allowlist and readiness file contracts are the author's routine choices.
+- **Cap.** All public egress of the daemon uid (peer-bound, client-bound including UDP 3478, control replies) in one shared 25 Mbit/s budget, no port exemption, a proposed burst, a measurement gate.
+- **Correction.** The removed-secret Refresh answer `438 Stale Nonce` was not retried on the new nonce, so it is not a final rejection.
+- **Gates.** The F2 feasibility run is a small pre-implementation gate. The ufw, reboot, flood, TCP and browser items are release gates after implementation. They are separate.
 
 ## Orchestrator rules for this pass
 
@@ -29,9 +40,9 @@ Duke's reply, "sounds good. dns is set. also for rtc.", was recorded on `mjolnir
 
 | Finding | Where | State |
 |---|---|---|
-| B1 lifecycle | spec "egress filter", design "Lifecycle invariant" | Invariant written. **Mechanism refuted in the lab and open (F2).** |
+| B1 lifecycle | spec "egress filter", design "Lifecycle invariant" | Pre-start retained. One lab ruleset failed; control path PROPOSED and pending an isolated feasibility run (F2). |
 | B2 kernel rule | same | Whole uid, own table, no port. Gaps stated: no ufw-active run, no reboot, no broadcast. Old S2 evidence reworded to what ran. |
-| B3 per-owner bound | D1, D3, design "Reaper", spike table | Allowlist plus reaper recorded. **Number and action open (F3).** |
+| B3 per-owner bound | D1, D3, design "Reaper", spike table | Allowlist plus the adopted cleanup policy (F3). Bounded cleanup, not a quota. |
 | B4 rotation overlap | spec "Rotation" | Longest credential life (3600) + 60 s, emergency replacement. |
 | B5 half-configured mint | spec "Credentials" | Defined as a file read on every mint. Any fault omits `ice_servers`. |
 | B6 IPv6 | spec "egress filter" | In the spec, with a scenario. Address-family list owed. |
@@ -59,32 +70,21 @@ Duke's reply, "sounds good. dns is set. also for rtc.", was recorded on `mjolnir
 
 Held: the room mint gives an open room no TURN credential. `c2` is reserved, not minted.
 
-## Forks for the parent (not for Duke yet)
+## Forks — answered 2026-12-02
 
-**F1 — the `c2` mapping.** Options:
-- **A. `c2` is a class letter only, `<unix>:c2.<owner>`.** Cross-kind inequality is the only separation. Root and room go to the mint log. Honors D4. Needs the owner of `add-open-room-kind` to amend D5 and `tasks.md:56`, `:69` to match, and needs Duke or the parent to confirm that TURN's kind separation is class-level. Architect's proposal.
-- **B. `c2` alone carries `.room.participant`.** Keeps D5 as written, partly overrides D4, and puts open room names and participant labels in clear on the wire and in the journal. Needs Duke's explicit word.
-- **C. No TURN for open rooms.** The current held state. Cost: an open-room participant behind a restrictive NAT has no relay candidate.
-- Architect's order: stay on C now, take A at the fresh review, B only if Duke asks for it.
-
-**F2 — readiness under the whole-uid table (R-1).** The lab: loading the table in `ExecStartPre` kept the beam from binding, and `eturnalctl` said the node was down. A TCP 3470 accept is not enough. Options:
-- **a. Pin distribution to one loopback port** and let the table pass exactly the loopback traffic the daemon needs, found by a spike. Keeps the advise's ordering (table before process). Unverified that eturnal runs on a pinned port and that nothing else is needed.
-- **b. Weaken the invariant from "table before process" to "table before the daemon is reachable".** Start the daemon with no inbound opening, install the table, then open 3478 and the relay range. Reboot is safe because the openings are added by the unit. Cost: the daemon runs briefly unfiltered; a local client or a guest that can reach `:3478` through the INPUT chain in that window could allocate. That departs from the advise's required change 1, so it needs the fresh advise to accept it.
-- **c. Switch to the Pion daemon**, which has no Erlang distribution. Cost: about 500 lines we own, S1 and S2 rerun. Gains exact quota and a hard lifetime (which also answers F3).
-- Architect's order: a first (spike it), b if a fails and the advise accepts the weaker invariant, c if both fail.
-
-**F3 — reaper parameters.** Open: the per-owner allocation number, the cadence (the advise says about once a minute), what the reaper does at the bound beyond evicting a whole username (the only granularity `disconnect` has), and whether reaper liveness belongs in "configured". Architect's starting point: 10, which is eturnal's own compiled `max_allocations` number and the figure the old design cited; one-minute cadence; reaper failure visible in the journal and not part of "configured". None of it is Duke's. Pick before the fresh advise so it can look at real numbers.
+- **F1.** Options were A (`c2` as a class letter), B (`c2` carries room and participant), C (no TURN for open rooms). Answered **C**. A stays a compatible future contract. B needs an explicit change to D4 and is not recommended.
+- **F2.** Options were a (pin the control path), b (weaken to "before reachable"), c (Pion). Answered: keep the pre-start filter and investigate a. Option b as I first wrote it is **withdrawn**: an absent public ACCEPT rule is not a quarantine (ufw's loopback and established accepts and guest paths defeat it), and starting unfiltered on the ordinary host network is rejected. A quarantine would need a concrete, separately reviewed barrier design. c is a new daemon decision only after the control path fails.
+- **F3.** Answered by the adopted cleanup policy. My starting number, 10, matched the review's.
 
 ## Owed, in order
 
-1. Answer F2, then F3, then F1 (F1 can wait; it is held).
-2. The lab spikes listed in `tasks.md` (kernel filter with ufw active and after reboot, the tarball on a production-like host, the cap, the Refresh grant, flood memory, address-family restriction, amended usernames, the two unprobed ranges, TCP 3478 client).
-3. Fresh advise by Astra over the amended contract and those results.
-4. Browser journey on a test install, relay-only ICE, from another network.
-5. Then, and only then, the production question goes to Duke.
+1. **Gate A.** Documents reconciled (this commit). The isolated F2 feasibility run is **pending** (Framework offline). Then a fresh independent architecture review, with F2 marked pending and nothing claimed accepted.
+2. **Gate B**, after implementation: offline tests; production-like host lab; lifecycle with ufw active; measurements; TCP 3478 and the browser journey.
+3. Future A for `mjolnir-rurh.10.1` has its own pre-issuance gate.
+4. Only then does the production question go to Duke.
 
 ## Not done in this pass
 
-- No test run. Pre-architecture, none is owed. The recorded spikes are cited as run, each with its limit.
+- No test, build, retry or lab run. Pre-architecture, none is owed. The recorded spikes are cited as run, each with its limit. The Framework laptop was offline, so the F2 feasibility run is pending.
 - No host contacted, no DNS lookup, no install, no firewall change, no service, no certificate, no deploy.
 - No edit to `add-open-room-kind`, the C2 crypto or native work, or `native/`.
