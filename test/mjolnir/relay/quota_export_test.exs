@@ -1797,6 +1797,158 @@ defmodule Mjolnir.Relay.QuotaExportTest do
     assert :atomics.get(ref, 2) == before.succeeded
   end
 
+  # -- review dd688585 (D1): no new phase after expiry or exporter death -------
+
+  @traced [
+    {QuotaExport, :encode, 3},
+    {QuotaExport, :next_generation, 2},
+    {QuotaExport, :io_worker, 3}
+  ]
+
+  # Trace an exporter and everything it spawns (builds, their io workers).
+  defp trace_exporter(ex) do
+    for mfa <- @traced, do: :erlang.trace_pattern(mfa, true, [:local])
+    on_exit(fn -> for mfa <- @traced, do: :erlang.trace_pattern(mfa, false, [:local]) end)
+    :erlang.trace(ex, true, [:call, :set_on_spawn])
+  end
+
+  defp traced_calls do
+    Stream.repeatedly(fn ->
+      receive do
+        {:trace, _pid, :call, {m, f, args}} -> {m, f, length(args)}
+      after
+        0 -> nil
+      end
+    end)
+    |> Enum.take_while(& &1)
+  end
+
+  test "D1 control: tracing sees generation, io and encode of an ordinary attempt", ctx do
+    q = quota()
+    {sink, _} = sink()
+    ex = exporter(q, sink, ctx, final_deadline: 1)
+    trace_exporter(ex)
+    assert %{sent: 1} = run(ex)
+    calls = traced_calls()
+
+    for {m, f, a} <- @traced, do: assert({m, f, a} in calls, "#{f}/#{a} not traced")
+  end
+
+  for {label, deadline_opts, tick?} <- [
+        {"default 2 s shutdown", [final_deadline: 2_000], false},
+        {"100 ms tick, then stop", [snapshot_deadline: 100, final_deadline: 100], true}
+      ] do
+    @tag timeout: 30_000
+    test "D1: a late Quota reply after #{label} starts no generation, io or encode", ctx do
+      q = quota()
+      {:ok, t} = gate(q, owner(1), cfg())
+      :ok = settle(q, t, :ok)
+      s = slot()
+      state_dir = Path.join(ctx.tmp_dir, "state") |> tap(&File.mkdir_p!/1)
+      {sink, lines} = sink()
+      :sys.suspend(q)
+      ex = exporter(q, sink, ctx, [names: s, state_dir: state_dir] ++ unquote(deadline_opts))
+      trace_exporter(ex)
+
+      if unquote(tick?) do
+        :ok = QuotaExport.tick(ex)
+        assert wait_until(fn -> QuotaExport.stats(ex).failures == 1 end)
+      end
+
+      {us, :ok} = :timer.tc(fn -> GenServer.stop(ex, :normal, 6_000) end)
+      assert div(us, 1000) <= Keyword.fetch!(unquote(deadline_opts), :final_deadline) + 250
+      build = holder(s, :build)
+      assert build != nil and Process.alive?(build)
+      # Still pending, uncapped, unlinked: never killed.
+      assert {:max_heap_size, %{size: 0}} = Process.info(build, :max_heap_size)
+      assert {:links, []} = Process.info(build, :links)
+      :sys.resume(q)
+      # The request completes; the expired build ends without a next phase.
+      assert wait_until(fn -> holder(s, :build) == nil end, 3_000)
+      Process.sleep(100)
+      assert holder(s, :io) == nil and holder(s, :out) == nil
+      assert File.ls!(state_dir) == []
+      assert lines.() == []
+      calls = traced_calls()
+      refute Enum.any?(calls, &(&1 in @traced)), "late phase ran: #{inspect(calls)}"
+    end
+  end
+
+  test "D1: delayed io and output workers start nothing once expired or orphaned" do
+    name = :"d1_io_#{System.unique_integer([:positive])}"
+    past = System.monotonic_time(:millisecond) - 1
+    future = System.monotonic_time(:millisecond) + 10_000
+    dead = spawn(fn -> :ok end)
+    ref = Process.monitor(dead)
+    assert_receive {:DOWN, ^ref, _, _, _}
+    me = self()
+
+    op = fn ->
+      send(me, {:ran, Process.whereis(name) == self()})
+      :done
+    end
+
+    out_sink =
+      {:fun,
+       fn _ ->
+         send(me, {:ran, true})
+         :ok
+       end}
+
+    run_in = fn f ->
+      Task.async(f) |> Task.await()
+    end
+
+    # Expired before start, and orphaned (exporter gone): nothing runs, no claim.
+    for input <- [%{until: past, exporter: me}, %{until: future, exporter: dead}] do
+      assert run_in.(fn -> QuotaExport.io_worker(input, name, op) end) == {:error, :deadline}
+      refute_received {:ran, _}
+      assert Process.whereis(name) == nil
+
+      assert run_in.(fn ->
+               QuotaExport.out_worker(
+                 input,
+                 name,
+                 out_sink,
+                 "x"
+               )
+             end) ==
+               {:error, :deadline}
+
+      refute_received {:ran, _}
+    end
+
+    # Live and in time: it claims first, then acts.
+    assert run_in.(fn -> QuotaExport.io_worker(%{until: future, exporter: me}, name, op) end) ==
+             :done
+
+    assert_received {:ran, true}
+  end
+
+  test "D1: a multi-line snapshot in flight at shutdown dispatches no line past the bound", ctx do
+    q = quota()
+    for n <- 1..4096, do: {:ok, _} = gate(q, owner(n), open_cfg())
+    {sink, lines} = sink(delay: 100)
+
+    ex =
+      exporter(q, sink, ctx,
+        write_timeout: 2_000,
+        snapshot_deadline: 60_000,
+        final_deadline: 500
+      )
+
+    :ok = QuotaExport.tick(ex)
+    assert wait_until(fn -> QuotaExport.stats(ex).transmitting end, 10_000)
+    {us, :ok} = :timer.tc(fn -> GenServer.stop(ex, :normal, 5_000) end)
+    took = div(us, 1000)
+    assert took <= 500 + 250, "stop took #{took} ms"
+    at_stop = length(lines.())
+    Process.sleep(1_000)
+    # At most the one line already handed over completes after the stop.
+    assert length(lines.()) <= at_stop + 1
+    assert length(lines.()) < 35
+  end
+
   defp feed_all(lines) do
     Enum.reduce_while(lines, Assembler.new(), fn line, acc ->
       case Assembler.push(acc, line) do

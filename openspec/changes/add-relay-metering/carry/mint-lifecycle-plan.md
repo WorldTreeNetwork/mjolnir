@@ -218,3 +218,35 @@ Implemented as planned, including review 74997e55's precision rules and the 5c58
   - first full run: **2076 of 2077**. The failure was mine: the stall test compared VM-wide `Process.list()` counts, which other async modules change (+40). Every such assertion now counts only processes with a `QuotaExport` frame on their stack, after transient workers exit; the blocked holder is checked to be counted.
   - second full run: **2077 passed**.
 - Both full-run logs are kept in the session scratchpad.
+
+## D1 repair (review dd688585 of 1e0e3118)
+
+**Finding.** An expired build started new raw IO (generation) after a late Quota reply, after its exporter had stopped.
+
+**Rule.** An expired or orphaned attempt starts no new phase. An operation already submitted still completes and cleans up; nothing is killed.
+
+**The check.** `dispatch_allowed/1` passes only when the attempt's deadline has not passed and its exporter is still alive. The parent's fix f44f3df9 applies it:
+- in the build: before the Quota request, after the reply, and before encoding
+- in the io worker: before spawning it, and inside it both before claiming its name and before acting
+
+`finish_sync/2` also clamps the transmitting snapshot's deadline to the shutdown bound before any further line is dispatched.
+
+**This commit:**
+- **Latch kept.** An expiry after generation still reports the allocated latch. Before, it was dropped; that was harmless, but it was not the latch that had been allocated.
+- **Output worker.** It now follows the same expired-or-orphaned rule as the io worker (it checked only the deadline, and only after claiming its name).
+- **Testable worker bodies.** Both are now `io_worker/3` and `out_worker/4`.
+
+**Tests:**
+- **Late Quota reply.** Two variants: the default 2 s shutdown, and a 100 ms tick followed by a stop.
+  - The test traces calls to `next_generation/2`, `encode/3`, and `io_worker/3` in the exporter and everything it spawns. A control test shows the tracing sees all three in an ordinary attempt.
+  - The stop returns within bound + 250 ms.
+  - The pending build stays alive, uncapped (`max_heap_size` 0), and unlinked until Quota resumes.
+  - Then it ends with no traced call, no io or out holder, no output, and an empty state directory.
+  - Against the pre-fix source 1e0e3118, both variants fail with `quota-generation` created: the reviewer's D1.
+- **Delayed worker start.** Both worker bodies are run with an expired deadline and with a dead exporter: no operation runs and no name is claimed. Live and in time, they claim the name first, then act.
+- **Multi-line shutdown.** A 4096-owner snapshot (about 35 lines, sink at 100 ms per line) in flight, then a stop with a 500 ms bound: the stop returns within 750 ms, at most the one handed-over line completes afterwards, and the snapshot is never finished.
+
+**Runs:**
+- `TMPDIR=/tmp/mjt mix test test/mjolnir/relay`: 114 passed, three consecutive runs.
+- `TMPDIR=/tmp/mjt mix test`: 2082 passed.
+- The reviewer's unrelated `PublishedPortsTest` flake is tracked separately as mjolnir-6d1y; it did not recur here.

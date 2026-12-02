@@ -620,16 +620,17 @@ defmodule Mjolnir.Relay.QuotaExport do
          :ok <- dispatch_allowed(input),
          :ok <- cap_heap(input.heap),
          :ok <- same_incarnation(copy, input),
-         {:ok, generation, latch} <- generation(input.generation, copy.process_nonce, input),
-         :ok <- dispatch_allowed(input) do
+         {:ok, generation, latch} <- generation(input.generation, copy.process_nonce, input) do
       %{snapshot_id: id, process_nonce: nonce} = copy
 
-      case encode(Map.put(copy, :export_failures, input.failures), input.cfg, generation) do
-        {:ok, lines} ->
-          {:ok, %{id: id, nonce: nonce, generation: generation, lines: lines}, latch}
-
-        {:error, reason} ->
-          {:error, reason, latch}
+      # Expired or orphaned after generation: no encode, but the allocated
+      # latch is still reported (the exporter applies it only if it is live).
+      with :ok <- dispatch_allowed(input),
+           {:ok, lines} <-
+             encode(Map.put(copy, :export_failures, input.failures), input.cfg, generation) do
+        {:ok, %{id: id, nonce: nonce, generation: generation, lines: lines}, latch}
+      else
+        {:error, reason} -> {:error, reason, latch}
       end
     else
       {:error, reason, latch} -> {:error, reason, latch}
@@ -639,6 +640,20 @@ defmodule Mjolnir.Relay.QuotaExport do
 
   # A holder may finish its existing operation after expiry or exporter death,
   # but it must not dispatch another phase on behalf of that abandoned attempt.
+  @doc false
+  # The io worker's body: a delayed start re-checks before claiming and
+  # again before acting, so an expired or orphaned attempt starts nothing.
+  def io_worker(input, name, fun) do
+    with :ok <- dispatch_allowed(input),
+         :ok <- claim(name),
+         :ok <- dispatch_allowed(input) do
+      fun.()
+    else
+      :busy -> {:error, :io_busy}
+      error -> error
+    end
+  end
+
   defp dispatch_allowed(input) do
     if remaining(input.until) > 0 and Process.alive?(input.exporter),
       do: :ok,
@@ -692,19 +707,7 @@ defmodule Mjolnir.Relay.QuotaExport do
     me = self()
 
     {pid, mon} =
-      spawn_monitor(fn ->
-        result =
-          with :ok <- dispatch_allowed(input),
-               :ok <- claim(name),
-               :ok <- dispatch_allowed(input) do
-            fun.()
-          else
-            :busy -> {:error, :io_busy}
-            error -> error
-          end
-
-        send(me, {:io_result, self(), result})
-      end)
+      spawn_monitor(fn -> send(me, {:io_result, self(), io_worker(input, name, fun)}) end)
 
     receive do
       {:io_result, ^pid, result} ->
@@ -1123,23 +1126,30 @@ defmodule Mjolnir.Relay.QuotaExport do
       name = state.names.out
       iodata = [@prefix, line, ?\n]
 
-      {_pid, mon} =
-        spawn_monitor(fn ->
-          result =
-            cond do
-              claim(name) == :busy -> {:error, :out_busy}
-              remaining(until) == 0 -> {:error, :deadline}
-              true -> safe_write(sink, iodata)
-            end
+      work = %{exporter: me, until: until}
 
-          send(me, {:written, ref, result})
-        end)
+      {_pid, mon} =
+        spawn_monitor(fn -> send(me, {:written, ref, out_worker(work, name, sink, iodata)}) end)
 
       timer = Process.send_after(self(), {:line_timeout, ref}, wait)
       current = Map.merge(current, %{ref: ref, mon: mon, timer: timer})
       %{state | busy: ref, current: current}
     else
       release(fail(%{state | current: nil}, current.snapshot.tag, :deadline))
+    end
+  end
+
+  @doc false
+  # The output worker's body: the same rule as the io worker, so a line of
+  # an expired attempt or a dead exporter is never written.
+  def out_worker(work, name, sink, iodata) do
+    with :ok <- dispatch_allowed(work),
+         :ok <- claim(name),
+         :ok <- dispatch_allowed(work) do
+      safe_write(sink, iodata)
+    else
+      :busy -> {:error, :out_busy}
+      error -> error
     end
   end
 
