@@ -115,3 +115,7 @@ accepted by Claude2 Opus review `1173bf81` (`reviews/2026-12-01-c1-diff-check-5.
 Node and Bun each pass 109 tests, strict tsc passes, and the required delayed-start
 and accessor mutants are caught. C2 is now authorized as the next implementation
 unit; C3–C5/native packaging and deployment remain their own gates.
+
+## C2 prep (2026-12-02)
+
+Frame-index hook resolved as a public-API subscriber/group tap with zero `@internal` calls (`spikes/complete/c2-brief.md`, `c2-index-tap.ts`, `logs/c2-index-tap.log`: indices preserved, resumed 2..4, renumber → authentication failure). N1 enforced in the manifest reader. N2 null-timescale window 0 is a recommended contract sentence awaiting fresh advise. Codec policy waits for I2. No bridge code yet.
