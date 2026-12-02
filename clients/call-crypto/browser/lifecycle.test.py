@@ -60,6 +60,15 @@ class Lifecycle(unittest.TestCase):
             for conn in connections:
                 conn.close()
 
+    def test_deadline_reached_during_liveness_check_never_calls_curl(self):
+        result = self.shell('''alive() { SECONDS=$((SECONDS + 2)); return 0; }
+curl() { echo CURL_MUST_NOT_RUN >&2; return 97; }
+wait_page vite http://unused.invalid/ 1
+''')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("did not serve", result.stderr)
+        self.assertNotIn("CURL_MUST_NOT_RUN", result.stderr)
+
     def test_term_resistant_child_preserves_original_failure(self):
         result = self.shell('''python3 -c 'import signal,time,pathlib,sys; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path(sys.argv[1]).write_text("ready"); time.sleep(60)' "$P/ready" & own stubborn $!
 wait_file stubborn "$P/ready" 2

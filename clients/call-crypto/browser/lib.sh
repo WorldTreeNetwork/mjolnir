@@ -40,6 +40,7 @@ wait_page() { # name url seconds
   while [ "$SECONDS" -lt "$deadline" ]; do
     alive "$1" || { tail -20 "$P/$1.log" >&2 || true; die "$1 exited before serving the page"; }
     remaining=$((deadline - SECONDS))
+    [ "$remaining" -gt 0 ] || break # curl interprets zero as unlimited
     attempt=$remaining; [ "$attempt" -le 1 ] || attempt=1
     if curl -sf --connect-timeout "$attempt" --max-time "$attempt" "$2" 2>/dev/null | grep -qF "$PAGE_NEEDLE"; then
       alive "$1" || die "$1 exited while serving the page"
