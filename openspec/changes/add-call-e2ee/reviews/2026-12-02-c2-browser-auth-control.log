@@ -1,0 +1,9 @@
+bun test v1.3.14 (0d9b296a)
+
+clients/call-crypto/c2-errors.pinned.test.ts:
+(pass) G4 typed authentication failure with a forged '52' message is still charged (classification by type) [38.01ms]
+
+ 1 pass
+ 7 filtered out
+ 0 fail
+Ran 1 test across 1 file. [307.00ms]

@@ -1,0 +1,57 @@
+bun test v1.3.14 (0d9b296a)
+
+openspec/changes/add-call-e2ee/reviews/2026-12-02-c2-browser-close-probe.test.ts:
+https://localhost:443 negotiated ALPN: moq-lite-06
+announced: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6
+announce: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6
+announce: broadcast= active=true instance=01a2364e-aa38-757b-9b23-84ebda43e5a6
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 active=true instance=0aa2ebb0b094bfd33c691455dea8a1e2
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=tFBmqE9yXKuRYIpivPSVRcFr-8dvCiV0xWbFfMCQzQPCd2PANarGNSWmCDw
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=tFBmqE9yXKuRYIpivPSVRcFr-8dvCiV0xWbFfMCQzQPCd2PANarGNSWmCDw
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=tFBmqE9yXKuRYIpivPSVRcFr-8dvCiV0xWbFfMCQzQPCd2PANarGNSWmCDw
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=tFBmqE9yXKuRYIpivPSVRcFr-8dvCiV0xWbFfMCQzQPCd2PANarGNSWmCDw
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=9qfkkmC5Mubbe74T-BJ8ajabknOlyH1xpuCvGOZDrH-9KKUJ9YFOPyC0wS0
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=9qfkkmC5Mubbe74T-BJ8ajabknOlyH1xpuCvGOZDrH-9KKUJ9YFOPyC0wS0
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=9qfkkmC5Mubbe74T-BJ8ajabknOlyH1xpuCvGOZDrH-9KKUJ9YFOPyC0wS0
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=9qfkkmC5Mubbe74T-BJ8ajabknOlyH1xpuCvGOZDrH-9KKUJ9YFOPyC0wS0
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=o2C30F_jGQxR-hYBDVoEc8NkXsYL8MHeiVu1a8u_zDz1DzzCsz10oMS2_YU
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=o2C30F_jGQxR-hYBDVoEc8NkXsYL8MHeiVu1a8u_zDz1DzzCsz10oMS2_YU
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=o2C30F_jGQxR-hYBDVoEc8NkXsYL8MHeiVu1a8u_zDz1DzzCsz10oMS2_YU
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=o2C30F_jGQxR-hYBDVoEc8NkXsYL8MHeiVu1a8u_zDz1DzzCsz10oMS2_YU
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=tFBmqE9yXKuRYIpivPSVRcFr-8dvCiV0xWbFfMCQzQPCd2PANarGNSWmCDw error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=9qfkkmC5Mubbe74T-BJ8ajabknOlyH1xpuCvGOZDrH-9KKUJ9YFOPyC0wS0 error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=o2C30F_jGQxR-hYBDVoEc8NkXsYL8MHeiVu1a8u_zDz1DzzCsz10oMS2_YU error=session closed
+subscribe error: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=tFBmqE9yXKuRYIpivPSVRcFr-8dvCiV0xWbFfMCQzQPCd2PANarGNSWmCDw error=remote error: 0
+subscribe error: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=9qfkkmC5Mubbe74T-BJ8ajabknOlyH1xpuCvGOZDrH-9KKUJ9YFOPyC0wS0 error=remote error: 0
+subscribe error: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aa38-757b-9b23-84ebda43e5a6 track=o2C30F_jGQxR-hYBDVoEc8NkXsYL8MHeiVu1a8u_zDz1DzzCsz10oMS2_YU error=remote error: 0
+CLOSE {"errors":[{"track":"data","type":"Session","code":0,"session":true,"stream":false,"message":"remote error: 0"},{"track":"clock","type":"Session","code":0,"session":true,"stream":false,"message":"remote error: 0"}],"charged":[{"kind":"track_failed","track":"data","error":"remote error: 0","action":"resubscribe"},{"kind":"track_failed","track":"clock","error":"remote error: 0","action":"resubscribe"}],"tracks":[{"name":"bridge.tracks","resubs":0,"remembered":1,"mark":{"group":"1796207454832","index":0},"blockedUntil":0},{"name":"data","resubs":1,"remembered":0,"blockedUntil":0},{"name":"clock","resubs":1,"remembered":0,"blockedUntil":0}]}
+(pass) review: lite06 close, manifest delayed=false [181.51ms]
+https://localhost:443 negotiated ALPN: moq-lite-06
+announced: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472
+announce: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472
+announce: broadcast= active=true instance=01a2364e-aae9-747c-b7f9-e55dbbca7472
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 active=true instance=d34fbc04952af7d63475c6115562ff36
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=JHqcrUgyBSryaLXTg_mo2QcV_faBeOpeb1AtFGE5TnK6lEM9qX5jR7ZRu3Y
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=JHqcrUgyBSryaLXTg_mo2QcV_faBeOpeb1AtFGE5TnK6lEM9qX5jR7ZRu3Y
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=JHqcrUgyBSryaLXTg_mo2QcV_faBeOpeb1AtFGE5TnK6lEM9qX5jR7ZRu3Y
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=JHqcrUgyBSryaLXTg_mo2QcV_faBeOpeb1AtFGE5TnK6lEM9qX5jR7ZRu3Y
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=InK4MQvqdVbyIq7b1f3zabUXjOS4hjuQu5FhydRGu44OeFENiJA0bNpIIpU
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=InK4MQvqdVbyIq7b1f3zabUXjOS4hjuQu5FhydRGu44OeFENiJA0bNpIIpU
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=InK4MQvqdVbyIq7b1f3zabUXjOS4hjuQu5FhydRGu44OeFENiJA0bNpIIpU
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=InK4MQvqdVbyIq7b1f3zabUXjOS4hjuQu5FhydRGu44OeFENiJA0bNpIIpU
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=N0HUtBbkonaWyZvksoFA02ccObJcmkPbbBSOD9dYGDdQPvVIrqOPGD5C-D0
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=N0HUtBbkonaWyZvksoFA02ccObJcmkPbbBSOD9dYGDdQPvVIrqOPGD5C-D0
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=N0HUtBbkonaWyZvksoFA02ccObJcmkPbbBSOD9dYGDdQPvVIrqOPGD5C-D0
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=N0HUtBbkonaWyZvksoFA02ccObJcmkPbbBSOD9dYGDdQPvVIrqOPGD5C-D0
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=JHqcrUgyBSryaLXTg_mo2QcV_faBeOpeb1AtFGE5TnK6lEM9qX5jR7ZRu3Y error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=InK4MQvqdVbyIq7b1f3zabUXjOS4hjuQu5FhydRGu44OeFENiJA0bNpIIpU error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=N0HUtBbkonaWyZvksoFA02ccObJcmkPbbBSOD9dYGDdQPvVIrqOPGD5C-D0 error=session closed
+subscribe error: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=JHqcrUgyBSryaLXTg_mo2QcV_faBeOpeb1AtFGE5TnK6lEM9qX5jR7ZRu3Y error=remote error: 0
+subscribe error: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=InK4MQvqdVbyIq7b1f3zabUXjOS4hjuQu5FhydRGu44OeFENiJA0bNpIIpU error=remote error: 0
+subscribe error: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a2364e-aae9-747c-b7f9-e55dbbca7472 track=N0HUtBbkonaWyZvksoFA02ccObJcmkPbbBSOD9dYGDdQPvVIrqOPGD5C-D0 error=remote error: 0
+CLOSE {"errors":[{"track":"bridge.tracks","type":"Session","code":0,"session":true,"stream":false,"message":"remote error: 0"},{"track":"data","type":"Session","code":0,"session":true,"stream":false,"message":"remote error: 0"},{"track":"clock","type":"Session","code":0,"session":true,"stream":false,"message":"remote error: 0"}],"charged":[{"kind":"track_failed","track":"data","error":"remote error: 0","action":"resubscribe"},{"kind":"track_failed","track":"clock","error":"remote error: 0","action":"resubscribe"},{"kind":"track_failed","track":"data","error":"broadcast is closed","action":"resubscribe"},{"kind":"track_failed","track":"clock","error":"broadcast is closed","action":"resubscribe"},{"kind":"track_failed","track":"data","error":"broadcast is closed","action":"resubscribe"},{"kind":"track_failed","track":"clock","error":"broadcast is closed","action":"resubscribe"},{"kind":"track_failed","track":"data","error":"broadcast is closed","action":"resubscribe"},{"kind":"track_failed","track":"clock","error":"broadcast is closed","action":"resubscribe"},{"kind":"track_failed","track":"data","error":"broadcast is closed","action":"resubscribe"},{"kind":"track_failed","track":"clock","error":"broadcast is closed","action":"resubscribe"},{"kind":"track_failed","track":"data","error":"broadcast is closed","action":"resubscribe"},{"kind":"track_failed","track":"clock","error":"broadcast is closed","action":"resubscribe"},{"kind":"track_failed","track":"data","error":"broadcast is closed","action":"unavailable_retryable"},{"kind":"track_failed","track":"clock","error":"broadcast is closed","action":"unavailable_retryable"}],"tracks":[{"name":"bridge.tracks","resubs":0,"remembered":1,"mark":{"group":"1796207455005","index":0},"blockedUntil":0},{"name":"data","resubs":6,"remembered":0,"blockedUntil":60387.947875},{"name":"clock","resubs":6,"remembered":0,"blockedUntil":60387.980625}]}
+(pass) review: lite06 close, manifest delayed=true [151.46ms]
+
+ 2 pass
+ 0 fail
+Ran 2 tests across 1 file. [475.00ms]
