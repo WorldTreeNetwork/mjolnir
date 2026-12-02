@@ -1,6 +1,6 @@
 # Mint export lifecycle plan (review c9b2e0b4 of c2542cca)
 
-Status: **plan for parent review, no code yet.** It answers the four blockers of c9b2e0b4:
+Status: **accepted at 398ff288 (review 5c58faea), implemented; see "Implementation and evidence" at the end.** It answers the four blockers of c9b2e0b4:
 - M1a: the accounting casts are unbounded
 - M1b: a Quota-only restart loses the exporter's registration
 - M3: a Slot restart loses ownership of the writer and IO workers
@@ -157,3 +157,64 @@ So the stop returns within the deadline plus scheduler latency.
      - repeated restarts of the former slot role: a blocked device stays at ≤ 1 request, and blocked io workers stay at 1
      - a 1500 ms final build: stop ≤ 2000 ms plus a scheduler margin
    - All existing behavioral tests stay.
+
+## Implementation and evidence
+
+Implemented as planned, including review 74997e55's precision rules and the 5c58faea amendment. The full test suite (`mix test`) is green.
+
+**Workers.** `Mjolnir.Relay.QuotaExport.Slot` is deleted, and removed from `application.ex`.
+- The three workers (build, io, out) are `spawn_monitor`'d by the exporter, unlinked.
+- Each claims its fixed name with `Process.register/2` before it acts. `claim/1` returns `:busy` without acting when the name is taken.
+- The names are an option, so `async` tests use their own namespace.
+
+**The build worker:**
+- calls one resolved Quota pid with `:infinity`
+- turns on its killing 8 MiB heap backstop only after the reply (`cap_heap/1`)
+- fails the attempt as `:stale_incarnation` if the copy's nonce differs from the one captured at launch
+
+**The io and out workers** have no killing cap and are never killed or messaged by the exporter.
+- **Output target.** The default `:standard_io` sink is resolved once, at exporter start, to the exporter's group leader.
+- **Before writing.** An out worker checks the deadline before writing.
+
+**Accounting:**
+- `Quota.init` publishes `{nonce, :atomics.new(2, signed: false)}` under `Quota.export_key/1` (`{Quota, :export, name}`); a failed nonce publishes `:failed`.
+- The exporter alone writes O (cell 1) and S (cell 2) of the block it captured per attempt.
+- O is checked against the u64 maximum before it is incremented (`:attempts_exhausted`).
+- `F = O − S − L` is computed in the exporter's callback and passed to the build.
+- Only a locally open attempt can succeed, and only once.
+- Quota has no export state, casts, monitors, or `DOWN` clause for export, and `export_copy` no longer carries failures.
+
+**Deadlines:**
+- A snapshot keeps its attempt's deadline through queue residence; `pump` never resets it.
+- `terminate/2` computes `until` once and passes it to every dispatch and wait (`finish_sync/2`, `pump/2`, `build_now/2`).
+- The exporter makes no synchronous call.
+
+**Tests** (`test/mjolnir/relay/quota_export_test.exs`). The four c2542cca probes:
+1. **Suspended Quota, 500+ ticks, 50 exporter restarts:**
+   - Quota's mailbox never exceeds 1, and its only message is the one `export_copy` request.
+   - The build holder is the same pid throughout.
+   - After resume, the name frees, and the next marker's `export_failures` equals O.
+2. **Quota-only restart** (a named Quota, the exporter surviving):
+   - The new nonce comes with a new block with O = 0.
+   - The old attempt's late success lands in the old block only.
+   - The exporter's death changes nothing in the new block.
+   - The next snapshot is new-nonce, id 1, failures 0.
+3. **The production supervision shape** (Quota and exporter siblings, one_for_one, the exporter's group leader a blocking IO server):
+   - 30 kills of the exporter or Quota while a raw FIFO read is stuck: the same single io holder throughout, and no growth in export processes.
+   - After recovery, 30 exporter kills with output blocked at the real group leader: the IO server's queue stays ≤ 1, with the same out holder.
+4. **The 3505 ms shutdown repro** (final-build IO 1500 ms, sink 1000 ms per line, production 2000 ms final and write timeouts): the stop returns within 2000 + 250 ms.
+
+**Further tests:**
+- **Late results never succeed:**
+  - a line that times out and then lands
+  - a build that times out on a suspended Quota and then completes
+- **Exhaustion:** O at the u64 maximum refuses the attempt and touches no cell.
+- **Restarts:** the 100-restart blocked group-leader test, run with the real `:standard_io` path, counts exactly 201 failures.
+- **Killed exporter:** an exporter killed with 3 open attempts makes F = 3 by arithmetic, and the next marker carries it.
+
+**Runs:**
+- `TMPDIR=/tmp/mjt mix test test/mjolnir/relay`: 109 passed, four consecutive runs before the process-count fix below, and two after it.
+- `TMPDIR=/tmp/mjt mix test`:
+  - first full run: **2076 of 2077**. The failure was mine: the stall test compared VM-wide `Process.list()` counts, which other async modules change (+40). Every such assertion now counts only processes with a `QuotaExport` frame on their stack, after transient workers exit; the blocked holder is checked to be counted.
+  - second full run: **2077 passed**.
+- Both full-run logs are kept in the session scratchpad.

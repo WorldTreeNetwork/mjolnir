@@ -286,13 +286,14 @@ Off by default. With `MJOLNIR_RELAY_LIMITS=true` and `MJOLNIR_RELAY_LIMITS_PHASE
 
 - **Identity.** Every line carries `snapshot_id`, `batch_index`, and `total_batches`; the last line holds `complete`. Use only a whole sequence; never merge a partial one with another.
   - relay: `(process_generation, snapshot_id)`.
-  - mint (`"format":2`): `(process_nonce, snapshot_id)`. `process_nonce` is 32 random hex characters drawn when the quota process starts. One nonce is one cumulative counter space: compare snapshots only within a nonce, and treat a new nonce as counters starting again from zero. This includes `export_failures`, which the quota process owns: an exporter restart keeps it. An exporter restart keeps the nonce and continues the ids. Format 1 mint lines are refused by the consumer.
+  - mint (`"format":2`): `(process_nonce, snapshot_id)`. `process_nonce` is 32 random hex characters drawn when the quota process starts. One nonce is one cumulative counter space: compare snapshots only within a nonce, and treat a new nonce as counters starting again from zero. This includes `export_failures`, which belongs to the quota incarnation: an exporter restart keeps it. An exporter restart keeps the nonce and continues the ids. Format 1 mint lines are refused by the consumer.
 - **Generation.** A new generation is recorded on each start:
   - relay: `/var/lib/mjolnir-relay-state/owner-book-generation` (identity)
   - mint: `/var/lib/mjolnir/relay-mint/quota-generation` (ordering hint only; a restored disk can repeat it)
 
   If that record cannot be read or written safely, the process keeps enforcing limits and exports nothing. The mint does the same if its nonce cannot be drawn.
 - **Shared stdout.** Mint lines share the controller's stdout with Logger. A consumer reads only lines that start with the prefix; any splice or partial line rejects the whole snapshot.
+- **Stuck mint export.** Each mint export operation runs in a worker holding a fixed registered name: `:mjolnir_quota_export_build` (the quota copy), `:mjolnir_quota_export_io` (raw file IO), `:mjolnir_quota_export_out` (one stdout request). While a holder is stuck (a hung filesystem, a blocked stdout, a stalled quota process), every snapshot of that kind fails and is counted; minting is unaffected. Nothing kills a holder. Export resumes when its operation returns. In a remote shell, `Process.whereis(:mjolnir_quota_export_io)` shows the holder, and `Mjolnir.Relay.QuotaExport.stats()` shows `last_failure` (`:build_busy`, `{:config, :io_busy}`, `{:write, {:error, :out_busy}}`, …).
 - **Loss.** Snapshots are best effort and counted in `export_failures`. Relay log lines that could not be queued are reported in-band as `mjolnir-relay: N log lines dropped`.
 - **Content.** No token, key, `sub`, or room text is ever in a mint snapshot; owner ids are the only identifiers.
 

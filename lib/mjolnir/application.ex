@@ -118,9 +118,6 @@ defmodule Mjolnir.Application do
 
           # Mint quota snapshot, phase `owner_book` only (reads relay.env each
           # tick; off, mint_iroh, or invalid exports nothing and touches no file).
-          # The single mint snapshot build slot: a sibling of the exporter, so
-          # an abandoned build (a hung fsync) holds it across exporter restarts.
-          Mjolnir.Relay.QuotaExport.Slot,
           Mjolnir.Relay.QuotaExport,
 
           # In-flight browser logins against IdentiKey Connect (mjolnir-wrug.3)

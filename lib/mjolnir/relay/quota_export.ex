@@ -1,28 +1,26 @@
 defmodule Mjolnir.Relay.QuotaExport do
   @moduledoc """
   Mint quota snapshot, phase `owner_book` only. Design:
-  `openspec/changes/add-relay-metering/carry/mint-export.md`.
+  `openspec/changes/add-relay-metering/carry/mint-export.md`; lifecycle:
+  `carry/mint-lifecycle-plan.md`.
 
-  An event-driven process. Each requested attempt is counted once (`issued`)
-  and ends in exactly one of `sent`, `failures` or `off`. It asks
-  `QuotaExport.Slot` to run the build under one whole-snapshot deadline: read
-  `relay.env` (raw, in the slot's never-killed IO process) and capture the
-  phase and policy once, then the compact quota copy, generation and encode
-  under that one policy. This process does no file IO of its own. The slot holds
-  at most one build process system-wide, until that process is really gone.
-  Lines go one at a time to the slot's single writer, which outlives this
-  process and takes a line only when it holds none; each line has its own
-  timeout, so this process never blocks and handles shutdown at any point. At
-  most two completed snapshots wait. Every attempt is opened and settled once
-  in the quota process, which owns the exported `export_failures` for its
-  incarnation. `terminate/2` works under one absolute deadline for
-  everything. This process runs under its own heap backstop; a snapshot never
-  changes a quota row.
+  An event-driven process. Each requested attempt captures the counter block
+  Quota published for its incarnation, opens there once (`O += 1`) and
+  settles once: success (`S += 1`) or failure (nothing). The exported
+  `export_failures` is `O - S - L` of that block, `L` this process's open
+  attempts. No message goes to Quota for accounting.
+
+  Work is done by unlinked workers that claim a node-level name before they
+  act and keep it until their operation really ends: the build (config read,
+  the Quota copy with no timeout, generation, encode), the raw file worker,
+  and one output worker per line. This process never kills, waits on, or
+  queues to a holder; a taken name fails the attempt closed (counted). It
+  makes no synchronous call: every wait is a receive bounded by the
+  attempt's deadline or, in `terminate/2`, by one absolute deadline.
   """
   use GenServer
 
   alias Mjolnir.Relay.Quota
-  alias Mjolnir.Relay.QuotaExport.Slot
 
   @batch_max 32 * 1024
   @snapshot_max 4 * 1024 * 1024
@@ -46,6 +44,13 @@ defmodule Mjolnir.Relay.QuotaExport do
   @marker_max 1_024
   @snapshot_bound @max_owners * (@row_max + 1) + @max_batches * 256 + @marker_max
 
+  # Node-level names held by the workers that own an outstanding operation.
+  @names %{
+    build: :mjolnir_quota_export_build,
+    io: :mjolnir_quota_export_io,
+    out: :mjolnir_quota_export_out
+  }
+
   @defaults [
     period: 60_000,
     write_timeout: 2_000,
@@ -55,7 +60,6 @@ defmodule Mjolnir.Relay.QuotaExport do
     # hold by construction are derived in the design record.
     build_heap_words: div(8 * 1024 * 1024, 8),
     quota: Quota,
-    slot: Slot,
     device: :standard_io
   ]
 
@@ -136,6 +140,20 @@ defmodule Mjolnir.Relay.QuotaExport do
   end
 
   # -- process ---------------------------------------------------------------
+  #
+  # Ownership (carry/mint-lifecycle-plan.md): every outstanding operation is
+  # owned by a node-level registered name, claimed by the unlinked worker that
+  # performs it BEFORE it performs it, and released only by that worker's
+  # exit. Nothing here kills or queues to a holder:
+  #
+  #   build name  the build worker; its Quota request (resolved pid, no
+  #               timeout) is outstanding until the reply or that pid's death
+  #   io name     the raw file worker (config read, generation record)
+  #   out name    the output worker; its one IO-server request
+  #
+  # A taken name fails the attempt closed (counted). Accounting needs no
+  # message: Quota publishes {nonce, counters}; this process alone writes
+  # O (opened) and S (succeeded) of the block it captured per attempt.
 
   @impl true
   def init(opts) do
@@ -143,33 +161,35 @@ defmodule Mjolnir.Relay.QuotaExport do
     opts = Keyword.merge(@defaults, opts)
     opts = Keyword.put_new_lazy(opts, :env_path, &env_path/0)
     opts = Keyword.put_new_lazy(opts, :state_dir, &state_dir/0)
-    sink = Keyword.get(opts, :sink, {:device, opts[:device]})
-    incarnation = make_ref()
-    # Attempt accounting lives in the quota process (casts, never waited on).
-    GenServer.cast(opts[:quota], {:export_register, incarnation, self()})
+
+    sink =
+      case Keyword.get(opts, :sink, {:device, opts[:device]}) do
+        # The intended device: this process's group leader, resolved once.
+        {:device, :standard_io} -> {:device, Process.group_leader()}
+        other -> other
+      end
 
     state = %{
       opts: opts,
+      names: Map.merge(@names, Map.new(Keyword.get(opts, :names, %{}))),
       sink: sink,
-      # Ref of our line held by the slot's writer, until it answers (even after
-      # a timeout).
+      # Ref of our line held by our output worker, until it answers.
       busy: nil,
       pending: :queue.new(),
-      # %{pid:, mon:, timer:} while a build runs for this process.
+      # %{pid:, mon:, timer:, tag:} while our build runs.
       building: nil,
-      # %{snapshot:, lines:, ref:, timer:, until:} while a snapshot is being written.
+      # %{snapshot:, lines:, ref:, mon:, timer:} while a snapshot is being written.
       current: nil,
       issued: 0,
       off: 0,
-      # Tags attempts: {this exporter incarnation, attempt number}.
-      incarnation: incarnation,
       failures: 0,
-      # The reason of the latest local failure (operator aid; not exported).
       last_failure: nil,
       sent: 0,
+      # Open attempts: tag => counter block ref (or nil without a block).
+      open: %{},
+      incarnation: make_ref(),
       # {process_nonce, generation | :failed}, the ordering hint for one nonce
       generation: nil,
-      # Set when a snapshot left this process; collected after the callback.
       collect: false
     }
 
@@ -188,38 +208,49 @@ defmodule Mjolnir.Relay.QuotaExport do
     collect({:noreply, start_build(state)})
   end
 
-  # Only the result of the attempt in flight, tagged with this exporter's
-  # incarnation and attempt number, is applied.
+  # Only the result of the attempt in flight is applied; anything else (an
+  # abandoned build, an earlier incarnation) is dropped below and never
+  # settles anything.
   def handle_info(
         {:build_result, pid, {tag, result}},
         %{building: %{pid: pid, tag: tag} = b} = state
       ) do
     Process.demonitor(b.mon, [:flush])
     Process.cancel_timer(b.timer)
-    collect({:noreply, apply_result(%{state | building: nil}, tag, result)})
+    collect({:noreply, apply_result(%{state | building: nil}, tag, result, b.until)})
   end
 
+  # Deadline: the build is forgotten, never killed (it may hold a Quota
+  # request or own an IO child); its name stays held until it really ends.
   def handle_info({:build_timeout, mon}, %{building: %{mon: mon} = b} = state) do
-    abandon(b)
+    forget(b)
     {:noreply, fail(%{state | building: nil}, b.tag, :build_timeout)}
   end
 
-  # The build died without a result: its heap backstop, or a crash.
+  # The build died without a result: its post-reply heap backstop, or a crash.
   def handle_info({:DOWN, mon, :process, _, why}, %{building: %{mon: mon} = b} = state) do
     Process.cancel_timer(b.timer)
     {:noreply, fail(%{state | building: nil}, b.tag, {:build_down, why})}
   end
 
   def handle_info({:written, ref, result}, %{busy: ref} = state) do
-    collect({:noreply, state |> Map.put(:busy, nil) |> line_done(ref, result) |> pump()})
+    collect({:noreply, state |> written(ref) |> line_done(ref, result) |> pump()})
+  end
+
+  # Our output worker died without answering (it catches sink errors, so
+  # this is unexpected): its request, if any, ended with it.
+  def handle_info({:DOWN, mon, :process, _, why}, %{current: %{mon: mon, ref: ref}} = state) do
+    collect(
+      {:noreply, state |> written(ref) |> line_done(ref, {:error, {:writer_down, why}}) |> pump()}
+    )
   end
 
   def handle_info({:line_timeout, ref}, %{current: %{ref: ref} = current} = state) do
-    # The writer keeps the line (busy stays set); this snapshot is lost.
+    # The output worker keeps its line and its name; this snapshot is lost.
     collect({:noreply, release(fail(%{state | current: nil}, current.snapshot.tag))})
   end
 
-  # Late results of abandoned builds, stale timers: at most one of each.
+  # Late results of forgotten workers, stale timers.
   def handle_info(_msg, state), do: {:noreply, state}
 
   # A collection inside a callback cannot free what `gen_server` still holds
@@ -236,33 +267,31 @@ defmodule Mjolnir.Relay.QuotaExport do
   defp collect({:noreply, %{collect: true} = state}), do: {:noreply, state, {:continue, :collect}}
   defp collect(other), do: other
 
+  # One absolute deadline, computed once and passed to every dispatch and
+  # wait. No synchronous call is made anywhere in this process.
   @impl true
   def terminate(_reason, state) do
     until = deadline(state.opts[:final_deadline])
 
-    # An unfinished build is abandoned, never awaited (counted).
     state =
       case state.building do
         nil ->
           state
 
         b ->
-          abandon(b)
-          fail(%{state | building: nil}, b.tag)
+          forget(b)
+          fail(%{state | building: nil}, b.tag, :shutdown)
       end
 
-    # Finish what is being written and what is pending, then one final snapshot.
     state = finish_sync(state, until)
 
     if state.busy == nil and remaining(until) > 0 do
       case build_now(state, until) do
-        {:ok, snapshot, state} -> finish_sync(enqueue(state, snapshot), until)
+        {:ok, state} -> finish_sync(state, until)
         {:done, state} -> state
       end
     end
 
-    # The writer belongs to the slot and outlives this process: a line it
-    # still holds stays owned there until the IO server answers.
     :ok
   end
 
@@ -273,6 +302,7 @@ defmodule Mjolnir.Relay.QuotaExport do
       issued: state.issued,
       off: state.off,
       last_failure: state.last_failure,
+      open: map_size(state.open),
       pending: :queue.len(state.pending),
       writer_busy: state.busy != nil,
       building: state.building != nil,
@@ -387,147 +417,197 @@ defmodule Mjolnir.Relay.QuotaExport do
     Application.get_env(:mjolnir, :relay_quota_state_dir) || "/var/lib/mjolnir/relay-mint"
   end
 
-  # -- build -----------------------------------------------------------------
+  # -- attempts and accounting -------------------------------------------------
 
-  # Local operational count plus the once-per-attempt settlement in the quota
-  # process, which owns the exported `export_failures`.
-  defp fail(state, tag, reason \\ :output),
-    do: settle(%{state | failures: state.failures + 1, last_failure: reason}, tag, :failed)
+  @u64_max 0xFFFF_FFFF_FFFF_FFFF
 
-  defp settle(state, {eid, n}, outcome) do
-    GenServer.cast(state.opts[:quota], {:export_settle, eid, n, outcome})
-    state
+  # The published counter block for our Quota: {nonce, ref} or nil.
+  defp publication(state) do
+    case :persistent_term.get(Quota.export_key(state.opts[:quota]), nil) do
+      {nonce, ref} = block when is_binary(nonce) and is_reference(ref) -> block
+      _ -> nil
+    end
+  end
+
+  # Open one attempt: capture the block once, check O before incrementing it,
+  # O += 1, record it open under that block, and compute F = O - S - L for
+  # the same block (L includes this attempt). Only this process writes O and
+  # S, so the two reads are a consistent pair.
+  defp open_attempt(state) do
+    n = state.issued + 1
+    tag = {state.incarnation, n}
+    state = %{state | issued: n}
+
+    case publication(state) do
+      nil ->
+        {:closed, tag, state, :no_incarnation}
+
+      {nonce, ref} ->
+        if :atomics.get(ref, 1) >= @u64_max do
+          {:closed, tag, state, :attempts_exhausted}
+        else
+          :atomics.add(ref, 1, 1)
+          state = %{state | open: Map.put(state.open, tag, ref)}
+          live = Enum.count(state.open, fn {_, r} -> r == ref end)
+          failures = :atomics.get(ref, 1) - :atomics.get(ref, 2) - live
+          {:ok, tag, state, %{nonce: nonce, failures: failures}}
+        end
+    end
+  end
+
+  # Settlements: only an attempt still open here settles, once.
+  defp succeed(state, tag) do
+    case Map.pop(state.open, tag) do
+      {nil, _} ->
+        state
+
+      {ref, open} ->
+        :atomics.add(ref, 2, 1)
+        %{state | open: open}
+    end
+  end
+
+  # A failure is the absence of success: drop it from L, F grows by one.
+  defp fail(state, tag, reason \\ :output) do
+    %{
+      state
+      | open: Map.delete(state.open, tag),
+        failures: state.failures + 1,
+        last_failure: reason
+    }
   end
 
   # One build of ours at a time; a tick during it is skipped (not an attempt).
-  # Every other tick is one attempt, counted at once; if the slot is still held
-  # (an abandoned build, or IO that has not returned) it fails and is counted.
   defp start_build(%{building: b} = state) when b != nil, do: state
 
   defp start_build(state) do
     until = deadline(state.opts[:snapshot_deadline])
-    {tag, state} = next_attempt(state)
 
-    case launch(state, tag, until) do
-      {:ok, pid, mon} ->
+    case open_attempt(state) do
+      {:closed, tag, state, reason} ->
+        fail(state, tag, reason)
+
+      {:ok, tag, state, attempt} ->
+        {pid, mon} = spawn_build(state, tag, attempt, until)
         timer = Process.send_after(self(), {:build_timeout, mon}, remaining(until))
-        %{state | building: %{pid: pid, mon: mon, timer: timer, tag: tag}}
-
-      {:error, reason} ->
-        fail(state, tag, {:launch, reason})
+        %{state | building: %{pid: pid, mon: mon, timer: timer, tag: tag, until: until}}
     end
   end
 
-  # An attempt is opened in the quota process when it is requested.
-  defp next_attempt(state) do
-    n = state.issued + 1
-    GenServer.cast(state.opts[:quota], {:export_open, state.incarnation, n})
-    {{state.incarnation, n}, %{state | issued: n}}
-  end
+  # A snapshot keeps its attempt's deadline through queue residence and
+  # transmission: never reset.
+  defp apply_result(state, tag, {:ok, snapshot, generation}, until) do
+    snapshot = Map.merge(snapshot, %{tag: tag, until: until})
 
-  defp apply_result(state, tag, {:ok, snapshot, generation}) do
     state
     |> Map.put(:generation, generation)
-    |> enqueue(Map.put(snapshot, :tag, tag))
+    |> enqueue(snapshot)
     |> pump()
   end
 
-  defp apply_result(state, tag, {:off, _generation}),
-    do: settle(%{state | off: state.off + 1}, tag, :off)
+  defp apply_result(state, tag, {:off, _generation}, _until),
+    do: succeed(%{state | off: state.off + 1}, tag)
 
-  defp apply_result(state, tag, {:error, reason, generation}),
+  defp apply_result(state, tag, {:error, reason, generation}, _until),
     do: fail(%{state | generation: generation}, tag, reason)
 
-  # Synchronous build for `terminate/2`, bounded by `until`. A build still
-  # running at the deadline is abandoned, never awaited.
+  # Synchronous final attempt for `terminate/2`, bounded by `until`. Not
+  # finished by then: forgotten, never killed.
   defp build_now(state, until) do
-    {tag, state} = next_attempt(state)
+    case open_attempt(state) do
+      {:closed, tag, state, reason} ->
+        {:done, fail(state, tag, reason)}
 
-    case launch(state, tag, until) do
-      {:ok, pid, mon} ->
+      {:ok, tag, state, attempt} ->
+        {pid, mon} = spawn_build(state, tag, attempt, until)
+
         receive do
           {:build_result, ^pid, {^tag, {:ok, snapshot, generation}}} ->
             Process.demonitor(mon, [:flush])
-            {:ok, Map.put(snapshot, :tag, tag), %{state | generation: generation}}
+            snapshot = Map.merge(snapshot, %{tag: tag, until: until})
+            {:ok, enqueue(%{state | generation: generation}, snapshot)}
 
           {:build_result, ^pid, {^tag, result}} ->
             Process.demonitor(mon, [:flush])
-            {:done, apply_result(state, tag, result)}
+            {:done, apply_result(state, tag, result, until)}
 
-          {:DOWN, ^mon, :process, _, _} ->
-            {:done, fail(state, tag)}
+          {:DOWN, ^mon, :process, _, why} ->
+            {:done, fail(state, tag, {:build_down, why})}
         after
           remaining(until) ->
-            abandon(%{pid: pid, mon: mon, timer: nil})
-            {:done, fail(state, tag)}
+            forget(%{mon: mon})
+            {:done, fail(state, tag, :shutdown)}
         end
-
-      {:error, _} ->
-        {:done, fail(state, tag)}
     end
   end
 
-  defp launch(state, tag, until) do
+  # The build worker: unlinked, monitored here, no killing heap cap until
+  # its Quota reply is in. Its input is small and explicit.
+  defp spawn_build(state, tag, attempt, until) do
     input = %{
       tag: tag,
+      exporter: self(),
+      names: state.names,
       env: Keyword.get(state.opts, :env),
       env_path: state.opts[:env_path],
       quota: state.opts[:quota],
       state_dir: state.opts[:state_dir],
       dir_sync: Keyword.get(state.opts, :dir_sync, &sync_dir/1),
-      slot: state.opts[:slot],
+      heap: state.opts[:build_heap_words],
+      nonce: attempt.nonce,
+      failures: attempt.failures,
       until: until,
       generation: state.generation
     }
 
-    wait = min(remaining(until), 1_000)
-
-    with true <- wait > 0 || {:error, :deadline},
-         {:ok, pid} <-
-           Slot.run(
-             state.opts[:slot],
-             fn -> {input.tag, build(input)} end,
-             state.opts[:build_heap_words],
-             wait
-           ) do
-      mon = Process.monitor(pid)
-      send(pid, :go)
-      {:ok, pid, mon}
-    end
+    spawn_monitor(fn -> build_worker(input) end)
   end
 
-  # Kill without waiting: a build inside a dirty IO call (an fsync) dies only
-  # when that call returns, and nothing here may wait for it. The slot stays
-  # occupied until it is really gone, so there is never a second one.
-  defp abandon(%{pid: pid, mon: mon} = b) do
+  defp forget(%{mon: mon} = b) do
     if b[:timer], do: Process.cancel_timer(b.timer)
     Process.demonitor(mon, [:flush])
-    Process.exit(pid, :kill)
     :ok
   end
 
-  # Runs in the slot's build process: configuration, copy, generation, encode,
-  # all under one captured policy. Returns the generation latch too.
+  @doc false
+  # Claim a node-level name for this process, or report it taken.
+  def claim(name) do
+    Process.register(self(), name)
+    :ok
+  rescue
+    ArgumentError -> :busy
+  end
+
+  defp build_worker(input) do
+    result =
+      case claim(input.names.build) do
+        :busy -> {:error, :build_busy, input.generation}
+        :ok -> build(input)
+      end
+
+    send(input.exporter, {:build_result, self(), {input.tag, result}})
+  end
+
+  # Configuration, the Quota copy, then (cap on) generation and encode, all
+  # under one captured policy.
   defp build(input) do
-    case configuration(input) do
-      {:ok, cfg} -> build_with(Map.put(input, :cfg, cfg))
+    with true <- remaining(input.until) > 0 || {:error, :deadline},
+         {:ok, cfg} <- configuration(input) do
+      build_with(Map.put(input, :cfg, cfg))
+    else
       :off -> {:off, input.generation}
       {:error, reason} -> {:error, {:config, reason}, input.generation}
     end
   end
 
-  # The phase and policy for this attempt, read once. The file read is raw and
-  # runs in the slot's IO process: a hung filesystem holds that process (and
-  # the slot) until the read returns, never this build past its deadline,
-  # never the exporter, never the node's file server. A missing or unreadable
-  # file is a successful read of nothing: off. Only a read that does not
-  # return in time is a failure.
+  # The phase and policy for this attempt, read once, raw and capped, in the
+  # io worker. Missing or unreadable: off. Not returned in time: a failure.
   defp configuration(%{env: env}) when is_map(env), do: phase(env)
 
   defp configuration(input) do
     path = input.env_path
 
-    case Slot.io(input.slot, fn -> read_env(path) end, input.until) do
+    case io(input, fn -> read_env(path) end) do
       {:ok, env} -> phase(env)
       {:error, :no_env} -> :off
       {:error, reason} -> {:error, reason}
@@ -536,11 +616,12 @@ defmodule Mjolnir.Relay.QuotaExport do
 
   defp build_with(input) do
     with {:ok, copy} <- copy(input),
-         {:ok, generation, latch} <-
-           generation(input.generation, copy.process_nonce, input) do
+         :ok <- cap_heap(input.heap),
+         :ok <- same_incarnation(copy, input),
+         {:ok, generation, latch} <- generation(input.generation, copy.process_nonce, input) do
       %{snapshot_id: id, process_nonce: nonce} = copy
 
-      case encode(copy, input.cfg, generation) do
+      case encode(Map.put(copy, :export_failures, input.failures), input.cfg, generation) do
         {:ok, lines} ->
           {:ok, %{id: id, nonce: nonce, generation: generation, lines: lines}, latch}
 
@@ -553,15 +634,67 @@ defmodule Mjolnir.Relay.QuotaExport do
     end
   end
 
+  # One resolved Quota pid, called with no timeout: the request stays owned
+  # (by this worker's name) until that pid replies or dies.
   defp copy(input) do
-    timeout = remaining(input.until)
+    case GenServer.whereis(input.quota) do
+      pid when is_pid(pid) ->
+        try do
+          GenServer.call(pid, {:export_copy, input.cfg}, :infinity)
+        catch
+          :exit, reason -> {:error, {:copy, reason}}
+        end
 
-    try do
-      if timeout > 0,
-        do: Quota.export_copy(input.quota, input.cfg, timeout),
-        else: {:error, :deadline}
-    catch
-      :exit, reason -> {:error, {:copy, reason}}
+      _ ->
+        {:error, :no_quota}
+    end
+  end
+
+  # The killing heap backstop starts only now, after the reply.
+  defp cap_heap(words) do
+    Process.flag(:max_heap_size, %{
+      size: words,
+      kill: true,
+      error_logger: true,
+      include_shared_binaries: true
+    })
+
+    :ok
+  end
+
+  defp same_incarnation(%{process_nonce: nonce}, %{nonce: nonce}), do: :ok
+  defp same_incarnation(_, _), do: {:error, :stale_incarnation}
+
+  # File IO in the io worker: unlinked, uncapped, never killed; it claims the
+  # io name first and keeps it until its raw call and cleanup return. The
+  # build waits only until its deadline, then for the worker's exit after an
+  # answer, so a follow-up claim never meets a finished holder.
+  defp io(input, fun) do
+    name = input.names.io
+    me = self()
+
+    {pid, mon} =
+      spawn_monitor(fn ->
+        result = if claim(name) == :ok, do: fun.(), else: {:error, :io_busy}
+        send(me, {:io_result, self(), result})
+      end)
+
+    receive do
+      {:io_result, ^pid, result} ->
+        receive do
+          {:DOWN, ^mon, :process, _, _} -> :ok
+        after
+          remaining(input.until) -> Process.demonitor(mon, [:flush])
+        end
+
+        result
+
+      {:DOWN, ^mon, :process, _, reason} ->
+        {:error, {:io_down, reason}}
+    after
+      remaining(input.until) ->
+        Process.demonitor(mon, [:flush])
+        {:error, :io_timeout}
     end
   end
 
@@ -573,12 +706,12 @@ defmodule Mjolnir.Relay.QuotaExport do
   defp generation({nonce, generation} = latch, nonce, _input),
     do: {:ok, generation, latch}
 
-  # All of the record's file IO runs in the slot's IO process (never killed),
+  # All of the record's file IO runs in the io worker (never killed),
   # waited for until the snapshot deadline.
   defp generation(_latch, nonce, input) when is_binary(nonce) do
     %{state_dir: dir, dir_sync: sync} = input
 
-    case Slot.io(input.slot, fn -> next_generation(dir, sync) end, input.until) do
+    case io(input, fn -> next_generation(dir, sync) end) do
       {:ok, generation} -> {:ok, generation, {nonce, generation}}
       {:error, reason} -> {:error, {:generation, reason}, {nonce, :failed}}
     end
@@ -920,18 +1053,20 @@ defmodule Mjolnir.Relay.QuotaExport do
 
     if :queue.len(queue) > @pending do
       {{:value, dropped}, queue} = :queue.out(queue)
-      release(fail(%{state | pending: queue}, dropped.tag))
+      release(fail(%{state | pending: queue}, dropped.tag, :dropped))
     else
       %{state | pending: queue}
     end
   end
 
-  # Start the next pending snapshot when nothing is being written and the
-  # writer holds no line.
-  defp pump(%{current: nil, busy: nil} = state) do
+  # Start the next pending snapshot when nothing of ours is being written.
+  # Its deadline is the one it was built with (`bound` caps it at shutdown).
+  defp pump(state, bound \\ nil)
+
+  defp pump(%{current: nil, busy: nil} = state, bound) do
     case :queue.out(state.pending) do
       {{:value, snapshot}, rest} ->
-        until = deadline(state.opts[:snapshot_deadline])
+        until = if bound, do: min(snapshot.until, bound), else: snapshot.until
 
         send_line(%{
           state
@@ -944,84 +1079,128 @@ defmodule Mjolnir.Relay.QuotaExport do
     end
   end
 
-  defp pump(state), do: state
+  defp pump(state, _bound), do: state
 
+  # One output worker per line: unlinked, never killed, it claims the out
+  # name before it sends its one request to the IO server and keeps it until
+  # the reply (or the server's death). A taken name answers `:out_busy` at
+  # once; nothing is queued to a holder. The worker checks the deadline
+  # before writing, after a delayed start.
   defp send_line(%{current: %{lines: [line | _], until: until} = current} = state) do
     wait = min(state.opts[:write_timeout], remaining(until))
 
-    # The slot's writer takes the line only when it holds none, whoever sent
-    # that one (an earlier exporter too): nothing queues behind a hung write.
-    with true <- wait > 0 || {:error, :deadline},
-         {:ok, ref} <- Slot.write(state.opts[:slot], state.sink, [@prefix, line, ?\n], wait) do
+    if wait > 0 do
+      ref = make_ref()
+      me = self()
+      sink = state.sink
+      name = state.names.out
+      iodata = [@prefix, line, ?\n]
+
+      {_pid, mon} =
+        spawn_monitor(fn ->
+          result =
+            cond do
+              claim(name) == :busy -> {:error, :out_busy}
+              remaining(until) == 0 -> {:error, :deadline}
+              true -> safe_write(sink, iodata)
+            end
+
+          send(me, {:written, ref, result})
+        end)
+
       timer = Process.send_after(self(), {:line_timeout, ref}, wait)
-      %{state | busy: ref, current: Map.merge(current, %{ref: ref, timer: timer})}
+      current = Map.merge(current, %{ref: ref, mon: mon, timer: timer})
+      %{state | busy: ref, current: current}
     else
-      {:error, _} -> release(fail(%{state | current: nil}, current.snapshot.tag))
+      release(fail(%{state | current: nil}, current.snapshot.tag, :deadline))
     end
   end
+
+  defp safe_write(sink, iodata) do
+    write(sink, iodata)
+  catch
+    kind, reason -> {:error, {kind, reason}}
+  end
+
+  # Our worker answered: it holds nothing of ours any more.
+  defp written(%{current: %{ref: ref} = current} = state, ref) do
+    Process.demonitor(current.mon, [:flush])
+    %{state | busy: nil}
+  end
+
+  defp written(state, _ref), do: %{state | busy: nil}
 
   defp line_done(%{current: %{ref: ref, lines: [_ | rest]} = current} = state, ref, :ok) do
     Process.cancel_timer(current.timer)
 
     case rest do
-      [] ->
-        release(
-          settle(%{state | current: nil, sent: state.sent + 1}, current.snapshot.tag, :sent)
-        )
-
-      _ ->
-        send_line(%{state | current: %{current | lines: rest}})
+      [] -> release(succeed(%{state | current: nil, sent: state.sent + 1}, current.snapshot.tag))
+      _ -> send_line(%{state | current: %{current | lines: rest}})
     end
   end
 
-  defp line_done(%{current: %{ref: ref} = current} = state, ref, _error) do
+  defp line_done(%{current: %{ref: ref} = current} = state, ref, error) do
     Process.cancel_timer(current.timer)
-    release(fail(%{state | current: nil}, current.snapshot.tag))
+    release(fail(%{state | current: nil}, current.snapshot.tag, {:write, error}))
   end
 
-  # A late answer to a line whose snapshot already timed out.
+  # A late answer to a line whose snapshot already failed: never a success.
   defp line_done(state, _ref, _result), do: state
 
-  # A snapshot left this process (sent, failed or dropped): collect now, so the
-  # heap backstop counts only what is still held.
+  # A snapshot left this process (sent, failed or dropped): collect after
+  # the callback, so the heap backstop counts only what is still held.
   defp release(state), do: %{state | collect: true}
 
-  # Synchronous completion for `terminate/2`, by `until`.
+  # Synchronous completion for `terminate/2`: every dispatch and wait is
+  # bounded by the one `until`.
   defp finish_sync(state, until) do
-    state = pump(state)
+    state = if remaining(until) > 0, do: pump(state, until), else: state
 
     cond do
       state.busy == nil and state.current == nil and :queue.is_empty(state.pending) ->
         state
+
+      remaining(until) == 0 ->
+        give_up(state)
 
       state.busy == nil and state.current == nil ->
         finish_sync(state, until)
 
       true ->
         busy = state.busy
+        mon = state.current && state.current[:mon]
 
         receive do
           {:written, ^busy, result} ->
-            finish_sync(state |> Map.put(:busy, nil) |> line_done(busy, result), until)
-        after
-          remaining(until) ->
-            # Out of time: whatever is unsent is counted once.
-            unsent =
-              :queue.to_list(state.pending) ++ List.wrap(state.current && state.current.snapshot)
+            finish_sync(state |> written(busy) |> line_done(busy, result), until)
 
-            state = %{state | pending: :queue.new(), current: nil}
-            Enum.reduce(unsent, state, &fail(&2, &1.tag))
+          {:DOWN, ^mon, :process, _, why} when mon != nil ->
+            finish_sync(
+              state |> written(busy) |> line_done(busy, {:error, {:writer_down, why}}),
+              until
+            )
+        after
+          remaining(until) -> give_up(state)
         end
     end
+  end
+
+  # Out of time: whatever is unsent fails, once; output workers keep theirs.
+  defp give_up(state) do
+    unsent =
+      :queue.to_list(state.pending) ++ List.wrap(state.current && state.current.snapshot)
+
+    state = %{state | pending: :queue.new(), current: nil}
+    Enum.reduce(unsent, state, &fail(&2, &1.tag, :shutdown))
   end
 
   defp deadline(ms), do: System.monotonic_time(:millisecond) + ms
   defp remaining(until), do: max(until - System.monotonic_time(:millisecond), 0)
 
   @doc false
-  # One write, in the slot's writer process. An exception or exit in a
-  # function sink is the callback's own failure (an error result); a device
-  # request that never gets a reply keeps the writer, and its line, owned.
+  # One write, in an output worker. An exception or exit in a function sink
+  # is that write's own error; a device request that never gets a reply keeps
+  # the worker, and its name, until the reply or the server's death.
   def write({:device, device}, iodata) do
     case IO.binwrite(device, iodata) do
       :ok -> :ok

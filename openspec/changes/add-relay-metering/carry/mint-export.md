@@ -1,5 +1,16 @@
 # Mint quota snapshot (activated by review 8631977f)
 
+> **Lifecycle superseded.** The process and accounting model is now [mint-lifecycle-plan.md](mint-lifecycle-plan.md), as implemented after its acceptance at 398ff288. The superseded design is in "Lifecycle", the build in "Copy and memory", and M1 and M3 of "Review 687b83e8 repairs":
+> - `QuotaExport.Slot`, its persistent writer, and its IO process
+> - Quota registration and the open/settle casts
+>
+> Those paragraphs are history. `QuotaExport.Slot` no longer exists. Where they differ, the plan governs. Unchanged:
+> - the policy capture, compact copy, and encoding
+> - the snapshot bound
+> - M2's capped reads
+> - nonce/format 2
+> - the assembler
+
 Spec "Export is a bounded snapshot": the relay **and the mint** each attempt a cumulative snapshot every 60 s and once on orderly shutdown. The relay side was accepted at `9a130124`. This is the mint side, `Mjolnir.Relay.Quota` plus `Mjolnir.Relay.QuotaExport`.
 
 ## Phases
@@ -50,7 +61,7 @@ The representation changed; no quota decision did.
     - plus the rows binary, at most about 2 × 589,824 bytes of append capacity, released when the exact copy replaces it
     - A test traces the GC and asserts growth ≤ 4 MiB.
     - The quota process has no heap cap, by the parent's rule that export must never kill it.
-- **The build (`QuotaExport.Slot`).** Copy, generation, and encode run in one build process spawned by the slot.
+- **The build (now the named build worker; heap backstop enabled only after the Quota reply, see mint-lifecycle-plan.md).** Copy, generation, and encode run in one build process spawned by the slot.
   - **Inputs, all bounded:**
     - the reply: a small map, plus one shared binary of at most 589,824 bytes
     - the sort keys: 4096 `{owner text ≤ 44 bytes, index}` pairs
@@ -82,7 +93,7 @@ The representation changed; no quota decision did.
     - one line timer, cancelled when the line is written
     - A test with the quota process suspended and 50 ticks sees a queue of ≤ 3 and no process growth.
 
-## Lifecycle
+## Lifecycle (Slot design: superseded, see mint-lifecycle-plan.md)
 
 - **Event-driven.** A tick asks `QuotaExport.Slot` for the build, under one whole-snapshot deadline (5 s) that covers copy, generation, and encoding. A tick during our own build is skipped (not counted). A tick while the slot is held by an abandoned build fails and is counted. The exporter keeps answering calls and handles shutdown while a build waits on a blocked quota process.
 - **The slot: at most one build and one IO process, across exporter restarts.** `Slot` is a sibling of the exporter under the application supervisor, so an exporter crash or restart does not reset it.
@@ -120,7 +131,7 @@ The representation changed; no quota decision did.
 
 ## Review 687b83e8 repairs (M1–M3)
 
-**M1: `export_failures` belongs to the quota incarnation.** The nonce, snapshot ids, and now the exported failure count all live in `Quota`. An exporter restart cannot lower it.
+**M1 (superseded: casts replaced by published counters, see mint-lifecycle-plan.md): `export_failures` belongs to the quota incarnation.** The nonce, snapshot ids, and now the exported failure count all live in `Quota`. An exporter restart cannot lower it.
 - **Protocol** (casts only; the exporter never waits on the quota process):
   1. The exporter registers once and is monitored.
   2. Each requested attempt `{exporter id, n}` is opened when requested.
@@ -143,7 +154,7 @@ The representation changed; no quota decision did.
 - An endless FIFO stream (`yes`) is refused at the cap in under 2 s.
 - The slot process holds no results: build and IO results go straight to their requesters.
 
-**M3: one exporter-origin output request, across exporter restarts.** The writer belongs to the slot (linked to it, never killed by an exporter), so ownership of the one line it holds survives exporter restarts.
+**M3 (superseded: slot writer replaced by name-holding output workers, see mint-lifecycle-plan.md): one exporter-origin output request, across exporter restarts.** The writer belongs to the slot (linked to it, never killed by an exporter), so ownership of the one line it holds survives exporter restarts.
 - `Slot.write/4` hands it a line only when it holds none, whoever sent the last one. Nothing is ever queued behind a hung request, and a refused line fails its snapshot, counted.
 - **How a held request ends:**
   - the IO server answers, or

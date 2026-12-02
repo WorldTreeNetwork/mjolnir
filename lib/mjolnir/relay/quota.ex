@@ -437,12 +437,35 @@ defmodule Mjolnir.Relay.Quota do
   def init(state) do
     {nonce_fun, state} = Map.pop(state, :nonce_fun)
 
-    {:ok,
-     Map.merge(state, %{
-       process_nonce: draw_nonce(nonce_fun),
-       next_snapshot_id: 1,
-       export: %{failures: 0, open: %{}, exporters: %{}}
-     })}
+    nonce = draw_nonce(nonce_fun)
+    publish_export(nonce)
+    {:ok, Map.merge(state, %{process_nonce: nonce, next_snapshot_id: 1})}
+  end
+
+  # Export accounting (carry/mint-lifecycle-plan.md): one counter block per
+  # incarnation, `[opened, succeeded]` as unsigned 64-bit atomics, published
+  # with the nonce under one stable key per Quota name (overwritten by the
+  # next incarnation, never accumulated). Only the exporter reads or writes
+  # the cells; no Quota decision reads them and no message is involved. A
+  # failed nonce publishes no block, so export fails closed.
+  @doc false
+  def export_key(server \\ __MODULE__)
+  def export_key(pid) when is_pid(pid), do: {__MODULE__, :export, registered(pid)}
+  def export_key(name), do: {__MODULE__, :export, name}
+
+  defp registered(pid) do
+    case Process.info(pid, :registered_name) do
+      {:registered_name, name} when is_atom(name) -> name
+      _ -> pid
+    end
+  end
+
+  defp publish_export(nonce) do
+    key = export_key(self())
+
+    if is_binary(nonce),
+      do: :persistent_term.put(key, {nonce, :atomics.new(2, signed: false)}),
+      else: :persistent_term.put(key, :failed)
   end
 
   # Fail closed for this incarnation, never take the mint down.
@@ -532,7 +555,6 @@ defmodule Mjolnir.Relay.Quota do
           snapshot_id: state.next_snapshot_id,
           global: global,
           refused_owner_table_full: refused,
-          export_failures: state.export.failures,
           owners: map_size(state.owners),
           unexportable: unexportable,
           # Exact size: appending left spare capacity (up to about 2x).
@@ -548,76 +570,7 @@ defmodule Mjolnir.Relay.Quota do
     {:reply, :ok, %{state | clock: nil, last: nil}}
   end
 
-  # -- export attempt accounting ---------------------------------------------
-  #
-  # `export_failures` belongs to this incarnation (one nonce, one cumulative
-  # counter space), not to an exporter. An exporter registers once (monitored),
-  # opens each attempt `{exporter_id, n}` when it is requested, and settles it
-  # once as `:sent`, `:off` or `:failed`. Only an open attempt can settle; a
-  # repeat or late settlement finds nothing and is ignored. When an exporter
-  # dies, its open attempts become failures. The open set is capped at
-  # `@export_open_max`; past it the oldest open attempt is settled as failed.
-  # Casts only: the exporter never waits on this process. No quota decision
-  # reads any of it.
-
-  @export_open_max 64
-
   @impl true
-  def handle_cast({:export_register, eid, pid}, state) do
-    ref = Process.monitor(pid)
-    {:noreply, put_in(state.export.exporters[ref], eid)}
-  end
-
-  def handle_cast({:export_open, eid, n}, state) do
-    open = state.export.open
-
-    {open, evicted} =
-      if map_size(open) >= @export_open_max do
-        oldest = open |> Map.keys() |> Enum.min_by(fn {_, m} -> m end)
-        {Map.delete(open, oldest), 1}
-      else
-        {open, 0}
-      end
-
-    export = %{
-      state.export
-      | open: Map.put(open, {eid, n}, true),
-        failures: state.export.failures + evicted
-    }
-
-    {:noreply, %{state | export: export}}
-  end
-
-  def handle_cast({:export_settle, eid, n, outcome}, state) do
-    case Map.pop(state.export.open, {eid, n}) do
-      {nil, _} ->
-        {:noreply, state}
-
-      {true, open} ->
-        failed = if outcome == :failed, do: 1, else: 0
-        export = %{state.export | open: open, failures: state.export.failures + failed}
-        {:noreply, %{state | export: export}}
-    end
-  end
-
-  @impl true
-  # An exporter died: every attempt it still had open is settled as failed,
-  # once. Its casts all arrived before this DOWN (one sender, in order).
-  def handle_info({:DOWN, ref, :process, _, _}, %{export: %{exporters: ex}} = state)
-      when is_map_key(ex, ref) do
-    {eid, exporters} = Map.pop(ex, ref)
-    {gone, open} = Map.split_with(state.export.open, fn {{e, _}, _} -> e == eid end)
-
-    export = %{
-      state.export
-      | exporters: exporters,
-        open: open,
-        failures: state.export.failures + map_size(gone)
-    }
-
-    {:noreply, %{state | export: export}}
-  end
-
   def handle_info({:DOWN, ref, :process, _, _}, state) do
     {state, now} = stamp(state)
 
