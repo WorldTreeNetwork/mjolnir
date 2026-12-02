@@ -615,10 +615,13 @@ defmodule Mjolnir.Relay.QuotaExport do
   end
 
   defp build_with(input) do
-    with {:ok, copy} <- copy(input),
+    with :ok <- dispatch_allowed(input),
+         {:ok, copy} <- copy(input),
+         :ok <- dispatch_allowed(input),
          :ok <- cap_heap(input.heap),
          :ok <- same_incarnation(copy, input),
-         {:ok, generation, latch} <- generation(input.generation, copy.process_nonce, input) do
+         {:ok, generation, latch} <- generation(input.generation, copy.process_nonce, input),
+         :ok <- dispatch_allowed(input) do
       %{snapshot_id: id, process_nonce: nonce} = copy
 
       case encode(Map.put(copy, :export_failures, input.failures), input.cfg, generation) do
@@ -632,6 +635,14 @@ defmodule Mjolnir.Relay.QuotaExport do
       {:error, reason, latch} -> {:error, reason, latch}
       {:error, reason} -> {:error, reason, input.generation}
     end
+  end
+
+  # A holder may finish its existing operation after expiry or exporter death,
+  # but it must not dispatch another phase on behalf of that abandoned attempt.
+  defp dispatch_allowed(input) do
+    if remaining(input.until) > 0 and Process.alive?(input.exporter),
+      do: :ok,
+      else: {:error, :deadline}
   end
 
   # One resolved Quota pid, called with no timeout: the request stays owned
@@ -670,12 +681,28 @@ defmodule Mjolnir.Relay.QuotaExport do
   # build waits only until its deadline, then for the worker's exit after an
   # answer, so a follow-up claim never meets a finished holder.
   defp io(input, fun) do
+    case dispatch_allowed(input) do
+      :ok -> start_io(input, fun)
+      error -> error
+    end
+  end
+
+  defp start_io(input, fun) do
     name = input.names.io
     me = self()
 
     {pid, mon} =
       spawn_monitor(fn ->
-        result = if claim(name) == :ok, do: fun.(), else: {:error, :io_busy}
+        result =
+          with :ok <- dispatch_allowed(input),
+               :ok <- claim(name),
+               :ok <- dispatch_allowed(input) do
+            fun.()
+          else
+            :busy -> {:error, :io_busy}
+            error -> error
+          end
+
         send(me, {:io_result, self(), result})
       end)
 
@@ -1154,6 +1181,11 @@ defmodule Mjolnir.Relay.QuotaExport do
   # Synchronous completion for `terminate/2`: every dispatch and wait is
   # bounded by the one `until`.
   defp finish_sync(state, until) do
+    state =
+      if state.current,
+        do: %{state | current: %{state.current | until: min(state.current.until, until)}},
+        else: state
+
     state = if remaining(until) > 0, do: pump(state, until), else: state
 
     cond do
