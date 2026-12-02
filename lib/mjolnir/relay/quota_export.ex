@@ -1,8 +1,8 @@
 defmodule Mjolnir.Relay.QuotaExport do
   @moduledoc """
   Mint quota snapshot, phase `owner_book` only. Design:
-  `openspec/changes/add-relay-metering/carry/mint-export.md`; lifecycle:
-  `carry/mint-lifecycle-plan.md`.
+  `openspec/changes/archive/2026-12-01-add-relay-metering/carry/mint-export.md`;
+  lifecycle: the adjacent `mint-lifecycle-plan.md`.
 
   An event-driven process. Each requested attempt captures the counter block
   Quota published for its incarnation, opens there once (`O += 1`) and
