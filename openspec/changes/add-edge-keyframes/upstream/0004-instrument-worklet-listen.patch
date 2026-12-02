@@ -9,7 +9,7 @@ diff --git a/js/common/worklet.test.ts b/js/common/worklet.test.ts
  import { connect } from "node:net";
  import { tmpdir } from "node:os";
  import { join } from "node:path";
-@@ -87,9 +88,29 @@
+@@ -87,11 +88,31 @@
  			writeFileSync(join(dir, "index.ts"), `export { default } from "./render worklet.ts?worklet";\n`);
  			await server.listen();
  			const origin = server.resolvedUrls?.local[0];
