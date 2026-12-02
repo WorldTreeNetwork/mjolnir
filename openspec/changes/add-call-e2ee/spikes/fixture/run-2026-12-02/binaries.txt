@@ -1,0 +1,7 @@
+harness a13cb7141a36a4e9d710bf34bb39a7b131fd958702225bf812fb36de937c9d15
+complete_cross dc648192d6a14bcf504a74a055496ddcba97a6e966287e1c8a6b45b19a07a01a (rebuilt after the iroh lookup repair; first build 0cd4068e...)
+patched-on-top-of-cea7541d:
+  bebad680a99de333a8418e85a18f116320d947295a7dc8bd8ff98445166fa861 openspec/changes/add-call-e2ee/spikes/complete/common.rs
+  3038ed1edfed1107500013f9b55c612b9023559ead612b8a912cb27275367f57 openspec/changes/add-call-e2ee/spikes/rust/tests/complete_cross.rs
+  a35b69cb2845a949b48df4b55fc687eef931735019f3d2fc31bcc110de391329 clients/call-crypto/browser/drive.mjs
+  ac2b7a1828b996e16c7627352f10b040ca9a983ebcdd7f8414813cf7736ebb54 clients/call-crypto/browser/main.ts

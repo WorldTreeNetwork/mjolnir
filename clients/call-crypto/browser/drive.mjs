@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { nativeVerdict, retiredAfter, trustPlan } from "./events.mjs";
 import crypto from "node:crypto";
 const [dir, mode = "product", versions = ""] = process.argv.slice(2);
-const addr = fs.readFileSync(dir + "/relay.txt", "utf8").trim().replace("127.0.0.1", "localhost");
+const relayAddr = fs.readFileSync(dir + "/relay.txt", "utf8").trim();
 const tok = (n) => fs.readFileSync(`${dir}/${n}.tok`, "utf8").trim();
 const cert = new crypto.X509Certificate(fs.readFileSync(dir + "/relay.pem"));
 // TRUST=normal: certificate-hash pinning only (current, <= 14 days, localhost/127.0.0.1 SAN) or
@@ -15,6 +15,10 @@ const cert = new crypto.X509Certificate(fs.readFileSync(dir + "/relay.pem"));
 const spki = crypto.createHash("sha256").update(cert.publicKey.export({ type: "spki", format: "der" })).digest("base64");
 const plan = trustPlan({ validFrom: cert.validFrom, validTo: cert.validTo, subjectAltName: cert.subjectAltName, fingerprint256: cert.fingerprint256, spki }, Date.now(), process.env.TRUST === "normal");
 const pinnable = plan.pinnable;
+// Pinned (serverCertificateHashes) trust does not match hostnames, so dial the relay's actual
+// bound address (127.0.0.1); `localhost` may resolve to ::1 in Firefox, which the relay does not
+// bind. Only the labelled BYPASS mode needs the DNS name the old certificate carried.
+const addr = pinnable ? relayAddr : relayAddr.replace("127.0.0.1", "localhost");
 const hash = plan.hash;
 const secret = Buffer.alloc(32, 17);
 const reps = [secret.toString("hex"), secret.toString("base64url"), secret.toString("base64"), secret.toString("latin1")];
@@ -28,7 +32,16 @@ const browser = await chromium.launch({
 let firefoxBrowser;
 if (mode === "i2" || mode === "i2native") {
   const { firefox } = await import(`${process.env.PWFF}/node_modules/playwright/index.mjs`);
-  firefoxBrowser = await firefox.launch({ firefoxUserPrefs: { "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0 } });
+  // WebTransport is enabled explicitly: the Playwright Firefox build reports it unavailable
+  // otherwise. This enables the API only; trust remains the pinned certificate hash.
+  firefoxBrowser = await firefox.launch({
+    firefoxUserPrefs: {
+      "media.autoplay.default": 0,
+      "media.autoplay.blocking_policy": 0,
+      "network.webtransport.enabled": true,
+      "network.webtransport.datagrams.enabled": true,
+    },
+  });
 }
 const out = { mode, versions: versions || "default", browser: browser.version(), trust: plan.label, steps: {} };
 const requests = [];

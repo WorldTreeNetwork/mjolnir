@@ -26,7 +26,9 @@ async fn cross() {
         room_token(&r.key, "r1", "bob", 3600),
         room_token(&r.key, "r1", "carol", 3600)
     );
-    let (node, link) = iroh_node(id, &room_token(&r.key, "r1", "nat", 3600)).await;
+    // Dial the in-process relay at its loopback address (no public discovery for a same-process hop).
+    let _ = id;
+    let (node, link) = iroh_node(relay_local_addr(&router), &room_token(&r.key, "r1", "nat", 3600)).await;
     let publisher = native::publish_native(&node, "nat", &label_credential([17; 32], 1, "nat"));
     std::fs::write(format!("{dir}/native-path.txt"), &publisher.path).unwrap();
     let admission = format!("{lines}{run_id}\n");

@@ -171,12 +171,39 @@ pub async fn iroh_relay(running: &Running) -> (iroh::protocol::Router, iroh::End
     (router, id)
 }
 
-pub async fn iroh_node(relay: iroh::EndpointId, token: &str) -> (iroh_live::Node, iroh_live::RelayLink) {
+/// The in-process relay endpoint's own loopback address (its bound ports; unspecified -> loopback).
+/// Lets a same-host client dial it directly instead of resolving the endpoint id through the
+/// public n0 discovery and relay servers, which depend on the host's current internet path.
+pub fn relay_local_addr(router: &iroh::protocol::Router) -> iroh::EndpointAddr {
+    let endpoint = router.endpoint();
+    let addrs = endpoint
+        .bound_sockets()
+        .into_iter()
+        .map(|a| {
+            let ip = match a.ip() {
+                std::net::IpAddr::V4(v4) if v4.is_unspecified() => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                std::net::IpAddr::V6(v6) if v6.is_unspecified() => std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+                ip => ip,
+            };
+            iroh::TransportAddr::Ip(std::net::SocketAddr::new(ip, a.port()))
+        })
+        .collect();
+    iroh::EndpointAddr { id: endpoint.id(), addrs }
+}
+
+/// Attach an iroh-live node to the relay. An `EndpointAddr` with direct addresses is added to the
+/// client's address lookup (memory lookup); a bare `EndpointId` keeps the previous behaviour.
+pub async fn iroh_node(relay: impl Into<iroh::EndpointAddr>, token: &str) -> (iroh_live::Node, iroh_live::RelayLink) {
     use iroh::Watcher;
-    let client = iroh::Endpoint::builder(iroh::endpoint::presets::N0)
-        .bind()
-        .await
-        .unwrap();
+    let relay: iroh::EndpointAddr = relay.into();
+    let mut builder = iroh::Endpoint::builder(iroh::endpoint::presets::N0);
+    if !relay.addrs.is_empty() {
+        let lookup = iroh::address_lookup::MemoryLookup::new();
+        lookup.add_endpoint_info(relay.clone());
+        builder = builder.address_lookup(lookup);
+    }
+    let client = builder.bind().await.unwrap();
+    let relay = relay.id;
     let node = iroh_live::Node::new(client, iroh_live::NodeConfig::default());
     let config = iroh_live::RelayConfig::iroh(relay)
         .with_consume(false)

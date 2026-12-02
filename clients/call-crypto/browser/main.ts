@@ -312,6 +312,7 @@ async function tap() {
 
 const role = q.get("role");
 (role === "pub" ? pub() : role === "sub" ? sub() : tap()).catch((e) => {
-  w.error = String(e?.stack ?? e);
+  // Firefox's Error.stack omits the message: record both so a failure is quotable.
+  w.error = `${String(e)}${e?.cause ? ` (cause: ${String(e.cause)})` : ""}\n${e?.stack ?? ""}`;
   log("ERROR " + w.error);
 });
