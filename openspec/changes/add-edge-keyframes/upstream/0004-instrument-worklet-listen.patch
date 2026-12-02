@@ -1,0 +1,47 @@
+diff --git a/js/common/worklet.test.ts b/js/common/worklet.test.ts
+--- a/js/common/worklet.test.ts
++++ b/js/common/worklet.test.ts
+@@ -1,6 +1,7 @@
+ import { expect, test } from "bun:test";
+ import { spawnSync } from "node:child_process";
+ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { lookup as dnsLookup } from "node:dns/promises";
+ import { connect } from "node:net";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+@@ -87,11 +88,34 @@
+ 			writeFileSync(join(dir, "index.ts"), `export { default } from "./render worklet.ts?worklet";\n`);
+ 			await server.listen();
+ 			const origin = server.resolvedUrls?.local[0];
++			const bound = server.httpServer?.address() ?? null;
++			let dns = null;
++			let dnsError = null;
++			if (origin) {
++				try {
++					dns = await dnsLookup(new URL(origin).hostname, { all: true, verbatim: true });
++				} catch (err) {
++					dnsError = String(err);
++				}
++			}
++			console.log(JSON.stringify({ step: "listen", address: bound, resolvedUrls: server.resolvedUrls ?? null, dns, dnsError }));
++			server.httpServer?.on("request", (req) => {
++				console.log(JSON.stringify({ step: "request", url: req.url ?? null, host: req.headers.host ?? null }));
++			});
+ 			if (!origin) throw new Error("dev server has no local URL");
+ 			const url = new URL("assets/render worklet.js", origin);
+ 
+ 			// Unknown until a page imports the worklet.
+-			expect((await fetch(url)).status).toBe(404);
++			let first;
++			try {
++				first = await fetch(url);
++			} catch (err) {
++				const error = err;
++				console.log(JSON.stringify({ step: "fetch-error", code: error.code ?? null, address: error.address ?? null, port: error.port ?? null, message: String(err) }));
++				throw err;
++			}
++			console.log(JSON.stringify({ step: "fetch", status: first.status, url: url.href }));
++			expect(first.status).toBe(404);
+ 			await server.transformRequest("/index.ts");
+ 			await server.transformRequest("/render worklet.ts?worklet");
+ 
