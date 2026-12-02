@@ -161,11 +161,21 @@ candidate, Mint open-room Chromium on those hashes, and the bounded
 cap isolation above.
 
 Still a human gate before any copy to `45.76.77.97`: approve the
-release commit, approve whether the edge dials the live relay or a new
-one, approve a public bind and origin list, and approve any certificate
-or DNS name. `mjolnir-rurh.13.2` is that approval, and it is open.
+release commit, approve a public bind and origin list, and approve any certificate
+or DNS name. User steer on 2026-12-02 selects the existing production relay,
+subject to compatibility checks; that target choice is no longer open. `mjolnir-rurh.13.2` is that approval, and it is open.
 
 Still a platform gate, not an edge install step: upstream `just ci
 --all` (`.12.1.1`), Safari on a phone (`.15.1`), and three networks
-(`.15.2`). Hook phase C is scratch and is not in this tree. No
+(`.15.2`). Metering is locally accepted and folded, remains disabled by default, and
+is not deployed. Its acceptance does not qualify the gateway against the installed relay. No
 `mjolnir-edge` unit is installed.
+
+## Selected target — 2026-12-02
+
+The initial gateway will use the existing production relay after exact-artifact
+compatibility checks. The old candidate table above remains historical evidence.
+Choose and validate the current release artifact after the pending gateway
+repairs; do not replace or restart the live relay to make the candidate pass.
+The bounded compatibility and review steps are in `add-webrtc-edge/design.md`
+D9 and its tasks. Installation and enablement still need separate approval.

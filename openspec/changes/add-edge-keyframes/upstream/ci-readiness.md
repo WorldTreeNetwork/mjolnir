@@ -1,3 +1,7 @@
+> Historical checkpoint. Current classification is in `handoff.md` and the
+> latest `ci-log.md` entries. User steer 2026-12-02 authorizes local repairs under
+> `ci-repair-plan.md`; it does not turn any failed run below into a pass.
+
 # CI readiness after the devshell run
 
 Tree `2033974d06b1e6f91beb650c1b6fe8284ea31e93`. Export `8365537e9a97ba6e7ed92d24d047e83980cc242c`. Patch SHA-256 `8475ccfab38f9e728e33c8e7ab19f24a23d8146ac8bba829204abb4416ee0fc3`. U1 stays open. `just ci --all` is not green.

@@ -106,3 +106,15 @@ Code SEND-BACK; adoption NOT READY. Exact hash, reproductions and limits: `revie
 - [ ] R6. Enforce parking in the send predicate, clear it on valid rearm/success, and test join while parked, first-delta release, first-keyframe cancellation and future rearm through the session. Do not retain the helper assertion permitting a direct parked retry.
 - [ ] R7. Bind demand watcher cancellation to Session/receiver lifetime; test dropping Session while an external producer stays alive and demand remains unchanged.
 - [ ] K2 hardening. Validate cached/override checkout HEAD and the complete manifest table; fix fresh-fetch sparse-checkout file arguments; reverse multiple patches in reverse order. Current cached-checkout provenance passes; these enduring checker guarantees remain owed.
+
+## Authorized local CI repair — 2026-12-02 (`.12.1.1`)
+
+- [x] Reconcile user steer and immutable input/evidence identities in `upstream/ci-repair-plan.md`.
+- [ ] Reproduce and locally repair the worklet readiness/connection failure with matched base and port controls.
+- [ ] Diagnose and repair the shared kernel-modules packaging failure in an isolated upstream checkout, preserving exact derivation and lock evidence.
+- [ ] Check the full-run Rust failures in their relevant combined context; preserve isolated passes and unreproduced uncertainty without weakening tests.
+- [ ] Record a strict full `just ci --all` result on the final repair series, with exact tree, lock and toolchain identities.
+- [ ] Independent code/evidence review of the repair series before U1/U2 acceptance. Runtime or broad dependency changes require architecture review before incorporation.
+
+Upstream publication, product pin changes, deployment and self-hosted Iroh
+endpoint configuration are outside this local CI unit.

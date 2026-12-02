@@ -96,3 +96,26 @@ Expiry wins every setup race (`403 bad_token`, all same-token resources stop). B
 Canonical broadcast validation rejects malformed escapes, encoded slash, dot segments, and backslash before AND after one decode (including %5c); reject second encoded separators. Enforce moq's 4096-byte path bound and depth <=32 including the effective root. Assert exact validated string reaches moq. New operations repeat trusted-file/key/profile/grant checks even for pooled tokens; existing legs retain their admitted expiry.
 
 Tests cover denied publish and denied named-peer subscribe at /admit with zero dial/SDP, single-flight ownership races, candidate-only timeout versus whole-token expiry, normal runner completion, failed answer writes, bounded DELETE tombstones and pinned rejected-video answers. `/admit` echoes authenticated root, exp, operation and canonical broadcast only after all checks. Protected/wide roots yield room_not_open before expected-root equality; never fabricate protected success for client tests.
+
+## D9. Existing-relay rollout qualification (2026-12-02)
+
+User steer selects the existing production relay for the initial gateway.
+Compatibility is a release prerequisite, not an assumption from the earlier
+`3a20ef70` disposable-pair run. Preparation records the candidate gateway commit,
+binary and carry/lock hashes, and read-only identities/configuration of the
+installed relay. The last recorded installed hash is historical, not a current
+host observation.
+
+Use only authorized fixture credentials and isolated test room paths for bounded
+compatibility traffic. Record verified TLS, negotiated wire version, open-root
+admission, protected/cross-root refusal, publish/read media, expiry and cleanup
+against those exact artifacts. Keep positive controls live during negative
+checks. Never inspect unrelated room traffic or replace/restart/reconfigure the
+installed relay as part of compatibility testing. A failed compatibility check
+leaves the candidate unqualified; return a concrete correction or architecture
+choice rather than silently introducing another relay or disabling verification.
+
+After the local fixes and compatibility record are accepted, present the exact
+release, unit/configuration, public bind/origins, certificate/DNS requirements,
+rollback and post-install checks for approval. Selecting this target is not that
+approval. The runtime requirement deltas are unchanged.

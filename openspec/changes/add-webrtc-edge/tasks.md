@@ -101,3 +101,14 @@ Still open, with the exact gap:
 - **Line 28.** Not marked: it says "every" D8 regression, and line 9 and line 52 are D8/D6-adjacent. Revisit after those two close.
 - **Line 53.** Real-Mint media and late join are proven on the `3a20ef70` candidate pair; refusal, expiry and DELETE isolation on the release hashes are not enumerated. They ride the `.13.2` post-deploy checks. Not marked.
 - Lines 83–85: unchanged human, upstream and physical gates.
+
+## Existing-relay rollout preparation — user steer 2026-12-02
+
+- [x] Record existing production relay as the initial target, after compatibility checks (`steer.md`).
+- [ ] Finish `.13.5` and `.11.1` focused validation; preserve unrun and failed results.
+- [ ] Record the exact candidate gateway artifacts and read-only installed-relay identity, then perform bounded authorized compatibility checks described in D9. Do not reuse the old disposable-pair pass as current installed-relay evidence.
+- [ ] Independently review the compatibility record and any fixes before declaring the release candidate qualified.
+- [ ] Present the concrete release/configuration and rollback for separate deployment approval (`.13.2`). The relay-target choice is decided and does not need to be asked again.
+
+No new UI because this preparation concerns the existing gateway service and its
+release record; the room-client surface remains owned by `.15`.

@@ -57,3 +57,14 @@ Adoption of the trial defaults waits on A, B, D2, E, and F. D1 is recorded and d
 ## D7. Hypotheses still unrun
 
 H1 join signal, H2 gate log shape, H4 vendored resolution on macOS and Linux. K0 then K1a/K1b before the patch. Arch spike success is not an Ubuntu or vendored build.
+
+## Upstream qualification preparation — 2026-12-02
+
+User steer authorizes local repair of the named upstream full-CI failures. This
+is qualification of the existing ingest-only port, not a new runtime policy,
+production dependency update or permission to publish. The exact base, patch
+series, baseline controls and acceptance boundary are recorded in
+`upstream/ci-repair-plan.md`. No living-spec or ingest delta changes are required
+for this scope. Any repair that changes media/protocol/security semantics or
+requires a broad dependency upgrade must return as a concrete reviewed change,
+not be hidden in CI cleanup.

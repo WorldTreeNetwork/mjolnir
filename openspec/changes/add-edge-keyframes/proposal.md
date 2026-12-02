@@ -41,3 +41,13 @@ No new UI because `.13` and `.15` own the pages. Harness only.
 - In-process playback, pairing, edge-local metering of a bypassed viewer.
 - The `mjolnir-rtc` unit (`.13`).
 - Production deploy.
+
+## Frontier preparation — 2026-12-02
+
+Outcome: ingest runtime contract still valid; upstream qualification scope is
+expanded by explicit user steer to local CI baseline repair (`.12.1.1`). The
+accepted product carry and ingest behavior are unchanged. Work is limited to an
+isolated upstream checkout and reproducible repair/evidence artifacts here;
+publication, upstream/fork pushes and PRs remain unauthorized. See
+`upstream/ci-repair-plan.md`. Historical no-relay-lock-change statements describe
+this keyframe change, not later folded metering work.
