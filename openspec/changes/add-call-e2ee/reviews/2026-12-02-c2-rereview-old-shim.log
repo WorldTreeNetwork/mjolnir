@@ -1,0 +1,95 @@
+bun test v1.3.14 (0d9b296a)
+
+../../../../../private/tmp/c2-review-old-shim/writable-signal.test.ts:
+34 | }
+35 |
+36 | for (const via of ["writer", "stream"] as const)
+37 |   test(`S1 held write wakes on ${via}.abort (runtime ${typeof (globalThis as any).Bun === "object" ? "bun shim" : "node native"})`, async () => {
+38 |     const r = await held(via);
+39 |     assert.deepEqual(r, { aborted: true, reason: true, abort: "settled", write: "resolved", sinkAbort: 1 });
+                ^
+AssertionError: Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
++   abort: 'pending',
++   aborted: false,
++   reason: false,
++   sinkAbort: 0,
++   write: 'pending'
+-   abort: 'settled',
+-   aborted: true,
+-   reason: true,
+-   sinkAbort: 1,
+-   write: 'resolved'
+  }
+
+ generatedMessage: true,
+     actual: {
+  aborted: false,
+  reason: false,
+  abort: "pending",
+  write: "pending",
+  sinkAbort: 0,
+},
+   expected: {
+  aborted: true,
+  reason: true,
+  abort: "settled",
+  write: "resolved",
+  sinkAbort: 1,
+},
+   operator: "deepStrictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/tmp/c2-review-old-shim/writable-signal.test.ts:39:12
+      at processTicksAndRejections (native:7:39)
+(fail) S1 held write wakes on writer.abort (runtime bun shim) [264.04ms]
+34 | }
+35 |
+36 | for (const via of ["writer", "stream"] as const)
+37 |   test(`S1 held write wakes on ${via}.abort (runtime ${typeof (globalThis as any).Bun === "object" ? "bun shim" : "node native"})`, async () => {
+38 |     const r = await held(via);
+39 |     assert.deepEqual(r, { aborted: true, reason: true, abort: "settled", write: "resolved", sinkAbort: 1 });
+                ^
+AssertionError: Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
++   abort: 'pending',
++   aborted: false,
++   reason: false,
++   sinkAbort: 0,
++   write: 'pending'
+-   abort: 'settled',
+-   aborted: true,
+-   reason: true,
+-   sinkAbort: 1,
+-   write: 'resolved'
+  }
+
+ generatedMessage: true,
+     actual: {
+  aborted: false,
+  reason: false,
+  abort: "pending",
+  write: "pending",
+  sinkAbort: 0,
+},
+   expected: {
+  aborted: true,
+  reason: true,
+  abort: "settled",
+  write: "resolved",
+  sinkAbort: 1,
+},
+   operator: "deepStrictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/tmp/c2-review-old-shim/writable-signal.test.ts:39:12
+      at processTicksAndRejections (native:7:39)
+(fail) S1 held write wakes on stream.abort (runtime bun shim) [254.09ms]
+
+ 0 pass
+ 2 fail
+Ran 2 tests across 1 file. [536.00ms]

@@ -1,0 +1,5 @@
+{"label":"old","heldBeforeError":true,"outcome":"rejected","resubs":0,"index":0,"audioDelivered":true}
+{"label":"transport","heldBeforeError":true,"outcome":"rejected","resubs":0,"index":0,"audioDelivered":true}
+{"label":"oversize","heldBeforeError":true,"outcome":"rejected","resubs":0,"index":0,"audioDelivered":true}
+{"label":"exhausted","heldBeforeError":true,"outcome":"rejected","resubs":0,"index":0,"audioDelivered":true}
+{"label":"auth","heldBeforeError":true,"outcome":"frame","resubs":1,"index":1,"audioDelivered":true}
