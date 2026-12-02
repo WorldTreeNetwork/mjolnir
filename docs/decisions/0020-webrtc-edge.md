@@ -21,4 +21,4 @@ WebRTC legs are host-readable. The page says so. There is no E2EE on this path.
 - `moq_webrtc::server::Response` has no public DTLS close method. Acceptance is that the runner is dropped, so no further media is forwarded. Browser notification of that close is the spike's observed 6–7 s, not a required `close_notify`.
 - Routine key rotation keeps admitted sessions until `exp`. An invalid reload fails closed for new admissions. Emergency drain closes the relay connection and therefore every leg on it.
 - Wide `t/<owner>` tokens are test fixtures. `Mint.issue` does not create them.
-- Per-owner byte caps stay on `.4`. Roster stays on `.14`.
+- Per-owner byte caps stay on `.4`. Roster stays on `.14`. Folded 2026-12-01 (local roster readiness only) into living spec [`webrtc-edge`](../../openspec/specs/webrtc-edge/spec.md) from the archived [`add-edge-roster`](../../openspec/changes/archive/2026-12-01-add-edge-roster/proposal.md); this ADR's own change `add-webrtc-edge` is not folded.

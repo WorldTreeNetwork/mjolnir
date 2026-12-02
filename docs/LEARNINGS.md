@@ -108,3 +108,13 @@ Hard-won facts from folded changes. One dated line each.
 - **2026-12-01 / add-relay-metering:** A restored disk can roll the mint's persisted generation back, so two quota incarnations could export the same `(generation, snapshot_id)`. Mint snapshot identity moved to a random 128-bit process nonce (format 2); the generation is only an ordering hint.
 
 - **2026-12-01 / add-relay-metering:** The relay build read its moq carry from the change directory (`moq-carry.sh`), so archiving the change would have broken the production build. Product assets must leave `openspec/changes/` before fold; check with `grep -rn openspec/changes/<id> native scripts NOTICE Justfile`.
+
+- **2026-12-01 / add-edge-roster:** On moq-lite-06 (pin `4a6f522`) a same-path replacement arrives as `RouteKind::Restart`, so the roster stream sees `absent` then `present`; the local-origin spike that coalesced instances with no leave did not predict the wire. The contract now calls it churn instead of promising continuity.
+
+- **2026-12-01 / add-edge-roster:** The pooled subscriber origin is already scoped to the token root, so scoping it again at the full root returns nothing; the announced prefix is the suffix. A server scope with a literal-head grant like `alice/.hidden/**` reports `alice/.hidden` without `with_hidden`, so the edge drops every dot-leading segment itself rather than trusting the scope.
+
+- **2026-12-01 / add-edge-roster:** On macOS a readable-kqueue plus `recv`/`MSG_PEEK` reported `n=0` before the request arrived and spun, so SSE disconnect detection uses a `POLLHUP`-only poll on a dup of the accepted fd; completion of the empty GET body is not socket EOF.
+
+- **2026-12-01 / add-edge-roster:** The member cap does not imply the byte cap: 64 maximum escaped suffixes are `64 * 8194 + 65 = 524481` bytes against a 512 KiB snapshot limit, so both are checked during collection, before status 200.
+
+- **2026-12-01 / add-edge-roster:** An ignored browser test (`tests/roster_browse.rs`) loaded its driver from the active change directory, so the fold had to repoint it at the archive. Same lesson as relay-metering: grep `native` for `openspec/changes/<id>` before archiving.

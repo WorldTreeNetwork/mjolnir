@@ -912,6 +912,21 @@ anywhere. ADR [`0021`](decisions/0021-relay-metering.md), living spec
 [`relay-metering`](../openspec/specs/relay-metering/spec.md)
 (`add-relay-metering` folded 2026-12-01).
 
+The WebRTC edge exposes one roster read, `GET /roster`: a server-sent
+event stream, authorized by the same open-room bearer and full root as
+media admission, that sends a JSON snapshot of the publishing suffixes
+under that root and then `present` / `absent` changes. It reads one
+announce cursor from the token's existing pooled relay session (no second
+relay connection), drops hidden, sibling and ungranted paths, caps a
+roster at 64 paths and a token at four streams, and ends rather than
+truncates on overflow. The room client reads it with `fetch` and calls
+`/admit` before each new peer connection. Local readiness only; not
+deployed. Living spec
+[`webrtc-edge`](../openspec/specs/webrtc-edge/spec.md)
+(`add-edge-roster` folded 2026-12-01; the edge's own change
+`add-webrtc-edge`, ADR [`0020`](decisions/0020-webrtc-edge.md), has not
+folded).
+
 ### Channel System (Future)
 
 The local Buzz client fabric (living spec

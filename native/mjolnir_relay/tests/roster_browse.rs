@@ -156,7 +156,7 @@ async fn three_browsers_discover_color_and_tone() {
     hidden.announce().unwrap();
 
     let driver = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../openspec/changes/add-edge-roster/reviews/2026-11-28-roster-browse/driver.mjs");
+        .join("../../openspec/changes/archive/2026-12-01-add-edge-roster/reviews/2026-11-28-roster-browse/driver.mjs");
     let report = PathBuf::from("/tmp/roster-browse-517/report.json");
     let mut child = Command::new("node");
     child.arg(&driver).env("PAGE_ORIGIN", &page_origin).env("REPORT", &report);
