@@ -1,0 +1,31 @@
+# C5 lowered key-budget harness 2026-12-02T04:42:40Z bun 1.3.14; tsc 6.0.3 strict on the test: 0
+## run: scripts/lowered-budget.sh (16 invocations / 4096 bytes)
+pinned-deps: verified 1379 files against lock (pin 4a6f522483168ace392718d68b58a402533c897d)
+< export const MAX_INVOCATIONS = 2 ** 24;
+> export const MAX_INVOCATIONS = 16; // C5 LOWERED (test-only)
+< export const MAX_PLAINTEXT_BYTES = 2 ** 36;
+> export const MAX_PLAINTEXT_BYTES = 4096; // C5 LOWERED (test-only)
+product bridge.ts sha256 d874ecdfd4b14d68f9b387a9e86c435923bd97d32be1c03c83af128dade5d7f9
+product owned-reader.ts sha256 aeb389d86dcc0232a8ba306eecb52a5a3d50791e8e7a7b67462aa5c2f30b7bf2
+product manifest.ts sha256 817c32d385a0f44490f479987a8f936605432871b6a9195a5a6ebd7f1e58723e
+product reader-policy.ts sha256 f829744c876e8b71f2fab17a5e076834e91f5e746b7b39d58f77cfea1951f2d3
+product pinned-support.ts sha256 cf440040eeb9465ef319359e05b3581c4f57ce92c1afbdcfca3286040ad15729
+product test-writable-signal.ts sha256 67c59617c3db69ec3cac55f0e97ba54cc6929ce9d9922699ebb00eb83f7880de
+ 5 pass
+ 0 fail
+pinned-deps: verified 1379 files against lock (pin 4a6f522483168ace392718d68b58a402533c897d)
+## negative control: REAL pinned values (C5_INVOCATIONS=16777216 C5_PLAINTEXT_BYTES=68719476736): exhaustion tests must FAIL
+< export const MAX_INVOCATIONS = 2 ** 24;
+> export const MAX_INVOCATIONS = 16777216; // C5 LOWERED (test-only)
+< export const MAX_PLAINTEXT_BYTES = 2 ** 36;
+> export const MAX_PLAINTEXT_BYTES = 68719476736; // C5 LOWERED (test-only)
+(fail) K0 harness: lowered constants are live here and only here [2.31ms]
+error: timeout: publisher refusals
+(fail) K1 publisher seal-invocation exhaustion: 16 frames delivered and marked, later groups refused; no crash; retire settles [4378.15ms]
+error: timeout: byte refusals
+(fail) K2 publisher plaintext-byte exhaustion: 4 x 1000 B fit in 4096, the 5th frame is refused [4127.09ms]
+error: timeout: reader exhausted
+(fail) K3 reader open exhaustion via replays: refused before AES-GCM, never mirrored or marked, never charged [5340.47ms]
+(fail) K4 a spent probe key stays spent across re-announcement (no rebinding): 16 bad-tag probes, then `exhausted` [225.47ms]
+ 0 pass
+ 5 fail

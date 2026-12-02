@@ -355,3 +355,40 @@ I8's shaper measured the window on a userspace queue, not through this
 subscription path. Whether real reordering reaches the window, and which
 `delay` subscription settings the product should use, needs a decision. That
 belongs with C2 impairment validation and was not investigated further here.
+
+## C5 prep: lowered key-budget harness (2026-12-02)
+
+**Harness.** `clients/call-crypto/scripts/lowered-budget.sh` and
+`clients/call-crypto/c5/budget.lowered.test.ts`, with evidence in
+`logs/c5-lowered-budget.log`. These are test-only and change no product code
+or main `node_modules`.
+1. The script verifies the main pinned tree against the lock and copies it to
+   the gitignored `lowered/`.
+2. It patches only the two `@moq/e2ee` `limits.ts` lines, after checking their
+   exact pinned text: `MAX_INVOCATIONS 2**24 → 16` and
+   `MAX_PLAINTEXT_BYTES 2**36 → 4096`.
+3. It copies the product sources byte-identically, logging their sha256, runs
+   the tests there, and re-verifies the main tree.
+
+**Results.** 5/5 pass. Negative control: the same harness built with the real
+values fails all 5.
+
+| Test | What it shows |
+|---|---|
+| K0 | The lowered constants are live in the harness only. |
+| K1 | Publisher seal-invocation exhaustion: 16 groups delivered and marked, 4 later groups refused (`Failure:exhausted`), no C1 charge, retire settles. |
+| K2 | Byte exhaustion: 4 × 1000 B delivered, 2 refused. |
+| K3 | Reader-only open exhaustion. Replays across park/re-add spend opens while the publisher stays in budget. A later authentic group is refused before AES-GCM, nothing is marked or mirrored, and nothing is charged. |
+| K4 | A spent probe key stays spent across 18 re-announcements: 16 `probe_failed`, then `probe_ended`, on one generation binding. This confirms R1 with real counters. |
+
+**Observations for the parent (no code change; bridge frozen under review):**
+- **Time to exhaustion at the real constants.** 2^24 seals or opens per
+  semantic key per generation is about 6.5 days of 30 fps video, about 3.9
+  days of 20 ms audio, and about 194 days of 1 Hz manifest refresh.
+- **Exhaustion is silent today.** The bridge reports it only per group
+  (`group_refused` / `group_ended`, `Failure:exhausted`), so long calls go
+  quiet. The page needs to surface it and mint a new generation before
+  exhaustion (a C4/page concern).
+- **In-process artifact.** A publisher's abort with its own `Failure` reaches
+  the reader as the same object. On the reader it is correctly `group_ended`
+  and uncharged, so K3 asserts reader-only exhaustion explicitly.
