@@ -8,6 +8,9 @@
 //!   harness export <url-with-jwt> <broadcast> <seconds> <out.mkv>
 //!                                                MoQ broadcast -> Matroska file (content checked by ffmpeg)
 //!   harness catalog <url-with-jwt> <broadcast>   print the hang catalog JSON
+#[path = "../rolling_cert.rs"]
+mod rolling_cert;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -21,9 +24,11 @@ fn cert_pair(dir: &Path) -> (PathBuf, PathBuf) {
     let key = rcgen::KeyPair::generate().unwrap();
     let mut params = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap();
     params.subject_alt_names.push(rcgen::SanType::IpAddress(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
-    // WebTransport serverCertificateHashes refuses a pin whose cert lives longer than 14 days.
-    params.not_before = rcgen::date_time_ymd(2026, 11, 20);
-    params.not_after = rcgen::date_time_ymd(2026, 12, 3);
+    // WebTransport serverCertificateHashes refuses a pin whose cert lives longer than 14 days, and
+    // a fixed window expires. Rolling window from the run date (see rolling_cert.rs).
+    let ((by, bm, bd), (ay, am, ad)) = rolling_cert::window(std::time::SystemTime::now());
+    params.not_before = rcgen::date_time_ymd(by, bm, bd);
+    params.not_after = rcgen::date_time_ymd(ay, am, ad);
     let cert = params.self_signed(&key).unwrap();
     let cert_path = dir.join("relay.pem");
     let key_path = dir.join("relay-tls-key.pem");

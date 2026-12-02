@@ -1,0 +1,20 @@
+# C2 normal-trust / I2 prep evidence 2026-12-02T10:51:50Z (Mac, local only; no Framework job)
+## rolling cert window: rustc 1.96.0 --edition 2021 --test openspec/changes/add-edge-keyframes/harness/rust/src/rolling_cert.rs
+test tests::window_is_under_14_days_and_covers_the_run_date ... ok
+test tests::rolls_across_month_and_year_ends ... ok
+test tests::known_dates ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+## browser helpers: node v26.3.0 --test clients/call-crypto/browser/events.test.mjs
+✔ retire requires a new end for the active epoch, not reconnect history (0.427208ms)
+✔ trustPlan pins a current <=14-day localhost/IP cert with no bypass flags (1.178958ms)
+✔ trustPlan refuses, under requireNormal, every non-pinnable cert (never a silent bypass) (0.284166ms)
+✔ trustPlan without requireNormal labels the bypass as a bypass, not pinning (0.114458ms)
+ℹ pass 4
+ℹ fail 0
+## trustPlan on real X509 certs (openssl P-256): 13-day rolling vs 1975..4096
+rolling.pem TRUST=normal -> serverCertificateHashes (normal pinned trust) bypass args []
+old.pem TRUST=normal -> REFUSED: normal trust required but the relay certificate is not pinnable: validity 774680 days > 14
+## syntax
+drive.mjs ok
+run.sh ok
+## not compiled here (no Mac heavy Rust): harness.rs rolling cert wiring; spikes/complete/native.rs codec readout. rcgen 0.13.2 date_time_ymd(i32,u8,u8) signature checked in registry source.

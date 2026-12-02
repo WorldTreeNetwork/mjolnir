@@ -261,6 +261,8 @@ async function sub() {
     return true;
   };
   w.trackWindow = (n: string) => String(dec.trackWindow(n));
+  // Sum of C1's charged per-track resubscriptions (for the zero-additional-charge reconnect check).
+  w.resubs = () => dec.policy.inspect().tracks.reduce((n: number, t: { resubs: number }) => n + t.resubs, 0);
   // I2: the codec the publisher actually emitted, read from the DECRYPTED catalog in the mirror.
   w.codecs = () => {
     const c = (player as any).broadcast?.out?.catalog?.peek?.();

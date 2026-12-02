@@ -116,6 +116,29 @@ pub async fn read_and_play(
     let consumer = mirror.consume();
     let names = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let seen = names.clone();
+    // I2: the codec(s) the publisher actually emitted, from the DECRYPTED Hang catalog (a second
+    // subscription to catalog.json; the mirror keeps its own). Reported as "codec:<string>".
+    let codecs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    {
+        let codecs = codecs.clone();
+        let catalog_reader = moq_e2ee::broadcast::Consumer::new(metadata.clone(), cg.clone());
+        tokio::spawn(async move {
+            let Ok(pending) = catalog_reader.subscribe("catalog.json", None) else { return };
+            let Ok(mut track) = pending.await else { return };
+            while let Ok(Some(mut g)) = track.recv_group().await {
+                let Ok(Some(f)) = g.read_frame().await else { continue };
+                let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&f.plaintext) else { continue };
+                let found: Vec<String> = doc["video"]["renditions"]
+                    .as_object()
+                    .map(|r| r.values().filter_map(|v| v["codec"].as_str().map(|c| format!("codec:{c}"))).collect())
+                    .unwrap_or_default();
+                if !found.is_empty() {
+                    *codecs.lock().unwrap() = found;
+                    return;
+                }
+            }
+        });
+    }
     let decrypt = tokio::spawn(async move {
         let mut manifest = sealed.subscribe("bridge.tracks", None).unwrap().await.unwrap();
         let mut made = std::collections::HashSet::new();
@@ -171,7 +194,9 @@ pub async fn read_and_play(
                 peak = peak.max(x.abs());
             }
         }
-        anyhow::Ok(Playback { decoded_frames: decoded, distinct_pixels: sums.len(), audio_samples: samples, peak, manifest: vec![] })
+        let mut manifest = names.lock().unwrap().clone();
+        manifest.extend(codecs.lock().unwrap().iter().cloned());
+        anyhow::Ok(Playback { decoded_frames: decoded, distinct_pixels: sums.len(), audio_samples: samples, peak, manifest })
     }
     .await;
     decrypt.abort();

@@ -4,35 +4,33 @@
 // disposable relay, which binds QUIC/UDP on the Framework's loopback (ssh forwards TCP only).
 const { chromium } = await import(`${process.env.PW || "/tmp/mjolnir-hang-pw"}/node_modules/playwright/index.mjs`);
 import fs from "node:fs";
-import { retiredAfter } from "./events.mjs";
+import { retiredAfter, trustPlan } from "./events.mjs";
 import crypto from "node:crypto";
 const [dir, mode = "product", versions = ""] = process.argv.slice(2);
 const addr = fs.readFileSync(dir + "/relay.txt", "utf8").trim().replace("127.0.0.1", "localhost");
 const tok = (n) => fs.readFileSync(`${dir}/${n}.tok`, "utf8").trim();
 const cert = new crypto.X509Certificate(fs.readFileSync(dir + "/relay.pem"));
-// WebTransport hash pinning needs a cert valid <= 14 days. The reused prebuilt harness predates
-// that fix (its cert is valid 1975..4096), so trust is configured per run with Chromium's test
-// developer-mode bypass plus the SPKI flag; this does not prove certificate validation.
-// The page omits the hash list for that development-only path.
-const days = (Date.parse(cert.validTo) - Date.parse(cert.validFrom)) / 864e5;
-const pinnable = days <= 14;
-const hash = pinnable ? cert.fingerprint256.replaceAll(":", "").toLowerCase() : "";
+// TRUST=normal: certificate-hash pinning only (current, <= 14 days, localhost/127.0.0.1 SAN) or
+// the run aborts. Otherwise a non-pinnable cert is run with an explicitly labelled BYPASS.
 const spki = crypto.createHash("sha256").update(cert.publicKey.export({ type: "spki", format: "der" })).digest("base64");
+const plan = trustPlan({ validFrom: cert.validFrom, validTo: cert.validTo, subjectAltName: cert.subjectAltName, fingerprint256: cert.fingerprint256, spki }, Date.now(), process.env.TRUST === "normal");
+const pinnable = plan.pinnable;
+const hash = plan.hash;
 const secret = Buffer.alloc(32, 17);
 const reps = [secret.toString("hex"), secret.toString("base64url"), secret.toString("base64"), secret.toString("latin1")];
 const exe = process.env.CHROMIUM_BIN || "/usr/bin/chromium";
 const browser = await chromium.launch({
   executablePath: exe,
   // The old cert names only DNS:localhost, so dial localhost and pin the resolution to the relay.
-  args: ["--autoplay-policy=no-user-gesture-required", "--host-resolver-rules=MAP localhost 127.0.0.1", ...(pinnable ? [] : [`--ignore-certificate-errors-spki-list=${spki}`, "--webtransport-developer-mode"])],
+  args: ["--autoplay-policy=no-user-gesture-required", "--host-resolver-rules=MAP localhost 127.0.0.1", ...plan.args],
 });
 // I2: the publisher runs in Firefox (Playwright build matched to the installed firefox-1511).
 let firefoxBrowser;
-if (mode === "i2") {
+if (mode === "i2" || mode === "i2native") {
   const { firefox } = await import(`${process.env.PWFF}/node_modules/playwright/index.mjs`);
   firefoxBrowser = await firefox.launch({ firefoxUserPrefs: { "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0 } });
 }
-const out = { mode, versions: versions || "default", browser: browser.version(), trust: pinnable ? "serverCertificateHashes" : `webtransport-developer-mode + spki-flag (cert ${Math.round(days)} days)`, steps: {} };
+const out = { mode, versions: versions || "default", browser: browser.version(), trust: plan.label, steps: {} };
 const requests = [];
 const sleep = (n) => new Promise((r) => setTimeout(r, n));
 async function open(role, token, extra = {}) {
@@ -77,8 +75,22 @@ function scan(tapData) {
 }
 let ok = false;
 try {
-  const pub = await open("pub", tok("alice"), mode === "control" ? { control: "plaintext" } : mode === "i2" ? { codec: process.env.CODEC || "h264" } : {});
-  if (mode === "i2") out.publisherBrowser = `firefox ${firefoxBrowser.version()}`;
+  const pub = await open("pub", tok("alice"), mode === "control" ? { control: "plaintext" } : mode.startsWith("i2") ? { codec: process.env.CODEC || "h264" } : {});
+  if (mode.startsWith("i2")) out.publisherBrowser = `firefox ${firefoxBrowser.version()}`;
+  if (mode === "i2native") {
+    // I2 proof: the NATIVE reader (spike complete_cross, iroh-live H.264-only player) must decode the
+    // Firefox publication and report the codec from the decrypted catalog. Browser reception or the
+    // catalog alone does not count.
+    const file = dir + "/native-read-browser.json";
+    const end = Date.now() + 90000;
+    while (!fs.existsSync(file) && Date.now() < end) await sleep(500);
+    const native = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { error: "no native result in 90 s" };
+    out.steps.native = native;
+    out.steps.emittedCodec = (native.manifest ?? []).filter((m) => String(m).startsWith("codec:"));
+    out.steps.publisherLogs = (await pub.evaluate(() => window.logs)).slice(-5);
+    ok = !native.error && native.decodedFrames >= 10 && out.steps.emittedCodec.length > 0;
+    throw Object.assign(new Error("i2native-done"), { done: true });
+  }
   const info = await pub.evaluate(() => window.info);
   out.steps.published = { path: info.path.replace(/[A-Za-z0-9_-]{22}/, "<opaque>"), physicalNamesContainSemantic: Object.values(info.physical).some((p) => ["video", "audio", "catalog", "data", "bridge"].some((s) => p.includes(s))) };
   // The reader joins BEFORE late audio starts (3 s after publish); the tap subscribes after it.
@@ -93,7 +105,7 @@ try {
     out.steps.controlInfo = Object.fromEntries(Object.entries(t.data).filter(([k]) => k.endsWith(":info")));
     ok = out.steps.controlScan.hits["E2EE-TEST-DISPLAY-ALICE-57"] > 0 && out.steps.controlScan.hits["DATA-MARKER"] > 0;
   } else {
-    if (mode === "i2") {
+    if (mode === "i2" || mode === "i2native") {
       out.steps.join = await waitPlay(sub, "i2-join");
       out.steps.emittedCodec = await sub.evaluate(() => window.codecs());
       out.steps.publisherLogs = (await pub.evaluate(() => window.logs)).slice(-5);
@@ -109,7 +121,10 @@ try {
     await sleep(3000);
     const applied1 = (await ev(sub)).filter((e) => e.kind === "manifest_applied").length;
     out.steps.refresh = { appliedIn3s: applied1 - applied0 };
-    // Reconnect: same bridge re-accepts the same epoch through a new relay session.
+    // Reconnect: same bridge re-accepts the same epoch through a new relay session, with ZERO
+    // additional C1 per-track charges (session closure is not a track failure since c1361949).
+    const resubsBefore = await sub.evaluate(() => window.resubs());
+    const failedBefore = (await ev(sub)).filter((e) => e.kind === "track_failed").length;
     await sub.evaluate(() => window.reconnect());
     // Require a real re-acceptance, then NEW frames painted after it (not buffered playback).
     const reEnd = Date.now() + 20000;
@@ -126,7 +141,8 @@ try {
     out.steps.reconnect.sameEpoch = accepted.length >= 2 && new Set(accepted).size === 1;
     out.steps.reconnect.eventsSinceJoin = e2.filter((e) => !["manifest_applied", "frame_refused"].includes(e.kind)).map((e) => e.kind + (e.track ? ":" + e.track : "") + (e.action ? ":" + e.action : ""));
     out.steps.reconnect.sessions = await sub.evaluate(() => window.logs.filter((l) => l.startsWith("connected")));
-    out.steps.reconnect.trackFailures = e2.filter((e) => e.kind === "track_failed").length;
+    out.steps.reconnect.trackFailures = e2.filter((e) => e.kind === "track_failed").length - failedBefore;
+    out.steps.reconnect.additionalCharges = (await sub.evaluate(() => window.resubs())) - resubsBefore;
     // Opaque scan of what a token-only participant received.
     const t = await tap.evaluate(() => ({ data: window.tapData, errors: window.tapErrors, announced: window.announced }));
     out.steps.tap = { ...scan(Object.fromEntries(Object.entries(t.data).filter(([k]) => !k.endsWith(":info")))), info: Object.fromEntries(Object.entries(t.data).filter(([k]) => k.endsWith(":info"))), errors: t.errors, announced: t.announced.map((a) => a.replace(/[A-Za-z0-9_-]{22}/, "<opaque>")) };
@@ -151,6 +167,8 @@ try {
       out.steps.reconnect.ok &&
       out.steps.reconnect.sameEpoch &&
       out.steps.reconnect.acceptedEpochs === 2 &&
+      out.steps.reconnect.trackFailures === 0 &&
+      out.steps.reconnect.additionalCharges === 0 &&
       !out.steps.published.physicalNamesContainSemantic &&
       out.steps.tap.frames > 0 &&
       Object.keys(out.steps.tap.hits).length === 0 &&
