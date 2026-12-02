@@ -1,0 +1,172 @@
+scratch /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-review-dt8c5f96
+$ bash scripts/pinned-deps.sh verify
+pinned-deps: verified 1379 files against lock (pin 4a6f522483168ace392718d68b58a402533c897d)
+
+exit 0
+$ bun test c5-tamper.pinned.test.ts
+bun test v1.3.14 (0d9b296a)
+
+c5-tamper.pinned.test.ts:
+(pass) T1 wrong kid, natural: the reader refuses the real announcement before any transport (opaque differs by kid) [315.26ms]
+(pass) T2 POSITIVE CONTROL kid 1: relay aliases the real kid-1 ciphertext under the reader's own paths/names [19.63ms]
+(pass) T2 wrong kid 2: relay aliases the real kid-1 ciphertext under the reader's own paths/names [438.11ms]
+(pass) T3 high unauthenticated MEDIA group: refused (authentication), mark/mirror never reach it, later real groups deliver [42.12ms]
+(pass) T4 high unauthenticated MANIFEST group: no snapshot applied at HIGH, gate keeps ordering, later snapshots apply [111.89ms]
+
+ 5 pass
+ 0 fail
+Ran 5 tests across 1 file. [976.00ms]
+
+exit 0
+$ bun test c5-tamper.pinned.test.ts
+bun test v1.3.14 (0d9b296a)
+
+c5-tamper.pinned.test.ts:
+(pass) T1 wrong kid, natural: the reader refuses the real announcement before any transport (opaque differs by kid) [318.63ms]
+(pass) T2 POSITIVE CONTROL kid 1: relay aliases the real kid-1 ciphertext under the reader's own paths/names [24.69ms]
+(pass) T2 wrong kid 2: relay aliases the real kid-1 ciphertext under the reader's own paths/names [443.13ms]
+(pass) T3 high unauthenticated MEDIA group: refused (authentication), mark/mirror never reach it, later real groups deliver [48.96ms]
+(pass) T4 high unauthenticated MANIFEST group: no snapshot applied at HIGH, gate keeps ordering, later snapshots apply [115.31ms]
+
+ 5 pass
+ 0 fail
+Ran 5 tests across 1 file. [1008.00ms]
+
+exit 0
+MUTANT timestamp undefined
+$ bun test c5-tamper.pinned.test.ts -t T3 high
+bun test v1.3.14 (0d9b296a)
+
+c5-tamper.pinned.test.ts:
+(pass) T3 high unauthenticated MEDIA group: refused (authentication), mark/mirror never reach it, later real groups deliver [48.89ms]
+
+ 1 pass
+ 4 filtered out
+ 0 fail
+Ran 1 test across 1 file. [103.00ms]
+
+exit 0
+MUTANT timestamp Time.Timestamp.fromMillis(1)
+$ bun test c5-tamper.pinned.test.ts -t T3 high
+bun test v1.3.14 (0d9b296a)
+
+c5-tamper.pinned.test.ts:
+200 |     w.write("video", 20_000, 1).finish();
+201 |     await until(() => w.events.some((e) => e.kind === "track_failed" && e.track === "video"), "tamper detected");
+202 |     const failed = w.events.find((e) => e.kind === "track_failed")!;
+203 |     assert.equal((failed as any).error, "Failure:authentication");
+204 |     assert.equal(markOf().resubs, 1, "one charged resubscription (C1 budget applies)");
+205 |     assert.notEqual(markOf().mark?.group, HIGH, "unauthenticated high group never advances the mark");
+                 ^
+AssertionError: unauthenticated high group never advances the mark
+ generatedMessage: false,
+     actual: 4503599627370496n,
+   expected: 4503599627370496n,
+   operator: "notStrictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-review-dt8c5f96/clients/call-crypto/c5-tamper.pinned.test.ts:205:12
+      at processTicksAndRejections (native:7:39)
+(fail) T3 high unauthenticated MEDIA group: refused (authentication), mark/mirror never reach it, later real groups deliver [41.89ms]
+
+ 0 pass
+ 4 filtered out
+ 1 fail
+Ran 1 test across 1 file. [88.00ms]
+
+exit 1
+$ bun test c5-tamper.pinned.test.ts -t T1 wrong
+bun test v1.3.14 (0d9b296a)
+
+c5-tamper.pinned.test.ts:
+(pass) T1 wrong kid, natural: the reader refuses the real announcement before any transport (opaque differs by kid) [317.80ms]
+
+ 1 pass
+ 4 filtered out
+ 0 fail
+Ran 1 test across 1 file. [366.00ms]
+
+exit 0
+$ bun test c5-tamper.pinned.test.ts -t T2 POSITIVE
+bun test v1.3.14 (0d9b296a)
+
+c5-tamper.pinned.test.ts:
+(pass) T2 POSITIVE CONTROL kid 1: relay aliases the real kid-1 ciphertext under the reader's own paths/names [34.27ms]
+
+ 1 pass
+ 4 filtered out
+ 0 fail
+Ran 1 test across 1 file. [87.00ms]
+
+exit 0
+$ bun test c5-tamper.pinned.test.ts -t T2 wrong
+bun test v1.3.14 (0d9b296a)
+
+c5-tamper.pinned.test.ts:
+16 | export const MARK = "PLAINTEXT-MARKER";
+17 | export const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+18 | export async function until(cond: () => boolean | Promise<boolean>, what: string, limit = 4000) {
+19 |   const end = Date.now() + limit;
+20 |   while (!(await cond())) {
+21 |     if (Date.now() > end) throw new Error(`timeout: ${what}`);
+                                         ^
+error: timeout: authentication failure
+      at until (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-review-dt8c5f96/clients/call-crypto/pinned-support.ts:21:37)
+      at async <anonymous> (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-review-dt8c5f96/clients/call-crypto/c5-tamper.pinned.test.ts:128:13)
+(fail) T2 wrong kid 2: relay aliases the real kid-1 ciphertext under the reader's own paths/names [4030.78ms]
+
+ 0 pass
+ 4 filtered out
+ 1 fail
+Ran 1 test across 1 file. [4.08s]
+
+exit 1
+$ bun test c5-tamper.pinned.test.ts -t T4 high
+bun test v1.3.14 (0d9b296a)
+
+c5-tamper.pinned.test.ts:
+229 |   try {
+230 |     w.dec.announce(w.rel(epoch));
+231 |     await until(() => w.dec.applied(epoch) !== undefined, "first snapshot");
+232 |     armed.on = true; // the next manifest refresh group is presented as HIGH
+233 |     await until(() => w.events.some((e) => e.kind === "track_failed" && e.track === "bridge.tracks"), "manifest tamper detected");
+234 |     assert.notEqual(w.dec.applied(epoch), HIGH);
+                 ^
+AssertionError: Expected "actual" to be strictly unequal to:
+
+4503599627370496n
+ generatedMessage: true,
+     actual: 4503599627370496n,
+   expected: 4503599627370496n,
+   operator: "notStrictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-review-dt8c5f96/clients/call-crypto/c5-tamper.pinned.test.ts:234:12
+      at processTicksAndRejections (native:7:39)
+(fail) T4 high unauthenticated MANIFEST group: no snapshot applied at HIGH, gate keeps ordering, later snapshots apply [74.04ms]
+
+ 0 pass
+ 4 filtered out
+ 1 fail
+Ran 1 test across 1 file. [133.00ms]
+
+exit 1
+vector JSON SHA256 b3327368cd46a16aa23967b0290963cd6eaafc3715d29c96d7665839e1399f6f
+$ bun test js/e2ee/src/vectors.test.ts
+bun test v1.3.14 (0d9b296a)
+
+js/e2ee/src/vectors.test.ts:
+(pass) constants match the vectors [0.38ms]
+(pass) path vectors [0.93ms]
+(pass) derivation vectors [1.98ms]
+(pass) naming vectors [1.86ms]
+(pass) group vectors [1.59ms]
+(pass) datagram vectors [0.24ms]
+(pass) negative vectors [3.02ms]
+
+ 7 pass
+ 0 fail
+ 182 expect() calls
+Ran 7 tests across 1 file. [51.00ms]
+
+exit 0
