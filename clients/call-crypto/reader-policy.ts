@@ -746,9 +746,10 @@ export class InstancePolicy {
   /**
    * Start a track subscription of the accepted session `sub`: the first subscription of a name, or
    * the replacement a `resubscribe` result allowed (charged once, at this start, at the policy's
-   * current time). Returns the handle for that one subscription or a refusal: `stale` if `sub` is
+   * supplied actual start time). Returns a handle or a refusal: `stale` if `sub` is
    * not the accepted session; `live` if the name already has a current subscription; `retry_wait`
-   * after exhaustion (use `retryTrack`, even if its reported time has already passed); `track_limit`. A new session starts a name without a
+   * after exhaustion (use `retryTrack`, even if its reported time has already passed);
+   * `track_limit`. A new session starts a name without a
    * pending grant for free; a pending `resubscribe` is consumed and charged in any session.
    * `window` and `mirror` are fixed when the name is first seen and kept for the mark's life;
    * compare `handle.window` to report a `metadata_difference`. Pass `now`, the time the

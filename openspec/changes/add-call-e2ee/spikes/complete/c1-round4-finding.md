@@ -57,3 +57,7 @@ Cost: about 7 s in node and 18 s in bun for the default run (each block under 1 
 ## Disagreement
 
 None on the findings. One addition beyond the brief: `track()` gained an optional `now`. Without it a charged start is stamped at the last clocked call, and a delayed start could let a seventh real start into a rolling minute.
+
+Superseded by `2f16eac7`, independently accepted in review `1173bf81`: a charged
+replacement now requires its actual `now`; omission refuses before mutation.
+The paragraph above describes the historical round-4 implementation only.
