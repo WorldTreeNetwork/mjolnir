@@ -2,7 +2,7 @@
   "moq_tree": "c107fb07d1067171991b71d53f2314f30e8e168c",
   "relay_tree": "51a6594330b1fbf7076765d48fa18217f3d53d8b",
   "vendor_tree": "3ec96c5de36872960ab1a8e8263a0d2cb631e83a",
-  "lock_sha256": "449efdac5ac45397673ec036ab21a30cd88d659f93306bcc3af21ecc580803bd",
+  "lock_sha256": "55d760026b8efffda43b8d213e2cc6addca8c7d1bce43cd962350503adbd665f",
   "packages": [
     {
       "name": "hang",

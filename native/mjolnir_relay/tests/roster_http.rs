@@ -487,7 +487,9 @@ fn follow_path(session: &mjolnir_relay::moq_session::Shared, name: &str) -> moq_
 async fn until_published(follow: &mut moq_net::origin::Following, budget: Duration) {
     match tokio::time::timeout(budget, follow.available()).await {
         Ok(Ok(Some(_))) => {}
-        other => panic!("known path was not published inside {budget:?}: {other:?}"),
+        Ok(Ok(None)) => panic!("known path went offline before it was published"),
+        Ok(Err(_)) => panic!("known path follow failed before it was published"),
+        Err(_) => panic!("known path was not published inside {budget:?}"),
     }
 }
 
@@ -506,7 +508,8 @@ async fn stays_unpublished(follow: &mut moq_net::origin::Following, budget: Dura
     match tokio::time::timeout(budget, follow.available()).await {
         Err(_) => {}
         Ok(Ok(Some(_))) => panic!("a path that must stay unpublished became available"),
-        Ok(other) => panic!("negative follow ended early: {other:?}"),
+        Ok(Ok(None)) => panic!("negative follow ended before the bound"),
+        Ok(Err(_)) => panic!("negative follow failed before the bound"),
     }
 }
 
@@ -859,7 +862,6 @@ async fn open_and_protected_same_name_do_not_cross_announce() {
     prot_route.announce().expect("protected announce");
 
     let mut saw_open = false;
-    let mut saw_protected = false;
     let deadline = Instant::now() + Duration::from_secs(3);
     while !saw_open && Instant::now() < deadline {
         let frame = open_sse.frame(deadline.saturating_duration_since(Instant::now())).await;
