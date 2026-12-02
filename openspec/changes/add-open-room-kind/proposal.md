@@ -8,6 +8,8 @@ Revision 3, 2026-11-26. Trial of the signed-root marker, authorized by Duke ("ok
 
 Activated for implementation 2026-11-26. Independent accept of `82078ec7` is `reviews/2026-11-26-advise-2.md` (`07788842`). Duke said go. This is not a fold and not a production deploy.
 
+Status reconciled 2026-12-01 (`.13.3`/`.11`). Banner and text stay as written. Mint, router and classifier code and the unwired `RoomJoin` seam are accepted at `54e751c6` (`reviews/2026-11-26-code-review-2.md`). The `.13` gateway enforces the root class (accepted `4bd94d1d`) and the `.15` page carries the client guard (accepted `0df60bee`). `.4` is closed and folded (`4842b680`). `.14` is accepted locally (`330b11df`), not folded. Still open on this node: an independent look at the two builder real-mint logs, a roster test for the same owner and name under both roots, the E2EE and TURN handoffs, and the separate controller deploy. See tasks.md. Not an activation of deploy, fold or closure.
+
 ## Why
 
 The WebRTC edge (`add-webrtc-edge`, node `.13`) bridges WHIP and WHEP into a MoQ room and reads the media. That is acceptable only in a room whose owner chose it. Spike S7 showed that a room token does not say which kind of room it is. This trial puts the kind in the signed root, which today's relay already admits, instead of a new JWT claim.

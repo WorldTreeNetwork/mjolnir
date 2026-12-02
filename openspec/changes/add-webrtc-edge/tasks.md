@@ -3,12 +3,12 @@
 PENDING until a fresh accept of this revision and of the reconciled `.12` contract. The 2026-11-26 build grant is already on the bead. Do not ask for it again. Do not deploy.
 
 - [x] Fresh advise of this contract and ADR 0020. Accepted at `7f9195cb2b5178071d507dc2b5ad44ea91a5f4cd`: `reviews/2026-11-26-advise-4.md` (contract only).
-- [ ] After `.12` K0–K1 and this accept: admission and connection pool as design D1–D4. Local unit tests in `native/mjolnir_relay/src/edge.rs` cover mint-shaped open claims, protected and wide roots, zero dials on refusal including `/admit`, one dial for two legs, and the DELETE matrix. A disposable relay with coloured frames is not in this slice. Ubuntu binary still open.
-- [ ] Two legs, one token, one connection; a second token does not share it. DELETE matrix: owner, repeat, other token, unknown id. Failed renewal leaves the old id. Expiry during catalog wait stops all same-token legs and preserves other-token legs.
-- [ ] Coloured frames and fixture tone both ways on a disposable relay. Before expiry, codec miss and missing catalog return `409` with no registered id; expiry takes precedence as `403 bad_token`.
+- [x] After `.12` K0–K1 and this accept: admission and connection pool as design D1–D4. Local unit tests in `native/mjolnir_relay/src/edge.rs` cover mint-shaped open claims, protected and wide roots, zero dials on refusal including `/admit`, one dial for two legs, and the DELETE matrix. A disposable relay with coloured frames is not in this slice. Ubuntu binary still open.
+- [x] Two legs, one token, one connection; a second token does not share it. DELETE matrix: owner, repeat, other token, unknown id. Failed renewal leaves the old id. Expiry during catalog wait stops all same-token legs and preserves other-token legs.
+- [x] Coloured frames and fixture tone both ways on a disposable relay. Before expiry, codec miss and missing catalog return `409` with no registered id; expiry takes precedence as `403 bad_token`.
 - [ ] Invalid verify-set reload refuses new admissions and leaves a live session until drain closes the relay connection.
-- [ ] Ubuntu 24.04 build of this binary. Do not cite `claim8-linux.log` for it; that log is Arch x86_64.
-- [ ] Handoff for `.15`: `/admit` response, status codes, `Location`, configured origin, DELETE with the admitting bearer. `RoomJoin` is not this binary.
+- [x] Ubuntu 24.04 build of this binary. Do not cite `claim8-linux.log` for it; that log is Arch x86_64.
+- [x] Handoff for `.15`: `/admit` response, status codes, `Location`, configured origin, DELETE with the admitting bearer. `RoomJoin` is not this binary.
 
 ## Out of scope
 
@@ -18,9 +18,9 @@ PENDING until a fresh accept of this revision and of the reconciled `.12` contra
 
 Send-back: `reviews/2026-11-26-advise-2.md`. Keep the fresh gate open; no activation or product work from this review.
 
-- [ ] G1/G3: make /admit run operation/grant/expiry checks, define its room input and exact RoomClass grammar, and include key_file_trusted parity.
-- [ ] G2: correct same-token expiry assertions; start the deadline before pool/dial; define timeout precedence, single-flight reservations, natural runner cleanup and finite DELETE tombstone retention.
-- [ ] G4: require accepted video rather than mere m-line presence; cover canonical path decode/bounds and coordinate actual admission error mapping with the browser.
+- [x] G1/G3: make /admit run operation/grant/expiry checks, define its room input and exact RoomClass grammar, and include key_file_trusted parity.
+- [x] G2: correct same-token expiry assertions; start the deadline before pool/dial; define timeout precedence, single-flight reservations, natural runner cleanup and finite DELETE tombstone retention.
+- [x] G4: require accepted video rather than mere m-line presence; cover canonical path decode/bounds and coordinate actual admission error mapping with the browser.
 
 ## Reconciliation after second review
 
@@ -31,24 +31,24 @@ Send-back: `reviews/2026-11-26-advise-2.md`. Keep the fresh gate open; no activa
 
 Send-back: `reviews/2026-11-26-advise-3.md` (a1be084f).
 
-- [ ] Reconcile proposal expiry journey and original expiry task with whole-token expiry; qualify catalog timeout by pre-expiry and apply D8 precedence throughout D2/D3/spec. Fresh gateway gates remain open.
+- [x] Reconcile proposal expiry journey and original expiry task with whole-token expiry; qualify catalog timeout by pre-expiry and apply D8 precedence throughout D2/D3/spec. Fresh gateway gates remain open.
 
-- [ ] Separate timeout-before-expiry regression: candidate resources released, same-token incumbent continues; at exp all same-token legs stop. Verify D8 error precedence on every setup exit.
+- [x] Separate timeout-before-expiry regression: candidate resources released, same-token incumbent continues; at exp all same-token legs stop. Verify D8 error precedence on every setup exit.
 
 ## Independent CODE review of 4169315 — send-back
 
 Review: `reviews/2026-11-27-code-review-4169315.md`. Contract acceptance remains intact; these are implementation obligations on `.13`. No `.15` activation, closure, fold or deploy.
 
-- [ ] R1: own every acquired reservation through cancellation/runner completion; watch relay closure per generation, clean the gateway session/ref/link maps, and verify a different token stays alive.
-- [ ] R2: preserve min(exp, start+5s) through acquisition, dial and negotiation; precise expiry timer, every-exit expiry precedence, relay-close race and final pre-201 generation/expiry check; prove candidate timeout preserves incumbents.
-- [ ] R3: tie queued/delivered HTTP answer to pending-session ownership; dropped body and failed socket delivery cancel only that candidate and release its hold.
-- [ ] R4: reserve notified followers against a connection generation; test rejected/cancelled leader, cancelled waiter, last release and new acquire with controlled interleavings.
-- [ ] R5: validate the raw URI broadcast before Axum decoding; one decode and identical grant/moq path; real Router encoded separator/double-decode/bounds regressions.
-- [ ] R6: preserve typed setup errors; real absent broadcast with valid viewer is 409 not_started, expired viewer is 403 bad_token, relay death is 503 before expiry.
-- [ ] R7: configured origin allowlist with same-origin default and max-age 600; /admit no-store and ordered JSON error envelope; remove global concurrent dial-counter assertions.
-- [ ] R8: finalize DELETE/expiry/completion through digest-only exp+30s tombstones; foreign bearer 403, owner repeat 204, periodic reaping without another DELETE.
+- [x] R1: own every acquired reservation through cancellation/runner completion; watch relay closure per generation, clean the gateway session/ref/link maps, and verify a different token stays alive.
+- [x] R2: preserve min(exp, start+5s) through acquisition, dial and negotiation; precise expiry timer, every-exit expiry precedence, relay-close race and final pre-201 generation/expiry check; prove candidate timeout preserves incumbents.
+- [x] R3: tie queued/delivered HTTP answer to pending-session ownership; dropped body and failed socket delivery cancel only that candidate and release its hold.
+- [x] R4: reserve notified followers against a connection generation; test rejected/cancelled leader, cancelled waiter, last release and new acquire with controlled interleavings.
+- [x] R5: validate the raw URI broadcast before Axum decoding; one decode and identical grant/moq path; real Router encoded separator/double-decode/bounds regressions.
+- [x] R6: preserve typed setup errors; real absent broadcast with valid viewer is 409 not_started, expired viewer is 403 bad_token, relay death is 503 before expiry.
+- [x] R7: configured origin allowlist with same-origin default and max-age 600; /admit no-store and ordered JSON error envelope; remove global concurrent dial-counter assertions.
+- [x] R8: finalize DELETE/expiry/completion through digest-only exp+30s tombstones; foreign bearer 403, owner repeat 204, periodic reaping without another DELETE.
 - [ ] R9: configure the relay token ceiling; separate drain from key health; reload cannot reopen drain; exercise live invalid reload, recovery and emergency teardown.
-- [ ] R10: apply the recorded default ingest rate cap before actual WHIP accept; verify TIAS/REMB and over-cap termination while preserving adopted keyframe trial defaults.
+- [x] R10: apply the recorded default ingest rate cap before actual WHIP accept; verify TIAS/REMB and over-cap termination while preserving adopted keyframe trial defaults.
 - [ ] Consolidate production-path regressions instead of treating fabricated-answer attach tests as runtime coverage; cfg-gate mock-only helpers, redact Checked Debug, verify valid foreign CA and hostname rejection.
 - [ ] Re-run repaired binary with recorded hash and real Mint-issued media/refusal/expiry/isolation cases; repeat early/late tone checks on the repaired hash (current a8e6b9b7 diagnostics pass both); preserve the outstanding Ubuntu 24.04 gate.
 
@@ -83,3 +83,21 @@ Historical reviews above stay as written. `34e078d` and later relay edits are no
 - [ ] Live install. Read-only check 2026-11-29: no `mjolnir-edge` unit or binary; relay UDP 443 stays the existing hash `1178ab38…`. No approval to replace it.
 - [ ] Upstream `just ci --all` (`.12.1.1`). Hook phase C is not integrated.
 - [ ] Safari on a physical phone (`.15.1`) and three networks (`.15.2`). Eight-PC (`.15.3`) is a separate closed local measurement and is not those gates.
+
+## Acceptance-record reconciliation (2026-12-01, `.13.3`)
+
+Docs only. No product edit, build, test run, host, closure, fold or deploy. Lines above keep their original wording; only boxes with a recorded basis changed from `[ ]` to `[x]`. `.13` stays open. `4842b680` folded `.4` into `relay-metering` (default off, not deployed or enabled), so the "`.4` quotas" and "per-owner quotas" lines above are no longer "not shipped" in the repository. They remain undeployed.
+
+Basis, by box (exact hashes; reviews under `reviews/`):
+
+- **Admission and pool (first `[x]` after the Out-of-scope list), two legs/one token/DELETE matrix, coloured frames and tone, Ubuntu build, `.15` handoff.** Contract accepted `7f9195cb` (`2026-11-26-advise-4.md`). Code accepted `4bd94d1d` (`2026-11-27-code-review-4bd94d1d.md`: library 37 and independent suite 14 passed). Product tests in `native/mjolnir_relay/src/edge.rs`: `admit_open_mint_shape_does_not_dial_and_refuses_protected_and_wide`, `foreign_broadcast_header_mismatch_and_closed_admissions_do_not_dial`, `two_legs_one_token_one_dial_and_delete_matrix` (includes `CodecUnavailable` = `409 codec_unavailable`), `candidate_timeout_keeps_the_other_token`, `preexpiry_deadline_does_not_drop_incumbents`, `ack_expiry_removes_the_token_and_leaves_the_other`, `first_acquire_past_exp_is_bad_token`. A failed second bearer leaving the incumbent (the D6 "failed renewal" row) rests on the two candidate-timeout tests. Missing catalog is `409 not_started` on a real Chromium offer (`reviews/2026-11-27-4bd94d1d-evidence.md`). Media: `evidence/arch-media-2026-11-27.md` and the `4bd94d1d` Arch playback (439 Hz, colours); release-candidate Chromium on `3a20ef70` in `hang-watch-13.2-candidate.json`. Ubuntu: the `3a20ef70` pair in the release-record section above. `.15` consumed `/admit`, `Location`, configured origin and DELETE with the admitting bearer against the real gateway (`room_not_open`, `unexpected_root`): `add-webrtc-room-client/tasks.md`, page `0df60bee`, review `2026-11-27-code-ui-rereview-0df60bee.md`.
+- **G1/G3, G2, G4 and the third-review G2 reconcile.** Contract-level send-backs. G1/G3/G4 accepted and the remaining G2 text reconciled by `2026-11-26-advise-3.md` then `2026-11-26-advise-4.md`. Timeout-before-expiry regression: `paused_setup_bound_cancels_only_the_candidate_and_the_http_task`, `preexpiry_deadline_does_not_drop_incumbents`.
+- **R1–R8, R10 of the `4169315` review.** `2026-11-27-code-review-cb1481c.md` (disposition table; C1–C6 open), `952f09a` (C1, C3–C6 resolved; N1–N5 raised), `9356fa2` (N1, N3–N5 resolved; V1 raised), `4bd94d1d` (V1 resolved; no R6 mapping repair). R10: `answer_tias` `2250000` on the release hash and over-cap close on the release process (`.13.4`, `99a12252`, edge `ce5ec678`); REMB steering is a vendor test on the test profile (`hang-watch-13.2-candidate.json`), not the release process. Limits recorded there: no ingress overshoot figure, no cap span.
+
+Still open, with the exact gap:
+
+- **Line 9 and R9 (live invalid reload).** `untrusted_key_file_closes_admissions_and_keeps_old_keys` has no live session. `drain_is_not_cleared_by_a_good_reload` ignores the reload result and restores `snap` by hand. No test shows: good load, session live, invalid reload refuses a new POST while the old session keeps forwarding, then drain closes the relay connection. D6 and R9 ask for exactly that. Tracked as `mjolnir-rurh.13.5`.
+- **Line 52 (production-path consolidation).** `moq_paths` is a `Vec<String>` pushed on every production attach (`edge.rs:557`) and never trimmed, so it grows for the life of the process. `952f09a` listed it as owed; no later review mentions it. Also listed there and not re-checked: detached token-expiry task retention. Valid foreign CA and hostname rejection are covered (`edge_tls.rs`, `952f09a`). `Checked` has a manual `Debug`. Test helpers are `cfg(test)`. Same bead (`mjolnir-rurh.13.5`).
+- **Line 28.** Not marked: it says "every" D8 regression, and line 9 and line 52 are D8/D6-adjacent. Revisit after those two close.
+- **Line 53.** Real-Mint media and late join are proven on the `3a20ef70` candidate pair; refusal, expiry and DELETE isolation on the release hashes are not enumerated. They ride the `.13.2` post-deploy checks. Not marked.
+- Lines 83–85: unchanged human, upstream and physical gates.

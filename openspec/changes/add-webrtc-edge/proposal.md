@@ -2,6 +2,8 @@
 
 > **PENDING**
 
+> Status reconciled 2026-12-01 (`.13.3`). This banner and the text below stay as written. Contract accepted at `7f9195cb` (`reviews/2026-11-26-advise-4.md`). Local code accepted at `4bd94d1d` (`reviews/2026-11-27-code-review-4bd94d1d.md`). Release candidate `3a20ef70` (edge `ce5ec678`, relay `782217a0`) built on Ubuntu 24.04, not installed. Node `.13` stays open: production install and rollout approval (`.13.2`), upstream `just ci --all` (`.12.1.1`), Safari on a physical phone and three networks (`.15.1`, `.15.2`), and `mjolnir-rurh.13.5`. Not an activation, install or deploy approval.
+
 Node `mjolnir-rurh.13`. Rigor: architecture. Depends on `.11`'s accepted path rules and, as a whole node, on `.12`. Duke's 2026-11-25 steer is one relay connection per token. This revision follows that steer. The 2026-11-26 build grant is already recorded. Product code waits for a fresh accept of this text. Production install stays a separate approval.
 
 ADR draft: [`docs/decisions/0020-webrtc-edge.md`](../../../docs/decisions/0020-webrtc-edge.md).
@@ -39,5 +41,5 @@ No new page because `.15` owns the page. This node is the HTTPS origin that page
 
 - Roster (`.14`). Viewer PLI and in-process WHEP (withdrawn on `.12`).
 - TURN, firewall, production hostname.
-- Claiming per-owner quotas that `.4` has not shipped.
-- Ubuntu 24.04 as if the Arch claim-8 log were that build. Ubuntu remains an implementation gate. Claim 8 is Arch x86_64, toolchain 1.95.0, no Node (`spikes/logs/claim8-linux.log`).
+- Claiming per-owner quotas that `.4` has not shipped. (2026-12-01: `.4` is closed and folded as `relay-metering` at `4842b680`; default off, not deployed or enabled. This change still claims no quotas.)
+- Ubuntu 24.04 as if the Arch claim-8 log were that build. Ubuntu remains an implementation gate. Claim 8 is Arch x86_64, toolchain 1.95.0, no Node (`spikes/logs/claim8-linux.log`). (2026-12-01: an Ubuntu 24.04 release build of `3a20ef70` exists; see tasks.md. Claim 8 itself is still Arch.)
