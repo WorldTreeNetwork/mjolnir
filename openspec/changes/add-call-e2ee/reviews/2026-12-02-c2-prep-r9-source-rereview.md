@@ -1,5 +1,75 @@
 # C2/I2 .9.9 narrow source re-review
 
+## Fresh R3 check — 2026-12-02, bc2d3ee8 versus dda7d554
+
+**Verdict: minimal SEND-BACK for one remaining readiness deadline race.**
+The prior R1/R2 source acceptance below is preserved. The earlier R3 cleanup
+and premature-server-exit findings are repaired at source-review depth, but
+the readiness bound still has a zero-timeout edge. Keep .9.9 open; this is not
+yet source-ready for the bounded compiler gates.
+
+### Remaining R3a edge (P1): zero remaining time disables both curl timeouts
+
+At `clients/call-crypto/browser/lib.sh:43`, the loop tests `SECONDS` before
+`alive` runs (including a command substitution and `cat`). At line 45 it
+reads the clock again. If the clock reaches `deadline` between these reads,
+`remaining=0`, and the upper-only clamp retains `attempt=0`. The resulting
+`curl --connect-timeout 0 --max-time 0` has no request deadline. A stalled
+HTTP peer can therefore hold the runner indefinitely, just as before R3a.
+A scheduler delay or the ordinary integer-second boundary can produce this
+interleaving; it does not require a malicious server to influence the clock.
+
+Independent reproduction: the review-only Python probe sources the unchanged
+library and uses a Bash DEBUG trap to set `SECONDS=deadline` immediately
+before the remaining-time calculation. This is a **deterministically injected
+clock boundary**, not a claim that the race occurred naturally in this run.
+The peer is a real local TCP listener which accepts and sends nothing; curl
+is real and unmodified. The trace records both timeout arguments as zero,
+one connection is accepted, and the four-second watchdog is required. Only
+the probe's newly created process group is killed.
+
+**Minimal repair:** after computing remaining, break out if it is nonpositive,
+then cap a strictly positive attempt at one second. Add a boundary regression
+ensuring no curl invocation receives zero, and rerun the three lifecycle
+cases. No R1/R2 redesign or broader lifecycle rewrite is requested.
+
+### Independent passing evidence and scope
+
+- `python3 clients/call-crypto/browser/lifecycle.test.py -v`: **3/3 pass**
+  (real stalled TCP peer, TERM-ignoring child preserving exit 17, and server
+  exit 0 after mocked readiness rejected before requested teardown).
+- Additional cleanup probe: **two** real TERM-ignoring owned children,
+  original exit **17**, shell returned in **2.726 s**; both child PIDs were
+  absent **before** the reviewer's final safety cleanup. This checks that a
+  watchdog does not hide surviving children and that grace is shared.
+- Selected existing runner probes in a scratch copy: **3/3 pass** — honest
+  exit 0, early fixture crash exit 1, fixture status 3 rejected with runner
+  exit 1. These use mocked Playwright/fixture boundaries, not a browser.
+  The shared node_modules symlink is untouched. The builder's eleven passes
+  remain recorded history, not represented as eleven fresh review passes.
+- `bash -n clients/call-crypto/browser/lib.sh`: pass. Inspection confirms
+  saved failure status, cleanup-local `set +e`, shared TERM/KILL deadlines,
+  no wait on still-live children, and removal from OWNED after normal reap.
+  `stop_owned ... term` checks liveness and TERM success at the boundary;
+  `wait_page` rechecks liveness after a matching response.
+
+Reproduction and output: `2026-12-02-c2-prep-r3-review-probe.py` and
+`2026-12-02-c2-prep-r3-review-probe.log` beside this report. The script succeeds
+when it reproduces the remaining defect; its zero exit is **not** acceptance.
+The empty readiness-file and early errexit cleanup draft failures remain in
+`spikes/complete/c2-normal-trust-i2-prep.md` as development history.
+
+Rust remains uncompiled. No local carry materialization was required for
+this shell review. Host-local locked closure and the bounded compiler gates
+remain future requirements, followed by separately authorized execution.
+No Framework access, real browser, build, source repair, subagent, deployment,
+or issue/change closure was performed. Grok's CI slot and unrelated work are
+preserved. Changes elsewhere in the commit range were not re-reviewed.
+
+---
+
+## Prior review (preserved)
+
 **Verdict: finite SEND-BACK on remaining R3 process-boundary defects.**
 Reviewed `c8b09293` plus `872b3afa` against the findings recorded at
 `c8de554b` in `2026-12-02-c2-prep-source-review.md`. R1's fixture source

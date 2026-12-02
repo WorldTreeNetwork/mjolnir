@@ -1,0 +1,45 @@
+deadline-boundary watchdog: True accepted connections: 1
+++ [[ wait_page vite "$3" 1 == remaining=* ]]
++ wait_page vite http://127.0.0.1:64598/ 1
+++ [[ wait_page vite "$3" 1 == remaining=* ]]
+++ [[ local deadline remaining attempt == remaining=* ]]
++ local deadline remaining attempt
+++ [[ deadline=$((SECONDS + $3)) == remaining=* ]]
++ deadline=1
+++ [[ [ "$SECONDS" -lt "$deadline" ] == remaining=* ]]
++ '[' 0 -lt 1 ']'
+++ [[ alive "$1" == remaining=* ]]
++ alive vite
+++ [[ alive "$1" == remaining=* ]]
+++ [[ kill -0 "$(pid_of "$1")" 2> /dev/null == remaining=* ]]
++++ [[ pid_of "$1" == remaining=* ]]
+++ pid_of vite
++++ [[ pid_of "$1" == remaining=* ]]
++++ [[ cat "$P/$1.pid" == remaining=* ]]
+++ cat /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpxko4n03f/vite.pid
++ kill -0 83440
+++ [[ remaining=$((deadline - SECONDS)) == remaining=* ]]
+++ SECONDS=1
++ remaining=0
+++ [[ attempt=$remaining == remaining=* ]]
++ attempt=0
+++ [[ [ "$attempt" -le 1 ] == remaining=* ]]
++ '[' 0 -le 1 ']'
+++ [[ curl -sf --connect-timeout "$attempt" --max-time "$attempt" "$2" 2> /dev/null == remaining=* ]]
+++ [[ grep -qF "$PAGE_NEEDLE" == remaining=* ]]
++ curl -sf --connect-timeout 0 --max-time 0 http://127.0.0.1:64598/
++ grep -qF '<title>C2 product bridge proof</title>'
+
+two TERM-ignoring children: status=17, elapsed=2.726s, live-before-safety-cleanup=[]
+test_already_dead_server_zero_is_failure (__main__.Lifecycle.test_already_dead_server_zero_is_failure) ... ok
+test_stalled_http_peer (__main__.Lifecycle.test_stalled_http_peer) ... ok
+test_term_resistant_child_preserves_original_failure (__main__.Lifecycle.test_term_resistant_child_preserves_original_failure) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 4.982s
+
+OK
+PASS honest (exit 0) "reasons":[]
+PASS fixture-dies-early (exit 1) FAIL: cross exited before writing admission.txt
+PASS fixture-bad-exit (exit 1) FAIL: cross exited with status 3
+runner probes: 3 pass, 0 fail
