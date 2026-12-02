@@ -1,0 +1,150 @@
+reach over 200 seeds x 2000 steps: {"probesIssued":0,"firstAcceptance":0,"sameEpochReaccept":0,"rotation":0,"deliveries":0,"replayRefused":0,"trackStarts":0,"replacementStarts":0,"trackExhaustion":0,"retryStarts":0,"overflowFull":0,"reconcileComplete":0,"lateReportsFenced":0,"staleRefused":0,"junkRefused":0}
+✖ lifecycle-directed randomized invariants (seeds 1-20 x 2000 steps) (2.759334ms)
+✖ lifecycle-directed randomized invariants (seeds 21-40 x 2000 steps) (1.401709ms)
+✖ lifecycle-directed randomized invariants (seeds 41-60 x 2000 steps) (2.475916ms)
+✖ lifecycle-directed randomized invariants (seeds 61-80 x 2000 steps) (0.54875ms)
+✖ lifecycle-directed randomized invariants (seeds 81-100 x 2000 steps) (0.512125ms)
+✖ lifecycle-directed randomized invariants (seeds 101-120 x 2000 steps) (0.298292ms)
+✖ lifecycle-directed randomized invariants (seeds 121-140 x 2000 steps) (0.414709ms)
+✖ lifecycle-directed randomized invariants (seeds 141-160 x 2000 steps) (0.212458ms)
+✖ lifecycle-directed randomized invariants (seeds 161-180 x 2000 steps) (3.135541ms)
+✖ lifecycle-directed randomized invariants (seeds 181-200 x 2000 steps) (0.965084ms)
+✔ reach counters (printed) (0.480583ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 1
+ℹ fail 10
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 103.424917
+
+✖ failing tests:
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:630:3
+✖ lifecycle-directed randomized invariants (seeds 1-20 x 2000 steps) (2.759334ms)
+  Error: seed 1 step 14 trackFailure: Missing expected exception (TypeError).
+      at fail (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:216:13)
+      at run (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:536:47)
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:632:47)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.start (node:internal/test_runner/test:1242:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17)
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:630:3
+✖ lifecycle-directed randomized invariants (seeds 21-40 x 2000 steps) (1.401709ms)
+  Error: seed 21 step 81 trackFailure: Missing expected exception (TypeError).
+      at fail (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:216:13)
+      at run (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:536:47)
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:632:47)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:630:3
+✖ lifecycle-directed randomized invariants (seeds 41-60 x 2000 steps) (2.475916ms)
+  Error: seed 41 step 136 trackFailure: Missing expected exception (TypeError).
+      at fail (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:216:13)
+      at run (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:536:47)
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:632:47)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:630:3
+✖ lifecycle-directed randomized invariants (seeds 61-80 x 2000 steps) (0.54875ms)
+  Error: seed 61 step 14 trackFailure: Missing expected exception (TypeError).
+      at fail (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:216:13)
+      at run (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:536:47)
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:632:47)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:630:3
+✖ lifecycle-directed randomized invariants (seeds 81-100 x 2000 steps) (0.512125ms)
+  Error: seed 81 step 31 trackFailure: Missing expected exception (TypeError).
+      at fail (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:216:13)
+      at run (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:536:47)
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:632:47)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:630:3
+✖ lifecycle-directed randomized invariants (seeds 101-120 x 2000 steps) (0.298292ms)
+  Error: seed 101 step 16 trackFailure: Missing expected exception (TypeError).
+      at fail (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:216:13)
+      at run (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:536:47)
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:632:47)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:630:3
+✖ lifecycle-directed randomized invariants (seeds 121-140 x 2000 steps) (0.414709ms)
+  Error: seed 121 step 30 trackFailure: Missing expected exception (TypeError).
+      at fail (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:216:13)
+      at run (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:536:47)
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:632:47)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:630:3
+✖ lifecycle-directed randomized invariants (seeds 141-160 x 2000 steps) (0.212458ms)
+  Error: seed 141 step 10 trackFailure: Missing expected exception (TypeError).
+      at fail (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:216:13)
+      at run (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:536:47)
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:632:47)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:630:3
+✖ lifecycle-directed randomized invariants (seeds 161-180 x 2000 steps) (3.135541ms)
+  Error: seed 161 step 40 trackFailure: Missing expected exception (TypeError).
+      at fail (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:216:13)
+      at run (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:536:47)
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:632:47)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:630:3
+✖ lifecycle-directed randomized invariants (seeds 181-200 x 2000 steps) (0.965084ms)
+  Error: seed 181 step 67 trackFailure: Missing expected exception (TypeError).
+      at fail (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:216:13)
+      at run (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:536:47)
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.random.test.ts:632:47)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)

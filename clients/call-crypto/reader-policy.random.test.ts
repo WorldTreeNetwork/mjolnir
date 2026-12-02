@@ -172,6 +172,13 @@ export function run(seed: number, counters: Counters): void {
   // Start `n` on the current session at `now`, checking the policy's answer against the model.
   const startTrack = (n: string, expect: (c: boolean, m: string) => void) => {
     const nm = names.get(n);
+    if (nm?.grant === "resubscribe") {
+      // A transport may delay the granted start. Charge its actual start time.
+      now += 1 + int(5000);
+      const before = JSON.stringify(p.inspect(), bigintSafe);
+      assert.throws(() => p.track(session!.sub, n, 120n), TypeError);
+      expect(JSON.stringify(p.inspect(), bigintSafe) === before, "missing charged-start clock mutated state");
+    }
     const res = p.track(session!.sub, n, n === "catalog.json" ? 0n : 120n, undefined, now);
     if (nm?.handle && modelCurrent(nm.handle)) {
       expect((res as any).kind === "live", `healthy track restarted: ${JSON.stringify(res)}`);
@@ -392,7 +399,7 @@ export function run(seed: number, counters: Counters): void {
           }
           // a stale repeat of the same failure must be ignored
           const old = [...handles].reverse().find((h) => !modelCurrent(h));
-          if (old) expect(noChange("stale track failure", () => p.trackFailure(old, now)).kind === "ignored", "stale track failure acted");
+          if (old) expect(noChange("stale track failure", () => p.trackFailure(old, now + 1000)).kind === "ignored", "stale track failure acted");
           // storm: replace at once and fail again, as a flapping subscription would
           const n = [...names.entries()].find(([, m]) => m === nm)![0];
           for (let k = 0; k < 8 && nm.grant === "resubscribe" && chance(0.75); k++) {

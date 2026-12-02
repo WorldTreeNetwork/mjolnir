@@ -257,24 +257,27 @@ export class InstancePolicy {
   #incomplete = false;
   #now = 0;
   constructor(scope?: Scope, publishingEpoch?: string) {
-    // Absent scope is `undefined` only; a present one has exactly the declared primitive types.
+    // Read each field once: accessors cannot change a validated value during copying.
+    if (scope !== undefined && (typeof scope !== "object" || scope === null))
+      throw new TypeError("invalid profile/credential scope");
+    const captured = scope === undefined ? undefined : {
+      profile: scope.profile, kid: scope.kid, label: scope.label, opaque: scope.opaque,
+    };
     if (
-      scope !== undefined &&
-      (typeof scope !== "object" ||
-        scope === null ||
-        scope.profile !== "moq-e2ee-01-wip" ||
-        typeof scope.kid !== "number" ||
-        !Number.isSafeInteger(scope.kid) ||
-        scope.kid < 0 ||
-        typeof scope.label !== "string" ||
-        !LABEL.test(scope.label) ||
-        typeof scope.opaque !== "string" ||
-        !OPAQUE.test(scope.opaque))
+      captured !== undefined &&
+      (captured.profile !== "moq-e2ee-01-wip" ||
+        typeof captured.kid !== "number" ||
+        !Number.isSafeInteger(captured.kid) ||
+        captured.kid < 0 ||
+        typeof captured.label !== "string" ||
+        !LABEL.test(captured.label) ||
+        typeof captured.opaque !== "string" ||
+        !OPAQUE.test(captured.opaque))
     )
       throw new TypeError("invalid profile/credential scope");
     if (publishingEpoch !== undefined && !validEpoch(publishingEpoch))
       throw new TypeError("invalid publishing epoch");
-    this.scope = scope && Object.freeze({ ...scope });
+    this.scope = captured && Object.freeze(captured);
     this.#own = publishingEpoch;
   }
   get #accepted(): string | undefined {
@@ -745,12 +748,12 @@ export class InstancePolicy {
    * the replacement a `resubscribe` result allowed (charged once, at this start, at the policy's
    * current time). Returns the handle for that one subscription or a refusal: `stale` if `sub` is
    * not the accepted session; `live` if the name already has a current subscription; `retry_wait`
-   * after exhaustion (use `retryTrack`); `track_limit`. A new session starts a name without a
+   * after exhaustion (use `retryTrack`, even if its reported time has already passed); `track_limit`. A new session starts a name without a
    * pending grant for free; a pending `resubscribe` is consumed and charged in any session.
    * `window` and `mirror` are fixed when the name is first seen and kept for the mark's life;
    * compare `handle.window` to report a `metadata_difference`. Pass `now`, the time the
-   * subscription actually starts, so a charged replacement is stamped then; without it the start
-   * is stamped at the last clocked call. The clock moves only when a handle is issued.
+   * subscription actually starts. A charged replacement requires it and throws if omitted.
+   * An uncharged first start may omit it. The clock moves only when a handle is issued.
    */
   track(
     sub: Subscription,
@@ -788,6 +791,8 @@ export class InstancePolicy {
         reason: "retry_wait",
         retryAt: state.blockedUntil,
       });
+    if (state.grant === "resubscribe" && now === undefined)
+      throw new TypeError("charged track start requires now");
     if (now !== undefined) this.tick(now);
     return this.#start(sub, name, state, state.grant === "resubscribe");
   }

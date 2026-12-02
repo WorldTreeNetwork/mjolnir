@@ -42,7 +42,7 @@ const frame = (g: any, group: bigint, index = 0, authenticated = true) =>
   g.frame({ group, index, authenticated });
 // track(session, ...) returns the handle of one track subscription, or a track-scoped refusal.
 function tracker(p: any, s: any, name: string, window = 120n, mirror?: unknown): TrackHandle {
-  const t = p.track(s, name, window, mirror);
+  const t = p.track(s, name, window, mirror, p.inspect().now);
   assert(t instanceof TrackHandle, `track ${name} refused: ${JSON.stringify(t)}`);
   return t;
 }
@@ -1594,3 +1594,44 @@ const rows: [string, () => void][] = [
   ],
 ];
 for (const [name, run] of rows) test(name, run);
+
+// Review check 4: delayed replacement starts cannot borrow the last clock value.
+test("G1 charged track starts require their actual time without consuming the grant on refusal", () => {
+  const p = make();
+  const s = accept(p);
+  let h = tracker(p, s, "audio");
+  const starts: number[] = [];
+  for (const now of [2, 3, 4, 5, 6]) {
+    assert.equal(p.trackFailure(h, now).kind, "resubscribe");
+    h = p.track(s, "audio", 120n, undefined, now) as TrackHandle;
+    starts.push(now);
+  }
+  assert.equal(p.trackFailure(h, 7).kind, "resubscribe");
+  const before = p.inspect();
+  assert.throws(() => p.track(s, "audio", 120n), TypeError);
+  assert.deepEqual(p.inspect(), before);
+  h = p.track(s, "audio", 120n, undefined, 50000) as TrackHandle;
+  starts.push(50000);
+  for (let now = 60003; now <= 60008; now++) {
+    const result = p.trackFailure(h, now);
+    if (result.kind === "unavailable_retryable") break;
+    assert.equal(result.kind, "resubscribe");
+    h = p.track(s, "audio", 120n, undefined, now) as TrackHandle;
+    starts.push(now);
+  }
+  assert.equal(starts.filter((now) => now > 60008 - 60000).length, 6);
+});
+
+test("G2 scope accessors are read once and the validated snapshot is frozen", () => {
+  const reads = { profile: 0, kid: 0, label: 0, opaque: 0 };
+  const supplied = Object.fromEntries(Object.entries(scope).map(([key, value]) => [key, value]));
+  for (const key of Object.keys(scope) as (keyof typeof scope)[]) {
+    Object.defineProperty(supplied, key, {
+      get() { return reads[key]++ === 0 ? scope[key] : null; },
+    });
+  }
+  const p = new InstancePolicy(supplied as typeof scope);
+  assert.deepEqual(p.scope, scope);
+  assert.deepEqual(reads, { profile: 1, kid: 1, label: 1, opaque: 1 });
+  assert(Object.isFrozen(p.scope));
+});

@@ -1,0 +1,39 @@
+✖ G1 charged track starts require their actual time without consuming the grant on refusal (1.696666ms)
+✖ G2 scope accessors are read once and the validated snapshot is frozen (0.109792ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 99.03475
+
+✖ failing tests:
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.test.ts:1599:1
+✖ G1 charged track starts require their actual time without consuming the grant on refusal (1.696666ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception (TypeError).
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.test.ts:1611:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.start (node:internal/test_runner/test:1242:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at ../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.test.ts:1625:1
+✖ G2 scope accessors are read once and the validated snapshot is frozen (0.109792ms)
+  TypeError: invalid profile/credential scope
+      at new InstancePolicy (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.ts:274:13)
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c1-review4-wg33amre/reader-policy.test.ts:1633:13)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
