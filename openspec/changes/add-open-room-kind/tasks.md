@@ -65,7 +65,7 @@ The historical R1–R4 wording above records the author's amendment. Fresh advis
 - [x] `.13` preparation and release: reconcile its contract to D4 full admission from one validated key snapshot, original root, expected invitation identity, operation checks before I/O/SDP, and expiry teardown. Test wrong owner/room/kind and response/token mismatches on join/replacement/renewal; retain key-unavailable/drain fail-closed behavior.
 - [x] Before first open issuance, `.15` client guard: `Mjolnir.Relay.RoomJoin.check/4` is an unwired reference comparison requiring a trusted full-admission result bound to the exact token. It does not authenticate tokens or prove join/replacement/renewal integration. `mjolnir-rurh.15` and `mjolnir-rurh.5` have no landing tree in this repo, so the guard is not wired to a page. That wiring is still this gate. Explicit-open on an old mint response is refused; with the expected open root it returns `:unexpected_root`. A protected ask does not accept an open root.
 - [ ] Before encrypted open, `add-call-e2ee`: reconcile versioned full-root invite/KDF context, incompatible-version refusal and same-secret cross-kind vectors in both directions. Protected-only E2EE and plaintext open do not wait for this.
-- [ ] Before open roster/accounting, `.14`/`.4`: reconcile full-root membership and usage attribution and test same-owner/name siblings. No sibling mixing; tenant-wide aggregation remains deliberate and must not permit quota evasion.
+- [x] Before open roster/accounting, `.14`/`.4`: reconcile full-root membership and usage attribution and test same-owner/name siblings. No sibling mixing; tenant-wide aggregation remains deliberate and must not permit quota evasion.
 - [ ] Before integrating TURN with open issuance, `add-turn-service`: reconcile its current unconditional configured-room `c1` response with D5. Omit open TURN credentials until explicit `c2.<owner>.<room>.<participant>` support lands; then test equal-expiry sibling inequality, delimiter/collision behavior and existing expiry limits. TURN is not MoQ admission and has no deployment grant here.
 - [ ] After implementation and readiness evidence, obtain separate controller deployment authorization and run the real-mint/live validation. Fresh advise and the path trial do not satisfy this gate.
 
@@ -89,3 +89,27 @@ controls, and participant-path non-observation. Local publisher output is not
 relay delivery or refusal. Encoded browser dials remain bounded incomplete
 results, not in-band errors. This checks the real-mint evidence review gate only;
 production, full browser, downstream and deploy gates are unchanged.
+
+## Final local gate reconciliation (2026-12-02)
+
+**ACCEPT — local fold ready**, independently reviewed at `caa77471`; see
+`reviews/2026-12-02-final-local-gate.md` for complete delta requirement coverage.
+This current note supersedes the dated missing-evidence statements above without
+rewriting their history. No fold, closure or deploy is performed here.
+
+The mixed-room box is now checked: same-owner/same-name roster test
+`open_and_protected_same_name_do_not_cross_announce` passed in the recorded
+Framework run `b6f55827` and was independently accepted at `caa77471`;
+`.11.1` is closed. Full-root metering and deliberate verified-owner aggregation
+remain accepted/folded (`c21f6833` / `4842b680`). Roster itself is folded at
+`a53cad04`. The `.13.5` reload/drain repair is also accepted and closed;
+its runner/publication evidence is not RTP continuity. Real-mint log assessment
+is accepted narrowly at `d20e30bd`; no new refusal or production claim is added.
+
+The remaining unchecked boxes are conditional handoffs: encrypted open `.9.4`,
+TURN identity `.10.1`, and separate human-authorized rollout `.13.2`. TURN D5's
+room/participant c2 form still conflicts with TURN's owner-only grammar; open
+TURN credentials stay omitted until the owner resolves it. Carry these conditions
+into any eventual fold; do not erase them or clear wider release/C2/CI gates.
+The JavaScript gateway-backed guard supplies client integration evidence;
+Elixir RoomJoin remains unwired, and Node/DOM tests are not native browser runs.
