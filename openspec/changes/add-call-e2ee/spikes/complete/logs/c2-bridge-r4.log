@@ -1,0 +1,12 @@
+# scripts/test.sh 2026-12-02T04:19:41Z (TSC=local tsc 6.0.3 from npx cache)
+pinned-deps: verified 1379 files against lock (pin 4a6f522483168ace392718d68b58a402533c897d)
+# node v26.3.0
+ℹ tests 124
+ℹ pass 124
+ℹ fail 0
+# bun 1.3.14
+ 167 pass
+ 0 fail
+Ran 167 tests across 6 files. [41.64s]
+tsc Version 6.0.3 --strict: exit 0
+exit=0

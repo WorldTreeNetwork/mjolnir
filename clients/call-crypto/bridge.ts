@@ -14,9 +14,12 @@
  * policy clocks are `performance.now()` (monotonic); the protected payload's timestamp is
  * unauthenticated and is only copied to the local mirror, never used for ordering.
  *
- * Ownership: every asynchronous task either class starts is registered and settles after
- * `retire()` / `close()`; those methods cancel synchronously and return a promise that resolves
- * once the owned tasks have settled. No report, policy call or mirror write happens after them.
+ * Ownership: every bridge-owned task (probe, read, copy, manifest write) is registered;
+ * `retire()` / `close()` cancel synchronously and return a promise that resolves once those tasks
+ * have settled. The one exception is a caller connector that ignores its abort signal: its
+ * original promise may stay outstanding (`load.connecting`), bounded to one call; a remote it
+ * yields late is closed. JavaScript cannot cancel an arbitrary promise. No report, policy call or
+ * mirror write happens after `close()`, and no seal starts after `retire()`.
  */
 import { Duration } from "@moq/clock";
 import {
@@ -57,7 +60,7 @@ const SUB: NetTrack.Subscription = { delay: { max: Duration.millis(60_000) } };
 export const BRIDGE_LIMITS = Object.freeze({
   /** Distinct semantic names one publisher generation will ever create (its claims are permanent). */
   publisherNames: 128,
-  /** Concurrent group copies per published track; the oldest is finished to admit a newer one. */
+  /** Unsettled group copies per published track (all pumps); the oldest active one is aborted to admit a newer one, else refused. */
   publisherGroupsPerTrack: 32,
   /**
    * Probe-only consuming generations per reader (the accepted epoch's is kept apart). Never
@@ -144,13 +147,17 @@ export type EncryptOptions = Readonly<{
 }>;
 
 type Copy = { local: NetGroup.Consumer; out: Group.Producer };
+/** One local subscription of a published name. `copies`: its ACTIVE copies, by group start. */
+type Pump = { sub: NetTrack.Subscriber; copies: Map<bigint, Copy> };
 /**
- * `copies`: groups being copied. `draining`: rotated-out copies whose task has not settled (an
- * aborted group's queued write settles only when the pinned serial pump reaches it). Admission
- * counts both, so asynchronous work per track is bounded even while a seal is held.
+ * A published semantic track, for the generation's life. `permits` holds every copy task of this
+ * track that has not yet SETTLED, from any pump, current or replaced: active copies, rotated-out
+ * copies and copies of a removed/replaced local track. A permit is taken before the group is
+ * allocated and released only in the copy task's `finally`, i.e. after its awaited pinned write
+ * settled (an aborted group's queued write settles only when the per-track serial pump reaches
+ * it). Admission counts `permits`, so neither rotation nor pump replacement can reset the bound.
  */
-type Pump = { sub: NetTrack.Subscriber; copies: Map<bigint, Copy>; draining: Set<Copy> };
-type Published = { out: Track.Producer; newest: bigint; pump: Pump | undefined };
+type Published = { out: Track.Producer; newest: bigint; pump: Pump | undefined; permits: Set<Copy> };
 
 /**
  * One publisher generation. Keep it across camera toggles; mint a new one for a fresh producer.
@@ -197,11 +204,19 @@ export class EncryptBridge {
   get retired(): boolean {
     return this.#retired;
   }
-  /** Diagnostics: distinct names created, live group copies, pending owned tasks. */
-  get load(): Readonly<{ names: number; copies: number; tasks: number }> {
+  /**
+   * Diagnostics: distinct names created; `copies` = unsettled copy tasks of every track (active +
+   * draining, across current and replaced pumps); `active` = copies of current pumps; `tasks` =
+   * every pending owned task.
+   */
+  get load(): Readonly<{ names: number; copies: number; active: number; tasks: number }> {
     let copies = 0;
-    for (const t of this.#tracks.values()) copies += (t.pump?.copies.size ?? 0) + (t.pump?.draining.size ?? 0);
-    return { names: this.#tracks.size, copies, tasks: this.#tasks.size };
+    let active = 0;
+    for (const t of this.#tracks.values()) {
+      copies += t.permits.size;
+      active += t.pump?.copies.size ?? 0;
+    }
+    return { names: this.#tracks.size, copies, active, tasks: this.#tasks.size };
   }
 
   /** Follow the local broadcast and start publishing. Resolves early (doing nothing) if retired. */
@@ -274,7 +289,7 @@ export class EncryptBridge {
       t = this.#tracks.get(ev.name);
       if (t) out.abort(new Error("duplicate"));
       else {
-        t = { out, newest: -1n, pump: undefined };
+        t = { out, newest: -1n, pump: undefined, permits: new Set() };
         this.#tracks.set(ev.name, t);
       }
     }
@@ -282,7 +297,7 @@ export class EncryptBridge {
     this.#publish();
     // One pump per name: a re-listing replaces the previous local subscription.
     this.#stopPump(t);
-    const pump: Pump = { sub: plain.track(ev.name).subscribe(SUB), copies: new Map(), draining: new Set() };
+    const pump: Pump = { sub: plain.track(ev.name).subscribe(SUB), copies: new Map() };
     t.pump = pump;
     this.#tasks.spawn(this.#pump(ev.name, t, pump));
   }
@@ -292,10 +307,11 @@ export class EncryptBridge {
     if (!p) return;
     t!.pump = undefined;
     p.sub.close();
+    // Removed/replaced: abort (a queued write is rejected before nonce admission). Each copy keeps
+    // its permit on the published track until its task settles.
     for (const c of p.copies.values()) {
       c.local.close();
-      c.out.finish();
-      p.draining.add(c);
+      c.out.abort(new Error("replaced"));
     }
     p.copies.clear();
   }
@@ -311,14 +327,13 @@ export class EncryptBridge {
         }
         // Bound: rotate the oldest active copy out (abort: its queued write is rejected before
         // nonce admission); if every slot is still draining, refuse this group before allocating.
-        if (pump.copies.size + pump.draining.size >= BRIDGE_LIMITS.publisherGroupsPerTrack && pump.copies.size > 0) {
+        if (t.permits.size >= BRIDGE_LIMITS.publisherGroupsPerTrack && pump.copies.size > 0) {
           const [start, oldest] = pump.copies.entries().next().value!;
           pump.copies.delete(start);
-          pump.draining.add(oldest);
           oldest.local.close();
           oldest.out.abort(new Error("rotated"));
         }
-        if (pump.copies.size + pump.draining.size >= BRIDGE_LIMITS.publisherGroupsPerTrack) {
+        if (t.permits.size >= BRIDGE_LIMITS.publisherGroupsPerTrack) {
           this.#report({ kind: "group_refused", track: name, start: g.start, error: "pending_limit" });
           g.close();
           continue;
@@ -333,8 +348,9 @@ export class EncryptBridge {
           continue;
         }
         const copy: Copy = { local: g, out };
+        t.permits.add(copy);
         pump.copies.set(g.start, copy);
-        this.#tasks.spawn(this.#copy(name, pump, copy));
+        this.#tasks.spawn(this.#copy(name, t, pump, copy));
       }
     } catch (e) {
       if (!this.#retired && t.pump === pump) this.#report({ kind: "local_track_ended", track: name, error: errName(e) });
@@ -343,7 +359,7 @@ export class EncryptBridge {
     }
   }
 
-  async #copy(name: string, pump: Pump, c: Copy): Promise<void> {
+  async #copy(name: string, t: Published, pump: Pump, c: Copy): Promise<void> {
     try {
       for (let f = await c.local.readFrame(); f; f = await c.local.readFrame()) {
         // Fence immediately before the seal is enqueued.
@@ -357,8 +373,8 @@ export class EncryptBridge {
       this.#report({ kind: "group_refused", track: name, start: c.local.start, error: errName(e) });
     } finally {
       if (pump.copies.get(c.local.start) === c) pump.copies.delete(c.local.start);
-      pump.draining.delete(c);
       c.local.close();
+      t.permits.delete(c); // released only now: the awaited pinned write has settled
     }
   }
 
@@ -488,10 +504,10 @@ export class DecryptBridge {
   /** Accepted epoch state. At most the current mark's (lower epochs are released on acceptance). */
   #epochs = new Map<string, EpochState>();
   /**
-   * Consuming generations of probed, not (yet) accepted epochs, oldest first, bounded by
-   * `BRIDGE_LIMITS.probeGenerations`. Reusing one keeps that epoch's pinned key budget across
-   * probe retries; an evicted epoch gets a fresh generation only after that many other distinct
-   * epochs were probed (at most 12 probes per rolling minute, one failed open each).
+   * Consuming generations of probed, not (yet) accepted epochs, at most
+   * `BRIDGE_LIMITS.probeGenerations`. Never evicted while reusable: an epoch's generation (and so
+   * its pinned key accounting) is kept for the policy's life and released only once the epoch is
+   * below the accepted mark; a new epoch is refused (`probe_refused`) when the cache is full.
    */
   #gens = new Map<string, Generation.Consumer>();
   #probe: { sub: Subscription; epoch: string; reader?: ProtectedReader; timer: unknown; done: boolean; abort: AbortController } | undefined;
@@ -814,8 +830,9 @@ export class DecryptBridge {
    * Apply one authenticated, validated snapshot. Every new name is admitted by C1 BEFORE any
    * metadata or mirror is allocated, so C1's 128 names per accepted instance bound this epoch's
    * metadata, mirrors and subscriptions for its whole lifetime, across any number of snapshots.
-   * A name dropped from the snapshot is parked: its transport subscription and mirror track close,
-   * its C1 handle, mark and mirror state remain; listing it again re-opens it (rate-bounded).
+   * A name dropped from the snapshot is parked: only its transport subscription closes; its mirror
+   * track, open mirror groups, C1 handle and mark remain; listing it again re-opens it
+   * (rate-bounded per epoch).
    */
   #applySnapshot(session: Session, snap: Snapshot): void {
     const es = session.es;
@@ -1059,9 +1076,10 @@ export class DecryptBridge {
 
   /**
    * Stop reading: cancel the probe and session (every owned read rejects `cancelled`, raw
-   * subscriptions close), withdraw the local mirror and drop all retained state. No report,
-   * policy call or mirror write happens after this returns. The promise resolves true once
-   * every owned task settled. Idempotent.
+   * subscriptions close, the connector signal aborts), withdraw the local mirror and drop all
+   * retained state. No report, policy call or mirror write happens after this returns. The
+   * promise resolves true once every bridge-owned task settled; an uncooperative connector's
+   * original promise may remain outstanding (`load.connecting`, at most one). Idempotent.
    */
   close(): Promise<boolean> {
     if (!this.#closed) {

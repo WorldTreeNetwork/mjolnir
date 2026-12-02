@@ -164,3 +164,7 @@ replacements behind held encryption retain 83 tasks while copies reports zero.
 Add the inverse regression and align stale ownership/parking/cache comments.
 Node124/Bun165/strictTS pass. C1/pins and separate real-wire/browser/I2/C5/native
 gates remain unchanged; no C2 completion or bead closure.
+
+## C2 round 4 (2026-12-02, mjolnir-rurh.9.6)
+
+Repair for 111ef5cd: media copy permits held on the published track until each copy task settles (across pump replacement); admission, retire and diagnostics count them. W5 (P1 inverse) and W5b red on 8782e100, green now; P1 fails, P2–P4 pass. Comments aligned. Evidence `c2-finding.md` round 4, `logs/c2-bridge-r4.log`, `logs/c2-r4-redgreen.log`. C2 stays open for fresh review.

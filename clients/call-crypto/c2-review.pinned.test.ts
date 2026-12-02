@@ -691,3 +691,81 @@ test("W4b media copies (active + draining) stay bounded behind a held seal", asy
   });
   await w.dec.close();
 });
+
+// ---------------------------------------------------------------- round 4 (review 111ef5cd)
+
+test("W5 (P1 inverse) track replacement behind a held seal: unsettled copies stay at the cap across pumps", { timeout: 30_000 }, async () => {
+  const w = await world({ tracks: { video: 1000 }, refreshMs: 60_000 });
+  const pub = await w.startPublisher();
+  const { b } = pub;
+  await until(() => b.snapshot.has("video"), "listed");
+  await sleep(30);
+  const cap = BRIDGE_LIMITS.publisherGroupsPerTrack;
+  let maxCopies = 0;
+  let maxTasks = 0;
+  await countingCrypto(async (c) => {
+    let release!: () => void;
+    c.gate = new Promise<void>((r) => (release = r));
+    for (let i = 0; i < 80; i++) {
+      const g = w.local.video.createGroup(BigInt(200_000 + i));
+      g.writeFrame({ payload: enc.encode("held"), timestamp: ms(200_000 + i) });
+      await sleep(5);
+      w.plain.broadcast.removeTrack("video");
+      await until(() => !b.snapshot.has("video"), "removed");
+      w.local.video = w.plain.broadcast.createTrack("video", { timescale: Time.Timescale.MILLI });
+      await until(() => b.snapshot.has("video"), "relisted");
+      maxCopies = Math.max(maxCopies, b.load.copies);
+      maxTasks = Math.max(maxTasks, b.load.tasks);
+      assert.ok(b.load.copies <= cap, `copies ${b.load.copies} at ${i}`);
+      // copies + current pump loop + listing + at most one manifest write (+1 replaced pump ending)
+      assert.ok(b.load.tasks <= cap + 4, `tasks ${b.load.tasks} at ${i}`);
+    }
+    assert.equal(maxCopies, cap, "the cap was actually reached");
+    assert.ok(w.pubEvents.some((e) => e.kind === "group_refused" && e.error === "pending_limit"), "excess refused");
+    // Release: every held/queued copy settles and its permit is returned.
+    release();
+    await until(() => b.load.copies === 0, "permits returned");
+    await until(() => b.load.tasks <= 2, `tasks drained (${b.load.tasks})`); // listing + current pump
+    // Capacity is usable again: a new group is admitted and sealed.
+    const sealsBefore = c.seals;
+    const g = w.local.video.createGroup(400_000n);
+    g.writeFrame({ payload: enc.encode("after"), timestamp: ms(400_000) });
+    g.finish();
+    await until(() => c.seals > sealsBefore, "new group sealed after capacity freed");
+    const retired = b.retire();
+    assert.equal(await retired, true);
+    assert.equal(b.load.tasks, 0);
+    assert.equal(b.load.copies, 0);
+  });
+  console.log(`W5 max copies ${maxCopies}, max tasks ${maxTasks}`);
+  await w.dec.close();
+});
+
+test("W5b retire while replaced copies are still draining: no new seal, all permits and tasks settle", async () => {
+  const w = await world({ tracks: { video: 1000 }, refreshMs: 60_000 });
+  const { b } = await w.startPublisher();
+  await until(() => b.snapshot.has("video"), "listed");
+  await sleep(30);
+  await countingCrypto(async (c) => {
+    let release!: () => void;
+    c.gate = new Promise<void>((r) => (release = r));
+    for (let i = 0; i < 10; i++) {
+      const g = w.local.video.createGroup(BigInt(300_000 + i));
+      g.writeFrame({ payload: enc.encode("held"), timestamp: ms(300_000 + i) });
+      await sleep(5);
+      w.plain.broadcast.removeTrack("video");
+      await until(() => !b.snapshot.has("video"), "removed");
+      w.local.video = w.plain.broadcast.createTrack("video", { timescale: Time.Timescale.MILLI });
+      await until(() => b.snapshot.has("video"), "relisted");
+    }
+    assert.ok(b.load.copies >= 1 && b.load.active === 0, JSON.stringify(b.load)); // all draining
+    const seals = c.seals;
+    const retired = b.retire();
+    release();
+    assert.equal(await retired, true);
+    await sleep(30);
+    assert.equal(c.seals, seals, "no seal started after retire");
+    assert.deepEqual({ copies: b.load.copies, tasks: b.load.tasks }, { copies: 0, tasks: 0 });
+  });
+  await w.dec.close();
+});

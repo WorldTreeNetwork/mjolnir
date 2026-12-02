@@ -1,0 +1,19 @@
+# Red/green for review 111ef5cd (mjolnir-rurh.9.6 round 4). bun 1.3.14
+## A. Reviewer probes P1-P4 against the REPAIRED code: P1 (asserts the defect) must FAIL; P2-P4 (assert repairs) must PASS
+P1 after 80 replacements {"names":1,"copies":32,"active":0,"tasks":35} started seals 2
+AssertionError: false == true
+(fail) P1 replaced publisher pumps hide draining writes and bypass the per-track cap [2864.69ms]
+ 3 pass
+ 1 fail
+## B. W5/W5b against REVIEWED bridge.ts 8782e100 (no shim needed): RED, with reasons
+AssertionError: tasks 37 at 33
+(fail) W5 (P1 inverse) track replacement behind a held seal: unsettled copies stay at the cap across pumps [1229.58ms]
+AssertionError: {"names":1,"copies":0,"tasks":13}
+(fail) W5b retire while replaced copies are still draining: no new seal, all permits and tasks settle [399.80ms]
+ 0 pass
+ 2 fail
+Reasons: W5 on 8782e100 exceeds the task bound (37 pending tasks at replacement 33, still growing: each replacement resets the per-pump counters). W5b on 8782e100: load reports copies 0 while 13 tasks are pending (the hidden draining work). A: P1 now sees copies 32 / tasks 35 (cap reached, bounded), so its defect assertion (copies 0, tasks >= 80) fails.
+## C. Same against the repaired code: GREEN
+W5 max copies 32, max tasks 35
+ 2 pass
+ 0 fail

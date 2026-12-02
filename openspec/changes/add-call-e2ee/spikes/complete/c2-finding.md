@@ -246,3 +246,47 @@ F5). Evidence:
   pump. The oldest active copy is aborted to make room, and if every slot is
   draining the group is refused (`pending_limit`). W4b: 100 paced groups
   behind a held seal leave copies ≤32 and tasks ≤36, with one seal.
+
+## Round 4: repair for re-review 111ef5cd (mjolnir-rurh.9.6)
+
+The only change is the media pending-work accounting in `EncryptBridge`,
+plus comment corrections. C1, the manifest code, the owned reader, the pins
+and the accepted key-cache, mirror and connector code are unchanged.
+Evidence: `logs/c2-bridge-r4.log` (node 124/124, bun 167/167, tsc 6.0.3
+strict 0) and `logs/c2-r4-redgreen.log`.
+
+**Cross-pump accounting.** Copy capacity now belongs to the published semantic
+track for the generation's life, as `Published.permits`, not to a pump.
+- **Taking a permit.** A copy takes its permit before its protected group is
+  allocated.
+- **Releasing it.** The permit is released only in the copy task's `finally`,
+  after its awaited pinned write has settled. It is not released when the copy
+  is removed from a Map.
+- **Replacement.** On removal or replacement, the old pump's copies are
+  aborted, so a queued write is rejected before nonce admission, and they keep
+  their permits until they settle.
+- **Admission.** Admission counts all permits. It aborts the oldest active
+  copy of the current pump to make room; if every permit is still draining,
+  the group is refused (`pending_limit`).
+- **Retire** aborts every track, so no seal starts, and awaits every copy task.
+
+`load.copies` now reports all unsettled copies across current and replaced
+pumps, and `load.active` reports the current pump's copies.
+
+**Regressions.**
+- **W5 (inverse of P1).** 80 replacements behind a held seal: copies reach
+  exactly 32 and never exceed it, tasks peak at 35 (≤ cap + 4), and excess
+  groups are refused. After release, permits return to 0 and tasks to ≤2, and
+  a new group is admitted and sealed.
+- **W5b.** Retire while only replaced copies are draining: no new seal, and
+  copies and tasks reach 0.
+- **Red on 8782e100.** W5 had 37 tasks at replacement 33, still growing. W5b
+  had `load` reporting 0 copies with 13 tasks pending.
+- **Reviewer probes.** P1 now fails (32 copies, 35 tasks). P2–P4 pass.
+
+**Comments corrected** as the review asked:
+- the file header now states the precise ownership/close contract, including
+  the one tolerated uncooperative connector promise;
+- `#gens` describes non-evicting retention;
+- `#applySnapshot` and `close()` describe transport-only parking and the
+  `connecting` exception.
