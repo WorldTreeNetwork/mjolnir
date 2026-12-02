@@ -1,0 +1,14 @@
+29 |  constructor(private p:any,private slot:Slot,private owner:OwnedTrack){}
+30 |  async read():Promise<{index:number,timestamp:any,plaintext:Uint8Array}|undefined>{
+31 |   if(this.#closed)throw new Error('closed');if(this.#busy)throw new Error('busy');
+32 |   this.#busy=true;const gen=this.#gen;this.slot.count=0;this.slot.index=undefined;
+33 |   try{const f=await this.p.readFrame();
+34 |    if(gen!==this.#gen||this.#closed)throw new Error('cancelled');
+                                                   ^
+error: cancelled
+      at read (/private/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/idx/owned-reader.ts:34:47)
+{"pin":"moq 4a6f522483168ace392718d68b58a402533c897d","internalCalls":0,"full":[0,1,2,3,4],"resumed":[2,3,4],"interleaved":"A0,B2 then A1,B3; overlapping same-group read busy, no frame consumed","cancelWait":{"e":"cancelled"},"authFail":"authentication, no tuple","doubleRead":"fail-closed","cap":"2 live, third refused; concurrent recvGroup busy","resubscribe":"same consuming generation; raw re-offer from 0 is C1 policy refusal of <=1, not adapter renumbering"}
+OWNED-READER PASS
+
+Bun v1.3.14 (macOS arm64)
+exit=1

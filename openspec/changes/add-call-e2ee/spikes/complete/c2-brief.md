@@ -62,3 +62,35 @@ no plaintext origin/stats/echo reaches the relay. N3 stays with C4.
 
 READY FOR FRESH ARCHITECTURE ADVISE on item 3 (contract sentence) and item 1
 (accept the tap as the pinned adapter hook). Bridge implementation not started.
+
+## Round 2 (send-back 2f0c590d, mjolnir-rurh.9.5)
+
+R1 adopted verbatim as the C2 adapter contract (review's "Minimal boundary"
+block): adapter exclusively owns raw subscriber and protected consumers; one
+observation slot per protected group, at most one in-flight read (overlap →
+`busy`, no queue, slot untouched); serialized `recvGroup` pairs exactly one raw
+slot to each protected group (else `association`, fail closed); live-consumer
+cap 128/track (excess refused, marks kept); exactly one underlying read per
+successful frame and index in 0..2^32-1 (else `fail-closed`); close bumps a
+generation before releasing handles, so late completions reject `cancelled`;
+no global/subscriber-wide last index. C2 still fences with the C1
+subscription/track handle before deliver/mirror commit. The `c2-index-tap.ts`
+shared-Tap shape is superseded.
+
+Repro `c2-owned-reader.ts`, `logs/c2-owned-reader.log` (pinned 4a6f522, 0
+`@internal`): full 0..4; resume 2..4; interleaved groups A0/B2 then A1/B3
+(review probe case fixed); same-group overlap `busy` with no frame consumed;
+cancel while raw read waits → `cancelled`, late frame not exposed, slot
+released; renumbering transport → `authentication`, no tuple; double-read pin
+mutant → `fail-closed`; cap 2 refuses third; concurrent `recvGroup` → `busy`;
+close + resubscribe on the same consuming generation. Not yet covered (C2
+implementation tests per review): cancel after observation / during decrypt
+separately, network/identity/oversize/exhaustion, same-start reoffer,
+policy-refused frames, manifest N1 cases. Bun prints the expected `cancelled`
+rejection stack once; process exit is recorded in the log line below.
+
+R2: the N2 sentence is now normative in spec group-order requirement and
+repeated in design D6 and ADR 0017. N1 wording per review stands as a C2
+acceptance requirement (index ≠ 0 never applies a snapshot, incl. resume;
+reoffers cannot reset; valid index-0 applies without waiting for EOF).
+I2 stays a separate gate. Status: ready for narrow fresh diff review.
