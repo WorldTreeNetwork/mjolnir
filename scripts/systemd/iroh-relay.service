@@ -1,0 +1,17 @@
+[Unit]
+Description=WorldTree iroh relay
+After=network.target
+
+[Service]
+DynamicUser=yes
+EnvironmentFile=/etc/mjolnir/iroh-relay.env
+ExecStart=/usr/local/bin/iroh-relay --config-path=/etc/mjolnir/iroh-relay.toml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
