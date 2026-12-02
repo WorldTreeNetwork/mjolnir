@@ -8,7 +8,7 @@ description = "Mjolnir host HTTP / Iroh edge gateway"
 repository = "https://github.com/Identikey/mjolnir"
 
 [dependencies]
-mjolnir-protocol = { path = "../mjolnir_protocol" }
+mjolnir-protocol = { path = "../mjolnir_protocol", features = ["iroh"] }
 iroh = "1.0"
 z32 = "1.3"
 dashmap = "6"

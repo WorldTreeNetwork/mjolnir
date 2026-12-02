@@ -39,3 +39,22 @@ from the running release using
 `Mjolnir.API.Certs.issue("iroh-relay.worldtree.network", domain: false)`.
 Check public HTTPS with `curl -fsS https://iroh-relay.worldtree.network/ping`
 (empty 200 response). The probe is public. To verify forwarding, connect two fresh endpoint keys and send a datagram through the relay.
+
+## Mjolnir endpoints
+
+The gateway, Iroh-enabled guest agent and `mj` Iroh shell and TCP proxy
+use WorldTree first. If the handshake fails to complete for three seconds
+at startup or after a disconnect, the same endpoint switches to n0's
+production relay map. Each new endpoint tries WorldTree first again.
+Peer relay hints still describe where to reach the peer. Direct paths and
+n0 peer discovery stay enabled. The gateway starts accepting HTTPS while
+its own relay connection is coming up.
+
+Run the relay-only round trips from `native/` against the public services:
+
+```sh
+cargo test --locked -p mjolnir-protocol --features iroh --lib relay::tests -- --ignored
+```
+
+The fallback check holds a local test socket open without answering the
+handshake. It exercises n0 without interrupting the public WorldTree service.

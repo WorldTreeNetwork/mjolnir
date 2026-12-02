@@ -755,10 +755,10 @@ async fn hold_pending(holding: bool) {
 pub async fn connect_to_vm(addr: EndpointAddr, session: Option<String>) -> Result<()> {
     eprintln!("Connecting to VM...");
 
-    let endpoint = Endpoint::builder(iroh::endpoint::presets::N0)
-        .bind()
-        .await
-        .context("Failed to bind Iroh endpoint")?;
+    let (endpoint, _relay_monitor) =
+        mjolnir_protocol::relay::bind(Endpoint::builder(iroh::endpoint::presets::N0))
+            .await
+            .context("Failed to bind Iroh endpoint")?;
     endpoint.online().await;
 
     let (conn, negotiated_v2) = connect_shell(&endpoint, addr, session.as_deref()).await?;
@@ -1430,10 +1430,10 @@ pub async fn cmd_proxy(
 ) -> Result<()> {
     let addr = resolve_addr(ticket, relay, ips)?;
 
-    let endpoint = Endpoint::builder(iroh::endpoint::presets::N0)
-        .bind()
-        .await
-        .context("Failed to bind Iroh endpoint")?;
+    let (endpoint, _relay_monitor) =
+        mjolnir_protocol::relay::bind(Endpoint::builder(iroh::endpoint::presets::N0))
+            .await
+            .context("Failed to bind Iroh endpoint")?;
     endpoint.online().await;
 
     let conn = endpoint

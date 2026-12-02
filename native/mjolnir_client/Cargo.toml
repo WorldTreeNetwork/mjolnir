@@ -8,7 +8,7 @@ description = "mj / mjolnir CLI — consumer client for a Mjolnir host"
 repository = "https://github.com/Identikey/mjolnir"
 
 [dependencies]
-mjolnir-protocol = { path = "../mjolnir_protocol" }
+mjolnir-protocol = { path = "../mjolnir_protocol", features = ["iroh"] }
 mjolnir-api = { path = "../mjolnir_api" }
 iroh = "1.0"
 tokio = { version = "1", features = ["full", "signal"] }

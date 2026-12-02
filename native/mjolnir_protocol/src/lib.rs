@@ -15,6 +15,9 @@
 //! - `0x04` Hello: rows(u16 BE) + cols(u16 BE) + protocol version(u16 BE)
 //!   + optional UTF-8 tmux session name (all remaining bytes)
 
+#[cfg(feature = "iroh")]
+pub mod relay;
+
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// ALPN protocol identifier for Mjolnir shell connections.

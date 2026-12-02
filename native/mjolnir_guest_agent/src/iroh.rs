@@ -53,16 +53,15 @@ pub async fn run_iroh_server(
     );
 
     // Build endpoint
-    let endpoint = Endpoint::builder(iroh::endpoint::presets::N0)
+    let builder = Endpoint::builder(iroh::endpoint::presets::N0)
         .secret_key(secret_key)
         .alpns(vec![
             SHELL_ALPN.to_vec(),
             SHELL_ALPN_V2.to_vec(),
             TCP_FWD_ALPN.to_vec(),
             SECRET_INJECT_ALPN.to_vec(),
-        ])
-        .bind()
-        .await?;
+        ]);
+    let (endpoint, _relay_monitor) = mjolnir_protocol::relay::bind(builder).await?;
 
     info!("Iroh endpoint bound, waiting for relay connection...");
 

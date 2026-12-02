@@ -17,7 +17,7 @@ repository = "https://github.com/Identikey/mjolnir"
 [features]
 default = ["full"]
 full = ["dep:once_cell", "dep:strip-ansi-escapes", "dep:anyhow", "dep:zeroize"]
-iroh = ["dep:iroh", "dep:futures-lite", "dep:rand"]
+iroh = ["mjolnir-protocol/iroh", "dep:iroh", "dep:futures-lite", "dep:rand"]
 boot = []
 
 [dependencies]

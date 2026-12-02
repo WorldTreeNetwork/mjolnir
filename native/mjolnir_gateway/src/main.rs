@@ -1749,11 +1749,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ── Iroh endpoint + pool ──────────────────────────────────────────────────
     info!("Starting Iroh endpoint...");
-    let endpoint = Endpoint::builder(iroh::endpoint::presets::N0)
-        .bind()
-        .await?;
-    endpoint.online().await;
-    info!("Iroh endpoint ready");
+    let (endpoint, _relay_monitor) =
+        mjolnir_protocol::relay::bind(Endpoint::builder(iroh::endpoint::presets::N0)).await?;
+    // The preferred relay is served by this gateway. Accept HTTPS before rendezvous.
+    info!("Iroh endpoint bound");
 
     let pool = Arc::new(ConnectionPool::new(loaded.pool_ttl(), loaded.pool_max));
 
