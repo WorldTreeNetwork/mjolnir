@@ -895,6 +895,20 @@ that key. Living spec
 [`relay-room-auth`](../openspec/specs/relay-room-auth/spec.md)
 (`add-relay-room-auth` folded 2026-11-23).
 
+A room's kind is its signed root, not a claim. Protected is
+`t/<owner>/<room>`. Open is `t/<owner>/~open/<room>`, where `~open` is a
+literal segment that the room alphabet cannot spell. The mint reads
+`kind` only from the JSON body, always returns `kind` and `root`, and
+keeps no room-kind record. The same display name under both kinds is two
+rooms. The relay admits both as ordinary tenant paths. A wide `t/<owner>`
+grant spans both, so consumers that need the kind classify the verified
+root as exactly `open`, `protected` or `invalid` (`Mjolnir.Relay.RoomClass`), and the
+WebRTC edge admits only `open`. Encrypted open and open-room TURN stay
+behind their own gates. Local only, not deployed. ADR
+[`0019`](decisions/0019-room-kind.md), living spec
+[`relay-room-auth`](../openspec/specs/relay-room-auth/spec.md)
+(`add-open-room-kind` folded 2026-12-02).
+
 Relay tenant limits and metering are per owner, the owner segment of the
 verified room root; open and protected rooms share one budget. Both the
 mint and the relay keep their own in-memory owner book (at most 4096

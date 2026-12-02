@@ -113,3 +113,17 @@ TURN credentials stay omitted until the owner resolves it. Carry these condition
 into any eventual fold; do not erase them or clear wider release/C2/CI gates.
 The JavaScript gateway-backed guard supplies client integration evidence;
 Elixir RoomJoin remains unwired, and Node/DOM tests are not native browser runs.
+
+## Fold (2026-12-02)
+
+Folded into the living specs `openspec/specs/relay-room-auth/spec.md` and
+`openspec/specs/edge-relay/spec.md`. MODIFIED: the mint requirement, the
+room-path requirement and the token-profile requirement. ADDED: the
+classifier. Carried verbatim. `fold_base.py check` found no stale and no
+unstamped rows. The only scope is local plaintext open. The three unchecked
+boxes above stay unchecked. They are conditional handoffs, and the living
+`relay-room-auth` fold notes record them: `.9.4` encrypted open, `.10.1`
+TURN identity (the D5 `c2.<owner>.<room>.<participant>` grammar conflicts
+with TURN's owner-only grammar; open TURN credentials stay omitted), and
+`.13.2` the human-gated controller rollout. No bead is closed, and nothing
+is deployed, enabled or published.

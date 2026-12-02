@@ -1,6 +1,18 @@
 # add-open-room-kind
 
-> **ACTIVE BUILD**
+> **ACTIVE BUILD — local plaintext open folded 2026-12-02; conditional gates open**
+>
+> Fold reconciliation (2026-12-02). The 2026-12-01 status paragraph below is
+> stale and kept as history. Its open items are now settled locally: the
+> real-mint logs review is `d20e30bd`, the same-owner, same-name roster row
+> passed at `b6f55827`, and `.11.1` was accepted at `caa77471` and closed. The
+> final local gate verdict is ACCEPT, recorded in `65e182c6`
+> (`reviews/2026-12-02-final-local-gate.md`). Living specs:
+> `openspec/specs/relay-room-auth/spec.md` and `openspec/specs/edge-relay/spec.md`.
+> Still open, not done and not folded away: encrypted open (`.9.4`), TURN
+> identity and grammar reconciliation (`.10.1`), and the separately
+> human-authorized controller rollout and production validation (`.13.2`).
+> Nothing is deployed, enabled or published. `.11` is not closed by this fold.
 
 Node `mjolnir-rurh.11` (open-room-kind), parent `mjolnir-rurh` (platform-calls). Rigor: architecture (auth, token protocol, touches the live mint). Group: human-gate + review-pair. Blocks `mjolnir-rurh.13` (webrtc-edge).
 

@@ -118,3 +118,9 @@ Hard-won facts from folded changes. One dated line each.
 - **2026-12-01 / add-edge-roster:** The member cap does not imply the byte cap: 64 maximum escaped suffixes are `64 * 8194 + 65 = 524481` bytes against a 512 KiB snapshot limit, so both are checked during collection, before status 200.
 
 - **2026-12-01 / add-edge-roster:** An ignored browser test (`tests/roster_browse.rs`) loaded its driver from the active change directory, so the fold had to repoint it at the archive. Same lesson as relay-metering: grep `native` for `openspec/changes/<id>` before archiving.
+
+- **2026-12-02 / add-open-room-kind:** `fold_base.py` came back clean even though `relay-metering` had folded owner-quota gates into the same mint path in between. Metering wrote new requirements in its own capability and did not MODIFY the mint block, so the room-kind refusal order went in as pasted. It must be read together with metering's later 429/503 gates. A clean base check means the block text is unchanged. It does not mean the behaviour is unchanged.
+
+- **2026-12-02 / add-open-room-kind:** Another active change, `add-turn-service`, linked this change's `design.md:55` by its full path. Archiving would have broken that link. Before archiving, grep the other active changes as well as `native`/`lib` for `changes/<id>`. Line-number pointers survive only if the fold appends to the files they name rather than inserting into them.
+
+- **2026-12-02 / add-open-room-kind:** The proposal's 2026-12-01 status paragraph still listed open items that later reviews had closed (`d20e30bd`, `caa77471`). Banners go stale between the final gate and the fold. Reconcile from the latest accepted gate record. Do not trust the banner prose.

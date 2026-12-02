@@ -35,6 +35,70 @@ Notes on this fold:
   to `add-browser-call-client` (`mjolnir-rurh.5`). The measured gap is
   in the expiry requirement below.
 
+Room kind folded from
+[`add-open-room-kind`](../../changes/archive/2026-12-02-add-open-room-kind/proposal.md)
+on 2026-12-02 (MODIFIED: the mint requirement and the room-path
+requirement; ADDED: the verified-root classifier). Decision: ADR
+[`0019`](../../../docs/decisions/0019-room-kind.md), revision 3 (path).
+Accepted basis: contract `82078ec7` (accept `07788842`), mint and
+classifier code `54e751c6` (review `9c83d1ad`), real-mint log review
+`d20e30bd`, final local gate at `caa77471` recorded in `65e182c6`
+(archived `reviews/2026-12-02-final-local-gate.md`).
+
+Notes on this fold:
+
+- **Local plaintext open only. Not deployed.** The "live on production"
+  line above is the 2026-11-23 mint. This fold does not say the
+  production controller signs open roots. Nothing was deployed, enabled
+  or published. The controller rollout, its rollback and the
+  production real-mint isolation, media and expiry check stay a separate
+  human-authorized gate (`mjolnir-rurh.13.2`).
+- **Read the refusal order with
+  [`relay-metering`](../relay-metering/spec.md).** The order in the
+  mint requirement is the room-kind paste and does not list the owner
+  quota gates. When `MJOLNIR_RELAY_LIMITS=true`, metering adds 429/503
+  outcomes after owner resolution and before key work. Open and
+  protected mints share one owner budget. Metering is off by default.
+  Both texts stand.
+- **Two identities per display name.** `t/<owner>/<room>` and
+  `t/<owner>/~open/<room>` are different rooms. A wide root
+  (`t/<owner>` or broader) can still span both on the relay. The
+  classifier is not authentication and does not narrow the relay
+  grammar. The WebRTC edge (`webrtc-edge`, `add-webrtc-edge`) refuses
+  everything except `open`.
+- **Accepted residual.** The relay admits a protected publish token into
+  its protected room whoever presents it. A buggy edge holding one can
+  publish plaintext there. No authenticated edge identity exists.
+- **Transport evidence bounds.** WebTransport cross-root is
+  `unauthorized`. Iroh cross-root is bounded non-delivery beside live
+  positives, not a refusal string. Participant confinement is
+  receiver-side non-observation. Encoded browser dials were bounded
+  incomplete results. Local publisher byte counts are not relay
+  delivery.
+- **Client guard.** The page's `compareAdmission`
+  (`native/mjolnir_room/src/room.js`, accepted `0df60bee`) is the
+  integrated fail-closed guard, tested under Node and DOM doubles, not a
+  native browser. `Mjolnir.Relay.RoomJoin.check/4` stays an unwired
+  reference seam.
+- **Conditional future requirements, not contract here.** These carry
+  over from design D5. They are preconditions owned by other changes.
+  This spec adds no SHALL for them:
+  - Encrypted open waits for a versioned full-root invite and KDF
+    binding, refusal of incompatible versions, and same-secret
+    cross-kind vectors in both directions (`add-call-e2ee`,
+    `mjolnir-rurh.9.4`). Protected-only E2EE and plaintext open do not
+    wait for it.
+  - An open room gets no TURN username. D5 proposed
+    `c2.<owner>.<room>.<participant>`. That conflicts with the TURN
+    owner-only `<unix>:<class>.<owner>` decision, where `c2` is
+    reserved and not minted. Resolving the conflict belongs to TURN
+    (`add-turn-service`, ADR 0018, `mjolnir-rurh.10.1`). This fold picks
+    no grammar.
+  - Roster and metering key by full root. Both are already folded
+    (`webrtc-edge` `a53cad04`, `relay-metering` `4842b680`). The
+    same-owner, same-name roster row is
+    `open_and_protected_same_name_do_not_cross_announce`.
+
 ## Purpose
 
 The controller API mints a moq-auth relay token for one participant
@@ -67,26 +131,65 @@ The Mjolnir API SHALL mint a moq-auth JWT for one participant label in one room.
 
 The owner SHALL be the caller's verified `sub`, resolved as `Mjolnir.Deploy.Owner.resolve/2` resolves a non-operator, so `x-owner-id` is ignored. A canonical base58 `sub` SHALL be used as-is. A legacy 64-hex `sub` SHALL be re-encoded to canonical base58. Any other `sub` SHALL be refused with 403 before a signature. A body field `owner_id` SHALL be ignored. A user who sends another owner's id in the header SHALL NOT receive a token rooted at that other owner.
 
+The room's kind SHALL come from the JSON body field `kind` and from nowhere else. `kind` SHALL be the string `open` or the string `protected`. An omitted `kind` means `protected`. `null`, any other string (compared exactly, not trimmed or case-folded), a number, a boolean, a list and an object SHALL be 400 `bad_kind` before a signature. A header (including `x-room-kind`), a query parameter, and the path SHALL NOT set or change the kind, including when they disagree with the body.
+
 The signing key SHALL be read from `/var/lib/mjolnir/relay-mint/current.jwk` on every mint. The file and its directory SHALL be root-owned. The directory SHALL NOT be writable by group or other. The file SHALL NOT be readable or writable by group or other. A failed check SHALL be 503 and SHALL NOT sign. Enabled, host, and the token ceiling SHALL be read from `/etc/mjolnir-relay/relay.env` on every mint, not from the controller environment. A missing env file, a missing key, `MJOLNIR_RELAY_ENABLED` other than `true`, or an unset `MJOLNIR_RELAY_HOST` SHALL be 503 and SHALL NOT sign. The ceiling SHALL be `MJOLNIR_RELAY_TOKEN_MAX_TTL` in that file, or 3600 when the line is absent. A ceiling line that is not a positive integer SHALL be 503 and SHALL NOT sign.
 
-The token SHALL be EdDSA, SHALL carry the signing key's `kid`, SHALL set integer `iat` and `exp`, SHALL set a `jti` of 22 base64url characters, and SHALL NOT set `aud` or any claim outside the moq-auth set `root`, `publish`, `subscribe`, `exp`, `iat`, `nbf`, `jti`, `iss`, `sub`. The default life SHALL be the lower of the ceiling and 3600 seconds. An omitted `ttl` means that default. Resubscribe-on-announce in the client is a precondition for a call longer than one token, and for returning to a short default. `ttl` SHALL be a JSON integer in the body. It SHALL be honored when it is greater than zero and at most the ceiling. `0`, a negative, a value above the ceiling, a string, and a float SHALL be 400 before a signature. The response SHALL be JSON with keys `token`, `expires`, `root`, `publish`, `subscribe`, and `relay_host`, and SHALL set `Cache-Control: no-store`. It SHALL NOT contain a private key. The mint SHALL log the caller's `sub`, the owner, the room, the participant label, the `jti`, and `exp`, and SHALL NOT log the token.
+The token SHALL be EdDSA, SHALL carry the signing key's `kid`, SHALL set integer `iat` and `exp`, SHALL set a `jti` of 22 base64url characters, and SHALL NOT set `aud`, `kind`, or any claim outside the moq-auth set `root`, `publish`, `subscribe`, `exp`, `iat`, `nbf`, `jti`, `iss`, `sub`. A protected room SHALL be rooted at `t/<owner>/<room>`. An open room SHALL be rooted at `t/<owner>/~open/<room>`, where `~open` is one literal path segment. The default life SHALL be the lower of the ceiling and 3600 seconds. An omitted `ttl` means that default. `ttl` SHALL be a JSON integer in the body. It SHALL be honored when it is greater than zero and at most the ceiling. `0`, a negative, a value above the ceiling, a string, and a float SHALL be 400 before a signature. The response SHALL be JSON with keys `token`, `expires`, `root`, `publish`, `subscribe`, `relay_host`, and `kind`, and SHALL set `Cache-Control: no-store`. `kind` SHALL be `open` or `protected` and SHALL always be present. `root` SHALL be the root in the token. The response SHALL NOT contain a private key. The mint SHALL log the caller's `sub`, the owner, the room, the validated kind, the participant label, the `jti`, and `exp`, and SHALL NOT log the token or the raw request value of `kind`.
+
+An open mint and a protected mint for the same owner and room name SHALL both succeed. They SHALL sign different roots. The mint SHALL NOT consult or write a room-kind record.
 
 The owner check SHALL NOT trim. Legacy hex SHALL match `\A[0-9a-f]{64}\z`. The `sub` SHALL equal its canonical re-encode. A sites token is refused with 403 before a signature. A capability principal and a ceremony principal do not reach this route: the auth plug answers 401. The mint module, if those principals are passed in, returns 403.
 
-The checks run in this order, and the first failure answers: scope `relay:join` (403 `insufficient_scope`), user principal (403 `forbidden`), room and participant segments (400 `bad_segment`), `ttl` type (400 `bad_ttl`), env file, ceiling line, enabled and host (503 `relay_unavailable`), `ttl` range (400 `bad_ttl`), owner (403 `forbidden`), key file mode and key (503 `relay_unavailable`). A `sub` that is not an owner therefore gets 503 while the relay is not configured.
+The checks run in this order, and the first failure answers: scope `relay:join` (403 `insufficient_scope`), user principal (403 `forbidden`), room and participant segments (400 `bad_segment`), `ttl` type (400 `bad_ttl`), `kind` (400 `bad_kind`), env file, ceiling line, enabled and host (503 `relay_unavailable`), `ttl` range (400 `bad_ttl`), owner (403 `forbidden`), key file mode and key (503 `relay_unavailable`). A `sub` that is not an owner therefore gets 503 while the relay is not configured. A bad `kind` gets 400 whether or not the relay is configured.
 
 #### Scenario: Authorized mint
 - GIVEN a user with `relay:join` and a canonical `sub`
-- WHEN they mint for a room and a participant whose segments match the path rule, with no `ttl`
+- WHEN they mint for a room and a participant whose segments match the path rule, with no `ttl` and no `kind`
 - THEN the response token is signed by the current mint key and carries that key's `kid`
 - AND its root is `t/<that sub>/<room>`
+- AND the token's claim names are exactly `exp`, `iat`, `jti`, `publish`, `root`, `subscribe`
+- AND the response `kind` is `protected`
 - AND its life is the lower of the ceiling and 3600 seconds (3600 when the ceiling line is absent)
 - AND `x-owner-id`, if sent, is not the owner in the root
+
+#### Scenario: Open room mint
+- GIVEN a user with `relay:join`
+- WHEN they mint for room R and label P with body `{"kind":"open"}`
+- THEN the token root is `t/<that sub>/~open/R`, publish is `P/**` and subscribe is `**`
+- AND the token's claim names are exactly `exp`, `iat`, `jti`, `publish`, `root`, `subscribe`
+- AND the response `kind` is `open`
+
+#### Scenario: Same name, two roots
+- GIVEN a user with `relay:join`
+- WHEN they mint room R with `{"kind":"open"}` and again with no `kind`
+- THEN both responses succeed
+- AND the roots are `t/<owner>/~open/R` and `t/<owner>/R`
+- AND no room-kind file is written
+
+#### Scenario: Bad kind
+- GIVEN a user with `relay:join`, with the relay configured and, separately, with the env file missing
+- WHEN they mint with `kind` set to `"Open"`, `"open "`, `""`, `null`, `1`, `true`, `["open"]` or `{}`
+- THEN the response is 400 `bad_kind` in both configurations
+- AND no token is signed
+
+#### Scenario: Kind outside the body
+- GIVEN a user with `relay:join`
+- WHEN they mint with body `{"kind":"protected"}` and header `x-room-kind: open` and query `?kind=open`, and again with no body `kind` and that header and query
+- THEN each token root is `t/<owner>/<room>` and each response `kind` is `protected`
+- AND with body `{"kind":"open"}` and header `x-room-kind: protected` and query `?kind=protected`, the root is `t/<owner>/~open/<room>` and the response `kind` is `open`
+- AND each log line names only the validated kind
+
+#### Scenario: Explicit open against the previous mint
+- GIVEN a controller that does not read `kind`
+- WHEN a client asked for `{"kind":"open"}` and the response has no `kind` field and a root `t/<owner>/<room>`
+- THEN a conforming client SHALL NOT connect, publish, or import a credential
+- AND it SHALL surface a join error
 
 #### Scenario: Cross-tenant header
 - GIVEN a user whose `sub` is owner A
 - WHEN they mint with `x-owner-id` set to owner B
-- THEN the token root is `t/<A>/<room>`
+- THEN the token root is under owner A
 - AND no token rooted at B is signed
 
 #### Scenario: Sub is not an owner
@@ -105,22 +208,31 @@ The checks run in this order, and the first failure answers: scope `relay:join` 
 - THEN the response is 503 and no token is signed
 
 ### Requirement: A room path binds publish to one participant label
-A room path SHALL be `t/<owner id>/<room>/<participant>/<rest>`. `<room>` and `<participant>` SHALL each match the whole string `\A[A-Za-z0-9_-]{1,64}\z`. The token root SHALL be `t/<owner id>/<room>`. The publish pattern SHALL be `<participant>/**`. The subscribe pattern SHALL be `**`. Patterns are exact: a name matches only that name, and a subtree is `/**`.
+A protected room path SHALL be `t/<owner id>/<room>/<participant>/<rest>`. An open room path SHALL be `t/<owner id>/~open/<room>/<participant>/<rest>`. `<room>` and `<participant>` SHALL each match the whole string `\A[A-Za-z0-9_-]{1,64}\z`. `~open` SHALL be that one literal segment and SHALL NOT be a room name. The protected token root SHALL be `t/<owner id>/<room>`. The open token root SHALL be `t/<owner id>/~open/<room>`. For either root the publish pattern SHALL be `<participant>/**` and the subscribe pattern SHALL be `**`. Patterns are exact: a name matches only that name, and a subtree is `/**`.
 
-A WebTransport client is rooted at the token root. It publishes `P/track` and the exact name `P`. An Iroh client uses the absolute path `t/<owner>/R/P/track` and `t/<owner>/R/P`. The relay SHALL admit those publishes and SHALL refuse `Q` and `Q/track` in the spelling of that transport. A session admitted for room R SHALL be refused when it reads a broadcast under room S, in every spelling that transport can ask with, and its announcements SHALL list nothing from S. A segment that breaks the rule SHALL be refused with 400 before a signature. The refused segments include 65 characters, `%2F`, `%5C`, `*`, `%0A`, and a trailing newline. The empty segment, `.`, and `..` (including `%2E` and `%2E%2E`) are 404 `not_found` on the HTTP route, because Cowboy and Plug collapse those segments before the mint. The mint module still returns 400 for them.
+A WebTransport client is rooted at the token root. It publishes the relative names `P/track` and `P`. An Iroh client uses the full-root absolute path: protected `t/<owner>/<room>/P/track` and `t/<owner>/<room>/P`, open `t/<owner>/~open/<room>/P/track` and `t/<owner>/~open/<room>/P`. The relay SHALL admit those publishes and SHALL refuse `Q` and `Q/track` in the spelling of that transport. A session admitted for one canonical root SHALL be refused when it reads or writes a broadcast under the other canonical root of the same owner and room name, and under a different room name, in every spelling that transport can ask with. Its announcements SHALL list nothing from the other root. The two roots are different identities.
+
+A segment that breaks the rule SHALL be refused with 400 before a signature. The refused segments include 65 characters, `%2F`, `%5C`, `*`, `%0A`, a trailing newline, and `~open` as a room or participant segment. The empty segment, `.`, and `..` (including `%2E` and `%2E%2E`) are 404 `not_found` on the HTTP route, because Cowboy and Plug collapse those segments before the mint. The mint module still returns 400 for them. Literal, `%7Eopen`, and `%257Eopen` spellings are different strings to the classifier. An HTTP stack that decodes before the mint records the decoded segment it actually dispatched. That decoding does not change the signed-root rule.
 
 Rooms are not stored and participant labels are not authenticated identities. The owner may mint a second token for a label already in use, and two live sessions may then publish as that label.
 
 #### Scenario: Own track
-- GIVEN a token minted for label P in room R
-- WHEN a WebTransport client publishes `P/track` and `P`, and an Iroh client publishes `t/<owner>/R/P/track` and `t/<owner>/R/P`
-- THEN those publishes are admitted
-- AND a subscribe of room R on each transport receives them
+- GIVEN a token minted for label P in protected room R, and one minted for label P in the open room of the same name
+- WHEN a WebTransport client publishes relative `P/track` and `P` on each root, and an Iroh client publishes the full-root absolute forms of those names
+- THEN those publishes are admitted on their own root
+- AND a subscribe of that same root on each transport receives them
+- AND neither root's subscriber receives the other root's frames
 
 #### Scenario: Another participant
-- GIVEN a token minted for label P in room R
-- WHEN a WebTransport client publishes `Q/track` and `Q`, and an Iroh client publishes `t/<owner>/R/Q/track` and `t/<owner>/R/Q`
+- GIVEN a token minted for label P in either canonical root of room R
+- WHEN a WebTransport client publishes relative `Q/track` and `Q`, and an Iroh client publishes that root's absolute `Q/track` and `Q`
 - THEN those publishes are refused
+
+#### Scenario: Sibling root, same session
+- GIVEN a session admitted for one canonical root of room R, on WebTransport and on Iroh
+- WHEN each asks to read or write a broadcast under the other canonical root, in the spellings that transport can use
+- THEN each request is refused
+- AND neither session's announcements list a broadcast from the sibling root
 
 #### Scenario: Another room, same session
 - GIVEN a session admitted for room R on WebTransport, and one admitted on Iroh
@@ -180,3 +292,25 @@ An emergency revoke SHALL publish only a new key, with no overlap. It SHALL dele
 - THEN the public set does not contain the old key
 - AND the relay process has restarted
 - AND a token signed by the old key is refused
+
+### Requirement: A verified root classifies as open, protected, or invalid
+A consumer that needs the room kind SHALL classify the verified token root and SHALL NOT read a `kind` claim. Classification SHALL split that string on the literal character `/` and SHALL NOT percent-decode, trim, case-fold, or normalize it.
+
+The result SHALL be `protected` only when there are exactly three segments, the first is `t`, the second is a canonical 32-byte base58 owner, and the third matches `[A-Za-z0-9_-]{1,64}`. The result SHALL be `open` only when there are exactly four segments, the first is `t`, the second is that owner, the third is exactly `~open`, and the fourth matches that room pattern. Every other string SHALL be `invalid`, including `t/<owner>`, extra segments, empty segments, `.`, `..`, `%7Eopen`, `%257Eopen`, `~Open`, and a non-canonical owner.
+
+The relay SHALL keep its existing admission grammar. This classifier SHALL NOT replace `root_allowed` or grant checks. A WebRTC admission SHALL treat `protected` and `invalid` as not open, including a wide root presented with an open URL. That admission is specified by `add-webrtc-edge`.
+
+#### Scenario: Two roots
+- GIVEN verified roots `t/<owner>/standup` and `t/<owner>/~open/standup`
+- WHEN each is classified
+- THEN the results are `protected` and `open`
+
+#### Scenario: Not open
+- GIVEN verified roots `t/<owner>`, `t/<owner>/%7Eopen/standup`, `t/<owner>/%257Eopen/standup`, `t/<owner>/~Open/standup`, and `t/<owner>/~open/standup/extra`
+- WHEN each is classified
+- THEN each result is `invalid`
+
+#### Scenario: Room alphabet lookalikes
+- GIVEN verified roots `t/<owner>/open` and `t/<owner>/_open`
+- WHEN each is classified
+- THEN each result is `protected`

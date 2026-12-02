@@ -1,10 +1,10 @@
 # ADR 0019 — Room kind
 
-**Status:** Draft, revision 3 (path). Independent accept of contract `82078ec7` is `reviews/2026-11-26-advise-2.md` (`07788842`). Activated for implementation 2026-11-26. Not folded. Not a production deploy. Gateway (`.13`) and the call pages (`.15`, `.5`) remain outside this change.
-**Change:** [`add-open-room-kind`](../../openspec/changes/add-open-room-kind/proposal.md)
-**Argument:** [`design.md`](../../openspec/changes/add-open-room-kind/design.md). Claim facts, kept as history: [`notes/claim-option.md`](../../openspec/changes/add-open-room-kind/notes/claim-option.md).
-**Reviews:** path contract sent back, [`reviews/2026-11-25-advise.md`](../../openspec/changes/add-open-room-kind/reviews/2026-11-25-advise.md) and [`reviews/2026-11-26-advise.md`](../../openspec/changes/add-open-room-kind/reviews/2026-11-26-advise.md) (`fea6caf6`). Amended contract accepted, [`reviews/2026-11-26-advise-2.md`](../../openspec/changes/add-open-room-kind/reviews/2026-11-26-advise-2.md) (`07788842`). Claim contract sent back, [`reviews/2026-11-25-advise-2.md`](../../openspec/changes/add-open-room-kind/reviews/2026-11-25-advise-2.md).
-**Spike:** [`spikes/path/finding.md`](../../openspec/changes/add-open-room-kind/spikes/path/finding.md).
+**Status:** Accepted, revision 3 (path). Folded 2026-12-02 for local plaintext open only: living specs [`relay-room-auth`](../../openspec/specs/relay-room-auth/spec.md) and [`edge-relay`](../../openspec/specs/edge-relay/spec.md). Not deployed. Earlier status, kept as history: Draft, revision 3 (path). Independent accept of contract `82078ec7` is `reviews/2026-11-26-advise-2.md` (`07788842`). Activated for implementation 2026-11-26. Not folded. Not a production deploy. Gateway (`.13`) and the call pages (`.15`, `.5`) remain outside this change.
+**Change:** [`add-open-room-kind`](../../openspec/changes/archive/2026-12-02-add-open-room-kind/proposal.md)
+**Argument:** [`design.md`](../../openspec/changes/archive/2026-12-02-add-open-room-kind/design.md). Claim facts, kept as history: [`notes/claim-option.md`](../../openspec/changes/archive/2026-12-02-add-open-room-kind/notes/claim-option.md).
+**Reviews:** path contract sent back, [`reviews/2026-11-25-advise.md`](../../openspec/changes/archive/2026-12-02-add-open-room-kind/reviews/2026-11-25-advise.md) and [`reviews/2026-11-26-advise.md`](../../openspec/changes/archive/2026-12-02-add-open-room-kind/reviews/2026-11-26-advise.md) (`fea6caf6`). Amended contract accepted, [`reviews/2026-11-26-advise-2.md`](../../openspec/changes/archive/2026-12-02-add-open-room-kind/reviews/2026-11-26-advise-2.md) (`07788842`). Claim contract sent back, [`reviews/2026-11-25-advise-2.md`](../../openspec/changes/archive/2026-12-02-add-open-room-kind/reviews/2026-11-25-advise-2.md).
+**Spike:** [`spikes/path/finding.md`](../../openspec/changes/archive/2026-12-02-add-open-room-kind/spikes/path/finding.md).
 
 ## History
 
@@ -44,3 +44,26 @@ Remaining: two identities per display name; full root in invite, KDF, roster, me
 - Do not fold WHIP/WHEP behavior into this change. It is unbuilt and belongs to `.13`. The page belongs to `.15`.
 - A room bearer still cannot mint. An owner app that forwards untrusted participant input into the mint is exercising the owner's `relay:join`.
 - Fresh advise is required before activation. This ADR does not record that advise.
+
+## Fold note (2026-12-02)
+
+The mint, the classifier, the unchanged relay profile and full-root
+isolation are folded into the living specs. The final local gate is ACCEPT
+at `caa77471`, recorded in `65e182c6`. Decisions 1–5 above stand as the
+built shape. "Not folded" and "fresh advise is required" in the status line
+and in Consequences are history. The fold does not change these points:
+
+- **Not deployed.** No controller deploy, enable or publish happened. Decision 5's
+  controller-only rollout, rollback and the production real-mint check
+  are `mjolnir-rurh.13.2`, a separate human gate.
+- **TURN conflict open.** The `c2` text under "Costs of the trial"
+  (`<unix>:<class>.<owner>[.<room>.<participant>]`) conflicts with ADR
+  0018's owner-only `<unix>:<class>.<owner>` (F1 = C, `c2` reserved). The fold
+  does not choose. Open rooms get no TURN credential until TURN reconciles
+  (`mjolnir-rurh.10.1`).
+- **Encrypted open waits.** It needs a versioned full-root KDF and
+  cross-kind vectors (`mjolnir-rurh.9.4`). Plaintext open and protected E2EE
+  do not wait for it.
+- Roster and metering now key by full root and are folded
+  (`a53cad04`, `4842b680`). Both residuals, wide grants and the buggy
+  edge, still stand.
