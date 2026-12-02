@@ -1,0 +1,15 @@
+bun test v1.3.14 (0d9b296a)
+
+openspec/changes/add-call-e2ee/reviews/2026-12-02-c2-r3-probes.ts:
+P1 after 80 replacements {"names":1,"copies":0,"tasks":83} started seals 2
+(pass) P1 replaced publisher pumps hide draining writes and bypass the per-track cap [2677.63ms]
+P2 second session accepted; seventh park/reopen refused; six reopen events total
+(pass) P2 six transport reopens remain spent after same-epoch session replacement [220.65ms]
+P3 closed policy cannot be rebound to a new bridge
+(pass) P3 policy ownership remains exclusive after bridge close [1.43ms]
+P4 two seals: in-flight snapshot then latest audio-only snapshot
+(pass) P4 held manifest coalesces track removal into the latest atomic snapshot [129.96ms]
+
+ 4 pass
+ 0 fail
+Ran 4 tests across 1 file. [3.08s]

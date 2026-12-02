@@ -152,3 +152,15 @@ are unchanged; no C2 completion or bead closure.
 ## C2 round 3 (2026-12-02, mjolnir-rurh.9.6)
 
 Repairs for re-review 23db37c9 R1–R4: non-rebinding probe generations (fail closed at 256, release only below mark, single policy owner); parking keeps mirror with mark (epoch-scoped reopen budget, failures charged via C1); cancellable single-outstanding connector; coalesced manifest writes and bounded media copies incl. draining. C1/manifest/pins unchanged. Evidence `spikes/complete/c2-finding.md` round 3, `logs/c2-bridge-r3.log`, `logs/c2-r3-redgreen.log`. Parent decision requested: removal = transport park with persistent mirror. C2 stays open.
+
+## C2 round-3 product review (exact 8782e100)
+
+Fresh reader SEND-BACK: `reviews/2026-12-02-c2-product-r3-review.md`; local suite
+and independent P1–P4 probes/logs adjacent. R1–R3 and manifest coalescing pass,
+including a targeted same-epoch session-replacement reopen-budget probe.
+Parent confirms transport-only parking. Remaining R4 in `mjolnir-rurh.9.6`:
+account/admit draining media across detached pumps; 80 same-name local track
+replacements behind held encryption retain 83 tasks while copies reports zero.
+Add the inverse regression and align stale ownership/parking/cache comments.
+Node124/Bun165/strictTS pass. C1/pins and separate real-wire/browser/I2/C5/native
+gates remain unchanged; no C2 completion or bead closure.
