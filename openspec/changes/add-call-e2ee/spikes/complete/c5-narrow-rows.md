@@ -54,3 +54,14 @@ slot.
 - Native relay interop on the product adapter.
 - Bridge-level replay of an older group with current timestamps (covered by
   C1 tracker rows only).
+
+## Maintained entrypoint (parent follow-up to review 7402276f)
+
+`scripts/test.sh` now includes `c5-tamper.pinned.test.ts` and invokes
+`scripts/test-vectors.sh`. The vector wrapper first verifies installed source
+against the existing dependency lock, stages that verified e2ee source in the
+upstream layout, and reads the JSON from the exact Git commit. It checks the
+full reviewed SHA-256 before invoking Bun. It downloads nothing and changes
+neither the installed dependency tree nor its lock. A missing pinned source
+refuses before vector execution. This maintains the accepted JS evidence only;
+Rust/browser vectors and the other full-C5 gates above remain open.
