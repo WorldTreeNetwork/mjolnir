@@ -42,6 +42,7 @@ pub struct FileConfig {
     pub listen: Option<String>,
     #[serde(default)]
     pub listen_tls: Option<String>,
+    pub quic: Option<QuicListener>,
     #[serde(default)]
     pub vm_default_port: Option<u16>,
     #[serde(default)]
@@ -91,6 +92,7 @@ impl FileConfig {
             || self.sites.is_some()
             || self.listen.is_some()
             || self.listen_tls.is_some()
+            || self.quic.is_some()
             || self.vm_default_port.is_some()
             || self.connect_timeout_secs.is_some()
             || self.response_timeout_secs.is_some()
@@ -100,6 +102,21 @@ impl FileConfig {
             || self.tls_expiry_fail_secs.is_some()
             || self.tls_session_cache.is_some()
     }
+}
+
+/// A QUIC listener is owned by the gateway and runs the named wire protocol.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct QuicListener {
+    pub listen: SocketAddr,
+    pub protocol: QuicProtocol,
+    pub metrics: Option<SocketAddr>,
+}
+
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum QuicProtocol {
+    IrohQad,
 }
 
 #[derive(Debug, Deserialize, Default, Clone)]
@@ -303,6 +320,7 @@ pub struct LoadedConfig {
     pub source: ConfigSource,
     pub listen: Option<SocketAddr>,
     pub listen_tls: Option<SocketAddr>,
+    pub quic: Option<QuicListener>,
     pub vm_default_port: u16,
     pub connect_timeout_secs: u64,
     pub response_timeout_secs: u64,
@@ -655,6 +673,7 @@ pub fn load_from_env() -> Result<LoadedConfig, ConfigError> {
         source: ConfigSource::Env,
         listen,
         listen_tls,
+        quic: None,
         vm_default_port,
         connect_timeout_secs,
         response_timeout_secs,
@@ -962,12 +981,22 @@ fn validate_and_normalize(
     };
 
     // ── TLS listener requires a cert source ───────────────────────────────────
-    if listen_tls.is_some()
+    if file
+        .quic
+        .as_ref()
+        .and_then(|q| q.metrics)
+        .is_some_and(|addr| !addr.ip().is_loopback())
+    {
+        return Err(ConfigError::Invalid(
+            "QUIC metrics must bind to loopback".into(),
+        ));
+    }
+    if (listen_tls.is_some() || file.quic.is_some())
         && !acme_settings.enabled
         && (tls_cert_path.is_none() || tls_key_path.is_none())
     {
         return Err(ConfigError::Invalid(
-            "listen_tls is set but [acme].enabled=false and [tls].cert/[tls].key are missing \
+            "a TLS listener is set but [acme].enabled=false and [tls].cert/[tls].key are missing \
              — either enable ACME or configure a static cert"
                 .into(),
         ));
@@ -1013,6 +1042,7 @@ fn validate_and_normalize(
         source,
         listen,
         listen_tls,
+        quic: file.quic,
         vm_default_port,
         connect_timeout_secs,
         response_timeout_secs,
@@ -1367,6 +1397,25 @@ mod tests {
             "expected ConfigError::Invalid for TLS listener without cert, got: {:?}",
             result
         );
+    }
+
+    #[test]
+    fn quic_only_listener_requires_credentials_and_protects_metrics() {
+        let config = r#"
+            [[domain]]
+            suffix = "example.org"
+            [quic]
+            protocol = "iroh-qad"
+            listen = "0.0.0.0:7842"
+            metrics = "127.0.0.1:9092"
+        "#;
+        assert!(load_from_toml_str(config).is_err());
+        let config = format!("{config}\n[tls]\ncert = 'cert.pem'\nkey = 'key.pem'");
+        let loaded = load_from_toml_str(&config).unwrap();
+        assert!(loaded.listen_tls.is_none());
+        assert_eq!(loaded.quic.unwrap().listen.port(), 7842);
+        assert!(load_from_toml_str(&config.replace("127.0.0.1:9092", "0.0.0.0:9092")).is_err());
+        assert!(load_from_toml_str(&config.replace("iroh-qad", "unknown")).is_err());
     }
 
     /// IPv6 backend address must parse cleanly and round-trip as SocketAddr::V6.

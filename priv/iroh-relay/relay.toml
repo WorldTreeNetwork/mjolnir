@@ -1,5 +1,5 @@
 http_bind_addr = "127.0.0.1:3340"
-# The companion iroh-qad service owns UDP 7842 and its TLS credential.
+# mjolnir-gateway serves address discovery on UDP 7842.
 enable_quic_addr_discovery = false
 enable_metrics = true
 metrics_bind_addr = "127.0.0.1:9091"

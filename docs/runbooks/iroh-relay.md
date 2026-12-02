@@ -43,7 +43,7 @@ was tested through public TLS and received the signed-challenge frame.
 |---|---|
 | Bytes entering the relay from one WebSocket client | 524,288 B/s (512 KiB/s) sustained, 2,097,152 B (2 MiB) burst |
 | New gateway-to-relay TCP connections | 200/s across the relay, burst of 1,000 |
-| Soft and hard open-file limit | 65,536 each for the gateway, relay and QAD process |
+| Soft and hard open-file limit | 65,536 each for the gateway and relay |
 
 The byte limiter delays reads on each sender's connection. QUIC streams
 reassemble the original application message across datagrams. The limit
@@ -101,15 +101,27 @@ on the client as well as these counters.
 
 ## Reinstall on Mjolnir
 
-The gateway terminates WebSocket TLS on 443. A companion QAD process uses
-the same certificate for QUIC. Systemd gives only that process read-only
-credential copies of the named certificate and key. The existing gateway
-HTTP-01 timer renews the originals. `iroh-qad-renew.path` watches both files
-and restarts only the QAD service to pick up new credentials. The upstream
-`--dev` switch in the QAD unit attaches TLS to standalone QUIC;
-`enable_relay = false` disables the HTTP/WebSocket server in that process.
+The **Mjolnir gateway** terminates TLS on TCP 443 and QUIC on UDP 7842.
+Its Iroh handler reports the source address observed at that UDP socket.
+The WebSocket backend still forwards encrypted peer traffic. The QUIC listener
+supports the Iroh address-discovery ALPN `/iroh-qad/0`. UDP 443 belongs to
+the separate media relay. The WebSocket backend runs iroh-relay 1.5.0. The
+gateway embeds the upstream QAD server from its locked Iroh dependency
+(1.0.0); the QAD module is identical in the 1.0.0 and 1.5.0 releases.
 
-On a fresh host, point DNS at the gateway, install the gateway route, and
+Add this table to the base `/etc/mjolnir/gateway.toml`, alongside the
+existing named certificate. The listener is opt-in. Socket changes require a
+gateway restart. Certificate renewal uses the gateway's existing SIGHUP path
+and updates both transports for new handshakes.
+
+```toml
+[quic]
+protocol = "iroh-qad"
+listen = "0.0.0.0:7842"
+metrics = "127.0.0.1:9092"
+```
+
+On a fresh host, install a QUIC-capable gateway, point DNS at it, install the gateway route, and
 issue the named certificate using
 `Mjolnir.API.Certs.issue("iroh-relay.worldtree.network", domain: false)`.
 Ensure the public network permits TCP 443 and UDP 7842. From a checkout as
@@ -126,20 +138,25 @@ install -m755 "$stage/iroh-relay" /usr/local/bin/iroh-relay.next
 mv -fT /usr/local/bin/iroh-relay.next /usr/local/bin/iroh-relay
 rm -rf "$stage"
 install -m644 priv/iroh-relay/relay.toml /etc/mjolnir/iroh-relay.toml
-install -m644 priv/iroh-relay/qad.toml /etc/mjolnir/iroh-qad.toml
 nft -c -f priv/iroh-relay/accept.nft
 install -m644 priv/iroh-relay/accept.nft /etc/mjolnir/iroh-relay-accept.nft
-install -m644 scripts/systemd/iroh-*.service scripts/systemd/iroh-qad-renew.path /etc/systemd/system/
+install -m644 scripts/systemd/iroh-relay*.service /etc/systemd/system/
 install -m644 priv/iroh-relay/gateway.toml /etc/mjolnir/gateway.d/iroh-relay.toml
 systemctl daemon-reload
-systemctl enable iroh-relay iroh-qad iroh-qad-renew.path
+systemctl enable iroh-relay
 systemctl start iroh-relay-accept
 systemctl reload iroh-relay-accept
-systemctl restart iroh-qad iroh-relay
-systemctl start iroh-qad-renew.path
-systemctl reload mjolnir-gateway
+systemctl restart iroh-relay mjolnir-gateway
 ufw allow in proto udp to 45.76.77.97 port 7842 comment 'WorldTree iroh address discovery'
 ```
+
+For an upgrade from the standalone QAD service, stage the new gateway on
+a separate UDP port with a separate metrics port. Verify both client
+versions. Back up the gateway executable and base configuration, then stop
+and disable `iroh-qad-renew.path` and `iroh-qad.service` before restarting
+the gateway with the production ports. To roll back, restore the previous
+gateway binary and base configuration, restart the gateway, then re-enable
+and start the standalone service and its renewal path.
 
 ## Mjolnir clients
 

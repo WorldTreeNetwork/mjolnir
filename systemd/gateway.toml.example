@@ -25,6 +25,12 @@ pool_probe_timeout_secs = 10    # first-byte probe on pool-hit reuse; 0 = disabl
 tls_expiry_fail_secs = 86400    # refuse handshakes if cert expires within N secs (24h default)
 tls_session_cache    = 4096     # session resumption tickets kept in memory
 
+# Optional public QUIC listener. Uses the same certificate resolver as HTTPS.
+# [quic]
+# protocol = "iroh-qad"
+# listen = "0.0.0.0:7842"
+# metrics = "127.0.0.1:9092"
+
 # ── ACME (Let's Encrypt DNS-01 via Cloudflare) ────────────────────────────────
 # Only Cloudflare DNS-01 is supported in this iteration (spec Decision 2).
 # When [acme].enabled = true, the gateway obtains + renews its own certs.

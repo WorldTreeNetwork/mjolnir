@@ -4,12 +4,13 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 authors = ["World Tree Network Foundation"]
-description = "Mjolnir host HTTP / Iroh edge gateway"
+description = "Mjolnir edge gateway for HTTP, HTTPS and QUIC"
 repository = "https://github.com/Identikey/mjolnir"
 
 [dependencies]
 mjolnir-protocol = { path = "../mjolnir_protocol", features = ["iroh"] }
 iroh = "1.0"
+iroh-relay = { version = "1.0", features = ["server"] }
 z32 = "1.3"
 dashmap = "6"
 tokio = { version = "1", features = ["full", "signal"] }

@@ -1625,7 +1625,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    if loaded.listen.is_none() && loaded.listen_tls.is_none() {
+    if loaded.listen.is_none() && loaded.listen_tls.is_none() && loaded.quic.is_none() {
         error!("no listeners configured — exiting");
         std::process::exit(1);
     }
@@ -1689,7 +1689,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
 
-    let tls_state: Option<Arc<TlsState>> = if loaded.listen_tls.is_none() {
+    let tls_state: Option<Arc<TlsState>> = if loaded.listen_tls.is_none() && loaded.quic.is_none() {
         info!("TLS listener disabled");
         None
     } else if let Some(ref acme) = acme_state {
@@ -1738,6 +1738,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         tls.swap_extra_certs(map);
     }
+
+    let mut quic_server = if let Some(listener) = &loaded.quic {
+        let tls = tls_state.as_ref().ok_or("QUIC requires gateway TLS")?;
+        // The cloned config retains the live SNI resolver used by the TCP listener.
+        let mut server = iroh_relay::server::ServerConfig::default();
+        match listener.protocol {
+            config::QuicProtocol::IrohQad => {
+                let mut qad = iroh_relay::server::QuicConfig::new(listener.listen);
+                qad.server_config = Some(tls.config.load_full().as_ref().clone());
+                server.quic = Some(qad);
+            }
+        }
+        server.metrics_addr = listener.metrics;
+        let server = iroh_relay::server::Server::spawn(server).await?;
+        info!(addr = %listener.listen, protocol = ?listener.protocol, "QUIC listener ready");
+        Some(server)
+    } else {
+        None
+    };
 
     let tls_listener: Option<TcpListener> = if let Some(addr) = loaded.listen_tls {
         let l = TcpListener::bind(addr).await?;
@@ -1794,6 +1813,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Plain(std::io::Result<(tokio::net::TcpStream, SocketAddr)>),
             Tls(std::io::Result<(tokio::net::TcpStream, SocketAddr)>),
             Shutdown,
+            QuicStopped,
             #[cfg(unix)]
             Sighup,
         }
@@ -1812,9 +1832,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             };
 
+            let quic_stopped = async {
+                if let Some(server) = quic_server.as_mut() {
+                    let result = server.join().await;
+                    error!(?result, "QUIC listener stopped unexpectedly");
+                    Event::QuicStopped
+                } else {
+                    std::future::pending().await
+                }
+            };
             #[cfg(unix)]
             {
                 tokio::select! {
+                    e = quic_stopped => e,
                     e = plain_fut => e,
                     e = tls_fut => e,
                     _ = shutdown_signal() => Event::Shutdown,
@@ -1824,6 +1854,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(not(unix))]
             {
                 tokio::select! {
+                    e = quic_stopped => e,
                     e = plain_fut => e,
                     e = tls_fut => e,
                     _ = shutdown_signal() => Event::Shutdown,
@@ -1857,6 +1888,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
             }
             Event::Tls(Err(e)) => warn!("TLS accept error: {}", e),
+            Event::QuicStopped => return Err("QUIC listener exited".into()),
             Event::Shutdown => {
                 info!("Shutting down");
                 break;
@@ -1887,9 +1919,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Step 2: warn on listener-address drift (not applied).
                 if new_loaded.listen != initial_listen
                     || new_loaded.listen_tls != initial_listen_tls
+                    || new_loaded.quic != loaded.quic
                 {
                     warn!(
-                        "SIGHUP: listen/listen_tls changed — ignored (listener change requires restart)"
+                        "SIGHUP: listener settings changed — ignored (listener change requires restart)"
                     );
                 }
 
@@ -1970,6 +2003,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    if let Some(server) = quic_server {
+        server.shutdown().await?;
+    }
     Ok(())
 }
 
@@ -2133,6 +2169,7 @@ mod tests {
             source: mjolnir_gateway::config::ConfigSource::Toml,
             listen: None,
             listen_tls: None,
+            quic: None,
             vm_default_port: 80,
             connect_timeout_secs: 15,
             response_timeout_secs: 0,
