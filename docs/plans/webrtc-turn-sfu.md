@@ -3,6 +3,8 @@
 **Status:** Design proposal for Duke. Not an OpenSpec change, not a contract. No code, no beads, no production change.
 **Date:** 2026-11-25
 **Epic:** `mjolnir-rurh` (platform-calls)
+
+> **Amended 2026-12-01 for nodes A and B (TURN).** The change `openspec/changes/add-turn-service/` and ADR 0018 are authoritative where they disagree with this plan. This plan is not rewritten. The superseded lines carry a bracketed `[Amended 2026-12-01 …]` marker. In short: the username is `<unix>:<class>.<owner>` only (no room, participant or label); only owners on an operator list get a credential; the kernel filter covers the whole daemon uid with no source-port exemption and no WebRTC-edge exception in the first change; a reaper is required; the cap is 25 Mbit/s; `mjolnir-rurh.4` is MoQ-only and does not meter TURN. Duke's decisions of 2026-11-25 are recorded on bead `mjolnir-rurh.10`. Open-room TURN credentials are held. Nothing here authorizes a deploy.
 **Trigger:** Duke: "I'd like this also to act as a standard TURN and SFU for WebRTC."
 
 Every factual claim carries one of three labels:
@@ -79,16 +81,18 @@ username   = "<exp unix seconds>:<class>.<owner id>.<room>.<participant>"
 credential = base64(HMAC-SHA1(secret, username))
 ```
 
+[Amended 2026-12-01: the username is `<exp unix seconds>:<class>.<owner id>`. Room and participant go in the mint log (Duke, decision 4).]
+
 - `<owner id>` is the same canonical base58 id the room token uses, from `Mjolnir.Deploy.Owner.mint_owner/1` on the verified `sub`. `x-owner-id` and body fields are ignored, as in the room mint.
 - `.` is the separator because no owner, room or participant segment can contain it (`[A-Za-z0-9_-]{1,64}` and base58).
-- `<class>` is `c1` for a call credential and `g1` for a general one (see abuse, below). A general credential has no room: `g1.<owner id>.<label>`.
+- `<class>` is `c1` for a call credential and `g1` for a general one (see abuse, below). A general credential has no room: `g1.<owner id>.<label>`. [Amended 2026-12-01: `g1.<owner id>`, no label. `c1` is for a protected room only. `c2`, for an open room, is reserved and not minted; its mapping is an open fork on `mjolnir-rurh.10.1`.]
 - The HMAC covers the whole username, so a tenant cannot edit the owner, the class or the expiry.
 
 **What binding means for TURN.** A TURN allocation has no room. It is a UDP port that relays to peers. So "one tenant's credential cannot relay for another" reduces to three things, and the design gives each:
 
 1. **Attribution.** Every allocation is logged and counted under the owner in its username. Tenant A cannot make tenant B pay.
 2. **Reach.** No credential, of any tenant, can reach a guest address, a host sidecar or a host-only service. That is the deny rule below, and it does not depend on the tenant.
-3. **Lifetime.** A call credential expires with its room token. `strict_expiry` ends refresh at that moment.
+3. **Lifetime.** A call credential expires with its room token. `strict_expiry` ends refresh at that moment. [Amended 2026-12-01: `strict_expiry` ends Refresh and new Allocate only. A live allocation keeps sending, and eturnal enforces no allocation bound and no lifetime ceiling (spike). A reaper evicts.]
 
 This is weaker than the relay's model in one respect. The relay verifies with public keys and holds no signing key. TURN's scheme is symmetric: the TURN daemon holds the same secret the controller mints with. A compromised TURN process can mint TURN credentials for any owner on that host. It cannot mint room tokens, because the two secrets are separate and must stay separate. The TURN secret lives at `/var/lib/mjolnir/turn-mint/` (root, `0600`) for the controller and in the daemon's root-owned config. Rotation overlaps two secrets, the way `scripts/relay-mint-key.sh` overlaps two public keys.
 
@@ -103,12 +107,12 @@ A TURN server is a UDP proxy with a login. The risks, in order:
 Controls, two layers deep for the first risk because coturn's four peer-filter advisories in one year show the daemon's own filter is the part that fails:
 
 - **Daemon filter.** `blacklist_peers: recommended` plus the host's own addresses and guest ranges, the CGNAT range `100.64.0.0/10`, and the IPv4-mapped IPv6 forms.
-- **Kernel filter by user.** The TURN daemon runs as its own user. iptables `OUTPUT` rules matched on that uid (`-m owner --uid-owner mjolnir-turn`), each tagged `mjolnir-turn` like the relay and published-port rules, drop anything it sends to loopback, private, link-local, CGNAT and the host's own addresses, with one exception: the WebRTC edge's media port. This holds even if the daemon's filter is bypassed. It is the same mechanism Mjolnir already uses for published ports (tagged rules that `Cleanup` and deploy can find and remove).
+- **Kernel filter by user.** [Amended 2026-12-01: a netfilter table of its own, whole uid, every protocol, no source-port exemption, and no WebRTC-edge exception in the first change. The iptables description below is the original.] The TURN daemon runs as its own user. iptables `OUTPUT` rules matched on that uid (`-m owner --uid-owner mjolnir-turn`), each tagged `mjolnir-turn` like the relay and published-port rules, drop anything it sends to loopback, private, link-local, CGNAT and the host's own addresses, with one exception: the WebRTC edge's media port. This holds even if the daemon's filter is bypassed. It is the same mechanism Mjolnir already uses for published ports (tagged rules that `Cleanup` and deploy can find and remove).
 - **No TCP relaying.** RFC 6062 TCP allocations are off. Browsers use UDP relays even when they reach the TURN server over TCP or TLS [M], and a TCP relay toward the host's own address is what would reach the API, epmd or Forgejo.
-- **Two credential classes.** `c1` (call) is minted with a room token and is meant to reach only the WebRTC edge on this host. `g1` (general) may reach public addresses and exists so a tenant's own WebRTC application can use Mjolnir as its ICE server. eturnal applies one peer policy to all users, so the class is enforced at the mint (who may get `g1`) and in accounting, not per packet. Per-packet class enforcement needs the Pion daemon.
-- **Bandwidth.** eturnal's `max_bps` does not cover UDP clients. [R] Day one gets a host-wide cap on the TURN user's traffic (tc or nftables, by uid), a fixed relay port range, and a short credential life. Per-owner byte counts and caps arrive with `mjolnir-rurh.4`.
-- **Mint rate limit.** Same bucket as the room mint, owed by `mjolnir-rurh.4`.
-- **Floods.** `blacklist_clients` for known sources; eturnal answers unauthenticated Allocate with a 401 challenge and holds no state for it [M].
+- **Two credential classes.** [Amended 2026-12-01: the classes are labels and accounting only; access to TURN is also gated by an operator list of owners.] `c1` (call) is minted with a room token and is meant to reach only the WebRTC edge on this host. `g1` (general) may reach public addresses and exists so a tenant's own WebRTC application can use Mjolnir as its ICE server. eturnal applies one peer policy to all users, so the class is enforced at the mint (who may get `g1`) and in accounting, not per packet. Per-packet class enforcement needs the Pion daemon.
+- **Bandwidth.** eturnal's `max_bps` does not cover UDP clients. [R] Day one gets a host-wide cap on the TURN user's traffic (tc or nftables, by uid), a fixed relay port range, and a short credential life. Per-owner byte counts and caps arrive with `mjolnir-rurh.4`. [Amended 2026-12-01: stale. `.4` is closed and folded for the MoQ relay only. The cap is 25 Mbit/s, and a TURN-specific meter does not exist. The operator list and the cap stand until one is approved.]
+- **Mint rate limit.** Same bucket as the room mint, owed by `mjolnir-rurh.4`. [Amended 2026-12-01: not claimed for TURN; see the change.]
+- **Floods.** `blacklist_clients` for known sources; eturnal answers unauthenticated Allocate with a 401 challenge and holds no state for it [M]. [Amended 2026-12-01: measured. 1000 unauthenticated Allocates left no session; Binding 28→44 bytes, Allocate 28→92. Memory under a flood is not measured.]
 
 ### Ports
 
@@ -140,7 +144,7 @@ Controls, two layers deep for the first risk because coturn's four peer-filter a
 
 ### Process model
 
-Like the relay: unit `mjolnir-turn`, user `mjolnir-turn`, config in root-owned `/etc/mjolnir-turn/`, off by default (`:turn_enabled`, `:turn_host`), installed, started, stopped and removed only by `deploy.sh --turn`, firewall rules tagged `mjolnir-turn` added only after the unit is active. Restarting `mjolnir` or the gateway leaves plain TURN sessions up.
+Like the relay: unit `mjolnir-turn`, user `mjolnir-turn`, config in root-owned `/etc/mjolnir-turn/`, off by default (`:turn_enabled`, `:turn_host`), installed, started, stopped and removed only by `deploy.sh --turn`, firewall rules tagged `mjolnir-turn` added only after the unit is active. [Amended 2026-12-01: only the inbound openings follow the unit. The egress filter must exist whenever the daemon exists; the mechanism is an open fork, because loading the table before the process stopped it binding in the lab.] Restarting `mjolnir` or the gateway leaves plain TURN sessions up.
 
 ## Q2. SFU
 
@@ -214,8 +218,8 @@ So the API is in all three engines today. Native SFrame is in none that the comp
 ## Q5. Auth reuse
 
 - **Same route for a call participant.** `moq-webrtc` resolves the broadcast from a verified token by design [R `src/lib.rs`], and WHIP's own auth is `Authorization: Bearer <token>` [M]. The existing room token is that bearer. A WebRTC participant mints exactly what a MoQ participant mints. No new token type, no new signing key, no new scope: `relay:join` covers it.
-- **The mint response grows one field.** `ice_servers`: the URLs, and a `c1` TURN username and credential that expire with the token. The route, the checks and their order do not change. When TURN is not configured the field is absent. A guest who holds only an invite link gets the TURN pair in the link beside the room token; ADR 0017 already treats a token in a link as admission material only.
-- **A sibling route for general TURN.** `POST /api/turn/credentials`, user principal, new scope `turn:relay`, owner from the verified `sub` through `Mjolnir.Deploy.Owner.mint_owner/1`, same refusal order as the room mint, `Cache-Control: no-store`, the same log line shape (sub, owner, label, expiry; never the credential). Operator, sites and capability principals are refused, as they are for the room mint.
+- **The mint response grows one field.** `ice_servers`: the URLs, and a `c1` TURN username and credential that expire with the token. The route, the checks and their order do not change. When TURN is not configured the field is absent. [Amended 2026-12-01: also absent for an owner not on the operator list and for an open room, and "configured" is a file read on every mint; any TURN fault omits the field and changes nothing else.] A guest who holds only an invite link gets the TURN pair in the link beside the room token; ADR 0017 already treats a token in a link as admission material only.
+- **A sibling route for general TURN.** `POST /api/turn/credentials`, user principal, new scope `turn:relay`, owner from the verified `sub` through `Mjolnir.Deploy.Owner.mint_owner/1`, same refusal order as the room mint, `Cache-Control: no-store`, the same log line shape (sub, owner, label, expiry; never the credential). [Amended 2026-12-01: no label, and the owner must be on the operator list.] Operator, sites and capability principals are refused, as they are for the room mint.
 - **The edge holds no authority of its own.** `mjolnir-rtc` verifies the bearer against the relay's public key file, then opens its MoQ session to the relay with that same token. The relay enforces the grant as it does today. The edge closes the WebRTC session when the token expires.
 - **If a forwarding SFU is ever added,** its token is a different format (LiveKit: a JWT signed with an API secret [R]) and needs a sibling route and a symmetric secret held by the controller and by the SFU.
 
