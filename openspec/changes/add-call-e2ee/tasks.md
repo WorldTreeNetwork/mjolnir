@@ -138,3 +138,13 @@ Bridges, manifest and owned reader in `clients/call-crypto/` (`bridge.ts`, `mani
 ## C2 round 2 (2026-12-02, mjolnir-rurh.9.6)
 
 Repairs for product review c17cba40 F1–F5 (retire fence/abort, owned cancellation and settle, admit-before-allocate and lifetime caps, verified pinned inputs with lock, own-property-safe encoder). C1 unchanged. Evidence in `spikes/complete/c2-finding.md` round 2 and `logs/c2-bridge-r2.log`, `c2-review-redgreen.log`, `c2-pinned-deps-mutants.log`. C2 stays open for re-review.
+
+## C2 round-2 product review (exact 5f6fac0c)
+
+Fresh reader SEND-BACK: `reviews/2026-12-02-c2-product-r2-review.md`, independent
+Q1–Q4 probes/log adjacent. Remaining work tracked in `mjolnir-rurh.9.6`: preserve
+spent probe-key accounting on eviction; retain actual mirrors or obtain the
+explicit removal-contract decision; cancel/bound pending connections; coalesce
+and bound publisher pending manifest work. F4 registry provenance and F5 encoding
+pass. Node124/Bun159/strictTS pass. C1 and separate I2/C5/browser/native gates
+are unchanged; no C2 completion or bead closure.

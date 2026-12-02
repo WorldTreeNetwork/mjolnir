@@ -1,0 +1,15 @@
+bun test v1.3.14 (0d9b296a)
+
+openspec/changes/add-call-e2ee/reviews/2026-12-02-c2-r2-probes.ts:
+Q1 20 timed-out connections remain pending; close pending
+(pass) Q1 timed-out connect operations accumulate and close cannot settle until caller releases them [35.82ms]
+Q2 manifest tasks 202 with one encryption held and zero media copies
+(pass) Q2 manifest refresh queues unbounded owned tasks behind one held encryption [64.45ms]
+Q3 old mirror group ended; replacement has only frame1, mark retains frame0
+(pass) Q3 parking discards the actual mirror while retaining its replay mark [44.03ms]
+Q4 same bad-tag epoch decrypted with two distinct accounting generations after LRU eviction
+(pass) Q4 probe LRU rebinds a spent generation for the identical epoch [3185.49ms]
+
+ 4 pass
+ 0 fail
+Ran 4 tests across 1 file. [3.38s]
