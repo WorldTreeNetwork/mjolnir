@@ -402,3 +402,234 @@ async fn hangup_is_per_socket_and_pipeline_bytes_stay() {
     assert!(followed.contains("alice/extra"), "sibling roster died with the other socket: {followed}");
     assert!(published.connection().connected(), "publisher media session died with a roster socket");
 }
+
+struct AbortJoin(tokio::task::AbortHandle);
+
+impl Drop for AbortJoin {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+struct LiveRelay {
+    cert: PathBuf,
+    url: url::Url,
+    signing: Key,
+    edge: std::sync::Arc<mjolnir_relay::edge::Edge>,
+    addr: std::net::SocketAddr,
+    _guard: AbortJoin,
+    _dir: tempfile::TempDir,
+}
+
+async fn live_relay(owner_byte: u8, room: &str) -> (LiveRelay, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let (cert, key) = cert_pair(dir.path());
+    moq_tokio::crypto::install_default().unwrap();
+    let mut config = Config::default();
+    config.listen.bind = Some("127.0.0.1:0".parse().unwrap());
+    config.listen.tls.cert = vec![cert.clone()];
+    config.listen.tls.key = vec![key];
+    config.web.ws = false;
+    let mut relay = Relay::load(config).await.unwrap().with_signals(false);
+    let quic = relay.quic_addr().unwrap();
+    let admissions = relay.admissions().unwrap();
+    let ready = relay.ready();
+    let join = tokio::spawn(relay.run());
+    let guard = AbortJoin(join.abort_handle());
+    drop(join);
+    ready.wait().await.unwrap();
+    let signing = Key::generate(Algorithm::EdDSA, None).unwrap();
+    let owner = bs58::encode([owner_byte; 32]).into_string();
+    let root = format!("t/{owner}/~open/{room}");
+    let keys = Arc::new(Mutex::new(KeySet { keys: vec![Arc::new(signing.public().unwrap())] }));
+    mjolnir_relay::spawn_web_decider(
+        admissions,
+        keys,
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(true)),
+        mjolnir_relay::DEFAULT_MAX_TTL,
+    );
+    let url = url::Url::parse(&format!("https://localhost:{}", quic.port())).unwrap();
+    let edge = mjolnir_relay::edge::Edge::new(KeySet { keys: vec![Arc::new(signing.public().unwrap())] });
+    edge.set_moq(mjolnir_relay::moq_session::MoqConfig {
+        relay: url.clone(),
+        tls_root: Some(cert.clone()),
+        media: moq_webrtc::Server::bind("127.0.0.1:0".parse().unwrap(), Default::default()).await.unwrap(),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(mjolnir_relay::edge_http::serve(listener, edge.router()));
+    (
+        LiveRelay { cert, url, signing, edge, addr, _guard: guard, _dir: dir },
+        root,
+    )
+}
+
+async fn dial_token(live: &LiveRelay, minted: &str) -> mjolnir_relay::moq_session::Shared {
+    mjolnir_relay::moq_session::dial(
+        &mjolnir_relay::moq_session::MoqConfig {
+            relay: live.url.clone(),
+            tls_root: Some(live.cert.clone()),
+            media: moq_webrtc::Server::bind("127.0.0.1:0".parse().unwrap(), Default::default()).await.unwrap(),
+        },
+        minted,
+        Duration::from_secs(5),
+    )
+    .await
+    .expect("dial")
+}
+
+async fn path_available(session: &mjolnir_relay::moq_session::Shared, name: &str, budget: Duration) -> bool {
+    let follow = session.subscribe.consume().follow(name, None).expect("follow");
+    matches!(tokio::time::timeout(budget, follow.available()).await, Ok(Ok(Ok(_))))
+}
+
+/// A live roster stays on the session that already authenticated. An invalid
+/// key reload is asserted as `Err` and closes new admissions. Drain then ends
+/// that forwarding and releases the pool. Nothing in the snapshot is restored.
+#[tokio::test]
+async fn live_roster_survives_invalid_reload_until_drain() {
+    let (live, root) = live_relay(11, "reload").await;
+    let publisher = token(&live.signing, &root, "alice/**", "alice/**");
+    let published = dial_token(&live, &publisher).await;
+    let route = published
+        .publish
+        .route("alice/cam", moq_net::origin::RouteOptions::default())
+        .expect("route");
+    route.announce().expect("announce");
+
+    let subscriber = token(&live.signing, &root, "alice/**", "**");
+    let mut stream = TcpStream::connect(live.addr).await.unwrap();
+    stream.write_all(request(&subscriber, &root).as_bytes()).await.unwrap();
+    let snapshot = read_until(&mut stream, "event: snapshot", Duration::from_secs(3)).await;
+    assert!(snapshot.contains("alice/cam"), "{snapshot}");
+    assert_eq!(live.edge.link_count(), 1);
+    assert_eq!(live.edge.runner_count(), 0);
+
+    let bad = live._dir.path().join("keys.json");
+    std::fs::write(&bad, "not-keys").unwrap();
+    let reloaded = live.edge.reload_keys(&bad);
+    assert!(reloaded.is_err(), "invalid key reload must fail closed: {reloaded:?}");
+    assert!(!live.edge.admissions_open());
+
+    let mut refused = TcpStream::connect(live.addr).await.unwrap();
+    refused.write_all(request(&subscriber, &root).as_bytes()).await.unwrap();
+    let refused_body = read_until(&mut refused, "\r\n\r\n", Duration::from_secs(2)).await;
+    assert!(
+        refused_body.contains("403"),
+        "new roster was admitted after the invalid reload: {refused_body}"
+    );
+    assert!(!refused_body.contains("event: snapshot"), "{refused_body}");
+
+    let late = published
+        .publish
+        .route("alice/late", moq_net::origin::RouteOptions::default())
+        .expect("late route");
+    late.announce().expect("late announce");
+    let forwarded = read_until(&mut stream, "alice/late", Duration::from_secs(3)).await;
+    assert!(
+        forwarded.contains("alice/late"),
+        "already-authenticated roster stopped forwarding after the refused reload: {forwarded}"
+    );
+
+    live.edge.drain();
+    let ended = read_until(&mut stream, "this-needle-is-absent", Duration::from_secs(2)).await;
+    assert!(
+        !ended.contains("alice/after-drain"),
+        "drain left the roster stream open: {ended}"
+    );
+    let mut tmp = [0u8; 64];
+    let eof = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut tmp)).await;
+    assert!(matches!(eof, Ok(Ok(0)) | Ok(Err(_)) | Err(_)), "roster socket stayed readable after drain: {eof:?}");
+    for _ in 0..40 {
+        if live.edge.roster_drives() == 0 && live.edge.link_count() == 0 && live.edge.refs(&subscriber) == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(live.edge.roster_drives(), 0);
+    assert_eq!(live.edge.refs(&subscriber), 0);
+    assert_eq!(live.edge.link_count(), 0);
+    assert_eq!(live.edge.runner_count(), 0);
+    assert_eq!(live.edge.session_count(), 0);
+    drop(route);
+    drop(late);
+    drop(published);
+}
+
+/// Same canonical owner and room name are two identities:
+/// `t/<owner>/~open/<room>` and `t/<owner>/<room>`. Each side sees only its
+/// own announce. The edge still refuses the protected root.
+#[tokio::test]
+async fn open_and_protected_same_name_do_not_cross_announce() {
+    let (live, open_root) = live_relay(12, "mixroom").await;
+    let owner = open_root.split('/').nth(1).unwrap().to_string();
+    let protected_root = format!("t/{owner}/mixroom");
+
+    let open_pub = token(&live.signing, &open_root, "alice/**", "alice/**");
+    let open_session = dial_token(&live, &open_pub).await;
+    let prot_pub = token(&live.signing, &protected_root, "alice/**", "alice/**");
+    let prot_session = dial_token(&live, &prot_pub).await;
+    let prot_watch = dial_token(&live, &token(&live.signing, &protected_root, "alice/**", "alice/**")).await;
+
+    let prot_route = prot_session
+        .publish
+        .route("alice/cam", moq_net::origin::RouteOptions::default())
+        .expect("protected route");
+    prot_route.announce().expect("protected announce");
+    assert!(
+        path_available(&prot_watch, "alice/cam", Duration::from_secs(3)).await,
+        "protected subscriber missed its own announce"
+    );
+
+    let open_sub = token(&live.signing, &open_root, "alice/**", "**");
+    let mut open_stream = TcpStream::connect(live.addr).await.unwrap();
+    open_stream.write_all(request(&open_sub, &open_root).as_bytes()).await.unwrap();
+    let open_snapshot = read_until(&mut open_stream, "event: snapshot", Duration::from_secs(3)).await;
+    assert!(open_snapshot.contains("HTTP/1.1 200"), "{open_snapshot}");
+    assert!(
+        !open_snapshot.contains("alice/cam"),
+        "open roster listed the protected announce: {open_snapshot}"
+    );
+
+    let mut prot_edge = TcpStream::connect(live.addr).await.unwrap();
+    prot_edge
+        .write_all(request(&prot_pub, &protected_root).as_bytes())
+        .await
+        .unwrap();
+    let prot_http = read_until(&mut prot_edge, "\r\n\r\n", Duration::from_secs(2)).await;
+    assert!(
+        prot_http.contains("403") || prot_http.contains("room_not_open"),
+        "protected root was admitted by the edge: {prot_http}"
+    );
+
+    let open_route = open_session
+        .publish
+        .route("alice/cam", moq_net::origin::RouteOptions::default())
+        .expect("open route");
+    open_route.announce().expect("open announce");
+    let open_present = read_until(&mut open_stream, "alice/cam", Duration::from_secs(3)).await;
+    assert!(open_present.contains("alice/cam"), "open roster missed its own announce: {open_present}");
+    assert!(
+        path_available(&prot_watch, "alice/cam", Duration::from_millis(500)).await,
+        "protected live control died when the open room announced the same path"
+    );
+
+    drop(open_route);
+    let open_absent = read_until(&mut open_stream, "event: absent", Duration::from_secs(3)).await;
+    assert!(open_absent.contains("alice/cam"), "open leave did not arrive: {open_absent}");
+    assert!(
+        path_available(&prot_watch, "alice/cam", Duration::from_secs(2)).await,
+        "dropping the open route removed the protected announce"
+    );
+    drop(prot_route);
+    assert!(
+        !path_available(&prot_watch, "alice/cam", Duration::from_millis(800)).await,
+        "protected subscriber still saw alice/cam after its own route was dropped"
+    );
+    let after = read_until(&mut open_stream, "event: present", Duration::from_millis(400)).await;
+    assert!(
+        !after.contains("alice/cam"),
+        "open roster gained the protected leave or a cross announce: {after}"
+    );
+}

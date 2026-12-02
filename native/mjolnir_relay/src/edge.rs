@@ -124,6 +124,9 @@ struct Pool {
     flights: HashMap<String, Arc<Flight>>,
     links: HashMap<String, Link>,
     runners: HashMap<String, tokio::task::JoinHandle<()>>,
+    /// Test trace of attached broadcasts. Absent from production builds so a
+    /// long-lived edge does not keep every path for process life.
+    #[cfg(test)]
     moq_paths: Vec<String>,
     roster_seats: HashMap<String, Vec<RosterSeat>>,
 }
@@ -382,6 +385,7 @@ impl Edge {
                 flights: HashMap::new(),
                 links: HashMap::new(),
                 runners: HashMap::new(),
+                #[cfg(test)]
                 moq_paths: Vec::new(),
                 roster_seats: HashMap::new(),
             }),
@@ -449,8 +453,21 @@ impl Edge {
         self.roster_drives.fetch_sub(1, Ordering::SeqCst);
     }
 
+    #[cfg(test)]
     pub fn moq_paths(&self) -> Vec<String> {
         self.pool.lock().expect("pool").moq_paths.clone()
+    }
+
+    /// Keep the last 32 attached paths. The unit trace asserts two entries;
+    /// the cap stops a long test from growing without bound either.
+    #[cfg(test)]
+    fn note_moq_path(&self, path: &str) {
+        const BOUND: usize = 32;
+        let mut pool = self.pool.lock().expect("pool");
+        if pool.moq_paths.len() >= BOUND {
+            pool.moq_paths.remove(0);
+        }
+        pool.moq_paths.push(path.to_string());
     }
 
     pub fn close_admissions(&self) {
@@ -525,7 +542,8 @@ impl Edge {
             .and_then(|link| link.shared.clone());
         let Some(shared) = shared else {
             if self.allow_test_dial.load(Ordering::SeqCst) {
-                self.pool.lock().expect("pool").moq_paths.push(checked.broadcast.clone());
+                #[cfg(test)]
+                self.note_moq_path(&checked.broadcast);
                 let id = {
                     let mut pool = self.pool.lock().expect("pool");
                     let id = pool.next_id.to_string();
@@ -554,7 +572,8 @@ impl Edge {
             }
             return Err(self.fail_setup(reservation, checked.exp, crate::moq_session::SetupFault::Other("no link".into())));
         };
-        self.pool.lock().expect("pool").moq_paths.push(checked.broadcast.clone());
+        #[cfg(test)]
+        self.note_moq_path(&checked.broadcast);
         let config = self.moq.lock().expect("moq").clone();
         let Some(config) = config else {
             return Err(self.fail_setup(reservation, checked.exp, crate::moq_session::SetupFault::Other("no moq".into())));
@@ -2462,12 +2481,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("keys.json");
         std::fs::write(&path, "{\"keys\":[]}").unwrap();
-        let _ = edge.reload_keys(&path);
+        let reloaded = edge.reload_keys(&path);
+        assert!(reloaded.is_err(), "a non-root key file must not load");
         assert!(!edge.admissions_open());
-        edge.snap.lock().unwrap().draining = false;
-        edge.snap.lock().unwrap().keys_ok = true;
-        edge.snap.lock().unwrap().keys = set;
-        assert!(edge.admit(Some(&token), Some(&root), None, Op::Publish, "alice/cam", SystemTime::now()).is_ok());
+        assert!(edge.admit(Some(&token), Some(&root), None, Op::Publish, "alice/cam", SystemTime::now()).is_err());
     }
 
     #[test]
