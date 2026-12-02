@@ -1,0 +1,3503 @@
+diff --git a/rs/moq-net/src/coding/writer.rs b/rs/moq-net/src/coding/writer.rs
+index 4765f3b..ef6ab62 100644
+--- a/rs/moq-net/src/coding/writer.rs
++++ b/rs/moq-net/src/coding/writer.rs
+@@ -43,7 +43,7 @@ impl<S: crate::transport::poll::SendStream, V: StreamCodes> Writer<S, V> {
+ 	/// transport delivered it.
+ 	/// A stream carrying several groups bills all of them to the first meter: a stream serves one
+ 	/// track, so they count alike.
+-	pub(crate) fn bill(&mut self, meter: crate::stats::Meter) {
++	pub fn bill(&mut self, meter: crate::stats::Meter) {
+ 		if self.billing.is_none() && meter.is_tracked() {
+ 			self.billing = Some(Box::new(Billing::new(meter)));
+ 		}
+@@ -53,11 +53,12 @@ impl<S: crate::transport::poll::SendStream, V: StreamCodes> Writer<S, V> {
+ 	///
+ 	/// It asks the transport nothing: this runs per frame on every subscriber stream, and the
+ 	/// serve loop's next park, close or drop bills what was delivered by then.
+-	pub(crate) fn frame(&mut self, size: u64) {
++	pub(crate) fn frame(&mut self, size: u64) -> bool {
+ 		let start = self.written + (self.buffer.len() - self.flushed) as u64;
+ 		if let Some(billing) = &mut self.billing {
+-			billing.delivery.frame(start, size);
++			return billing.delivery.reserve_frame(start, size);
+ 		}
++		true
+ 	}
+ 
+ 	/// Mint an offset to ask the transport about once a write ends a frame, so a reset still
+@@ -142,6 +143,9 @@ impl<S: crate::transport::poll::SendStream, V: StreamCodes> Writer<S, V> {
+ 					self.ask();
+ 				}
+ 				Err(err) => {
++					if let Some(billing) = &mut self.billing {
++						billing.delivery.release_unwritten(self.written);
++					}
+ 					self.buffer.clear();
+ 					self.flushed = 0;
+ 					return Poll::Ready(Err(self.version.transport_error(err)));
+@@ -183,8 +187,15 @@ impl<S: crate::transport::poll::SendStream, V: StreamCodes> Writer<S, V> {
+ 	/// stream never reorders around the buffer.
+ 	pub fn poll_write<Buf: bytes::Buf>(&mut self, waiter: &kio::Waiter, buf: &mut Buf) -> Poll<Result<usize, Error>> {
+ 		ready!(self.poll_flush(waiter))?;
+-		let written = ready!(self.stream.as_mut().unwrap().poll_write_buf(waiter, buf))
+-			.map_err(|err| self.version.transport_error(err))?;
++		let written = match ready!(self.stream.as_mut().unwrap().poll_write_buf(waiter, buf)) {
++			Ok(n) => n,
++			Err(err) => {
++				if let Some(billing) = &mut self.billing {
++					billing.delivery.release_unwritten(self.written);
++				}
++				return Poll::Ready(Err(self.version.transport_error(err)));
++			}
++		};
+ 		self.written += written as u64;
+ 		self.ask();
+ 		Poll::Ready(Ok(written))
+@@ -431,6 +442,10 @@ impl<O> Billing<O> {
+ 			}
+ 		}
+ 	}
++
++	fn ended(&self) -> bool {
++		matches!(self.ack, Ack::Ended)
++	}
+ }
+ 
+ /// A [`Writer`] whose stream has sent its FIN, waiting for the peer to acknowledge it.
+@@ -469,6 +484,9 @@ impl<S: crate::transport::poll::SendStream, V> Closing<S, V> {
+ impl<S: crate::transport::poll::SendStream, V> Drop for Closing<S, V> {
+ 	fn drop(&mut self) {
+ 		self.settle();
++		if let Some(billing) = &mut self.billing {
++			billing.delivery.park();
++		}
+ 	}
+ }
+ 
+@@ -498,11 +516,80 @@ impl<S: crate::transport::poll::SendStream> Writer<S, ietf::Version> {
+ 	}
+ }
+ 
++impl<S: crate::transport::poll::SendStream, V> Writer<S, V> {
++	/// Keep the stream after this writer is gone. Drop would reset it and could no longer
++	/// observe a later acknowledgement. Unwritten bytes are released here. Written bytes stay
++	/// reserved until [`Terminal::poll`] sees delivery, or until the terminal is dropped.
++	pub fn into_terminal(mut self) -> Terminal<S> {
++		if let Some(billing) = &mut self.billing {
++			billing.delivery.release_unwritten(self.written);
++		}
++		Terminal {
++			stream: self.stream.take(),
++			written: self.written,
++			billing: self.billing.take(),
++			outcome: None,
++		}
++	}
++}
++
++/// The send stream and its reservation, retained after the [`Writer`] is dropped.
++pub struct Terminal<S: crate::transport::poll::SendStream> {
++	stream: Option<S>,
++	written: u64,
++	billing: Option<Box<Billing<S::Offset>>>,
++	/// `None` while the transport has not decided. After that, every poll returns this.
++	outcome: Option<bool>,
++}
++
++impl<S: crate::transport::poll::SendStream> Terminal<S> {
++	/// `Ready(true)` once the transport delivered the written prefix.
++	/// `Ready(false)` once acknowledgement is impossible: those bytes stay unresolved debt.
++	/// A later poll repeats that same outcome. Pending means the transport has not said yet.
++	pub fn poll(&mut self, waiter: &kio::Waiter) -> Poll<bool> {
++		if let Some(done) = self.outcome {
++			return Poll::Ready(done);
++		}
++		let Some(billing) = &mut self.billing else {
++			self.outcome = Some(true);
++			return Poll::Ready(true);
++		};
++		if let Some(stream) = &self.stream {
++			billing.poll(stream, self.written, waiter);
++		}
++		if billing.ended() {
++			billing.delivery.park();
++			self.billing = None;
++			self.outcome = Some(false);
++			return Poll::Ready(false);
++		}
++		if billing.delivery.waiting(self.written) {
++			return Poll::Pending;
++		}
++		self.outcome = Some(true);
++		Poll::Ready(true)
++	}
++}
++
++impl<S: crate::transport::poll::SendStream> Drop for Terminal<S> {
++	fn drop(&mut self) {
++		if let Some(billing) = &mut self.billing {
++			billing.delivery.park();
++		}
++	}
++}
++
+ impl<S: crate::transport::poll::SendStream, V> Drop for Writer<S, V> {
+ 	fn drop(&mut self) {
+ 		if let (Some(billing), Some(stream)) = (&mut self.billing, &self.stream) {
+ 			billing.poll(stream, self.written, &kio::Waiter::noop());
+ 		}
++		if let Some(billing) = &mut self.billing {
++			// Bytes the stream never took are not debt. Bytes it took stay unresolved:
++			// this drop resets the stream, so nothing later can acknowledge them.
++			billing.delivery.release_unwritten(self.written);
++			billing.delivery.park();
++		}
+ 		if let Some(mut stream) = self.stream.take() {
+ 			// Unlike the Quinn default, we abort the stream on drop.
+ 			//
+diff --git a/rs/moq-net/src/demand_watch.rs b/rs/moq-net/src/demand_watch.rs
+new file mode 100644
+index 0000000..3534b79
+--- /dev/null
++++ b/rs/moq-net/src/demand_watch.rs
+@@ -0,0 +1,11 @@
++//! Fixed pending-datagram deadline.
++//!
++//! Proof watches, notes, and gates live in the test overlay. This module
++//! only answers how long a provisional datagram stays queued.
++
++use std::time::Duration;
++
++/// How long a provisional datagram stays queued.
++pub fn pending_deadline() -> Duration {
++    Duration::from_secs(2)
++}
+diff --git a/rs/moq-net/src/ietf/publisher.rs b/rs/moq-net/src/ietf/publisher.rs
+index 4bb8b07..0b00c3d 100644
+--- a/rs/moq-net/src/ietf/publisher.rs
++++ b/rs/moq-net/src/ietf/publisher.rs
+@@ -7092,6 +7092,12 @@ impl TrackServe {
+ 					return;
+ 				}
+ 			};
++			let n = datagram.payload.len() as u64;
++			let meter = forward.stats.meter();
++			let Some(mut permit) = meter.reserve(datagram.sequence, n, crate::stats::Flow::DatagramEgress) else {
++				meter.refuse();
++				return;
++			};
+ 			let sent = emit_datagram(
+ 				&self.session,
+ 				self.version,
+@@ -7104,7 +7110,10 @@ impl TrackServe {
+ 				&datagram,
+ 			);
+ 			if sent {
+-				forward.stats.meter().datagram(datagram.payload.len() as u64);
++				meter.datagram(n);
++				meter.commit(&mut permit, n);
++			} else {
++				meter.release(&mut permit, n);
+ 			}
+ 		}
+ 	}
+@@ -7470,7 +7479,9 @@ impl FetchGroupWrite {
+ 							};
+ 							Publisher::buffer_fetch_object(stream, header)?;
+ 							stream.buffer_varint(frame.size)?;
+-							stream.frame(frame.size);
++							if !stream.frame(frame.size) {
++								return Poll::Ready(Err(Error::Cancel));
++							}
+ 							self.prior = Some(self.index);
+ 							self.index += 1;
+ 							self.state = FetchGroupState::Partial { frame, chunk: None };
+@@ -7561,7 +7572,9 @@ impl FetchPayloadWrite {
+ 		stream: &mut Writer<Ranked<crate::transport::boxed::SendStream>, Version>,
+ 	) -> Poll<Result<(), Error>> {
+ 		stream.buffer_varint(self.payload.len() as u64)?;
+-		stream.frame(self.payload.len() as u64);
++		if !stream.frame(self.payload.len() as u64) {
++			return Poll::Ready(Err(Error::Cancel));
++		}
+ 		wait!(Size => stream.poll_flush(waiter))?;
+ 		// Nothing to write for an empty payload, so it returns at once.
+ 		Poll::Ready(wait!(Payload => stream.poll_write_all(waiter, &mut self.payload)))
+@@ -8363,12 +8376,14 @@ fn buffer_object<W: crate::transport::poll::SendStream>(
+ 		writer.buffer_varint(object.status)?;
+ 	}
+ 	// A status object carries no frame.
+-	if object.status == 0 {
+-		writer.frame(object.size);
++	if object.status == 0 && !writer.frame(object.size) {
++		return Err(Error::Cancel);
+ 	}
+ 	Ok(())
+ }
+ 
++/// Calls [`buffer_object`] so a refused frame is visible outside this module.
++
+ /// One advertisement: the PUBLISH_NAMESPACE request stream it rides on.
+ struct NamespaceRequest {
+ 	path: crate::Path,
+diff --git a/rs/moq-net/src/lib.rs b/rs/moq-net/src/lib.rs
+index b9f9565..4d1b0d3 100644
+--- a/rs/moq-net/src/lib.rs
++++ b/rs/moq-net/src/lib.rs
+@@ -135,6 +135,7 @@ pub mod reconnect;
+ pub mod server;
+ #[cfg(feature = "async")]
+ pub mod session;
++pub mod demand_watch;
+ pub mod stats;
+ pub mod time;
+ pub mod transport;
+diff --git a/rs/moq-net/src/lite/publisher.rs b/rs/moq-net/src/lite/publisher.rs
+index 51dd6d7..94a261c 100644
+--- a/rs/moq-net/src/lite/publisher.rs
++++ b/rs/moq-net/src/lite/publisher.rs
+@@ -29,6 +29,11 @@ use crate::{
+ 
+ use super::Version;
+ 
++/// Partial lite-06 FETCH. The version is the moq-lite-06 token a lite-06-only
++/// SETUP selects. This function does not open a WebTransport session.
++/// `with_send_window` is an injected window. `Log::ack` is an injected ack.
++
++
+ pub(super) mod routed;
+ 
+ pub(super) struct PublisherConfig {
+@@ -2274,6 +2279,8 @@ enum SubscribeServe {
+ 		send: Option<DatagramSend>,
+ 		/// One past the highest key served, which SUBSCRIBE_FINISH declares as the end.
+ 		end: u64,
++		/// Admitted before receive or send. Drop releases this wire demand once.
++		pull: Option<std::sync::Arc<crate::stats::Pull>>,
+ 	},
+ 	/// The track finished: draining the in-flight group streams before the FIN.
+ 	Drain {
+@@ -2325,7 +2332,7 @@ impl Request for SubscribeServe {
+ 			Legacy::new(shared.version, &broadcast, track).map(|legacy| legacy.adopting(&shared.held_datagrams));
+ 		let track = match broadcast.track(track) {
+ 			Ok(track) => track,
+-			Err(err) => return Ok(Self::datagrams(Legacy::datagrams(legacy, err)?, &msg, None)),
++			Err(err) => return Self::datagrams(Legacy::datagrams(legacy, err)?, &msg, None),
+ 		};
+ 		let latest = track.latest_key();
+ 		let bounds = Bounds::new(&msg.ranges, !shared.version.has_ranges());
+@@ -2378,7 +2385,7 @@ impl Request for SubscribeServe {
+ 							) else {
+ 								unreachable!()
+ 							};
+-							*self = Self::datagrams(consumer, &msg, update);
++							*self = Self::datagrams(consumer, &msg, update)?;
+ 							continue;
+ 						}
+ 					};
+@@ -2402,7 +2409,7 @@ impl Request for SubscribeServe {
+ 					let mut track = match track {
+ 						Ok(track) => track,
+ 						Err(err) => {
+-							*self = Self::datagrams(Legacy::datagrams(legacy, err)?, &msg, update);
++							*self = Self::datagrams(Legacy::datagrams(legacy, err)?, &msg, update)?;
+ 							continue;
+ 						}
+ 					};
+@@ -2523,6 +2530,7 @@ impl Request for SubscribeServe {
+ 					priority,
+ 					send,
+ 					end,
++					pull: _,
+ 				} => {
+ 					if send.is_none() {
+ 						let info = ready!(consumer.poll_info(waiter))?;
+@@ -2868,8 +2876,17 @@ impl DatagramSend {
+ 			group: self.group.as_ref(),
+ 			priority: crate::priority::in_group(sequence, 0, Order::Descending),
+ 		};
++		let n = size as u64;
++		let meter = self.stats.meter();
++		let Some(mut permit) = meter.reserve(sequence, n, crate::stats::Flow::DatagramEgress) else {
++			meter.refuse();
++			return Err(Error::Cancel);
++		};
+ 		if self.session.send_datagram(body, options).is_ok() {
+-			self.stats.meter().datagram(size as u64);
++			meter.datagram(n);
++			meter.commit(&mut permit, n);
++		} else {
++			meter.release(&mut permit, n);
+ 		}
+ 		Ok(())
+ 	}
+@@ -2877,6 +2894,7 @@ impl DatagramSend {
+ 
+ /// Answers a Datagrams stream (lite-07): DATAGRAMS_INFO, then the datagram track's
+ /// datagrams from now until it ends.
++
+ struct DatagramServe {
+ 	consumer: datagram::Consumer,
+ 	id: u64,
+@@ -2998,16 +3016,25 @@ impl SubscribeServe {
+ 	}
+ 
+ 	/// Serve `msg` from the name's datagram track, at the priority of its latest `update`.
+-	fn datagrams(mut consumer: datagram::Consumer, msg: &lite::Subscribe<'static>, update: Option<LiveUpdate>) -> Self {
++	/// Pending and NotFound both enter here, before any datagram is read or sent.
++	/// The stream subscription's guard is not moved across: NotFound fails before
++	/// admission, and Pending has not returned a subscriber. One guard is taken here.
++	fn datagrams(mut consumer: datagram::Consumer, msg: &lite::Subscribe<'static>, update: Option<LiveUpdate>) -> Result<Self, Error> {
+ 		let priority = update.map_or(msg.priority, |update| update.priority);
+ 		consumer.set_priority(priority);
+-		Self::Datagrams {
++		let pull = match consumer.admit_pull() {
++			crate::stats::PullAdmit::Refused => return Err(Error::Unauthorized),
++			crate::stats::PullAdmit::Held(pull) => Some(pull),
++			crate::stats::PullAdmit::Absent => None,
++		};
++		Ok(Self::Datagrams {
+ 			consumer,
+ 			id: msg.id,
+ 			priority,
+ 			send: None,
+ 			end: 0,
+-		}
++			pull,
++		})
+ 	}
+ }
+ 
+@@ -4315,10 +4342,14 @@ fn buffer_frame_info<W: crate::transport::poll::SendStream>(
+ 	if !length_first {
+ 		writer.buffer_varint(size)?;
+ 	}
+-	writer.frame(size);
++	if !writer.frame(size) {
++		return Err(Error::Cancel);
++	}
+ 	Ok(())
+ }
+ 
++/// Calls [`buffer_frame_info`] so the spike can see a refused frame leave no payload.
++
+ /// How a lite hop stamps a track's frames and a datagram track's datagrams.
+ #[derive(Clone, Copy, Debug)]
+ struct Stamp {
+@@ -9915,6 +9946,14 @@ mod tests {
+ 	use crate::{broadcast, coding::Encode};
+ 	use futures::FutureExt;
+ 
++	/// Fault injection on [`DatagramSend::send`], not a live QUIC queue.
++	///
++	/// `Log::fail_datagrams` makes the scripted transport return `Err`. A full
++	/// Quinn or in-memory datagram buffer returns `Ok` and drops inside the
++	/// driver, so it never reaches this release arm. A body larger than
++	/// `max_datagram_size` returns `Ok` before `reserve`. `Error::FrameTooLarge`
++	/// and `Producer::append`'s `Ok(sequence)` are not this arm.
++
+ 	/// A peer that declares no origin in its SETUP is split-horizoned by the identity
+ 	/// the caller assigned it, on the data plane and not just the announce filter.
+ 	/// Otherwise it can subscribe its way back to content that already flowed through
+@@ -12363,3 +12402,246 @@ mod tests {
+ 		assert!(groups[2].1 > groups[1].1, "the subscriber's priority dominates");
+ 	}
+ }
++
++#[cfg(test)]
++mod runtime_default_seams {
++	use super::*;
++	use crate::lite::test_transport::{Close, ScriptedSession, SinkSend, SinkSession};
++	use crate::model::ProduceTest;
++	use crate::{broadcast, coding::Encode};
++	use futures::FutureExt;
++	/// Fault injection on [`DatagramSend::send`], not a live QUIC queue.
++	///
++	/// `Log::fail_datagrams` makes the scripted transport return `Err`. A full
++	/// Quinn or in-memory datagram buffer returns `Ok` and drops inside the
++	/// driver, so it never reaches this release arm. A body larger than
++	/// `max_datagram_size` returns `Ok` before `reserve`. `Error::FrameTooLarge`
++	/// and `Producer::append`'s `Ok(sequence)` are not this arm.
++	#[kio::test]
++	async fn datagram_send_releases_unsent_once() {
++		use std::sync::{Arc, Mutex};
++
++		use crate::stats::{Flow, Notice, Permit, PermitIssuer, Receipt, Reserve, Session};
++
++		const N: u64 = 8;
++		let payload = bytes::Bytes::from(vec![0xA5u8; N as usize]);
++
++		struct Slot {
++			generation: u64,
++			live: Option<(u64, u64, Flow, u64)>,
++		}
++		struct Inner {
++			slots: Vec<Slot>,
++			committed: Vec<(u64, Flow, u64)>,
++			released: Vec<(u64, Flow, u64)>,
++		}
++		struct GramBook {
++			issuer: PermitIssuer,
++			inner: Mutex<Inner>,
++		}
++		impl GramBook {
++			fn new() -> Self {
++				Self {
++					issuer: PermitIssuer::new(),
++					inner: Mutex::new(Inner {
++						slots: (0..8)
++							.map(|_| Slot {
++								generation: 1,
++								live: None,
++							})
++							.collect(),
++						committed: Vec::new(),
++						released: Vec::new(),
++					}),
++				}
++			}
++			fn committed(&self, account: u64, flow: Flow) -> u64 {
++				self.inner
++					.lock()
++					.unwrap()
++					.committed
++					.iter()
++					.filter(|row| row.0 == account && row.1 == flow)
++					.map(|row| row.2)
++					.sum()
++			}
++			fn released(&self, account: u64, flow: Flow) -> Vec<u64> {
++				self.inner
++					.lock()
++					.unwrap()
++					.released
++					.iter()
++					.filter(|row| row.0 == account && row.1 == flow)
++					.map(|row| row.2)
++					.collect()
++			}
++		}
++		impl Reserve for GramBook {
++			fn issuer(&self) -> crate::stats::IssuerId {
++				self.issuer.id()
++			}
++			fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++				let mut inner = self.inner.lock().unwrap();
++				let index = inner.slots.iter().position(|slot| slot.live.is_none())?;
++				let generation = inner.slots[index].generation;
++				inner.slots[index].live = Some((account, range, flow, len));
++				Some(self.issuer.issue(index as u32, generation, account, range, len, flow))
++			}
++			fn commit(&self, notice: Notice) {
++				self.note(notice, true);
++			}
++			fn settle(&self, _notice: Notice) {}
++			fn release(&self, notice: Notice) {
++				self.note(notice, false);
++			}
++			fn begin_pull(&self, _account: u64) -> bool {
++				true
++			}
++			fn end_pull(&self, _account: u64) {}
++		}
++		impl GramBook {
++			fn note(&self, notice: Notice, commit: bool) {
++				let receipt: &Receipt = notice.receipt();
++				let mut inner = self.inner.lock().unwrap();
++				let slot = inner
++					.slots
++					.get_mut(receipt.slot() as usize)
++					.expect("slot");
++				let live = slot.live.expect("live reservation");
++				assert_eq!(live.0, receipt.account());
++				assert_eq!(live.3, receipt.len());
++				assert!(notice.amount() <= live.3);
++				slot.live = None;
++				slot.generation += 1;
++				let row = (receipt.account(), receipt.flow(), notice.amount());
++				if commit {
++					inner.committed.push(row);
++				} else {
++					inner.released.push(row);
++				}
++			}
++		}
++
++		let ingress_book = Arc::new(GramBook::new());
++		let fail_book = Arc::new(GramBook::new());
++		let ok_book = Arc::new(GramBook::new());
++		let wide_book = Arc::new(GramBook::new());
++		let room = crate::Path::new("grams").expect("path");
++		let ingress = Session::observer(ingress_book.clone());
++		let failed = Session::observer(fail_book.clone());
++		let unaffected = Session::observer(ok_book.clone());
++		let wide = Session::observer(wide_book.clone());
++		let producer = broadcast::Producer::new(broadcast::Info::new()).with_stats(ingress.ingress(&room));
++		let mut grams = producer
++			.create_datagrams("d", datagram::Info::default())
++			.expect("datagrams");
++		let mut fail_reader = grams.consume().with_stats(failed.egress(&room));
++		let mut ok_reader = grams.consume().with_stats(unaffected.egress(&room));
++		let mut wide_reader = grams.consume().with_stats(wide.egress(&room));
++		grams
++			.append(crate::Timestamp::unscaled(0), payload.clone())
++			.expect("append");
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++		assert!(ingress_book.released(ingress.account(), Flow::DatagramIngress).is_empty());
++
++		let fail_scope = fail_reader.delegate();
++		let ok_scope = ok_reader.delegate();
++		let wide_scope = wide_reader.delegate();
++		let fail_datagram = take_datagram(&mut fail_reader);
++		let ok_datagram = take_datagram(&mut ok_reader);
++		let wide_datagram = take_datagram(&mut wide_reader);
++		assert_eq!(fail_datagram.payload.len() as u64, N);
++		assert_eq!(
++			fail_book.committed(failed.account(), Flow::DatagramEgress),
++			0,
++			"delegated poll_recv does not charge local egress"
++		);
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), 0);
++
++		let version = Version::Lite06;
++		let wide_send = send_on(version, ScriptedSession::new(Vec::new()).with_datagrams(0), wide_scope);
++		assert!(wide_send.send(wide_datagram).is_ok());
++		assert_eq!(wide_book.committed(wide.account(), Flow::DatagramEgress), 0);
++		assert!(
++			wide_book.released(wide.account(), Flow::DatagramEgress).is_empty(),
++			"oversized for this transport returns before reserve"
++		);
++
++		let fail_session = ScriptedSession::new(Vec::new()).with_datagrams(1200);
++		let fail_log = fail_session.log.clone();
++		fail_log.fail_datagrams();
++		let fail_send = send_on(version, fail_session, fail_scope);
++		assert!(
++			fail_send.send(fail_datagram).is_ok(),
++			"transport Err releases and still returns Ok; it does not end the subscription"
++		);
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(fail_book.released(failed.account(), Flow::DatagramEgress), vec![N]);
++		assert!(fail_log.datagrams.lock().unwrap().is_empty(), "Err is not a recorded take");
++
++		let ok_session = ScriptedSession::new(Vec::new()).with_datagrams(1200);
++		let ok_log = ok_session.log.clone();
++		let ok_send = send_on(version, ok_session, ok_scope);
++		assert!(ok_send.send(ok_datagram).is_ok());
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), N);
++		assert!(ok_book.released(unaffected.account(), Flow::DatagramEgress).is_empty());
++		let taken = ok_log.datagrams.lock().unwrap().clone();
++		assert_eq!(taken.len(), 1);
++		assert!(
++			taken[0].windows(payload.len()).any(|window| window == payload.as_ref()),
++			"unaffected transport accepted the payload"
++		);
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++		assert!(ingress_book.released(ingress.account(), Flow::DatagramIngress).is_empty());
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(fail_book.released(failed.account(), Flow::DatagramEgress), vec![N]);
++
++		drop(fail_send);
++		drop(ok_send);
++		drop(wide_send);
++		drop(fail_reader);
++		drop(ok_reader);
++		drop(wide_reader);
++		drop(grams);
++		assert_eq!(
++			fail_book.released(failed.account(), Flow::DatagramEgress),
++			vec![N],
++			"dropping the sender and readers does not release the unsent datagram again"
++		);
++		assert_eq!(fail_book.committed(failed.account(), Flow::DatagramEgress), 0);
++		assert_eq!(ok_book.committed(unaffected.account(), Flow::DatagramEgress), N);
++		assert!(ok_book.released(unaffected.account(), Flow::DatagramEgress).is_empty());
++		assert_eq!(ingress_book.committed(ingress.account(), Flow::DatagramIngress), N);
++
++		fn take_datagram(reader: &mut datagram::Consumer) -> datagram::Datagram {
++			match reader.poll_recv(&kio::Waiter::noop()) {
++				Poll::Ready(Ok(Some(datagram))) => datagram,
++				Poll::Ready(Ok(None)) => panic!("datagram track ended"),
++				Poll::Ready(Err(err)) => panic!("datagram recv {err}"),
++				Poll::Pending => panic!("datagram recv pending"),
++			}
++		}
++
++		fn send_on(version: Version, session: ScriptedSession, stats: crate::stats::Scope) -> DatagramSend {
++			let origin = crate::origin::Config::new(std::num::NonZeroU64::new(1).unwrap()).produce();
++			let peer_setup = crate::lite::PeerSetup::new(false, crate::transport::Address::Setup);
++			peer_setup.set(crate::lite::Setup::default()).unwrap();
++			let (_, goaway) = crate::goaway::Handle::new(true);
++			let publisher = Publisher::new(PublisherConfig {
++				runtime: crate::time::sim(),
++				session: crate::driver::Transport::new(session),
++				origin: origin.consume(),
++				version,
++				peer_setup,
++				goaway,
++				peer_node: None,
++				auth: crate::auth::Link::new(false),
++				peer_grant: Default::default(),
++				client: false,
++				subscriptions: Default::default(),
++				estimate: kio::Producer::default().weak(),
++			});
++			DatagramSend::new(&publisher.shared, 1, datagram::Info::default(), 0, stats)
++		}
++	}
++}
+diff --git a/rs/moq-net/src/lite/subscriber.rs b/rs/moq-net/src/lite/subscriber.rs
+index a985fd0..ff46d7a 100644
+--- a/rs/moq-net/src/lite/subscriber.rs
++++ b/rs/moq-net/src/lite/subscriber.rs
+@@ -2,7 +2,7 @@ use crate::driver::Transport;
+ use crate::transport::poll::Session as _;
+ use crate::{datagram, frame, group, origin, track};
+ use std::{
+-	collections::{BTreeMap, BTreeSet, HashMap},
++	collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+ 	sync::{Arc, atomic},
+ 	task::{Poll, ready},
+ 	time::Duration,
+@@ -118,6 +118,9 @@ pub(super) struct Subscriber {
+ 	/// The instances minted for the paths the peer advertises without one, shared by the
+ 	/// announce streams.
+ 	minted: Minted,
++	/// Raw datagrams waiting for a provisional route's answer. Bounded per route and
++	/// per session. Dropping the subscriber drops what is left.
++	pending: Lock<PendingRoutes>,
+ }
+ 
+ /// The instance a session minted for each path a peer advertises without one (every
+@@ -161,6 +164,33 @@ struct DatagramEntry {
+ 	producer: datagram::Producer,
+ 	/// The units of every datagram Timestamp on the wire, or `None` when they carry none.
+ 	timescale: Option<Timescale>,
++	/// Set until this subscribe's answer supplies the timescale. `None` on a provisional
++	/// route is not a confirmed scale-less track, so its raw datagrams are not decoded yet.
++	provisional: bool,
++}
++
++/// Raw datagrams kept while a route's timescale is still provisional.
++///
++/// One route holds at most four datagrams and four times the 1200-byte wire cap.
++/// One session holds at most 32 datagrams and 32 times that cap, the same count as
++/// one driver pass. A datagram that does not fit, or that is still queued when its
++/// deadline, cancellation, or session drop arrives, is discarded. That discard is
++/// loss of an unreliable datagram. It is not a timestamp mismatch.
++const PENDING_ROUTE_COUNT: usize = 4;
++const PENDING_ROUTE_BYTES: usize = 4 * lite::Datagram::MAX_SIZE;
++const PENDING_SESSION_COUNT: usize = 32;
++const PENDING_SESSION_BYTES: usize = 32 * lite::Datagram::MAX_SIZE;
++
++struct PendingBody {
++	raw: bytes::Bytes,
++	at: crate::time::Instant,
++}
++
++#[derive(Default)]
++struct PendingRoutes {
++	by_token: HashMap<usize, VecDeque<PendingBody>>,
++	count: usize,
++	bytes: usize,
+ }
+ 
+ /// What the sources ended, applied once the driver read the datagrams queued with it.
+@@ -531,6 +561,7 @@ impl Subscriber {
+ 			announces: Default::default(),
+ 			viewers: Default::default(),
+ 			minted: Default::default(),
++			pending: Default::default(),
+ 		}
+ 	}
+ 
+@@ -860,18 +891,54 @@ impl Subscriber {
+ 		let ends = std::mem::take(&mut *self.datagram_ends.lock());
+ 		for (id, producer) in ends.tracks {
+ 			self.datagrams.lock().remove(&id);
++			self.drop_pending(producer.track_token(), "cancel");
+ 			producer.finish();
+ 		}
+ 		for (key, producer) in ends.shared {
+-			let mut shared = self.legacy_datagrams.lock();
+-			if shared.get(&key).is_some_and(|entry| entry.producer.is_clone(&producer)) {
+-				shared.remove(&key);
+-			}
+-			drop(shared);
++			self.release_legacy(&key, &producer);
+ 			producer.finish();
+ 		}
+ 	}
+ 
++	/// Install `producer` at `key`. A different producer that held the name loses its
++	/// raw queue once. The same producer keeps its queue, and a confirmed install
++	/// flushes that queue at the answered scale.
++	fn install_legacy(
++		&self,
++		key: (Path, String),
++		producer: &datagram::Producer,
++		timescale: Option<Timescale>,
++		provisional: bool,
++	) {
++		let displaced = self.legacy_datagrams.lock().insert(
++			key,
++			DatagramEntry {
++				producer: producer.clone(),
++				timescale,
++				provisional,
++			},
++		);
++		if let Some(old) = displaced
++			&& !old.producer.is_clone(producer)
++		{
++			self.drop_pending(old.producer.track_token(), "replace");
++		}
++		if !provisional {
++			self.flush_pending(producer, timescale);
++		}
++	}
++
++	/// Drop this producer's raw queue. Remove the name only when this producer still
++	/// owns it, so a replacement's route stays.
++	fn release_legacy(&self, key: &(Path, String), producer: &datagram::Producer) {
++		let mut shared = self.legacy_datagrams.lock();
++		if shared.get(key).is_some_and(|entry| entry.producer.is_clone(producer)) {
++			shared.remove(key);
++		}
++		drop(shared);
++		self.drop_pending(producer.track_token(), "cancel");
++	}
++
+ 	/// Decode one datagram body and hand it to the datagram track it was sent for, or return
+ 	/// the Subscribe ID it names when that subscription has no datagram track: one unknown,
+ 	/// ended, or not yet answered.
+@@ -879,19 +946,123 @@ impl Subscriber {
+ 	/// A datagram track's subscription takes its datagrams. On lite-05/06 a stream track's
+ 	/// subscription carries its name's datagrams too, which go to that name's datagram track.
+ 	/// A body past the wire cap names no subscription.
++	fn hold_provisional(&self, token: usize, raw: bytes::Bytes) {
++		let mut pending = self.pending.lock();
++		let route = pending.by_token.get(&token);
++		let route_count = route.map(|queue| queue.len()).unwrap_or(0);
++		let route_bytes = route.map(|queue| queue.iter().map(|body| body.raw.len()).sum()).unwrap_or(0);
++		let full = route_count >= PENDING_ROUTE_COUNT
++			|| route_bytes.saturating_add(raw.len()) > PENDING_ROUTE_BYTES
++			|| pending.count >= PENDING_SESSION_COUNT
++			|| pending.bytes.saturating_add(raw.len()) > PENDING_SESSION_BYTES;
++		if full {
++			return;
++		}
++		pending.count += 1;
++		pending.bytes += raw.len();
++		pending
++			.by_token
++			.entry(token)
++			.or_default()
++			.push_back(PendingBody {
++				raw,
++				at: self.runtime.now(),
++			});
++	}
++
++	fn take_pending(&self, token: usize) -> VecDeque<PendingBody> {
++		let mut pending = self.pending.lock();
++		let Some(queue) = pending.by_token.remove(&token) else {
++			return VecDeque::new();
++		};
++		for body in &queue {
++			pending.count = pending.count.saturating_sub(1);
++			pending.bytes = pending.bytes.saturating_sub(body.raw.len());
++		}
++		queue
++	}
++
++	fn drop_pending(&self, token: usize, _reason: &'static str) {
++		let _ = self.take_pending(token);
++	}
++
++	/// Discard provisional datagrams whose deadline has passed. The session clock wakes
++	/// the datagram receiver for the earliest one.
++	fn expire_pending(&self) {
++		let now = self.runtime.now();
++		let limit = crate::demand_watch::pending_deadline();
++		let mut pending = self.pending.lock();
++		let tokens: Vec<usize> = pending.by_token.keys().copied().collect();
++		for token in tokens {
++			let mut kept = VecDeque::new();
++			let taken = pending.by_token.remove(&token).expect("token");
++			for body in taken {
++				if now.saturating_duration_since(body.at) >= limit {
++					pending.count = pending.count.saturating_sub(1);
++					pending.bytes = pending.bytes.saturating_sub(body.raw.len());
++				} else {
++					kept.push_back(body);
++				}
++			}
++			if !kept.is_empty() {
++				pending.by_token.insert(token, kept);
++			}
++		}
++	}
++
++	fn next_pending_deadline(&self) -> Option<crate::time::Instant> {
++		let pending = self.pending.lock();
++		let limit = crate::demand_watch::pending_deadline();
++		pending
++			.by_token
++			.values()
++			.filter_map(|queue| queue.front())
++			.filter_map(|body| body.at.checked_add(limit))
++			.min()
++	}
++
++	fn flush_pending(&self, producer: &datagram::Producer, timescale: Option<Timescale>) {
++		let queued = self.take_pending(producer.track_token());
++		let mut producer = producer.clone();
++		for body in queued {
++			let _ = self.insert_routed(&mut producer, timescale, body.raw);
++		}
++	}
++
+ 	fn route_datagram(&self, payload: bytes::Bytes) -> Result<Option<u64>, Error> {
++		let raw = payload.clone();
+ 		if payload.len() > lite::Datagram::MAX_SIZE {
+ 			return Ok(None);
+ 		}
+-		let dg = lite::Datagram::decode(payload, self.version)?;
+-		let Some((mut producer, timescale)) = self.datagram_target(dg.subscribe) else {
++		let dg = match lite::Datagram::decode(payload, self.version) {
++			Ok(dg) => dg,
++			Err(err) => return Err(err.into()),
++		};
++		let Some((mut producer, timescale, provisional)) = self.datagram_target(dg.subscribe) else {
+ 			return Ok(Some(dg.subscribe));
+ 		};
+-		// A scale-less datagram's timestamp is bare, which the track checks is its sequence.
++		if provisional {
++			self.hold_provisional(producer.track_token(), raw);
++			return Ok(None);
++		}
++		self.insert_routed(&mut producer, timescale, raw)
++	}
++
++	fn insert_routed(
++		&self,
++		producer: &mut datagram::Producer,
++		timescale: Option<Timescale>,
++		payload: bytes::Bytes,
++	) -> Result<Option<u64>, Error> {
++		let dg = match lite::Datagram::decode(payload, self.version) {
++			Ok(dg) => dg,
++			Err(err) => return Err(err.into()),
++		};
+ 		let timestamp = match timescale {
+-			Some(scale) => {
+-				Timestamp::new(dg.timestamp, scale).map_err(|_| Error::BoundsExceeded(crate::coding::BoundsExceeded))?
+-			}
++			Some(scale) => match Timestamp::new(dg.timestamp, scale) {
++				Ok(timestamp) => timestamp,
++				Err(_) => return Err(Error::BoundsExceeded(crate::coding::BoundsExceeded)),
++			},
+ 			None => Timestamp::unscaled(dg.timestamp),
+ 		};
+ 		producer.insert(crate::datagram::Datagram {
+@@ -903,9 +1074,9 @@ impl Subscriber {
+ 	}
+ 
+ 	/// The datagram track Subscribe ID `id` delivers to, and its datagrams' timescale.
+-	fn datagram_target(&self, id: u64) -> Option<(datagram::Producer, Option<Timescale>)> {
++	fn datagram_target(&self, id: u64) -> Option<(datagram::Producer, Option<Timescale>, bool)> {
+ 		if let Some(entry) = self.datagrams.lock().get(&id) {
+-			return Some((entry.producer.clone(), entry.timescale));
++			return Some((entry.producer.clone(), entry.timescale, entry.provisional));
+ 		}
+ 		let key = match self.subscribes.lock().get(&id) {
+ 			Some(entry) => entry.legacy.clone()?,
+@@ -916,7 +1087,7 @@ impl Subscriber {
+ 		};
+ 		let legacy = self.legacy_datagrams.lock();
+ 		let entry = legacy.get(&key)?;
+-		Some((entry.producer.clone(), entry.timescale))
++		Some((entry.producer.clone(), entry.timescale, entry.provisional))
+ 	}
+ 
+ 	fn log_path<'a>(&'a self, path: &'a Path) -> crate::path::Rooted<'a> {
+@@ -1920,18 +2091,22 @@ struct DatagramRecv {
+ 	/// Whether the last pass read the transport's queue empty, or the receive ended, rather
+ 	/// than stopping at its budget.
+ 	caught_up: bool,
++	/// Wakes this poll when the oldest provisional datagram reaches its deadline.
++	expiry: kio::clock::Deadline,
+ }
+ 
+ impl DatagramRecv {
+ 	fn new(subscriber: Subscriber) -> Self {
+ 		let recv = subscriber.session.clone();
+ 		let enabled = subscriber.version.has_datagrams() && recv.max_datagram_size() > 0;
++		let expiry = kio::clock::Deadline::new(&subscriber.runtime);
+ 		Self {
+ 			subscriber,
+ 			recv,
+ 			enabled,
+ 			held: Vec::new(),
+ 			caught_up: true,
++			expiry,
+ 		}
+ 	}
+ 
+@@ -1943,6 +2118,13 @@ impl DatagramRecv {
+ 		if !self.enabled {
+ 			return Poll::Ready(Ok(()));
+ 		}
++		self.subscriber.expire_pending();
++		if self.expiry.poll(waiter).is_ready() {
++			self.expiry.set(None);
++			self.subscriber.expire_pending();
++		}
++		self.expiry.set(self.subscriber.next_pending_deadline());
++		let _ = self.expiry.poll(waiter);
+ 		if !hold {
+ 			for payload in std::mem::take(&mut self.held) {
+ 				self.route(payload, false);
+@@ -2773,8 +2955,10 @@ enum DatagramState {
+ 	},
+ 	/// Lite-05/06: waiting for the stream track's subscription.
+ 	Subscribe {
+-		request: datagram::Request,
+ 		subscribing: track::Subscribing,
++		/// Registered when the subscribe id is allocated. A datagram-only
++		/// publisher serves that id and never resolves the stream track.
++		producer: datagram::Producer,
+ 	},
+ 	/// Lite-07: subscribed, forwarding priority changes until the track ends or nobody
+ 	/// reads it.
+@@ -2837,28 +3021,31 @@ impl DatagramServe {
+ 			DatagramEntry {
+ 				producer: producer.clone(),
+ 				timescale,
++				provisional: false,
+ 			},
+ 		);
++		self.subscriber.flush_pending(producer, timescale);
+ 	}
+ 
+ 	/// Lite-05/06: route the datagrams of the name's stream track subscription to `producer`.
+-	fn register_shared(&self, producer: &datagram::Producer, timescale: Option<Timescale>) {
+-		self.subscriber.legacy_datagrams.lock().insert(
++	///
++	/// `provisional` keeps raw datagrams until the answer. A confirmed scale, including a
++	/// lite-05/06 millisecond answer of a scale-less track, flushes that queue into this
++	/// same producer.
++	fn register_shared(&self, producer: &datagram::Producer, timescale: Option<Timescale>, provisional: bool) {
++		self.subscriber.install_legacy(
+ 			(self.path.clone(), producer.name().to_string()),
+-			DatagramEntry {
+-				producer: producer.clone(),
+-				timescale,
+-			},
++			producer,
++			timescale,
++			provisional,
+ 		);
+ 	}
+ 
+ 	/// Stop routing to `producer`, unless another track took the name since.
++	/// This producer's queue is released either way.
+ 	fn unregister_shared(&self, producer: &datagram::Producer) {
+-		let mut shared = self.subscriber.legacy_datagrams.lock();
+ 		let key = (self.path.clone(), producer.name().to_string());
+-		if shared.get(&key).is_some_and(|entry| entry.producer.is_clone(producer)) {
+-			shared.remove(&key);
+-		}
++		self.subscriber.release_legacy(&key, producer);
+ 	}
+ 
+ 	/// Yield to the driver once the route is registered, so it routes the datagrams it held
+@@ -2871,10 +3058,10 @@ impl DatagramServe {
+ 
+ 	fn name(&self) -> &str {
+ 		match &self.state {
+-			DatagramState::Open { request }
+-			| DatagramState::Info { request, .. }
+-			| DatagramState::Subscribe { request, .. } => request.name(),
+-			DatagramState::Live { producer, .. } | DatagramState::Shared { producer, .. } => producer.name(),
++			DatagramState::Open { request } | DatagramState::Info { request, .. } => request.name(),
++			DatagramState::Subscribe { producer, .. }
++			| DatagramState::Live { producer, .. }
++			| DatagramState::Shared { producer, .. } => producer.name(),
+ 			DatagramState::Ending { .. } | DatagramState::Finish { .. } | DatagramState::Done => "",
+ 		}
+ 	}
+@@ -2903,8 +3090,10 @@ impl DatagramServe {
+ 						else {
+ 							unreachable!()
+ 						};
+-						self.state = DatagramState::Subscribe { request, subscribing };
+-						continue;
++						let producer = request.accept(datagram::Info::default().with_priority(priority));
++						self.register_shared(&producer, None, true);
++						self.state = DatagramState::Subscribe { subscribing, producer };
++						return Self::poll_routed(waiter);
+ 					}
+ 					let mut stream = ready!(Stream::poll_open(
+ 						&self.subscriber.session,
+@@ -2955,22 +3144,30 @@ impl DatagramServe {
+ 					return Self::poll_routed(waiter);
+ 				}
+ 				DatagramState::Subscribe { subscribing, .. } => {
+-					let subscriber = ready!(subscribing.poll_ok(waiter))?;
+-					let DatagramState::Subscribe { request, .. } =
++					let answered = match subscribing.poll_ok(waiter) {
++						Poll::Pending => return Poll::Pending,
++						Poll::Ready(answered) => answered,
++					};
++					let DatagramState::Subscribe { mut producer, .. } =
+ 						std::mem::replace(&mut self.state, DatagramState::Done)
+ 					else {
+ 						unreachable!()
+ 					};
+-					let info = subscriber.info();
+-					let timescale = info.timescale;
++					let subscriber = match answered {
++						Ok(subscriber) => subscriber,
++						Err(err) => {
++							self.unregister_shared(&producer);
++							producer.abort(err.clone());
++							return Poll::Ready(Err(err));
++						}
++					};
++					let answered = subscriber.info();
+ 					let priority = subscriber.subscription().priority;
+-					let producer = request.accept(
+-						datagram::Info::default()
+-							.with_priority(info.priority)
+-							.with_timescale(timescale),
+-					);
+-					self.register_shared(&producer, timescale);
+-					// A change since the subscription went out reaches it on the next pass.
++					let mut info = *producer.info();
++					info.timescale = answered.timescale;
++					info.priority = answered.priority;
++					producer.adopt_info(info);
++					self.register_shared(&producer, info.timescale, false);
+ 					self.state = DatagramState::Shared {
+ 						producer,
+ 						subscriber: Box::new(subscriber),
+@@ -3086,9 +3283,11 @@ impl DatagramServe {
+ 	fn poll_unused(&self, waiter: &kio::Waiter) -> Poll<()> {
+ 		loop {
+ 			let closed = match &self.state {
+-				DatagramState::Open { request }
+-				| DatagramState::Info { request, .. }
+-				| DatagramState::Subscribe { request, .. } => {
++				DatagramState::Subscribe { producer, .. } => {
++					ready!(producer.poll_unused(waiter));
++					producer.close_unused()
++				}
++				DatagramState::Open { request } | DatagramState::Info { request, .. } => {
+ 					ready!(request.poll_unused(waiter));
+ 					request.close_unused()
+ 				}
+@@ -3105,13 +3304,18 @@ impl DatagramServe {
+ 	/// [`Subscriber::end_datagrams`].
+ 	fn abort(&mut self, err: Error) {
+ 		match std::mem::replace(&mut self.state, DatagramState::Done) {
+-			DatagramState::Open { request } | DatagramState::Subscribe { request, .. } => request.reject(err),
++			DatagramState::Open { request } => request.reject(err),
++			DatagramState::Subscribe { producer, .. } => {
++				self.unregister_shared(&producer);
++				producer.abort(err);
++			}
+ 			DatagramState::Info { request, stream, .. } => {
+ 				stream.writer.abort(&err);
+ 				request.reject(err);
+ 			}
+ 			DatagramState::Live { producer, stream, .. } => {
+ 				self.subscriber.datagrams.lock().remove(&self.id);
++				self.subscriber.drop_pending(producer.track_token(), "cancel");
+ 				stream.writer.abort(&err);
+ 				producer.abort(err);
+ 			}
+@@ -4186,6 +4390,7 @@ mod tests {
+ 			DatagramEntry {
+ 				producer,
+ 				timescale: None,
++				provisional: false,
+ 			},
+ 		);
+ 		assert!(recv.poll(&waiter, false).is_pending());
+@@ -4232,6 +4437,7 @@ mod tests {
+ 			DatagramEntry {
+ 				producer: producer.clone(),
+ 				timescale: None,
++				provisional: false,
+ 			},
+ 		);
+ 		for key in 0..QUEUED {
+@@ -6328,6 +6534,7 @@ mod tests {
+ 				DatagramEntry {
+ 					producer,
+ 					timescale: Some(Timescale::MILLI),
++					provisional: false,
+ 				},
+ 			);
+ 			let mut recv = || received.poll_recv(&kio::Waiter::noop());
+@@ -9932,6 +10139,7 @@ mod tests {
+ 		}
+ 		assert!(track.closed().now_or_never().is_none());
+ 	}
++
+ }
+ 
+ /// The ranges a SUBSCRIBE carries for `subscription`, without the empty ones.
+@@ -11288,13 +11496,7 @@ impl SharedDatagrams {
+ 			.create_unlisted_datagrams(serve.name.as_str(), info)
+ 			.ok()?;
+ 		let key = (serve.path.clone(), serve.name.clone());
+-		serve.subscriber.legacy_datagrams.lock().insert(
+-			key.clone(),
+-			DatagramEntry {
+-				producer: producer.clone(),
+-				timescale: info.timescale,
+-			},
+-		);
++		serve.subscriber.install_legacy(key.clone(), &producer, info.timescale, false);
+ 		Some(Self {
+ 			subscriber: serve.subscriber.clone(),
+ 			key,
+@@ -11318,14 +11520,7 @@ impl SharedDatagrams {
+ 				.push((self.key.clone(), producer));
+ 			return;
+ 		};
+-		let mut shared = self.subscriber.legacy_datagrams.lock();
+-		if shared
+-			.get(&self.key)
+-			.is_some_and(|entry| entry.producer.is_clone(&producer))
+-		{
+-			shared.remove(&self.key);
+-		}
+-		drop(shared);
++		self.subscriber.release_legacy(&self.key, &producer);
+ 		producer.abort(err);
+ 	}
+ }
+@@ -11574,13 +11769,12 @@ impl TrackServeRun {
+ 						Some(subscribing) => subscribing.poll(waiter),
+ 						None => Poll::Pending,
+ 					};
+-					let res = match (started, failed, fetched) {
+-						(Err(err), _, _) | (_, Poll::Ready(err), _) => Err(err),
+-						(_, _, Poll::Ready(res)) => res,
+-						(_, _, Poll::Pending) => {
++					let res = match crate::stats::track_serve_outcome(started, failed, fetched) {
++						None => {
+ 							let _ = fetches.poll(waiter);
+ 							return Poll::Pending;
+ 						}
++						Some(res) => res,
+ 					};
+ 					let TrackRunState::Info {
+ 						request,
+@@ -13430,3 +13624,92 @@ impl kio::Task for FetchServeRun {
+ 		}
+ 	}
+ }
++
++#[cfg(test)]
++mod runtime_default_seams {
++	use super::*;
++
++	fn scratch_subscriber() -> Subscriber {
++		let (local, _peer) = crate::transport::memory::pair(Default::default());
++		let (origin, driver) = origin::Producer::new(origin::Config::new(std::num::NonZeroU64::new(1).unwrap()));
++		std::mem::forget(driver);
++		let (_handle, protocol) = crate::goaway::Handle::new(false);
++		Subscriber::new(SubscriberConfig {
++			runtime: crate::time::Deadlines::new(kio::clock::now()),
++			session: crate::driver::Transport::new(local),
++			origin,
++			recv_bandwidth: None,
++			version: Version::Lite06,
++			peer_setup: lite::PeerSetup::new(false, crate::transport::Address::Setup),
++			peer_node: None,
++			cost: None,
++			going_away: protocol.going_away,
++			auth: crate::auth::Link::new(false),
++		})
++	}
++
++	fn hold_raw(subscriber: &Subscriber, producer: &datagram::Producer, byte: u8) {
++		subscriber.hold_provisional(producer.track_token(), bytes::Bytes::from(vec![byte]));
++	}
++
++	#[test]
++	fn pending_deadline_is_fixed_two_seconds() {
++		assert_eq!(crate::demand_watch::pending_deadline(), std::time::Duration::from_secs(2));
++	}
++
++	#[test]
++	fn replaced_route_releases_its_queue_and_keeps_the_new_one() {
++		let subscriber = scratch_subscriber();
++		let path = Path::from_static("room");
++		let mut olds = Vec::new();
++		for index in 0..8 {
++			let producer = datagram::standalone(&format!("lane-{index}"));
++			subscriber.install_legacy((path.clone(), producer.name().to_string()), &producer, None, true);
++			for slot in 0..4 {
++				hold_raw(&subscriber, &producer, (index * 4 + slot) as u8);
++			}
++			olds.push(producer);
++		}
++		assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT);
++		let blocked = datagram::standalone("blocked");
++		subscriber.install_legacy((path.clone(), blocked.name().to_string()), &blocked, None, true);
++		hold_raw(&subscriber, &blocked, 0xFF);
++		assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT);
++		let old = olds[0].clone();
++		let old_token = old.track_token();
++		let replacement = datagram::standalone(old.name());
++		let new_token = replacement.track_token();
++		assert_ne!(old_token, new_token);
++		subscriber.install_legacy((path.clone(), old.name().to_string()), &replacement, Some(Timescale::MICRO), true);
++		assert!(subscriber.pending.lock().by_token.get(&old_token).is_none());
++		assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT - PENDING_ROUTE_COUNT);
++		let key = (path.clone(), old.name().to_string());
++		for _ in 0..PENDING_ROUTE_COUNT {
++			hold_raw(&subscriber, &replacement, 0xB2);
++		}
++		assert_eq!(subscriber.pending.lock().by_token.get(&new_token).map(|queue| queue.len()), Some(4));
++		subscriber.release_legacy(&key, &old);
++		assert_eq!(subscriber.pending.lock().by_token.get(&new_token).map(|queue| queue.len()), Some(4));
++		subscriber.release_legacy(&key, &replacement);
++		assert!(subscriber.pending.lock().by_token.get(&new_token).is_none());
++	}
++
++	#[test]
++	fn pending_deadline_drops_a_backdated_body_once() {
++		let subscriber = scratch_subscriber();
++		let producer = datagram::standalone("aged");
++		let token = producer.track_token();
++		subscriber.hold_provisional(token, bytes::Bytes::from_static(b"old"));
++		{
++			let mut pending = subscriber.pending.lock();
++			let queue = pending.by_token.get_mut(&token).unwrap();
++			let body = queue.front_mut().unwrap();
++			body.at = body.at.checked_sub(crate::demand_watch::pending_deadline()).expect("instant");
++		}
++		subscriber.expire_pending();
++		assert!(subscriber.pending.lock().by_token.get(&token).is_none());
++		assert_eq!(subscriber.pending.lock().count, 0);
++		subscriber.expire_pending();
++		assert_eq!(subscriber.pending.lock().count, 0);
++	}
++}
+diff --git a/rs/moq-net/src/lite/test_transport.rs b/rs/moq-net/src/lite/test_transport.rs
+index a3f895d..fffd7fa 100644
+--- a/rs/moq-net/src/lite/test_transport.rs
++++ b/rs/moq-net/src/lite/test_transport.rs
+@@ -79,6 +79,9 @@ pub struct Log {
+ 	orders: Arc<Mutex<Vec<(usize, i64)>>>,
+ 	/// Set by [`Self::fail_writes`].
+ 	writes_fail: Arc<AtomicBool>,
++	/// Set by [`Self::fail_datagrams`]. Fault injection only: a full live QUIC
++	/// datagram buffer still returns `Ok` and drops inside the driver.
++	datagrams_fail: Arc<AtomicBool>,
+ 	/// How many leading bytes of each send stream the peer acknowledged, or `None` when the
+ 	/// transport cannot tell. Only an advance wakes a stream's delivery waiters, as a QUIC
+ 	/// acknowledgement does: it never wakes `poll_closed`. See [`Self::ack`].
+@@ -124,6 +127,28 @@ impl Log {
+ 		self.writes_fail.store(true, Ordering::Relaxed);
+ 	}
+ 
++	/// Make later `send_datagram` calls return [`SinkError`] and record nothing.
++	///
++	/// This is fault injection for the lite serve path's release arm. It is not a
++	/// full Quinn datagram queue: that driver drops internally and returns `Ok`.
++	/// An in-memory transport does the same. `Error::FrameTooLarge` and an
++	/// `Ok(sequence)` from `Producer::append` are not this flag.
++	pub fn fail_datagrams(&self) {
++		self.datagrams_fail.store(true, Ordering::SeqCst);
++	}
++
++	fn accept_datagram(
++		&self,
++		payload: bytes::Bytes,
++		options: poll::SendOptions<'_, SinkGroup>,
++	) -> Result<(), SinkError> {
++		if self.datagrams_fail.load(Ordering::SeqCst) {
++			return Err(SinkError::default());
++		}
++		self.record_datagram(payload, options);
++		Ok(())
++	}
++
+ 	/// What every send stream did, in call order, tagged with the stream's id (its
+ 	/// creation order). Unlike [`Self::writes`] and [`Self::resets`], this keeps the
+ 	/// order across streams, so a test can check one stream's message against
+@@ -596,8 +621,7 @@ impl poll::Session for DeadStreamSession {
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
+@@ -858,8 +882,7 @@ impl poll::Session for SinkSession {
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
+@@ -1329,8 +1352,7 @@ impl poll::Session for ScriptedSession {
+ 		payload: bytes::Bytes,
+ 		options: poll::SendOptions<'_, SinkGroup>,
+ 	) -> Result<(), Self::Error> {
+-		self.log.record_datagram(payload, options);
+-		Ok(())
++		self.log.accept_datagram(payload, options)
+ 	}
+ 
+ 	fn poll_recv_datagram(&self, _waiter: &kio::Waiter) -> Poll<Result<bytes::Bytes, Self::Error>> {
+diff --git a/rs/moq-net/src/model/broadcast.rs b/rs/moq-net/src/model/broadcast.rs
+index 9f091ce..b2f2c4e 100644
+--- a/rs/moq-net/src/model/broadcast.rs
++++ b/rs/moq-net/src/model/broadcast.rs
+@@ -266,7 +266,7 @@ impl Producer {
+ 
+ 	/// Attach an ingress stats scope, inherited by the tracks created on this
+ 	/// broadcast. Set by a tagged `origin::Producer` at `route`.
+-	pub(super) fn with_stats(mut self, scope: stats::Scope) -> Self {
++	pub(crate) fn with_stats(mut self, scope: stats::Scope) -> Self {
+ 		self.stats = scope;
+ 		self
+ 	}
+@@ -999,7 +999,7 @@ impl Clone for Consumer {
+ impl Consumer {
+ 	/// Attach an egress stats scope, inherited by the tracks subscribed through this
+ 	/// handle. Set by a tagged `origin::Consumer` at the broadcast handoff.
+-	pub(super) fn with_stats(mut self, scope: stats::Scope) -> Self {
++	pub(crate) fn with_stats(mut self, scope: stats::Scope) -> Self {
+ 		self.stats = scope;
+ 		self
+ 	}
+diff --git a/rs/moq-net/src/model/datagram.rs b/rs/moq-net/src/model/datagram.rs
+index fe40023..bddf48d 100644
+--- a/rs/moq-net/src/model/datagram.rs
++++ b/rs/moq-net/src/model/datagram.rs
+@@ -125,6 +125,11 @@ impl Info {
+ 	}
+ }
+ 
++/// A datagram track outside a broadcast, for the scratch route-replacement proof.
++pub(crate) fn standalone(name: &str) -> Producer {
++	Producer::new(name.into(), Some(Info::default()))
++}
++
+ #[derive(Default)]
+ struct State {
+ 	// `None` while a request waits for a handler to accept it.
+@@ -302,19 +307,19 @@ impl Producer {
+ 	/// is [`Error::TimestampMismatch`]. Keep payloads well under the 1200-byte minimum path
+ 	/// MTU: a hop drops a datagram that does not fit.
+ 	pub fn append<B: crate::IntoBytes>(&mut self, timestamp: Timestamp, payload: B) -> Result<u64> {
+-		let mut state = self.state.lock();
+-		let sequence = match timestamp.scale() {
+-			Some(_) => state.next.ok_or(crate::coding::BoundsExceeded)?,
+-			None => timestamp.value(),
++		let payload = payload.into_bytes();
++		let sequence = {
++			let state = self.state.lock();
++			match timestamp.scale() {
++				Some(_) => state.next.ok_or(crate::coding::BoundsExceeded)?,
++				None => timestamp.value(),
++			}
+ 		};
+-		self.push(
+-			&mut state,
+-			Datagram {
+-				sequence,
+-				timestamp,
+-				payload: payload.into_bytes(),
+-			},
+-		)?;
++		self.accept(Datagram {
++			sequence,
++			timestamp,
++			payload,
++		})?;
+ 		Ok(sequence)
+ 	}
+ 
+@@ -323,8 +328,35 @@ impl Producer {
+ 	/// [`Self::append`] continues past the highest sequence inserted. Nothing checks the
+ 	/// sequence otherwise: datagrams are unordered, so a repeat or an older one is delivered.
+ 	pub fn insert(&mut self, datagram: Datagram) -> Result<()> {
++		self.accept(datagram)
++	}
++
++	/// Reserve outside the state lock, then accept. A refused reserve leaves the track unchanged.
++	fn accept(&mut self, datagram: Datagram) -> Result<()> {
++		let n = datagram.payload.len() as u64;
++		let range = datagram.sequence;
++		let meter = self.stats.meter();
++		let Some(mut permit) = meter.reserve(range, n, crate::stats::Flow::DatagramIngress) else {
++			meter.refuse();
++			return Err(Error::Cancel);
++		};
++		let _model = crate::stats::ModelHold::enter();
+ 		let mut state = self.state.lock();
+-		self.push(&mut state, datagram)
++		match self.push(&mut state, datagram) {
++			Ok(()) => {
++				drop(state);
++				drop(_model);
++				meter.datagram(n);
++				meter.commit(&mut permit, n);
++				Ok(())
++			}
++			Err(err) => {
++				drop(state);
++				drop(_model);
++				meter.release(&mut permit, n);
++				Err(err)
++			}
++		}
+ 	}
+ 
+ 	fn push(&self, state: &mut State, mut datagram: Datagram) -> Result<()> {
+@@ -337,7 +369,6 @@ impl Producer {
+ 		if datagram.timestamp.scale().is_none() && datagram.timestamp.value() != datagram.sequence {
+ 			return Err(Error::TimestampMismatch);
+ 		}
+-		self.stats.meter().datagram(datagram.payload.len() as u64);
+ 		state.push(datagram);
+ 		Ok(())
+ 	}
+@@ -424,6 +455,18 @@ impl Producer {
+ 	pub(crate) fn is_clone(&self, other: &Self) -> bool {
+ 		self.state.same_channel(&other.state)
+ 	}
++
++	/// Address of this track's state. Clones of one producer share it.
++	pub(crate) fn track_token(&self) -> usize {
++		std::ptr::from_ref(&*self.state.read()) as usize
++	}
++
++	/// Store answered track metadata on this handle and the shared state.
++	/// Datagrams already inserted stay in the buffer.
++	pub(crate) fn adopt_info(&mut self, info: Info) {
++		self.state.lock().info = Some(info);
++		self.info = info;
++	}
+ }
+ 
+ impl Clone for Producer {
+@@ -577,7 +620,12 @@ impl Consumer {
+ 		self.stats.clone()
+ 	}
+ 
+-	pub(super) fn with_stats(mut self, scope: stats::Scope) -> Self {
++	/// The wire subscription's pull, admitted before this consumer is read or sent.
++	pub(crate) fn admit_pull(&self) -> stats::PullAdmit {
++		self.stats.admit_pull()
++	}
++
++	pub(crate) fn with_stats(mut self, scope: stats::Scope) -> Self {
+ 		self.stats = scope;
+ 		self
+ 	}
+@@ -625,10 +673,19 @@ impl Consumer {
+ 		let index = self.cursor.max(state.offset);
+ 		let datagram = state.buffer[(index - state.offset) as usize].clone();
+ 		drop(state);
+-		self.cursor = index + 1;
+ 		if !self.delegated {
+-			self.stats.meter().datagram(datagram.payload.len() as u64);
++			let n = datagram.payload.len() as u64;
++			let meter = self.stats.meter();
++			let Some(mut permit) = meter.reserve(datagram.sequence, n, crate::stats::Flow::DatagramEgress) else {
++				meter.refuse();
++				return Poll::Ready(Err(Error::Cancel));
++			};
++			self.cursor = index + 1;
++			meter.datagram(n);
++			meter.commit(&mut permit, n);
++			return Poll::Ready(Ok(Some(datagram)));
+ 		}
++		self.cursor = index + 1;
+ 		Poll::Ready(Ok(Some(datagram)))
+ 	}
+ 
+diff --git a/rs/moq-net/src/model/frame.rs b/rs/moq-net/src/model/frame.rs
+index 89ef406..8f1ed60 100644
+--- a/rs/moq-net/src/model/frame.rs
++++ b/rs/moq-net/src/model/frame.rs
+@@ -1377,9 +1377,23 @@ impl Producer {
+ 		if len > self.remaining() {
+ 			return Err(Error::WrongSize);
+ 		}
+-		// Ingress payload: count the chunk's bytes as they're written.
+-		self.stats.bytes(len as u64);
+-		self.buf.write_chunk(chunk)
++		let range = self.buf.written(Ordering::Acquire) as u64;
++		let Some(mut permit) = self.stats.reserve(range, len as u64, crate::stats::Flow::Ingress) else {
++			self.stats.refuse();
++			return Err(Error::Cancel);
++		};
++		match self.buf.write_chunk(chunk) {
++			Ok(()) => {
++				// Stats stay a counter. The hook commits only after the chunk lands.
++				self.stats.bytes(len as u64);
++				self.stats.commit(&mut permit, len as u64);
++				Ok(())
++			}
++			Err(err) => {
++				self.stats.release(&mut permit, len as u64);
++				Err(err)
++			}
++		}
+ 	}
+ 
+ 	/// Poll until the group's writer may take more of this frame from upstream, at most
+diff --git a/rs/moq-net/src/model/group.rs b/rs/moq-net/src/model/group.rs
+index 585ecf9..fcb607a 100644
+--- a/rs/moq-net/src/model/group.rs
++++ b/rs/moq-net/src/model/group.rs
+@@ -1818,6 +1818,7 @@ impl Producer {
+ 		let origin = state.check_start(neighbors.as_ref(), timestamp)?;
+ 		debug_assert!(state.partial.is_none(), "a frame is already open");
+ 		let inflated = payload.len() as u64;
++		let _model = crate::stats::ModelHold::enter();
+ 		let payload = match &mut state.flate {
+ 			Some(flate) => flate.deflate(&payload),
+ 			None => payload,
+@@ -1826,6 +1827,29 @@ impl Producer {
+ 		if !state.trim(size) {
+ 			return Err(self.abort_too_large(state));
+ 		}
++		let range = state.next_index as u64;
++		drop(state);
++		drop(track);
++		drop(_model);
++		let Some(mut permit) = self.stats.reserve(range, size, crate::stats::Flow::Ingress) else {
++			self.stats.refuse();
++			return Err(Error::Cancel);
++		};
++		let _model = crate::stats::ModelHold::enter();
++		let mut state = match modify(&self.handle.state) {
++			Ok(state) => state,
++			Err(err) => {
++				drop(_model);
++				self.stats.release(&mut permit, size);
++				return Err(err);
++			}
++		};
++		if state.next_index as u64 != range || state.outcome.frames().is_some() {
++			drop(state);
++			drop(_model);
++			self.stats.release(&mut permit, size);
++			return Err(Error::Cancel);
++		}
+ 		let inflated = if state.flate.is_some() { inflated } else { 0 };
+ 		let frame = Cached {
+ 			timestamp,
+@@ -1833,11 +1857,13 @@ impl Producer {
+ 			arrived: super::clock::now(),
+ 		};
+ 		let mut entry = Entry::plain(frame, inflated);
+-		// Checked here too, so a group without shared content skips the call.
+ 		if state.content.is_some()
+ 			&& let Err(err) = state.canonicalize(state.next_index, &mut entry)
+ 		{
+-			return Err(self.abort_conflict(state, err));
++			let err = self.abort_conflict(state, err);
++			drop(_model);
++			self.stats.release(&mut permit, size);
++			return Err(err);
+ 		}
+ 		let now = state.commit(entry);
+ 		state.next_index = next_index;
+@@ -1846,24 +1872,22 @@ impl Producer {
+ 		self.handle.alive.checked.store(true, Ordering::Relaxed);
+ 		self.advance_largest(&state);
+ 		drop(state);
+-		// The group's lock is released first: indexing reads it back through its slot.
++		drop(_model);
++		let track = producer.as_ref().map(|track| track.read());
+ 		if let Some(track) = &track {
+ 			track.first_frame(self.handle.info.start, bound);
+ 		}
+ 		drop(track);
+ 		self.handle.start(producer);
+ 
+-		// With the group lock released (lock order is track then group), settle
+-		// eviction debt if enough has been written since the track last paid.
+ 		self.handle.cache.settle(now);
+-		// An untimed frame presents nothing, so it can expire no read.
+ 		if let Some(timestamp) = timestamp.timed() {
+ 			self.handle.cache.wakes().presented(timestamp);
+ 		}
+ 
+-		// Ingress payload: one whole frame written.
+ 		self.stats.frames(1);
+ 		self.stats.bytes(size);
++		self.stats.commit(&mut permit, size);
+ 		Ok(())
+ 	}
+ 
+@@ -5112,6 +5136,12 @@ impl Fetch {
+ 	}
+ }
+ 
++/// One `write_frame` whose shared content rejects the payload length.
++///
++/// Reserve happens before `canonicalize`. The returned length is the reserved
++/// size. The error is whatever that write returned. A second write on the same
++/// producer runs too, so a caller can see that the abort did not reserve again.
++
+ #[cfg(test)]
+ impl Producer {
+ 	/// This group's key read as milliseconds: a first frame there starts the group where its
+diff --git a/rs/moq-net/src/model/track.rs b/rs/moq-net/src/model/track.rs
+index 2da1a08..f0b40d1 100644
+--- a/rs/moq-net/src/model/track.rs
++++ b/rs/moq-net/src/model/track.rs
+@@ -6613,6 +6613,10 @@ impl Consumer {
+ 	}
+ 
+ 	fn fetching(&self, key: u64, request: FetchOptions) -> kio::Pending<Fetching> {
++		let pull = match self.stats.pull() {
++			Ok(pull) => pull,
++			Err(_) => return kio::Pending::new(self.refused_fetch(key, &request)),
++		};
+ 		let FetchOptions {
+ 			options,
+ 			end: frame_end,
+@@ -6640,6 +6644,8 @@ impl Consumer {
+ 				hit: Some(Box::new(group)),
+ 				stats: self.stats.clone(),
+ 				resume: None,
++				pull: pull.clone(),
++				pull_refused: false,
+ 			});
+ 		}
+ 
+@@ -6660,6 +6666,8 @@ impl Consumer {
+ 				result: None,
+ 				hit: None,
+ 				stats: self.stats.clone(),
++				pull: pull.clone(),
++				pull_refused: false,
+ 				resume: Some(Box::new(resume.fetch_group(
+ 					key,
+ 					FetchOptions {
+@@ -6679,9 +6687,30 @@ impl Consumer {
+ 				end: frame_end,
+ 			},
+ 			self.stats.clone(),
++			pull,
+ 		))
+ 	}
+ 
++	fn refused_fetch(&self, key: u64, request: &FetchOptions) -> Fetching {
++		let state = self.resolve(None).0;
++		Fetching {
++			state: state.clone(),
++			fills: state.read().fills.clone(),
++			key,
++			frame_start: request.options.frame_start,
++			frame_end: request.end,
++			priority: request.options.priority,
++			max_delay: request.options.max_delay,
++			judges_drift: true,
++			result: None,
++			hit: None,
++			stats: self.stats.clone(),
++			resume: None,
++			pull: None,
++			pull_refused: true,
++		}
++	}
++
+ 	/// The group `back` groups before `latest` among those the cache holds, `latest` itself
+ 	/// counting as the first: `None` once fewer are held. What a wire's relative start counts
+ 	/// back to, since keys are starts and no arithmetic on them counts groups.
+@@ -6934,6 +6963,15 @@ impl Subscribing {
+ 		// Wait until the track info is available
+ 		let info = ready!(self.state.poll(waiter, |state| state.poll_info()))
+ 			.map_err(|e| e.outcome.aborted().cloned().unwrap_or(Error::Dropped))??;
++		let pull = match self.stats.admit_pull() {
++			crate::stats::PullAdmit::Refused => {
++				// Terminal for this request. A local Subscriber or TRACK_INFO is not admission.
++				// The stream resets as StreamError::Unauthorized (0x3b). The session stays up.
++				return Poll::Ready(Err(Error::Unauthorized));
++			}
++			crate::stats::PullAdmit::Absent => None,
++			crate::stats::PullAdmit::Held(pull) => Some(pull),
++		};
+ 
+ 		let resume = self.state.read().routes.clone();
+ 		let inner = match resume {
+@@ -6952,7 +6990,7 @@ impl Subscribing {
+ 			info,
+ 			inner,
+ 			stats: self.stats.clone(),
+-			_stats_sub: self.stats.subscribe(),
++			_stats_sub: self.stats.subscribe_pull(pull),
+ 			largest: Reported::default(),
+ 			parks: false,
+ 		}))
+@@ -7013,6 +7051,7 @@ impl Resolving {
+ 	}
+ }
+ 
++
+ impl kio::Task for Resolving {
+ 	type Output = Result<Info>;
+ 
+@@ -7086,6 +7125,10 @@ pub struct Fetching {
+ 	stats: stats::Scope,
+ 	// A front's logical track: fetched from whichever route serves it. Boxed: rare.
+ 	resume: Option<Box<super::resume::Fetching>>,
++	// Held until this fetch and every meter it handed out are dropped.
++	pull: Option<Arc<stats::Pull>>,
++	// The hook refused this fetch. Poll fails before a group is exposed.
++	pull_refused: bool,
+ }
+ 
+ impl Fetching {
+@@ -7097,6 +7140,7 @@ impl Fetching {
+ 		key: u64,
+ 		request: FetchOptions,
+ 		stats: stats::Scope,
++		pull: Option<Arc<stats::Pull>>,
+ 	) -> Self {
+ 		let frames = group::Bounds {
+ 			start: request.options.frame_start,
+@@ -7126,6 +7170,8 @@ impl Fetching {
+ 			max_delay: request.options.max_delay,
+ 			judges_drift: true,
+ 			result,
++			pull,
++			pull_refused: false,
+ 			hit,
+ 			stats,
+ 			resume: None,
+@@ -7159,6 +7205,12 @@ impl kio::Task for Fetching {
+ 
+ impl Fetching {
+ 	fn poll_answer(&mut self, waiter: &kio::Waiter) -> Poll<Result<group::Consumer>> {
++		if self.pull_refused {
++			// `Error::Cancel` is retryable. A live route then waits for another copy
++			// instead of finishing the fetch, so the caller hangs with the pull already
++			// refused. Unauthorized is terminal and stays on this stream.
++			return Poll::Ready(Err(Error::Unauthorized));
++		}
+ 		// Made before a front took its logical track, which caches nothing: the serving
+ 		// route answers instead.
+ 		if self.resume.is_none()
+@@ -7180,7 +7232,7 @@ impl Fetching {
+ 		}
+ 		if let Some(resume) = &mut self.resume {
+ 			let group = ready!(kio::Task::poll(&mut **resume, waiter))?;
+-			return Poll::Ready(Ok(group.with_meter(self.stats.meter())));
++			return Poll::Ready(Ok(group.with_meter(self.stats.meter().with_pull(self.pull.clone()))));
+ 		}
+ 		let (state, fills, key, frame_start, result) = (
+ 			&self.state,
+@@ -7214,7 +7266,7 @@ impl Fetching {
+ 			group
+ 				.with_range(frame_start..)
+ 				.with_end(self.frame_end)
+-				.with_meter(self.stats.meter())
++				.with_meter(self.stats.meter().with_pull(self.pull.clone()))
+ 				.with_expiry(expiry.clone())
+ 		};
+ 		if let Some(group) = &self.hit {
+@@ -9451,7 +9503,7 @@ impl Cursor {
+ 		};
+ 		// The cursor judges the answer against its window when it hands it out.
+ 		let mut fetching =
+-			Fetching::cached_or_queued(self.state.clone(), key, request, stats::Scope::default()).unjudged();
++			Fetching::cached_or_queued(self.state.clone(), key, request, stats::Scope::default(), None).unjudged();
+ 		let heads = self.heads.get_or_insert_default();
+ 		match kio::Task::poll(&mut fetching, waiter) {
+ 			Poll::Pending => {
+diff --git a/rs/moq-net/src/stats.rs b/rs/moq-net/src/stats.rs
+index e386215..fca58cc 100644
+--- a/rs/moq-net/src/stats.rs
++++ b/rs/moq-net/src/stats.rs
+@@ -1058,7 +1058,7 @@ impl Registry {
+ 	pub(crate) fn publisher_meter(&self, path: impl Into<Path>, tier: &Tier) -> Meter {
+ 		Meter {
+ 			counters: self.entry(path).map(|entry| entry.tier(tier)),
+-			traffic: None,
++			tail: None,
+ 			side: Side::Publisher,
+ 			delegated: false,
+ 		}
+@@ -1334,6 +1334,10 @@ impl Handle {
+ 			presence.bytes().join(traffic.clone(), (0, 0), sample);
+ 		}
+ 		Session {
++			hook: None,
++			account: 0,
++			abort: AbortSlot::default(),
++			pull_gate: PullGate::new(),
+ 			inner: Some(SendCell::new(Arc::new(SessionInner {
+ 				registry: self.stats.clone(),
+ 				connected: matches!(context, Context::Session),
+@@ -1463,7 +1467,740 @@ impl Side {
+ /// [`Session::default`] is the no-op context (disabled registry / untagged caller):
+ /// every bump reached through it is silently dropped, so a handle can hold one
+ /// unconditionally instead of threading an `Option`.
+-#[derive(Clone, Default)]
++/// Which way a registry-free reservation moves. The hook sees a permit, not payload.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++pub enum Flow {
++	/// A model write accepted into a group or frame.
++	Ingress,
++	/// A wire writer handing bytes to a send stream.
++	Egress,
++	/// A datagram accepted into the model.
++	DatagramIngress,
++	/// A datagram handed to a reader or a send path.
++	DatagramEgress,
++}
++
++/// Identity of one [`PermitIssuer`]. Cloned onto each permit, receipt, and notice.
++///
++/// Equality is [`Arc::ptr_eq`] on the issuer allocation. The capability holds a strong
++/// [`Arc`], so dropping the book does not free that allocation while a permit, receipt,
++/// or notice still exists. A later issuer cannot reuse the address and compare equal.
++/// This is not a signature and not a historical id.
++#[derive(Clone, Debug)]
++pub struct IssuerId(Arc<IssuerSeal>);
++
++impl PartialEq for IssuerId {
++	fn eq(&self, other: &Self) -> bool {
++		Arc::ptr_eq(&self.0, &other.0)
++	}
++}
++
++impl Eq for IssuerId {}
++
++impl std::hash::Hash for IssuerId {
++	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
++		Arc::as_ptr(&self.0).hash(state);
++	}
++}
++
++fn untracked_issuer() -> IssuerId {
++	use std::sync::OnceLock;
++	static BLANK: OnceLock<IssuerId> = OnceLock::new();
++	BLANK.get_or_init(|| IssuerId(Arc::new(IssuerSeal))).clone()
++}
++
++/// Opaque issuer owned by an account book. The private `Arc` is the identity.
++/// Issuing a [`Permit`] does not reserve quota; the book that owns this issuer does.
++#[derive(Clone, Debug)]
++pub struct PermitIssuer {
++	seal: Arc<IssuerSeal>,
++}
++
++#[derive(Debug)]
++struct IssuerSeal;
++
++impl PermitIssuer {
++	/// A new issuer. Two books do not share one.
++	pub fn new() -> Self {
++		Self { seal: Arc::new(IssuerSeal) }
++	}
++
++	/// The id stamped on permits from [`Self::issue`]. Cloning retains the allocation.
++	pub fn id(&self) -> IssuerId {
++		IssuerId(Arc::clone(&self.seal))
++	}
++
++	/// Move-only permit for one live slot. `generation` is that slot's current generation.
++	pub fn issue(&self, slot: u32, generation: u64, account: u64, range: u64, len: u64, flow: Flow) -> Permit {
++		Permit {
++			receipt: Receipt {
++				issuer: self.id(),
++				slot,
++				generation,
++				tracked: true,
++				account,
++				range,
++				flow,
++				len,
++			},
++			remaining: len,
++		}
++	}
++}
++
++impl Default for PermitIssuer {
++	fn default() -> Self {
++		Self::new()
++	}
++}
++
++/// Immutable identity an observer may copy. A receipt is not a capability: it cannot
++/// reserve, settle, release, or park. Repeat callbacks need a [`Notice`] taken from
++/// the permit that owns the private remainder. A public callback that only sees a
++/// receipt is not safe against a hostile plugin.
++#[derive(Clone, Debug, PartialEq, Eq, Hash)]
++pub struct Receipt {
++	issuer: IssuerId,
++	slot: u32,
++	generation: u64,
++	tracked: bool,
++	account: u64,
++	range: u64,
++	flow: Flow,
++	len: u64,
++}
++
++impl Receipt {
++	pub(crate) fn observed(
++		issuer: IssuerId,
++		slot: u32,
++		generation: u64,
++		account: u64,
++		range: u64,
++		flow: Flow,
++		len: u64,
++	) -> Self {
++		Self {
++			issuer,
++			slot,
++			generation,
++			tracked: true,
++			account,
++			range,
++			flow,
++			len,
++		}
++	}
++
++	/// Issuer that stamped this identity. A foreign book must not honor it.
++	/// The clone keeps the issuer allocation alive with this receipt.
++	pub fn issuer(&self) -> IssuerId {
++		self.issuer.clone()
++	}
++
++	pub fn account(&self) -> u64 {
++		self.account
++	}
++
++	pub fn range(&self) -> u64 {
++		self.range
++	}
++
++	pub fn flow(&self) -> Flow {
++		self.flow
++	}
++
++	pub fn len(&self) -> u64 {
++		self.len
++	}
++
++	pub fn generation(&self) -> u64 {
++		self.generation
++	}
++
++	/// Observation slot this identity names.
++	pub fn slot(&self) -> u32 {
++		self.slot
++	}
++
++	pub(crate) fn tracked(&self) -> bool {
++		self.tracked
++	}
++}
++
++/// The reservation a meter asked an issuer to return.
++/// [`Request::matches`] is the only comparison of that tuple.
++#[derive(Clone, Debug)]
++pub struct Request {
++	issuer: IssuerId,
++	account: u64,
++	range: u64,
++	flow: Flow,
++	len: u64,
++}
++
++impl Request {
++	/// One reserve call: issuer, account, range, flow, and length together.
++	pub fn new(issuer: IssuerId, account: u64, range: u64, flow: Flow, len: u64) -> Self {
++		Self {
++			issuer,
++			account,
++			range,
++			flow,
++			len,
++		}
++	}
++
++	pub fn len(&self) -> u64 {
++		self.len
++	}
++
++	/// True when `receipt` is this request and still names a tracked reservation.
++	/// A match does not spend remainder and does not refund.
++	pub fn matches(&self, receipt: &Receipt) -> bool {
++		receipt.tracked()
++			&& receipt.issuer() == self.issuer
++			&& receipt.account() == self.account
++			&& receipt.range() == self.range
++			&& receipt.flow() == self.flow
++			&& receipt.len() == self.len
++	}
++}
++
++/// One reservation. Not [`Clone`] and not [`Copy`]: it moves from reserve into the
++/// single owner (a model accept, or a [`Delivery`] / [`crate::coding::Writer`] terminal).
++/// Remaining bytes live on that owner, not on a process-wide id set.
++#[derive(Debug)]
++pub struct Permit {
++	receipt: Receipt,
++	/// Bytes this owner has not yet reported. A second settle cannot spend them.
++	remaining: u64,
++}
++
++impl Permit {
++	pub(crate) fn untracked() -> Self {
++		Self {
++			receipt: Receipt {
++				issuer: untracked_issuer(),
++				slot: 0,
++				generation: 0,
++				tracked: false,
++				account: 0,
++				range: 0,
++				flow: Flow::Ingress,
++				len: 0,
++			},
++			remaining: 0,
++		}
++	}
++
++	/// Bookkeeping view. Copying the receipt does not copy the permit or its remainder.
++	pub fn receipt(&self) -> &Receipt {
++		&self.receipt
++	}
++
++	/// Bytes this owner has not yet turned into a [`Notice`].
++	pub fn remaining(&self) -> u64 {
++		self.remaining
++	}
++
++	/// Consume up to `len` of the private remainder as one notice.
++	/// `None` when nothing remains. The same bytes cannot be noticed twice.
++	/// A [`Receipt`] has no constructor for this.
++	pub fn notice(&mut self, len: u64) -> Option<Notice> {
++		if len == 0 || len > self.remaining {
++			return None;
++		}
++		self.remaining -= len;
++		Some(Notice {
++			receipt: self.receipt.clone(),
++			amount: len,
++		})
++	}
++}
++
++/// One consumed slice of a [`Permit`]. Not [`Clone`]. Deliver it to the issuer
++/// that stamped it. A copied [`Receipt`] is not this value. Handing it to a
++/// foreign book drops it and refunds nothing.
++#[derive(Debug)]
++pub struct Notice {
++	receipt: Receipt,
++	amount: u64,
++}
++
++impl Notice {
++	/// Identity of the reservation this slice was taken from.
++	pub fn receipt(&self) -> &Receipt {
++		&self.receipt
++	}
++
++	/// Bytes this slice reports. Never more than the permit still held when it was taken.
++	pub fn amount(&self) -> u64 {
++		self.amount
++	}
++}
++
++std::thread_local! {
++	static MODEL_HELD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
++}
++
++pub(crate) fn model_held() -> bool {
++	MODEL_HELD.with(|held| held.get() != 0)
++}
++
++/// Hold while a model mutex is taken. Drop it before any [`Reserve`] call.
++pub(crate) struct ModelHold;
++
++impl ModelHold {
++	pub(crate) fn enter() -> Self {
++		MODEL_HELD.with(|held| held.set(held.get().saturating_add(1)));
++		Self
++	}
++}
++
++impl Drop for ModelHold {
++	fn drop(&mut self) {
++		MODEL_HELD.with(|held| held.set(held.get().saturating_sub(1)));
++	}
++}
++
++
++/// The next hooked chunk write fails after its reserve and refunds that permit.
++
++
++/// Synchronous reserve-before-commit observer.
++///
++/// Object-safe and `&self` only. It must not hold the [`Session`] that holds it.
++/// Calls run outside the model lock. A `None` reserve rejects the whole chunk.
++///
++/// A [`Notice`] is the capability. A [`Receipt`] is not authorization to call
++/// these again. The meter accepts a notice only when its issuer is [`Self::issuer`]
++/// and the session account matches. A foreign notice is dropped with no refund.
++/// The book still checks issuer, account, range, flow, length, slot, and generation
++/// against the live reservation. A hostile plugin that holds only a receipt cannot
++/// build a notice.
++pub trait Reserve: Send + Sync + std::panic::RefUnwindSafe {
++	/// Issuer this book stamps onto permits. Notices from any other issuer are foreign.
++	fn issuer(&self) -> IssuerId;
++	/// Hold `len` bytes. `None` refuses. The returned permit moves to the caller.
++	fn reserve(&self, account: u64, range: u64, len: u64, flow: Flow) -> Option<Permit>;
++	/// The reserved permit was accepted into the model.
++	fn commit(&self, notice: Notice);
++	/// Bytes of this permit were delivered.
++	fn settle(&self, notice: Notice);
++	/// Bytes of this permit will not be sent. Not used for FIN or drop.
++	fn release(&self, notice: Notice);
++	/// The observer is abandoning the remainder. Not a refund and not a settle.
++	fn park(&self, _notice: Notice) {}
++	/// A reserve just refused `account`, after the model locks were dropped.
++	fn refuse(&self, _account: u64) {}
++	/// One subscribe or fetch wants a slot. False refuses before exposure.
++	fn begin_pull(&self, account: u64) -> bool;
++	/// That operation ended.
++	fn end_pull(&self, account: u64);
++	/// The session aggregator's first or last operation. Separate from [`Self::begin_pull`].
++	fn session_pull(&self, _account: u64, _held: bool) {}
++}
++
++/// One confirmed subscribe or in-flight fetch. The last clone ends the pull.
++pub(crate) struct Pull {
++	hook: Arc<dyn Reserve>,
++	account: u64,
++	gate: Arc<PullGate>,
++	abort: AbortSlot,
++}
++
++/// Same-session pull admission. `Admitting` and `Releasing` refuse other
++/// operations immediately. Callbacks run outside this mutex.
++struct PullGate {
++	inner: Mutex<PullInner>,
++}
++
++struct PullInner {
++	phase: PullPhase,
++	next_epoch: u64,
++	callback: Option<std::thread::ThreadId>,
++}
++
++enum PullPhase {
++	Idle,
++	Admitting { epoch: u64, began: bool, edged: bool },
++	Held(usize),
++	Releasing { ended: bool },
++	Poison,
++}
++
++impl PullGate {
++	fn new() -> Arc<Self> {
++		Arc::new(Self {
++			inner: Mutex::new(PullInner {
++				phase: PullPhase::Idle,
++				next_epoch: 1,
++				callback: None,
++			}),
++		})
++	}
++
++	fn lock(&self) -> std::sync::MutexGuard<'_, PullInner> {
++		self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
++	}
++
++	fn poison(inner: &mut PullInner, abort: &AbortSlot) {
++		inner.phase = PullPhase::Poison;
++		inner.callback = None;
++		abort.fire();
++	}
++}
++
++/// Owns the `Idle → Admitting` transition until handoff or compensation.
++struct PullOpen {
++	hook: Arc<dyn Reserve>,
++	account: u64,
++	gate: Arc<PullGate>,
++	abort: AbortSlot,
++	epoch: u64,
++	began: bool,
++	edged: bool,
++	armed: bool,
++	uncertain: bool,
++}
++
++impl PullOpen {
++	fn enter(hook: Arc<dyn Reserve>, account: u64, gate: Arc<PullGate>, abort: AbortSlot) -> Result<Self, Option<Arc<Pull>>> {
++		let mut inner = gate.lock();
++		if inner.callback == Some(std::thread::current().id()) {
++			PullGate::poison(&mut inner, &abort);
++			return Err(None);
++		}
++		match inner.phase {
++			PullPhase::Poison => Err(None),
++			PullPhase::Admitting { .. } | PullPhase::Releasing { .. } => Err(None),
++			PullPhase::Held(n) => match n.checked_add(1) {
++				Some(next) => {
++					inner.phase = PullPhase::Held(next);
++					drop(inner);
++					Err(Some(Arc::new(Pull {
++						hook,
++						account,
++						gate,
++						abort,
++					})))
++				}
++				None => Err(None),
++			},
++			PullPhase::Idle => {
++				let epoch = inner.next_epoch;
++				inner.next_epoch = inner.next_epoch.checked_add(1).unwrap_or(u64::MAX);
++				inner.phase = PullPhase::Admitting {
++					epoch,
++					began: false,
++					edged: false,
++				};
++				drop(inner);
++				Ok(Self {
++					hook,
++					account,
++					gate,
++					abort,
++					epoch,
++					began: false,
++					edged: false,
++					armed: true,
++					uncertain: false,
++				})
++			}
++		}
++	}
++
++	fn call(&mut self, body: impl FnOnce()) -> bool {
++		{
++			let mut inner = self.gate.lock();
++			if !matches!(inner.phase, PullPhase::Admitting { epoch, .. } if epoch == self.epoch) {
++				self.uncertain = true;
++				return false;
++			}
++			inner.callback = Some(std::thread::current().id());
++		}
++		let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).is_err();
++		let mut inner = self.gate.lock();
++		inner.callback = None;
++		if panicked || self.uncertain {
++			self.uncertain = true;
++			self.armed = false;
++			PullGate::poison(&mut inner, &self.abort);
++			return false;
++		}
++		true
++	}
++
++	fn finish(mut self) -> Option<Arc<Pull>> {
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let mut began = false;
++		let admitted = self.call(|| {
++			began = hook.begin_pull(account);
++		});
++		if !admitted {
++			return None;
++		}
++		self.began = began;
++		if !self.began {
++			self.disarm_idle();
++			return None;
++		}
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let edged = self.call(|| hook.session_pull(account, true));
++		if !edged {
++			return None;
++		}
++		self.edged = true;
++		let mut inner = self.gate.lock();
++		match inner.phase {
++			PullPhase::Admitting { epoch, .. } if epoch == self.epoch => {
++				inner.phase = PullPhase::Held(1);
++				self.armed = false;
++				drop(inner);
++				Some(Arc::new(Pull {
++					hook: self.hook.clone(),
++					account: self.account,
++					gate: self.gate.clone(),
++					abort: self.abort.clone(),
++				}))
++			}
++			_ => {
++				self.uncertain = true;
++				self.armed = false;
++				PullGate::poison(&mut inner, &self.abort);
++				None
++			}
++		}
++	}
++
++	fn disarm_idle(&mut self) {
++		let mut inner = self.gate.lock();
++		if let PullPhase::Admitting { epoch, .. } = inner.phase {
++			if epoch == self.epoch {
++				inner.phase = PullPhase::Idle;
++			}
++		}
++		self.armed = false;
++	}
++}
++
++impl Drop for PullOpen {
++	fn drop(&mut self) {
++		if !self.armed {
++			return;
++		}
++		if self.uncertain {
++			let mut inner = self.gate.lock();
++			PullGate::poison(&mut inner, &self.abort);
++			self.armed = false;
++			return;
++		}
++		if !self.began {
++			self.disarm_idle();
++			return;
++		}
++		if !self.edged {
++			let hook = Arc::clone(&self.hook);
++			let account = self.account;
++			let ok = self.call(|| hook.session_pull(account, true));
++			if !ok {
++				return;
++			}
++			self.edged = true;
++		}
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let ok = self.call(|| hook.end_pull(account));
++		if !ok {
++			return;
++		}
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let ok = self.call(|| hook.session_pull(account, false));
++		if !ok {
++			return;
++		}
++		self.disarm_idle();
++	}
++}
++
++impl Pull {
++	fn begin(hook: Arc<dyn Reserve>, account: u64, gate: Arc<PullGate>, abort: AbortSlot) -> Option<Arc<Self>> {
++		match PullOpen::enter(hook, account, gate, abort) {
++			Ok(admit) => admit.finish(),
++			Err(joined) => joined,
++		}
++	}
++
++	fn release_last(&mut self) {
++		{
++			let mut inner = self.gate.lock();
++			if inner.callback == Some(std::thread::current().id()) {
++				PullGate::poison(&mut inner, &self.abort);
++				return;
++			}
++			match inner.phase {
++				PullPhase::Poison => return,
++				PullPhase::Held(1) => inner.phase = PullPhase::Releasing { ended: false },
++				PullPhase::Held(n) => match n.checked_sub(1) {
++					Some(next) if next >= 1 => inner.phase = PullPhase::Held(next),
++					_ => PullGate::poison(&mut inner, &self.abort),
++				},
++				_ => PullGate::poison(&mut inner, &self.abort),
++			}
++			if !matches!(inner.phase, PullPhase::Releasing { .. }) {
++				return;
++			}
++		}
++		let mut ended = false;
++		let mut uncertain = false;
++		{
++			let mut inner = self.gate.lock();
++			inner.callback = Some(std::thread::current().id());
++		}
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook.end_pull(account))).is_err();
++		{
++			let mut inner = self.gate.lock();
++			inner.callback = None;
++			if panicked {
++				uncertain = true;
++				PullGate::poison(&mut inner, &self.abort);
++			} else if matches!(inner.phase, PullPhase::Releasing { .. }) {
++				inner.phase = PullPhase::Releasing { ended: true };
++				ended = true;
++			} else {
++				uncertain = true;
++				PullGate::poison(&mut inner, &self.abort);
++			}
++		}
++		if uncertain || !ended {
++			return;
++		}
++		{
++			let mut inner = self.gate.lock();
++			inner.callback = Some(std::thread::current().id());
++		}
++		let hook = Arc::clone(&self.hook);
++		let account = self.account;
++		let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook.session_pull(account, false))).is_err();
++		let mut inner = self.gate.lock();
++		inner.callback = None;
++		if panicked {
++			PullGate::poison(&mut inner, &self.abort);
++			return;
++		}
++		if matches!(inner.phase, PullPhase::Releasing { ended: true }) {
++			inner.phase = PullPhase::Idle;
++		} else {
++			PullGate::poison(&mut inner, &self.abort);
++		}
++	}
++}
++
++impl Drop for Pull {
++	fn drop(&mut self) {
++		self.release_last();
++	}
++}
++
++/// The client poll order for one track serve. `Some(Err)` is refusal-before-info:
++/// the subscribe failure is ready in this poll, so it wins even when info is also ready.
++/// `Some(Ok)` is info ready while the subscribe is still pending. `None` waits.
++/// [`crate`] lite calls this from `TrackServeRun`. A fast network refusal can still
++/// observe info first, because TRACK_INFO is a separate stream.
++pub fn track_serve_outcome<T, E>(
++	started: Result<(), E>,
++	failed: std::task::Poll<E>,
++	fetched: std::task::Poll<Result<T, E>>,
++) -> Option<Result<T, E>> {
++	match (started, failed, fetched) {
++		(Err(err), _, _) | (_, std::task::Poll::Ready(err), _) => Some(Err(err)),
++		(_, _, std::task::Poll::Ready(res)) => Some(res),
++		(_, _, std::task::Poll::Pending) => None,
++	}
++}
++
++/// Weak close for one protocol session. The stats session stores only [`AbortSlot`].
++/// The connection keeps the strong [`SessionGate`] until supervision ends.
++#[derive(Clone)]
++pub struct AbortSlot {
++	inner: Arc<Mutex<AbortTarget>>,
++}
++
++#[cfg(feature = "async")]
++type AbortTarget = Weak<SessionGate>;
++#[cfg(not(feature = "async"))]
++struct AbortTarget;
++
++impl Default for AbortSlot {
++	fn default() -> Self {
++		Self { inner: Arc::new(Mutex::new(AbortSlot::empty())) }
++	}
++}
++
++impl AbortSlot {
++	#[cfg(feature = "async")]
++	fn empty() -> AbortTarget {
++		Weak::new()
++	}
++
++	#[cfg(not(feature = "async"))]
++	fn empty() -> AbortTarget {
++		AbortTarget
++	}
++
++	#[cfg(feature = "async")]
++	fn arm(&self, gate: &Arc<SessionGate>) {
++		*self.inner.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(gate);
++	}
++
++	#[cfg(feature = "async")]
++	fn fire(&self) {
++		if let Some(gate) = self.inner.lock().unwrap_or_else(PoisonError::into_inner).upgrade() {
++			gate.fire();
++		}
++	}
++}
++
++/// Strong handle for [`crate::Session::abort`]. Idempotent. Does not hold the observer.
++#[cfg(feature = "async")]
++pub struct SessionGate {
++	session: crate::Session,
++	fired: AtomicBool,
++}
++
++#[cfg(feature = "async")]
++impl SessionGate {
++	/// Arm `stats` with a weak handle and return the strong gate.
++	pub fn hold(stats: &Session, session: &crate::Session) -> Arc<Self> {
++		let gate = Arc::new(Self {
++			session: session.clone(),
++			fired: AtomicBool::new(false),
++		});
++		stats.abort.arm(&gate);
++		gate
++	}
++
++	/// Close this protocol session once. Later refuses are no-ops.
++	pub fn fire(&self) {
++		if self.fired.swap(true, Ordering::SeqCst) {
++			return;
++		}
++		self.session.abort(crate::Error::Cancel);
++	}
++}
++
++/// Per-session traffic context.
++///
++/// [`Session::observer`] counts through a [`Reserve`] hook and opens no registry row.
++/// [`Session::default`] still drops every bump.
++#[derive(Clone)]
+ pub struct Session {
+ 	/// `None` for the no-op context (disabled registry or a `default()` handle).
+ 	///
+@@ -1471,6 +2208,26 @@ pub struct Session {
+ 	/// holding a context would repeat that recursive Send proof; [`SendCell`]
+ 	/// checks it once here.
+ 	inner: Option<SendCell<Arc<SessionInner>>>,
++	/// Registry-free observer. `inner` stays `None`, so this does not open a stats row.
++	hook: Option<Arc<dyn Reserve>>,
++	/// Bound into every permit this session reserves. Unique for [`Self::observer`].
++	account: u64,
++	/// Confirmed pull operations. The hook's session callback runs on the 0↔1 edges.
++	pull_gate: Arc<PullGate>,
++	/// Weak close of the protocol session these meters belong to. Empty until armed.
++	abort: AbortSlot,
++}
++
++impl Default for Session {
++	fn default() -> Self {
++		Self {
++			inner: None,
++			hook: None,
++			account: 0,
++			pull_gate: PullGate::new(),
++			abort: AbortSlot::default(),
++		}
++	}
+ }
+ 
+ /// Which peak a [`Session::hold`] raises.
+@@ -1537,6 +2294,37 @@ struct Viewer {
+ }
+ 
+ impl Session {
++	/// A session that counts only through `hook`. No registry row is created.
++	pub fn observer(hook: Arc<dyn Reserve>) -> Self {
++		static NEXT_ACCOUNT: AtomicU64 = AtomicU64::new(1);
++		Self {
++			inner: None,
++			hook: Some(hook),
++			account: NEXT_ACCOUNT.fetch_add(1, Ordering::Relaxed),
++			abort: AbortSlot::default(),
++			pull_gate: PullGate::new(),
++		}
++	}
++
++	/// Same observer as [`Self::observer`], with the account the caller already verified.
++	/// Does not allocate [`NEXT_ACCOUNT`].
++	pub fn observer_account(hook: Arc<dyn Reserve>, account: u64) -> Self {
++		Self {
++			inner: None,
++			hook: Some(hook),
++			account,
++			abort: AbortSlot::default(),
++			pull_gate: PullGate::new(),
++		}
++	}
++
++	/// Account bound into permits reserved through this session.
++	pub fn account(&self) -> u64 {
++		self.account
++	}
++
++	/// Egress meter for one scratch observer. The path is not a broadcast name.
++
+ 	#[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
+ 	pub(crate) fn control(&self, class: Message, bytes: usize, received: bool) {
+ 		let Some(inner) = &self.inner else { return };
+@@ -1682,7 +2470,16 @@ impl Session {
+ 
+ 	fn scope(&self, path: impl Into<Path>, side: Side) -> Scope {
+ 		let Some(inner) = &self.inner else {
+-			return Scope::default();
++			if self.hook.is_none() {
++				return Scope::default();
++			}
++			return Scope {
++				session: self.clone(),
++				resolved: None,
++				side,
++				path: path.into(),
++				billed: false,
++			};
+ 		};
+ 		let path = path.into();
+ 		let resolved = inner.resolve(&path);
+@@ -1778,15 +2575,57 @@ impl Drop for SessionInner {
+ 
+ /// Payload bump handle carried by the group and frame model handles. Cheap to
+ /// clone (an `Option<Arc>` plus a `Side`); empty when the broadcast is untracked.
++/// Traffic atomics plus an optional hook. One `Arc` so [`Meter`] stays the same width
++/// as the registry-only meter (`group::Consumer` is capped at 184 bytes).
++struct MeterTail {
++	traffic: Option<Arc<SessionTraffic>>,
++	hook: Option<Arc<dyn Reserve>>,
++	account: u64,
++	/// Kept alive with the meter. The last clone drops the fetch pull. Not read by name.
++	#[allow(dead_code)]
++	pull: Option<Arc<Pull>>,
++	/// Same slot the stats session arms. Cloned, not snapshotted.
++	abort: AbortSlot,
++}
++
++impl MeterTail {
++	fn new(
++		traffic: Option<Arc<SessionTraffic>>,
++		hook: Option<Arc<dyn Reserve>>,
++		account: u64,
++		pull: Option<Arc<Pull>>,
++		abort: AbortSlot,
++	) -> Option<Arc<Self>> {
++		if traffic.is_none() && hook.is_none() && pull.is_none() {
++			None
++		} else {
++			Some(Arc::new(Self {
++				traffic,
++				hook,
++				account,
++				pull,
++				abort,
++			}))
++		}
++	}
++}
++
+ #[derive(Clone, Default)]
+-pub(crate) struct Meter {
++pub struct Meter {
+ 	counters: Option<Arc<TierCounters>>,
+-	traffic: Option<Arc<SessionTraffic>>,
++	tail: Option<Arc<MeterTail>>,
+ 	side: Side,
+ 	/// Set once a wire writer took over the payload counts, see [`Self::delegate`].
+ 	delegated: bool,
+ }
+ 
++enum Forward {
++	Commit,
++	Settle,
++	Release,
++	Park,
++}
++
+ impl Meter {
+ 	fn counters(&self) -> Option<&Counters> {
+ 		self.counters.as_ref().map(|c| self.side.counters(c))
+@@ -1812,6 +2651,97 @@ impl Meter {
+ 		}
+ 	}
+ 
++	fn hook(&self) -> Option<&Arc<dyn Reserve>> {
++		self.tail.as_ref().and_then(|tail| tail.hook.as_ref())
++	}
++
++	/// Attach a fetch guard without growing [`Meter`]. The last meter clone ends it.
++	pub(crate) fn with_pull(mut self, pull: Option<Arc<Pull>>) -> Self {
++		let Some(pull) = pull else {
++			return self;
++		};
++		let (traffic, hook, account, abort) = match &self.tail {
++			Some(tail) => (tail.traffic.clone(), tail.hook.clone(), tail.account, tail.abort.clone()),
++			None => (None, None, 0, AbortSlot::default()),
++		};
++		self.tail = MeterTail::new(traffic, hook, account, Some(pull), abort);
++		self
++	}
++
++	fn account(&self) -> u64 {
++		self.tail.as_ref().map(|tail| tail.account).unwrap_or(0)
++	}
++
++	/// Reserve before a fallible accept. A delegated meter already handed the hook off.
++	pub(crate) fn reserve(&self, range: u64, len: u64, flow: Flow) -> Option<Permit> {
++		if len == 0 || self.delegated || self.hook().is_none() {
++			return Some(Permit::untracked());
++		}
++		let hook = self.hook().unwrap().clone();
++		let requested = Request::new(hook.issuer(), self.account(), range, flow, len);
++		let permit = hook.reserve(self.account(), range, len, flow)?;
++		// Drop a mismatched permit. Do not notice it and do not release it.
++		if !requested.matches(permit.receipt()) || permit.remaining() != requested.len() {
++			return None;
++		}
++		Some(permit)
++	}
++
++	fn forward(&self, permit: &mut Permit, len: u64, kind: Forward) {
++		if len == 0 || self.delegated || !permit.receipt().tracked() {
++			return;
++		}
++		let Some(hook) = self.hook().cloned() else {
++			return;
++		};
++		let receipt = permit.receipt().clone();
++		let stamped = Request::new(hook.issuer(), self.account(), receipt.range(), receipt.flow(), receipt.len());
++		if !stamped.matches(&receipt) {
++			return;
++		}
++		let Some(notice) = permit.notice(len) else {
++			return;
++		};
++		match kind {
++			Forward::Commit => hook.commit(notice),
++			Forward::Settle => hook.settle(notice),
++			Forward::Release => hook.release(notice),
++			Forward::Park => hook.park(notice),
++		}
++	}
++
++	pub(crate) fn commit(&self, permit: &mut Permit, len: u64) {
++		self.forward(permit, len, Forward::Commit);
++	}
++
++	pub(crate) fn settle(&self, permit: &mut Permit, len: u64) {
++		self.forward(permit, len, Forward::Settle);
++	}
++
++	pub(crate) fn release(&self, permit: &mut Permit, len: u64) {
++		self.forward(permit, len, Forward::Release);
++	}
++
++	pub(crate) fn park(&self, permit: &mut Permit) {
++		let left = permit.remaining();
++		self.forward(permit, left, Forward::Park);
++	}
++
++	/// Tell the hook a reserve was refused. Call only after dropping model locks.
++	pub(crate) fn refuse(&self) {
++		if self.delegated {
++			return;
++		}
++		if let Some(hook) = self.hook() {
++			hook.refuse(self.account());
++		}
++		// The model lock is already dropped by the caller. Fire only this session.
++		#[cfg(feature = "async")]
++		if let Some(tail) = &self.tail {
++			tail.abort.fire();
++		}
++	}
++
+ 	/// Bump `groups` once (a group delivered/consumed on this side).
+ 	pub(crate) fn group(&self) {
+ 		if let Some(counters) = self.counters() {
+@@ -1845,7 +2775,7 @@ impl Meter {
+ 	/// handle was tagged. A caller holding a count that has to land exactly once can
+ 	/// keep it rather than drop it into an untagged meter.
+ 	pub(crate) fn is_tracked(&self) -> bool {
+-		self.counters.is_some()
++		self.counters.is_some() || self.hook().is_some()
+ 	}
+ 
+ 	/// Bump `inflated` by `n`, bytes a plain read inflated from a compressed group.
+@@ -1874,13 +2804,14 @@ impl Meter {
+ 	}
+ 
+ 	fn session_bytes(&self, n: u64) {
+-		if let Some(traffic) = &self.traffic {
+-			match self.side {
+-				Side::Publisher => &traffic.sent,
+-				Side::Subscriber => &traffic.received,
+-			}
+-			.fetch_add(n, Ordering::Relaxed);
++		let Some(traffic) = self.tail.as_ref().and_then(|tail| tail.traffic.as_ref()) else {
++			return;
++		};
++		match self.side {
++			Side::Publisher => &traffic.sent,
++			Side::Subscriber => &traffic.received,
+ 		}
++		.fetch_add(n, Ordering::Relaxed);
+ 	}
+ }
+ 
+@@ -1890,10 +2821,16 @@ impl Meter {
+ /// Offsets are the stream's. A frame's bytes count as they are delivered, and the frame once
+ /// its last byte is.
+ #[cfg_attr(not(feature = "async"), allow(dead_code, reason = "async-only"))]
++struct HeldFrame {
++	permit: Permit,
++	start: u64,
++	end: u64,
++}
++
+ pub(crate) struct Delivery {
+ 	meter: Meter,
+-	/// Each frame not yet wholly delivered, oldest first: where its payload starts and ends.
+-	frames: std::collections::VecDeque<(u64, u64)>,
++	/// Each frame not yet wholly delivered, oldest first.
++	frames: std::collections::VecDeque<HeldFrame>,
+ 	/// The stream offset billed through.
+ 	through: u64,
+ }
+@@ -1910,7 +2847,25 @@ impl Delivery {
+ 
+ 	/// A frame whose payload is the stream's `start..start + size`, after every earlier one.
+ 	pub(crate) fn frame(&mut self, start: u64, size: u64) {
+-		self.frames.push_back((start, start + size));
++		self.frames.push_back(HeldFrame {
++			permit: Permit::untracked(),
++			start,
++			end: start + size,
++		});
++	}
++
++	/// Reserve `size` at `start`, then record the frame. `false` records nothing.
++	pub(crate) fn reserve_frame(&mut self, start: u64, size: u64) -> bool {
++		let Some(permit) = self.meter.reserve(start, size, Flow::Egress) else {
++			self.meter.refuse();
++			return false;
++		};
++		self.frames.push_back(HeldFrame {
++			permit,
++			start,
++			end: start + size,
++		});
++		true
+ 	}
+ 
+ 	/// Whether a frame's payload the stream took before offset `written` waits on delivery.
+@@ -1928,8 +2883,8 @@ impl Delivery {
+ 		self.frames
+ 			.iter()
+ 			.rev()
+-			.find(|&&(_, end)| end <= through)
+-			.is_some_and(|&(_, end)| end > after)
++			.find(|frame| frame.end <= through)
++			.is_some_and(|frame| frame.end > after)
+ 	}
+ 
+ 	/// Bill the payload before stream offset `through`, which never goes back.
+@@ -1938,9 +2893,12 @@ impl Delivery {
+ 			return;
+ 		}
+ 		let (mut bytes, mut frames) = (0, 0);
+-		while let Some(&(start, end)) = self.frames.front() {
+-			bytes += end.min(through).saturating_sub(start.max(self.through));
+-			if end > through {
++		while let Some(frame) = self.frames.front_mut() {
++			let covered = frame.end.min(through).saturating_sub(frame.start.max(self.through));
++			// Covered payload is the registry counter. Quota spend is separate and may be zero.
++			bytes += covered;
++			self.meter.settle(&mut frame.permit, covered);
++			if frame.end > through {
+ 				break;
+ 			}
+ 			frames += 1;
+@@ -1950,6 +2908,31 @@ impl Delivery {
+ 		self.meter.frames(frames);
+ 		self.meter.bytes(bytes);
+ 	}
++
++	/// Give back the part of each reserved frame the stream has not taken.
++	/// Bytes already written stay reserved until delivery or an explicit park.
++	pub(crate) fn release_unwritten(&mut self, written: u64) {
++		let pending = std::mem::take(&mut self.frames);
++		for mut frame in pending {
++			if frame.end <= written {
++				self.frames.push_back(frame);
++				continue;
++			}
++			let tail = frame.end.saturating_sub(frame.start.max(written));
++			self.meter.release(&mut frame.permit, tail);
++			if frame.start < written {
++				frame.end = written;
++				self.frames.push_back(frame);
++			}
++		}
++	}
++
++	/// Keep every unsettled remainder addressable. Drop does not refund it.
++	pub(crate) fn park(&mut self) {
++		for mut frame in self.frames.drain(..) {
++			self.meter.park(&mut frame.permit);
++		}
++	}
+ }
+ 
+ /// The payload of a track a reader counts as it delivers it onward, rather than as it reads it.
+@@ -1980,6 +2963,16 @@ impl Bill {
+ 	}
+ }
+ 
++/// Result of admitting one pull operation.
++pub(crate) enum PullAdmit {
++	/// No hook, so nothing is counted.
++	Absent,
++	/// The hook refused. No slot was taken.
++	Refused,
++	/// The operation holds a slot until this guard drops.
++	Held(Arc<Pull>),
++}
++
+ /// A per-`(broadcast, side)` scope, carried by the broadcast and track model
+ /// handles. Created by a tagged origin at the broadcast handoff; hands out
+ /// [`Meter`]s for the payload path and RAII guards for the subscription / announce
+@@ -2032,6 +3025,8 @@ impl Scope {
+ 		self.session.inner.is_some() && self.resolved.is_some()
+ 	}
+ 
++	/// Scratch path for one datagram handoff trace. Not a production label.
++
+ 	/// The counters for the session's current tier. Skips the registry unless the
+ 	/// tier changed since the last call, so the per-group path stays cheap.
+ 	fn counters(&self) -> Option<Arc<TierCounters>> {
+@@ -2054,12 +3049,39 @@ impl Scope {
+ 			.map(|inner| inner.traffic.clone());
+ 		Meter {
+ 			counters,
+-			traffic,
++			tail: MeterTail::new(traffic, self.session.hook.clone(), self.session.account, None, self.session.abort.clone()),
+ 			side: self.side,
+ 			delegated: self.billed,
+ 		}
+ 	}
+ 
++	/// Admit one pull. [`PullAdmit::Refused`] has not taken a slot.
++	pub(crate) fn admit_pull(&self) -> PullAdmit {
++		let Some(hook) = self.session.hook.clone() else {
++			return PullAdmit::Absent;
++		};
++		match Pull::begin(hook, self.session.account, Arc::clone(&self.session.pull_gate), self.session.abort.clone()) {
++			Some(pull) => PullAdmit::Held(pull),
++			None => PullAdmit::Refused,
++		}
++	}
++
++	/// A fetch guard. `Err` refuses before the fetch is exposed.
++	pub(crate) fn pull(&self) -> Result<Option<Arc<Pull>>, crate::Error> {
++		match self.admit_pull() {
++			PullAdmit::Absent => Ok(None),
++			PullAdmit::Held(pull) => Ok(Some(pull)),
++			PullAdmit::Refused => Err(crate::Error::Cancel),
++		}
++	}
++
++	/// [`Self::subscribe`] with a pull already admitted, or with none.
++	pub(crate) fn subscribe_pull(&self, pull: Option<Arc<Pull>>) -> Subscription {
++		let mut guard = self.subscribe();
++		guard.pull = pull;
++		guard
++	}
++
+ 	/// Hand the payload counts of the meters this scope hands out from now on to the returned
+ 	/// [`Bill`].
+ 	pub(crate) fn bill(&mut self) -> Bill {
+@@ -2095,9 +3117,19 @@ impl Scope {
+ 			counters,
+ 			side: self.side,
+ 			viewer,
++			pull: None,
+ 		}
+ 	}
+ 
++	/// [`Self::subscribe`] plus the registry-free pull guard.
++	///
++	/// A publisher's track also opens a [`Subscription`] for its whole life. That is not a
++	/// reader pull, so only the confirmed subscribe path uses this.
++	pub(crate) fn pulling(&self) -> Result<Subscription, crate::Error> {
++		let pull = self.pull()?;
++		Ok(self.subscribe_pull(pull))
++	}
++
+ 	/// Bump the `fetches` counter once (a coalesced group fetch served).
+ 	pub(crate) fn fetch(&self) {
+ 		if let Some(counters) = self.counters() {
+@@ -2134,6 +3166,8 @@ pub(crate) struct Subscription {
+ 	side: Side,
+ 	/// `Some((session, path))` on the egress side, to release the viewer refcount.
+ 	viewer: Option<(Session, Path)>,
++	/// Confirmed subscribe. Dropped with the guard, including after the stats counters are absent.
++	pull: Option<Arc<Pull>>,
+ }
+ 
+ impl Drop for Subscription {
+@@ -2394,6 +3428,23 @@ mod tests {
+ 		assert_eq!(regional_counters.subscriber.bytes.load(Relaxed), 7);
+ 	}
+ 
++	/// Feature-off baseline. An unhooked meter still counts covered payload.
++	/// `Permit::untracked` has no quota remainder.
++	#[test]
++	fn unhooked_delivery_counts_covered_bytes() {
++		assert_eq!(Permit::untracked().remaining(), 0);
++		let stats = test_stats();
++		let session = stats
++			.tier(Tier::default())
++			.session(SessionInfo::new(crate::Path::from_static("root")));
++		let mut delivery = Delivery::new(session.egress(crate::Path::from_static("demo/known")).meter());
++		delivery.frame(0, 40);
++		delivery.deliver(40);
++		let counters = tier_counters(&stats, "demo/known", &Tier::default());
++		assert_eq!(counters.publisher.bytes.load(Relaxed), 40);
++		assert_eq!(counters.publisher.frames.load(Relaxed), 1);
++	}
++
+ 	/// Each label's sessions row carries the most any one of its sessions held against each
+ 	/// cap, which a slot released does not lower and a rollup does not sum.
+ 	#[test]
+@@ -3465,3 +4516,49 @@ mod tests {
+ 		assert_eq!(missing.sessions_ended, 0);
+ 	}
+ }
++
++#[cfg(test)]
++mod runtime_default_seams {
++	use super::*;
++	use std::sync::atomic::{AtomicUsize, Ordering};
++
++	struct Book {
++		issuer: PermitIssuer,
++		begins: AtomicUsize,
++		ends: AtomicUsize,
++		releases: AtomicUsize,
++	}
++
++	impl Reserve for Book {
++		fn issuer(&self) -> IssuerId { self.issuer.id() }
++		fn reserve(&self, _account: u64, _range: u64, _len: u64, _flow: Flow) -> Option<Permit> {
++			None
++		}
++		fn commit(&self, _notice: Notice) {}
++		fn settle(&self, _notice: Notice) {}
++		fn release(&self, _notice: Notice) { self.releases.fetch_add(1, Ordering::SeqCst); }
++		fn begin_pull(&self, _account: u64) -> bool {
++			self.begins.fetch_add(1, Ordering::SeqCst);
++			true
++		}
++		fn end_pull(&self, _account: u64) { self.ends.fetch_add(1, Ordering::SeqCst); }
++	}
++
++	#[test]
++	fn pull_drop_ends_once_and_returns_idle() {
++		let book = Arc::new(Book {
++			issuer: PermitIssuer::new(),
++			begins: AtomicUsize::new(0),
++			ends: AtomicUsize::new(0),
++			releases: AtomicUsize::new(0),
++		});
++		let gate = PullGate::new();
++		let pull = Pull::begin(book.clone(), 7, Arc::clone(&gate), AbortSlot::default()).expect("admit");
++		assert!(matches!(gate.lock().phase, PullPhase::Held(1)));
++		drop(pull);
++		assert!(matches!(gate.lock().phase, PullPhase::Idle));
++		assert_eq!(book.begins.load(Ordering::SeqCst), 1);
++		assert_eq!(book.ends.load(Ordering::SeqCst), 1);
++		assert_eq!(book.releases.load(Ordering::SeqCst), 0);
++	}
++}
+diff --git a/rs/moq-relay/src/auth/refresh.rs b/rs/moq-relay/src/auth/refresh.rs
+index e3f3cd8..d7f0d1f 100644
+--- a/rs/moq-relay/src/auth/refresh.rs
++++ b/rs/moq-relay/src/auth/refresh.rs
+@@ -1152,6 +1152,7 @@ mod tests {
+ 				lease,
+ 				crate::shutdown::Observer::disabled().serve(),
+ 				None,
++				crate::setup_hold::no_hold(),
+ 			));
+ 			tokio::task::yield_now().await;
+ 			client.abort(moq_net::Error::Cancel);
+@@ -1184,7 +1185,7 @@ mod tests {
+ 		client.abort(moq_net::Error::Cancel);
+ 		session.closed().await;
+ 		let supervised =
+-			crate::connection::supervise(session, lease, crate::shutdown::Observer::disabled().serve(), None).await;
++			crate::connection::supervise(session, lease, crate::shutdown::Observer::disabled().serve(), None, crate::setup_hold::no_hold()).await;
+ 		assert!(supervised.is_err());
+ 		assert_eq!(owner.closed().await.0, lease::Reason::Refused);
+ 	}
+diff --git a/rs/moq-relay/src/cluster.rs b/rs/moq-relay/src/cluster.rs
+index 3fa6a96..39f1e8b 100644
+--- a/rs/moq-relay/src/cluster.rs
++++ b/rs/moq-relay/src/cluster.rs
+@@ -1364,6 +1364,9 @@ pub struct Cluster {
+ 	/// runtime so `/metrics` sees every refusal on the node.
+ 	pub(crate) refusals: crate::refusals::Refusals,
+ 
++	/// Called with the verified grant root, before SETUP OK.
++	pub(crate) admit_root: std::sync::Arc<std::sync::RwLock<crate::setup_hold::AdmitRoot>>,
++
+ 	/// Hands out the `conn` id every session logs under, inbound and outbound
+ 	/// alike, so one id space covers the whole process and an id in the `/nodes`
+ 	/// view always points at the same session in the logs.
+@@ -1535,6 +1538,7 @@ impl Cluster {
+ 			lan_auth: Arc::new(std::sync::OnceLock::new()),
+ 			nodes,
+ 			refusals: crate::refusals::Refusals::new(&stats),
++			admit_root: std::sync::Arc::new(std::sync::RwLock::new(crate::setup_hold::noop())),
+ 			connection_ids: Arc::default(),
+ 			critical: Default::default(),
+ 			origin,
+@@ -1545,6 +1549,12 @@ impl Cluster {
+ 		Ok((cluster, Driver { work }))
+ 	}
+ 
++	/// Install the one session budget `connection::start` reserves. Replaces any
++	/// earlier callback. The scratch slot map is not that budget.
++	pub fn set_setup_admit(&self, admit: crate::setup_hold::AdmitRoot) {
++		*self.admit_root.write().expect("admit") = admit;
++	}
++
+ 	/// Admit a gateway session and scope both origin directions from its grant.
+ 	///
+ 	/// Waits on the decider for as long as the caller does; the caller owns the
+@@ -1627,10 +1637,18 @@ impl Cluster {
+ 			)));
+ 		}
+ 
+-		let stats = self
+-			.stats
+-			.tier(token.tier.clone())
+-			.session(moq_net::stats::SessionInfo::new(&token.label));
++		let stats = match crate::observe::session(token.root.as_str(), || {
++			self.stats
++				.tier(token.tier.clone())
++				.session(moq_net::stats::SessionInfo::new(&token.label))
++		}) {
++			Ok(stats) => stats,
++			Err(crate::observe::Unmapped) => {
++				return Err(auth::Error::Forbidden(
++					"root is not a verified owner".into(),
++				));
++			}
++		};
+ 		tracing::info!(transport = %request.transport, ?request.role, tier = %token.tier, root = ?token.root,
+ 			publish = ?publisher.as_ref().map(origin::Producer::allowed),
+ 			subscribe = ?subscriber.as_ref().map(origin::Producer::allowed),
+diff --git a/rs/moq-relay/src/connection.rs b/rs/moq-relay/src/connection.rs
+index eb5267d..a80c8ab 100644
+--- a/rs/moq-relay/src/connection.rs
++++ b/rs/moq-relay/src/connection.rs
+@@ -142,6 +142,23 @@ impl<R: Incoming> Connection<R> {
+ 			stats,
+ 		} = admitted;
+ 
++		// Verified grant, still before SETUP OK. The embedder's guard owns every
++		// exit below, including this function returning early. The scratch slot
++		// map is not charged.
++		let root = lease.token().root.to_string();
++		let admit = lifecycle.cluster.admit_root.read().expect("admit").clone();
++		let mut hold = match admit(&root) {
++			Ok(hold) => hold,
++			Err(crate::setup_hold::AdmitFail::SessionsFull) => {
++				request.reject(moq_net::SessionError::TooManyRequests).await;
++				anyhow::bail!("owner session cap");
++			}
++			Err(crate::setup_hold::AdmitFail::Other) => {
++				request.reject(moq_net::SessionError::Unauthorized).await;
++				anyhow::bail!("owner session refused");
++			}
++		};
++
+ 		// Accept the connection.
+ 		// NOTE: subscribe and publish seem backwards because of how relays work.
+ 		// We publish the tracks the client is allowed to subscribe to.
+@@ -149,6 +166,7 @@ impl<R: Incoming> Connection<R> {
+ 		//
+ 		// moq-net defaults the unset side to a fresh no-op origin, which is fine for a
+ 		// publish-only or subscribe-only session.
++		let abort_stats = stats.clone();
+ 		let mut request = request.with_stats(stats).with_limits(lifecycle.cluster.limits(&lease));
+ 		if let Some(subscriber) = subscriber {
+ 			request = request.with_publisher(subscriber);
+@@ -166,7 +184,7 @@ impl<R: Incoming> Connection<R> {
+ 		};
+ 		// Before SETUP OK, so the first requests see them: a peer's wider limits, and the
+ 		// caps the window then opens under. Other transports keep their own limits.
+-		let request = request.with_quic_limits(lifecycle.cluster.quic_limits(&lease))?;
++		let mut request = request.with_quic_limits(lifecycle.cluster.quic_limits(&lease))?;
+ 		let serving = lifecycle.shutdown.serve();
+ 		// Bounded too: a peer that stalls the SETUP reply must not outlive the relay.
+ 		// Abandoning the reply refuses the session with the timeout code, which its stats count.
+@@ -174,20 +192,32 @@ impl<R: Incoming> Connection<R> {
+ 			let shutdown = lifecycle.shutdown.clone();
+ 			lifecycle.on(shared.as_ref(), async move { shutdown.expired().await })
+ 		};
++		// The handshake deadline lives in `request.ok` / `request.expired`. A test
++		// gate is one arm of that select, so drain and expiry drop `slot` without
++		// a manual notify. With the gate off, this is drain against `request.ok`.
++		let mut expired = std::pin::pin!(expired);
+ 		let (session, driver) = tokio::select! {
+ 			biased;
+-			_ = expired => anyhow::bail!("the SETUP reply was still pending at the drain deadline"),
+-			reply = request.ok() => reply?,
++			_ = &mut expired => anyhow::bail!("the SETUP reply was still pending at the drain deadline"),
++			reply = request.ok() => {
++				reply?
++			}
+ 		};
++		if hold.admitted().is_err() {
++			session.abort(moq_net::Error::Cancel);
++			anyhow::bail!("setup guard promote");
++		}
+ 
+ 		tracing::info!(version = %session.version(), %transport, "negotiated");
+ 		// Joined rather than awaited in turn, for a driver that runs only when polled. A
+ 		// spawned driver's panic still surfaces here, so it cannot look like cancellation.
+ 		// Mapped, not awaited in an async block, which would hold a second copy of the
+ 		// session's state beside the one `supervise` holds.
++		let gate = moq_net::stats::SessionGate::hold(&abort_stats, &session);
+ 		Ok(
+-			futures::future::join(supervise(session, lease, serving, registration), R::drive(driver))
+-				.map(|(result, driven)| {
++			futures::future::join(supervise(session, lease, serving, registration, hold), R::drive(driver))
++				.map(move |(result, driven)| {
++					drop(gate);
+ 					driven?;
+ 					result
+ 				})
+@@ -414,6 +444,7 @@ pub async fn supervise(
+ 	lease: auth::Lease,
+ 	mut serving: crate::shutdown::Serving,
+ 	registration: Option<crate::session::Registration>,
++	hold: Box<dyn crate::setup_hold::SetupHold>,
+ ) -> anyhow::Result<()> {
+ 	let mut lease = lease.authorizing(&session);
+ 	let mut shutdown = serving.shutdown.clone();
+@@ -457,8 +488,10 @@ pub async fn supervise(
+ 	if let Some(registration) = &registration {
+ 		registration.closed();
+ 	}
+-	// Keep `serving` and the registration until the end report finishes.
++	// Keep `serving`, the registration, and the setup guard until the end report
++	// finishes. Lease close inside the select is not this return.
+ 	reported.await;
++	drop(hold);
+ 	result
+ }
+ 
+diff --git a/rs/moq-relay/src/lib.rs b/rs/moq-relay/src/lib.rs
+index 45655fe..c7aeeac 100644
+--- a/rs/moq-relay/src/lib.rs
++++ b/rs/moq-relay/src/lib.rs
+@@ -32,6 +32,12 @@ mod relay;
+ pub mod runtime;
+ pub mod session;
+ pub mod shutdown;
++mod setup_hold;
++mod observe;
++pub use setup_hold::{AdmitFail, AdmitRoot, SetupHold, no_hold};
++pub use observe::set_account_of;
++pub use observe::{account_session, lite06_only, set_lite06_only};
++pub use observe::install as install_observer;
+ #[cfg(feature = "test-support")]
+ pub mod sim;
+ pub mod stats;
+diff --git a/rs/moq-relay/src/observe.rs b/rs/moq-relay/src/observe.rs
+new file mode 100644
+index 0000000..d1a0dd6
+--- /dev/null
++++ b/rs/moq-relay/src/observe.rs
+@@ -0,0 +1,71 @@
++//! Registry-free observer attachment.
++//!
++//! A test installs one [`Reserve`] book. Each admitted session then gets
++//! [`moq_net::stats::Session::observer`] instead of a registry row. The setup
++//! guard does not read this, and an unset book leaves the registry session alone.
++
++use std::sync::{Arc, Mutex, OnceLock};
++
++use moq_net::stats::{Reserve, Session};
++
++fn installed() -> &'static Mutex<Option<Arc<dyn Reserve>>> {
++	static CELL: OnceLock<Mutex<Option<Arc<dyn Reserve>>>> = OnceLock::new();
++	CELL.get_or_init(|| Mutex::new(None))
++}
++
++/// Every later admitted session observes `hook`. No registry row is opened for those sessions.
++pub fn install(hook: Arc<dyn Reserve>) {
++	*installed().lock().expect("observer") = Some(hook);
++}
++
++/// Maps a verified grant root to the account the external book should charge.
++/// `None` is fail-closed: the session is not given a synthetic account.
++pub type AccountOf = std::sync::Arc<dyn Fn(&str) -> Option<u64> + Send + Sync>;
++
++fn account_of() -> &'static Mutex<Option<AccountOf>> {
++	static CELL: OnceLock<Mutex<Option<AccountOf>>> = OnceLock::new();
++	CELL.get_or_init(|| Mutex::new(None))
++}
++
++/// Install the verified-root account map. Absent, an installed book still uses
++/// [`Session::observer`] and its synthetic account. Present, `None` refuses the session.
++pub fn set_account_of(map: AccountOf) {
++	*account_of().lock().expect("account") = Some(map);
++}
++
++/// The verified root did not map to an account. No observer session is built.
++pub(crate) struct Unmapped;
++
++/// `fallback` runs only when no book is installed.
++/// A mapped book uses [`Session::observer_account`]. An unmapped root returns [`Unmapped`].
++pub(crate) fn session(root: &str, fallback: impl FnOnce() -> Session) -> Result<Session, Unmapped> {
++	match installed().lock().expect("observer").clone() {
++		Some(hook) => match account_of().lock().expect("account").clone() {
++			Some(map) => match map(root) {
++				Some(account) => Ok(Session::observer_account(hook, account)),
++				None => Err(Unmapped),
++			},
++			None => Ok(Session::observer(hook)),
++		},
++		None => Ok(fallback()),
++	}
++}
++
++static LITE06_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// Full-meter profile switch. Off leaves version negotiation untouched.
++/// On, a relay loaded after the switch accepts only moq-lite-06.
++pub fn set_lite06_only(on: bool) {
++	LITE06_ONLY.store(on, std::sync::atomic::Ordering::SeqCst);
++}
++
++/// Whether [`set_lite06_only`] is on. Read at WebTransport load and at each Iroh handshake.
++pub fn lite06_only() -> bool {
++	LITE06_ONLY.load(std::sync::atomic::Ordering::SeqCst)
++}
++
++/// The observer session for `root`, or `Err` when the installed map refuses it.
++/// No book still returns the fallback session and does not invent an account.
++pub fn account_session(root: &str) -> Result<Session, ()> {
++	session(root, Session::default).map_err(|_| ())
++}
+diff --git a/rs/moq-relay/src/relay.rs b/rs/moq-relay/src/relay.rs
+index 0d85876..e0e03b4 100644
+--- a/rs/moq-relay/src/relay.rs
++++ b/rs/moq-relay/src/relay.rs
+@@ -187,6 +187,10 @@ impl Relay {
+ 		if served.is_some() {
+ 			listen.tls = Default::default();
+ 		}
++		if crate::observe::lite06_only() {
++			let version: moq_net::Version = "moq-lite-06".parse().expect("moq-lite-06");
++			listen.version = vec![version];
++		}
+ 
+ 		// Shared by whichever tokio listener serves QUIC, so one feed and one set of
+ 		// counters covers every worker.
+@@ -953,7 +957,8 @@ fn spawn_connection(
+ 		.with_id(cluster.next_connection_id())
+ 		.with_shutdown(shutdown.clone())
+ 		.with_sessions(sessions.clone());
+-	tokio::spawn(conn.run());
++	let task = tokio::spawn(conn.run());
++	drop(task);
+ }
+ 
+ #[cfg(test)]
+diff --git a/rs/moq-relay/src/setup_hold.rs b/rs/moq-relay/src/setup_hold.rs
+new file mode 100644
+index 0000000..125889a
+--- /dev/null
++++ b/rs/moq-relay/src/setup_hold.rs
+@@ -0,0 +1,33 @@
++//! Embedder-owned setup guard. The relay does not keep a second session map.
++//!
++//! `connection::start` asks [`AdmitRoot`] after the lease is verified and before
++//! SETUP OK. The returned hold moves into [`supervise`](crate::connection::supervise)
++//! and drops only after transport close and the end report.
++
++use std::sync::Arc;
++
++#[derive(Debug)]
++pub enum AdmitFail {
++	SessionsFull,
++	Other,
++}
++
++pub trait SetupHold: Send {
++	fn admitted(&mut self) -> Result<(), ()> {
++		Ok(())
++	}
++}
++
++pub struct NoHold;
++
++impl SetupHold for NoHold {}
++
++pub type AdmitRoot = Arc<dyn Fn(&str) -> Result<Box<dyn SetupHold>, AdmitFail> + Send + Sync>;
++
++pub fn noop() -> AdmitRoot {
++	Arc::new(|_root| Ok(Box::new(NoHold)))
++}
++
++pub fn no_hold() -> Box<dyn SetupHold> {
++	Box::new(NoHold)
++}
+diff --git a/rs/moq-relay/tests/integration/auth_lifetime.rs b/rs/moq-relay/tests/integration/auth_lifetime.rs
+index fa0f003..33a66fd 100644
+--- a/rs/moq-relay/tests/integration/auth_lifetime.rs
++++ b/rs/moq-relay/tests/integration/auth_lifetime.rs
+@@ -1255,6 +1255,7 @@ async fn the_drain_waits_for_a_closed_session_to_report_its_end() {
+ 			lease,
+ 			observer.serve(),
+ 			Some(registration),
++			moq_relay::no_hold(),
+ 		)));
+ 	}
+ 	let tally = observer.changed().await;
+@@ -1692,6 +1693,7 @@ async fn closes_at_expires(clock: &kio::clock::Installed, consumer: moq_auth::le
+ 		lease.expect("admitted"),
+ 		observer.serve(),
+ 		Some(registration),
++		moq_relay::no_hold(),
+ 	));
+ 
+ 	clock.advance(EXPIRES - Duration::from_nanos(1));

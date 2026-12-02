@@ -32,3 +32,12 @@ Amended after review `2026-11-28-8c8ebe42-advise.md`. Do not edit relay product,
 Reconciliation 2026-12-02 ([final-status.md](final-status.md)):
 - **"Fixture reads a snapshot. Fold…"**: unchecked. The fixture half is satisfied by `known_n_on_webtransport_and_iroh`; fold is the parent's.
 - **MAX_OWNERS**: checked after independent full-product review of `c9addc9f`, tests `5700a620`; [review](reviews/reviewc9addc9f-full-product-gate.md). All four formerly missing rows are accepted. Fold remains the parent’s step.
+
+Pre-fold:
+- [x] **Packaging.** The production carry moved to a stable product path, `native/mjolnir_relay/carry/`, so the build no longer reads this change directory. Byte-identical `runtime.patch` `0c1ed479…`, `runtime-setup-account.patch` `2551387c…`, `consumer-graph.json`, `source-gate.sh` and `verify-tree.py`, plus the production-only `reproduce-runtime.sh`. The `moq-carry.sh`, `NOTICE`, and runbook references are updated. This `carry/` keeps the history and the test overlays. Verified in a disposable copy with no `openspec/` (see [final-status.md](final-status.md), "Pre-fold packaging").
+- [ ] Fold: the parent's step, by a fresh folder.
+
+Remaining diagnostics (separate, nonblocking; not fold blockers):
+- **`mjolnir-rurh.4.15`:** one historical mint worst-case build failure, cause unidentified. Split from `.4.12`.
+- **`mjolnir-6d1y`:** an unrelated `PublishedPortsTest` registry-count flake, cause unidentified.
+- **`mjolnir-rurh.4.12`:** its accepted policy/residue repair (compact copy and policy projection, review `850afecc`) is distinct from the `.4.15` diagnostic, and can close with the other accepted repair children.

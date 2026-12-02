@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Materialize the carry runtime before `cargo build` in this crate.
-# Fetches public base 4a6f52248, applies the accepted carry/runtime.patch and
+# Fetches public base 4a6f52248, applies the accepted runtime.patch and
 # checks tree 414417c3, then applies the declared successor delta
-# carry/runtime-setup-account.patch (review 172ad773 R1, carry/setup-account.md)
-# and checks the successor tree. Does not publish a fork and does not edit vendor.
+# runtime-setup-account.patch (review 172ad773 R1) and checks the successor
+# tree. Does not publish a fork and does not edit vendor.
+#
+# The production carry lives in ./carry (byte-identical copies of the accepted
+# assets; see carry/README.md). It does not depend on the add-relay-metering
+# change record, which keeps the full history and the test overlays.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-REPO=$(cd "$HERE/../.." && pwd)
-CARRY=$REPO/openspec/changes/add-relay-metering/carry
+CARRY=$HERE/carry
 DEST=$HERE/../.moq-carry
 ACCEPTED_TREE=414417c3c6e3499ff972e57ca99579f5d074ba0a
 EXPECT_TREE=205fc771098e7e2a73aac400d9466a9f7c6adf61
@@ -16,7 +19,7 @@ EXPECT_SUCCESSOR_PATCH=2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b
 EXPECT_GRAPH_TREE=c107fb07d1067171991b71d53f2314f30e8e168c
 EXPECT_LOCK=449efdac5ac45397673ec036ab21a30cd88d659f93306bcc3af21ecc580803bd
 EXPECT_PATCH=0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070
-# shellcheck source=openspec/changes/add-relay-metering/carry/source-gate.sh
+# shellcheck source=native/mjolnir_relay/carry/source-gate.sh
 source "$CARRY/source-gate.sh"
 
 hash_of() {
@@ -101,7 +104,7 @@ if [ -d "$DEST/.git" ]; then
     exit 0
 fi
 
-"$CARRY/reproduce.sh" "$DEST"
+"$CARRY/reproduce-runtime.sh" "$DEST"
 TREE=$(git -C "$DEST" write-tree)
 if [ "$TREE" != "$ACCEPTED_TREE" ]; then
     echo "accepted tree $TREE is not $ACCEPTED_TREE" >&2

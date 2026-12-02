@@ -1,0 +1,76 @@
+diff --git a/rs/moq-relay/src/connection.rs b/rs/moq-relay/src/connection.rs
+index a80c8ab..0f74f22 100644
+--- a/rs/moq-relay/src/connection.rs
++++ b/rs/moq-relay/src/connection.rs
+@@ -158,6 +158,15 @@ impl<R: Incoming> Connection<R> {
+ 				anyhow::bail!("owner session refused");
+ 			}
+ 		};
++		// The hold owns this session's observer account from here until it drops.
++		// Every exit below drops the hold, and with it the account.
++		let stats = match crate::observe::setup_session(stats, hold.account()) {
++			Ok(stats) => stats,
++			Err(crate::observe::Unmapped) => {
++				request.reject(moq_net::SessionError::Unauthorized).await;
++				anyhow::bail!("setup hold has no observer account");
++			}
++		};
+ 
+ 		// Accept the connection.
+ 		// NOTE: subscribe and publish seem backwards because of how relays work.
+diff --git a/rs/moq-relay/src/observe.rs b/rs/moq-relay/src/observe.rs
+index d1a0dd6..c26b4f8 100644
+--- a/rs/moq-relay/src/observe.rs
++++ b/rs/moq-relay/src/observe.rs
+@@ -51,6 +51,21 @@ pub(crate) fn session(root: &str, fallback: impl FnOnce() -> Session) -> Result<
+ 	}
+ }
+ 
++/// The stats session for an admitted setup. A book plus `Some(account)` gives that
++/// account's observer session. A book with a root map and no account is refused:
++/// the admission-time account is a gate, not the setup's binding. Otherwise the
++/// admission session is kept unchanged.
++pub(crate) fn setup_session(admitted: Session, account: Option<u64>) -> Result<Session, Unmapped> {
++	let Some(hook) = installed().lock().expect("observer").clone() else {
++		return Ok(admitted);
++	};
++	match account {
++		Some(account) => Ok(Session::observer_account(hook, account)),
++		None if account_of().lock().expect("account").is_some() => Err(Unmapped),
++		None => Ok(admitted),
++	}
++}
++
+ static LITE06_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
+ /// Full-meter profile switch. Off leaves version negotiation untouched.
+diff --git a/rs/moq-relay/src/setup_hold.rs b/rs/moq-relay/src/setup_hold.rs
+index 125889a..e54d031 100644
+--- a/rs/moq-relay/src/setup_hold.rs
++++ b/rs/moq-relay/src/setup_hold.rs
+@@ -3,6 +3,11 @@
+ //! `connection::start` asks [`AdmitRoot`] after the lease is verified and before
+ //! SETUP OK. The returned hold moves into [`supervise`](crate::connection::supervise)
+ //! and drops only after transport close and the end report.
++//!
++//! A hold may own the observer account for its session. `connection::start`
++//! then builds the session's stats from [`SetupHold::account`], so every reserve
++//! of that session names the setup that admitted it, for as long as the hold
++//! lives. The admission-time root map stays the verified-owner gate only.
+ 
+ use std::sync::Arc;
+ 
+@@ -16,6 +21,13 @@ pub trait SetupHold: Send {
+ 	fn admitted(&mut self) -> Result<(), ()> {
+ 		Ok(())
+ 	}
++
++	/// Observer account owned by this setup, valid until the hold drops.
++	/// `None` keeps the admission-time session. With a book and a root map
++	/// installed, `None` refuses the session.
++	fn account(&self) -> Option<u64> {
++		None
++	}
+ }
+ 
+ pub struct NoHold;

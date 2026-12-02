@@ -182,3 +182,54 @@ The user asked for all autonomous checks to be finished before the full gate aud
   - Cancellation saturation is a stated tradeoff.
   - Logging is best-effort and bounded.
 - **Historical:** the unexplained worst-case build failure (see `.4.12` above).
+
+## Pre-fold packaging (authorized after `c21f6833`)
+
+**Finding (parent pre-fold check).** `native/mjolnir_relay/moq-carry.sh` read `CARRY=$REPO/openspec/changes/add-relay-metering/carry`, so archiving this change would break the relay build. `reproduce.sh` also hashed the historical test overlays even on the production path.
+
+**Repair.** Packaging only, with no functional runtime change.
+- **New product path:** `native/mjolnir_relay/carry/` (no `Cargo.toml`, so no nested workspace). It holds byte-identical copies of:
+  - `runtime.patch` (`0c1ed479…`)
+  - `runtime-setup-account.patch` (`2551387c…`)
+  - `consumer-graph.json` (`ea0b2a64…`)
+  - `source-gate.sh` (`d974d295…`)
+  - `verify-tree.py` (`c5cd59b6…`)
+- **`reproduce-runtime.sh`:** the production-only (no-flag) branch of the accepted `reproduce.sh`: the same base, the same patch hash, webrtc and scratch-feature refusals, `--fuzz=0`, and expected tree `414417c3`.
+- **Provenance:** recorded in `carry/README.md` there.
+- **References updated:** `moq-carry.sh` (`CARRY=$HERE/carry`), `NOTICE`, and the runbook's design pointer (now ADR 0021 and this change record). `scripts/build-native.sh` already calls `moq-carry.sh`, unchanged.
+- **Not changed:** the accepted hashes and trees in `moq-carry.sh`, and this change's `carry/`, which keeps the full history (reviews, evidence, overlays, `reproduce.sh`). Its evidence scripts resolve paths relative to themselves, so they survive the archive move.
+
+**Verification.** Framework slot `2026-12-02T02:11:54Z`–`02:12:10Z`, rustc 1.98.1, no cargo build.
+
+The disposable copy `/tmp/mj-prefold-20261202T020958Z` held only `native/mjolnir_relay` and `native/vendor/moq-webrtc` from this working tree: **no `openspec/` at all**. The shared live staging was not renamed. The copy was deleted after the checks.
+
+| Check | Result |
+|---|---|
+| Fresh `bash native/mjolnir_relay/moq-carry.sh` | Fetched the base, then printed `GRAPH_MATCH names=19 iroh=1.5.0 iroh-live=747b1bd`, `APPLIED … tree=414417c3… runtime=0c1ed479…`, the successor tree `205fc771…`, and the final `MOQ_CARRY_TREE=205fc771098e7e2a73aac400d9466a9f7c6adf61`. The script runs `set -euo pipefail`, so that final line is reached only on success; this exit code was not captured separately. |
+| Cached rerun | exit 0, `MOQ_CARRY_TREE=205fc771…` |
+| `cargo metadata --locked --offline` package graph (name, version, source, path relative to `native/`), sorted and SHA-256 | copy: 716 packages, `34637121dde934f5…`; live staging (old carry path): 716, `34637121dde934f5…`. **Identical.** |
+| Tamper: one byte appended to the copied `runtime.patch`, no cached checkout | exit 1 (`runtime.patch hash 52279154…`), no checkout created |
+| Restored | cached exit 0 |
+| Hashes after the checks | `runtime.patch` `0c1ed479…`, `runtime-setup-account.patch` `2551387c…` |
+
+**Rerun with the committed bytes.** After the checks above, a provenance comment in `reproduce-runtime.sh` changed (final SHA-256 `0913140a…`), so a second disposable copy (no `openspec/`) was checked. Slot `02:13:27Z`–`02:13:34Z`; the copy was deleted.
+- Fresh `moq-carry.sh`: **exit 0**, `APPLIED … tree=414417c3…`, `MOQ_CARRY_TREE=205fc771…`.
+- Cached: **exit 0**, `MOQ_CARRY_TREE=205fc771…`.
+
+No full test matrix was rerun: packaging only, and the Rust source manifest is unchanged (`189961fa…`, the copies are outside `src`/`tests`).
+
+## Fold-ready scope (for the parent's fresh folder; not folded here)
+
+- **Change:** `openspec/changes/add-relay-metering`, folding into a living `relay-metering` spec from `specs/relay-metering/spec.md` (its delta text already marks the full local acceptance).
+- **Product code staying in place:**
+  - `native/mjolnir_relay` (including `carry/`)
+  - `lib/mjolnir/relay/{quota,quota_export,mint}.ex`
+  - `lib/mjolnir/application.ex`
+- **Docs:** `docs/decisions/0021-relay-metering.md` and `docs/runbooks/edge-relay.md` point at the change record; update their links to the archive path at fold.
+- **Checks before archiving:**
+  - `bash native/mjolnir_relay/moq-carry.sh` from a tree without the change directory (as above)
+  - `grep -rn "openspec/changes/add-relay-metering" native scripts NOTICE Justfile` returns nothing
+- **Beads:**
+  - Close at fold: `.4` and the accepted repair children `.4.9`, `.4.10`, `.4.11`, `.4.12` (policy repair; diagnostic split), `.4.13`, `.4.14`.
+  - Keep open: `.4.15` and `mjolnir-6d1y` (nonblocking diagnostics).
+- **Not in scope:** deploy, operator enable (`MJOLNIR_RELAY_LIMITS` / `owner_book`), upstream publication.

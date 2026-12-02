@@ -1,0 +1,4812 @@
+{
+  "moq_tree": "c107fb07d1067171991b71d53f2314f30e8e168c",
+  "relay_tree": "51a6594330b1fbf7076765d48fa18217f3d53d8b",
+  "vendor_tree": "3ec96c5de36872960ab1a8e8263a0d2cb631e83a",
+  "lock_sha256": "449efdac5ac45397673ec036ab21a30cd88d659f93306bcc3af21ecc580803bd",
+  "packages": [
+    {
+      "name": "hang",
+      "version": "0.21.11",
+      "source": "patched-tree",
+      "manifest": "rs/hang/Cargo.toml"
+    },
+    {
+      "name": "kio",
+      "version": "0.6.2",
+      "source": "patched-tree",
+      "manifest": "rs/kio/Cargo.toml"
+    },
+    {
+      "name": "kio-macros",
+      "version": "0.1.0",
+      "source": "patched-tree",
+      "manifest": "rs/kio/macros/Cargo.toml"
+    },
+    {
+      "name": "moq-auth",
+      "version": "0.2.1",
+      "source": "patched-tree",
+      "manifest": "rs/moq-auth/Cargo.toml"
+    },
+    {
+      "name": "moq-congestion",
+      "version": "0.1.0",
+      "source": "patched-tree",
+      "manifest": "rs/moq-congestion/Cargo.toml"
+    },
+    {
+      "name": "moq-crypto",
+      "version": "0.0.11",
+      "source": "patched-tree",
+      "manifest": "rs/moq-crypto/Cargo.toml"
+    },
+    {
+      "name": "moq-json",
+      "version": "0.5.8",
+      "source": "patched-tree",
+      "manifest": "rs/moq-json/Cargo.toml"
+    },
+    {
+      "name": "moq-loc",
+      "version": "0.2.19",
+      "source": "patched-tree",
+      "manifest": "rs/moq-loc/Cargo.toml"
+    },
+    {
+      "name": "moq-msf",
+      "version": "0.5.1",
+      "source": "patched-tree",
+      "manifest": "rs/moq-msf/Cargo.toml"
+    },
+    {
+      "name": "moq-mux",
+      "version": "0.10.11",
+      "source": "patched-tree",
+      "manifest": "rs/moq-mux/Cargo.toml"
+    },
+    {
+      "name": "moq-net",
+      "version": "0.3.10",
+      "source": "patched-tree",
+      "manifest": "rs/moq-net/Cargo.toml"
+    },
+    {
+      "name": "moq-pattern",
+      "version": "0.1.2",
+      "source": "patched-tree",
+      "manifest": "rs/moq-pattern/Cargo.toml"
+    },
+    {
+      "name": "moq-quic",
+      "version": "0.1.0",
+      "source": "patched-tree",
+      "manifest": "rs/moq-quic/Cargo.toml"
+    },
+    {
+      "name": "moq-relay",
+      "version": "0.17.2",
+      "source": "patched-tree",
+      "manifest": "rs/moq-relay/Cargo.toml"
+    },
+    {
+      "name": "moq-sock",
+      "version": "0.2.0",
+      "source": "patched-tree",
+      "manifest": "rs/moq-sock/Cargo.toml"
+    },
+    {
+      "name": "moq-stats",
+      "version": "0.2.12",
+      "source": "patched-tree",
+      "manifest": "rs/moq-stats/Cargo.toml"
+    },
+    {
+      "name": "moq-tokio",
+      "version": "0.19.23",
+      "source": "patched-tree",
+      "manifest": "rs/moq-tokio/Cargo.toml"
+    },
+    {
+      "name": "moq-uring",
+      "version": "0.0.12",
+      "source": "patched-tree",
+      "manifest": "rs/moq-uring/Cargo.toml"
+    },
+    {
+      "name": "qmux",
+      "version": "0.7.0",
+      "source": "patched-tree",
+      "manifest": "rs/qmux/Cargo.toml"
+    },
+    {
+      "name": "moq-webrtc",
+      "version": "0.3.12",
+      "source": "vendor",
+      "manifest": "native/vendor/moq-webrtc/Cargo.toml"
+    },
+    {
+      "name": "iroh-live",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "iroh-live-node",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "moq-ext-access",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "moq-ext-adaptive",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "moq-ext-json",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "moq-transport-iroh",
+      "version": "0.1.0",
+      "source": "git",
+      "rev": "747b1bd0567d2f6b019a89633c04e6561ccac460"
+    },
+    {
+      "name": "iroh",
+      "version": "1.5.0",
+      "source": "registry"
+    }
+  ],
+  "resolved": [
+    {
+      "name": "aead",
+      "version": "0.5.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#aead@0.5.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "aes",
+      "version": "0.8.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#aes@0.8.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "aes-gcm",
+      "version": "0.10.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#aes-gcm@0.10.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "agnostic-io",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#agnostic-io@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "agnostic-lite",
+      "version": "0.6.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#agnostic-lite@0.6.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "agnostic-net",
+      "version": "0.3.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#agnostic-net@0.3.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "aho-corasick",
+      "version": "1.1.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#aho-corasick@1.1.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "anyhow",
+      "version": "1.0.104",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#anyhow@1.0.104",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "arc-swap",
+      "version": "1.9.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#arc-swap@1.9.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "arrayvec",
+      "version": "0.7.8",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#arrayvec@0.7.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "asn1-rs",
+      "version": "0.6.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#asn1-rs@0.6.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "asn1-rs",
+      "version": "0.7.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#asn1-rs@0.7.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "asn1-rs-derive",
+      "version": "0.5.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#asn1-rs-derive@0.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "asn1-rs-derive",
+      "version": "0.6.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#asn1-rs-derive@0.6.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "asn1-rs-impl",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#asn1-rs-impl@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "async-channel",
+      "version": "2.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#async-channel@2.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "async-executor",
+      "version": "1.14.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#async-executor@1.14.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "async-fs",
+      "version": "2.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#async-fs@2.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "async-io",
+      "version": "2.6.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#async-io@2.6.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "async-lock",
+      "version": "3.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#async-lock@3.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "async-net",
+      "version": "2.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#async-net@2.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "async-process",
+      "version": "2.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#async-process@2.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "async-signal",
+      "version": "0.2.14",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#async-signal@0.2.14",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "async-task",
+      "version": "4.7.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#async-task@4.7.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "async-trait",
+      "version": "0.1.92",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#async-trait@0.1.92",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "atomic-time",
+      "version": "0.2.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#atomic-time@0.2.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "atomic-waker",
+      "version": "1.1.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#atomic-waker@1.1.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "autocfg",
+      "version": "1.5.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#autocfg@1.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "aws-lc-rs",
+      "version": "1.19.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#aws-lc-rs@1.19.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "aws-lc-sys",
+      "version": "0.47.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#aws-lc-sys@0.47.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "axum",
+      "version": "0.8.9",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "axum-core",
+      "version": "0.5.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#axum-core@0.5.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "axum-macros",
+      "version": "0.5.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#axum-macros@0.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "axum-server",
+      "version": "0.9.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#axum-server@0.9.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "backon",
+      "version": "1.6.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#backon@1.6.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "base16ct",
+      "version": "1.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#base16ct@1.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "base64",
+      "version": "0.22.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#base64@0.22.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "base64",
+      "version": "0.23.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#base64@0.23.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "base64ct",
+      "version": "1.8.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#base64ct@1.8.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "bit-vec",
+      "version": "0.9.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#bit-vec@0.9.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "bitflags",
+      "version": "1.3.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#bitflags@1.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "bitflags",
+      "version": "2.13.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#bitflags@2.13.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "bitstream-io",
+      "version": "4.10.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#bitstream-io@4.10.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "blake3",
+      "version": "1.8.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#blake3@1.8.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "block-buffer",
+      "version": "0.10.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#block-buffer@0.10.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "block-buffer",
+      "version": "0.12.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#block-buffer@0.12.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "blocking",
+      "version": "1.7.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#blocking@1.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "borsh",
+      "version": "1.8.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#borsh@1.8.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "bs58",
+      "version": "0.5.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#bs58@0.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "builder-pattern",
+      "version": "0.4.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#builder-pattern@0.4.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "builder-pattern-macro",
+      "version": "0.4.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#builder-pattern-macro@0.4.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "bumpalo",
+      "version": "3.20.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#bumpalo@3.20.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "bytecheck",
+      "version": "0.8.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#bytecheck@0.8.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "bytecheck_derive",
+      "version": "0.8.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#bytecheck_derive@0.8.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "byteorder",
+      "version": "1.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#byteorder@1.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "bytes",
+      "version": "1.12.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#bytes@1.12.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "bytesize",
+      "version": "2.7.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#bytesize@2.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "bytestring",
+      "version": "1.6.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#bytestring@1.6.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "cc",
+      "version": "1.11.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#cc@1.11.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "cfg-if",
+      "version": "1.0.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "cfg_aliases",
+      "version": "0.2.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#cfg_aliases@0.2.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "chacha20",
+      "version": "0.10.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#chacha20@0.10.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "chrono",
+      "version": "0.4.45",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#chrono@0.4.45",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "cipher",
+      "version": "0.4.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#cipher@0.4.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "cmake",
+      "version": "0.1.58",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#cmake@0.1.58",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "cmov",
+      "version": "0.5.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#cmov@0.5.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "cobs",
+      "version": "0.3.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#cobs@0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "combine",
+      "version": "4.6.9",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#combine@4.6.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "compio",
+      "version": "0.19.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#compio@0.19.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "compio-buf",
+      "version": "0.8.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#compio-buf@0.8.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "compio-driver",
+      "version": "0.12.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#compio-driver@0.12.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "compio-executor",
+      "version": "0.1.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#compio-executor@0.1.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "compio-io",
+      "version": "0.10.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#compio-io@0.10.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "compio-log",
+      "version": "0.2.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#compio-log@0.2.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "compio-net",
+      "version": "0.12.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#compio-net@0.12.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "compio-runtime",
+      "version": "0.12.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#compio-runtime@0.12.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "compio-send-wrapper",
+      "version": "0.7.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#compio-send-wrapper@0.7.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "concurrent-queue",
+      "version": "2.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#concurrent-queue@2.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "const-oid",
+      "version": "0.9.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#const-oid@0.9.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "const-oid",
+      "version": "0.10.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#const-oid@0.10.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "constant_time_eq",
+      "version": "0.4.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#constant_time_eq@0.4.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "convert_case",
+      "version": "0.10.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#convert_case@0.10.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "cordyceps",
+      "version": "0.3.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#cordyceps@0.3.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "core_affinity",
+      "version": "0.8.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#core_affinity@0.8.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "cpufeatures",
+      "version": "0.2.17",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#cpufeatures@0.2.17",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "cpufeatures",
+      "version": "0.3.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#cpufeatures@0.3.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "crc",
+      "version": "3.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#crc@3.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "crc-catalog",
+      "version": "2.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#crc-catalog@2.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "crc32fast",
+      "version": "1.5.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#crc32fast@1.5.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "critical-section",
+      "version": "1.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#critical-section@1.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "crossbeam-channel",
+      "version": "0.5.17",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#crossbeam-channel@0.5.17",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "crossbeam-epoch",
+      "version": "0.9.21",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#crossbeam-epoch@0.9.21",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "crossbeam-queue",
+      "version": "0.3.14",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#crossbeam-queue@0.3.14",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "crossbeam-utils",
+      "version": "0.8.23",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#crossbeam-utils@0.8.23",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "crypto-common",
+      "version": "0.1.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#crypto-common@0.1.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "crypto-common",
+      "version": "0.2.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#crypto-common@0.2.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ctr",
+      "version": "0.9.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ctr@0.9.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ctutils",
+      "version": "0.4.8",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ctutils@0.4.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "curve25519-dalek",
+      "version": "5.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#curve25519-dalek@5.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "curve25519-dalek-derive",
+      "version": "0.1.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#curve25519-dalek-derive@0.1.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "darling",
+      "version": "0.24.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#darling@0.24.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "darling_core",
+      "version": "0.24.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#darling_core@0.24.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "darling_macro",
+      "version": "0.24.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#darling_macro@0.24.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "data-encoding",
+      "version": "2.11.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#data-encoding@2.11.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "data-encoding-macro",
+      "version": "0.1.21",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#data-encoding-macro@0.1.21",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "data-encoding-macro-internal",
+      "version": "0.1.19",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#data-encoding-macro-internal@0.1.19",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "der",
+      "version": "0.7.10",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#der@0.7.10",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "der",
+      "version": "0.8.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#der@0.8.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "der-parser",
+      "version": "9.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#der-parser@9.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "der-parser",
+      "version": "10.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#der-parser@10.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "der_derive",
+      "version": "0.8.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#der_derive@0.8.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "deranged",
+      "version": "0.5.9",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#deranged@0.5.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "derive_more",
+      "version": "2.1.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#derive_more@2.1.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "derive_more-impl",
+      "version": "2.1.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#derive_more-impl@2.1.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "diatomic-waker",
+      "version": "0.2.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#diatomic-waker@0.2.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "digest",
+      "version": "0.10.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#digest@0.10.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "digest",
+      "version": "0.11.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#digest@0.11.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "dimpl",
+      "version": "0.9.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#dimpl@0.9.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "displaydoc",
+      "version": "0.2.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#displaydoc@0.2.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "dns-lookup",
+      "version": "4.0.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#dns-lookup@4.0.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "document-features",
+      "version": "0.2.12",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#document-features@0.2.12",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "dtoa",
+      "version": "1.0.11",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#dtoa@1.0.11",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "dunce",
+      "version": "1.0.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#dunce@1.0.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "dyn-clone",
+      "version": "1.0.20",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#dyn-clone@1.0.20",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ebml-iterable",
+      "version": "0.7.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ebml-iterable@0.7.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ebml-iterable-specification",
+      "version": "0.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ebml-iterable-specification@0.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ebml-iterable-specification-derive",
+      "version": "0.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ebml-iterable-specification-derive@0.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ed25519",
+      "version": "3.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ed25519@3.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ed25519-dalek",
+      "version": "3.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ed25519-dalek@3.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "either",
+      "version": "1.19.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#either@1.19.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embassy-futures",
+      "version": "0.1.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embassy-futures@0.1.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embassy-net",
+      "version": "0.9.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embassy-net@0.9.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embassy-net-driver",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embassy-net-driver@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embassy-sync",
+      "version": "0.8.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embassy-sync@0.8.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embassy-time",
+      "version": "0.5.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embassy-time@0.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embassy-time-driver",
+      "version": "0.2.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embassy-time-driver@0.2.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embedded-hal",
+      "version": "0.2.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embedded-hal@0.2.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embedded-hal",
+      "version": "1.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embedded-hal@1.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embedded-hal-async",
+      "version": "1.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embedded-hal-async@1.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embedded-io",
+      "version": "0.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embedded-io@0.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embedded-io",
+      "version": "0.6.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embedded-io@0.6.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embedded-io",
+      "version": "0.7.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embedded-io@0.7.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embedded-io-async",
+      "version": "0.7.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embedded-io-async@0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embedded-nal",
+      "version": "0.9.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embedded-nal@0.9.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "embedded-nal-async",
+      "version": "0.9.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#embedded-nal-async@0.9.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "enum-assoc",
+      "version": "1.4.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#enum-assoc@1.4.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "equivalent",
+      "version": "1.0.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#equivalent@1.0.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "errno",
+      "version": "0.3.15",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#errno@0.3.15",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "event-listener",
+      "version": "5.4.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#event-listener@5.4.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "event-listener-strategy",
+      "version": "0.5.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#event-listener-strategy@0.5.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "fastbloom",
+      "version": "0.17.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#fastbloom@0.17.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "fastrand",
+      "version": "2.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#fastrand@2.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "feature-extension-for-smol",
+      "version": "0.2.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#feature-extension-for-smol@0.2.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "feature-extension-for-wasm-bindgen-futures",
+      "version": "0.2.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#feature-extension-for-wasm-bindgen-futures@0.2.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "find-msvc-tools",
+      "version": "0.1.15",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#find-msvc-tools@0.1.15",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "fixedbitset",
+      "version": "0.5.9",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#fixedbitset@0.5.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "flagset",
+      "version": "0.4.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#flagset@0.4.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "flate2",
+      "version": "1.1.11",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#flate2@1.1.11",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "flume",
+      "version": "0.12.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#flume@0.12.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "fnv",
+      "version": "1.0.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#fnv@1.0.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "foldhash",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#foldhash@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "form_urlencoded",
+      "version": "1.2.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#form_urlencoded@1.2.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "four-cc",
+      "version": "0.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#four-cc@0.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "fs-err",
+      "version": "3.3.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#fs-err@3.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "fs_extra",
+      "version": "1.3.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#fs_extra@1.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures",
+      "version": "0.3.34",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures@0.3.34",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures-buffered",
+      "version": "0.2.14",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures-buffered@0.2.14",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures-channel",
+      "version": "0.3.34",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures-channel@0.3.34",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures-core",
+      "version": "0.3.34",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures-core@0.3.34",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures-executor",
+      "version": "0.3.34",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures-executor@0.3.34",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures-io",
+      "version": "0.3.34",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures-io@0.3.34",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures-lite",
+      "version": "2.6.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures-lite@2.6.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures-macro",
+      "version": "0.3.34",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures-macro@0.3.34",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures-sink",
+      "version": "0.3.34",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures-sink@0.3.34",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures-task",
+      "version": "0.3.34",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures-task@0.3.34",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures-timer",
+      "version": "3.0.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures-timer@3.0.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "futures-util",
+      "version": "0.3.34",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#futures-util@0.3.34",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "generic-array",
+      "version": "0.14.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#generic-array@0.14.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "getifs",
+      "version": "0.6.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#getifs@0.6.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "getrandom",
+      "version": "0.2.17",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#getrandom@0.2.17",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "getrandom",
+      "version": "0.3.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#getrandom@0.3.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "getrandom",
+      "version": "0.4.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#getrandom@0.4.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ghash",
+      "version": "0.5.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ghash@0.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "h2",
+      "version": "0.4.20",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#h2@0.4.20",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "h264-reader",
+      "version": "0.9.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#h264-reader@0.9.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hang",
+      "version": "0.21.11",
+      "id": "path+file://moq-tree/rs/hang#0.21.11",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/hang/Cargo.toml"
+    },
+    {
+      "name": "hardware-address",
+      "version": "0.3.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hardware-address@0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hash32",
+      "version": "0.3.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hash32@0.3.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hashbrown",
+      "version": "0.12.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.12.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hashbrown",
+      "version": "0.17.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.17.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hashlink",
+      "version": "0.12.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hashlink@0.12.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "heapless",
+      "version": "0.9.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#heapless@0.9.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "heck",
+      "version": "0.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#heck@0.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hex",
+      "version": "0.4.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hex@0.4.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hex-slice",
+      "version": "0.1.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hex-slice@0.1.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hick",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hick@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hick-compio",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hick-compio@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hick-embassy",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hick-embassy@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hick-reactor",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hick-reactor@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hick-smoltcp",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hick-smoltcp@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hick-trace",
+      "version": "0.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hick-trace@0.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hick-udp",
+      "version": "0.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hick-udp@0.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "http",
+      "version": "1.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#http@1.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "http-body",
+      "version": "1.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#http-body@1.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "http-body-util",
+      "version": "0.1.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#http-body-util@0.1.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "http-cache",
+      "version": "1.0.0-alpha.10",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#http-cache@1.0.0-alpha.10",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "http-cache-reqwest",
+      "version": "1.0.0-alpha.11",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#http-cache-reqwest@1.0.0-alpha.11",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "http-cache-semantics",
+      "version": "3.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#http-cache-semantics@3.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "http-serde",
+      "version": "2.1.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#http-serde@2.1.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "httparse",
+      "version": "1.10.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#httparse@1.10.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "httpdate",
+      "version": "1.0.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#httpdate@1.0.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "humantime",
+      "version": "2.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#humantime@2.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "humantime-serde",
+      "version": "1.1.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#humantime-serde@1.1.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hybrid-array",
+      "version": "0.4.15",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hybrid-array@0.4.15",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hyper",
+      "version": "1.12.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hyper@1.12.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hyper-rustls",
+      "version": "0.27.10",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hyper-rustls@0.27.10",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "hyper-util",
+      "version": "0.1.21",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#hyper-util@0.1.21",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iana-time-zone",
+      "version": "0.1.65",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#iana-time-zone@0.1.65",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "icu_collections",
+      "version": "2.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#icu_collections@2.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "icu_locale_core",
+      "version": "2.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#icu_locale_core@2.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "icu_normalizer",
+      "version": "2.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#icu_normalizer@2.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "icu_normalizer_data",
+      "version": "2.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#icu_normalizer_data@2.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "icu_properties",
+      "version": "2.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#icu_properties@2.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "icu_properties_data",
+      "version": "2.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#icu_properties_data@2.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "icu_provider",
+      "version": "2.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#icu_provider@2.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ident_case",
+      "version": "1.0.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ident_case@1.0.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "identity-hash",
+      "version": "0.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#identity-hash@0.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "idna",
+      "version": "1.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#idna@1.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "idna_adapter",
+      "version": "1.2.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#idna_adapter@1.2.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "if-addrs",
+      "version": "0.15.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#if-addrs@0.15.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "igd-next",
+      "version": "0.18.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#igd-next@0.18.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "indexmap",
+      "version": "1.9.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#indexmap@1.9.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "indexmap",
+      "version": "2.14.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#indexmap@2.14.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "inotify",
+      "version": "0.11.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#inotify@0.11.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "inotify-sys",
+      "version": "0.1.8",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#inotify-sys@0.1.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "inout",
+      "version": "0.1.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#inout@0.1.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "io-uring",
+      "version": "0.7.16",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#io-uring@0.7.16",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ipnet",
+      "version": "2.12.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ipnet@2.12.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iprfc",
+      "version": "0.2.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#iprfc@0.2.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iprobe",
+      "version": "0.1.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#iprobe@0.1.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iroh",
+      "version": "1.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#iroh@1.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iroh-base",
+      "version": "1.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#iroh-base@1.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iroh-dns",
+      "version": "1.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#iroh-dns@1.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iroh-live",
+      "version": "0.1.0",
+      "id": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#0.1.0",
+      "source": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0567d2f6b019a89633c04e6561ccac460",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iroh-live-node",
+      "version": "0.1.0",
+      "id": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#iroh-live-node@0.1.0",
+      "source": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0567d2f6b019a89633c04e6561ccac460",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iroh-mdns-peer-lookup",
+      "version": "0.1.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#iroh-mdns-peer-lookup@0.1.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iroh-metrics",
+      "version": "1.0.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#iroh-metrics@1.0.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iroh-metrics-derive",
+      "version": "1.0.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#iroh-metrics-derive@1.0.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "iroh-relay",
+      "version": "1.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#iroh-relay@1.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "is",
+      "version": "0.12.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#is@0.12.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "itoa",
+      "version": "1.0.19",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#itoa@1.0.19",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "jiff",
+      "version": "0.2.46",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#jiff@0.2.46",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "jiff",
+      "version": "1.0.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#jiff@1.0.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "jiff-core",
+      "version": "0.1.8",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#jiff-core@0.1.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "jiff-core",
+      "version": "1.0.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#jiff-core@1.0.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "jobserver",
+      "version": "0.1.35",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#jobserver@0.1.35",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "js-sys",
+      "version": "0.3.107",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#js-sys@0.3.107",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "jsonwebtoken",
+      "version": "11.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#jsonwebtoken@11.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "kio",
+      "version": "0.6.2",
+      "id": "path+file://moq-tree/rs/kio#0.6.2",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/kio/Cargo.toml"
+    },
+    {
+      "name": "kio-macros",
+      "version": "0.1.0",
+      "id": "path+file://moq-tree/rs/kio/macros#kio-macros@0.1.0",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/kio/macros/Cargo.toml"
+    },
+    {
+      "name": "lazy_static",
+      "version": "1.5.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#lazy_static@1.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "libc",
+      "version": "0.2.191",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#libc@0.2.191",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "libm",
+      "version": "0.2.16",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#libm@0.2.16",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "linux-raw-sys",
+      "version": "0.12.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#linux-raw-sys@0.12.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "litemap",
+      "version": "0.8.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#litemap@0.8.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "litrs",
+      "version": "1.0.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#litrs@1.0.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "local-event",
+      "version": "0.1.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#local-event@0.1.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "lock_api",
+      "version": "0.4.14",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#lock_api@0.4.14",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "log",
+      "version": "0.4.35",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#log@0.4.35",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "lru",
+      "version": "0.18.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#lru@0.18.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "lru",
+      "version": "0.19.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#lru@0.19.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "lru-slab",
+      "version": "0.1.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#lru-slab@0.1.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "mac-addr",
+      "version": "0.3.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#mac-addr@0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "managed",
+      "version": "0.8.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#managed@0.8.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "matchers",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#matchers@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "matchit",
+      "version": "0.8.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#matchit@0.8.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "mdns-proto",
+      "version": "0.3.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#mdns-proto@0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "mdns-sd",
+      "version": "0.21.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#mdns-sd@0.21.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "memchr",
+      "version": "2.8.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#memchr@2.8.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "mime",
+      "version": "0.3.18",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#mime@0.3.18",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "minimal-lexical",
+      "version": "0.2.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#minimal-lexical@0.2.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "mio",
+      "version": "1.2.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#mio@1.2.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "mjolnir-relay",
+      "version": "0.1.0",
+      "id": "path+file://consumer/native/mjolnir_relay#mjolnir-relay@0.1.0",
+      "source": "",
+      "where": "consumer",
+      "manifest": "native/mjolnir_relay/Cargo.toml"
+    },
+    {
+      "name": "mod_use",
+      "version": "0.2.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#mod_use@0.2.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "moka",
+      "version": "0.12.16",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#moka@0.12.16",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "moq-auth",
+      "version": "0.2.1",
+      "id": "path+file://moq-tree/rs/moq-auth#0.2.1",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-auth/Cargo.toml"
+    },
+    {
+      "name": "moq-congestion",
+      "version": "0.1.0",
+      "id": "path+file://moq-tree/rs/moq-congestion#0.1.0",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-congestion/Cargo.toml"
+    },
+    {
+      "name": "moq-crypto",
+      "version": "0.0.11",
+      "id": "path+file://moq-tree/rs/moq-crypto#0.0.11",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-crypto/Cargo.toml"
+    },
+    {
+      "name": "moq-ext-access",
+      "version": "0.1.0",
+      "id": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#moq-ext-access@0.1.0",
+      "source": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0567d2f6b019a89633c04e6561ccac460",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "moq-ext-adaptive",
+      "version": "0.1.0",
+      "id": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#moq-ext-adaptive@0.1.0",
+      "source": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0567d2f6b019a89633c04e6561ccac460",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "moq-ext-json",
+      "version": "0.1.0",
+      "id": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#moq-ext-json@0.1.0",
+      "source": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0567d2f6b019a89633c04e6561ccac460",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "moq-json",
+      "version": "0.5.8",
+      "id": "path+file://moq-tree/rs/moq-json#0.5.8",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-json/Cargo.toml"
+    },
+    {
+      "name": "moq-loc",
+      "version": "0.2.19",
+      "id": "path+file://moq-tree/rs/moq-loc#0.2.19",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-loc/Cargo.toml"
+    },
+    {
+      "name": "moq-msf",
+      "version": "0.5.1",
+      "id": "path+file://moq-tree/rs/moq-msf#0.5.1",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-msf/Cargo.toml"
+    },
+    {
+      "name": "moq-mux",
+      "version": "0.10.11",
+      "id": "path+file://moq-tree/rs/moq-mux#0.10.11",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-mux/Cargo.toml"
+    },
+    {
+      "name": "moq-net",
+      "version": "0.3.10",
+      "id": "path+file://moq-tree/rs/moq-net#0.3.10",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-net/Cargo.toml"
+    },
+    {
+      "name": "moq-pattern",
+      "version": "0.1.2",
+      "id": "path+file://moq-tree/rs/moq-pattern#0.1.2",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-pattern/Cargo.toml"
+    },
+    {
+      "name": "moq-quic",
+      "version": "0.1.0",
+      "id": "path+file://moq-tree/rs/moq-quic#0.1.0",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-quic/Cargo.toml"
+    },
+    {
+      "name": "moq-relay",
+      "version": "0.17.2",
+      "id": "path+file://moq-tree/rs/moq-relay#0.17.2",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-relay/Cargo.toml"
+    },
+    {
+      "name": "moq-sock",
+      "version": "0.2.0",
+      "id": "path+file://moq-tree/rs/moq-sock#0.2.0",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-sock/Cargo.toml"
+    },
+    {
+      "name": "moq-stats",
+      "version": "0.2.12",
+      "id": "path+file://moq-tree/rs/moq-stats#0.2.12",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-stats/Cargo.toml"
+    },
+    {
+      "name": "moq-tokio",
+      "version": "0.19.23",
+      "id": "path+file://moq-tree/rs/moq-tokio#0.19.23",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-tokio/Cargo.toml"
+    },
+    {
+      "name": "moq-transport-iroh",
+      "version": "0.1.0",
+      "id": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#moq-transport-iroh@0.1.0",
+      "source": "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0567d2f6b019a89633c04e6561ccac460",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "moq-uring",
+      "version": "0.0.12",
+      "id": "path+file://moq-tree/rs/moq-uring#0.0.12",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/moq-uring/Cargo.toml"
+    },
+    {
+      "name": "moq-webrtc",
+      "version": "0.3.12",
+      "id": "path+file://vendor/native/vendor/moq-webrtc#0.3.12",
+      "source": "",
+      "where": "vendor",
+      "manifest": "native/vendor/moq-webrtc/Cargo.toml"
+    },
+    {
+      "name": "mp4-atom",
+      "version": "0.17.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#mp4-atom@0.17.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "mp4ra-rust",
+      "version": "0.6.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#mp4ra-rust@0.6.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "mpeg2ts",
+      "version": "0.6.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#mpeg2ts@0.6.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "mpeg4-audio-const",
+      "version": "0.3.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#mpeg4-audio-const@0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "munge",
+      "version": "0.4.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#munge@0.4.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "munge_macro",
+      "version": "0.4.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#munge_macro@0.4.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "n0-dns-resolver",
+      "version": "0.1.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#n0-dns-resolver@0.1.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "n0-error",
+      "version": "1.0.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#n0-error@1.0.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "n0-error-macros",
+      "version": "1.0.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#n0-error-macros@1.0.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "n0-future",
+      "version": "0.3.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#n0-future@0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "n0-watcher",
+      "version": "1.0.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#n0-watcher@1.0.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "nb",
+      "version": "0.1.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#nb@0.1.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "nb",
+      "version": "1.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#nb@1.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "netdev",
+      "version": "0.47.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#netdev@0.47.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "netlink-packet-core",
+      "version": "0.9.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#netlink-packet-core@0.9.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "netlink-packet-route",
+      "version": "0.33.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#netlink-packet-route@0.33.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "netlink-proto",
+      "version": "0.13.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#netlink-proto@0.13.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "netlink-sys",
+      "version": "0.9.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#netlink-sys@0.9.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "netwatch",
+      "version": "0.20.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#netwatch@0.20.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "no_std_io2",
+      "version": "0.9.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#no_std_io2@0.9.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "nom",
+      "version": "7.1.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#nom@7.1.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "nom",
+      "version": "8.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#nom@8.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "noq",
+      "version": "1.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#noq@1.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "noq-proto",
+      "version": "1.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#noq-proto@1.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "noq-udp",
+      "version": "1.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#noq-udp@1.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "notify",
+      "version": "8.2.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#notify@8.2.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "notify-types",
+      "version": "2.3.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#notify-types@2.3.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "nu-ansi-term",
+      "version": "0.50.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#nu-ansi-term@0.50.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "num",
+      "version": "0.4.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#num@0.4.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "num-bigint",
+      "version": "0.4.8",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#num-bigint@0.4.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "num-complex",
+      "version": "0.4.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#num-complex@0.4.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "num-conv",
+      "version": "0.2.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#num-conv@0.2.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "num-integer",
+      "version": "0.1.47",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#num-integer@0.1.47",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "num-iter",
+      "version": "0.1.46",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#num-iter@0.1.46",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "num-rational",
+      "version": "0.4.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#num-rational@0.4.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "num-traits",
+      "version": "0.2.19",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#num-traits@0.2.19",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "num_cpus",
+      "version": "1.17.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#num_cpus@1.17.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "num_enum",
+      "version": "0.7.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#num_enum@0.7.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "num_enum_derive",
+      "version": "0.7.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#num_enum_derive@0.7.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "oid-registry",
+      "version": "0.7.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#oid-registry@0.7.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "oid-registry",
+      "version": "0.8.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#oid-registry@0.8.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "once_cell",
+      "version": "1.21.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#once_cell@1.21.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "opaque-debug",
+      "version": "0.3.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#opaque-debug@0.3.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "openssl-probe",
+      "version": "0.2.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#openssl-probe@0.2.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "papaya",
+      "version": "0.2.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#papaya@0.2.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "parking",
+      "version": "2.2.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#parking@2.2.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "parking_lot",
+      "version": "0.12.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#parking_lot@0.12.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "parking_lot_core",
+      "version": "0.9.12",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#parking_lot_core@0.9.12",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "paste",
+      "version": "1.0.15",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#paste@1.0.15",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "pastey",
+      "version": "0.2.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#pastey@0.2.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "pem",
+      "version": "3.0.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#pem@3.0.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "pem-rfc7468",
+      "version": "1.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#pem-rfc7468@1.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "percent-encoding",
+      "version": "2.3.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#percent-encoding@2.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "pin-project",
+      "version": "1.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#pin-project@1.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "pin-project-internal",
+      "version": "1.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#pin-project-internal@1.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "pin-project-lite",
+      "version": "0.2.18",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#pin-project-lite@0.2.18",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "piper",
+      "version": "0.2.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#piper@0.2.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "pkcs1",
+      "version": "0.7.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#pkcs1@0.7.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "pkcs1",
+      "version": "0.8.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#pkcs1@0.8.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "pkcs8",
+      "version": "0.10.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#pkcs8@0.10.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "pkcs8",
+      "version": "0.11.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#pkcs8@0.11.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "pkg-config",
+      "version": "0.3.34",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#pkg-config@0.3.34",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "polling",
+      "version": "3.11.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#polling@3.11.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "polyval",
+      "version": "0.6.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#polyval@0.6.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "portable-atomic",
+      "version": "1.15.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#portable-atomic@1.15.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "portmapper",
+      "version": "0.20.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#portmapper@0.20.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "postcard",
+      "version": "1.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#postcard@1.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "postcard-derive",
+      "version": "0.2.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#postcard-derive@0.2.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "potential_utf",
+      "version": "0.1.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#potential_utf@0.1.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "powerfmt",
+      "version": "0.2.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#powerfmt@0.2.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ppv-lite86",
+      "version": "0.2.21",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ppv-lite86@0.2.21",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "proc-macro-crate",
+      "version": "3.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#proc-macro-crate@3.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "proc-macro2",
+      "version": "1.0.107",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.107",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "prometheus-client",
+      "version": "0.25.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#prometheus-client@0.25.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "prometheus-client-derive-encode",
+      "version": "0.5.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#prometheus-client-derive-encode@0.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ptr_meta",
+      "version": "0.3.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ptr_meta@0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ptr_meta_derive",
+      "version": "0.3.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ptr_meta_derive@0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "qlog",
+      "version": "0.18.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#qlog@0.18.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "qmux",
+      "version": "0.7.0",
+      "id": "path+file://moq-tree/rs/qmux#0.7.0",
+      "source": "",
+      "where": "patched-tree",
+      "manifest": "rs/qmux/Cargo.toml"
+    },
+    {
+      "name": "quote",
+      "version": "1.0.47",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#quote@1.0.47",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rancor",
+      "version": "0.1.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rancor@0.1.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rand",
+      "version": "0.9.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rand@0.9.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rand",
+      "version": "0.10.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rand@0.10.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rand_chacha",
+      "version": "0.9.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rand_chacha@0.9.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rand_core",
+      "version": "0.6.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rand_core@0.6.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rand_core",
+      "version": "0.9.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rand_core@0.9.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rand_core",
+      "version": "0.10.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rand_core@0.10.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rand_pcg",
+      "version": "0.10.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rand_pcg@0.10.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rangemap",
+      "version": "1.8.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rangemap@1.8.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rcgen",
+      "version": "0.13.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rcgen@0.13.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rcgen",
+      "version": "0.14.10",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rcgen@0.14.10",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ref-cast",
+      "version": "1.0.27",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ref-cast@1.0.27",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ref-cast-impl",
+      "version": "1.0.27",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ref-cast-impl@1.0.27",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "regex-automata",
+      "version": "0.4.19",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#regex-automata@0.4.19",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "regex-syntax",
+      "version": "0.8.12",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#regex-syntax@0.8.12",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rend",
+      "version": "0.5.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rend@0.5.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "reqwest",
+      "version": "0.13.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#reqwest@0.13.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "reqwest-middleware",
+      "version": "0.5.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#reqwest-middleware@0.5.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rfc6381-codec",
+      "version": "0.3.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rfc6381-codec@0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rind",
+      "version": "0.3.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rind@0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rind-dimpl",
+      "version": "0.9.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rind-dimpl@0.9.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rind-jsonwebtoken",
+      "version": "11.0.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rind-jsonwebtoken@11.0.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rind-rcgen",
+      "version": "0.14.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rind-rcgen@0.14.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rind-rustls",
+      "version": "0.23.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rind-rustls@0.23.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rind-str0m",
+      "version": "0.25.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rind-str0m@0.25.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ring",
+      "version": "0.17.14",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ring@0.17.14",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rkyv",
+      "version": "0.8.18",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rkyv@0.8.18",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rkyv_derive",
+      "version": "0.8.18",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rkyv_derive@0.8.18",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "roxmltree",
+      "version": "0.21.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#roxmltree@0.21.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rustc-hash",
+      "version": "2.1.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rustc-hash@2.1.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rustc_version",
+      "version": "0.4.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rustc_version@0.4.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rusticata-macros",
+      "version": "4.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rusticata-macros@4.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rustix",
+      "version": "1.1.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rustix@1.1.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rustls",
+      "version": "0.23.46",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rustls@0.23.46",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rustls-native-certs",
+      "version": "0.8.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rustls-native-certs@0.8.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rustls-pki-types",
+      "version": "1.16.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rustls-pki-types@1.16.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rustls-platform-verifier",
+      "version": "0.7.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rustls-platform-verifier@0.7.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rustls-webpki",
+      "version": "0.103.17",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rustls-webpki@0.103.17",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "rustversion",
+      "version": "1.0.23",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#rustversion@1.0.23",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "ryu",
+      "version": "1.0.23",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#ryu@1.0.23",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "same-file",
+      "version": "1.0.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#same-file@1.0.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "schemars",
+      "version": "0.9.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#schemars@0.9.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "schemars",
+      "version": "1.2.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#schemars@1.2.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "scoped-tls",
+      "version": "1.0.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#scoped-tls@1.0.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "scopeguard",
+      "version": "1.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#scopeguard@1.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sctp-proto",
+      "version": "0.10.9",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sctp-proto@0.10.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "scuffle-av1",
+      "version": "0.1.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#scuffle-av1@0.1.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "scuffle-bytes-util",
+      "version": "0.1.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#scuffle-bytes-util@0.1.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "scuffle-workspace-hack",
+      "version": "0.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#scuffle-workspace-hack@0.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sd-notify",
+      "version": "0.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sd-notify@0.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sec1",
+      "version": "0.8.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sec1@0.8.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "seize",
+      "version": "0.5.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#seize@0.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "semver",
+      "version": "1.0.28",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#semver@1.0.28",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "send_wrapper",
+      "version": "0.6.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#send_wrapper@0.6.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "serde",
+      "version": "1.0.229",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#serde@1.0.229",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "serde_bytes",
+      "version": "0.11.19",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#serde_bytes@0.11.19",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "serde_core",
+      "version": "1.0.229",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.229",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "serde_derive",
+      "version": "1.0.229",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#serde_derive@1.0.229",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "serde_json",
+      "version": "1.0.154",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.154",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "serde_path_to_error",
+      "version": "0.1.20",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#serde_path_to_error@0.1.20",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "serde_spanned",
+      "version": "1.1.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#serde_spanned@1.1.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "serde_urlencoded",
+      "version": "0.7.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#serde_urlencoded@0.7.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "serde_with",
+      "version": "3.25.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#serde_with@3.25.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "serde_with_macros",
+      "version": "3.25.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#serde_with_macros@3.25.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "serdect",
+      "version": "0.4.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#serdect@0.4.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sfv",
+      "version": "0.15.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sfv@0.15.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sha1",
+      "version": "0.11.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sha1@0.11.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sha1_smol",
+      "version": "1.0.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sha1_smol@1.0.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sha2",
+      "version": "0.10.9",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sha2@0.10.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sha2",
+      "version": "0.11.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sha2@0.11.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sharded-slab",
+      "version": "0.1.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sharded-slab@0.1.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "shlex",
+      "version": "2.0.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#shlex@2.0.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "signal-hook-registry",
+      "version": "1.4.8",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#signal-hook-registry@1.4.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "signature",
+      "version": "2.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#signature@2.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "signature",
+      "version": "3.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#signature@3.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "simdutf8",
+      "version": "0.1.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#simdutf8@0.1.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "simple-dns",
+      "version": "0.13.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#simple-dns@0.13.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "simple_asn1",
+      "version": "0.6.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#simple_asn1@0.6.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "siphasher",
+      "version": "1.0.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#siphasher@1.0.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "slab",
+      "version": "0.4.12",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#slab@0.4.12",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "slotmap",
+      "version": "1.1.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#slotmap@1.1.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "smallvec",
+      "version": "1.16.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#smallvec@1.16.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "smallvec-wrapper",
+      "version": "0.4.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#smallvec-wrapper@0.4.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "smol",
+      "version": "2.0.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#smol@2.0.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "smol_str",
+      "version": "0.3.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#smol_str@0.3.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "smoltcp",
+      "version": "0.13.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#smoltcp@0.13.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "socket-pktinfo",
+      "version": "0.4.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#socket-pktinfo@0.4.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "socket2",
+      "version": "0.6.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#socket2@0.6.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sorted-index-buffer",
+      "version": "0.2.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sorted-index-buffer@0.2.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "spez",
+      "version": "0.1.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#spez@0.1.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "spin",
+      "version": "0.9.9",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#spin@0.9.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "spin",
+      "version": "0.10.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#spin@0.10.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "spki",
+      "version": "0.7.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#spki@0.7.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "spki",
+      "version": "0.8.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#spki@0.8.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "stable_deref_trait",
+      "version": "1.2.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#stable_deref_trait@1.2.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "str0m",
+      "version": "0.25.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#str0m@0.25.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "str0m-proto",
+      "version": "0.8.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#str0m-proto@0.8.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "strsim",
+      "version": "0.11.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#strsim@0.11.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "strum",
+      "version": "0.28.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#strum@0.28.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "strum_macros",
+      "version": "0.28.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#strum_macros@0.28.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "subtle",
+      "version": "2.6.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#subtle@2.6.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "syn",
+      "version": "1.0.109",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#syn@1.0.109",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "syn",
+      "version": "2.0.119",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#syn@2.0.119",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "syn",
+      "version": "3.0.10",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#syn@3.0.10",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sync_wrapper",
+      "version": "1.0.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sync_wrapper@1.0.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "synchrony",
+      "version": "0.1.9",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#synchrony@0.1.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "synstructure",
+      "version": "0.13.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#synstructure@0.13.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "synstructure",
+      "version": "0.14.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#synstructure@0.14.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "sysinfo",
+      "version": "0.40.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#sysinfo@0.40.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tagptr",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tagptr@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tempfile",
+      "version": "3.27.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tempfile@3.27.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "thin-cell",
+      "version": "0.2.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#thin-cell@0.2.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "thiserror",
+      "version": "1.0.69",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#thiserror@1.0.69",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "thiserror",
+      "version": "2.0.21",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#thiserror@2.0.21",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "thiserror-impl",
+      "version": "1.0.69",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#thiserror-impl@1.0.69",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "thiserror-impl",
+      "version": "2.0.21",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#thiserror-impl@2.0.21",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "thread_local",
+      "version": "1.1.10",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#thread_local@1.1.10",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "time",
+      "version": "0.3.55",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#time@0.3.55",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "time-core",
+      "version": "0.1.9",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#time-core@0.1.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "time-macros",
+      "version": "0.2.32",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#time-macros@0.2.32",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tinystr",
+      "version": "0.8.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tinystr@0.8.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tinyvec",
+      "version": "1.13.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tinyvec@1.13.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tokio",
+      "version": "1.54.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tokio@1.54.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tokio-macros",
+      "version": "2.7.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tokio-macros@2.7.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tokio-rustls",
+      "version": "0.26.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tokio-rustls@0.26.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tokio-stream",
+      "version": "0.1.19",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tokio-stream@0.1.19",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tokio-tungstenite",
+      "version": "0.30.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tokio-tungstenite@0.30.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tokio-util",
+      "version": "0.7.20",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tokio-util@0.7.20",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tokio-websockets",
+      "version": "0.13.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tokio-websockets@0.13.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "toml",
+      "version": "1.2.2+spec-1.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#toml@1.2.2+spec-1.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "toml_datetime",
+      "version": "1.1.3+spec-1.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#toml_datetime@1.1.3+spec-1.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "toml_edit",
+      "version": "0.25.20+spec-1.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#toml_edit@0.25.20+spec-1.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "toml_parser",
+      "version": "1.1.6+spec-1.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#toml_parser@1.1.6+spec-1.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "toml_writer",
+      "version": "1.2.0+spec-1.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#toml_writer@1.2.0+spec-1.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tower",
+      "version": "0.5.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tower@0.5.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tower-http",
+      "version": "0.6.11",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tower-http@0.6.11",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tower-layer",
+      "version": "0.3.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tower-layer@0.3.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tower-service",
+      "version": "0.3.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tower-service@0.3.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tracing",
+      "version": "0.1.44",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tracing@0.1.44",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tracing-attributes",
+      "version": "0.1.31",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tracing-attributes@0.1.31",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tracing-core",
+      "version": "0.1.36",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tracing-core@0.1.36",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tracing-log",
+      "version": "0.2.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tracing-log@0.2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tracing-subscriber",
+      "version": "0.3.23",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tracing-subscriber@0.3.23",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "triomphe",
+      "version": "0.1.17",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#triomphe@0.1.17",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "try-lock",
+      "version": "0.2.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#try-lock@0.2.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "tungstenite",
+      "version": "0.30.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#tungstenite@0.30.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "typenum",
+      "version": "1.20.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#typenum@1.20.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "unicode-ident",
+      "version": "1.0.27",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#unicode-ident@1.0.27",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "unicode-segmentation",
+      "version": "1.13.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#unicode-segmentation@1.13.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "unicode-xid",
+      "version": "0.2.6",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#unicode-xid@0.2.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "universal-hash",
+      "version": "0.5.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#universal-hash@0.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "untrusted",
+      "version": "0.9.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#untrusted@0.9.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "url",
+      "version": "2.5.9",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#url@2.5.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "usage-argv",
+      "version": "7.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#usage-argv@7.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "usage-config",
+      "version": "7.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#usage-config@7.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "usage-derive",
+      "version": "7.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#usage-derive@7.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "usage-rs",
+      "version": "7.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#usage-rs@7.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "usage-test",
+      "version": "7.4.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#usage-test@7.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "utf8_iter",
+      "version": "1.1.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#utf8_iter@1.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "utf_types",
+      "version": "1.0.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#utf_types@1.0.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "uuid",
+      "version": "1.29.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#uuid@1.29.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "version_check",
+      "version": "0.9.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#version_check@0.9.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "void",
+      "version": "1.0.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#void@1.0.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "walkdir",
+      "version": "2.5.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#walkdir@2.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "want",
+      "version": "0.3.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#want@0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "wasm-bindgen",
+      "version": "0.2.130",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#wasm-bindgen@0.2.130",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "wasm-bindgen-futures",
+      "version": "0.4.80",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#wasm-bindgen-futures@0.4.80",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "wasm-bindgen-macro",
+      "version": "0.2.130",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#wasm-bindgen-macro@0.2.130",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "wasm-bindgen-macro-support",
+      "version": "0.2.130",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#wasm-bindgen-macro-support@0.2.130",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "wasm-bindgen-shared",
+      "version": "0.2.130",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#wasm-bindgen-shared@0.2.130",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "web-transport-proto",
+      "version": "0.6.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#web-transport-proto@0.6.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "webm-iterable",
+      "version": "0.7.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#webm-iterable@0.7.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "webpki-roots",
+      "version": "1.0.12",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#webpki-roots@1.0.12",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "winnow",
+      "version": "1.0.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#winnow@1.0.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "writeable",
+      "version": "0.6.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#writeable@0.6.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "x509-cert",
+      "version": "0.3.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#x509-cert@0.3.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "x509-parser",
+      "version": "0.16.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#x509-parser@0.16.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "x509-parser",
+      "version": "0.18.1",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#x509-parser@0.18.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "xml-rs",
+      "version": "0.8.29",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#xml-rs@0.8.29",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "xmltree",
+      "version": "0.10.3",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#xmltree@0.10.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "yasna",
+      "version": "0.5.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#yasna@0.5.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "yasna",
+      "version": "0.6.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#yasna@0.6.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "yoke",
+      "version": "0.8.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#yoke@0.8.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "yoke-derive",
+      "version": "0.8.4",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#yoke-derive@0.8.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "zerocopy",
+      "version": "0.8.64",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#zerocopy@0.8.64",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "zerocopy-derive",
+      "version": "0.8.64",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#zerocopy-derive@0.8.64",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "zerofrom",
+      "version": "0.1.8",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#zerofrom@0.1.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "zerofrom-derive",
+      "version": "0.1.8",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#zerofrom-derive@0.1.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "zeroize",
+      "version": "1.9.2",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#zeroize@1.9.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "zeroize_derive",
+      "version": "1.5.0",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#zeroize_derive@1.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "zerotrie",
+      "version": "0.2.5",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#zerotrie@0.2.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "zerovec",
+      "version": "0.11.9",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#zerovec@0.11.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "zerovec-derive",
+      "version": "0.11.7",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#zerovec-derive@0.11.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "zlib-rs",
+      "version": "0.6.8",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#zlib-rs@0.6.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    },
+    {
+      "name": "zmij",
+      "version": "1.0.23",
+      "id": "registry+https://github.com/rust-lang/crates.io-index#zmij@1.0.23",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "where": "external",
+      "manifest": ""
+    }
+  ],
+  "note": "Paths are relative to the patched public tree or the repo. No absolute author paths."
+}

@@ -1,6 +1,21 @@
 # add-relay-metering
 
-Node `mjolnir-rurh.4` (relay-limits-metering), parent `mjolnir-rurh` (platform-calls). Rigor: change. Depends on folded `mjolnir-rurh.3` (relay-room-auth). Contract and feasibility only. No relay, mint, roster, page, or moq edit until a fresh review accepts this revision.
+Node `mjolnir-rurh.4` (relay-limits-metering), parent `mjolnir-rurh` (platform-calls). Rigor: change. Depends on folded `mjolnir-rurh.3` (relay-room-auth).
+
+**Status: ACTIVE BUILD, implemented and locally accepted; ready for the parent to fold.**
+- **Default off.** No deployment, no operator enablement, no upstream publication. `mint_iroh` stays the partial phase.
+- **Full local product gate:** accepted at `c9addc9f` (tests `5700a620`), [reviews/reviewc9addc9f-full-product-gate.md](reviews/reviewc9addc9f-full-product-gate.md) (`c21f6833`).
+- **Acceptance chain:**
+  - architecture `eb88c59b` ([review](reviews/revieweb88c59b-architecture-advise.md))
+  - runtime artifact `7c5e6da2` (accepted for activation `7fb9b922`)
+  - product core `22946d50` ([review](reviews/review22946d50-product-core.md))
+  - enforcement and setup-account successor `13f96fd5` ([review](reviews/review13f96fd5-product-successor.md))
+  - relay export `9a130124` ([review](reviews/review9a130124-product-export.md))
+  - mint `850afecc` ([review](reviews/review850afecc-product-mint-export.md))
+- **Pre-fold packaging.** The production moq carry now lives at `native/mjolnir_relay/carry/` (byte-identical patches, graph, gate, verifier, and a production-only `reproduce-runtime.sh`), so archiving this change does not break the build. This change's `carry/` keeps the full history and the test overlays.
+- **Status record:** [final-status.md](final-status.md).
+
+Historical (the contract stage; superseded by the status above, not an active instruction): Contract and feasibility only. No relay, mint, roster, page, or moq edit until a fresh review accepts this revision.
 
 Roster product at `fb9f7367` is in review. This change does not edit it.
 
@@ -29,6 +44,14 @@ Parent decision on assessment `85245099`, option 1, recorded for fresh advise be
 - **Isolation.** One tenant over a limit is refused or closed. Another tenant's mint, session, and pull continue. A pooled connection is one relay session.
 
 ## Impact
+
+**As built:**
+- `native/mjolnir_relay`: owner book, enforcement, export, product carry under `carry/`, and tests
+- `lib/mjolnir/relay/{quota,quota_export,mint}.ex` and `lib/mjolnir/application.ex`: mint quota and the mint snapshot
+- tests under `test/mjolnir/relay` and `test/mjolnir/api/relay_mint_router_test.exs`
+- `docs/runbooks/edge-relay.md`, `NOTICE`, ADR 0021
+
+No `native/vendor` edit, no moq pin move, no fork. Historical plan of the contract stage:
 
 - This revision: contract docs, ADR 0021, and `spikes/hook-probe` (the public compile). Not `native/mjolnir_relay`, not `native/mjolnir_room`, not `native/vendor`, not a moq checkout edit.
 - Later, only after accept: the observer in moq-net, the setup-owned admission context in moq-relay, then `lib/mjolnir/relay/mint.ex` and the relay admission path. The edge does not keep a second bill.
