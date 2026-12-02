@@ -520,3 +520,29 @@ Requirements:
 
 The page already exports `window.codecs()` (the decrypted catalog codec) for
 that run. Nothing was inferred from the opaque bridge.
+
+## Parent repair of browser review 5a026579 (2026-12-02)
+
+The central track-failure dispatcher now recognizes typed net Session errors
+and typed Stream/SessionClosed, ending the instance once through existing C1
+pacing instead of spending each track's authentication retry budget. Unknown
+errors, Stream/Internal(0), forged message text and typed authentication/identity
+still take the existing charged path. Stale handles are ignored before dispatch.
+C1, cryptographic limits, generation ownership and exhaustion policy are unchanged.
+
+The browser retire check captures an event offset and active epoch immediately
+before retirement. It requires a new matching end event after that offset. Its
+pure negative control rejects both reconnect history and another epoch's end.
+The driver's trust label now explicitly says developer-mode plus SPKI bypass.
+No normal certificate-validation success is claimed.
+
+Validation: full script passed Node 126, Bun 190 and strict TypeScript 6.0.3,
+plus the new browser-event unit test (1 pass). Nine session tests cover natural
+and delayed manifest callback order, open dispatch by class, existing auth
+charges, same-epoch reacceptance, retained generation/mark/mirror and fresh frames.
+Against the old 304d0397 bridge, four regressions fail (5 pass); retained raw
+output is c2-session-repair-red.log. Green is c2-session-repair.log. An initial
+red-harness setup mistakenly expected a package.json here and failed before
+running tests; the corrected disposable source copy produced the recorded red.
+The real browser proof has not been rerun on this repair. Fresh review remains
+owed on .9.8; Firefox/native/I2, real trust and full C5 remain separate gates.

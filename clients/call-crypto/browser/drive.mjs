@@ -4,6 +4,7 @@
 // disposable relay, which binds QUIC/UDP on the Framework's loopback (ssh forwards TCP only).
 const { chromium } = await import(`${process.env.PW || "/tmp/mjolnir-hang-pw"}/node_modules/playwright/index.mjs`);
 import fs from "node:fs";
+import { retiredAfter } from "./events.mjs";
 import crypto from "node:crypto";
 const [dir, mode = "product", versions = ""] = process.argv.slice(2);
 const addr = fs.readFileSync(dir + "/relay.txt", "utf8").trim().replace("127.0.0.1", "localhost");
@@ -11,7 +12,8 @@ const tok = (n) => fs.readFileSync(`${dir}/${n}.tok`, "utf8").trim();
 const cert = new crypto.X509Certificate(fs.readFileSync(dir + "/relay.pem"));
 // WebTransport hash pinning needs a cert valid <= 14 days. The reused prebuilt harness predates
 // that fix (its cert is valid 1975..4096), so trust is configured per run with Chromium's test
-// flag for exactly this generated key (SPKI sha256), and the page omits the hash list.
+// developer-mode bypass plus the SPKI flag; this does not prove certificate validation.
+// The page omits the hash list for that development-only path.
 const days = (Date.parse(cert.validTo) - Date.parse(cert.validFrom)) / 864e5;
 const pinnable = days <= 14;
 const hash = pinnable ? cert.fingerprint256.replaceAll(":", "").toLowerCase() : "";
@@ -30,7 +32,7 @@ if (mode === "i2") {
   const { firefox } = await import(`${process.env.PWFF}/node_modules/playwright/index.mjs`);
   firefoxBrowser = await firefox.launch({ firefoxUserPrefs: { "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0 } });
 }
-const out = { mode, versions: versions || "default", browser: browser.version(), trust: pinnable ? "serverCertificateHashes" : `spki-flag (cert ${Math.round(days)} days)`, steps: {} };
+const out = { mode, versions: versions || "default", browser: browser.version(), trust: pinnable ? "serverCertificateHashes" : `webtransport-developer-mode + spki-flag (cert ${Math.round(days)} days)`, steps: {} };
 const requests = [];
 const sleep = (n) => new Promise((r) => setTimeout(r, n));
 async function open(role, token, extra = {}) {
@@ -129,13 +131,15 @@ try {
     const t = await tap.evaluate(() => ({ data: window.tapData, errors: window.tapErrors, announced: window.announced }));
     out.steps.tap = { ...scan(Object.fromEntries(Object.entries(t.data).filter(([k]) => !k.endsWith(":info")))), info: Object.fromEntries(Object.entries(t.data).filter(([k]) => k.endsWith(":info"))), errors: t.errors, announced: t.announced.map((a) => a.replace(/[A-Za-z0-9_-]{22}/, "<opaque>")) };
     // Retire: the reader sees the instance end and no new frames afterwards.
+    const retireOffset = (await ev(sub)).length;
+    const retireEpoch = accepted.at(-1);
     out.steps.retire = { settled: await pub.evaluate(() => window.retire()) };
     await sleep(2500);
     const before = (await sub.evaluate(() => window.metrics)).uniqueFrames;
     await sleep(2500);
     const after = (await sub.evaluate(() => window.metrics)).uniqueFrames;
     const e3 = await ev(sub);
-    out.steps.retire.instanceEnded = e3.some((e) => e.kind === "instance_ended");
+    out.steps.retire.instanceEnded = retiredAfter(e3, retireOffset, retireEpoch);
     out.steps.retire.framesAfter = after - before;
     out.steps.retire.pubEvents = (await pub.evaluate(() => window.pubEvents.map((e) => e.kind))).slice(-5);
     out.steps.readerEventKinds = [...new Set(e3.map((e) => e.kind))];

@@ -1,0 +1,111 @@
+bun test v1.3.14 (0d9b296a)
+
+session-close.pinned.test.ts:
+https://localhost:443 negotiated ALPN: moq-lite-06
+announced: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe
+announce: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe
+announce: broadcast= active=true instance=01a23657-b420-75cb-9e85-446834d4e6fe
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe active=true instance=9377a4690f21f9d2ce494a90ba19e309
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=WVW9BpS3F42LS6hgDJqTZLILUuHoVZsEX7-su5u9m4Dap8yKFTRpTyT3dig
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=WVW9BpS3F42LS6hgDJqTZLILUuHoVZsEX7-su5u9m4Dap8yKFTRpTyT3dig
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=WVW9BpS3F42LS6hgDJqTZLILUuHoVZsEX7-su5u9m4Dap8yKFTRpTyT3dig
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=WVW9BpS3F42LS6hgDJqTZLILUuHoVZsEX7-su5u9m4Dap8yKFTRpTyT3dig
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=G7fIfi6MOr-OUCzhXz2cXCfPSitDtuNoEHzOX4MpuSUUwhahRSeVU6nUt7A
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=G7fIfi6MOr-OUCzhXz2cXCfPSitDtuNoEHzOX4MpuSUUwhahRSeVU6nUt7A
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=G7fIfi6MOr-OUCzhXz2cXCfPSitDtuNoEHzOX4MpuSUUwhahRSeVU6nUt7A
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=G7fIfi6MOr-OUCzhXz2cXCfPSitDtuNoEHzOX4MpuSUUwhahRSeVU6nUt7A
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=VdmXZPFCvgF2RUDlmfaD2_ZgxfhZ9VHyPqBedbJnyzi3b2NamZ7NR-2sBVs
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=VdmXZPFCvgF2RUDlmfaD2_ZgxfhZ9VHyPqBedbJnyzi3b2NamZ7NR-2sBVs
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=VdmXZPFCvgF2RUDlmfaD2_ZgxfhZ9VHyPqBedbJnyzi3b2NamZ7NR-2sBVs
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=VdmXZPFCvgF2RUDlmfaD2_ZgxfhZ9VHyPqBedbJnyzi3b2NamZ7NR-2sBVs
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=WVW9BpS3F42LS6hgDJqTZLILUuHoVZsEX7-su5u9m4Dap8yKFTRpTyT3dig error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=G7fIfi6MOr-OUCzhXz2cXCfPSitDtuNoEHzOX4MpuSUUwhahRSeVU6nUt7A error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=VdmXZPFCvgF2RUDlmfaD2_ZgxfhZ9VHyPqBedbJnyzi3b2NamZ7NR-2sBVs error=session closed
+subscribe error: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=WVW9BpS3F42LS6hgDJqTZLILUuHoVZsEX7-su5u9m4Dap8yKFTRpTyT3dig error=remote error: 0
+subscribe error: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=G7fIfi6MOr-OUCzhXz2cXCfPSitDtuNoEHzOX4MpuSUUwhahRSeVU6nUt7A error=remote error: 0
+subscribe error: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b420-75cb-9e85-446834d4e6fe track=VdmXZPFCvgF2RUDlmfaD2_ZgxfhZ9VHyPqBedbJnyzi3b2NamZ7NR-2sBVs error=remote error: 0
+(pass) S1 lite06 close is one instance end, no track charges (manifest delayed=false) [288.27ms]
+https://localhost:443 negotiated ALPN: moq-lite-06
+announced: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08
+announce: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08
+announce: broadcast= active=true instance=01a23657-b53c-724a-984d-562401397d08
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 active=true instance=a6dada5d64bc381411699570409b7d13
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=XHaZeLclAobWYH2MaGPTgeG1t-AUZt2MoA8iLDolIYzN3U3Z35ke2pX5pR4
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=XHaZeLclAobWYH2MaGPTgeG1t-AUZt2MoA8iLDolIYzN3U3Z35ke2pX5pR4
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=XHaZeLclAobWYH2MaGPTgeG1t-AUZt2MoA8iLDolIYzN3U3Z35ke2pX5pR4
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=XHaZeLclAobWYH2MaGPTgeG1t-AUZt2MoA8iLDolIYzN3U3Z35ke2pX5pR4
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=VKO77C0Gxmqeq5l1_XyG_mm8GC5PXfskw-Fz3ELCaKQqsZIA1VdyAcdG0s4
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=VKO77C0Gxmqeq5l1_XyG_mm8GC5PXfskw-Fz3ELCaKQqsZIA1VdyAcdG0s4
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=VKO77C0Gxmqeq5l1_XyG_mm8GC5PXfskw-Fz3ELCaKQqsZIA1VdyAcdG0s4
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=VKO77C0Gxmqeq5l1_XyG_mm8GC5PXfskw-Fz3ELCaKQqsZIA1VdyAcdG0s4
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=c7Cj6uO4Q9mFRBx1QG8MGQw-ZaM6Gim8tb2R4LdSs3JHhkJe5ZSEbnBhJSs
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=c7Cj6uO4Q9mFRBx1QG8MGQw-ZaM6Gim8tb2R4LdSs3JHhkJe5ZSEbnBhJSs
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=c7Cj6uO4Q9mFRBx1QG8MGQw-ZaM6Gim8tb2R4LdSs3JHhkJe5ZSEbnBhJSs
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=c7Cj6uO4Q9mFRBx1QG8MGQw-ZaM6Gim8tb2R4LdSs3JHhkJe5ZSEbnBhJSs
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=XHaZeLclAobWYH2MaGPTgeG1t-AUZt2MoA8iLDolIYzN3U3Z35ke2pX5pR4 error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=VKO77C0Gxmqeq5l1_XyG_mm8GC5PXfskw-Fz3ELCaKQqsZIA1VdyAcdG0s4 error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=c7Cj6uO4Q9mFRBx1QG8MGQw-ZaM6Gim8tb2R4LdSs3JHhkJe5ZSEbnBhJSs error=session closed
+subscribe error: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=XHaZeLclAobWYH2MaGPTgeG1t-AUZt2MoA8iLDolIYzN3U3Z35ke2pX5pR4 error=remote error: 0
+subscribe error: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=VKO77C0Gxmqeq5l1_XyG_mm8GC5PXfskw-Fz3ELCaKQqsZIA1VdyAcdG0s4 error=remote error: 0
+subscribe error: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a23657-b53c-724a-984d-562401397d08 track=c7Cj6uO4Q9mFRBx1QG8MGQw-ZaM6Gim8tb2R4LdSs3JHhkJe5ZSEbnBhJSs error=remote error: 0
+ 95 |     await s.client.close();
+ 96 |     await until(() => s.events.some(e => e.kind === "instance_ended"), "instance ended");
+ 97 |     await sleep(100); // allow the deliberately delayed callback to arrive stale
+ 98 |     assert.ok(errors.some(e => e instanceof NetErrors.Session && e.code === SessionCode.Cancel));
+ 99 |     assert.equal(s.events.filter(e => e.kind === "instance_ended").length, 1);
+100 |     assert.equal(s.events.filter(e => e.kind === "track_failed").length, 0);
+                 ^
+AssertionError: Expected values to be strictly equal:
+
+14 !== 0
+
+ generatedMessage: true,
+     actual: 14,
+   expected: 0,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c2-red-84xoae56/session-close.pinned.test.ts:100:12
+      at processTicksAndRejections (native:7:39)
+(fail) S1 lite06 close is one instance end, no track charges (manifest delayed=true) [257.69ms]
+16 | export const MARK = "PLAINTEXT-MARKER";
+17 | export const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+18 | export async function until(cond: () => boolean | Promise<boolean>, what: string, limit = 4000) {
+19 |   const end = Date.now() + limit;
+20 |   while (!(await cond())) {
+21 |     if (Date.now() > end) throw new Error(`timeout: ${what}`);
+                                         ^
+error: timeout: dispatch result
+      at until (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c2-red-84xoae56/pinned-support.ts:21:37)
+      at async <anonymous> (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c2-red-84xoae56/session-close.pinned.test.ts:132:11)
+(fail) S2 open dispatch: session [6025.46ms]
+16 | export const MARK = "PLAINTEXT-MARKER";
+17 | export const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+18 | export async function until(cond: () => boolean | Promise<boolean>, what: string, limit = 4000) {
+19 |   const end = Date.now() + limit;
+20 |   while (!(await cond())) {
+21 |     if (Date.now() > end) throw new Error(`timeout: ${what}`);
+                                         ^
+error: timeout: dispatch result
+      at until (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c2-red-84xoae56/pinned-support.ts:21:37)
+      at async <anonymous> (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c2-red-84xoae56/session-close.pinned.test.ts:132:11)
+(fail) S2 open dispatch: stream session-closed [6019.62ms]
+(pass) S2 open dispatch: stream internal zero [16.09ms]
+(pass) S2 open dispatch: forged message [14.22ms]
+(pass) S2 open dispatch: authentication [16.22ms]
+(pass) S2 open dispatch: identity [16.56ms]
+16 | export const MARK = "PLAINTEXT-MARKER";
+17 | export const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+18 | export async function until(cond: () => boolean | Promise<boolean>, what: string, limit = 4000) {
+19 |   const end = Date.now() + limit;
+20 |   while (!(await cond())) {
+21 |     if (Date.now() > end) throw new Error(`timeout: ${what}`);
+                                         ^
+error: timeout: same epoch accepted
+      at until (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c2-red-84xoae56/pinned-support.ts:21:37)
+      at async <anonymous> (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mj-c2-red-84xoae56/session-close.pinned.test.ts:181:11)
+(fail) S3 session recovery preserves an already-spent auth retry, generation, mark and held mirror [6026.81ms]
+
+ 5 pass
+ 4 fail
+Ran 9 tests across 1 file. [18.74s]

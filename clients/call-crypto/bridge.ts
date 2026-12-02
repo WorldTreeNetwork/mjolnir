@@ -1108,7 +1108,12 @@ export class DecryptBridge {
   }
 
   #trackFailed(session: Session, h: TrackHandle, name: string, e: unknown): void {
-    if (session.ended || this.#closed) return;
+    if (session.ended || this.#closed || !h.current) return;
+    // A normalized session close is instance recovery, not content-authentication failure.
+    // Stream.Internal also has code zero: never classify by number or message alone.
+    if (e instanceof NetErrors.Session || (e instanceof NetErrors.Stream && e.code === StreamCode.SessionClosed)) {
+      return this.#endSession(session);
+    }
     const action = this.#p.trackFailure(h, this.#now());
     if (action.kind === "ignored") return;
     this.#emit({ kind: "track_failed", track: name, error: errName(e), action: action.kind });
