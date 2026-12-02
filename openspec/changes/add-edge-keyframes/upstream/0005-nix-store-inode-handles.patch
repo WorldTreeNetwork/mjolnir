@@ -16,6 +16,9 @@ diff --git a/flake.nix b/flake.nix
            overlays = [
              (import rust-overlay)
 diff --git a/nix/nixpkgs-inode-handles.nix b/nix/nixpkgs-inode-handles.nix
+new file mode 100644
+--- /dev/null
++++ b/nix/nixpkgs-inode-handles.nix
 @@ -0,0 +1,22 @@
 +# Local runner input for the pinned quest nixpkgs.
 +# Copies that tree, refuses any other launcher hash, then applies the
@@ -40,6 +43,9 @@ diff --git a/nix/nixpkgs-inode-handles.nix b/nix/nixpkgs-inode-handles.nix
 +    patch --fuzz=0 -p1 -d "$out" < "$patch"
 +  ''
 diff --git a/nix/virtiofsd-nix-store-handles.patch b/nix/virtiofsd-nix-store-handles.patch
+new file mode 100644
+--- /dev/null
++++ b/nix/virtiofsd-nix-store-handles.patch
 @@ -0,0 +1,15 @@
 +diff --git a/nixos/modules/virtualisation/run-virtiofsd-qemu/run_virtiofsd_qemu/__init__.py b/nixos/modules/virtualisation/run-virtiofsd-qemu/run_virtiofsd_qemu/__init__.py
 +--- a/nixos/modules/virtualisation/run-virtiofsd-qemu/run_virtiofsd_qemu/__init__.py
