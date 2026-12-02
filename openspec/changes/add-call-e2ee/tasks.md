@@ -130,3 +130,7 @@ The independent overlap probe shows shared subscriber tap contamination (frame 0
 reported as index 2). The public-wrapper approach remains viable once specified.
 C1 acceptance is unchanged. I2 is a separate codec-policy gate, not a prerequisite
 for accepting a codec-agnostic bridge contract. Whole-C2 integration remains owed.
+
+## C2 implementation (2026-12-02, for fresh code review)
+
+Bridges, manifest and owned reader in `clients/call-crypto/` (`bridge.ts`, `manifest.ts`, `owned-reader.ts`); evidence `spikes/complete/c2-finding.md`, `logs/c2-bridge.log` (node 123/123, bun 146/146, tsc 0). Corrects the prep repros' zero-`@internal` claim (product uses public `Broadcast.Consumer`). C2 box stays open: needs fresh code review; lite-06 wire case, browser/native playback and I2-dependent codec lines remain listed in the finding.
