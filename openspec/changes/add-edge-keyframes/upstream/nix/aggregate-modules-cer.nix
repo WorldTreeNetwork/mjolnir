@@ -6,15 +6,14 @@ final: prev: {
     modules:
     let
       aggregated = prev.aggregateModules modules;
-      # Exact bash from pkgs/os-specific/linux/kmod/aggregator.nix at
-      # 9996594bd38077de6a018ec17453ba3d99182787. Eight spaces, then ten.
-      from = "        cp --no-preserve=mode,ownership --remove-destination \\\n          -- \"\$(readlink -f modules.cer)\" modules.cer";
-      to = "        cert=\$(readlink -f -- modules.cer)\n        cp --no-preserve=mode,ownership -- \"\$cert\" modules.cer.moq-tmp\n        mv -f -- modules.cer.moq-tmp modules.cer";
+      # Match the evaluated postBuild (Nix strips source indentation).
+      from = "\n    cp --no-preserve=mode,ownership --remove-destination \\\n      -- \"$(readlink -f modules.cer)\" modules.cer";
+      to = "\n    cert=$(readlink -f -- modules.cer)\n    cert_tmp=$(mktemp ./modules.cer.moq-XXXXXX)\n    cp --no-preserve=mode,ownership -- \"$cert\" \"$cert_tmp\"\n    mv -f -- \"$cert_tmp\" modules.cer";
     in
     aggregated.overrideAttrs (old: {
       postBuild =
-        if builtins.match ".*remove-destination.*modules\\.cer.*" old.postBuild == null then
-          throw "aggregateModules postBuild no longer contains the modules.cer copy this overlay replaces"
+        if builtins.length (prev.lib.splitString from old.postBuild) != 2 then
+          throw "aggregateModules: expected exactly one pinned modules.cer copy"
         else
           builtins.replaceStrings [ from ] [ to ] old.postBuild;
     });

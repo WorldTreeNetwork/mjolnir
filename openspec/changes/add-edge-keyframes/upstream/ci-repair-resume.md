@@ -58,3 +58,35 @@ Strict `nix develop --command just ci --all` needs the Framework heavy slot
 after C2, the existing `/tmp/moq-nix-store` cache left in place, and a repair
 series that does not yet exist. U1 and U2 stay open. Independent review is
 still owed after a real series. No upstream push.
+
+## Parent source repair after review 19f14730 (2026-12-02)
+
+The overlay now matches the evaluated four/six-space command, including its
+leading newline, and requires exactly one exact occurrence. Its replacement
+uses `mktemp` before copying and renaming, avoiding a pre-existing temporary
+symlink. Standalone overlay and patch contents are equal. No flake lock changed.
+
+The worklet diagnostic starts DNS collection only after the original first
+fetch settles, without awaiting it; the original rejection is rethrown. Address
+and request logging remain synchronous and can perturb timing. An instrumented
+pass is not a repair or proof of the cause.
+
+`worklet-instrument-run.sh BASE PORT NEW_LOG_DIRECTORY` now checks both exact
+commits/trees, tracked cleanliness, Bun/flake lock SHA-256 and Bun 1.4.4 before
+running anything. It requires existing dependencies and records Vite/rolldown
+resolved package paths and versions, refusing mismatched versions. It archives
+the complete tracked repository configuration into disposable directories and
+links existing dependency directories using absolute paths. Dependencies must
+have been prepared by the frozen install; this runner does not install them or
+claim a new registry-content audit. Both uninstrumented and instrumented runs
+execute for each tree even if another fails. Each test process group is bounded
+at 60 seconds and killed on completion/timeout; separate logs and status JSON
+are retained. Missing prerequisites refuse the experiment.
+
+Local checks passed: Python compilation, shell syntax, both patch parsers,
+whitespace, exact-fragment drift/duplicate negative controls and patch/file
+identity. These fragment controls used Python, not Nix. No Nix evaluation,
+certificate topology fixture, Bun 1.4.4 execution, VM build or full CI ran.
+Fresh source review is required, followed by pinned Nix evaluation and
+regular/symlink/hardlink certificate isolation fixtures before a VM build.
+The base derivation still has not been built. Strict full CI remains open.
