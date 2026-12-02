@@ -85,7 +85,15 @@ tree plus the materialized carry):
 `cargo build` and asserts git-pin MoQ, so it is superseded for this fixture
 and was left untouched.
 
-## Next compiler gates (NOT run; each needs the parent's heavy-slot release)
+## Compiler gates
+
+**Step 1 run on 2026-12-02 (Framework, parent grant).** `cargo check
+--locked --offline -p mjolnir-relay --lib` **passed** under both fixture
+graphs (rustc 1.98.1, shared target `/tmp/moq-hook-target`). The spike passed
+after the dependency-kind repair recorded in `gate-2026-12-02/README.md`.
+Steps after that are still not run and need the next parent grant.
+
+### Planned sequence
 
 1. **Smallest:** `cargo check --locked --offline --manifest-path <root>/Cargo.toml -p mjolnir-relay --lib`
    for each root (spike with `--features native-media`).

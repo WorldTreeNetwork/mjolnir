@@ -1,0 +1,81 @@
+{
+ "root": "openspec/changes/add-edge-keyframes/harness/rust",
+ "features": "",
+ "ok": true,
+ "command": "cargo metadata --locked --offline --format-version 1",
+ "lock_sha256": "93754fa098c61e24b4cf37f06e1dfa40e761245dee73e9982eda8fccb9693efb",
+ "manifest_sha256": "e79756f018d747b077f63a05f469f61a7c278c4ddff92b68dc6aa8bcaecafc44",
+ "carry_tree": "205fc771098e7e2a73aac400d9466a9f7c6adf61",
+ "selected": {
+  "hang": [
+   "native/.moq-carry/rs/hang"
+  ],
+  "kio": [
+   "native/.moq-carry/rs/kio"
+  ],
+  "kio-macros": [
+   "native/.moq-carry/rs/kio/macros"
+  ],
+  "moq-auth": [
+   "native/.moq-carry/rs/moq-auth"
+  ],
+  "moq-congestion": [
+   "native/.moq-carry/rs/moq-congestion"
+  ],
+  "moq-crypto": [
+   "native/.moq-carry/rs/moq-crypto"
+  ],
+  "moq-e2ee": [
+   "native/.moq-carry/rs/moq-e2ee"
+  ],
+  "moq-json": [
+   "native/.moq-carry/rs/moq-json"
+  ],
+  "moq-loc": [
+   "native/.moq-carry/rs/moq-loc"
+  ],
+  "moq-msf": [
+   "native/.moq-carry/rs/moq-msf"
+  ],
+  "moq-mux": [
+   "native/.moq-carry/rs/moq-mux"
+  ],
+  "moq-net": [
+   "native/.moq-carry/rs/moq-net"
+  ],
+  "moq-pattern": [
+   "native/.moq-carry/rs/moq-pattern"
+  ],
+  "moq-quic": [
+   "native/.moq-carry/rs/moq-quic"
+  ],
+  "moq-relay": [
+   "native/.moq-carry/rs/moq-relay"
+  ],
+  "moq-sock": [
+   "native/.moq-carry/rs/moq-sock"
+  ],
+  "moq-stats": [
+   "native/.moq-carry/rs/moq-stats"
+  ],
+  "moq-tokio": [
+   "native/.moq-carry/rs/moq-tokio"
+  ],
+  "moq-uring": [
+   "native/.moq-carry/rs/moq-uring"
+  ],
+  "qmux": [
+   "native/.moq-carry/rs/qmux"
+  ],
+  "moq-audio": [],
+  "moq-video": [],
+  "moq-webrtc": [
+   "native/vendor/moq-webrtc"
+  ]
+ },
+ "iroh_live": [
+  "git+https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0567d2f6b019a89633c04e6561ccac460"
+ ],
+ "selected_count": 631,
+ "api_checked": 6
+}
