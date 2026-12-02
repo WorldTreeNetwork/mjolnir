@@ -1,8 +1,8 @@
 # ADR 0021 — Relay tenant limits
 
-**Status:** Local product accepted by the independent full gate at `c9addc9f`; [review](../../openspec/changes/add-relay-metering/reviews/reviewc9addc9f-full-product-gate.md). Carry, owner book, enforcement and exports are accepted. Parent fold/closure remains pending; deployment and enablement are unauthorized. `mint_iroh` remains partial. Earlier implementation-status statements below record the proposal history and are superseded by this disposition.
+**Status:** Local product accepted by the independent full gate at `c9addc9f`; [review](../../openspec/changes/archive/2026-12-01-add-relay-metering/reviews/reviewc9addc9f-full-product-gate.md). Carry, owner book, enforcement and exports are accepted. Folded 2026-12-01 into living spec [`relay-metering`](../../openspec/specs/relay-metering/spec.md); deployment and enablement are unauthorized. `mint_iroh` remains partial. Earlier implementation-status statements below record the proposal history and are superseded by this disposition.
 **Date:** 2026-11-28
-**Change:** [`add-relay-metering`](../../openspec/changes/add-relay-metering/proposal.md)
+**Change:** [`add-relay-metering`](../../openspec/changes/archive/2026-12-01-add-relay-metering/proposal.md) (archived 2026-12-01). Historical paths below that name `openspec/changes/add-relay-metering/` now live under that archive directory.
 **Node:** `mjolnir-rurh.4`
 **Supersedes the fork in:** `5a9653cc`. Review `0f2cd346` sent that text back. Review of `8c8ebe42` (`8e064cd5`) sent the boundary back. This revision answers that send-back. A fresh review should read this hash.
 

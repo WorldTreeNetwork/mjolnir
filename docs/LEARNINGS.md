@@ -98,3 +98,13 @@ Hard-won facts from folded changes. One dated line each.
 - **2026-11-25 / adopt-reflect-space-and-retry:** Readiness reads the serial log while the guest writes it; a multiline regex ending `\s*$` accepts a half-written last line, so a cut-off `reflect: entity` name failed a boot with `entity_name_mismatch`. Judge only lines that end in `\n`.
 
 - **2026-11-25 / adopt-reflect-space-and-retry:** `tcpdump -w` stopped by SIGINT loses its last libpcap block on a quiet interface (a 24-byte file); a short capture needs `--immediate-mode`.
+
+- **2026-12-01 / add-relay-metering:** The bead assumed per-tenant byte counters would go to the typed log, but ADR 0010 is an application syslog bus and a line per byte is an unbounded series. Counters became a capped in-memory owner book that exports bounded snapshots.
+
+- **2026-12-01 / add-relay-metering:** On moq pin `4a6f52248`, `Meter`, `Scope` and `Delivery` are crate-private and `Bill::default().deliver` counts nothing, so no public hook could meter payload. Billing needed an in-repo runtime patch over the public pin (31 scratch overlays proved feasibility first).
+
+- **2026-12-01 / add-relay-metering:** TRACK_INFO travels on its own stream, so a fast pull refusal can still surface track info first, and a pending local Subscriber looks like progress. Neither is admission; only a terminal Unauthorized or an admitted serve is an answer.
+
+- **2026-12-01 / add-relay-metering:** A restored disk can roll the mint's persisted generation back, so two quota incarnations could export the same `(generation, snapshot_id)`. Mint snapshot identity moved to a random 128-bit process nonce (format 2); the generation is only an ordering hint.
+
+- **2026-12-01 / add-relay-metering:** The relay build read its moq carry from the change directory (`moq-carry.sh`), so archiving the change would have broken the production build. Product assets must leave `openspec/changes/` before fold; check with `grep -rn openspec/changes/<id> native scripts NOTICE Justfile`.

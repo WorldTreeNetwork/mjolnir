@@ -895,6 +895,23 @@ that key. Living spec
 [`relay-room-auth`](../openspec/specs/relay-room-auth/spec.md)
 (`add-relay-room-auth` folded 2026-11-23).
 
+Relay tenant limits and metering are per owner, the owner segment of the
+verified room root; open and protected rooms share one budget. Both the
+mint and the relay keep their own in-memory owner book (at most 4096
+rows, no eviction, a capped room breakout), not the typed log: the mint
+gates success, failure attempts and in-flight signing before the key
+read, and the relay reserves sessions, pulls and payload bytes before
+exposure. Payload accounting needs a hook moq does not publish, so the
+relay builds against an in-repo runtime patch over the public pin
+(`native/mjolnir_relay/carry/`, gated by `moq-carry.sh`); there is no
+fork. Each process exports bounded cumulative snapshots to its journal
+(relay keyed by persisted generation, mint by a random process nonce).
+Off by default: `MJOLNIR_RELAY_LIMITS=true` with phase `owner_book` is
+the full contract, `mint_iroh` the partial one; neither is enabled
+anywhere. ADR [`0021`](decisions/0021-relay-metering.md), living spec
+[`relay-metering`](../openspec/specs/relay-metering/spec.md)
+(`add-relay-metering` folded 2026-12-01).
+
 ### Channel System (Future)
 
 The local Buzz client fabric (living spec

@@ -14,7 +14,7 @@ Amended after review `2026-11-28-8c8ebe42-advise.md`. Do not edit relay product,
 - [x] Isolated scratch hook probe (the historical Phase C probe task): scoped finite feasibility accepted by `reviews/review5e37a0dd-independent-finalcheck.md`, carrying the finite matrix and seam limits in `reviewcf83d67b.md`. Exact `5e37a0dd` plus canonical fixture-compat SHA-256 `e2b448e92d40b2b9e6255316dcb40532571c2b445bcabb4e519a3d44bf0188e8`. This checks the probe only; Phase C product implementation, carry and production pin remain unapproved.
 - [x] Carry proposal prepared, not activated: `carry/`. Amended for send-back `10c20c7d` (C1 repository package, C2 conservation caps, C3 export inheritance). No production pin, vendor edit, or deploy.
 - [x] Only after architecture review of that proposal: implement relay payload buckets on a private moq rev. The fixture Book is not the product book. Reconciled 2026-12-02: product core `22946d50` and enforcement `13f96fd5` on carry tree `205fc771`; [final-status.md](final-status.md).
-- [ ] Fixture reads a snapshot. Fold only after it is green. No deploy in this node.
+- [x] Fixture reads a snapshot. Fold only after it is green. No deploy in this node. Fixture half: `known_n_on_webtransport_and_iroh`, accepted in the full gate `c9addc9f`; folded 2026-12-01; nothing deployed.
 
 - [x] Fresh review of datagram ingress, dual-bucket outcomes/transitions, whole-export bounds and removal of superseded hook sketch. Accepted at `c95a5f287589ffd034c5abd155c7ae6fdc70926c`; `reviews/2026-11-28-c95a5f28-advise.md`.
 - [x] Include accepted boundary cases in staged implementation tests; positive hook spike remains mandatory before payload/pull product work. Reconciled 2026-12-02: hook spike accepted `5e37a0dd`; accepted product-stage tests, full relay suite `STATUS=0`; [final-status.md](final-status.md).
@@ -35,7 +35,7 @@ Reconciliation 2026-12-02 ([final-status.md](final-status.md)):
 
 Pre-fold:
 - [x] **Packaging.** The production carry moved to a stable product path, `native/mjolnir_relay/carry/`, so the build no longer reads this change directory. Byte-identical `runtime.patch` `0c1ed479…`, `runtime-setup-account.patch` `2551387c…`, `consumer-graph.json`, `source-gate.sh` and `verify-tree.py`, plus the production-only `reproduce-runtime.sh`. The `moq-carry.sh`, `NOTICE`, and runbook references are updated. This `carry/` keeps the history and the test overlays. Verified in a disposable copy with no `openspec/` (see [final-status.md](final-status.md), "Pre-fold packaging").
-- [ ] Fold: the parent's step, by a fresh folder.
+- [x] Fold: the parent's step, by a fresh folder. Folded 2026-12-01 into [`openspec/specs/relay-metering/spec.md`](../../../specs/relay-metering/spec.md); this directory is the archive. Base check clean (no stale, no unstamped rows).
 
 Remaining diagnostics (separate, nonblocking; not fold blockers):
 - **`mjolnir-rurh.4.15`:** one historical mint worst-case build failure, cause unidentified. Split from `.4.12`.

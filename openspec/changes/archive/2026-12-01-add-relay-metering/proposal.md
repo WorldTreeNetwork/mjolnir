@@ -2,7 +2,9 @@
 
 Node `mjolnir-rurh.4` (relay-limits-metering), parent `mjolnir-rurh` (platform-calls). Rigor: change. Depends on folded `mjolnir-rurh.3` (relay-room-auth).
 
-**Status: ACTIVE BUILD, implemented and locally accepted; ready for the parent to fold.**
+**Status: FOLDED 2026-12-01** into living spec [`relay-metering`](../../../specs/relay-metering/spec.md); archived here. Not deployed, not enabled.
+
+Status before fold: ACTIVE BUILD, implemented and locally accepted; ready for the parent to fold.
 - **Default off.** No deployment, no operator enablement, no upstream publication. `mint_iroh` stays the partial phase.
 - **Full local product gate:** accepted at `c9addc9f` (tests `5700a620`), [reviews/reviewc9addc9f-full-product-gate.md](reviews/reviewc9addc9f-full-product-gate.md) (`c21f6833`).
 - **Acceptance chain:**
