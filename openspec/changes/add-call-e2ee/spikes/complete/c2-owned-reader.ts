@@ -59,8 +59,8 @@ const rejects=(p:Promise<any>,m:string)=>assert.rejects(p,(e:any)=>e.message===m
  assert.equal((await A.read())!.index,2);R.interleaved='A0,B2 then A1,B3; overlapping same-group read busy, no frame consumed';t.close()}
 {// cancel while raw read waits; late frame never exposed
  const s=await setup([2000],1,false);const t=new OwnedTrack(s.consuming,subscribe(s.net),'video');const g=(await t.recvGroup())!;
- assert.equal((await g.read())!.index,0);const pending=g.read();g.close();await s.outs[0].writeFrame(ms(2001),new Uint8Array([2,1]));
- const r=await pending.then(v=>({v}),e=>({e:e.message}));assert(!('v' in r)||r.v===undefined,'late completion exposed');assert.equal(t.live.size,0);R.cancelWait=r;t.close()}
+ assert.equal((await g.read())!.index,0);const pending=g.read().then(v=>({v}),e=>({e:e.message}));g.close();await s.outs[0].writeFrame(ms(2001),new Uint8Array([2,1]));
+ const r:any=await pending;assert(!('v' in r)||r.v===undefined,'late completion exposed');assert.equal(t.live.size,0);R.cancelWait=r;t.close()}
 {// decrypt/authentication failure: renumbering transport, no tuple, slot cleared
  const s=await setup();const raw=subscribe(s.net);const t=new OwnedTrack(s.consuming,new Proxy(raw,{get(tt,k){if(k!=='recvGroup')return bind(tt,k);return async()=>{const gg=await tt.recvGroup();
   return new Proxy(gg,{get(x,y){if(y!=='readFrameIndex')return bind(x,y);return async()=>{const f=await x.readFrameIndex();return f&&{...f,index:f.index+1}}}})}}}),'video');

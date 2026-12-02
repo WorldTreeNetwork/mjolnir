@@ -86,8 +86,8 @@ mutant → `fail-closed`; cap 2 refuses third; concurrent `recvGroup` → `busy`
 close + resubscribe on the same consuming generation. Not yet covered (C2
 implementation tests per review): cancel after observation / during decrypt
 separately, network/identity/oversize/exhaustion, same-start reoffer,
-policy-refused frames, manifest N1 cases. Bun prints the expected `cancelled`
-rejection stack once; process exit is recorded in the log line below.
+policy-refused frames, manifest N1 cases. Process exits 0 (log's last line); the
+cancel test attaches its handler before closing.
 
 R2: the N2 sentence is now normative in spec group-order requirement and
 repeated in design D6 and ADR 0017. N1 wording per review stands as a C2
