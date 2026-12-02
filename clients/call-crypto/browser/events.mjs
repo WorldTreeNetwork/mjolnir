@@ -29,3 +29,22 @@ export function trustPlan(cert, now, requireNormal) {
     args: [`--ignore-certificate-errors-spki-list=${cert.spki}`, "--webtransport-developer-mode"],
   };
 }
+
+/**
+ * I2 verdict over the native reader's published JSON (mjolnir-rurh.9.9 R3). Evidence counts only if
+ * it is bound to THIS run (nonce) and to the exact publication the Firefox page made (path and
+ * epoch), reports no error, decoded at least `minFrames` video frames, and names at least one
+ * non-empty codec read from the authenticated catalog. Returns { ok, reasons }.
+ */
+export function nativeVerdict(native, expect, minFrames = 10) {
+  const reasons = [];
+  if (!native || typeof native !== "object" || Array.isArray(native)) return { ok: false, reasons: ["result is not a JSON object"] };
+  if (!expect?.runId || native.runId !== expect.runId) reasons.push(`runId ${JSON.stringify(native.runId)} is not this run`);
+  if (!expect?.path || native.path !== expect.path) reasons.push(`path ${JSON.stringify(native.path)} is not this publication`);
+  if (!expect?.epoch || native.epoch !== expect.epoch) reasons.push(`epoch ${JSON.stringify(native.epoch)} is not this publication`);
+  if (native.error !== undefined) reasons.push(`native error: ${native.error}`);
+  if (!Number.isInteger(native.decodedFrames) || native.decodedFrames < minFrames) reasons.push(`decodedFrames ${native.decodedFrames} < ${minFrames}`);
+  const codecs = Array.isArray(native.codecs) ? native.codecs.filter((c) => typeof c === "string" && /^codec:\S+$/.test(c)) : [];
+  if (codecs.length === 0) reasons.push(`no authenticated catalog codec${native.codecError ? `: ${native.codecError}` : ""}`);
+  return { ok: reasons.length === 0, reasons, codecs };
+}

@@ -4,7 +4,7 @@
 // disposable relay, which binds QUIC/UDP on the Framework's loopback (ssh forwards TCP only).
 const { chromium } = await import(`${process.env.PW || "/tmp/mjolnir-hang-pw"}/node_modules/playwright/index.mjs`);
 import fs from "node:fs";
-import { retiredAfter, trustPlan } from "./events.mjs";
+import { nativeVerdict, retiredAfter, trustPlan } from "./events.mjs";
 import crypto from "node:crypto";
 const [dir, mode = "product", versions = ""] = process.argv.slice(2);
 const addr = fs.readFileSync(dir + "/relay.txt", "utf8").trim().replace("127.0.0.1", "localhost");
@@ -34,7 +34,8 @@ const out = { mode, versions: versions || "default", browser: browser.version(),
 const requests = [];
 const sleep = (n) => new Promise((r) => setTimeout(r, n));
 async function open(role, token, extra = {}) {
-  const ctx = role === "pub" && firefoxBrowser ? await firefoxBrowser.newContext({ ignoreHTTPSErrors: true }) : await browser.newContext();
+  // Normal browser trust: no ignoreHTTPSErrors. WebTransport trust comes only from the pinned hash.
+  const ctx = role === "pub" && firefoxBrowser ? await firefoxBrowser.newContext() : await browser.newContext();
   const page = await ctx.newPage();
   page.on("request", (r) => requests.push({ url: r.url(), headers: r.headers(), body: r.postData() }));
   page.on("console", (m) => console.log(`${role}: ${m.text().replaceAll(token, "[TOKEN]")}`.slice(0, 400)));
@@ -79,16 +80,33 @@ try {
   if (mode.startsWith("i2")) out.publisherBrowser = `firefox ${firefoxBrowser.version()}`;
   if (mode === "i2native") {
     // I2 proof: the NATIVE reader (spike complete_cross, iroh-live H.264-only player) must decode the
-    // Firefox publication and report the codec from the decrypted catalog. Browser reception or the
-    // catalog alone does not count.
+    // Firefox publication and report a codec from the decrypted catalog. The result counts only if
+    // it is bound to this run's nonce and to this page's exact publication path and epoch.
+    const runId = process.env.E2EE_RUN_ID;
+    if (!runId) throw new Error("E2EE_RUN_ID (per-run nonce) is required for i2native");
+    const info = await pub.evaluate(() => window.info);
     const file = dir + "/native-read-browser.json";
-    const end = Date.now() + 90000;
-    while (!fs.existsSync(file) && Date.now() < end) await sleep(500);
-    const native = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { error: "no native result in 90 s" };
-    out.steps.native = native;
-    out.steps.emittedCodec = (native.manifest ?? []).filter((m) => String(m).startsWith("codec:"));
+    const end = Date.now() + Number(process.env.NATIVE_WAIT_MS || 90000);
+    let native;
+    let parseError;
+    while (Date.now() < end) {
+      if (fs.existsSync(file)) {
+        try {
+          native = JSON.parse(fs.readFileSync(file, "utf8"));
+          break;
+        } catch (e) {
+          parseError = String(e); // published atomically, so this should not happen; keep polling
+        }
+      }
+      await sleep(250);
+    }
+    const verdict = native ? nativeVerdict(native, { runId, path: info.path, epoch: info.epoch }) : { ok: false, reasons: [parseError ? `unparsable result: ${parseError}` : "no native result within the bound"] };
+    out.steps.native = native ?? null;
+    out.steps.verdict = verdict;
+    out.steps.publication = { path: String(info.path).replace(/[A-Za-z0-9_-]{22}/, "<opaque>"), epoch: info.epoch };
+    out.steps.emittedCodec = verdict.codecs ?? [];
     out.steps.publisherLogs = (await pub.evaluate(() => window.logs)).slice(-5);
-    ok = !native.error && native.decodedFrames >= 10 && out.steps.emittedCodec.length > 0;
+    ok = verdict.ok;
     throw Object.assign(new Error("i2native-done"), { done: true });
   }
   const info = await pub.evaluate(() => window.info);

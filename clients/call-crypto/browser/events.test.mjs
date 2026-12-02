@@ -45,3 +45,33 @@ test("trustPlan without requireNormal labels the bypass as a bypass, not pinning
   assert.match(p.label, /^BYPASS \(not certificate validation\)/);
   assert.deepEqual(p.args, ["--ignore-certificate-errors-spki-list=SPKI=", "--webtransport-developer-mode"]);
 });
+
+import { nativeVerdict } from "./events.mjs";
+const expect_ = { runId: "run-7f3a", path: "alice/OPAQUE/01a2-epoch", epoch: "01a2-epoch" };
+const good = { runId: "run-7f3a", path: "alice/OPAQUE/01a2-epoch", epoch: "01a2-epoch", decodedFrames: 20, codecs: ["codec:avc1.42e01f"], manifest: ["video"] };
+
+test("nativeVerdict accepts only a result bound to this run and publication with decode and codec", () => {
+  assert.deepEqual(nativeVerdict(good, expect_), { ok: true, reasons: [], codecs: ["codec:avc1.42e01f"] });
+});
+
+test("nativeVerdict refuses stale, foreign, errored, undecoded and codec-less results", () => {
+  const no = (patch, re) => {
+    const v = nativeVerdict({ ...good, ...patch }, expect_);
+    assert.equal(v.ok, false);
+    assert.ok(v.reasons.some((r) => re.test(r)), `${JSON.stringify(patch)} -> ${v.reasons}`);
+  };
+  no({ runId: "run-older" }, /not this run/);
+  no({ runId: undefined }, /not this run/);
+  no({ path: "not-alice/not-this-opaque/not-this-epoch" }, /not this publication/); // review probe
+  no({ epoch: "01a2-other" }, /epoch .* not this publication/);
+  no({ error: "timeout: no decoded frames in 60 s" }, /native error/);
+  no({ decodedFrames: 9 }, /decodedFrames 9 < 10/);
+  no({ decodedFrames: "20" }, /decodedFrames/);
+  no({ codecs: [] }, /no authenticated catalog codec/);
+  no({ codecs: ["codec:"] }, /no authenticated catalog codec/);
+  no({ codecs: undefined, manifest: ["codec:avc1.42001e"] }, /no authenticated catalog codec/); // codec only in manifest
+  no({ codecs: [], codecError: "catalog codec not read within the bound" }, /within the bound/);
+  assert.equal(nativeVerdict(null, expect_).ok, false);
+  assert.equal(nativeVerdict([good], expect_).ok, false);
+  assert.equal(nativeVerdict(good, { ...expect_, runId: "" }).ok, false);
+});

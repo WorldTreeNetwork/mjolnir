@@ -1,5 +1,18 @@
 # C2 normal-trust browser rerun and I2 native handoff — prep (2026-12-02)
 
+> **Superseded in part by mjolnir-rurh.9.9 (review c8de554b).**
+> - **Fixture closure:** see `spikes/fixture/README.md`. Both roots now use the
+>   materialized product carry tree 205fc771, with explicit locks and a
+>   metadata gate. The `git archive … native/.moq-carry` recipe and the
+>   "duplicate/carry risk" reading below are withdrawn.
+> - **Native codec result:** owned, bounded, preserved (`complete/native.rs`).
+> - **Run binding:** fresh run directory and nonce, owned-child checks, atomic
+>   results, exact path/epoch binding (`browser/lib.sh`, `i2-cross.sh`,
+>   `run.sh`, `nativeVerdict`).
+> - **Firefox trust:** `ignoreHTTPSErrors` removed.
+> - **Evidence:** `logs/c2-prep-r9.9.log`.
+
+
 Local preparation only. No Framework job, build, browser run, Nix or
 container. Evidence: `logs/c2-normal-trust-prep.log`. Accepted repairs
 (`c1361949`, review `b91e20b5`) are unchanged. The browser rerun uses the

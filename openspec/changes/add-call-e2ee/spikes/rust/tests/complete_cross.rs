@@ -14,6 +14,8 @@ use std::time::Duration;
 #[ignore = "local browser fixture only"]
 async fn cross() {
     let dir = std::env::var("E2EE_PRIVATE").unwrap();
+    // Every published file is bound to this run (mjolnir-rurh.9.9 R3); a missing id is a setup error.
+    let run_id = std::env::var("E2EE_RUN_ID").expect("E2EE_RUN_ID: the driver's per-run nonce");
     let r = start().await;
     let (router, id) = iroh_relay(&r).await;
     let lines = format!(
@@ -27,7 +29,10 @@ async fn cross() {
     let (node, link) = iroh_node(id, &room_token(&r.key, "r1", "nat", 3600)).await;
     let publisher = native::publish_native(&node, "nat", &label_credential([17; 32], 1, "nat"));
     std::fs::write(format!("{dir}/native-path.txt"), &publisher.path).unwrap();
-    std::fs::write(format!("{dir}/admission.txt"), lines).unwrap();
+    let admission = format!("{lines}{run_id}\n");
+    let partial = format!("{dir}/admission.txt.partial");
+    std::fs::write(&partial, admission).unwrap();
+    std::fs::rename(&partial, format!("{dir}/admission.txt")).unwrap(); // atomic: readers never see half
     println!("cross: native publishing at {}", publisher.path);
 
     let origin = moq_tokio::origin::spawn();
@@ -40,22 +45,23 @@ async fn cross() {
         .await
         .unwrap();
     let out = dir.clone();
+    let run = run_id.clone();
     tokio::spawn(async move {
         let cred = label_credential([17; 32], 1, "alice");
         let result = match native::discover(&mut routes, "alice", &cred, Duration::from_secs(900)).await {
-            None => serde_json::json!({"error": "no alice announcement"}),
+            None => serde_json::json!({"runId": run, "error": "no alice announcement"}),
             Some((path, epoch)) => {
                 println!("cross: native reader discovered {path}");
+                let epoch_text = epoch.to_string(); // read_and_play takes the epoch by value
                 match tokio::time::timeout(Duration::from_secs(60), native::read_and_play(&table, &path, &cred, epoch, 20)).await {
-                    Ok(Ok(p)) => serde_json::json!({"path": path, "manifest": p.manifest, "decodedFrames": p.decoded_frames,
-                        "distinctPixels": p.distinct_pixels, "audioSamples": p.audio_samples, "peak": p.peak}),
-                    Ok(Err(e)) => serde_json::json!({"path": path, "error": format!("{e:#}")}),
-                    Err(_) => serde_json::json!({"path": path, "error": "timeout: no decoded frames in 60 s"}),
+                    Ok(Ok(p)) => native::playback_json(&p, &path, &epoch_text, &run),
+                    Ok(Err(e)) => serde_json::json!({"runId": run, "path": path, "epoch": epoch_text, "error": format!("{e:#}")}),
+                    Err(_) => serde_json::json!({"runId": run, "path": path, "epoch": epoch_text, "error": "timeout: no decoded frames in 60 s"}),
                 }
             }
         };
         println!("cross: NATIVE READS BROWSER {result}");
-        std::fs::write(format!("{out}/native-read-browser.json"), result.to_string()).unwrap();
+        native::publish_json(std::path::Path::new(&format!("{out}/native-read-browser.json")), &result).unwrap();
     });
     while !std::path::Path::new(&format!("{dir}/stop")).exists() {
         tokio::time::sleep(Duration::from_millis(200)).await;

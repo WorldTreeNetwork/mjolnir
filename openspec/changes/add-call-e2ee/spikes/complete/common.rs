@@ -53,7 +53,11 @@ pub async fn start() -> Running {
     config.web.ws = false;
     if let Ok(dir) = std::env::var("E2EE_PRIVATE") {
         config.quic.keylog = Some(PathBuf::from(&dir).join("relay.keys"));
-        std::fs::copy(&config.listen.tls.cert[0], PathBuf::from(&dir).join("relay.pem")).ok();
+        // The browser pins THIS cert: a failed copy must not leave an older relay.pem in place.
+        let pem = PathBuf::from(&dir).join("relay.pem");
+        let partial = PathBuf::from(&dir).join("relay.pem.partial");
+        std::fs::copy(&config.listen.tls.cert[0], &partial).expect("copy relay cert for the browser");
+        std::fs::rename(&partial, &pem).expect("publish relay cert for the browser");
     }
     if lite07() {
         config.listen.version = versions();

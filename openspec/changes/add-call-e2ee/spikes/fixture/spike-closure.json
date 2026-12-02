@@ -1,0 +1,11 @@
+{
+ "root": "openspec/changes/add-call-e2ee/spikes/rust",
+ "features": "native-media",
+ "ok": false,
+ "command": "cargo metadata --locked --offline --format-version 1 --features native-media",
+ "lock_sha256": "5670baa589a720a17971596cca10e85b8d1cd7021497ed93e1363adf3fe16714",
+ "manifest_sha256": "b6395e603df2bdc6f82dd2e93ac32ebabeaf26b5b408a6c1a6fa06737cc49ffb",
+ "errors": [
+  "cargo metadata exit 101:   attempting to make an HTTP request, but --offline was specified"
+ ]
+}

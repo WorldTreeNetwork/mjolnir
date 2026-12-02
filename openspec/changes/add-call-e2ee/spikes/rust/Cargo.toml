@@ -33,3 +33,35 @@ serde_json = "1"
 
 [features]
 native-media = ["iroh-live/media"]
+
+[patch."https://github.com/moq-dev/moq"]
+# C2/I2 fixture closure (mjolnir-rurh.9.9, parent decision R1): every shared MoQ identity resolves
+# to the reviewed product carry tree 205fc771098e7e2a73aac400d9466a9f7c6adf61, materialized at
+# native/.moq-carry by native/mjolnir_relay/moq-carry.sh (base 4a6f522 + runtime.patch +
+# runtime-setup-account.patch). moq-e2ee is taken from the same tree so no git-source moq crate
+# mixes in; moq-webrtc is the vendored crate. No product pin changes.
+hang = { path = "../../../../../native/.moq-carry/rs/hang" }
+kio = { path = "../../../../../native/.moq-carry/rs/kio" }
+kio-macros = { path = "../../../../../native/.moq-carry/rs/kio/macros" }
+moq-auth = { path = "../../../../../native/.moq-carry/rs/moq-auth" }
+moq-congestion = { path = "../../../../../native/.moq-carry/rs/moq-congestion" }
+moq-crypto = { path = "../../../../../native/.moq-carry/rs/moq-crypto" }
+moq-e2ee = { path = "../../../../../native/.moq-carry/rs/moq-e2ee" }
+moq-json = { path = "../../../../../native/.moq-carry/rs/moq-json" }
+moq-loc = { path = "../../../../../native/.moq-carry/rs/moq-loc" }
+moq-msf = { path = "../../../../../native/.moq-carry/rs/moq-msf" }
+moq-mux = { path = "../../../../../native/.moq-carry/rs/moq-mux" }
+moq-net = { path = "../../../../../native/.moq-carry/rs/moq-net" }
+moq-pattern = { path = "../../../../../native/.moq-carry/rs/moq-pattern" }
+moq-quic = { path = "../../../../../native/.moq-carry/rs/moq-quic" }
+moq-relay = { path = "../../../../../native/.moq-carry/rs/moq-relay" }
+moq-sock = { path = "../../../../../native/.moq-carry/rs/moq-sock" }
+moq-stats = { path = "../../../../../native/.moq-carry/rs/moq-stats" }
+moq-tokio = { path = "../../../../../native/.moq-carry/rs/moq-tokio" }
+moq-uring = { path = "../../../../../native/.moq-carry/rs/moq-uring" }
+qmux = { path = "../../../../../native/.moq-carry/rs/qmux" }
+# moq-audio/moq-video: MoQ crates iroh-live's native-media crates pull from the same repo (not in the
+# product carry's 19 names); patched to the same tree so no git-source moq identity remains.
+moq-audio = { path = "../../../../../native/.moq-carry/rs/moq-audio" }
+moq-video = { path = "../../../../../native/.moq-carry/rs/moq-video" }
+moq-webrtc = { path = "../../../../../native/vendor/moq-webrtc" }

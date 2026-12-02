@@ -1,0 +1,46 @@
+# mjolnir-rurh.9.9 source-prep evidence 2026-12-02T11:16:03Z (Mac; no compiler, browser, Framework or fetch)
+## R1 carry materialization: byte-identical copy of native/mjolnir_relay/{moq-carry.sh,Cargo.lock,carry/} in a scratch mirror, MOQ_GIT=<local pinned moq checkout>
+APPLIED base=4a6f522483168ace392718d68b58a402533c897d tree=414417c3c6e3499ff972e57ca99579f5d074ba0a runtime=0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070
+MOQ_CARRY_ACCEPTED_TREE=414417c3c6e3499ff972e57ca99579f5d074ba0a MOQ_CARRY_SUCCESSOR_TREE=205fc771098e7e2a73aac400d9466a9f7c6adf61
+MOQ_CARRY_TREE=205fc771098e7e2a73aac400d9466a9f7c6adf61
+## R1 gate (inspect-closure.py; cargo 1.96.0 metadata --locked --offline)
+harness ok= True features= '' lock= 93754fa098c61e24b4cf37f06e1dfa40e761245dee73e9982eda8fccb9693efb manifest= e79756f018d747b077f63a05f469f61a7c278c4ddff92b68dc6aa8bcaecafc44
+  selected: {'hang': ['native/.moq-carry/rs/hang'], 'kio': ['native/.moq-carry/rs/kio'], 'kio-macros': ['native/.moq-carry/rs/kio/macros'], 'moq-auth': ['native/.moq-carry/rs/moq-auth'], 'moq-congestion': ['native/.moq-carry/rs/moq-congestion'], 'moq-crypto': ['native/.moq-carry/rs/moq-crypto'], 'moq-e2ee': ['native/.moq-carry/rs/moq-e2ee'], 'moq-json': ['native/.moq-carry/rs/moq-json'], 'moq-loc': ['native/.moq-carry/rs/moq-loc'], 'moq-msf': ['native/.moq-carry/rs/moq-msf'], 'moq-mux': ['native/.moq-carry/rs/moq-mux'], 'moq-net': ['native/.moq-carry/rs/moq-net'], 'moq-pattern': ['native/.moq-carry/rs/moq-pattern'], 'moq-quic': ['native/.moq-carry/rs/moq-quic'], 'moq-relay': ['native/.moq-carry/rs/moq-relay'], 'moq-sock': ['native/.moq-carry/rs/moq-sock'], 'moq-stats': ['native/.moq-carry/rs/moq-stats'], 'moq-tokio': ['native/.moq-carry/rs/moq-tokio'], 'moq-uring': ['native/.moq-carry/rs/moq-uring'], 'qmux': ['native/.moq-carry/rs/qmux'], 'moq-webrtc': ['native/vendor/moq-webrtc']} count 631 iroh-live ['git+https://github.com/n0-computer/iroh-live?rev=747b1bd#747b1bd0567d2f6b019a89633c04e6561ccac460'] api 6
+spike ok= False features= 'native-media' lock= 5670baa589a720a17971596cca10e85b8d1cd7021497ed93e1363adf3fe16714 manifest= b6395e603df2bdc6f82dd2e93ac32ebabeaf26b5b408a6c1a6fa06737cc49ffb
+  STOP: ['cargo metadata exit 101:   attempting to make an HTTP request, but --offline was specified']
+spike: only missing cached crate of 737 locked: safe_arch-1.2.0 (checksum 42c6efa15875e6ecb39ca61fb0b0c1a40b84fac5a5ffe71eef7d1000c8eb3f5f, already in the previous lock); not fetched
+## R2 native.rs codec contract: source only (not compiled; needs the parent's build grant): catalog_codecs, settle_codecs(bound), AbortOnDrop, playback_json, publish_json + 4 #[cfg(test)] rows
+## R3 browser-free probes
+### node --test browser/events.test.mjs
+✔ retire requires a new end for the active epoch, not reconnect history (0.45525ms)
+✔ trustPlan pins a current <=14-day localhost/IP cert with no bypass flags (1.334792ms)
+✔ trustPlan refuses, under requireNormal, every non-pinnable cert (never a silent bypass) (0.326417ms)
+✔ trustPlan without requireNormal labels the bypass as a bypass, not pinning (0.500375ms)
+✔ nativeVerdict accepts only a result bound to this run and publication with decode and codec (0.203375ms)
+✔ nativeVerdict refuses stale, foreign, errored, undecoded and codec-less results (0.28925ms)
+ℹ pass 6
+ℹ fail 0
+### browser/runner.test.sh (real i2-cross.sh + drive.mjs; mocked fixture, page server, Playwright)
+PASS honest (exit 0) "reasons":[]
+PASS stale-run-result (exit 1) "reasons":["runId \"old-run\" is not this run"]
+PASS foreign-publication (exit 1) "reasons":["path \"not-alice/x/y\" is not this publication"]
+PASS codec-missing (exit 1) "reasons":["no authenticated catalog codec"]
+PASS partial-json (exit 1) "reasons":["unparsable result: SyntaxError: Unexpected end of JSON input"]
+PASS no-result (exit 1) "reasons":["no native result within the bound"]
+PASS fixture-dies-early (exit 1) FAIL: cross exited before writing admission.txt
+PASS fixture-bad-exit (exit 1) FAIL: cross exited with status 3
+PASS admission-not-this-run (exit 1) FAIL: admission.txt is not bound to this run
+PASS wrong-page-server (exit 1) FAIL: vite did not serve the C2 page at http://127.0.0.1:18997/index.html within 60 s
+PASS port-already-used (exit 1) FAIL: port 18997 already in use
+runner probes: 11 pass, 0 fail
+### reviewer probe reviews/2026-12-02-c2-prep-result-probe.py against the repaired driver
+wrong native identity / pre-existing JSON: exit 1
+AssertionError
+(its pre-existing wrong-identity result is now refused: exit 1, earliest at the missing run nonce; runner.test.sh covers the binding checks with a valid nonce)
+## syntax
+drive.mjs ok
+lib.sh ok
+run.sh ok
+i2-cross.sh ok
+runner.test.sh ok
+ignoreHTTPSErrors occurrences (comment only): 1
