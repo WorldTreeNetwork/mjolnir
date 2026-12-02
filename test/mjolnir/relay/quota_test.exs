@@ -91,6 +91,16 @@ defmodule Mjolnir.Relay.QuotaTest do
 
     assert Quota.parse(Map.put(base, "MJOLNIR_RELAY_MAX_OWNERS", "4097")) ==
              {:error, 503, "relay_unavailable"}
+
+    # Parity with the relay's `owner_cap` (`oops` fails closed there): a
+    # non-integer owner cap is refused on both mint phases.
+    owner_book = Map.put(base, "MJOLNIR_RELAY_LIMITS_PHASE", "owner_book")
+
+    for env <- [base, owner_book], value <- ["oops", "", "1.5", "4096x", "-1", "0x10"] do
+      assert Quota.config(Map.put(env, "MJOLNIR_RELAY_MAX_OWNERS", value)) ==
+               {:error, 503, "relay_unavailable"},
+             "#{env["MJOLNIR_RELAY_LIMITS_PHASE"]} MAX_OWNERS=#{inspect(value)}"
+    end
   end
 
   test "success, attempt, and inflight are taken together and refunded once" do

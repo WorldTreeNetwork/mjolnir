@@ -208,8 +208,147 @@ defmodule Mjolnir.API.RelayMintRouterTest do
     end
   end
 
+  # -- owner_book through the real route (final-status missing rows 2 and 3) --
+
+  defp owner_book_env(ctx, per_min) do
+    File.write!(Path.join(ctx.dir, "relay.env"), """
+    MJOLNIR_RELAY_ENABLED=true
+    MJOLNIR_RELAY_HOST=relay.test
+    MJOLNIR_RELAY_TOKEN_MAX_TTL=3600
+    MJOLNIR_RELAY_LIMITS=true
+    MJOLNIR_RELAY_LIMITS_PHASE=owner_book
+    MJOLNIR_RELAY_MINT_PER_MIN=#{per_min}
+    MJOLNIR_RELAY_MINT_FAIL_PER_MIN=60
+    MJOLNIR_RELAY_MINT_FAIL_BURST=10
+    MJOLNIR_RELAY_MINT_INFLIGHT=4
+    MJOLNIR_RELAY_MINT_INFLIGHT_GLOBAL=32
+    MJOLNIR_RELAY_MAX_OWNERS=4096
+    MJOLNIR_RELAY_MAX_SESSIONS=64
+    MJOLNIR_RELAY_MAX_PULLS=48
+    MJOLNIR_RELAY_INGRESS_BPS=32000000
+    MJOLNIR_RELAY_EGRESS_BPS=64000000
+    MJOLNIR_RELAY_BURST_MS=2000
+    MJOLNIR_RELAY_ROOM_BREAKOUT=64
+    """)
+  end
+
+  defp fresh_owner, do: Mjolnir.Deploy.Owner.encode(:crypto.strong_rand_bytes(32))
+
+  defp mint(ctx, token, room) do
+    authed(ctx, token, "/api/relay/rooms/#{room}/participants/alice/token", %{})
+    |> Router.call(@opts)
+  end
+
+  test "owner_book on the real route: per-minute successes, then 429 mint_limited; another owner still mints",
+       ctx do
+    owner_book_env(ctx, 3)
+    a = %{ctx | owner: fresh_owner()}
+    token_a = user_token(a)
+    b_token = user_token_for(a, fresh_owner())
+
+    {{results, tokens}, log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        results = for room <- ~w(r1 r2 r3 r4), do: mint(a, token_a, room)
+        other = mint(a, b_token, "r1")
+
+        tokens =
+          for conn <- [other | results],
+              conn.status == 200,
+              do: Jason.decode!(conn.resp_body)["token"]
+
+        {results ++ [other], tokens}
+      end)
+
+    assert Enum.map(results, & &1.status) == [200, 200, 200, 429, 200]
+    assert Jason.decode!(Enum.at(results, 3).resp_body) == %{"error" => "mint_limited"}
+    assert length(tokens) == 4 and Enum.all?(tokens, &is_binary/1)
+    # No signing token reaches the log.
+    refute Enum.any?(tokens, &String.contains?(log, &1))
+  end
+
+  test "owner_book on the real route: the mint export snapshot carries those cumulatives",
+       ctx do
+    owner_book_env(ctx, 2)
+    a = %{ctx | owner: fresh_owner()}
+    other = fresh_owner()
+    token_a = user_token(a)
+    b_token = user_token_for(a, other)
+
+    # One exporter per Quota: pause the application's own while ours runs.
+    if Process.whereis(Mjolnir.Supervisor) && Process.whereis(Mjolnir.Relay.QuotaExport) do
+      :ok = Supervisor.terminate_child(Mjolnir.Supervisor, Mjolnir.Relay.QuotaExport)
+      on_exit(fn -> Supervisor.restart_child(Mjolnir.Supervisor, Mjolnir.Relay.QuotaExport) end)
+    end
+
+    {tokens, log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        conns = for room <- ~w(r1 r2 r3), do: mint(a, token_a, room)
+        conns = conns ++ [mint(a, b_token, "r1")]
+        assert Enum.map(conns, & &1.status) == [200, 200, 429, 200]
+        for conn <- conns, conn.status == 200, do: Jason.decode!(conn.resp_body)["token"]
+      end)
+
+    agent = start_supervised!({Agent, fn -> [] end})
+    u = System.unique_integer([:positive])
+    state_dir = Path.join(ctx.dir, "state") |> tap(&File.mkdir_p!/1)
+
+    {:ok, ex} =
+      Mjolnir.Relay.QuotaExport.start_link(
+        name: :"route_export_#{u}",
+        quota: Mjolnir.Relay.Quota,
+        names: %{build: :"rb_#{u}", io: :"ri_#{u}", out: :"ro_#{u}"},
+        env_path: Path.join(ctx.dir, "relay.env"),
+        state_dir: state_dir,
+        period: :manual,
+        final_deadline: 1,
+        sink: {:fun, fn line -> Agent.update(agent, &[line | &1]) end}
+      )
+
+    Process.unlink(ex)
+    on_exit(fn -> if Process.alive?(ex), do: GenServer.stop(ex, :normal) end)
+    :ok = Mjolnir.Relay.QuotaExport.tick(ex)
+    assert %{sent: 1} = Mjolnir.Relay.QuotaExport.settle(ex, 10_000)
+    lines = agent |> Agent.get(& &1) |> Enum.reverse()
+
+    {:ok, snapshot, _} =
+      Enum.reduce(lines, {:ok, nil, Mjolnir.Relay.QuotaExport.Assembler.new()}, fn raw,
+                                                                                   {_, _, acc} ->
+        Mjolnir.Relay.QuotaExport.Assembler.feed(acc, String.trim_trailing(raw, "\n"))
+      end)
+
+    row = Enum.find(snapshot.owners, &(&1["owner"] == a.owner))
+
+    assert Map.take(row, ~w(admitted ok failed cancelled refused_limited inflight)) ==
+             %{
+               "admitted" => 2,
+               "ok" => 2,
+               "failed" => 0,
+               "cancelled" => 0,
+               "refused_limited" => 1,
+               "inflight" => 0
+             }
+
+    assert %{"admitted" => 1, "ok" => 1} = Enum.find(snapshot.owners, &(&1["owner"] == other))
+    assert snapshot.complete["per_min"] == 2
+    # No signing token in the export or the log.
+    exported = Enum.join(lines)
+    refute Enum.any?(tokens, &(String.contains?(exported, &1) or String.contains?(log, &1)))
+  end
+
+  # A second user on the same issuer key and JWKS strategy.
+  defp user_token_for(_ctx, sub) do
+    issuer = Process.get(:relay_router_issuer)
+
+    Joken.generate_and_sign!(
+      %{},
+      %{"iss" => @issuer, "sub" => sub, "exp" => Joken.current_time() + 600},
+      Joken.Signer.create("ES256", elem(JOSE.JWK.to_map(issuer), 1), %{"kid" => "A"})
+    )
+  end
+
   defp user_token(ctx) do
     {private, public} = issuer_key()
+    Process.put(:relay_router_issuer, private)
     opts = JwksStrategy.init_opts(issuer: @issuer, auth_dir: ctx.dir)
     assert {:ok, _} = JwksCache.persist(%{"keys" => [public]}, opts)
 

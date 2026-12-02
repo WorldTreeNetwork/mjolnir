@@ -69,7 +69,12 @@ struct Harness {
 
 impl Harness {
     async fn start(limits: mjolnir_relay::Limits) -> Self {
-        let Enforcement::Book(enforcer) = Enforcement::from_limits(&limits) else {
+        Self::start_with_generation(limits, 1).await
+    }
+
+    /// As `main` does: the export generation comes from the state directory.
+    async fn start_with_generation(limits: mjolnir_relay::Limits, generation: u64) -> Self {
+        let Enforcement::Book(enforcer) = Enforcement::from_limits_with_generation(&limits, generation) else {
             panic!("owner_book limits did not start a book");
         };
         moq_relay::set_lite06_only(true);
@@ -650,4 +655,109 @@ async fn cancelled_reader_resolves_every_egress_byte_once() {
     assert_eq!(view.totals.terminally_released, root.egress.released);
     assert_eq!(view.totals.parked_debt, root.egress.parked);
     h.stop().await;
+}
+
+// -- Relay restart after traffic (final-status missing row 4) ---------------
+//
+// Each relay life is a separate OS process (this test binary re-executed with
+// `RESTART_CHILD`), with the product wiring above and the production
+// generation source: `next_process_generation(state_dir)`, then
+// `Enforcement::from_limits_with_generation`, as `main` does. The first life
+// carries a known N for owner A and exits without a clean shutdown; the second
+// starts on the same state directory, carries M for the same owner, and
+// exports. Nothing of the first life may appear in the second's snapshot.
+
+const RESTART_CHILD: &str = "MJ_OWNER_BOOK_RESTART_CHILD";
+const RESTART_TEST: &str = "relay_restart_after_traffic_exports_a_new_generation_and_only_its_own_totals";
+
+fn restart_child(dir: &str, bytes: usize) -> ! {
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
+    runtime.block_on(async move {
+        let generation = mjolnir_relay::export::next_process_generation(std::path::Path::new(dir)).unwrap();
+        let h = Harness::start_with_generation(book_limits(&[]), generation).await;
+        let a = 0x33;
+        let (mut track, origin) = Track::new("restart");
+        let _pub = h.web(a, "moq-lite-06", Some(&origin), None).await.expect("publisher");
+        let reader = moq_tokio::origin::spawn();
+        let follow = reader.consume();
+        let _read = h.web(a, "moq-lite-06", None, Some(reader)).await.expect("reader");
+        let mut groups = subscribe(follow, "restart").await;
+        track.write(&vec![0x5A; bytes]);
+        assert_eq!(next_frame(&mut groups, Duration::from_secs(8)).await.unwrap(), vec![0x5A; bytes]);
+        let root = format!("t/{}", owner(a));
+        let settled = until(Duration::from_secs(8), || {
+            let r = h.root(a);
+            r.ingress.settled == bytes as u64 && r.egress.settled == bytes as u64
+        })
+        .await;
+        assert!(settled, "root {:?}", h.root(a));
+        let snapshot = mjolnir_relay::export::construct(h.enforcer.book(), 1, 0).expect("snapshot");
+        let mut assembler = mjolnir_relay::export::Assembler::default();
+        let whole = snapshot.lines().filter_map(|line| assembler.push(line).expect("valid")).last().expect("whole");
+        let summary = whole.owners().find(|o| o.owner == owner(a)).expect("owner");
+        let room = whole.rooms().find(|r| r.root == root).expect("room");
+        eprintln!(
+            "RESTART_LIFE generation={} owners={} settled={} ingress={} egress={}",
+            whole.process_generation,
+            whole.owners().count(),
+            summary.settled,
+            room.ingress[0],
+            room.egress[0]
+        );
+    });
+    // No clean shutdown: the process just ends, as a crash or kill would.
+    std::process::exit(0);
+}
+
+fn restart_life(dir: &std::path::Path, bytes: usize) -> [u64; 5] {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_TEST, "--nocapture", "--test-threads=1"])
+        .env(RESTART_CHILD, format!("{}:{bytes}", dir.display()))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > Duration::from_secs(60) {
+            let _ = child.kill();
+            panic!("relay life did not finish");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut err = String::new();
+    std::io::Read::read_to_string(child.stderr.as_mut().unwrap(), &mut err).unwrap();
+    assert!(status.success(), "relay life failed: {err}");
+    let line = err.lines().find(|l| l.starts_with("RESTART_LIFE ")).unwrap_or_else(|| panic!("no result: {err}"));
+    let mut values = line.split_whitespace().skip(1).map(|kv| kv.split_once('=').unwrap().1.parse::<u64>().unwrap());
+    std::array::from_fn(|_| values.next().unwrap())
+}
+
+#[test]
+fn relay_restart_after_traffic_exports_a_new_generation_and_only_its_own_totals() {
+    if let Ok(spec) = std::env::var(RESTART_CHILD) {
+        let (dir, bytes) = spec.rsplit_once(':').unwrap();
+        restart_child(dir, bytes.parse().unwrap());
+    }
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    const N: usize = 48;
+    const M: usize = 7;
+    // [generation, owners, settled, ingress, egress]
+    let first = restart_life(state.path(), N);
+    let record = std::fs::read_to_string(state.path().join("owner-book-generation")).unwrap();
+    assert_eq!(record.trim(), first[0].to_string(), "persisted generation of the first life");
+    assert_eq!(first[1..], [1, 2 * N as u64, N as u64, N as u64], "first life carried N");
+
+    let second = restart_life(state.path(), M);
+    let record = std::fs::read_to_string(state.path().join("owner-book-generation")).unwrap();
+    assert_eq!(record.trim(), second[0].to_string(), "persisted generation of the second life");
+    assert!(second[0] > first[0], "restart did not advance the generation: {first:?} then {second:?}");
+    eprintln!("RESTART first={first:?} second={second:?} (generation, owners, settled, ingress, egress)");
+    // Only the second life's own bytes: totals restarted from zero and no
+    // receipt of the first life was replayed into the new book.
+    assert_eq!(second[1..], [1, 2 * M as u64, M as u64, M as u64], "second life {second:?}");
 }
