@@ -119,3 +119,14 @@ unit; C3–C5/native packaging and deployment remain their own gates.
 ## C2 prep (2026-12-02)
 
 Frame-index hook resolved as a public-API subscriber/group tap with zero `@internal` calls (`spikes/complete/c2-brief.md`, `c2-index-tap.ts`, `logs/c2-index-tap.log`: indices preserved, resumed 2..4, renumber → authentication failure). N1 enforced in the manifest reader. N2 null-timescale window 0 is a recommended contract sentence awaiting fresh advise. Codec policy waits for I2. No bridge code yet.
+
+## C2 architecture review of 4c77a78a (2026-12-02)
+
+Fresh reader SEND-BACK: `reviews/2026-12-02-c2-architecture-advise.md`.
+Follow-up is tracked in `mjolnir-rurh.9.5`: specify per-group owned/bounded read
+transactions and cancellation/pin guards; paste the null-timescale zero-window
+exception into the spec/D6/ADR; carry the review's N1 and implementation tests.
+The independent overlap probe shows shared subscriber tap contamination (frame 0
+reported as index 2). The public-wrapper approach remains viable once specified.
+C1 acceptance is unchanged. I2 is a separate codec-policy gate, not a prerequisite
+for accepting a codec-agnostic bridge contract. Whole-C2 integration remains owed.
