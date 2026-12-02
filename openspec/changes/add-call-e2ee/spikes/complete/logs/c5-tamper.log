@@ -1,0 +1,16 @@
+# C5 narrow rows 2026-12-02T11:04:22Z bun 1.3.14; pinned moq 4a6f522 (verified lock)
+pinned-deps: verified 1379 files against lock (pin 4a6f522483168ace392718d68b58a402533c897d)
+## c5-tamper.pinned.test.ts (product bridges, real pinned crypto)
+ 5 pass
+ 0 fail
+## mutant (scratch copy only): OwnedGroup.read returns a frame on authentication failure (timestamp valid for the track scale)
+T1 natural wrong-kid refusal: pass (no transport is reached; unaffected by construction)
+T2 kid-1 POSITIVE CONTROL: pass (no authentication failure occurs)
+T2 wrong kid 2: KILLED (never reaches probe_failed: the mutant reports acceptance; 45 s guard exit 124)
+T3 high media group: KILLED (AssertionError: unauthenticated high group never advances the mark)
+T4 high manifest group: KILLED (never reaches track_failed on the manifest; 45 s guard exit 124)
+## pinned JS shared vectors (staged: verified node_modules + git show 4a6f522:drafts/moq-e2ee-01-wip.json sha256 b3327368...)
+ 7 pass
+ 0 fail
+ 182 expect() calls
+tsc 6.0.3 strict clients/call-crypto/*.ts: 0
