@@ -1,0 +1,51 @@
+START 2026-12-02T11:14:04Z
+DEADLINE_VIRTIOFSD_S 30
+LABEL reconstructed; original container 8d8e48842f73 was removed
+--- pid1 context ---
+bash /opt/ci-virtiofsd-trace.sh 
+Name:	bash
+Uid:	0	0	0	0
+Gid:	0	0	0	0
+CapInh:	0000000000000000
+CapPrm:	00000000a80425fb
+CapEff:	00000000a80425fb
+CapBnd:	00000000a80425fb
+CapAmb:	0000000000000000
+NoNewPrivs:	0
+Seccomp:	2
+--- uid_map ---
+         0          0 4294967295
+--- gid_map ---
+         0          0 4294967295
+--- ns ---
+total 0
+lrwxrwxrwx 1 root root 0 Dec  2 11:14 cgroup -> cgroup:[4026532969]
+lrwxrwxrwx 1 root root 0 Dec  2 11:14 ipc -> ipc:[4026532967]
+lrwxrwxrwx 1 root root 0 Dec  2 11:14 mnt -> mnt:[4026532965]
+lrwxrwxrwx 1 root root 0 Dec  2 11:14 net -> net:[4026532970]
+lrwxrwxrwx 1 root root 0 Dec  2 11:14 pid -> pid:[4026532968]
+lrwxrwxrwx 1 root root 0 Dec  2 11:14 pid_for_children -> pid:[4026532968]
+lrwxrwxrwx 1 root root 0 Dec  2 11:14 time -> time:[4026533216]
+lrwxrwxrwx 1 root root 0 Dec  2 11:14 time_for_children -> time:[4026533216]
+lrwxrwxrwx 1 root root 0 Dec  2 11:14 user -> user:[4026531837]
+lrwxrwxrwx 1 root root 0 Dec  2 11:14 uts -> uts:[4026532966]
+debconf: delaying package configuration, since apt-utils is not installed
+Selecting previously unselected package libunwind8:amd64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4381 files and directories currently installed.)
+Preparing to unpack .../libunwind8_1.6.2-3build1.1_amd64.deb ...
+Unpacking libunwind8:amd64 (1.6.2-3build1.1) ...
+Selecting previously unselected package strace.
+Preparing to unpack .../strace_6.8-0ubuntu2_amd64.deb ...
+Unpacking strace (6.8-0ubuntu2) ...
+Setting up libunwind8:amd64 (1.6.2-3build1.1) ...
+Setting up strace (6.8-0ubuntu2) ...
+Processing triggers for libc-bin (2.39-0ubuntu8.9) ...
+[2026-12-02T11:14:06Z WARN  virtiofsd::limits] Failure when trying to set the limit to 1000000, the hard limit (524288) of open file descriptors is used instead.
+[2026-12-02T11:14:06Z ERROR virtiofsd] can't apply the child capabilities: failed to sync capabilities with the kernel
+VIRTIOFSD_WAIT_STATUS 1
+SOCKET_EXISTS
+total 4
+srwx------ 1 root root 0 Dec  2 11:14 nix-store
+-rw------- 1 root root 4 Dec  2 11:14 nix-store.pid
+3342 /opt/out/strace.txt
+END 2026-12-02T11:14:06Z
