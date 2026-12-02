@@ -1,0 +1,11 @@
+bun test v1.3.14 (0d9b296a)
+
+clients/call-crypto/c2-review.pinned.test.ts:
+W5 max copies 32, max tasks 35
+(pass) W5 (P1 inverse) track replacement behind a held seal: unsettled copies stay at the cap across pumps [2835.16ms]
+(pass) W5b retire while replaced copies are still draining: no new seal, all permits and tasks settle [440.28ms]
+
+ 2 pass
+ 18 filtered out
+ 0 fail
+Ran 2 tests across 1 file. [3.33s]

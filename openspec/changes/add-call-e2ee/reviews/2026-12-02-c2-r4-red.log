@@ -1,0 +1,46 @@
+bun test v1.3.14 (0d9b296a)
+
+../../../../../private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c2-r4-review-6kw5_x4c/c2-review.pinned.test.ts:
+716 |       await until(() => b.snapshot.has("video"), "relisted");
+717 |       maxCopies = Math.max(maxCopies, b.load.copies);
+718 |       maxTasks = Math.max(maxTasks, b.load.tasks);
+719 |       assert.ok(b.load.copies <= cap, `copies ${b.load.copies} at ${i}`);
+720 |       // copies + current pump loop + listing + at most one manifest write (+1 replaced pump ending)
+721 |       assert.ok(b.load.tasks <= cap + 4, `tasks ${b.load.tasks} at ${i}`);
+                   ^
+AssertionError: tasks 37 at 33
+ generatedMessage: false,
+     actual: false,
+   expected: true,
+   operator: "==",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c2-r4-review-6kw5_x4c/c2-review.pinned.test.ts:721:14
+      at countingCrypto (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c2-r4-review-6kw5_x4c/c2-review.pinned.test.ts:52:15)
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c2-r4-review-6kw5_x4c/c2-review.pinned.test.ts:706:9
+      at processTicksAndRejections (native:7:39)
+(fail) W5 (P1 inverse) track replacement behind a held seal: unsettled copies stay at the cap across pumps [1114.41ms]
+756 |       w.plain.broadcast.removeTrack("video");
+757 |       await until(() => !b.snapshot.has("video"), "removed");
+758 |       w.local.video = w.plain.broadcast.createTrack("video", { timescale: Time.Timescale.MILLI });
+759 |       await until(() => b.snapshot.has("video"), "relisted");
+760 |     }
+761 |     assert.ok(b.load.copies >= 1, JSON.stringify(b.load)); // all draining
+                 ^
+AssertionError: {"names":1,"copies":0,"tasks":13}
+ generatedMessage: false,
+     actual: false,
+   expected: true,
+   operator: "==",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c2-r4-review-6kw5_x4c/c2-review.pinned.test.ts:761:12
+      at countingCrypto (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c2-r4-review-6kw5_x4c/c2-review.pinned.test.ts:52:15)
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c2-r4-review-6kw5_x4c/c2-review.pinned.test.ts:749:9
+      at processTicksAndRejections (native:7:39)
+(fail) W5b retire while replaced copies are still draining: no new seal, all permits and tasks settle [380.98ms]
+
+ 0 pass
+ 18 filtered out
+ 2 fail
+Ran 2 tests across 1 file. [1.55s]

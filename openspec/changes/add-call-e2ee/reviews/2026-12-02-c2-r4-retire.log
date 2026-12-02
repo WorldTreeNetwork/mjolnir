@@ -1,0 +1,9 @@
+bun test v1.3.14 (0d9b296a)
+
+openspec/changes/add-call-e2ee/reviews/2026-12-02-c2-r4-retire-probe.ts:
+R5: 32 detached copies charged while retire waits; release joins to 0 tasks/copies; seals remain 2
+(pass) R5 retirement waits for actual held writes from detached pumps [2805.99ms]
+
+ 1 pass
+ 0 fail
+Ran 1 test across 1 file. [2.86s]

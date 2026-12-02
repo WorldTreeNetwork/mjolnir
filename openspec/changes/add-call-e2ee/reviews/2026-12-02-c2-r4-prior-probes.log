@@ -1,0 +1,31 @@
+bun test v1.3.14 (0d9b296a)
+
+openspec/changes/add-call-e2ee/reviews/2026-12-02-c2-r3-probes.ts:
+P1 after 80 replacements {"names":1,"copies":32,"active":0,"tasks":35} started seals 2
+22 |    await until(()=>!b.snapshot.has('video'),'removed');
+23 |    w.local.video=w.plain.broadcast.createTrack('video',{timescale:Time.Timescale.MILLI});
+24 |    await until(()=>b.snapshot.has('video'),'relisted');
+25 |   }
+26 |   console.log('P1 after 80 replacements',JSON.stringify(b.load),'started seals',seals);
+27 |   assert.ok(b.load.tasks>=80);assert.equal(b.load.copies,0);
+              ^
+AssertionError: false == true
+ generatedMessage: true,
+     actual: false,
+   expected: true,
+   operator: "==",
+       code: "ERR_ASSERTION"
+
+      at /Users/dukejones/work/IdentiKey/mjolnir/openspec/changes/add-call-e2ee/reviews/2026-12-02-c2-r3-probes.ts:27:10
+      at processTicksAndRejections (native:7:39)
+(fail) P1 replaced publisher pumps hide draining writes and bypass the per-track cap [2368.34ms]
+P2 second session accepted; seventh park/reopen refused; six reopen events total
+(pass) P2 six transport reopens remain spent after same-epoch session replacement [203.51ms]
+P3 closed policy cannot be rebound to a new bridge
+(pass) P3 policy ownership remains exclusive after bridge close [0.63ms]
+P4 two seals: in-flight snapshot then latest audio-only snapshot
+(pass) P4 held manifest coalesces track removal into the latest atomic snapshot [122.60ms]
+
+ 3 pass
+ 1 fail
+Ran 4 tests across 1 file. [2.89s]

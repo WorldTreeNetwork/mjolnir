@@ -168,3 +168,16 @@ gates remain unchanged; no C2 completion or bead closure.
 ## C2 round 4 (2026-12-02, mjolnir-rurh.9.6)
 
 Repair for 111ef5cd: media copy permits held on the published track until each copy task settles (across pump replacement); admission, retire and diagnostics count them. W5 (P1 inverse) and W5b red on 8782e100, green now; P1 fails, P2–P4 pass. Comments aligned. Evidence `c2-finding.md` round 4, `logs/c2-bridge-r4.log`, `logs/c2-r4-redgreen.log`. C2 stays open for fresh review.
+
+## C2 round-4 final repair review (exact 52620b58)
+
+Fresh reader **ACCEPT, C2 code stage only**: `reviews/2026-12-02-c2-product-r4-review.md`.
+Cross-pump permits repair the remaining P1 replacement bypass: independent
+80-replacement observation is 32 copies/35 tasks; W5/W5b pass and fail on old
+8782e100 for actual accounting defects (not a missing diagnostic). Independent
+R5 confirms retire waits for held detached copies, releases to zero, and starts
+no new seals. Node124/Bun167/strictTS pass; C1/manifest/pins byte/hash-verified
+unchanged. Literal permit insertion follows synchronous group allocation; the
+capacity check precedes it with no interleaving. Separate real-wire, browser/media,
+I2 and C5 gates remain open. No full media acceptance, C2 checkbox completion,
+bead closure, product edit, native work or deployment.
