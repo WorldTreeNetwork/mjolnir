@@ -67,15 +67,19 @@ tree plus the materialized carry):
 - **harness: PASS.** 631 selected packages; all 20 shared crates once from the
   carry; webrtc vendored; zero git moq; iroh-live `747b1bd`; API 6/6
   (`harness-closure.json`).
-- **spike (native-media): STOPPED accurately.** The lock resolves offline.
-  `--locked --offline` metadata then needs `safe_arch 1.2.0` (checksum
-  `42c6efa1…`, already pinned by the old lock). It is the **only** one of 737
-  locked registry crates missing from this Mac's cache. No fetch was made
-  (`spike-closure.json`). This needs a decision:
-  - **(a)** a bounded fetch of exactly that crate (`cargo fetch --locked` in
-    the mirror, 1 crate);
-  - **(b)** running the gate where the cache has it, after the parent's
-    release.
+- **spike (native-media): PASS.** 771 selected packages; all shared crates
+  once from the carry (including moq-audio and moq-video); webrtc vendored;
+  zero git moq; iroh-live `747b1bd`; API 6/6 (`spike-closure.json`).
+  - **First attempt:** the gate stopped. `safe_arch 1.2.0` was the only one of
+    737 locked registry crates missing from this Mac's cache.
+  - **Fetch:** after a parent decision to use a bounded fetch, `timeout 300
+    cargo fetch --locked` ran in the scratch mirror against the existing
+    cache.
+  - **Outcome:** it downloaded exactly 1 crate (`safe_arch v1.2.0`, sha256
+    `42c6efa15875e6ecb39ca61fb0b0c1a40b84fac5a5ffe71eef7d1000c8eb3f5f`, equal
+    to the locked checksum). Cache went from 2613 to 2614 crates. The lock was
+    unchanged (`5670baa5…` before and after). Nothing was compiled and no
+    dependency was upgraded.
 
 `check-harness-patch.sh` (keyframe lane) is **not** this gate. It ends in
 `cargo build` and asserts git-pin MoQ, so it is superseded for this fixture
