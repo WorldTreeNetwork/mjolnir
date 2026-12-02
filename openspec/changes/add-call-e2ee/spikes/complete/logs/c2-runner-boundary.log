@@ -1,0 +1,12 @@
+PASS honest (exit 0) "reasons":[]
+PASS stale-run-result (exit 1) "reasons":["runId \"old-run\" is not this run"]
+PASS foreign-publication (exit 1) "reasons":["path \"not-alice/x/y\" is not this publication"]
+PASS codec-missing (exit 1) "reasons":["no authenticated catalog codec"]
+PASS partial-json (exit 1) "reasons":["unparsable result: SyntaxError: Unexpected end of JSON input"]
+PASS no-result (exit 1) "reasons":["no native result within the bound"]
+PASS fixture-dies-early (exit 1) FAIL: cross exited before writing admission.txt
+PASS fixture-bad-exit (exit 1) FAIL: cross exited with status 3
+PASS admission-not-this-run (exit 1) FAIL: admission.txt is not bound to this run
+PASS wrong-page-server (exit 1) FAIL: vite did not serve the C2 page at http://127.0.0.1:18997/index.html within 60 s
+PASS port-already-used (exit 1) FAIL: port 18997 already in use
+runner probes: 11 pass, 0 fail

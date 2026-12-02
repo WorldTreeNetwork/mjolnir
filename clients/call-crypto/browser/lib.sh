@@ -35,11 +35,17 @@ wait_file() { # name file seconds
 
 # Our page must answer (not any server on the port) while the owned server stays alive.
 wait_page() { # name url seconds
-  local i
-  for i in $(seq 1 $(( $3 * 4 ))); do
+  local deadline remaining attempt
+  deadline=$((SECONDS + $3))
+  while [ "$SECONDS" -lt "$deadline" ]; do
     alive "$1" || { tail -20 "$P/$1.log" >&2 || true; die "$1 exited before serving the page"; }
-    if curl -sf "$2" 2>/dev/null | grep -qF "$PAGE_NEEDLE"; then return 0; fi
-    sleep 0.25
+    remaining=$((deadline - SECONDS))
+    attempt=$remaining; [ "$attempt" -le 1 ] || attempt=1
+    if curl -sf --connect-timeout "$attempt" --max-time "$attempt" "$2" 2>/dev/null | grep -qF "$PAGE_NEEDLE"; then
+      alive "$1" || die "$1 exited while serving the page"
+      return 0
+    fi
+    [ "$SECONDS" -lt "$deadline" ] && sleep 0.25
   done
   die "$1 did not serve the C2 page at $2 within $3 s"
 }
@@ -49,23 +55,70 @@ wait_page() { # name url seconds
 stop_owned() { # name mode seconds
   local pid status i
   pid=$(pid_of "$1")
-  [ "$2" = term ] && kill -TERM "$pid" 2>/dev/null || true
+  if [ "$2" = term ]; then
+    kill -0 "$pid" 2>/dev/null || die "$1 exited before requested teardown"
+    kill -TERM "$pid" 2>/dev/null || die "$1 exited before requested teardown"
+  fi
   for i in $(seq 1 $(( $3 * 4 ))); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
-  if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; die "$1 did not exit within $3 s"; fi
+  if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" 2>/dev/null || true; die "$1 did not exit within $3 s"; fi
   status=0; wait "$pid" || status=$?
+  local entry
+  local kept=()
+  for entry in "${OWNED[@]:-}"; do
+    [ "$entry" = "$1=$pid" ] || kept+=("$entry")
+  done
+  OWNED=("${kept[@]:-}")
   echo "$1 exit $status"
   case "$2:$status" in stopfile:0 | term:0 | term:143) return 0 ;; esac
   die "$1 exited with status $status"
 }
 
-# EXIT trap: signal only owned children that are still alive, and reap them.
+# EXIT trap: one shared TERM grace, then KILL only owned survivors. Never wait on
+# a still-live process (even SIGKILL cannot promptly reap an uninterruptible syscall).
 reap_owned() {
-  local entry pid
+  local original=$? entry pid deadline any
+  set +e # cleanup must finish even when liveness checks or signals fail
+  trap - EXIT
   touch "$P/stop" 2>/dev/null || true
   for entry in "${OWNED[@]:-}"; do
     [ -n "$entry" ] || continue
     pid=${entry#*=}
-    if kill -0 "$pid" 2>/dev/null; then kill -TERM "$pid" 2>/dev/null || true; fi
+    kill -TERM "$pid" 2>/dev/null || true
   done
-  for entry in "${OWNED[@]:-}"; do [ -n "$entry" ] && wait "${entry#*=}" 2>/dev/null || true; done
+  deadline=$((SECONDS + 2))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    any=0
+    for entry in "${OWNED[@]:-}"; do
+      [ -n "$entry" ] || continue
+      kill -0 "${entry#*=}" 2>/dev/null && any=1
+    done
+    [ "$any" = 1 ] || break
+    sleep 0.1
+  done
+  for entry in "${OWNED[@]:-}"; do
+    [ -n "$entry" ] || continue
+    pid=${entry#*=}
+    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+  done
+  deadline=$((SECONDS + 1))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    any=0
+    for entry in "${OWNED[@]:-}"; do
+      [ -n "$entry" ] || continue
+      kill -0 "${entry#*=}" 2>/dev/null && any=1
+    done
+    [ "$any" = 1 ] || break
+    sleep 0.1
+  done
+  for entry in "${OWNED[@]:-}"; do
+    [ -n "$entry" ] || continue
+    pid=${entry#*=}
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "cleanup: owned child $pid still live after KILL; not waiting" >&2
+      [ "$original" != 0 ] || original=1
+    else
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
+  exit "$original"
 }

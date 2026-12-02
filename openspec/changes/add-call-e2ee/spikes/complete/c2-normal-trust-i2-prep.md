@@ -136,3 +136,32 @@ CROSS=<binary> PWFF=$HOME/work/WorldTree/Dreamball clients/call-crypto/browser/i
 | Both shared-vector suites in browsers; Rust repeat | **missing**: release check, needs the browser/native fixture |
 
 Impairment (120 ms), C3 and C4 remain separate.
+
+## Parent runner-boundary repair after dda7d554 (2026-12-02)
+
+`wait_page` now uses an overall deadline and caps every curl connection/request
+at the smaller of one second and its remaining budget. It rechecks the owned
+server after a successful response. Requested TERM teardown refuses an already
+exited server rather than accepting its earlier zero status.
+
+EXIT cleanup gives owned children one shared two-second TERM grace, then sends
+KILL to survivors and allows one further second. It reaps exited children and
+never blocks waiting on a still-live process after KILL (an uninterruptible
+syscall cannot be guaranteed to exit). Such a survivor is reported and cannot
+make a successful run pass. The original nonzero failure status is preserved.
+Explicitly reaped children are removed from ownership to avoid signalling a
+later reuse of their PID.
+
+`browser/lifecycle.test.py` uses a real TCP peer that accepts but never responds,
+a TERM-resistant child, and an already-exited-zero page-server stand-in.
+These are local lifecycle probes, not browser/media runs. The prior dependency
+and codec source acceptance is unchanged; Rust remains uncompiled.
+
+Final local results: lifecycle probes 3/3, existing mocked runner 11/11,
+Python/shell syntax and whitespace checks pass. Logs: c2-lifecycle-boundary.log
+and c2-runner-boundary.log. The lifecycle probes are now in scripts/test.sh.
+Two development failures are not passes: an empty readiness file in the first
+probe setup was correctly refused, and an early cleanup draft inherited shell
+errexit, allowing a failed liveness check to interrupt cleanup. The final trap
+disables errexit locally and always returns the saved original failure status.
+No browser or compiler run occurred. Fresh narrow review remains owed.

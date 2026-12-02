@@ -8,6 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 scripts/pinned-deps.sh verify
 node --test browser/events.test.mjs
+python3 browser/lifecycle.test.py
 echo "# node $(node -v)"
 node --test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts writable-signal.test.ts 2>&1 | grep -E '^ℹ (tests|pass|fail)'
 echo "# bun $(bun -v)"
