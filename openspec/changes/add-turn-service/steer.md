@@ -120,3 +120,13 @@ Held: the room mint gives an open room no TURN credential. `c2` is reserved, not
 - No test, build, retry or lab run. Pre-architecture, none is owed. The recorded spikes are cited as run, each with its limit. The Framework laptop was offline, so the F2 feasibility run is pending.
 - No host contacted, no DNS lookup, no install, no firewall change, no service, no certificate, no deploy.
 - No edit to `add-open-room-kind`, the C2 crypto or native work, or `native/`.
+
+## Parent watchdog-loss bound (supersedes the unbounded manager exception)
+
+The parent adopts the R2c repair from review `942b1215`: watchdog progress timeout
+2 s, SIGKILL without core-dump grace, progress-only heartbeats at most 500 ms
+apart; daemon BindsTo+After watchdog and stop timeout 1 s; control-group kills,
+SendSIGKILL, no automatic restart or blocking failure hooks. Total detection,
+dispatch, scheduling and daemon/socket termination must fit 5 s. Egress stays
+and recovery is explicit. This is required and unmeasured; F2 and release gates
+remain open. It is an orchestrator choice, not a historical Duke quotation.

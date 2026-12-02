@@ -88,3 +88,14 @@ The parent adopted `reviews/2026-12-02-architecture-ebb2b2d9.md` R1–R3 as its 
 - **A bound on an expired credential's existing allocation** is a proposed 70 seconds after expiry, not measured. A hung sweep is caught by the watchdog at 65 s plus 5 s.
 - **The kernel filter has gaps in evidence:** no ufw-active run, no reboot run, no broadcast proof, no run on the production kernel beyond a dry-run syntax check, and no demonstrated control path under the whole-uid table.
 - **A later same-host WebRTC edge** needs an exception in both filters and re-opens this ADR. If eturnal's allow entry is per address, the daemon filter then stops protecting the host's public address and the kernel table is the only filter for every other UDP port on it.
+
+### Watchdog failure budget clarification
+
+The parent-selected watchdog-loss path has a five-second total termination
+budget. WatchdogSec=2s and WatchdogSignal=SIGKILL detect loop failure without
+abort/core-dump grace; the daemon is BindsTo+After the watchdog with
+TimeoutStopSec=1s. Both use control-group kill, SendSIGKILL and no automatic
+restart. Heartbeats attest the actual sampling/deadline loop at most 500 ms
+apart. Scheduling, dependency dispatch and stop hooks cannot add time beyond
+the total. Egress remains protected; recovery requires a new activation.
+This replaces the earlier unspecified service-manager bound and is unmeasured.
