@@ -290,3 +290,68 @@ pumps, and `load.active` reports the current pump's copies.
 - `#gens` describes non-evicting retention;
 - `#applySnapshot` and `close()` describe transport-only parking and the
   `connecting` exception.
+
+## Integration (a): product bridges over a real moq-lite session (2026-12-02)
+
+**Harness.** `clients/call-crypto/lite06.pinned.test.ts`, with evidence in
+`logs/c2-lite06.log` and the full suite in `logs/c2-bridge-r5.log` (node
+124/124, bun 171/171, tsc 0).
+- **Topology.** The product `EncryptBridge` publishes into an origin served by
+  pinned `accept()`. The reader-side origin is filled by pinned `connect()`,
+  and the product `DecryptBridge` follows it through `followConnector`.
+- **Session.** `connect`/`accept` run the actual lite codec (setup, announce,
+  subscribe, TRACK_INFO, groups) at negotiated ALPN `moq-lite-06`, with
+  `moq-lite-07-wip` as the control. They run over the pinned in-memory
+  transport pair (`net/src/mock.ts`).
+- **Not covered.** QUIC/WebTransport and a relay process are not exercised.
+- **Imports.** `connect`/`accept`/`createMockTransportPair` are imported from
+  their pinned module paths (not re-exported at the package index); test-only.
+- **Polyfill.** `test-writable-signal.ts` is a test-only polyfill for WHATWG
+  `WritableStreamDefaultController.signal`. The pinned mock uses it; Node and
+  browsers have it; local Bun 1.3.14 lacks it (upstream pins Bun ≥ 1.4).
+  Product code does not use it.
+
+**Results.**
+
+| Test | What it shows |
+|---|---|
+| L1 (lite-06) | Wire introspection: the reader session decodes TRACK_INFO timescale **1000** for the protected scale-less track. The bridge reports `metadata_difference` with fields `["timescale"]` only. The local mirror is built from the authenticated manifest (timescale **null**). Same-group indices 0..2 deliver in order. |
+| L2a (lite-06) | C1 tracker windows: data **0** (the manifest's null), clock **120** (1000 scale), on the real session. The window is never inferred from TRACK_INFO. |
+| L2b (lite-06) | A superseded group expired by the transport is reported `group_ended` and charges no C1 budget. |
+| L3 (lite-07-wip, control) | No wire timescale, no difference, delivery. |
+
+**Two product bugs found and minimally fixed in `bridge.ts`** (red on
+`52620b58`, green here):
+1. **Mirror timestamp.** The decrypted frame carries the transport's
+   timestamp (lite-06: 1000 scale for a scale-less track). Writing it into the
+   authoritative null-scale mirror threw `TimestampMismatch`, and the bridge
+   then treated that as a track failure and looped resubscribes. The fix
+   computes the timestamp in the mirror's own timescale before the C1 gate:
+   - null → `Timestamp.unscaled(groupKey)`, the pinned convention;
+   - timed → `Timestamp.as` conversion;
+   - otherwise the frame is refused unmarked (`frame_refused` with result
+     `timestamp`).
+
+   A frame is therefore still marked only together with its mirror write.
+2. **Group errors charged as track failures.** Every non-cancellation group
+   error was charged as a track failure. At this pin `remote error: 52` is
+   `StreamCode.Old` (0x34), "group exceeded the subscription max delay
+   budget", a group-scoped expiry. Charging it would exhaust the 6/min C1
+   budget during normal skipping. Now only authentication/identity failures
+   (track-terminal at this pin) are track failures; any other group error is
+   `group_ended` for that group. This also explains A3's uninvestigated
+   token-only `remote error: 52`.
+
+Diagnostic added: `DecryptBridge.trackWindow(name)`. No other accepted code
+changed.
+
+**Observation for the parent (affects the I8 120 ms window and C2 impairment
+validation).** At this pin a group superseded by a newer group is expired by
+the net layer's subscription delay budget (`StreamCode.Old`), both at the
+publisher's local subscription and at the session hop, even 2 ms behind on a
+timed track with a 60 s `delay.max`. In this harness, the reader's reorder
+window therefore never sees a late older group: the transport drops it first.
+I8's shaper measured the window on a userspace queue, not through this
+subscription path. Whether real reordering reaches the window, and which
+`delay` subscription settings the product should use, needs a decision. That
+belongs with C2 impairment validation and was not investigated further here.

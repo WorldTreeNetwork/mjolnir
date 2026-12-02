@@ -90,6 +90,7 @@ export type BridgeEvent =
   | { kind: "listing_refused"; track: string; reason: string }
   | { kind: "listing_duplicate"; track: string }
   | { kind: "group_refused"; track: string; start: bigint; error: string }
+  | { kind: "group_ended"; track: string; group: bigint; error: string }
   | { kind: "local_track_ended"; track: string; error: string };
 export type Report = (e: BridgeEvent) => void;
 
@@ -444,7 +445,23 @@ export class EncryptBridge {
 
 // ---------------------------------------------------------------- reader
 
-type MirrorTrack = { out: NetTrack.Producer; groups: Map<bigint, NetGroup.Producer> };
+/** `timescale`: the authenticated manifest timescale the mirror track was built with (authoritative). */
+type MirrorTrack = { out: NetTrack.Producer; groups: Map<bigint, NetGroup.Producer>; timescale: number | null };
+
+/**
+ * The frame's timestamp expressed in the mirror track's authoritative timescale. The decrypted
+ * frame's timestamp is the transport's (e.g. moq-lite-05/06 carry a scale-less track at 1000), so
+ * writing it unchanged into a null-scale mirror throws TimestampMismatch. Null: the pinned
+ * scale-less convention, unscaled at the group key. Timed: converted. Undefined when an unscaled
+ * transport timestamp cannot be placed on a timed mirror.
+ */
+function mirrorTimestamp(m: MirrorTrack, f: OwnedFrame): Time.Timestamp | undefined {
+  const t = f.timestamp as Time.Timestamp;
+  if (m.timescale === null) return Time.Timestamp.unscaled(f.group);
+  if (t.scale === undefined) return undefined;
+  if (t.scale === m.timescale) return t;
+  return new Time.Timestamp(t.as(m.timescale as Time.Timescale), m.timescale as Time.Timescale);
+}
 /** State of the ACCEPTED epoch; survives the session ending and the same epoch being re-accepted. */
 type EpochState = {
   epoch: string;
@@ -532,6 +549,10 @@ export class DecryptBridge {
 
   get policy(): InstancePolicy {
     return this.#p;
+  }
+  /** Diagnostics: the C1 tracker window (group-start units) of a name in the current session. */
+  trackWindow(name: string): bigint | undefined {
+    return this.#session?.media.get(name)?.handle.window;
   }
   /** Diagnostics: the accepted epoch's applied snapshot group, if any. */
   applied(epoch: string): bigint | undefined {
@@ -917,14 +938,15 @@ export class DecryptBridge {
   #mirror(es: EpochState, name: string): MirrorTrack {
     let m = es.mirrors.get(name);
     if (!m) {
-      m = { out: es.route!.broadcast.createTrack(name, init(es.meta.get(name)!)), groups: new Map() };
+      const meta = es.meta.get(name)!;
+      m = { out: es.route!.broadcast.createTrack(name, init(meta)), groups: new Map(), timescale: meta.timescale };
       es.mirrors.set(name, m);
     }
     return m;
   }
 
   /** Synchronously mirror one delivered frame (same step as the `deliver` result). */
-  #write(es: EpochState, name: string, f: OwnedFrame): void {
+  #write(es: EpochState, name: string, f: OwnedFrame, timestamp: Time.Timestamp): void {
     const m = es.mirrors.get(name);
     if (!m) return;
     let g = m.groups.get(f.group);
@@ -937,7 +959,7 @@ export class DecryptBridge {
         m.groups.delete(oldest);
       }
     }
-    g.writeFrame({ payload: f.plaintext, timestamp: f.timestamp as Time.Timestamp });
+    g.writeFrame({ payload: f.plaintext, timestamp });
   }
 
   async #runTrack(session: Session, name: string, m: Media): Promise<void> {
@@ -982,8 +1004,16 @@ export class DecryptBridge {
     try {
       for (let f = await g.read(); f; f = await g.read()) {
         if (session.ended || track.closed) return;
+        // Place the frame on the mirror's timeline BEFORE the gate, so a frame is marked only if
+        // it can be mirrored in the same synchronous step (no marked-but-unmirrored frame).
+        const mirror = es.mirrors.get(name);
+        const timestamp = mirror && mirrorTimestamp(mirror, f);
+        if (!timestamp) {
+          this.#emit({ kind: "frame_refused", track: name, group: f.group, index: f.index, result: mirror ? "timestamp" : "no_mirror" });
+          continue;
+        }
         const r = h.frame({ group: f.group, index: f.index, authenticated: true });
-        if (r === "deliver") this.#write(es, name, f);
+        if (r === "deliver") this.#write(es, name, f, timestamp);
         else this.#emit({ kind: "frame_refused", track: name, group: f.group, index: f.index, result: r });
       }
       // Clean group end: finish the mirrored group only while this subscription is current.
@@ -993,7 +1023,12 @@ export class DecryptBridge {
         m?.groups.delete(g.start);
       }
     } catch (e) {
-      if (!session.ended && !ownCancel(e) && h.current && !track.closed) this.#trackFailed(session, h, name, e);
+      if (session.ended || ownCancel(e) || !h.current || track.closed) return;
+      // Only an authentication/identity failure ends the track at this pin. Any other group error
+      // (e.g. StreamCode.Old 0x34 "group exceeded the subscription max delay budget", a reset
+      // group stream) ends THIS group only: nothing is marked, no C1 budget is charged.
+      if (authFailure(e)) this.#trackFailed(session, h, name, e);
+      else this.#emit({ kind: "group_ended", track: name, group: g.start, error: errName(e) });
     } finally {
       g.close();
     }

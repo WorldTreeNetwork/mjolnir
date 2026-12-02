@@ -1,0 +1,18 @@
+# C2 integration (a): product bridges over a real moq-lite session. 2026-12-02T04:34:49Z bun 1.3.14
+# Pin moq 4a6f522 (verified lock), real lite codec via pinned connect/accept over pinned createMockTransportPair(ALPN).
+# Wire introspection: TRACK_INFO decoded by the reader-side session for the protected scale-less track (L1).
+## Repaired bridge (this commit)
+ 0 fail
+ 4 pass
+L2 {"data":{"publisher":["group exceeded the subscription max delay budget"],"reader":["remote error: 52"]},"clock":{"publisher":["group exceeded the subscription max delay budget"],"reader":["remote error: 52"]},"clockMirror":["clock:new"]}
+https://localhost:443 negotiated ALPN: moq-lite-06
+https://localhost:443 negotiated ALPN: moq-lite-07-wip
+## RED: same tests against the accepted bridge 52620b58 (L2a needs the new diagnostic getter, not run)
+AssertionError: Expected values to be strictly deep-equal:
+(fail) L1 lite-06: TRACK_INFO 1000 vs authenticated null is reported; manifest stays authoritative (window 0); same-group frames deliver [1074.31ms]
+153 |   for (const n of ["data", "clock"]) assert.equal(s.dec.policy.inspect().tracks.find((t) => t.name === n)!.resubs, 0, `${n} charged`);
+AssertionError: data charged
+(fail) L2b lite-06: a superseded group expired by the transport (StreamCode.Old) is not a track failure [1912.36ms]
+ 1 pass
+ 2 fail
+Reasons: L1 old = mirror receives nothing: the decrypted frame carries the wire's 1000-scale timestamp, writing it into the null-scale (authoritative) mirror throws TimestampMismatch, which the old bridge treated as a track failure (resubscribe loop). L2b old = 'data charged': a StreamCode.Old (0x34 = 52) group expiry was charged to C1's per-track failure budget.
