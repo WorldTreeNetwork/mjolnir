@@ -2,3 +2,8 @@
 apex = "worldtree.network"
 subdomain = "iroh-relay"
 backend = "127.0.0.1:3340"
+
+[[route]]
+apex = "worldtree.network"
+subdomain = "edge"
+backend = "127.0.0.1:3340"

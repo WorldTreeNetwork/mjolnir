@@ -1,5 +1,12 @@
 # WorldTree iroh relay
 
+## WorldTree Edge
+
+The public gateway is `edge.worldtree.network`. It serves the Iroh relay on
+TCP 443 and Iroh QUIC address discovery on UDP 7842. Both hostnames reach
+the same backend and use the same admission and traffic limits. Existing
+clients can keep the published relay URL below.
+
 ## Public client contract
 
 | Service | Endpoint |
@@ -122,8 +129,9 @@ metrics = "127.0.0.1:9092"
 ```
 
 On a fresh host, install a QUIC-capable gateway, point DNS at it, install the gateway route, and
-issue the named certificate using
-`Mjolnir.API.Certs.issue("iroh-relay.worldtree.network", domain: false)`.
+issue both named certificates using
+`Mjolnir.API.Certs.issue("iroh-relay.worldtree.network", domain: false)` and
+`Mjolnir.API.Certs.issue("edge.worldtree.network", domain: false)`.
 Ensure the public network permits TCP 443 and UDP 7842. From a checkout as
 root on x86-64 Linux:
 
