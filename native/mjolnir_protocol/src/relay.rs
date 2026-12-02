@@ -23,7 +23,7 @@ async fn bind_with_primary(
     builder: Builder,
     primary: RelayUrl,
 ) -> Result<(Endpoint, AbortOnDropHandle<()>), BindError> {
-    // TLS terminates at the gateway. This relay has no QUIC address discovery port.
+    // Mjolnir uses HTTPS rendezvous here. Indexer clients also opt into QAD on UDP 7842.
     let map = RelayMap::from_iter([RelayConfig::new(primary.clone(), None)]);
     let endpoint = builder.relay_mode(RelayMode::Custom(map)).bind().await?;
     let monitor_endpoint = endpoint.clone();

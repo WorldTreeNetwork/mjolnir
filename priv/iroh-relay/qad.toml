@@ -1,0 +1,10 @@
+enable_relay = false
+enable_quic_addr_discovery = true
+enable_metrics = true
+metrics_bind_addr = "127.0.0.1:9092"
+
+[tls]
+quic_bind_addr = "0.0.0.0:7842"
+cert_mode = "Manual"
+manual_cert_path = "/run/credentials/iroh-qad.service/fullchain.pem"
+manual_key_path = "/run/credentials/iroh-qad.service/privkey.pem"

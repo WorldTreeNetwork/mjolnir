@@ -1,9 +1,11 @@
 [Unit]
 Description=WorldTree iroh relay
-After=network.target
+Requires=iroh-relay-accept.service
+After=network.target iroh-relay-accept.service
 
 [Service]
 DynamicUser=yes
+LimitNOFILE=65536
 ExecStart=/usr/local/bin/iroh-relay --config-path=/etc/mjolnir/iroh-relay.toml
 Restart=on-failure
 RestartSec=5

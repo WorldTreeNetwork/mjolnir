@@ -1,0 +1,20 @@
+[Unit]
+Description=WorldTree iroh QUIC address discovery
+After=network.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=fullchain.pem:/etc/mjolnir/certs/iroh-relay.worldtree.network/fullchain.pem
+LoadCredential=privkey.pem:/etc/mjolnir/certs/iroh-relay.worldtree.network/privkey.pem
+# With enable_relay=false, --dev attaches the manual TLS config to QAD alone.
+ExecStart=/usr/local/bin/iroh-relay --dev --config-path=/etc/mjolnir/iroh-qad.toml
+LimitNOFILE=65536
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+[Unit]
+Description=Refresh the credentials of the WorldTree QAD listener
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart iroh-qad.service

@@ -1,5 +1,10 @@
 http_bind_addr = "127.0.0.1:3340"
+# The companion iroh-qad service owns UDP 7842 and its TLS credential.
 enable_quic_addr_discovery = false
-enable_metrics = false
-# iroh verifies the endpoint signature before applying this admission policy.
+enable_metrics = true
+metrics_bind_addr = "127.0.0.1:9091"
 access = "everyone"
+
+[limits.client.rx]
+bytes_per_second = 524288
+max_burst_bytes = 2097152

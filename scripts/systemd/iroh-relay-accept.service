@@ -1,0 +1,10 @@
+[Unit]
+Description=Limit new WorldTree relay backend connections
+After=ufw.service nftables.service
+Before=iroh-relay.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/mjolnir/iroh-relay-accept.nft
+ExecReload=/usr/sbin/nft -f /etc/mjolnir/iroh-relay-accept.nft

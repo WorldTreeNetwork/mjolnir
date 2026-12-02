@@ -1,0 +1,10 @@
+# Reapplying replaces only this service's rules. Count excess new backend
+# connections before any WebSocket is established. Existing streams pass.
+add table inet iroh_relay
+flush table inet iroh_relay
+table inet iroh_relay {
+    chain backend {
+        type filter hook output priority filter; policy accept;
+        oifname "lo" ip daddr 127.0.0.1 tcp dport 3340 tcp flags & (syn | ack) == syn limit rate over 200/second burst 1000 packets counter reject with tcp reset
+    }
+}

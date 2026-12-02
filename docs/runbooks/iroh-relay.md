@@ -1,60 +1,153 @@
 # WorldTree iroh relay
 
-Set the relay URL to `https://iroh-relay.worldtree.network` in a stock iroh
-client. Any Ed25519 endpoint key can connect. The client signs the relay's
-fresh challenge with its private key, and the relay verifies the signature
-against the endpoint ID before admitting it. This requires no enrollment or
-shared token.
+## Public client contract
 
-The gateway terminates TLS on TCP 443 and forwards WebSockets to
-`iroh-relay.service` on loopback TCP 3340. Its DNS-only A record points
-to Mjolnir. The named certificate uses Mjolnir's HTTP-01 issuer and the
-existing daily certificate renewal timer. QUIC address discovery is disabled.
+| Service | Endpoint |
+|---|---|
+| Rendezvous and encrypted packet forwarding | `https://iroh-relay.worldtree.network`, TCP 443 |
+| QUIC address discovery (QAD) | `iroh-relay.worldtree.network`, UDP **7842**, with a publicly trusted certificate for that hostname |
+| Admission | Any Ed25519 endpoint key that completes the native iroh challenge. No enrollment, shared token or allowlist. |
+
+Treat the hostname, discovery port and admission rule as public API. Announce
+changes to client maintainers before changing any of the three. The service
+has an IPv4 A record. On 2026-12-02 Mjolnir had neither a global IPv6
+address nor an IPv6 default route. IPv6-only clients need a working translation
+path until Mjolnir can serve and verify both protocols over IPv6.
+
+For a native indexer client on iroh 1.5.x, use the WorldTree-only map below.
+The URL-only constructor enables QAD on its default port (7842). A peer can
+dial an endpoint ID with this relay URL supplied as its address hint.
+
+```rust
+use iroh::{Endpoint, RelayMode, RelayUrl, endpoint::presets};
+
+let relay: RelayUrl = "https://iroh-relay.worldtree.network".parse()?;
+let endpoint = Endpoint::builder(presets::Minimal)
+    .clear_address_lookup()
+    .relay_mode(RelayMode::custom([relay]))
+    .bind()
+    .await?;
+```
+
+Keep IP transports and the default HTTPS relay probes enabled. A native
+peer can discover its public mapping, exchange reachability information
+and attempt a direct path. NAT and firewall behavior determines whether
+that attempt succeeds. End-to-end payloads remain encrypted. Browser
+clients can use the WebSocket path from arbitrary web origins. The
+gateway forwards the upgrade and relay subprotocol. An unrelated Origin
+was tested through public TLS and received the signed-challenge frame.
+
+## Traffic and connection limits
+
+| Limit | Production setting |
+|---|---|
+| Bytes entering the relay from one WebSocket client | 524,288 B/s (512 KiB/s) sustained, 2,097,152 B (2 MiB) burst |
+| New gateway-to-relay TCP connections | 200/s across the relay, burst of 1,000 |
+| Soft and hard open-file limit | 65,536 each for the gateway, relay and QAD process |
+
+The byte limiter delays reads on each sender's connection. QUIC streams
+reassemble the original application message across datagrams. The limit
+applies to every application, including Mjolnir when its traffic is relayed.
+Concurrent senders each have their own allowance. The indexer should use
+its HTTP seed when appropriate. In the 2026-12-02 production check an iroh
+1.5.0 client transferred six sequential 1 MiB payloads over relay-only
+streams in 8.94 s including the initial burst, and the receiver checked
+every byte. Both 1.0.0 and 1.5.0 passed the same test before cutover.
+
+The upstream 1.5.0 server parses `accept_conn_limit` and
+`accept_conn_burst` but does not enforce them. The dedicated nftables
+chain limits new TCP SYNs to the loopback backend, including relay probes.
+It rejects excess attempts before upgrade and leaves established connections
+alone. The gateway's other virtual hosts and UDP discovery are outside this
+rule. Configure byte limits in `/etc/mjolnir/iroh-relay.toml` and restart
+the relay to apply. Configure the accept rate in
+`/etc/mjolnir/iroh-relay-accept.nft` and run
+`systemctl reload iroh-relay-accept` to replace its rules and reset its counter.
+
+**Idle-connection capacity.** A relayed WebSocket holds two gateway file
+descriptors, one relay descriptor, and one loopback source port for the shared
+backend at `127.0.0.1:3340`. The production ephemeral range is
+32768–60999 inclusive with no reserved ports. This puts a ceiling of
+**28,232 simultaneous backend TCP tuples** on this single-address route.
+The gateway FD bound alone is under 32,768 pairs. Both budgets accommodate
+20,000 idle sessions (40,000 gateway FDs, 20,000 relay FDs, 20,000 ports).
+Other gateway traffic, occupied ports, TIME_WAIT, and memory pressure can
+lower usable capacity. These are verified configuration bounds. A 20,000-session
+production soak has not been run.
+
+## Metrics and health
+
+On the host, both Prometheus endpoints bind exclusively to loopback. Operators
+with SSH access can read them from a workstation:
+
+```sh
+ssh mjolnir 'curl -fsS http://127.0.0.1:9091/metrics'  # WebSocket relay
+ssh mjolnir 'curl -fsS http://127.0.0.1:9092/metrics'  # QAD
+ssh mjolnir 'nft list chain inet iroh_relay backend'
+curl -fsS https://iroh-relay.worldtree.network/ping  # empty 200, HTTPS only
+```
+
+| Question | What to read |
+|---|---|
+| How many authenticated sessions are connected? | Current authenticated client sessions = `relayserver_accepts_total - relayserver_disconnects_total` on 9091. |
+| How much traffic used the relay? | Rate of change of `relayserver_bytes_sent_total` for forwarded payload bytes, or `relayserver_bytes_recv_total` for ingress. Adding the two counts both legs. |
+| How often did clients hit the cap? | `relayserver_conns_rx_ratelimited_total` counts connections throttled at least once. `relayserver_bytes_rx_ratelimited_total` counts bytes triggering a delay. Both are aggregate counters. |
+| How many new connection attempts were rejected by the accept limiter? | The nft chain's reject rule has a packet counter for excess SYNs, including retries. |
+| Is discovery being used? | `relayserver_qad_connections_total` on 9092 counts successful QAD handshakes. Subtract `relayserver_qad_connections_closed_total` for active QAD connections. |
+
+Process counters reset at restart. Direct peer traffic bypasses the relay.
+To distinguish direct transfers from idle peers, inspect the selected path
+on the client as well as these counters.
 
 ## Reinstall on Mjolnir
 
-From a checkout on the host, as root, install the upstream x86-64 Linux
-musl release matching Mjolnir's iroh 1.0.0 clients.
+The gateway terminates WebSocket TLS on 443. A companion QAD process uses
+the same certificate for QUIC. Systemd gives only that process read-only
+credential copies of the named certificate and key. The existing gateway
+HTTP-01 timer renews the originals. `iroh-qad-renew.path` watches both files
+and restarts only the QAD service to pick up new credentials. The upstream
+`--dev` switch in the QAD unit attaches TLS to standalone QUIC;
+`enable_relay = false` disables the HTTP/WebSocket server in that process.
+
+On a fresh host, point DNS at the gateway, install the gateway route, and
+issue the named certificate using
+`Mjolnir.API.Certs.issue("iroh-relay.worldtree.network", domain: false)`.
+Ensure the public network permits TCP 443 and UDP 7842. From a checkout as
+root on x86-64 Linux:
 
 ```sh
 set -eu
 stage=$(mktemp -d)
-curl -fsSL https://github.com/n0-computer/iroh/releases/download/v1.0.0/iroh-relay-v1.0.0-x86_64-unknown-linux-musl.tar.gz -o "$stage/relay.tar.gz"
-echo "f83b647485be157d15a0271f965c720ff43cff695cb07124907eacf8eaeb3cb2  $stage/relay.tar.gz" | sha256sum -c -
-tar -xf "$stage/relay.tar.gz" -C "$stage" ./iroh-relay
-install -m 0755 "$stage/iroh-relay" /usr/local/bin/iroh-relay
+archive=iroh-relay-v1.5.0-x86_64-unknown-linux-musl.tar.gz
+curl -fsSL "https://github.com/n0-computer/iroh/releases/download/v1.5.0/$archive" -o "$stage/$archive"
+echo "935892e4ad570d694f7ad2780f800077b99fd72d9a56ac982792fdd04ef631b4  $stage/$archive" | sha256sum -c -
+tar -xf "$stage/$archive" -C "$stage" ./iroh-relay
+install -m755 "$stage/iroh-relay" /usr/local/bin/iroh-relay.next
+mv -fT /usr/local/bin/iroh-relay.next /usr/local/bin/iroh-relay
 rm -rf "$stage"
-install -m 0644 priv/iroh-relay/relay.toml /etc/mjolnir/iroh-relay.toml
-install -m 0644 scripts/systemd/iroh-relay.service /etc/systemd/system/
+install -m644 priv/iroh-relay/relay.toml /etc/mjolnir/iroh-relay.toml
+install -m644 priv/iroh-relay/qad.toml /etc/mjolnir/iroh-qad.toml
+nft -c -f priv/iroh-relay/accept.nft
+install -m644 priv/iroh-relay/accept.nft /etc/mjolnir/iroh-relay-accept.nft
+install -m644 scripts/systemd/iroh-*.service scripts/systemd/iroh-qad-renew.path /etc/systemd/system/
+install -m644 priv/iroh-relay/gateway.toml /etc/mjolnir/gateway.d/iroh-relay.toml
 systemctl daemon-reload
-systemctl enable iroh-relay
-systemctl restart iroh-relay
-curl -fsS --retry 4 --retry-connrefused http://127.0.0.1:3340/ping
-install -m 0644 priv/iroh-relay/gateway.toml /etc/mjolnir/gateway.d/iroh-relay.toml
+systemctl enable iroh-relay iroh-qad iroh-qad-renew.path
+systemctl start iroh-relay-accept
+systemctl reload iroh-relay-accept
+systemctl restart iroh-qad iroh-relay
+systemctl start iroh-qad-renew.path
 systemctl reload mjolnir-gateway
+ufw allow in proto udp to 45.76.77.97 port 7842 comment 'WorldTree iroh address discovery'
 ```
 
-On a fresh host, point DNS at the gateway and issue the named certificate
-from the running release using
-`Mjolnir.API.Certs.issue("iroh-relay.worldtree.network", domain: false)`.
-Check public HTTPS with `curl -fsS https://iroh-relay.worldtree.network/ping`
-(empty 200 response). The probe is public. To verify forwarding, connect two fresh endpoint keys and send a datagram through the relay.
+## Mjolnir clients
 
-## Mjolnir endpoints
+Mjolnir's gateway, Iroh-enabled guest agent and CLI Iroh shell and TCP
+proxy keep their WorldTree-first HTTPS policy and existing direct paths
+and peer discovery. Those clients opt out of WorldTree QAD. A three-second
+handshake outage switches their endpoint to n0 for its remaining lifetime.
+The public indexer configuration above uses WorldTree exclusively.
 
-The gateway, Iroh-enabled guest agent and `mj` Iroh shell and TCP proxy
-use WorldTree first. If the handshake fails to complete for three seconds
-at startup or after a disconnect, the same endpoint switches to n0's
-production relay map. Each new endpoint tries WorldTree first again.
-Peer relay hints still describe where to reach the peer. Direct paths and
-n0 peer discovery stay enabled. The gateway starts accepting HTTPS while
-its own relay connection is coming up.
-
-Run the relay-only round trips from `native/` against the public services:
-
-```sh
-cargo test --locked -p mjolnir-protocol --features iroh --lib relay::tests -- --ignored
-```
-
-The fallback check holds a local test socket open without answering the
-handshake. It exercises n0 without interrupting the public WorldTree service.
+Run Mjolnir's relay-only regression checks from `native/` with
+`cargo test --locked -p mjolnir-protocol --features iroh --lib relay::tests -- --ignored`.
