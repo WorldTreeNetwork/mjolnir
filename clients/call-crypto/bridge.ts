@@ -24,9 +24,11 @@
 import { Duration } from "@moq/clock";
 import {
   type Broadcast as NetBroadcast,
+  Error as NetErrors,
   type Group as NetGroup,
   type Origin,
   Path,
+  StreamCode,
   Time,
   type Track as NetTrack,
 } from "@moq/net";
@@ -90,7 +92,8 @@ export type BridgeEvent =
   | { kind: "listing_refused"; track: string; reason: string }
   | { kind: "listing_duplicate"; track: string }
   | { kind: "group_refused"; track: string; start: bigint; error: string }
-  | { kind: "group_ended"; track: string; group: bigint; error: string }
+  | { kind: "group_ended"; track: string; group: bigint; cause: "old" | "oversize" | "transport"; error: string }
+  | { kind: "track_exhausted"; track: string; group: bigint }
   | { kind: "local_track_ended"; track: string; error: string };
 export type Report = (e: BridgeEvent) => void;
 
@@ -103,6 +106,21 @@ const errName = (e: unknown) =>
   e instanceof Failure ? `Failure:${e.code}` : e instanceof ReadRefused ? `Refused:${e.code}` : String((e as Error)?.message ?? e);
 const ownCancel = (e: unknown) => e instanceof ReadRefused && (e.code === "cancelled" || e.code === "closed");
 const authFailure = (e: unknown) => e instanceof Failure && (e.code === "authentication" || e.code === "identity");
+/**
+ * Typed classification of a protected group read error (never by message text):
+ * - `auth`: authentication/identity Failure; ends the track at this pin (C1 `trackFailure`).
+ * - `exhausted`: the generation's key for this name is spent; permanent for the epoch.
+ * - `old`: net StreamCode.Old (0x34), the group exceeded the subscription delay budget.
+ * - `oversize` / `transport`: this group only.
+ */
+type GroupErrorClass = "auth" | "exhausted" | "old" | "oversize" | "transport";
+function classifyGroupError(e: unknown): GroupErrorClass {
+  if (authFailure(e)) return "auth";
+  if (e instanceof Failure && e.code === "exhausted") return "exhausted";
+  if (e instanceof Failure && e.code === "oversize") return "oversize";
+  if (e instanceof NetErrors.Stream && e.code === StreamCode.Old) return "old";
+  return "transport";
+}
 /** The error every protected track and group of a retired generation is aborted with. */
 export class Retired extends Error {
   constructor() {
@@ -446,7 +464,8 @@ export class EncryptBridge {
 // ---------------------------------------------------------------- reader
 
 /** `timescale`: the authenticated manifest timescale the mirror track was built with (authoritative). */
-type MirrorTrack = { out: NetTrack.Producer; groups: Map<bigint, NetGroup.Producer>; timescale: number | null };
+/** `ended`: mirror groups aborted after an input group error; never re-opened (bounded). */
+type MirrorTrack = { out: NetTrack.Producer; groups: Map<bigint, NetGroup.Producer>; timescale: number | null; ended: Set<bigint> };
 
 /**
  * The frame's timestamp expressed in the mirror track's authoritative timescale. The decrypted
@@ -460,7 +479,12 @@ function mirrorTimestamp(m: MirrorTrack, f: OwnedFrame): Time.Timestamp | undefi
   if (m.timescale === null) return Time.Timestamp.unscaled(f.group);
   if (t.scale === undefined) return undefined;
   if (t.scale === m.timescale) return t;
-  return new Time.Timestamp(t.as(m.timescale as Time.Timescale), m.timescale as Time.Timescale);
+  try {
+    // The pinned checked conversion throws RangeError when the value cannot be represented.
+    return new Time.Timestamp(t.as(m.timescale as Time.Timescale), m.timescale as Time.Timescale);
+  } catch {
+    return undefined;
+  }
 }
 /** State of the ACCEPTED epoch; survives the session ending and the same epoch being re-accepted. */
 type EpochState = {
@@ -475,6 +499,8 @@ type EpochState = {
   mirrors: Map<string, MirrorTrack>;
   /** Re-open times per name, epoch-scoped so session replacement cannot refill it. */
   reopens: Map<string, number[]>;
+  /** Names whose key this epoch's generation has spent: never subscribed again in this epoch. */
+  exhausted: Set<string>;
 };
 type Media = {
   handle: TrackHandle;
@@ -786,6 +812,7 @@ export class DecryptBridge {
         announced: false,
         mirrors: new Map(),
         reopens: new Map(),
+        exhausted: new Set(),
       };
       this.#epochs.set(epoch, es);
       this.#gens.delete(epoch);
@@ -916,6 +943,7 @@ export class DecryptBridge {
    */
   #reopen(session: Session, name: string, m: Media): void {
     const es = session.es;
+    if (es.exhausted.has(name)) return this.#emit({ kind: "track_refused", track: name, reason: "exhausted" });
     const now = this.#now();
     const times = (es.reopens.get(name) ?? []).filter((t) => t > now - LIMITS.windowMs);
     es.reopens.set(name, times);
@@ -939,32 +967,56 @@ export class DecryptBridge {
     let m = es.mirrors.get(name);
     if (!m) {
       const meta = es.meta.get(name)!;
-      m = { out: es.route!.broadcast.createTrack(name, init(meta)), groups: new Map(), timescale: meta.timescale };
+      m = { out: es.route!.broadcast.createTrack(name, init(meta)), groups: new Map(), timescale: meta.timescale, ended: new Set() };
       es.mirrors.set(name, m);
     }
     return m;
   }
 
   /** Synchronously mirror one delivered frame (same step as the `deliver` result). */
-  #write(es: EpochState, name: string, f: OwnedFrame, timestamp: Time.Timestamp): void {
-    const m = es.mirrors.get(name);
-    if (!m) return;
-    let g = m.groups.get(f.group);
-    if (!g) {
-      g = m.out.createGroup(f.group);
-      m.groups.set(f.group, g);
-      while (m.groups.size > LIMITS.startsPerTrack) {
-        const oldest = [...m.groups.keys()].reduce((a, b) => (a < b ? a : b));
-        m.groups.get(oldest)!.finish();
-        m.groups.delete(oldest);
-      }
+  /**
+   * The local mirror group for `key`, allocated BEFORE the C1 gate so a frame is marked only when
+   * it has somewhere to go. Undefined if that mirror group was ended by an input error, or the
+   * local producer refuses the key.
+   */
+  #mirrorGroup(m: MirrorTrack, key: bigint): NetGroup.Producer | undefined {
+    if (m.ended.has(key)) return undefined;
+    let g = m.groups.get(key);
+    if (g) return g;
+    try {
+      g = m.out.createGroup(key);
+    } catch {
+      return undefined;
     }
+    m.groups.set(key, g);
+    while (m.groups.size > LIMITS.startsPerTrack) {
+      const oldest = [...m.groups.keys()].reduce((a, b) => (a < b ? a : b));
+      m.groups.get(oldest)!.finish();
+      m.groups.delete(oldest);
+    }
+    return g;
+  }
+
+  /** Terminally end one mirror group with `error`, waking its held readers. Bounded memory. */
+  #endMirrorGroup(m: MirrorTrack | undefined, key: bigint, error: Error): void {
+    if (!m) return;
+    m.groups.get(key)?.abort(error);
+    m.groups.delete(key);
+    m.ended.add(key);
+    while (m.ended.size > LIMITS.startsPerTrack) {
+      const oldest = [...m.ended].reduce((a, b) => (a < b ? a : b));
+      m.ended.delete(oldest);
+    }
+  }
+
+  #write(g: NetGroup.Producer, f: OwnedFrame, timestamp: Time.Timestamp): void {
     g.writeFrame({ payload: f.plaintext, timestamp });
   }
 
   async #runTrack(session: Session, name: string, m: Media): Promise<void> {
     const h = m.handle;
     const es = session.es;
+    if (es.exhausted.has(name)) return this.#emit({ kind: "track_refused", track: name, reason: "exhausted" });
     const meta = es.meta.get(name)!;
     const diff = metadataDifference(name, meta, undefined, h.window);
     if (diff) this.#emit(diff);
@@ -1006,14 +1058,20 @@ export class DecryptBridge {
         if (session.ended || track.closed) return;
         // Place the frame on the mirror's timeline BEFORE the gate, so a frame is marked only if
         // it can be mirrored in the same synchronous step (no marked-but-unmirrored frame).
+        // An unrepresentable frame is refused alone; later frames of the group continue.
         const mirror = es.mirrors.get(name);
         const timestamp = mirror && mirrorTimestamp(mirror, f);
         if (!timestamp) {
           this.#emit({ kind: "frame_refused", track: name, group: f.group, index: f.index, result: mirror ? "timestamp" : "no_mirror" });
           continue;
         }
+        const lg = this.#mirrorGroup(mirror!, f.group);
+        if (!lg) {
+          this.#emit({ kind: "frame_refused", track: name, group: f.group, index: f.index, result: "mirror_group" });
+          continue;
+        }
         const r = h.frame({ group: f.group, index: f.index, authenticated: true });
-        if (r === "deliver") this.#write(es, name, f, timestamp);
+        if (r === "deliver") this.#write(lg, f, timestamp);
         else this.#emit({ kind: "frame_refused", track: name, group: f.group, index: f.index, result: r });
       }
       // Clean group end: finish the mirrored group only while this subscription is current.
@@ -1024,11 +1082,26 @@ export class DecryptBridge {
       }
     } catch (e) {
       if (session.ended || ownCancel(e) || !h.current || track.closed) return;
-      // Only an authentication/identity failure ends the track at this pin. Any other group error
-      // (e.g. StreamCode.Old 0x34 "group exceeded the subscription max delay budget", a reset
-      // group stream) ends THIS group only: nothing is marked, no C1 budget is charged.
-      if (authFailure(e)) this.#trackFailed(session, h, name, e);
-      else this.#emit({ kind: "group_ended", track: name, group: g.start, error: errName(e) });
+      const cls = classifyGroupError(e);
+      // Authentication/identity ends the track at this pin: C1 decides, and a resubscription may
+      // continue this same group above the mark, so the mirror group stays open for it.
+      if (cls === "auth") return this.#trackFailed(session, h, name, e);
+      // Every other error ends this mirror group terminally (held readers wake with the error);
+      // nothing is marked for it and no C1 budget is charged.
+      const mirror = es.mirrors.get(name);
+      this.#endMirrorGroup(mirror, g.start, e instanceof Error ? e : new Error(String(e)));
+      if (cls === "exhausted") {
+        // Permanent for this epoch's generation: stop the subscription, never re-open it.
+        es.exhausted.add(name);
+        const m = session.media.get(name);
+        if (m?.track) {
+          m.track.close();
+          m.track = undefined;
+        }
+        this.#emit({ kind: "track_exhausted", track: name, group: g.start });
+        return;
+      }
+      this.#emit({ kind: "group_ended", track: name, group: g.start, cause: cls, error: errName(e) });
     } finally {
       g.close();
     }

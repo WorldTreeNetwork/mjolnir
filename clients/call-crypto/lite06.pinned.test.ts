@@ -120,38 +120,30 @@ test("L2a lite-06: C1 tracker windows come from the manifest (null -> 0), not TR
   await s.close();
 });
 
-test("L2b lite-06: a superseded group expired by the transport (StreamCode.Old) is not a track failure", { timeout: 20_000 }, async () => {
+test("L2b lite-06: a real StreamCode.Old expiry is classified typed `old`, wakes the held mirror reader, charges nothing", { timeout: 20_000 }, async () => {
   const s = await session("moq-lite-06");
   const clock = await s.mirror("clock");
-  await until(() => ["data", "clock"].every((n) => s.dec.policy.inspect().tracks.some((t) => t.name === n)), "tracks admitted");
-  // Behaviour: allocate an older group first, deliver a newer one, then write the older frame.
+  await until(() => s.dec.policy.inspect().tracks.some((t) => t.name === "clock"), "admitted");
   const base = BigInt(Date.now());
-  const plan = [
-    ["data", s.tracks.data, 8n, 10n, (k: bigint) => Time.Timestamp.unscaled(k)],
-    ["clock", s.tracks.clock, base, base + 2n, (k: bigint) => Time.Timestamp.fromMillis(Number(k))],
-  ] as const;
-  const older = plan.map(([, track, o]) => track.createGroup(o));
-  await sleep(50);
-  for (const [name, track, , n, ts] of plan) {
-    const newer = track.createGroup(n);
-    newer.writeFrame({ payload: enc.encode(`${name}:new`), timestamp: ts(n) });
-    newer.finish();
-  }
-  await until(() => plan.every(([name, , , n]) => s.dec.policy.inspect().tracks.find((t) => t.name === name)?.mark?.group === n), "newer marked");
-  plan.forEach(([name, , o, , ts], i) => {
-    older[i].writeFrame({ payload: enc.encode(`${name}:old`), timestamp: ts(o) });
-    older[i].finish();
-  });
-  await sleep(800);
-  const fate = (name: string, o: bigint) => ({
-    publisher: s.pubEvents.filter((e) => e.kind === "group_refused" && e.track === name && e.start === o).map((e: any) => e.error),
-    reader: s.events.filter((e) => (e.kind === "frame_refused" || e.kind === "group_ended") && e.track === name && ("group" in e ? e.group === o : false)).map((e: any) => e.result ?? e.error),
-  });
-  const result = { data: fate("data", 8n), clock: fate("clock", base), clockMirror: await frames(clock, 2) };
-  console.log("L2", JSON.stringify(result));
-  // No stale-group outcome may charge C1's per-track failure budget.
-  for (const n of ["data", "clock"]) assert.equal(s.dec.policy.inspect().tracks.find((t) => t.name === n)!.resubs, 0, `${n} charged`);
-  assert.ok(!s.events.some((e) => e.kind === "track_failed"), "no track failure");
+  // Older group: one frame delivered BEFORE it is superseded.
+  const older = s.tracks.clock.createGroup(base);
+  older.writeFrame({ payload: enc.encode("clock:old:0"), timestamp: Time.Timestamp.fromMillis(Number(base)) });
+  const og = (await clock.recvGroup())!;
+  assert.equal(new TextDecoder().decode((await og.readFrame())!.payload), "clock:old:0");
+  // A newer group supersedes it; the transport expires the older group (delay budget).
+  const newer = s.tracks.clock.createGroup(base + 2n);
+  newer.writeFrame({ payload: enc.encode("clock:new"), timestamp: Time.Timestamp.fromMillis(Number(base + 2n)) });
+  newer.finish();
+  older.writeFrame({ payload: enc.encode("clock:old:1"), timestamp: Time.Timestamp.fromMillis(Number(base) + 1) });
+  older.finish();
+  await until(() => s.events.some((e) => e.kind === "group_ended" && e.track === "clock" && e.group === base), "typed expiry observed", 6000);
+  const ended = s.events.find((e) => e.kind === "group_ended" && e.track === "clock" && e.group === base) as any;
+  console.log("L2b", JSON.stringify({ cause: ended.cause, error: ended.error }));
+  assert.equal(ended.cause, "old", "classified by type (net Error.Stream code 0x34)");
+  const next = await Promise.race([og.readFrame().then(() => "ended", (e: Error) => `rejected:${e.message}`), sleep(500).then(() => "pending")]);
+  assert.match(String(next), /^rejected:/, "held mirror reader of the expired group woke");
+  assert.equal(s.dec.policy.inspect().tracks.find((t) => t.name === "clock")!.resubs, 0, "not charged");
+  assert.ok(!s.events.some((e) => e.kind === "track_failed"));
   await s.close();
 });
 

@@ -1,0 +1,47 @@
+# Red/green for review fdb3eccd (mjolnir-rurh.9.7). bun 1.3.14, node v26.3.0
+## R3 shim: direct pending-abort control (writable-signal.test.ts)
+### node native
+✔ S1 held write wakes on writer.abort (runtime node native) (1.207125ms)
+✔ S1 held write wakes on stream.abort (runtime node native) (0.9475ms)
+ℹ pass 2
+ℹ fail 0
+### bun + repaired shim
+ 2 pass
+ 0 fail
+### bun + reviewed shim 774a041e: RED
++   abort: 'pending',
++   aborted: false,
++   reason: false,
++   sinkAbort: 0,
++   write: 'pending'
+(fail) S1 held write wakes on writer.abort (runtime bun shim) [260.32ms]
++   abort: 'pending',
++   aborted: false,
++   reason: false,
++   sinkAbort: 0,
++   write: 'pending'
+(fail) S1 held write wakes on stream.abort (runtime bun shim) [256.15ms]
+ 0 pass
+ 2 fail
+## R1/R2 bridge regressions against REVIEWED bridge.ts 774a041e: RED
+AssertionError: classified by type (net Error.Stream code 0x34)
+(fail) L2b lite-06: a real StreamCode.Old expiry is classified typed `old`, wakes the held mirror reader, charges nothing [77.20ms]
+AssertionError: held mirror reader woke with the error
+(fail) G1 old (typed StreamCode.Old): held mirror reader wakes with the error; no C1 charge; mark kept; next group delivers [221.17ms]
+AssertionError: held mirror reader woke with the error
+(fail) G1 transport: held mirror reader wakes with the error; no C1 charge; mark kept; next group delivers [219.38ms]
+AssertionError: held mirror reader woke with the error
+(fail) G1 forged '52' text is transport, not old: held mirror reader wakes with the error; no C1 charge; mark kept; next group delivers [215.74ms]
+AssertionError: held mirror reader woke with the error
+(fail) G1 oversize: held mirror reader wakes with the error; no C1 charge; mark kept; next group delivers [215.26ms]
+error: timeout: track_exhausted
+(fail) G2 exhausted: mirror group ends, track stops (no charge), never re-opened in the epoch [4029.33ms]
+error: timeout: frame 1 marked
+(fail) G3 unrepresentable timestamp (overflow) on frame 0: that frame is refused before the mark, frame 1 of the same group delivers [4028.41ms]
+ 2 pass
+ 7 fail
+## Same against the repaired bridge: GREEN
+L2b {"cause":"old","error":"remote error: 52"}
+ 12 pass
+ 0 fail
+Note: G3 (unscaled) and G4 pass on 774a041e too: coverage controls for behaviour that was already correct; the 7 RED tests are the R1/R2/L2b defects.

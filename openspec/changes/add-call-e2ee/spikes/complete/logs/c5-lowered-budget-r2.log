@@ -1,0 +1,15 @@
+# C5 harness re-run after the 9.7 bridge repair 2026-12-02T04:50:18Z
+pinned-deps: verified 1379 files against lock (pin 4a6f522483168ace392718d68b58a402533c897d)
+< export const MAX_INVOCATIONS = 2 ** 24;
+> export const MAX_INVOCATIONS = 16; // C5 LOWERED (test-only)
+< export const MAX_PLAINTEXT_BYTES = 2 ** 36;
+> export const MAX_PLAINTEXT_BYTES = 4096; // C5 LOWERED (test-only)
+product bridge.ts sha256 921195a8b55c19d75bdfe3189734d4e4a4145860fd8c64896d69859671c20cfd
+product owned-reader.ts sha256 aeb389d86dcc0232a8ba306eecb52a5a3d50791e8e7a7b67462aa5c2f30b7bf2
+product manifest.ts sha256 817c32d385a0f44490f479987a8f936605432871b6a9195a5a6ebd7f1e58723e
+product reader-policy.ts sha256 f829744c876e8b71f2fab17a5e076834e91f5e746b7b39d58f77cfea1951f2d3
+product pinned-support.ts sha256 cf440040eeb9465ef319359e05b3581c4f57ce92c1afbdcfca3286040ad15729
+product test-writable-signal.ts sha256 bf5cac07280339d14443723f720a6342a776d60acf0700cb2a582a3a2c4de29e
+ 5 pass
+ 0 fail
+pinned-deps: verified 1379 files against lock (pin 4a6f522483168ace392718d68b58a402533c897d)

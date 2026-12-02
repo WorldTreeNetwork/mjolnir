@@ -14,8 +14,14 @@ import { cred, editTrack, enc, ms, sleep, until, world } from "./pinned-support.
 
 const INV = 16;
 const BYTES = 4096;
+// Publisher: per-group `group_refused` with Failure:exhausted. Reader (since 9.7): one
+// `track_exhausted` for the name (permanent for the epoch's generation).
 const exhausted = (events: BridgeEvent[], track: string) =>
-  events.filter((e) => (e.kind === "group_refused" || e.kind === "group_ended") && e.track === track && e.error === "Failure:exhausted");
+  events.filter(
+    (e) =>
+      (e.kind === "group_refused" && e.track === track && e.error === "Failure:exhausted") ||
+      (e.kind === "track_exhausted" && e.track === track),
+  );
 
 test("K0 harness: lowered constants are live here and only here", () => {
   assert.equal(MAX_INVOCATIONS, INV);
@@ -86,7 +92,8 @@ test("K3 reader open exhaustion via replays: refused before AES-GCM, never mirro
   assert.equal(exhausted(w.pubEvents, "video").length, 0, "publisher still within budget: exhaustion is the reader's");
   const markAtExhaustion = markOf(w, "video");
   const resubs = w.dec.policy.inspect().tracks.find((t) => t.name === "video")!.resubs;
-  // A fresh authentic group (publisher seal 9) is refused by the exhausted reader key.
+  // The reader stopped the exhausted track; a fresh authentic group (publisher seal 9) is never
+  // opened, marked or mirrored, and re-listing is refused for the epoch.
   w.write("video", 40_000, 1).finish();
   await sleep(500);
   assert.deepEqual(markOf(w, "video"), markAtExhaustion, "nothing marked (and so nothing mirrored) after exhaustion");

@@ -392,3 +392,64 @@ values fails all 5.
 - **In-process artifact.** A publisher's abort with its own `Failure` reaches
   the reader as the same object. On the reader it is correctly `group_ended`
   and uncharged, so K3 asserts reader-only exhaustion explicitly.
+
+## Repairs for integration review fdb3eccd (mjolnir-rurh.9.7)
+
+C1, the manifest code, the owned reader and the pins are unchanged.
+- **Evidence:** `logs/c2-r9.7-redgreen.log`; `logs/c2-bridge-r6.log`
+  (`scripts/test.sh`: node 126/126, bun 181/181, tsc 6.0.3 strict 0); and
+  `logs/c5-lowered-budget-r2.log` (5/5 with the repaired bridge).
+- **C5 test change:** the K3 helper also accepts `track_exhausted`. That is
+  the new reader semantics; publisher refusals are unchanged.
+
+**R1, group errors.** Errors are classified by type, never by message:
+`classifyGroupError` returns `auth`, `exhausted`, `old` (net `Error.Stream`
+with `StreamCode.Old` 0x34), `oversize` or `transport`.
+- **`auth`** goes to C1 `trackFailure` as before. Its mirror group stays open,
+  because a charged resubscription may continue that same group above the
+  mark.
+- **`old`, `oversize`, `transport`** abort only that local mirror group with
+  the error, so held readers wake. They record the key as ended (bounded at
+  128) so it is never re-opened, report `group_ended` with its `cause`, and
+  charge nothing. Other groups and tracks stay valid.
+- **`exhausted`** aborts the mirror group, reports `track_exhausted`, and
+  closes the subscription. The name is added to `EpochState.exhausted`; later
+  starts and reopens in the epoch are refused (`exhausted`), with no charge.
+  This is permanent because a generation's spent key is never rebound.
+
+The mirror group is now acquired **before** the C1 gate (`#mirrorGroup`), so a
+frame is marked only if it has a group to be written to.
+
+**R2, unrepresentable timestamps.** The pinned checked conversion's RangeError
+is caught in `mirrorTimestamp`. That one frame is refused (`frame_refused`
+with result `timestamp`) before the gate, and later valid frames of the same
+group continue with their real authenticated index (G3: frame 1 marked and
+mirrored).
+
+**R3, test shim.** `test-writable-signal.ts` now aborts the controller signal
+synchronously when abort is requested through `stream.abort()` or
+`writer.abort()`, before waiting on an in-flight write, as WHATWG
+WritableStreamAbort does. `writable-signal.test.ts` is a direct pending-abort
+control that runs on both runtimes:
+
+| Runtime | Result |
+|---|---|
+| Node native | 2/2 pass |
+| Bun 1.3.14 with the repaired shim | 2/2 pass |
+| Bun with the reviewed shim | 2/2 fail: abort pending, write pending |
+
+Aborts originating inside `pipeTo` are not covered. No Bun ≥ 1.4 is
+installed (mise has 1.3.14; `~/.bun/bin` has 1.3.3).
+
+**Red/green on 774a041e.** Seven tests fail on the reviewed code:
+- G1 × 4 (old, transport, forged "52" text, oversize): the held reader stays
+  pending;
+- G2 (exhausted);
+- G3 (overflow);
+- L2b, strengthened: a frame is delivered before a REAL session `Old` expiry,
+  and the test asserts the typed `old` class and that the held mirror reader
+  wakes.
+
+G3-unscaled and G4 (a typed authentication failure with a forged "52" message
+is still charged) pass on both: they are coverage controls for behaviour that
+was already correct.

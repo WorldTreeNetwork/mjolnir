@@ -8,9 +8,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 scripts/pinned-deps.sh verify
 echo "# node $(node -v)"
-node --test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts 2>&1 | grep -E '^ℹ (tests|pass|fail)'
+node --test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts writable-signal.test.ts 2>&1 | grep -E '^ℹ (tests|pass|fail)'
 echo "# bun $(bun -v)"
-bun test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts owned-reader.pinned.test.ts bridge.pinned.test.ts c2-review.pinned.test.ts lite06.pinned.test.ts 2>&1 | grep -E '^\((pass|fail)\) [A-Z][0-9]|^ *[0-9]+ (pass|fail)$|^Ran'
+bun test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts owned-reader.pinned.test.ts bridge.pinned.test.ts c2-review.pinned.test.ts lite06.pinned.test.ts c2-errors.pinned.test.ts writable-signal.test.ts 2>&1 | grep -E '^\((pass|fail)\) [A-Z][0-9]|^ *[0-9]+ (pass|fail)$|^Ran'
 TSC=${TSC:-npx -p typescript@6.0.3 tsc}
 v=$($TSC --version)
 [ "$v" = "Version 6.0.3" ] || { echo "need tsc 6.0.3, got $v" >&2; exit 1; }
