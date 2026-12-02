@@ -1,6 +1,14 @@
 # add-edge-roster
 
-> **PENDING**
+> **ACTIVE BUILD — local implementation accepted, fold authorized**
+>
+> Parent reconciliation: contract accepted at `0636478a` (`87911b26`),
+> server/client repairs and three-browser evidence at `fb9f7367`, and final
+> retry guard at `330b11df` independently accepted in review `4d346b56`.
+> All implementation tasks are checked. This is local roster readiness only;
+> Safari, independent networks, deployment and the downstream same-owner
+> open/protected isolation row (`mjolnir-rurh.11.1`) retain their separate gates.
+> The historical proposal below describes the original addition.
 
 ## Why
 
