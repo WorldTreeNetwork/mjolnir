@@ -1,0 +1,266 @@
+/**
+ * Owned per-group protected reader (C2 boundary accepted at 24ba20ef, review d5f2abad).
+ *
+ * Exposes the authenticated transport frame index the pinned `@moq/e2ee` (moq 4a6f522) consumer
+ * uses for its AEAD nonce but drops from its public `Frame`. Public API only: the adapter wraps
+ * the `@moq/net` broadcast it hands to the public `Broadcast.Consumer`, so every raw group the
+ * pinned `Group.Consumer` reads passes through an observation slot owned by exactly one
+ * `OwnedGroup`. Relied-on pinned behaviour (guarded by tests, re-checked at every pin change):
+ * one `readFrameIndex()` per `readFrame()`, and `Broadcast.Consumer.subscribe` calling
+ * `track(name).subscribe()` synchronously after resolving the physical name.
+ *
+ * Never infers an index from timestamps and never renumbers a resumed group.
+ */
+import type { Broadcast as NetBroadcast, Track as NetTrack } from "@moq/net";
+import { Broadcast, type Generation } from "@moq/e2ee";
+
+export type RefusalCode = "busy" | "closed" | "cancelled" | "association" | "cap" | "fail_closed";
+export class ReadRefused extends Error {
+  readonly code: RefusalCode;
+  constructor(code: RefusalCode) {
+    super(`owned reader: ${code}`);
+    this.code = code;
+  }
+}
+/** Live protected group readers per track. Not the C1 128-starts policy cap; see brief R1. */
+export const GROUP_READERS_PER_TRACK = 128;
+const MAX_INDEX = 0xffffffff;
+
+export type OwnedFrame = Readonly<{ group: bigint; index: number; timestamp: unknown; plaintext: Uint8Array }>;
+type Slot = { reads: number; index: number | undefined };
+type Opening = { physical: string; raw: NetTrack.Subscriber | undefined; fifo: Slot[] };
+
+const bound = (t: object, k: PropertyKey) => {
+  const v = Reflect.get(t, k, t);
+  return typeof v === "function" ? v.bind(t) : v;
+};
+
+/** One remote protected broadcast read under one consuming generation. Owns `remote`. */
+export class ProtectedReader {
+  readonly generation: Generation.Consumer;
+  #bc: Broadcast.Consumer;
+  #opening: Opening | undefined;
+  #closed = false;
+  readonly groupCap: number;
+
+  constructor(remote: NetBroadcast.Consumer, generation: Generation.Consumer, groupCap = GROUP_READERS_PER_TRACK) {
+    this.generation = generation;
+    this.groupCap = groupCap;
+    const self = this;
+    const tapped = new Proxy(remote, {
+      get(t, k) {
+        if (k !== "track") return bound(t, k);
+        return (name: string) => {
+          const track = t.track(name);
+          return new Proxy(track, {
+            get(tt, kk) {
+              if (kk !== "subscribe") return bound(tt, kk);
+              return (s?: NetTrack.Subscription) => {
+                const op = self.#opening;
+                // Only the open in flight may subscribe, once, to exactly its own physical name.
+                if (!op || op.raw || op.physical !== name) throw new ReadRefused("association");
+                const raw = tt.subscribe(s);
+                op.raw = raw;
+                return self.#tapSubscriber(raw, op.fifo);
+              };
+            },
+          });
+        };
+      },
+    });
+    this.#bc = new Broadcast.Consumer(tapped, generation);
+  }
+
+  #tapSubscriber(raw: NetTrack.Subscriber, fifo: Slot[]): NetTrack.Subscriber {
+    return new Proxy(raw, {
+      get(t, k) {
+        if (k !== "recvGroup") return bound(t, k);
+        return async (...a: unknown[]) => {
+          const g = await (t.recvGroup as (...x: unknown[]) => Promise<any>)(...a);
+          if (!g) return g;
+          const slot: Slot = { reads: 0, index: undefined };
+          fifo.push(slot);
+          return new Proxy(g, {
+            get(gt, gk) {
+              if (gk !== "readFrameIndex") return bound(gt, gk);
+              return async (...ra: unknown[]) => {
+                const f = await gt.readFrameIndex(...ra);
+                slot.reads++;
+                if (f) slot.index = f.index;
+                return f;
+              };
+            },
+          });
+        };
+      },
+    }) as NetTrack.Subscriber;
+  }
+
+  /** Open one protected track. One open at a time per reader; an overlapping open is `busy`. */
+  async open(semantic: string, subscription?: NetTrack.Subscription): Promise<OwnedTrack> {
+    if (this.#closed) throw new ReadRefused("closed");
+    if (this.#opening) throw new ReadRefused("busy");
+    const op: Opening = { physical: "", raw: undefined, fifo: [] };
+    this.#opening = op;
+    try {
+      op.physical = await this.generation.name(semantic);
+      const track = await this.#bc.subscribe(semantic, subscription);
+      if (!op.raw || track.name !== op.physical) {
+        track.close();
+        throw new ReadRefused("association");
+      }
+      return new OwnedTrack(semantic, track, op.raw, op.fifo, this.groupCap);
+    } finally {
+      this.#opening = undefined;
+    }
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#bc.close();
+  }
+}
+
+type ProtectedTrack = Awaited<ReturnType<Broadcast.Consumer["subscribe"]>>;
+type ProtectedGroup = NonNullable<Awaited<ReturnType<ProtectedTrack["recvGroup"]>>>;
+
+/** One protected track subscription. Exclusively owns its raw subscriber and groups. */
+export class OwnedTrack {
+  readonly semantic: string;
+  #t: ProtectedTrack;
+  #raw: NetTrack.Subscriber;
+  #fifo: Slot[];
+  #receiving = false;
+  #closed = false;
+  #cap: number;
+  readonly live = new Set<OwnedGroup>();
+
+  constructor(semantic: string, t: ProtectedTrack, raw: NetTrack.Subscriber, fifo: Slot[], cap: number) {
+    this.semantic = semantic;
+    this.#t = t;
+    this.#raw = raw;
+    this.#fifo = fifo;
+    this.#cap = cap;
+  }
+
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  /** Relay-supplied TRACK_INFO, compared only, never substituted. */
+  info(): Promise<NetTrack.Info> {
+    return this.#raw.info();
+  }
+
+  /** Next group. One receive at a time; overlapping is `busy`. Excess live groups: `cap`. */
+  async recvGroup(): Promise<OwnedGroup | undefined> {
+    if (this.#closed) throw new ReadRefused("closed");
+    if (this.#receiving) throw new ReadRefused("busy");
+    this.#receiving = true;
+    try {
+      const p = await this.#t.recvGroup();
+      if (this.#closed) {
+        p?.close();
+        throw new ReadRefused("cancelled");
+      }
+      if (!p) {
+        if (this.#fifo.length !== 0) throw new ReadRefused("association");
+        return undefined;
+      }
+      if (this.#fifo.length !== 1) {
+        p.close();
+        this.#fifo.length = 0;
+        throw new ReadRefused("association");
+      }
+      const slot = this.#fifo.shift()!;
+      if (this.live.size >= this.#cap) {
+        p.close();
+        throw new ReadRefused("cap");
+      }
+      const g = new OwnedGroup(p, slot, this);
+      this.live.add(g);
+      return g;
+    } finally {
+      this.#receiving = false;
+    }
+  }
+
+  /** Cancel every group read, then release the subscription. Idempotent. */
+  close(): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    for (const g of [...this.live]) g.close();
+    this.#t.close();
+  }
+
+  /** @internal to this module */
+  release(g: OwnedGroup): void {
+    this.live.delete(g);
+  }
+}
+
+/** One protected group. At most one read in flight; results carry the authenticated index. */
+export class OwnedGroup {
+  readonly start: bigint;
+  #p: ProtectedGroup;
+  #slot: Slot;
+  #owner: OwnedTrack;
+  #busy = false;
+  #gen = 0;
+  #closed = false;
+
+  constructor(p: ProtectedGroup, slot: Slot, owner: OwnedTrack) {
+    this.#p = p;
+    this.#slot = slot;
+    this.#owner = owner;
+    this.start = p.start;
+  }
+
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  /**
+   * Read one authenticated frame with its original transport index, or `undefined` at group end.
+   * Errors from the pinned library (authentication, identity, oversize, exhausted, net) propagate;
+   * none of them exposes an index. A read cancelled by `close()` rejects `cancelled`.
+   */
+  async read(): Promise<OwnedFrame | undefined> {
+    if (this.#closed) throw new ReadRefused("closed");
+    if (this.#busy) throw new ReadRefused("busy");
+    this.#busy = true;
+    const gen = this.#gen;
+    this.#slot.reads = 0;
+    this.#slot.index = undefined;
+    try {
+      let f: Awaited<ReturnType<ProtectedGroup["readFrame"]>>;
+      try {
+        f = await this.#p.readFrame();
+      } catch (e) {
+        if (gen !== this.#gen || this.#closed) throw new ReadRefused("cancelled");
+        throw e;
+      }
+      if (gen !== this.#gen || this.#closed) throw new ReadRefused("cancelled");
+      if (!f) {
+        if (this.#slot.reads !== 1 || this.#slot.index !== undefined) throw new ReadRefused("fail_closed");
+        return undefined;
+      }
+      const i = this.#slot.index;
+      if (this.#slot.reads !== 1 || i === undefined || !Number.isInteger(i) || i < 0 || i > MAX_INDEX)
+        throw new ReadRefused("fail_closed");
+      return Object.freeze({ group: this.start, index: i, timestamp: f.timestamp, plaintext: f.plaintext.slice() });
+    } finally {
+      this.#slot.reads = 0;
+      this.#slot.index = undefined;
+      this.#busy = false;
+    }
+  }
+
+  close(): void {
+    if (this.#closed) return;
+    this.#gen++;
+    this.#closed = true;
+    this.#p.close();
+    this.#owner.release(this);
+  }
+}
