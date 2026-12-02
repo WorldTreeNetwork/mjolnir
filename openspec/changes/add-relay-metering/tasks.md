@@ -19,7 +19,7 @@ Amended after review `2026-11-28-8c8ebe42-advise.md`. Do not edit relay product,
 - [x] Fresh review of datagram ingress, dual-bucket outcomes/transitions, whole-export bounds and removal of superseded hook sketch. Accepted at `c95a5f287589ffd034c5abd155c7ae6fdc70926c`; `reviews/2026-11-28-c95a5f28-advise.md`.
 - [x] Include accepted boundary cases in staged implementation tests; positive hook spike remains mandatory before payload/pull product work. Reconciled 2026-12-02: hook spike accepted `5e37a0dd`; accepted product-stage tests, full relay suite `STATUS=0`; [final-status.md](final-status.md).
 
-- [ ] Test MAX_OWNERS 1 and 4096 accepted; 0, 4097, noninteger refused in relay startup and mint per-call configuration, preserving last-valid outstanding reservations.
+- [x] Test MAX_OWNERS 1 and 4096 accepted; 0, 4097, noninteger refused in relay startup and mint per-call configuration, preserving last-valid outstanding reservations.
 
 - [x] Fresh advise of the option-1 pull clarification (assessment `85245099`). R2 repair accepted at `bc0a07e1e3e078c393c916ece5edcafdea04bc64`; `reviews/reviewbc0a07e1.md` resolves the narrow send-back in `reviews/review62cd721b.md`. Architecture only: no new lite-06 field, pin move or full-meter gate. R1 and R2 source plus the d9272628 proof successor are recorded below. R3 follow-ups were subsequently accepted within the finite limits recorded in `reviewcf83d67b.md`; product integration stays open.
 - [x] After that accept, prove R1 on the existing wire. Info-before-refusal stays the parked-begin row. Refusal-before-info is a separate one-poll result: `track_serve_outcome` returns `Err` when the subscribe failure and info are both ready, and `Ok` only when info is ready while subscribe is still pending. `TrackServeRun` calls that function. A fast wire refusal can still surface info first, because TRACK_INFO is its own stream; that row is terminal Unauthorized and takes no slot. Cached info still does not admit. Scratch proof is the 2026-12-01T01:16:55Z pull-lifetime job. Review `d9272628` sent the earlier proof claims back. Bounded R1/R2 successor accepted in `reviews/reviewca725278.md`; its held-query gap is resolved in `reviews/review01bb4b09.md`.
@@ -31,4 +31,4 @@ Amended after review `2026-11-28-8c8ebe42-advise.md`. Do not edit relay product,
 
 Reconciliation 2026-12-02 ([final-status.md](final-status.md)):
 - **"Fixture reads a snapshot. Fold…"**: unchecked. The fixture half is satisfied by `known_n_on_webtransport_and_iroh`; fold is the parent's.
-- **MAX_OWNERS**: unchecked. A mint test with a non-integer `MAX_OWNERS` is missing; every other case is tested. Update 2026-12-02: that test was added at `5700a620`, review pending.
+- **MAX_OWNERS**: checked after independent full-product review of `c9addc9f`, tests `5700a620`; [review](reviews/reviewc9addc9f-full-product-gate.md). All four formerly missing rows are accepted. Fold remains the parent’s step.

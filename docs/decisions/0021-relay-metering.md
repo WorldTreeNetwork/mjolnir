@@ -1,6 +1,6 @@
 # ADR 0021 — Relay tenant limits
 
-**Status:** Proposed. Parent activated the carry closure and the default-off owner-book core after review `7fb9b922`. Review `84d5c439` sent that core back. Review `54230d16` accepts R1–R4 and sends the root ledger back; the root-generation repair is on main and is not an acceptance. Payload enforcement, export, and deploy are not started. `mint_iroh` stays the partial phase.
+**Status:** Local product accepted by the independent full gate at `c9addc9f`; [review](../../openspec/changes/add-relay-metering/reviews/reviewc9addc9f-full-product-gate.md). Carry, owner book, enforcement and exports are accepted. Parent fold/closure remains pending; deployment and enablement are unauthorized. `mint_iroh` remains partial. Earlier implementation-status statements below record the proposal history and are superseded by this disposition.
 **Date:** 2026-11-28
 **Change:** [`add-relay-metering`](../../openspec/changes/add-relay-metering/proposal.md)
 **Node:** `mjolnir-rurh.4`

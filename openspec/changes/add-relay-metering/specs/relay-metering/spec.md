@@ -1,8 +1,6 @@
 # relay-metering
 
-Delta for `mjolnir-rurh.4`. Living spec is added at fold. Until then the only enforced media cap remains the per-WHIP-publisher rail at 2_500_000 bits per second.
-
-The payload scenarios below are the contract the upstream observer must meet. This pin cannot compile them. Shipping the observer is out of scope until a fresh review accepts this delta.
+Delta for `mjolnir-rurh.4`. Living spec is added at parent fold. Full default-off local product acceptance, including the repository-contained observer carry and product wiring, is recorded in [reviewc9addc9f](../../reviews/reviewc9addc9f-full-product-gate.md). The per-WHIP-publisher rail remains 2_500_000 bits per second. Deployment and operator enablement are separate and unauthorized.
 
 ## Requirements
 

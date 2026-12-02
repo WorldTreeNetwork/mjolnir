@@ -1,5 +1,7 @@
 # Runtime artifact record
 
+**Current disposition:** artifact accepted at `7fb9b922`; setup-account successor and product enforcement accepted at `51fa5b66`; full local product accepted by [reviewc9addc9f](../reviews/reviewc9addc9f-full-product-gate.md). Construction-time pending gates below are historical, not current blockers. No deploy or enablement.
+
 Construction only. This file does not accept the artifact, does not move the pin, and does not start phase `owner_book`. Architecture accept remains `reviews/revieweb88c59b-architecture-advise.md` (`e6da96fc`). Parent activation for this construction is the instruction that produced this record.
 
 ## Identity

@@ -4,6 +4,12 @@ Validation and reconciliation only: no new feature, proof matrix, or soak. Reque
 
 **Not done, by instruction:** no fold, no closing `mjolnir-rurh.4`, no deploy, no operator enable. The phase stays off by default: `MJOLNIR_RELAY_LIMITS` unset, and `MJOLNIR_RELAY_LIMITS_PHASE` not `owner_book`.
 
+## Final independent disposition
+
+**Full metering local product gate accepted at `c9addc9f`**, including tests `5700a620`: [independent review](reviews/reviewc9addc9f-full-product-gate.md). Independent local tests: 121 passed; source/path gates passed; focused Rust 1.95 generation test passed. Ready for parent fold/local closure; no fold or closure performed here. `.4.15` and `6d1y` remain nonblocking diagnostics with causes unidentified. Deployment, enablement and upstream publication remain unauthorized.
+
+The validation records and missing-row inventory below are historical snapshots. Their pending labels are superseded by this disposition; builder runs remain separately attributed.
+
 ## Source identity
 
 | Item | Value |

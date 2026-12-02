@@ -1,0 +1,40 @@
+# Final independent full-product gate: c9addc9f
+
+**Verdict: ACCEPT — full metering local product gate.** Exact reviewed repository head `c9addc9f`, new tests `5700a620`. Ready for the parent to fold and close the local implementation node and accepted repair children. No blocking product requirement found. This review does not fold or close anything, authorize deployment/enablement, or authorize upstream publication.
+
+## Identity and accepted chain
+
+Read the current spec, design, ADR 0021, parent/carry tasks, final-status, `.4` and all child dispositions. The governing acceptance chain is architecture `eb88c59b` / `e6da96fc`; artifact `7c5e6da2` / `7fb9b922`; core `22946d50` / `a00fbff2`; enforcement and setup-account successor `13f96fd5` / `51fa5b66`; relay export `9a130124` (source `4df21d9c`) / `8631977f`; complete mint `850afecc` / `59b91d6d`. The last mint review accepts the combined repair from `1e0e3118`, including parent `f44f3df9`; its earlier D1 send-back is resolved, not a current blocker.
+
+Compared accepted source with the audit head. No product change since the latest accepted mint stage in lib/config, relay src/lock, vendor or scripts. Since relay export acceptance only the accepted `.4.3` loopback test repair and the new restart test changed in the relay. The new `5700a620` commit changes three test files only. Historical artifact/ADR statements describing absent enforcement are historical gates superseded by this chain, not evidence that current implementation is absent.
+
+## Four added rows
+
+1. **MAX_OWNERS:** the real mint config parser rejects `oops`, empty, `1.5`, `4096x`, `-1`, `0x10` under both `mint_iroh` and `owner_book`. Existing boundary and last-valid tests supply 1/4096 acceptance, 0/4097 refusal and outstanding-reservation continuity. Together with relay admission/core tests this closes the configuration parity row.
+2. **Authenticated route:** the fixture disables localhost bypass and test-operator privilege, uses JWKS verification and a real signing-key fixture, and calls the actual Router. Same-owner rooms exhaust 3/min, return exactly 429 `mint_limited`, while another authenticated owner receives 200. Attempt-limit/refund/inflight behavior retains its accepted Quota/mint seam evidence; this test does not claim a second route-level `mint_attempt_limited` scenario.
+3. **Route to export:** two successful route mints and one refusal reach the application's same registered Quota. The application exporter is stopped for the custom exporter run. Assembled rows assert admitted/ok 2, failed/cancelled 0, refused_limited 1, inflight 0; second owner admitted/ok 1; current policy 2/min. Tokens are absent from export and captured logs. This is one exporter with a test sink, not a production stdout delivery rehearsal.
+4. **Restart:** the integration test re-executes its test binary for two distinct OS-process relay lives. Each installs the product book/runtime/setup wiring and uses main's actual `next_process_generation` then `from_limits_with_generation` sequence on one state directory. It checks the persisted generation against each exported identity and strictly increasing generation. First life carries 48/48, owner settled 96; second carries only 7/7, settled 14. Thus old traffic is not carried into the new accounts. It reads constructed/assembled snapshots, not the production binary's stdout; the accepted export/process tests cover that seam. It does not inject an old receipt across IPC or literally sample a zero-byte snapshot before the second transfer. Stale receipt rejection remains covered by the accepted core generation/membership tests. The reported fixed-generation mutant fails the persisted-record/increase assertions; it is a valid negative control, not a new product fix.
+
+## Verification and evidence boundaries
+
+Independently on the exact local head:
+
+- `TMPDIR=/tmp/mjt mix test test/mjolnir/relay test/mjolnir/api/relay_mint_router_test.exs`: **121 passed**, 18.1 seconds. Existing warnings and intentional heap-backstop reports appeared; no test failed. Log `/tmp/meter-final-independent-tests.log`.
+- `python3 .../carry/verify-tree-test.py`: **6 passed**. `bash .../carry/source-gate-checks.sh`: **SOURCE_GATE_CHECKS=0, GRAPH_PATH_CHECKS=0**, including dirty-source and foreign-path refusals.
+- Reused the prior isolated offline Rust review harness only after byte-comparing its admission, owner_book, enforce and export modules with current product files: all four exact. Rust **1.95.0** focused `process_generation_is_unique_or_refused` passed, exercising durable increment, malformed/exhausted records and failure refusal. Log `/tmp/meter-final-generation.log`. This is a source-level generation check, not a fresh full transport run.
+
+Builder evidence remains separately attributed to `final-status.md`: new restart test and fixed-generation mutant, full relay library 114 and all integration targets including owner_book_enforce **6**, pinned 1.95 all-target check, and full Mix **2084 passed / 82 excluded**. No heavy Framework run or full Mix rerun was started in this audit. Two previously ignored Rust tests stay ignored. The accepted historical hook matrix was not repeated.
+
+## Contract reconciliation
+
+Every requirement group has evidence in the final-status matrix and accepted seam reviews: default-off/fail-closed configuration; verified owner and sibling-root aggregation; atomic dual mint budgets and inflight lifecycle; session/pull ownership and request-local refusals; payload reserve/settle/refund conservation; bounded owner/root retention; completed bounded identifiable snapshots and restart; separate datagram directions; mint nonce identity under storage rollback; and owner/export capacity parity. The four additions close the explicit gaps, without converting finite loopback proof into universal network or scheduling guarantees. Measured loopback tolerance remains zero payload bytes.
+
+Build/carry chain retains public base `4a6f52248`, runtime patch `0c1ed479`, successor `2551387c`, tree `205fc771`, lock `449efdac`, 19 redirected packages, sole vendored WebRTC path, resolved Iroh 1.5.0 / iroh-live `747b1bd`. The production build helper, source/graph gates, NOTICE for both patch layers, pinned toolchain and rollback manifests remain intact. `owner_book` installs the supported lite-06 profile before loading the relay; no new wire field or new upstream fork is implied. `mint_iroh` remains partial. Controller rollback and relay public-pin rollback are documented in the runbook and rollback directory; this audit did not execute a deployment or rollback.
+
+The accepted limits remain part of this verdict: best-effort export, no durable ledger, cancellation saturation, one production Quota/exporter, cooperative phase deadlines, retained ownership of stalled work, unbounded shared Logger/per-mint filesystem behavior outside the exporter bounds, and probabilistic mint nonce uniqueness. Trial capacities are not a load/capacity promise. No guaranteed worst-case build completion or universal transport topology coverage is claimed.
+
+## Disposition and external gates
+
+The R4 policy/residue repair on `.4.12` is accepted. Its historical unexplained worst-case build failure has already been split to **`.4.15`**; it is not a remaining policy repair. Under the accepted best-effort failure contract it can remain a **nonblocking diagnostic**, with no assertion of cause or guaranteed build fit. **`mjolnir-6d1y`** remains an unrelated open registry-count diagnostic; passing newer suites neither diagnose nor repair it.
+
+Parent may close `.4.9`–`.4.14` for their accepted repairs and fold/close `.4` for the local product scope. Leave `.4.15` and `6d1y` tracked unless separately resolved; they need not prevent that local closure. This reviewer closes no beads. No unresolved human/platform approval is needed for the local acceptance itself. Separate operator deployment, configuration/enablement, production/public-network capacity validation, and any upstream publication remain outside `.4` and unauthorized. Full local acceptance is not production rollout acceptance.
