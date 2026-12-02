@@ -91,11 +91,39 @@ Legend:
 | Whole export snapshots bounded and identifiable; mint identity survives storage rollback | `export` lib and `export_alloc` tests; `quota_export_test` R1 rollback, nonce, format-2, assembler, compact-copy tests | covered |
 | Owner configuration respects export capacity (MAX_OWNERS 1, 4096 accepted; 0, 4097, non-integer refused; last-valid kept) | relay `admission` (`None`, `0`, `4097`, `oops` fail closed; `1` accepted), `owner_book` (4097 is an error, 1 and 4096 do not evict); mint `quota_test` (0 and 4097 refused, 1 and 4096 parse, owner_book 4097 refused), `quota_repair_test` last-valid | covered except **missing** 1 |
 
-**Missing explicit rows** (identified, not added; no new proof matrix by instruction):
+**Missing explicit rows** (as identified at `8227bed0`; **now tested at `5700a620`, review pending**, see "Rows added at 5700a620" below):
 1. **Mint non-integer `MAX_OWNERS`.** No mint test feeds a non-integer `MAX_OWNERS`. The relay side has `oops`. The mint parser refuses other non-integers (for example `MAX_PULLS ""`).
 2. **Mint HTTP route under `owner_book`.** No route-level test of `Mint.issue` returning 429 `mint_limited` / `mint_attempt_limited` under `owner_book`. The route test runs under `mint_iroh`; the `owner_book` gates are tested through `Quota.checkout`/`decide`.
 3. **Route-minted tokens reaching the mint export.** No test mints N tokens through the real route and reads `admitted = N` in an assembled mint snapshot. The exporter tests drive the same `{:gate, …}` call that `Quota.checkout` makes.
 4. **Relay restart with zero totals.** No relay test restarts a relay that carried traffic and reads zero totals plus a new generation from the export. Generation distinctness across processes is tested, and the book is in-memory.
+
+## Rows added at `5700a620` (builder evidence; independent review pending)
+
+The user asked for all autonomous checks to be finished before the full gate audit. The four rows above are now explicit tests on existing harnesses. There is no product change, and no bug was found.
+
+| # | Test | What it asserts |
+|---|---|---|
+| 1 | `test/mjolnir/relay/quota_test.exs` "owner cap 0 and 4097 are refused and 1 and 4096 parse" | `MAX_OWNERS` `oops`, `""`, `1.5`, `4096x`, `-1`, `0x10` are refused on `mint_iroh` and on `owner_book` (relay parity: `admission` refuses `oops`) |
+| 2 | `test/mjolnir/api/relay_mint_router_test.exs` "owner_book on the real route: per-minute successes, then 429 mint_limited; another owner still mints" | The real `Router` endpoint with JWKS user auth, the real key fixture, and `relay.env` under `owner_book` (3/min): statuses `[200, 200, 200, 429, 200]`, body `{"error":"mint_limited"}`, another owner 200; no minted token in the captured log |
+| 3 | same file, "owner_book on the real route: the mint export snapshot carries those cumulatives" | Route mints (2/min: 200, 200, 429, then another owner 200), then an exporter on the same application `Quota` reads the real `relay.env` path. The assembled snapshot row is `admitted 2, ok 2, failed 0, cancelled 0, refused_limited 1, inflight 0`, the other owner 1/1, and the marker `per_min 2`. No token in the export or the log. The application's own exporter is paused for the test, so one exporter writes the counters. |
+| 4 | `native/mjolnir_relay/tests/owner_book_enforce.rs` `relay_restart_after_traffic_exports_a_new_generation_and_only_its_own_totals` | Two relay lives as separate OS processes (the test binary re-executed), each with the product wiring and `main`'s generation source (`next_process_generation(state_dir)`, then `from_limits_with_generation`), on the same state directory. The first life carries N = 48 and exits without a clean shutdown; the second carries M = 7 for the same owner. |
+
+**Test 4 results on Framework:**
+- First life: generation `1796176209279`, 1 owner, settled 96, ingress/egress 48/48.
+- Second life: generation `1796176209280`, 1 owner, settled 14, ingress/egress 7/7.
+- The persisted record equals each life's generation.
+- So the totals restart from zero, and no receipt of the first life is replayed.
+- A mutant that pins both lives to generation 7 fails (`STATUS=101`, Framework copy only, restored by hash).
+
+**Runs:**
+- Framework, slot `2026-12-02T01:49:24Z`–`01:54:23Z` (claimed with no cargo/rustc running; released):
+  - focused `STATUS=0`
+  - full relay suite, once, no fail-fast, rustc 1.98.1, manifest `189961fac788…`: **`STATUS=0`**. lib 114; `owner_book_enforce` 6 passed (was 5); every other target as above.
+  - pinned 1.95.0 `check --all-targets` **`STATUS=0`** (a Rust test changed).
+  - Logs: `logs/rows-full-20261202T015027Z.log`, `logs/rows-pin195-20261202T015232Z.log`, `logs/restart-focused2-20261202T014959Z.log`, `logs/restart-mutant-fixedgen-20261202T015009Z.log`.
+- Local, `TMPDIR=/tmp/mjt`:
+  - `mix test test/mjolnir/relay test/mjolnir/api/relay_mint_router_test.exs`: **121 passed**
+  - `mix test`: **2084 passed**, 82 excluded
 
 ## Task reconciliation
 
@@ -103,7 +131,7 @@ Legend:
 - **Line 16** ("implement relay payload buckets on a private moq rev"): checked. Product core `22946d50` and enforcement `13f96fd5` are on the carry tree `205fc771`, with no fork.
 - **Line 20** ("include accepted boundary cases in staged implementation tests; positive hook spike first"): checked. The hook spike was accepted at `5e37a0dd`, the boundary cases sit in the accepted product-stage tests, and the run above passed them.
 - **Line 17** ("Fixture reads a snapshot. Fold only after it is green. No deploy"): **left unchecked**. The fixture half is satisfied (`known_n_on_webtransport_and_iroh`), but fold is the parent's step and not done.
-- **Line 22** (MAX_OWNERS): **left unchecked**. Missing row 1.
+- **Line 22** (MAX_OWNERS): **left unchecked** pending independent review of row 1 at `5700a620`; every case now has a test.
 
 **`carry/tasks.md`:**
 - **Line 18** ("Clean-CI artifact record accepted"): checked. `review7c5e6da2` accepted the artifact for activation (`7fb9b922`).
@@ -114,8 +142,8 @@ Legend:
 - **`.4.9`, `.4.10`, `.4.11`, `.4.13`, `.4.14`:** recommend the parent close them. Their repairs are accepted in `review850afecc` (`59b91d6d`).
 - **`.4.12`:** recommend splitting it.
   - Close the R4 policy/residue repair; compact copy and policy projection are accepted.
-  - Move the remaining item to its own diagnostic bead, worded exactly: "one worst-case mint build failure with a 10 s deadline, before build-kill logging, cause unidentified; not reproduced in 6 later full runs or 400 stressed repetitions; build kills now logged (`error_logger: true`)."
-  - No cause is asserted.
+  - The remaining item is split to **`mjolnir-rurh.4.15`** (`discovered-from` `.4.12`): one worst-case mint build failure with a 10 s deadline, before build-kill logging, cause unidentified.
+  - No cause is asserted, and `.4.12`'s history is unchanged.
 - **`.4.3`:** already closed (loopback fix). It passed again in the full run above.
 - **`mjolnir-6d1y`** (the `PublishedPortsTest` registry-count flake): unrelated to metering; stays open.
 - **`mjolnir-rurh.4`:** stays open for the parent's full gate audit and fold.

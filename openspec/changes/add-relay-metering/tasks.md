@@ -31,4 +31,4 @@ Amended after review `2026-11-28-8c8ebe42-advise.md`. Do not edit relay product,
 
 Reconciliation 2026-12-02 ([final-status.md](final-status.md)):
 - **"Fixture reads a snapshot. Fold…"**: unchecked. The fixture half is satisfied by `known_n_on_webtransport_and_iroh`; fold is the parent's.
-- **MAX_OWNERS**: unchecked. A mint test with a non-integer `MAX_OWNERS` is missing; every other case is tested.
+- **MAX_OWNERS**: unchecked. A mint test with a non-integer `MAX_OWNERS` is missing; every other case is tested. Update 2026-12-02: that test was added at `5700a620`, review pending.
