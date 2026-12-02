@@ -127,11 +127,11 @@ So the stop returns within the deadline plus scheduler latency.
 
 - **No cross-node or cross-VM claim.** The names are node-local.
 - **One exporter per Quota incarnation.** Production structure enforces it; no lock enforces it.
-- **The build worker can still be killed by its own 8 MiB heap backstop.** That can only happen after its Quota reply is in (heap growth is in the encode). Its io child is unlinked and keeps its own name.
+- **Build backstop phase is explicit.** Spawn the build worker with no killing heap cap. It claims its registered name before submitting the Quota request and retains that name while the request is outstanding. Enable the 8 MiB killing heap backstop only after the actual Quota reply has arrived (or the monitored Quota has died, ending that request); never infer safety from expected heap growth. Timeout does not kill the pending worker. Encoding may then hit the backstop without abandoning a Quota request. Its raw IO child is separately unlinked, uncapped, and keeps its own name until its call and descriptor cleanup return.
 - **Shared stdout.** Logger and others are not bounded by this (the narrowed claim stands). The out worker bounds only export-origin requests.
 - **The mint's own per-request `relay.env` read** is unchanged and still unbounded against a filesystem stall.
 - **The historical worst-case build failure** (10 s deadline, before build-kill logging) is unexplained and stays open under `.4.12`. No guaranteed fit is claimed.
-- **`persistent_term` update cost.** Publishing a new counter block makes the VM scan processes for the old literal once per Quota restart: rare, and bounded by supervisor intensity.
+- **`persistent_term` update cost.** Publishing a new counter block makes the VM scan processes for the old literal once per Quota restart: an infrequent restart-time cost dependent on VM population and retained references. Supervisor intensity bounds rapid bursts, not the lifetime number of restarts. One stable publication key and bounded live references prevent an unbounded per-incarnation registry; reclamation is not instantaneous.
 
 ## Minimal code changes
 
