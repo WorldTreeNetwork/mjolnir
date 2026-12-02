@@ -1,0 +1,14 @@
+# scripts/pinned-deps.test.sh 2026-12-02T03:51:55Z
+PASS baseline install + verify
+PASS cache byte tamper (uuid dist): refused, node_modules unchanged (pinned-deps: staged inputs differ from lock; node_modules left unchanged:)
+PASS cache extra file (zod): refused, node_modules unchanged (pinned-deps: staged inputs differ from lock; node_modules left unchanged:)
+PASS cache missing license text (pako): refused, node_modules unchanged (pinned-deps: staged inputs differ from lock; node_modules left unchanged:)
+PASS cache symlink (pako): refused, node_modules unchanged (symlink refused: dist/hosts.js)
+PASS cache mode bit normalized to 644 (accepted, tree identical)
+PASS moq repo lacking the pin: refused, node_modules unchanged (pinned-deps: /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T//pinned-deps-test.lzt5bB/empty lacks commit 4a6f522483168ace392718d68b58a402533c897d)
+PASS moq untracked + modified working-tree files never enter (git archive of the pin)
+PASS installed byte tamper rejected by verify
+PASS installed mode change rejected by verify
+PASS installed symlink rejected by verify
+PASS restored tree verifies
+exit=0

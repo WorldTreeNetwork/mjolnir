@@ -168,3 +168,17 @@ test("M14 encode round-trips and refuses what the reader refuses", () => {
   assert.throws(() => encodeManifest(new Map([["a", meta(0)]])));
   assert.throws(() => encodeManifest(new Map(Array.from({ length: 33 }, (_, i) => [`t${i}`, meta(1)]))));
 });
+
+test("M15 own-property-safe names round-trip: __proto__, constructor, toString, hasOwnProperty", () => {
+  const names = ["__proto__", "constructor", "toString", "hasOwnProperty", "prototype", "valueOf"];
+  const snap = new Map(names.map((n, i) => [n, meta(1000, null, i)] as const));
+  const bytes = encodeManifest(snap);
+  const text = new TextDecoder().decode(bytes);
+  for (const n of names) assert.ok(text.includes(JSON.stringify(n) + ":"), n);
+  const r = parseManifest(bytes);
+  assert.ok(r.ok);
+  assert.deepEqual([...r.snapshot], [...snap]);
+  // Parser side: a duplicate __proto__ key is still a duplicate, not an inherited setter call.
+  assert.equal(err(`{${entry("__proto__")},${entry("__proto__")}}`), "duplicate_key");
+  assert.equal(err('{"a":{"__proto__":1,"timescale":1,"maxAgeMs":null,"priority":0}}'), "extra_field");
+});

@@ -10,9 +10,13 @@
  * authenticated frame through its C1 `TrackHandle`, and mirrors delivered plaintext synchronously
  * into a broadcast on a LOCAL origin for the watch component.
  *
- * Nothing plaintext (origin, stats, echo, names) is routed toward the relay. All policy clocks are
- * `performance.now()` (monotonic); the protected payload's timestamp is unauthenticated and is only
- * copied to the local mirror, never used for ordering.
+ * Nothing plaintext (origin, stats, echo, names) is routed toward the relay by these classes. All
+ * policy clocks are `performance.now()` (monotonic); the protected payload's timestamp is
+ * unauthenticated and is only copied to the local mirror, never used for ordering.
+ *
+ * Ownership: every asynchronous task either class starts is registered and settles after
+ * `retire()` / `close()`; those methods cancel synchronously and return a promise that resolves
+ * once the owned tasks have settled. No report, policy call or mirror write happens after them.
  */
 import { Duration } from "@moq/clock";
 import {
@@ -23,7 +27,7 @@ import {
   Time,
   type Track as NetTrack,
 } from "@moq/net";
-import { Broadcast, type Credential, Epoch, Failure, type Generation, type Track } from "@moq/e2ee";
+import { Broadcast, type Credential, Epoch, Failure, type Generation, type Group, type Track } from "@moq/e2ee";
 import {
   encodeManifest,
   ManifestGate,
@@ -36,7 +40,7 @@ import {
   type Snapshot,
   type TrackMeta,
 } from "./manifest.ts";
-import { OwnedTrack, ProtectedReader, ReadRefused, type OwnedFrame } from "./owned-reader.ts";
+import { OwnedGroup, OwnedTrack, ProtectedReader, ReadRefused, type OwnedFrame } from "./owned-reader.ts";
 import { InstancePolicy, LIMITS, TrackHandle, type Subscription } from "./reader-policy.ts";
 
 export type Timers = Readonly<{
@@ -49,11 +53,26 @@ const realTimers: Timers = {
 };
 const SUB: NetTrack.Subscription = { delay: { max: Duration.millis(60_000) } };
 
+/** Bridge-level bounds. These bound bridge memory and work over an object's whole lifetime. */
+export const BRIDGE_LIMITS = Object.freeze({
+  /** Distinct semantic names one publisher generation will ever create (its claims are permanent). */
+  publisherNames: 128,
+  /** Concurrent group copies per published track; the oldest is finished to admit a newer one. */
+  publisherGroupsPerTrack: 32,
+  /** Probe-only consuming generations remembered per reader (the accepted epoch's is kept apart). */
+  probeGenerations: LIMITS.candidates,
+  /** Re-opens of a parked (removed, then listed again) track per rolling window, per name. */
+  reopensPerWindow: LIMITS.resubscribesPerTrack,
+  /** Rounds of settling owned tasks on retire/close before reporting a leak. */
+  settleRounds: 64,
+});
+
 export type BridgeEvent =
   | { kind: "manifest_refused"; epoch: string; group: bigint; reason: string }
   | { kind: "manifest_applied"; epoch: string; group: bigint; names: readonly string[] }
   | MetadataDifference
   | { kind: "track_refused"; track: string; reason: string }
+  | { kind: "track_parked" | "track_reopened"; track: string }
   | { kind: "frame_refused"; track: string; group: bigint; index: number; result: string }
   | { kind: "track_failed"; track: string; error: string; action: string }
   | { kind: "accepted" | "refreshed" | "probe_failed" | "probe_timeout" | "probe_ended" | "instance_ended"; epoch: string }
@@ -70,14 +89,33 @@ const init = (m: TrackMeta): NetTrack.InfoInit => ({
 });
 const errName = (e: unknown) =>
   e instanceof Failure ? `Failure:${e.code}` : e instanceof ReadRefused ? `Refused:${e.code}` : String((e as Error)?.message ?? e);
-const terminalTrackError = (e: unknown) => !(e instanceof ReadRefused && (e.code === "cancelled" || e.code === "closed"));
+const ownCancel = (e: unknown) => e instanceof ReadRefused && (e.code === "cancelled" || e.code === "closed");
+const authFailure = (e: unknown) => e instanceof Failure && (e.code === "authentication" || e.code === "identity");
+/** The error every protected track and group of a retired generation is aborted with. */
+export class Retired extends Error {
+  constructor() {
+    super("publisher generation retired");
+  }
+}
 
-async function activeBroadcast(origin: Origin.Producer, path: Path.Valid): Promise<NetBroadcast.Consumer> {
-  const req = origin.follow(path);
-  for (;;) {
-    const front = req.active.peek();
-    if (front) return front;
-    await req.active.changed();
+/** Registry of owned asynchronous tasks, so teardown can wait for every one to settle. */
+class Tasks {
+  #set = new Set<Promise<unknown>>();
+  spawn(p: Promise<unknown>): void {
+    const q: Promise<unknown> = p.then(
+      () => {},
+      () => {},
+    );
+    this.#set.add(q);
+    void q.then(() => this.#set.delete(q));
+  }
+  get size(): number {
+    return this.#set.size;
+  }
+  /** Resolve true once no task is pending (tasks may spawn tasks: bounded rounds). */
+  async settle(rounds: number): Promise<boolean> {
+    for (let i = 0; i < rounds && this.#set.size; i++) await Promise.allSettled([...this.#set]);
+    return this.#set.size === 0;
   }
 }
 
@@ -97,7 +135,21 @@ export type EncryptOptions = Readonly<{
   report?: Report;
 }>;
 
-/** One publisher generation. Keep it across camera toggles; mint a new one for a fresh producer. */
+type Pump = { sub: NetTrack.Subscriber; copies: Map<bigint, { local: NetGroup.Consumer; out: Group.Producer }> };
+type Published = { out: Track.Producer; newest: bigint; pump: Pump | undefined };
+
+/**
+ * One publisher generation. Keep it across camera toggles; mint a new one for a fresh producer.
+ *
+ * Retirement contract (spec "Removal retires old publication immediately"): `retire()` sets a
+ * synchronous fence and aborts every protected track and group of this generation before it
+ * returns. After it returns: (1) this bridge starts no new AES-GCM seal: every write the pinned
+ * serial pump had queued is rejected by the abort before its nonce is admitted, and every bridge
+ * path checks the fence immediately before calling `writeFrame`; (2) at most one seal per
+ * protected track that the pinned pump had already started before `retire()` may complete, and
+ * its ciphertext is discarded by the pinned post-encrypt check, never written to the network;
+ * (3) no protected track or group is allocated; local plaintext readers are closed.
+ */
 export class EncryptBridge {
   #o: EncryptOptions;
   #timers: Timers;
@@ -105,12 +157,15 @@ export class EncryptBridge {
   #route: ReturnType<Origin.Producer["route"]> | undefined;
   #bc: Broadcast.Producer | undefined;
   #manifest: Track.Producer | undefined;
+  #manifestGroups = new Set<Group.Producer>();
   #lastManifest = -1n;
-  #tracks = new Map<string, { out: Track.Producer; newest: bigint }>();
+  #tracks = new Map<string, Published>();
   #listed = new Map<string, TrackMeta>();
+  #following: { close(): void } | undefined;
+  #listing: { close(): void } | undefined;
   #refresh: unknown;
   #retired = false;
-  #listing: { close(): void } | undefined;
+  #tasks = new Tasks();
 
   constructor(o: EncryptOptions) {
     if ((o.local as unknown) === (o.relay as unknown)) throw new TypeError("plaintext origin must not be the relay origin");
@@ -124,22 +179,39 @@ export class EncryptBridge {
   get snapshot(): Snapshot {
     return new Map(this.#listed);
   }
+  get retired(): boolean {
+    return this.#retired;
+  }
+  /** Diagnostics: distinct names created, live group copies, pending owned tasks. */
+  get load(): Readonly<{ names: number; copies: number; tasks: number }> {
+    let copies = 0;
+    for (const t of this.#tracks.values()) copies += t.pump?.copies.size ?? 0;
+    return { names: this.#tracks.size, copies, tasks: this.#tasks.size };
+  }
 
+  /** Follow the local broadcast and start publishing. Resolves early (doing nothing) if retired. */
   async start(): Promise<void> {
-    const plain = await activeBroadcast(this.#o.local, this.#o.localPath);
-    if (this.#retired) return;
-    this.#route = this.#o.relay.route(this.#o.path, {
+    const following = this.#o.local.follow(this.#o.localPath);
+    this.#following = following;
+    let plain: NetBroadcast.Consumer | undefined;
+    while (!this.#retired && !(plain = following.active.peek()))
+      await Promise.race([following.active.changed(), following.closed]);
+    if (this.#retired || !plain) return;
+    const route = this.#o.relay.route(this.#o.path, {
       hidden: true,
       instance: { id: Epoch.instance(this.#o.generation.epoch), epoch: 0n },
     });
-    this.#bc = new Broadcast.Producer(this.#route.broadcast, this.#o.generation);
-    this.#manifest = await this.#bc.createTrack(MANIFEST, { timescale: Time.Timescale.MILLI });
+    this.#route = route;
+    this.#bc = new Broadcast.Producer(route.broadcast, this.#o.generation);
+    const manifest = await this.#bc.createTrack(MANIFEST, { timescale: Time.Timescale.MILLI });
+    if (this.#retired) return manifest.abort(new Retired());
+    this.#manifest = manifest;
     this.#publish();
-    this.#route.announce();
+    route.announce();
     this.#refresh = this.#tick();
     const tracks = plain.tracks();
     this.#listing = tracks as unknown as { close(): void };
-    void this.#listen(plain, tracks).catch((e) => this.#report({ kind: "listing_refused", track: "*", reason: errName(e) }));
+    this.#tasks.spawn(this.#listen(plain, tracks));
   }
 
   #tick(): unknown {
@@ -151,71 +223,118 @@ export class EncryptBridge {
   }
 
   async #listen(plain: NetBroadcast.Consumer, tracks: ReturnType<NetBroadcast.Consumer["tracks"]>): Promise<void> {
-    for (let ev = await tracks.next(); ev && !this.#retired; ev = await tracks.next()) {
-      if (ev.kind === "added") {
-        if (ev.datagrams) {
-          this.#report({ kind: "listing_refused", track: ev.name, reason: "datagrams_unsupported" });
-          continue;
+    try {
+      for (let ev = await tracks.next(); ev && !this.#retired; ev = await tracks.next()) {
+        if (ev.kind === "added") await this.#added(plain, ev);
+        else if (ev.kind === "removed" || ev.kind === "finished") {
+          this.#stopPump(this.#tracks.get(ev.name));
+          if (this.#listed.delete(ev.name)) this.#publish();
         }
-        const bad = nameError(ev.name);
-        if (bad) {
-          this.#report({ kind: "listing_refused", track: ev.name, reason: bad });
-          continue;
-        }
-        const meta: TrackMeta = {
-          timescale: ev.info.timescale ?? null,
-          maxAgeMs: ev.info.maxAge ? Number(ev.info.maxAge.asMillis()) : null,
-          priority: ev.info.priority ?? 0,
-        };
-        if (!this.#listed.has(ev.name) && this.#listed.size >= MANIFEST_LIMITS.entries) {
-          this.#report({ kind: "listing_refused", track: ev.name, reason: "too_many_entries" });
-          continue;
-        }
-        let t = this.#tracks.get(ev.name);
-        if (t) this.#report({ kind: "listing_duplicate", track: ev.name });
-        else {
-          // A generation claims each physical name for good: never recreate, reuse instead.
-          t = { out: await this.#bc!.createTrack(ev.name, init(meta)), newest: -1n };
-          this.#tracks.set(ev.name, t);
-        }
-        this.#listed.set(ev.name, meta);
-        this.#publish();
-        void this.#pump(ev.name, plain.track(ev.name).subscribe(SUB), t);
-      } else if (ev.kind === "removed" || ev.kind === "finished") {
-        if (this.#listed.delete(ev.name)) this.#publish();
       }
+    } catch (e) {
+      if (!this.#retired) this.#report({ kind: "listing_refused", track: "*", reason: errName(e) });
     }
   }
 
-  async #pump(name: string, sub: NetTrack.Subscriber, t: { out: Track.Producer; newest: bigint }): Promise<void> {
+  async #added(plain: NetBroadcast.Consumer, ev: { name: string; datagrams?: boolean; info: any }): Promise<void> {
+    if (ev.datagrams) return this.#report({ kind: "listing_refused", track: ev.name, reason: "datagrams_unsupported" });
+    const bad = nameError(ev.name);
+    if (bad) return this.#report({ kind: "listing_refused", track: ev.name, reason: bad });
+    const meta: TrackMeta = {
+      timescale: ev.info.timescale ?? null,
+      maxAgeMs: ev.info.maxAge ? Number(ev.info.maxAge.asMillis()) : null,
+      priority: ev.info.priority ?? 0,
+    };
+    if (!this.#listed.has(ev.name) && this.#listed.size >= MANIFEST_LIMITS.entries)
+      return this.#report({ kind: "listing_refused", track: ev.name, reason: "too_many_entries" });
+    let t = this.#tracks.get(ev.name);
+    if (t) this.#report({ kind: "listing_duplicate", track: ev.name });
+    else {
+      // Lifetime bound, checked before allocation: a generation's name claims are permanent.
+      if (this.#tracks.size >= BRIDGE_LIMITS.publisherNames)
+        return this.#report({ kind: "listing_refused", track: ev.name, reason: "name_limit" });
+      const out = await this.#bc!.createTrack(ev.name, init(meta));
+      if (this.#retired) return out.abort(new Retired());
+      // Re-check: another listing of the same name may have raced this await.
+      t = this.#tracks.get(ev.name);
+      if (t) out.abort(new Error("duplicate"));
+      else {
+        t = { out, newest: -1n, pump: undefined };
+        this.#tracks.set(ev.name, t);
+      }
+    }
+    this.#listed.set(ev.name, meta);
+    this.#publish();
+    // One pump per name: a re-listing replaces the previous local subscription.
+    this.#stopPump(t);
+    const pump: Pump = { sub: plain.track(ev.name).subscribe(SUB), copies: new Map() };
+    t.pump = pump;
+    this.#tasks.spawn(this.#pump(ev.name, t, pump));
+  }
+
+  #stopPump(t: Published | undefined): void {
+    const p = t?.pump;
+    if (!p) return;
+    t!.pump = undefined;
+    p.sub.close();
+    for (const c of p.copies.values()) {
+      c.local.close();
+      c.out.finish();
+    }
+    p.copies.clear();
+  }
+
+  async #pump(name: string, t: Published, pump: Pump): Promise<void> {
     try {
-      for (let g = await sub.recvGroup(); g && !this.#retired; g = await sub.recvGroup()) {
+      for (let g = await pump.sub.recvGroup(); g; g = await pump.sub.recvGroup()) {
+        if (this.#retired || t.pump !== pump) return g.close();
         // Shared across re-listings: an equal or older start would reuse nonces and is refused upstream.
         if (g.start <= t.newest) {
           g.close();
           continue;
         }
         t.newest = g.start;
-        let eg: ReturnType<Track.Producer["createGroup"]>;
+        let out: Group.Producer;
         try {
-          eg = t.out.createGroup(g.start);
+          out = t.out.createGroup(g.start);
         } catch (e) {
           this.#report({ kind: "group_refused", track: name, start: g.start, error: errName(e) });
           g.close();
           continue;
         }
-        void (async () => {
-          for (let f = await g.readFrame(); f; f = await g.readFrame()) await eg.writeFrame(f.timestamp, f.payload);
-          eg.finish();
-        })().catch((e) => {
-          eg.abort(e instanceof Error ? e : new Error(String(e)));
-          this.#report({ kind: "group_refused", track: name, start: g.start, error: errName(e) });
-        });
+        // Bound concurrent copies: finish the oldest to admit this one.
+        while (pump.copies.size >= BRIDGE_LIMITS.publisherGroupsPerTrack) {
+          const [start, oldest] = pump.copies.entries().next().value!;
+          pump.copies.delete(start);
+          oldest.local.close();
+          oldest.out.finish();
+        }
+        const copy = { local: g, out };
+        pump.copies.set(g.start, copy);
+        this.#tasks.spawn(this.#copy(name, pump, copy));
       }
     } catch (e) {
-      if (!this.#retired) this.#report({ kind: "local_track_ended", track: name, error: errName(e) });
+      if (!this.#retired && t.pump === pump) this.#report({ kind: "local_track_ended", track: name, error: errName(e) });
     } finally {
-      sub.close();
+      pump.sub.close();
+    }
+  }
+
+  async #copy(name: string, pump: Pump, c: { local: NetGroup.Consumer; out: Group.Producer }): Promise<void> {
+    try {
+      for (let f = await c.local.readFrame(); f; f = await c.local.readFrame()) {
+        // Fence immediately before the seal is enqueued.
+        if (this.#retired || pump.copies.get(c.local.start) !== c) return;
+        await c.out.writeFrame(f.timestamp, f.payload);
+      }
+      if (!this.#retired) c.out.finish();
+    } catch (e) {
+      if (this.#retired) return;
+      c.out.abort(e instanceof Error ? e : new Error(String(e)));
+      this.#report({ kind: "group_refused", track: name, start: c.local.start, error: errName(e) });
+    } finally {
+      if (pump.copies.get(c.local.start) === c) pump.copies.delete(c.local.start);
+      c.local.close();
     }
   }
 
@@ -227,46 +346,73 @@ export class EncryptBridge {
     this.#lastManifest = start;
     const bytes = encodeManifest(this.#listed);
     const g = this.#manifest.createGroup(start);
-    void g
-      .writeFrame(Time.Timestamp.fromMillis(Number(start)), bytes)
-      .then(() => g.finish())
-      .catch(() => {});
+    this.#manifestGroups.add(g);
+    this.#tasks.spawn(
+      g
+        .writeFrame(Time.Timestamp.fromMillis(Number(start)), bytes)
+        .then(() => g.finish())
+        .finally(() => this.#manifestGroups.delete(g)),
+    );
   }
 
-  /** Stop publication: finish every track, close the broadcast and withdraw. Idempotent. */
-  retire(): void {
-    if (this.#retired) return;
-    this.#retired = true;
-    this.#timers.clear(this.#refresh);
-    this.#listing?.close();
-    for (const t of this.#tracks.values()) t.out.finish();
-    this.#manifest?.finish();
-    this.#bc?.close();
-    this.#route?.withdraw();
+  /**
+   * Retire this generation (see the class contract). Synchronous fence and abort; the returned
+   * promise resolves true once every owned task has settled. Idempotent.
+   */
+  retire(): Promise<boolean> {
+    if (!this.#retired) {
+      this.#retired = true;
+      this.#timers.clear(this.#refresh);
+      const err = new Retired();
+      for (const g of this.#manifestGroups) g.abort(err);
+      this.#manifest?.abort(err);
+      for (const t of this.#tracks.values()) {
+        const p = t.pump;
+        t.pump = undefined;
+        if (p) {
+          p.sub.close();
+          for (const c of p.copies.values()) {
+            c.local.close();
+            c.out.abort(err);
+          }
+          p.copies.clear();
+        }
+        t.out.abort(err);
+      }
+      this.#listing?.close();
+      this.#following?.close();
+      this.#bc?.close();
+      this.#route?.withdraw();
+    }
+    return this.#tasks.settle(BRIDGE_LIMITS.settleRounds);
   }
 }
 
 // ---------------------------------------------------------------- reader
 
-type MirrorTrack = {
-  out: NetTrack.Producer;
-  groups: Map<bigint, NetGroup.Producer>;
-};
-/** Per-epoch state that survives the session ending and the same epoch being accepted again. */
+type MirrorTrack = { out: NetTrack.Producer; groups: Map<bigint, NetGroup.Producer> };
+/** State of the ACCEPTED epoch; survives the session ending and the same epoch being re-accepted. */
 type EpochState = {
   epoch: string;
   generation: Generation.Consumer;
   gate: ManifestGate;
+  /** Authenticated metadata of names C1 admitted (never of refused names). */
   meta: Map<string, TrackMeta>;
   route: ReturnType<Origin.Producer["route"]> | undefined;
   announced: boolean;
   mirrors: Map<string, MirrorTrack>;
 };
+type Media = {
+  handle: TrackHandle;
+  track: OwnedTrack | undefined;
+  parked: boolean;
+  reopens: number[];
+};
 type Session = {
   sub: Subscription;
   es: EpochState;
   reader: ProtectedReader;
-  tracks: Map<string, OwnedTrack>;
+  media: Map<string, Media>;
   opens: Promise<unknown>;
   retries: Set<unknown>;
   ended: boolean;
@@ -277,7 +423,7 @@ export type DecryptOptions = Readonly<{
   credential: Credential;
   /** Resolve the relay broadcast for `<label>/<opaque>/<epoch>`, or undefined if gone. */
   connect: (epoch: string) => Promise<NetBroadcast.Consumer | undefined>;
-  /** Local-only origin the watch component reads. */
+  /** Local-only origin the watch component reads. The caller must never attach it to a session. */
   local: Origin.Producer;
   localPath: Path.Valid;
   now?: () => number;
@@ -291,14 +437,22 @@ export class DecryptBridge {
   #now: () => number;
   #timers: Timers;
   #report: Report;
+  /** Accepted epoch state. At most the current mark's (lower epochs are released on acceptance). */
   #epochs = new Map<string, EpochState>();
+  /**
+   * Consuming generations of probed, not (yet) accepted epochs, oldest first, bounded by
+   * `BRIDGE_LIMITS.probeGenerations`. Reusing one keeps that epoch's pinned key budget across
+   * probe retries; an evicted epoch gets a fresh generation only after that many other distinct
+   * epochs were probed (at most 12 probes per rolling minute, one failed open each).
+   */
+  #gens = new Map<string, Generation.Consumer>();
   #probe: { sub: Subscription; epoch: string; reader?: ProtectedReader; timer: unknown; done: boolean } | undefined;
   #session: Session | undefined;
   #wake: unknown;
   #closed = false;
+  #tasks = new Tasks();
 
   constructor(o: DecryptOptions) {
-    if ((o.local as unknown) === undefined) throw new TypeError("local origin required");
     this.#o = o;
     this.#p = o.policy;
     this.#now = o.now ?? (() => performance.now());
@@ -313,18 +467,35 @@ export class DecryptBridge {
   applied(epoch: string): bigint | undefined {
     return this.#epochs.get(epoch)?.gate.applied?.group;
   }
+  /** Diagnostics: retained state sizes, for bound tests. */
+  get load(): Readonly<{ epochs: number; generations: number; media: number; meta: number; mirrors: number; tasks: number }> {
+    let meta = 0;
+    let mirrors = 0;
+    for (const es of this.#epochs.values()) {
+      meta += es.meta.size;
+      mirrors += es.mirrors.size;
+    }
+    return { epochs: this.#epochs.size, generations: this.#gens.size, media: this.#session?.media.size ?? 0, meta, mirrors, tasks: this.#tasks.size };
+  }
+
+  #emit(e: BridgeEvent): void {
+    if (!this.#closed) this.#report(e);
+  }
 
   // Announcement feed (relative `<label>/<opaque>/<epoch>` paths), forwarded to C1.
   announce(path: string): ReturnType<InstancePolicy["announce"]> {
+    if (this.#closed) return "invalid";
     const r = this.#p.announce(path);
     this.#kick();
     return r;
   }
   withdraw(path: string): void {
+    if (this.#closed) return;
     this.#p.withdraw(path);
     this.#kick();
   }
   reconcile(active: Iterable<string>): ReturnType<InstancePolicy["reconcile"]> {
+    if (this.#closed) return "incomplete";
     const r = this.#p.reconcile(active);
     this.#kick();
     return r;
@@ -338,27 +509,23 @@ export class DecryptBridge {
     if (!this.#probe) {
       const now = this.#now();
       const epoch = this.#p.nextCandidate(now);
-      if (epoch && epoch !== this.#session?.es.epoch) void this.#startProbe(epoch, now);
+      if (epoch && epoch !== this.#session?.es.epoch) this.#tasks.spawn(this.#startProbe(epoch, now));
     }
     this.#wake = this.#timers.set(() => this.#kick(), 250);
   }
 
-  #epochState(epoch: string): EpochState {
-    let es = this.#epochs.get(epoch);
-    if (!es) {
-      es = {
-        epoch,
-        // The same consuming generation for every subscription of this epoch, for the mark's life.
-        generation: this.#o.credential.consume(epoch as Epoch.Valid),
-        gate: new ManifestGate(),
-        meta: new Map(),
-        route: undefined,
-        announced: false,
-        mirrors: new Map(),
-      };
-      this.#epochs.set(epoch, es);
+  #generation(epoch: string): Generation.Consumer {
+    const accepted = this.#epochs.get(epoch);
+    if (accepted) return accepted.generation;
+    let g = this.#gens.get(epoch);
+    if (g) {
+      this.#gens.delete(epoch);
+    } else {
+      g = this.#o.credential.consume(epoch as Epoch.Valid);
+      while (this.#gens.size >= BRIDGE_LIMITS.probeGenerations) this.#gens.delete(this.#gens.keys().next().value!);
     }
-    return es;
+    this.#gens.set(epoch, g);
+    return g;
   }
 
   async #startProbe(epoch: string, now: number): Promise<void> {
@@ -366,42 +533,44 @@ export class DecryptBridge {
     if (!sub) return;
     const probe = { sub, epoch, reader: undefined as ProtectedReader | undefined, timer: undefined as unknown, done: false };
     this.#probe = probe;
+    const gone = () => probe.done || this.#closed;
     const finish = (kind: "probe_timeout" | "probe_failed" | "probe_ended" | undefined) => {
       if (probe.done) return;
       probe.done = true;
       this.#timers.clear(probe.timer);
       if (this.#probe === probe) this.#probe = undefined;
-      if (kind) this.#report({ kind, epoch });
+      if (kind) this.#emit({ kind, epoch });
       this.#kick();
     };
-    // The policy owns the 1500 ms deadline from subscription; this timer only releases transport.
+    // The policy owns the 1500 ms deadline from subscription; this timer releases all probe work.
     probe.timer = this.#timers.set(() => {
-      if (probe.done) return;
+      if (gone()) return;
       this.#p.tick(this.#now());
       probe.reader?.close();
       finish("probe_timeout");
     }, LIMITS.probeDeadlineMs + 1);
+    let reader: ProtectedReader | undefined;
     try {
       const remote = await this.#o.connect(epoch);
-      if (probe.done) return remote?.close();
+      if (gone()) return remote?.close();
       if (!remote) {
         this.#p.probeEnded(sub, this.#now());
         return finish("probe_ended");
       }
-      const es = this.#epochState(epoch);
-      const reader = new ProtectedReader(remote, es.generation);
+      reader = new ProtectedReader(remote, this.#generation(epoch));
       probe.reader = reader;
       const manifest = await reader.open(MANIFEST, SUB);
       for (;;) {
+        if (gone()) return reader.close();
         const g = await manifest.recvGroup();
-        if (probe.done) return;
+        if (gone()) return reader.close();
         if (!g) {
           this.#p.probeEnded(sub, this.#now());
           reader.close();
           return finish("probe_ended");
         }
         const f = await g.read();
-        if (probe.done) return;
+        if (gone()) return reader.close();
         if (!f) {
           g.close();
           continue;
@@ -413,13 +582,13 @@ export class DecryptBridge {
           return finish("probe_ended");
         }
         finish(undefined);
-        this.#accept(sub, es, reader, manifest, g, f);
+        this.#accept(sub, epoch, reader, manifest, g, f);
         return;
       }
     } catch (e) {
-      if (probe.done) return;
-      probe.reader?.close();
-      if (e instanceof Failure && (e.code === "authentication" || e.code === "identity")) {
+      reader?.close();
+      if (gone()) return;
+      if (authFailure(e)) {
         this.#p.rejectCandidate(sub, this.#now());
         return finish("probe_failed");
       }
@@ -428,50 +597,62 @@ export class DecryptBridge {
     }
   }
 
-  #accept(sub: Subscription, es: EpochState, reader: ProtectedReader, manifest: OwnedTrack, first: any, f: OwnedFrame): void {
+  #accept(sub: Subscription, epoch: string, reader: ProtectedReader, manifest: OwnedTrack, first: OwnedGroup, f: OwnedFrame): void {
     const prior = this.#session;
-    if (prior) this.#teardown(prior, false);
+    if (prior) this.#teardown(prior);
     // A greater accepted epoch releases every lower epoch's state (C1 released its marks too).
     for (const [e, s] of this.#epochs)
-      if (e < es.epoch) {
-        for (const m of s.mirrors.values()) m.out.close();
-        s.route?.withdraw();
+      if (e < epoch) {
+        this.#releaseEpoch(s);
         this.#epochs.delete(e);
       }
-    const session: Session = { sub, es, reader, tracks: new Map(), opens: Promise.resolve(), retries: new Set(), ended: false };
+    let es = this.#epochs.get(epoch);
+    if (!es) {
+      es = {
+        epoch,
+        generation: reader.generation,
+        gate: new ManifestGate(),
+        meta: new Map(),
+        route: undefined,
+        announced: false,
+        mirrors: new Map(),
+      };
+      this.#epochs.set(epoch, es);
+      this.#gens.delete(epoch);
+    }
+    const session: Session = { sub, es, reader, media: new Map(), opens: Promise.resolve(), retries: new Set(), ended: false };
     this.#session = session;
-    this.#report({ kind: "accepted", epoch: es.epoch });
+    this.#emit({ kind: "accepted", epoch });
     const h = this.#p.track(sub, MANIFEST, 0n, es.gate, this.#now());
     if (!(h instanceof TrackHandle)) {
-      this.#report({ kind: "track_refused", track: MANIFEST, reason: h.kind });
-      return;
+      this.#emit({ kind: "track_refused", track: MANIFEST, reason: h.kind });
+      return this.#endSession(session);
     }
-    session.tracks.set(MANIFEST, manifest);
     this.#manifestFrame(session, h, f);
-    void this.#drainManifestGroup(session, h, first).then(() => this.#readManifest(session, h, manifest));
+    this.#tasks.spawn(this.#drainManifestGroup(session, h, first).then(() => this.#readManifest(session, h, manifest)));
+  }
+
+  #releaseEpoch(s: EpochState): void {
+    for (const m of s.mirrors.values()) m.out.close();
+    s.mirrors.clear();
+    s.meta.clear();
+    s.route?.withdraw();
   }
 
   #manifestFrame(session: Session, h: TrackHandle, f: OwnedFrame): void {
+    if (session.ended) return;
     const r = h.frame({ group: f.group, index: f.index, authenticated: true });
-    if (r !== "deliver") {
-      this.#report({ kind: "frame_refused", track: MANIFEST, group: f.group, index: f.index, result: r });
-      return;
-    }
+    if (r !== "deliver") return this.#emit({ kind: "frame_refused", track: MANIFEST, group: f.group, index: f.index, result: r });
     const es = session.es;
     const res = es.gate.offer(f.group, f.index, f.plaintext);
-    if (res.kind === "refused") {
-      this.#report({ kind: "manifest_refused", epoch: es.epoch, group: f.group, reason: res.reason });
-      return;
-    }
-    this.#report({ kind: "manifest_applied", epoch: es.epoch, group: res.group, names: [...res.snapshot.keys()] });
+    if (res.kind === "refused") return this.#emit({ kind: "manifest_refused", epoch: es.epoch, group: f.group, reason: res.reason });
+    this.#emit({ kind: "manifest_applied", epoch: es.epoch, group: res.group, names: [...res.snapshot.keys()] });
     this.#applySnapshot(session, res.snapshot);
   }
 
-  async #drainManifestGroup(session: Session, h: TrackHandle, g: any): Promise<void> {
+  async #drainManifestGroup(session: Session, h: TrackHandle, g: OwnedGroup): Promise<void> {
     try {
       for (let f = await g.read(); f && !session.ended; f = await g.read()) this.#manifestFrame(session, h, f);
-    } catch (e) {
-      if (terminalTrackError(e)) await this.#trackFailed(session, h, MANIFEST, e);
     } finally {
       g.close();
     }
@@ -481,34 +662,50 @@ export class DecryptBridge {
     try {
       for (;;) {
         const g = await track.recvGroup();
-        if (session.ended || !h.current) return;
-        if (!g) {
-          // Transport ended the accepted instance's manifest: end the session, keep its epoch state.
-          return this.#endSession(session);
-        }
+        if (session.ended || !h.current) return g?.close();
+        // Transport ended the accepted instance's manifest: end the session, keep its epoch state.
+        if (!g) return this.#endSession(session);
         await this.#drainManifestGroup(session, h, g);
       }
     } catch (e) {
-      if (terminalTrackError(e) && h.current) await this.#trackFailed(session, h, MANIFEST, e);
+      if (session.ended || ownCancel(e) || !h.current) return;
+      // Only an authentication/identity failure is a track failure; a transport error on the
+      // manifest (publisher retired, relay dropped the broadcast) ends the session.
+      if (authFailure(e)) return this.#trackFailed(session, h, MANIFEST, e);
+      this.#endSession(session);
     }
   }
 
+  /**
+   * Apply one authenticated, validated snapshot. Every new name is admitted by C1 BEFORE any
+   * metadata or mirror is allocated, so C1's 128 names per accepted instance bound this epoch's
+   * metadata, mirrors and subscriptions for its whole lifetime, across any number of snapshots.
+   * A name dropped from the snapshot is parked: its transport subscription and mirror track close,
+   * its C1 handle, mark and mirror state remain; listing it again re-opens it (rate-bounded).
+   */
   #applySnapshot(session: Session, snap: Snapshot): void {
     const es = session.es;
     if (!es.route) es.route = this.#o.local.route(this.#o.localPath, { hidden: true });
+    for (const [name, m] of session.media) if (!snap.has(name) && !m.parked) this.#park(session, name, m);
     for (const [name, meta] of snap) {
-      const prior = es.meta.get(name);
-      es.meta.set(name, meta);
-      // A later snapshot cannot change a tracker's window (fixed for the mark's life): report it.
-      if (prior && windowFor(name, prior) !== windowFor(name, meta)) {
-        const d = metadataDifference(name, meta, undefined, windowFor(name, prior));
-        if (d) this.#report(d);
+      const known = session.media.get(name);
+      if (known) {
+        this.#updateMeta(es, name, meta);
+        if (known.parked) this.#reopen(session, name, known);
+        continue;
       }
-      // Mirror tracks exist before the mirror is announced, so a watcher never races a missing name.
+      const r = this.#p.track(session.sub, name, windowFor(name, es.meta.get(name) ?? meta), es.mirrors, this.#now());
+      if (!(r instanceof TrackHandle)) {
+        this.#emit({ kind: "track_refused", track: name, reason: "reason" in r ? r.reason : r.kind });
+        if (r.kind === "unavailable_retryable" && r.reason === "retry_wait") this.#scheduleRetry(session, name, r.retryAt);
+        continue;
+      }
+      // Admitted: only now allocate metadata and the mirror track.
+      this.#updateMeta(es, name, meta);
       this.#mirror(es, name);
-      if (session.tracks.has(name)) continue; // kept across camera toggles; no second start
-      session.tracks.set(name, undefined as unknown as OwnedTrack);
-      void this.#startTrack(session, name, undefined);
+      const media: Media = { handle: r, track: undefined, parked: false, reopens: [] };
+      session.media.set(name, media);
+      this.#tasks.spawn(this.#runTrack(session, name, media));
     }
     if (!es.announced) {
       es.announced = true;
@@ -516,11 +713,45 @@ export class DecryptBridge {
     }
   }
 
+  #updateMeta(es: EpochState, name: string, meta: TrackMeta): void {
+    const prior = es.meta.get(name);
+    // A later snapshot cannot change a tracker's window (fixed for the mark's life): report it.
+    if (prior && windowFor(name, prior) !== windowFor(name, meta)) {
+      const d = metadataDifference(name, meta, undefined, windowFor(name, prior));
+      if (d) this.#emit(d);
+    }
+    es.meta.set(name, meta);
+  }
+
+  #park(session: Session, name: string, m: Media): void {
+    m.parked = true;
+    m.track?.close();
+    m.track = undefined;
+    const mirror = session.es.mirrors.get(name);
+    if (mirror) {
+      for (const g of mirror.groups.values()) g.finish();
+      mirror.out.close();
+      session.es.mirrors.delete(name);
+    }
+    this.#emit({ kind: "track_parked", track: name });
+  }
+
+  #reopen(session: Session, name: string, m: Media): void {
+    const now = this.#now();
+    m.reopens = m.reopens.filter((t) => t > now - LIMITS.windowMs);
+    if (m.reopens.length >= BRIDGE_LIMITS.reopensPerWindow) return this.#emit({ kind: "track_refused", track: name, reason: "reopen_rate" });
+    if (!m.handle.current) return; // a failure path owns the restart
+    m.reopens.push(now);
+    m.parked = false;
+    this.#mirror(session.es, name);
+    this.#emit({ kind: "track_reopened", track: name });
+    this.#tasks.spawn(this.#runTrack(session, name, m));
+  }
+
   #mirror(es: EpochState, name: string): MirrorTrack {
     let m = es.mirrors.get(name);
     if (!m) {
-      const meta = es.meta.get(name)!;
-      m = { out: es.route!.broadcast.createTrack(name, init(meta)), groups: new Map() };
+      m = { out: es.route!.broadcast.createTrack(name, init(es.meta.get(name)!)), groups: new Map() };
       es.mirrors.set(name, m);
     }
     return m;
@@ -528,7 +759,8 @@ export class DecryptBridge {
 
   /** Synchronously mirror one delivered frame (same step as the `deliver` result). */
   #write(es: EpochState, name: string, f: OwnedFrame): void {
-    const m = this.#mirror(es, name);
+    const m = es.mirrors.get(name);
+    if (!m) return;
     let g = m.groups.get(f.group);
     if (!g) {
       g = m.out.createGroup(f.group);
@@ -542,109 +774,117 @@ export class DecryptBridge {
     g.writeFrame({ payload: f.plaintext, timestamp: f.timestamp as Time.Timestamp });
   }
 
-  async #startTrack(session: Session, name: string, handle: TrackHandle | undefined): Promise<void> {
+  async #runTrack(session: Session, name: string, m: Media): Promise<void> {
+    const h = m.handle;
     const es = session.es;
     const meta = es.meta.get(name)!;
-    let h = handle;
-    if (!h) {
-      const r = this.#p.track(session.sub, name, windowFor(name, meta), es.mirrors, this.#now());
-      if (!(r instanceof TrackHandle)) {
-        this.#report({ kind: "track_refused", track: name, reason: "reason" in r ? r.reason : r.kind });
-        if (r.kind === "unavailable_retryable" && r.reason === "retry_wait") this.#scheduleRetry(session, name, r.retryAt);
-        if (r.kind !== "live") session.tracks.delete(name);
-        return;
-      }
-      h = r;
-    }
     const diff = metadataDifference(name, meta, undefined, h.window);
-    if (diff) this.#report(diff);
+    if (diff) this.#emit(diff);
     let track: OwnedTrack;
     try {
       const opened = session.opens.then(() => session.reader.open(name, SUB));
       session.opens = opened.catch(() => {});
       track = await opened;
     } catch (e) {
-      if (h.current && terminalTrackError(e)) await this.#trackFailed(session, h, name, e);
+      if (!session.ended && !ownCancel(e) && h.current) this.#trackFailed(session, h, name, e);
       return;
     }
-    if (session.ended || !h.current) return track.close();
-    session.tracks.set(name, track);
-    void track
-      .info()
-      .then((i) => {
+    if (session.ended || !h.current || m.parked || m.handle !== h) return track.close();
+    m.track = track;
+    this.#tasks.spawn(
+      track.info().then((i) => {
         const d = metadataDifference(name, meta, {
           timescale: i.timescale ?? null,
           maxAgeMs: i.maxAge ? Number(i.maxAge.asMillis()) : null,
           priority: i.priority,
         });
-        if (d) this.#report(d);
-      })
-      .catch(() => {});
+        if (d && !session.ended) this.#emit(d);
+      }),
+    );
     try {
       for (let g = await track.recvGroup(); g; g = await track.recvGroup()) {
-        if (session.ended || !h.current) return g.close();
-        void this.#readGroup(session, h, name, g);
+        if (session.ended || !h.current || m.track !== track) return g.close();
+        this.#tasks.spawn(this.#readGroup(session, h, name, track, g));
       }
     } catch (e) {
-      if (terminalTrackError(e) && h.current) await this.#trackFailed(session, h, name, e);
+      if (!session.ended && !ownCancel(e) && h.current && m.track === track) this.#trackFailed(session, h, name, e);
     }
   }
 
-  async #readGroup(session: Session, h: TrackHandle, name: string, g: any): Promise<void> {
+  async #readGroup(session: Session, h: TrackHandle, name: string, track: OwnedTrack, g: OwnedGroup): Promise<void> {
     const es = session.es;
     try {
-      for (let f: OwnedFrame | undefined = await g.read(); f; f = await g.read()) {
-        if (session.ended) return;
+      for (let f = await g.read(); f; f = await g.read()) {
+        if (session.ended || track.closed) return;
         const r = h.frame({ group: f.group, index: f.index, authenticated: true });
         if (r === "deliver") this.#write(es, name, f);
-        else this.#report({ kind: "frame_refused", track: name, group: f.group, index: f.index, result: r });
+        else this.#emit({ kind: "frame_refused", track: name, group: f.group, index: f.index, result: r });
       }
-      // Clean group end: finish the mirrored group only while this handle is current.
-      if (h.current) {
+      // Clean group end: finish the mirrored group only while this subscription is current.
+      if (h.current && !track.closed) {
         const m = es.mirrors.get(name);
         m?.groups.get(g.start)?.finish();
         m?.groups.delete(g.start);
       }
     } catch (e) {
-      if (terminalTrackError(e) && h.current) await this.#trackFailed(session, h, name, e);
+      if (!session.ended && !ownCancel(e) && h.current && !track.closed) this.#trackFailed(session, h, name, e);
     } finally {
       g.close();
     }
   }
 
-  async #trackFailed(session: Session, h: TrackHandle, name: string, e: unknown): Promise<void> {
+  #trackFailed(session: Session, h: TrackHandle, name: string, e: unknown): void {
+    if (session.ended || this.#closed) return;
     const action = this.#p.trackFailure(h, this.#now());
-    this.#report({ kind: "track_failed", track: name, error: errName(e), action: action.kind });
-    session.tracks.get(name)?.close();
-    if (action.kind === "resubscribe" && !session.ended) {
-      const r = name === MANIFEST
-        ? this.#p.track(session.sub, MANIFEST, 0n, session.es.gate, this.#now())
-        : this.#p.track(session.sub, name, windowFor(name, session.es.meta.get(name)), session.es.mirrors, this.#now());
-      if (!(r instanceof TrackHandle)) return this.#report({ kind: "track_refused", track: name, reason: r.kind });
+    if (action.kind === "ignored") return;
+    this.#emit({ kind: "track_failed", track: name, error: errName(e), action: action.kind });
+    const m = session.media.get(name);
+    if (m) {
+      m.track?.close();
+      m.track = undefined;
+    }
+    if (action.kind === "resubscribe") {
+      const r = this.#restartHandle(session, name);
+      if (!(r instanceof TrackHandle)) return this.#emit({ kind: "track_refused", track: name, reason: r.kind });
       return this.#restart(session, name, r);
     }
-    if (action.kind === "unavailable_retryable") this.#scheduleRetry(session, name, action.retryAt);
+    this.#scheduleRetry(session, name, action.retryAt);
   }
 
-  async #restart(session: Session, name: string, h: TrackHandle): Promise<void> {
-    if (name !== MANIFEST) return this.#startTrack(session, name, h);
-    try {
-      const opened = session.opens.then(() => session.reader.open(MANIFEST, SUB));
-      session.opens = opened.catch(() => {});
-      const t = await opened;
-      session.tracks.set(MANIFEST, t);
-      return this.#readManifest(session, h, t);
-    } catch (e) {
-      if (terminalTrackError(e) && h.current) return this.#trackFailed(session, h, MANIFEST, e);
+  #restartHandle(session: Session, name: string): ReturnType<InstancePolicy["track"]> {
+    const es = session.es;
+    return name === MANIFEST
+      ? this.#p.track(session.sub, MANIFEST, 0n, es.gate, this.#now())
+      : this.#p.track(session.sub, name, windowFor(name, es.meta.get(name)), es.mirrors, this.#now());
+  }
+
+  #restart(session: Session, name: string, h: TrackHandle): void {
+    if (name !== MANIFEST) {
+      const m = session.media.get(name);
+      if (!m) return;
+      m.handle = h;
+      if (m.parked) return; // reopened on the next listing
+      this.#tasks.spawn(this.#runTrack(session, name, m));
+      return;
     }
+    const opened = session.opens.then(() => session.reader.open(MANIFEST, SUB));
+    session.opens = opened.catch(() => {});
+    this.#tasks.spawn(
+      opened.then(
+        (t) => (session.ended ? t.close() : this.#readManifest(session, h, t)),
+        (e) => {
+          if (!session.ended && !ownCancel(e) && h.current) this.#trackFailed(session, h, MANIFEST, e);
+        },
+      ),
+    );
   }
 
   #scheduleRetry(session: Session, name: string, at: number): void {
     const id = this.#timers.set(() => {
       session.retries.delete(id);
-      if (session.ended) return;
+      if (session.ended || this.#closed) return;
       const r = this.#p.retryTrack(session.sub, name, this.#now());
-      if (r instanceof TrackHandle) void this.#restart(session, name, r);
+      if (r instanceof TrackHandle) this.#restart(session, name, r);
       else if (r.kind === "unavailable_retryable" && r.reason === "retry_wait") this.#scheduleRetry(session, name, r.retryAt);
     }, Math.max(0, at - this.#now()) + 1);
     session.retries.add(id);
@@ -653,44 +893,48 @@ export class DecryptBridge {
   #endSession(session: Session): void {
     if (session.ended) return;
     this.#p.endInstance(session.sub, this.#now());
-    this.#report({ kind: "instance_ended", epoch: session.es.epoch });
-    this.#teardown(session, false);
+    this.#emit({ kind: "instance_ended", epoch: session.es.epoch });
+    this.#teardown(session);
     if (this.#session === session) this.#session = undefined;
     this.#kick();
   }
 
-  #teardown(session: Session, all: boolean): void {
+  /** Cancel a session's transport work. Epoch state (gate, marks via C1, mirrors) is kept. */
+  #teardown(session: Session): void {
     session.ended = true;
     for (const id of session.retries) this.#timers.clear(id);
     session.retries.clear();
-    for (const t of session.tracks.values()) t?.close();
+    for (const m of session.media.values()) m.track = undefined;
     session.reader.close();
-    if (all) {
-      for (const m of session.es.mirrors.values()) m.out.close();
-      session.es.route?.withdraw();
-    }
   }
 
-  /** Stop reading: close the probe and session, withdraw the local mirror. Idempotent. */
-  close(): void {
-    if (this.#closed) return;
-    this.#closed = true;
-    this.#timers.clear(this.#wake);
-    if (this.#probe) {
-      this.#probe.done = true;
-      this.#timers.clear(this.#probe.timer);
-      this.#probe.reader?.close();
-      this.#probe = undefined;
+  /**
+   * Stop reading: cancel the probe and session (every owned read rejects `cancelled`, raw
+   * subscriptions close), withdraw the local mirror and drop all retained state. No report,
+   * policy call or mirror write happens after this returns. The promise resolves true once
+   * every owned task settled. Idempotent.
+   */
+  close(): Promise<boolean> {
+    if (!this.#closed) {
+      if (this.#session) this.#p.endInstance(this.#session.sub, this.#now());
+      this.#closed = true;
+      this.#timers.clear(this.#wake);
+      const probe = this.#probe;
+      if (probe) {
+        probe.done = true;
+        this.#timers.clear(probe.timer);
+        probe.reader?.close();
+        this.#probe = undefined;
+      }
+      if (this.#session) {
+        this.#teardown(this.#session);
+        this.#session = undefined;
+      }
+      for (const es of this.#epochs.values()) this.#releaseEpoch(es);
+      this.#epochs.clear();
+      this.#gens.clear();
     }
-    if (this.#session) {
-      this.#p.endInstance(this.#session.sub, this.#now());
-      this.#teardown(this.#session, true);
-      this.#session = undefined;
-    }
-    for (const es of this.#epochs.values()) {
-      for (const m of es.mirrors.values()) m.out.close();
-      es.route?.withdraw();
-    }
+    return this.#tasks.settle(BRIDGE_LIMITS.settleRounds);
   }
 }
 

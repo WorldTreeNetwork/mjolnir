@@ -80,17 +80,27 @@ export function parseManifest(bytes: Uint8Array): ParseResult {
   }
 }
 
-/** Encode a snapshot in the exact wire shape (publisher side). Validates like the reader. */
+/**
+ * Encode a snapshot in the exact wire shape (publisher side). Validates like the reader. Built
+ * from the Map's own entries, never through a plain object, so every valid name (including
+ * `__proto__` or `constructor`) is written exactly once and round-trips through `parseManifest`.
+ */
 export function encodeManifest(snapshot: Snapshot): Uint8Array {
+  if (!(snapshot instanceof Map)) throw new TypeError("snapshot must be a Map");
   if (snapshot.size > MANIFEST_LIMITS.entries) throw new RangeError("manifest has too many entries");
-  const out: Record<string, TrackMeta> = {};
+  const parts: string[] = [];
   for (const [name, m] of snapshot) {
     const err = nameError(name) ?? metaError(m);
     if (err) throw new RangeError(`manifest entry ${JSON.stringify(name)}: ${err}`);
-    out[name] = { timescale: m.timescale, maxAgeMs: m.maxAgeMs, priority: m.priority };
+    parts.push(
+      `${JSON.stringify(name)}:{"timescale":${m.timescale === null ? "null" : String(m.timescale)},` +
+        `"maxAgeMs":${m.maxAgeMs === null ? "null" : String(m.maxAgeMs)},"priority":${String(m.priority)}}`,
+    );
   }
-  const bytes = utf8.encode(JSON.stringify(out));
+  const bytes = utf8.encode(`{${parts.join(",")}}`);
   if (bytes.byteLength > MANIFEST_LIMITS.bytes) throw new RangeError("manifest exceeds 16 KiB");
+  const back = parseManifest(bytes);
+  if (!back.ok || back.snapshot.size !== snapshot.size) throw new Error("manifest encoding did not round-trip");
   return bytes;
 }
 

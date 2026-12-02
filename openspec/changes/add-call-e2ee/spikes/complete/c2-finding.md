@@ -95,3 +95,88 @@ count (P09b), `rejectCandidate` (B04), window derivation (B03).
 - **Catalog identification**: the bridge recognises only the exact
   `catalog.json` name and gives it a zero window. A future catalog name needs
   a contract line.
+
+## Round 2: repairs for product review c17cba40 (mjolnir-rurh.9.6)
+
+C1 (`reader-policy*.ts`) is unchanged. Evidence:
+- `logs/c2-bridge-r2.log` (`scripts/test.sh`: node 124/124, bun 159/159, tsc
+  6.0.3 strict 0);
+- `logs/c2-review-redgreen.log`;
+- `logs/c2-pinned-deps-mutants.log`.
+
+**F1 retirement (`bridge.ts` `EncryptBridge`).** `retire()` first sets a
+synchronous fence. It then aborts every protected group (copies and manifest)
+and every protected track with `Retired`, and closes the local subscribers,
+the listing and the Following. Finally it closes the broadcast and withdraws.
+
+The contract, in the class JSDoc:
+- After `retire()` returns, no seal is started. Pinned
+  `Track.Producer.abort` rejects queued writes before nonce admission, and
+  every bridge path checks the fence right before `writeFrame`.
+- At most one seal per track that pinned had already started may finish. Its
+  ciphertext is discarded by the pinned post-encrypt check.
+- No new track or group is allocated.
+
+`start()` holds its Following and wakes on retire. Every await in start/listen
+re-checks the fence. Each name has one pump, and concurrent copies per track
+are capped (`publisherGroupsPerTrack` 32). `retire()` returns a promise that
+resolves once every owned task has settled.
+
+**F2 ownership.**
+- `ProtectedReader` keeps a registry of its tracks. `close()` cancels every
+  track and group: pending reads reject `cancelled`, and the protected and raw
+  subscriptions close. An open in flight rejects `closed`, re-checks after the
+  name and subscribe awaits, and releases any raw subscription it created.
+- `DecryptBridge` registers every task. Probe timeout, end or refusal closes
+  the probe's reader.
+- `close()` ends the instance, cancels everything, withdraws the mirror,
+  clears all retained state, and returns a settle promise. After it, there are
+  no reports, policy calls or mirror writes; V7 checks this.
+
+**F3 lifetime bounds.**
+- **Snapshot admission.** C1 `track()` admits each new name before any
+  metadata or mirror is allocated. C1's 128 names per instance therefore bounds
+  the epoch's metadata, mirrors and subscriptions over its whole lifetime.
+- **Removed names are parked.** Their transport subscription and mirror track
+  close; their C1 handle, mark and mirror state stay. Re-listing reopens them,
+  at most 6 per name per 60 s (`reopensPerWindow`). This bridge-level re-open
+  is uncharged to C1's failure budget, because removal is not a failure. A
+  reviewer should confirm that reading.
+- **Epoch state** exists only for accepted epochs; a greater acceptance
+  releases lower ones.
+- **Probe generations** are a separate LRU bounded at 256
+  (`probeGenerations`). Retries of a remembered epoch reuse its generation and
+  key budget. An evicted epoch is rebound only after 256 other distinct epochs
+  were probed, at ≥21 minutes at C1's 12/min.
+- **Publisher names** are capped at 128 per generation for its lifetime,
+  checked before `createTrack`.
+
+**F4 pins.** `scripts/pinned-deps.sh` takes moq sources with `git archive` of
+the pin, so HEAD, untracked and modified files cannot enter, along with the
+moq LICENSE-MIT/APACHE texts. It takes uuid, pako, zod and @types/node from a
+Bun-cache-layout directory, refusing symlinks before copying. The staged tree
+(mode, SHA-256 and path of 1,379 files, via `scripts/pinned-tree.mjs`) must
+equal the committed `scripts/pinned-deps.lock` before `node_modules` is
+swapped. `verify` re-checks the installed tree, and `scripts/test.sh` runs it
+before any import. The README comment gives fresh-acquisition commands.
+
+The mutant runs check that each of these is refused with `node_modules`
+unchanged or rejected by verify:
+- cache byte tamper, extra file, missing license text, symlink;
+- a repository lacking the pin;
+- an installed byte tamper, mode change or symlink.
+
+Working-tree edits never enter. Mode bits are normalized to 644.
+
+The lock was generated on this machine from the pinned git objects and the
+existing cache. Its npm-package hashes can be cross-checked independently
+against `npm pack` tarballs; that has not been done here.
+
+**F5 encoder.** The manifest is built from Map entries and round-trip checked,
+so `__proto__`, `constructor` and the like encode (M15, V4).
+
+**Red/green.** All five reviewer observation probes now fail against the
+repaired code, and all 12 V regressions fail against the reviewed sources. V2,
+V7 and V8 also read the new `load` diagnostics, so part of their red on old
+code is a missing getter; their behavioural assertions are the plateau and
+silence checks.

@@ -134,3 +134,7 @@ for accepting a codec-agnostic bridge contract. Whole-C2 integration remains owe
 ## C2 implementation (2026-12-02, for fresh code review)
 
 Bridges, manifest and owned reader in `clients/call-crypto/` (`bridge.ts`, `manifest.ts`, `owned-reader.ts`); evidence `spikes/complete/c2-finding.md`, `logs/c2-bridge.log` (node 123/123, bun 146/146, tsc 0). Corrects the prep repros' zero-`@internal` claim (product uses public `Broadcast.Consumer`). C2 box stays open: needs fresh code review; lite-06 wire case, browser/native playback and I2-dependent codec lines remain listed in the finding.
+
+## C2 round 2 (2026-12-02, mjolnir-rurh.9.6)
+
+Repairs for product review c17cba40 F1–F5 (retire fence/abort, owned cancellation and settle, admit-before-allocate and lifetime caps, verified pinned inputs with lock, own-property-safe encoder). C1 unchanged. Evidence in `spikes/complete/c2-finding.md` round 2 and `logs/c2-bridge-r2.log`, `c2-review-redgreen.log`, `c2-pinned-deps-mutants.log`. C2 stays open for re-review.

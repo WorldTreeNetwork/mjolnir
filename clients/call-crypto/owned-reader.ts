@@ -41,6 +41,7 @@ export class ProtectedReader {
   #bc: Broadcast.Consumer;
   #opening: Opening | undefined;
   #closed = false;
+  #tracks = new Set<OwnedTrack>();
   readonly groupCap: number;
 
   constructor(remote: NetBroadcast.Consumer, generation: Generation.Consumer, groupCap = GROUP_READERS_PER_TRACK) {
@@ -96,27 +97,54 @@ export class ProtectedReader {
     }) as NetTrack.Subscriber;
   }
 
-  /** Open one protected track. One open at a time per reader; an overlapping open is `busy`. */
+  /**
+   * Open one protected track. One open at a time per reader; an overlapping open is `busy`.
+   * The reader owns the result: `close()` cancels it, including an open still in flight, whose
+   * raw subscription is released even when the open then rejects.
+   */
   async open(semantic: string, subscription?: NetTrack.Subscription): Promise<OwnedTrack> {
     if (this.#closed) throw new ReadRefused("closed");
     if (this.#opening) throw new ReadRefused("busy");
     const op: Opening = { physical: "", raw: undefined, fifo: [] };
     this.#opening = op;
+    let track: ProtectedTrack | undefined;
     try {
       op.physical = await this.generation.name(semantic);
-      const track = await this.#bc.subscribe(semantic, subscription);
-      if (!op.raw || track.name !== op.physical) {
-        track.close();
-        throw new ReadRefused("association");
-      }
-      return new OwnedTrack(semantic, track, op.raw, op.fifo, this.groupCap);
+      if (this.#closed) throw new ReadRefused("closed");
+      track = await this.#bc.subscribe(semantic, subscription);
+      if (this.#closed) throw new ReadRefused("closed");
+      if (!op.raw || track.name !== op.physical) throw new ReadRefused("association");
+      const owned = new OwnedTrack(semantic, track, op.raw, op.fifo, this.groupCap, this);
+      this.#tracks.add(owned);
+      return owned;
+    } catch (e) {
+      track?.close();
+      op.raw?.close();
+      throw e;
     } finally {
       this.#opening = undefined;
     }
   }
 
+  /** Live tracks this reader opened and has not released. */
+  get tracks(): number {
+    return this.#tracks.size;
+  }
+
+  /** @internal to this module */
+  release(t: OwnedTrack): void {
+    this.#tracks.delete(t);
+  }
+
+  /**
+   * Cancel every owned track and group (pending reads reject `cancelled`), release raw
+   * subscriptions, then the broadcast. An open in flight rejects `closed`. Idempotent.
+   */
   close(): void {
+    if (this.#closed) return;
     this.#closed = true;
+    for (const t of [...this.#tracks]) t.close();
+    this.#opening?.raw?.close();
     this.#bc.close();
   }
 }
@@ -133,10 +161,12 @@ export class OwnedTrack {
   #receiving = false;
   #closed = false;
   #cap: number;
+  #parent: ProtectedReader;
   readonly live = new Set<OwnedGroup>();
 
-  constructor(semantic: string, t: ProtectedTrack, raw: NetTrack.Subscriber, fifo: Slot[], cap: number) {
+  constructor(semantic: string, t: ProtectedTrack, raw: NetTrack.Subscriber, fifo: Slot[], cap: number, parent: ProtectedReader) {
     this.semantic = semantic;
+    this.#parent = parent;
     this.#t = t;
     this.#raw = raw;
     this.#fifo = fifo;
@@ -158,7 +188,13 @@ export class OwnedTrack {
     if (this.#receiving) throw new ReadRefused("busy");
     this.#receiving = true;
     try {
-      const p = await this.#t.recvGroup();
+      let p: ProtectedGroup | undefined;
+      try {
+        p = await this.#t.recvGroup();
+      } catch (e) {
+        if (this.#closed) throw new ReadRefused("cancelled");
+        throw e;
+      }
       if (this.#closed) {
         p?.close();
         throw new ReadRefused("cancelled");
@@ -185,12 +221,15 @@ export class OwnedTrack {
     }
   }
 
-  /** Cancel every group read, then release the subscription. Idempotent. */
+  /** Cancel every group read, then release the protected and raw subscriptions. Idempotent. */
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
     for (const g of [...this.live]) g.close();
+    this.#fifo.length = 0;
     this.#t.close();
+    this.#raw.close();
+    this.#parent.release(this);
   }
 
   /** @internal to this module */
