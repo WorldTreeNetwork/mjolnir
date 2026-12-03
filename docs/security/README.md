@@ -19,6 +19,7 @@ Start here based on your role:
 - **[Threat Model](./threat-model.md)** — Attack scenarios, trust boundaries, security assumptions
 
 ### **For Security Auditors**
+- **[CVE-2024-35195 disposition](./requests-cve-2024-35195.md)** — retained system `python3-requests` 2.31.0
 - **[Threat Model](./threat-model.md)** — Comprehensive threat analysis
 - **[Network & Transport Fundamentals](./network-transport.md)** — Protocol security properties
 - This README — Quick reference for all components
