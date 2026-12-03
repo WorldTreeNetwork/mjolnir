@@ -447,10 +447,52 @@ fn parse_optional_socketaddr(s: &Option<String>) -> Result<Option<SocketAddr>, C
 
 // ── SAN list auto-derivation ──────────────────────────────────────────────────
 
+/// Whether `cert_host` already serves `name`, so the name must not be added to
+/// an ACME order. Exact match, or a one-label wildcard (`*.example.com` covers
+/// `git.example.com` and not the apex or a multi-label name).
+pub fn cert_host_covers(cert_host: &str, name: &str) -> bool {
+    fn norm(s: &str) -> String {
+        s.trim().trim_end_matches('.').to_ascii_lowercase()
+    }
+    let host = norm(cert_host);
+    let name = norm(name);
+    if host.is_empty() || name.is_empty() {
+        return false;
+    }
+    if host == name {
+        return true;
+    }
+    let Some(suffix) = host.strip_prefix("*.") else {
+        return false;
+    };
+    if suffix.is_empty() || suffix.contains('*') {
+        return false;
+    }
+    let Some(rest) = name.strip_suffix(suffix) else {
+        return false;
+    };
+    let Some(label) = rest.strip_suffix('.') else {
+        return false;
+    };
+    !label.is_empty() && !label.contains('.') && label != "*"
+}
+
 /// Derive the cert SAN list from the declared apex list + route list + alias
 /// list, honoring each apex's fallthrough mode (Decision 7).
-pub fn derive_san_list(apexes: &[Apex], routes: &[Route], aliases: &[Alias]) -> Vec<String> {
-    fn push_unique(out: &mut Vec<String>, v: String) {
+///
+/// `cert_hosts` are the `[[cert]]` hostnames (bring-your-own). A name those
+/// already cover is left out: putting a foreign apex or an alias that already
+/// has its own cert into the combined ACME order fails the whole order.
+pub fn derive_san_list(
+    apexes: &[Apex],
+    routes: &[Route],
+    aliases: &[Alias],
+    cert_hosts: &[String],
+) -> Vec<String> {
+    fn push_unique(out: &mut Vec<String>, v: String, cert_hosts: &[String]) {
+        if cert_hosts.iter().any(|h| cert_host_covers(h, &v)) {
+            return;
+        }
         if !out.iter().any(|e| e == &v) {
             out.push(v);
         }
@@ -460,21 +502,30 @@ pub fn derive_san_list(apexes: &[Apex], routes: &[Route], aliases: &[Alias]) -> 
     for apex in apexes {
         match apex.fallthrough {
             Fallthrough::Iroh | Fallthrough::Parked => {
-                push_unique(&mut out, format!("*.{}", apex.suffix));
-                push_unique(&mut out, apex.suffix.clone());
+                push_unique(&mut out, format!("*.{}", apex.suffix), cert_hosts);
+                push_unique(&mut out, apex.suffix.clone(), cert_hosts);
             }
             Fallthrough::None => {
-                push_unique(&mut out, apex.suffix.clone());
+                push_unique(&mut out, apex.suffix.clone(), cert_hosts);
                 for r in routes.iter().filter(|r| r.apex == apex.suffix) {
-                    push_unique(&mut out, format!("{}.{}", r.subdomain, apex.suffix));
+                    push_unique(
+                        &mut out,
+                        format!("{}.{}", r.subdomain, apex.suffix),
+                        cert_hosts,
+                    );
                 }
             }
         }
         // Aliases need an explicit SAN under any apex: a `none` apex has no
         // wildcard, and an `iroh` apex's `*.apex` wildcard only covers
         // single-label subdomains — an alias may be multi-label.
+        // Skip an alias whose FQDN a `[[cert]]` entry already covers.
         for al in aliases.iter().filter(|al| al.apex == apex.suffix) {
-            push_unique(&mut out, format!("{}.{}", al.subdomain, apex.suffix));
+            push_unique(
+                &mut out,
+                format!("{}.{}", al.subdomain, apex.suffix),
+                cert_hosts,
+            );
         }
     }
 
@@ -1069,7 +1120,8 @@ impl LoadedConfig {
         if let Some(ref explicit) = self.acme.explicit_domains {
             return explicit.clone();
         }
-        derive_san_list(&self.apexes, &self.routes, &self.aliases)
+        let cert_hosts: Vec<String> = self.extra_certs.iter().map(|c| c.host.clone()).collect();
+        derive_san_list(&self.apexes, &self.routes, &self.aliases, &cert_hosts)
     }
 
     pub fn connect_timeout(&self) -> Duration {
@@ -1447,7 +1499,7 @@ mod tests {
             suffix: "vm.worldtree.network".into(),
             fallthrough: Fallthrough::Iroh,
         }];
-        let sans = derive_san_list(&apexes, &[], &[]);
+        let sans = derive_san_list(&apexes, &[], &[], &[]);
         assert_eq!(sans, vec!["*.vm.worldtree.network", "vm.worldtree.network"]);
     }
 
@@ -1457,7 +1509,7 @@ mod tests {
             suffix: "identikey.me".into(),
             fallthrough: Fallthrough::Parked,
         }];
-        let sans = derive_san_list(&apexes, &[], &[]);
+        let sans = derive_san_list(&apexes, &[], &[], &[]);
         assert_eq!(sans, vec!["*.identikey.me", "identikey.me"]);
     }
 
@@ -1483,7 +1535,7 @@ mod tests {
                 fallback_port: None,
             },
         ];
-        let sans = derive_san_list(&apexes, &routes, &[]);
+        let sans = derive_san_list(&apexes, &routes, &[], &[]);
         // No wildcard; apex + two route subdomains.
         assert!(!sans.iter().any(|s| s.starts_with("*.")));
         assert!(sans.iter().any(|s| s == "worldtree.network"));
@@ -1510,7 +1562,7 @@ mod tests {
             fallback_node: None,
             fallback_port: None,
         }];
-        let sans = derive_san_list(&apexes, &routes, &[]);
+        let sans = derive_san_list(&apexes, &routes, &[], &[]);
         assert!(sans.contains(&"*.vm.worldtree.network".to_owned()));
         assert!(sans.contains(&"vm.worldtree.network".to_owned()));
         assert!(sans.contains(&"worldtree.network".to_owned()));
@@ -1651,11 +1703,75 @@ mod tests {
             node_z32: TEST_NODE_Z32.into(),
             port: Some(3000),
         }];
-        let sans = derive_san_list(&apexes, &[], &aliases);
+        let sans = derive_san_list(&apexes, &[], &aliases, &[]);
         // The alias FQDN must be a SAN so ACME can issue the cert — there is no
         // wildcard for a `none` apex.
         assert!(sans.iter().any(|s| s == "zine.identikey.io"));
         assert!(!sans.iter().any(|s| s.starts_with("*.")));
+    }
+
+    #[test]
+    fn san_derivation_drops_names_covered_by_byo_cert() {
+        let apexes = vec![
+            Apex {
+                suffix: "identikey.io".into(),
+                fallthrough: Fallthrough::None,
+            },
+            Apex {
+                suffix: "vm.worldtree.network".into(),
+                fallthrough: Fallthrough::Iroh,
+            },
+        ];
+        let routes = vec![Route {
+            apex: "identikey.io".into(),
+            subdomain: "git".into(),
+            backend: "127.0.0.1:3000".parse().unwrap(),
+            fallback_node: None,
+            fallback_port: None,
+        }];
+        let aliases = vec![Alias {
+            apex: "identikey.io".into(),
+            subdomain: "zine".into(),
+            node_z32: TEST_NODE_Z32.into(),
+            port: None,
+        }];
+        // The foreign apex and the alias already have operator certs. A
+        // wildcard BYO cert covers the one-label route name. The managed
+        // apex stays in the order.
+        let covered = vec![
+            "identikey.io".into(),
+            "zine.identikey.io".into(),
+            "*.vm.worldtree.network".into(),
+        ];
+        let sans = derive_san_list(&apexes, &routes, &aliases, &covered);
+        assert!(
+            !sans.iter().any(|s| s == "identikey.io"),
+            "BYO apex must not enter the ACME order: {sans:?}"
+        );
+        assert!(
+            !sans.iter().any(|s| s == "zine.identikey.io"),
+            "BYO alias must not enter the ACME order: {sans:?}"
+        );
+        assert!(
+            !sans.iter().any(|s| s == "*.vm.worldtree.network"),
+            "wildcard covered by [[cert]] must be dropped: {sans:?}"
+        );
+        // `*.vm` covers the apex name itself only by exact match, which we
+        // did not configure, so the apex stays. `git` is not covered by the
+        // identikey.io cert (exact host, not a wildcard).
+        assert!(sans.iter().any(|s| s == "vm.worldtree.network"));
+        assert!(sans.iter().any(|s| s == "git.identikey.io"));
+    }
+
+    #[test]
+    fn cert_host_covers_exact_and_single_label_wildcard() {
+        assert!(cert_host_covers("Zine.Identikey.io", "zine.identikey.io"));
+        assert!(cert_host_covers("*.identikey.io", "zine.identikey.io"));
+        assert!(!cert_host_covers("*.identikey.io", "identikey.io"));
+        assert!(!cert_host_covers("*.identikey.io", "a.b.identikey.io"));
+        assert!(!cert_host_covers("identikey.io", "zine.identikey.io"));
+        // The wildcard name equals the cert host, so exact match covers it.
+        assert!(cert_host_covers("*.identikey.io", "*.identikey.io"));
     }
 
     /// Spec AC 1: env-fallback mode preserves the pre-upgrade single-apex
