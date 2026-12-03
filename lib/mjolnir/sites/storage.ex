@@ -67,4 +67,18 @@ defmodule Mjolnir.Sites.Storage do
   def backend do
     Application.get_env(:mjolnir, :sites_storage_backend, Mjolnir.Sites.Storage.Local)
   end
+
+  @doc """
+  Runtime config when `MJOLNIR_RECRYPT_STORAGE_URL` is set. A non-empty URL
+  selects the blob-door adapter. An empty value leaves the local backend.
+  """
+  @spec config_from_env(String.t() | nil) :: keyword()
+  def config_from_env(url) when is_binary(url) do
+    case String.trim(url) do
+      "" -> []
+      url -> [sites_storage_backend: Mjolnir.Sites.Storage.Recrypt, recrypt_storage_url: url]
+    end
+  end
+
+  def config_from_env(_), do: []
 end

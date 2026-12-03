@@ -9,9 +9,10 @@ defmodule Mjolnir.Sites.Storage.Local do
       <sites_root>/blob/b3/<bao_hash58>.obao     Bao outboard sibling (optional)
 
   Writes verify the supplied `bao_hash58` matches a whole-content Blake3 hash of
-  the ciphertext before anything lands on disk. (Phase 1 verifies the root hash;
-  incremental `.obao` stream-verification arrives with the real Bao-tree wiring —
-  ultimately delegated to `recrypt-storage` via the sidecar backend.)
+  the ciphertext, then read the stored ciphertext and `.obao` back and require
+  them to match what was written. This is root-only verification: the outboard
+  is not interpreted as a Bao tree. A non-empty outboard is stored as bytes
+  the caller supplied; slice verification stays on the blob door.
   """
 
   @behaviour Mjolnir.Sites.Storage
@@ -25,8 +26,15 @@ defmodule Mjolnir.Sites.Storage.Local do
       when is_binary(ciphertext) and is_binary(outboard) do
     with :ok <- verify_bao(bao_hash58, ciphertext),
          :ok <- write_atomic(Store.chunk_path(bao_hash58), ciphertext),
-         :ok <- maybe_write_outboard(bao_hash58, outboard) do
+         :ok <- maybe_write_outboard(bao_hash58, outboard),
+         :ok <- confirm_stored(bao_hash58, ciphertext, outboard) do
       :ok
+    else
+      {:error, reason} = err ->
+        _ = File.rm(Store.chunk_path(bao_hash58))
+        _ = File.rm(Store.outboard_path(bao_hash58))
+        _ = reason
+        err
     end
   end
 
@@ -44,7 +52,9 @@ defmodule Mjolnir.Sites.Storage.Local do
             {:error, _} = err -> throw(err)
           end
 
-        {:ok, %{ciphertext: ct, outboard: outboard}}
+        with :ok <- verify_bao(bao_hash58, ct) do
+          {:ok, %{ciphertext: ct, outboard: outboard}}
+        end
 
       {:error, :enoent} ->
         :not_found
@@ -71,9 +81,8 @@ defmodule Mjolnir.Sites.Storage.Local do
 
   ## Internals
 
-  # Whole-content Blake3 verification. Phase 1 does not stream-verify with the
-  # `.obao`; that arrives with the real Bao-tree wiring (sidecar backend). The
-  # outboard bytes are stored as-supplied (empty allowed) for future use.
+  # Root hash of the ciphertext. The outboard is checked only as stored bytes
+  # (`confirm_stored/3`), not as a Bao parent tree.
   defp verify_bao(bao_hash58, ciphertext) do
     actual = Mjolnir.Sites.Crypto.blake3_hash_base58(ciphertext)
 
@@ -81,6 +90,34 @@ defmodule Mjolnir.Sites.Storage.Local do
       :ok
     else
       {:error, {:bao_mismatch, expected: bao_hash58, actual: actual}}
+    end
+  end
+
+  defp confirm_stored(bao_hash58, ciphertext, outboard) do
+    with {:ok, stored} <- File.read(Store.chunk_path(bao_hash58)),
+         :ok <- verify_bao(bao_hash58, stored),
+         true <- stored == ciphertext,
+         :ok <- confirm_outboard(bao_hash58, outboard) do
+      :ok
+    else
+      false -> {:error, :stored_ciphertext_mismatch}
+      {:error, :enoent} -> {:error, :stored_ciphertext_missing}
+      {:error, _} = err -> err
+    end
+  end
+
+  defp confirm_outboard(bao_hash58, <<>>) do
+    if File.exists?(Store.outboard_path(bao_hash58)),
+      do: {:error, :stored_outboard_mismatch},
+      else: :ok
+  end
+
+  defp confirm_outboard(bao_hash58, outboard) do
+    case File.read(Store.outboard_path(bao_hash58)) do
+      {:ok, ^outboard} -> :ok
+      {:ok, _} -> {:error, :stored_outboard_mismatch}
+      {:error, :enoent} -> {:error, :stored_outboard_missing}
+      {:error, reason} -> {:error, reason}
     end
   end
 
