@@ -1,7 +1,11 @@
 defmodule Mjolnir.Forge.Host do
   @moduledoc """
-  GenServer managing reconciliation for a single host. v0 supports `:local`
-  transport only (`host == "self"`) — SSH is a v1 ticket.
+  GenServer managing reconciliation for a single host. `:local` reads the
+  machine this node runs on. `:ssh` observes file resources through one
+  OpenSSH ControlMaster and does not apply: `apply_entry` for `:ssh` still
+  returns `:ssh_transport_not_implemented_yet`. A dropped SSH connection arms
+  a backoff on this worker; it does not stop the Forge supervisor.
+  `auto_apply` stays false unless the caller opts in.
 
   ## v0 behaviour
 
@@ -28,7 +32,8 @@ defmodule Mjolnir.Forge.Host do
             transport: :local,
             interval_ms: 60_000,
             auto_apply: false,
-            timer_ref: nil
+            timer_ref: nil,
+            backoff_until: nil
 
   ## Public API
 
@@ -101,14 +106,18 @@ defmodule Mjolnir.Forge.Host do
 
   @impl true
   def handle_call(:plan, _from, %__MODULE__{host: host} = state) do
-    entries = do_plan(state)
-    # Observability: one probe summary + a drift event per out-of-sync resource.
-    # Emitted only here, not from the internal re-plan inside :apply, so a
-    # single apply doesn't double-report drift it just resolved. Ignored
-    # resources are suppressed — the user already said "leave it alone".
-    _ = Events.probe(host, entries)
-    _ = Events.drift(host, Enum.reject(entries, &ignored?(host, &1)))
-    {:reply, entries, state}
+    if backing_off?(state) do
+      {:reply, [], state}
+    else
+      {entries, state} = do_plan(state)
+      # Observability: one probe summary + a drift event per out-of-sync resource.
+      # Emitted only here, not from the internal re-plan inside :apply, so a
+      # single apply doesn't double-report drift it just resolved. Ignored
+      # resources are suppressed — the user already said "leave it alone".
+      _ = Events.probe(host, entries)
+      _ = Events.drift(host, Enum.reject(entries, &ignored?(host, &1)))
+      {:reply, entries, state}
+    end
   end
 
   def handle_call(
@@ -157,7 +166,8 @@ defmodule Mjolnir.Forge.Host do
         # The resource is now declared and matches the host → `:converged`,
         # which apply_entry takes ownership of (no side effects). Route through
         # the apply path so the :adopt event + store update stay consistent.
-        entry = do_plan(state) |> Enum.find(fn e -> {e.kind, e.id} == key end)
+        {planned, _state} = do_plan(state)
+        entry = Enum.find(planned, fn e -> {e.kind, e.id} == key end)
 
         case entry do
           nil ->
@@ -166,7 +176,7 @@ defmodule Mjolnir.Forge.Host do
           entry ->
             {_key, outcome} = result = apply_entry(entry, state)
             _ = Events.apply_outcome(host, entry, elem(result, 1))
-            _ = do_plan(state)
+            {_planned, _state} = do_plan(state)
             outcome
         end
       else
@@ -201,55 +211,73 @@ defmodule Mjolnir.Forge.Host do
   end
 
   def handle_call({:apply, keys}, _from, %__MODULE__{host: host} = state) do
-    entries = do_plan(state)
-    selected = select_for_apply(entries, keys)
+    if backing_off?(state) do
+      {:reply, [], state}
+    else
+      {entries, state} = do_plan(state)
+      selected = select_for_apply(entries, keys)
 
-    results =
-      Enum.map(selected, fn entry ->
-        result = apply_entry(entry, state)
-        _ = Events.apply_outcome(host, entry, elem(result, 1))
-        result
-      end)
+      results =
+        Enum.map(selected, fn entry ->
+          result = apply_entry(entry, state)
+          _ = Events.apply_outcome(host, entry, elem(result, 1))
+          result
+        end)
 
-    # Re-plan after to refresh store rows (no events — see :plan above).
-    _ = do_plan(state)
-    {:reply, results, state}
+      # Re-plan after to refresh store rows (no events — see :plan above).
+      {_entries, state} = do_plan(state)
+      {:reply, results, state}
+    end
   end
 
   ## Internals
 
-  defp do_plan(%__MODULE__{host: host, transport: transport}) do
+  defp do_plan(%__MODULE__{host: host, transport: transport} = state) do
     declared = Declarations.declared_map(host)
     owned = Store.owned_map(host)
-    observed = observe_all(declared, owned, transport, host)
+    {observed, disconnected} = observe_all(declared, owned, transport, host)
 
     entries = Diff.compute(declared, owned, observed)
     Enum.each(entries, &upsert(&1, host))
-    entries
+    {entries, arm_backoff(state, disconnected)}
+  end
+
+  defp backing_off?(%__MODULE__{transport: :ssh, backoff_until: until}) when is_integer(until) do
+    System.monotonic_time(:millisecond) < until
+  end
+
+  defp backing_off?(_state), do: false
+
+  defp arm_backoff(state, false), do: state
+
+  defp arm_backoff(%__MODULE__{} = state, true) do
+    wait = Application.get_env(:mjolnir, :forge_ssh_backoff_ms, 5_000)
+    %{state | backoff_until: System.monotonic_time(:millisecond) + wait}
   end
 
   defp observe_all(declared, owned, transport, host) do
     keys = MapSet.union(MapSet.new(Map.keys(declared)), MapSet.new(Map.keys(owned)))
 
-    for {kind, id} = key <- keys, into: %{} do
-      result =
-        case Resource.observe(kind, transport, host, id) do
-          {:present, _} = ok ->
-            ok
+    Enum.reduce(keys, {%{}, false}, fn {kind, id} = key, {acc, disconnected} ->
+      case Resource.observe(kind, transport, host, id) do
+        {:present, _} = ok ->
+          {Map.put(acc, key, ok), disconnected}
 
-          :missing ->
-            :missing
+        :missing ->
+          {Map.put(acc, key, :missing), disconnected}
 
-          {:error, reason} ->
-            Logger.warning(
-              "Forge.Host #{host}: observe #{inspect(kind)}/#{id} failed: #{inspect(reason)}"
-            )
+        {:error, :ssh_disconnected} ->
+          Logger.warning("Forge.Host #{host}: SSH disconnected observing #{inspect(kind)}/#{id}")
+          {Map.put(acc, key, :missing), true}
 
-            :missing
-        end
+        {:error, reason} ->
+          Logger.warning(
+            "Forge.Host #{host}: observe #{inspect(kind)}/#{id} failed: #{inspect(reason)}"
+          )
 
-      {key, result}
-    end
+          {Map.put(acc, key, :missing), disconnected}
+      end
+    end)
   end
 
   defp upsert(%{kind: kind, id: id, status: status} = entry, host) do

@@ -111,8 +111,9 @@ defmodule Mjolnir.Forge.Resource do
   Observe the current state of a resource on a host via the given transport.
   Returns `{:present, content}`, `:missing`, or `{:error, reason}`.
 
-  Transport is `:local | :ssh` — local reads files directly; SSH is a v1
-  ticket and currently stubs out.
+  Transport is `:local | :ssh`. Local reads files directly. SSH reads through
+  one OpenSSH ControlMaster (`Mjolnir.Forge.Transport.SSH`). Probe kinds stay
+  on the local machine.
   """
   @spec observe(module(), :local | :ssh, host(), id()) ::
           {:present, content()} | :missing | {:error, term()}
@@ -135,7 +136,7 @@ defmodule Mjolnir.Forge.Resource do
   end
 
   defp read_file(:local, _host, path), do: read_local(path)
-  defp read_file(:ssh, _host, _path), do: {:error, :ssh_transport_not_implemented_yet}
+  defp read_file(:ssh, host, path), do: Mjolnir.Forge.Transport.SSH.read_file(host, path)
 
   defp read_local(path) do
     case File.read(path) do
