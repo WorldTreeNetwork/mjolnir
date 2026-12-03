@@ -46,6 +46,36 @@ def activation_lock(directory):
         yield
 
 
+# One cargo target directory per native kind. It lives outside every release
+# tree (default /var/cache/mjolnir-cargo, override MJOLNIR_CARGO_CACHE).
+# Deleting it only makes the next native build cold. It is not hardlinked
+# into an active or previous release, so rollback binaries stay put.
+NATIVE_KINDS = ('agent', 'blob', 'aie', 'gateway', 'relay')
+
+
+def cargo_cache_dir(kind, root=None):
+    if kind not in NATIVE_KINDS:
+        raise ValueError('Unknown native build kind')
+    base = Path(root) if root is not None else Path(os.environ.get('MJOLNIR_CARGO_CACHE', '/var/cache/mjolnir-cargo'))
+    path = base / kind
+    path.mkdir(parents=True, exist_ok=True)
+    return path.resolve()
+
+
+def install_release_file(source, destination):
+    """Copy one built binary into a release. Never hardlink mutable build output."""
+    source = Path(source)
+    destination = Path(destination)
+    if not source.is_file():
+        raise FileNotFoundError(str(source))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+    if destination.stat().st_ino == source.stat().st_ino:
+        destination.unlink()
+        raise RuntimeError('Refusing to hardlink build output into a release')
+    return destination
+
+
 def stage(releases, active, name):
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}', name):
         raise ValueError('Invalid release name')
@@ -59,7 +89,9 @@ def stage(releases, active, name):
             source = active / part
             if source.exists():
                 shutil.copytree(source, destination / part, symlinks=True)
-        # Preserve installed Rust helpers, not disposable cargo build/dependency state.
+        # Copy installed Rust executables only. Dependency and object caches stay
+        # in the external cargo cache; hardlinking them here would let a later
+        # build mutate the active release.
         native = active / 'native'
         for pattern in ['target/release/*', 'target/*/release/*',
                         '*/target/release/*', '*/target/*/release/*']:
@@ -269,8 +301,9 @@ def activate(candidate, active, releases, state, host):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=['stage', 'activate'])
-    parser.add_argument('value', help='New unique release name, or candidate directory')
+    parser.add_argument('operation', choices=['stage', 'activate', 'cargo-cache', 'publish'])
+    parser.add_argument('value', help='Release name, candidate directory, native kind, or source file')
+    parser.add_argument('destination', nargs='?', help='Destination for publish')
     parser.add_argument('--active', type=Path, default=Path('/opt/mjolnir'))
     parser.add_argument('--releases', type=Path, default=Path('/opt/mjolnir-releases'))
     args = parser.parse_args()
@@ -278,6 +311,12 @@ def main():
     # Builds use unique trees; activation alone is serialized across deployments.
     if args.operation == 'stage':
         print(stage(args.releases, args.active, args.value))
+    elif args.operation == 'cargo-cache':
+        print(cargo_cache_dir(args.value))
+    elif args.operation == 'publish':
+        if args.destination is None:
+            raise SystemExit('publish requires a destination')
+        install_release_file(args.value, args.destination)
     else:
         state = Path('/var/lib/mjolnir/releases') / (str(time.time_ns()) + '-' + str(os.getpid()))
         state.mkdir(parents=True, mode=0o700)

@@ -272,7 +272,7 @@ if 'python3 - stage' in command:sys.stdin.read()
         commands = [' '.join(call) for call in calls]
         native = [i for i,c in enumerate(commands) if 'scripts/build-native.sh' in c]
         activate = next(i for i,c in enumerate(commands) if 'scripts/cutover-release.sh' in c)
-        self.assertEqual(len(native), 2)
+        self.assertEqual(len(native), 3)
         for i in native:
             self.assertLess(i, activate)
             self.assertIn('systemd-run', commands[i])
@@ -311,11 +311,13 @@ class BuildProcedureTests(unittest.TestCase):
                 base = Path(temporary)
                 (base / 'native/mjolnir_gateway').mkdir(parents=True)
                 stub = base / 'mise'
-                stub.write_text('#!/usr/bin/env python3\nimport os,json,sys\nwith open(os.environ["NATIVE_CALLS"],"w") as f:json.dump({"args":sys.argv[1:],"jobs":os.environ["CARGO_BUILD_JOBS"],"cwd":os.getcwd()},f)\n')
+                stub.write_text('#!/usr/bin/env python3\nimport os,json,sys\nwith open(os.environ["NATIVE_CALLS"],"w") as f:json.dump({"args":sys.argv[1:],"jobs":os.environ["CARGO_BUILD_JOBS"],"cwd":os.getcwd(),"target":os.environ.get("CARGO_TARGET_DIR")},f)\n')
                 stub.chmod(0o755)
                 calls = base / 'calls.json'
+                cache = base.parent / ('cache-' + kind)
                 env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ['PATH'],
-                           NATIVE_CALLS=str(calls), CARGO_BUILD_JOBS='99')
+                           NATIVE_CALLS=str(calls), CARGO_BUILD_JOBS='99',
+                           MJOLNIR_CARGO_CACHE=str(cache))
                 arguments = ['--no-iroh'] if kind == 'agent' else []
                 result = subprocess.run(['bash', str(REPO / 'scripts/build-native.sh'), str(base), kind, *arguments],
                                         env=env, capture_output=True, text=True)
@@ -326,12 +328,76 @@ class BuildProcedureTests(unittest.TestCase):
                 self.assertIn('build-guest-agent.sh' if kind == 'agent' else 'cargo', ' '.join(call['args']))
                 if kind == 'agent':self.assertIn('--no-iroh', call['args'])
                 else:self.assertIn('--locked', call['args'])
+                target = Path(call['target']).resolve()
+                self.assertTrue(target.is_relative_to(cache.resolve()))
+                self.assertFalse(target.is_relative_to(base.resolve()))
+
+    def test_repeated_native_builds_reuse_the_external_cache(self):
+        import hashlib
+        import shutil
+        import time
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            release_root = base / 'release'
+            (release_root / 'native').mkdir(parents=True)
+            cache = base / 'cache'
+            stub = base / 'mise'
+            stub.write_text('''#!/usr/bin/env python3
+import os, time
+from pathlib import Path
+cache = Path(os.environ["CARGO_TARGET_DIR"])
+marker = cache / "deps-fingerprint"
+binary = cache / "release" / "mjolnir-blob-door"
+binary.parent.mkdir(parents=True, exist_ok=True)
+started = time.perf_counter()
+if marker.exists():
+    time.sleep(0.05)
+else:
+    time.sleep(0.80)
+    marker.write_text("deps")
+    (cache / "release" / "deps" / "lib.rlib").parent.mkdir(parents=True, exist_ok=True)
+    (cache / "release" / "deps" / "lib.rlib").write_text("object")
+binary.write_text("blob-bytes")
+binary.chmod(0o755)
+Path(os.environ["TIMING"]).write_text(str(time.perf_counter() - started))
+''')
+            stub.chmod(0o755)
+            timing = base / 'timing'
+            env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ['PATH'],
+                       MJOLNIR_CARGO_CACHE=str(cache), TIMING=str(timing))
+
+            def run_once():
+                started = time.perf_counter()
+                result = subprocess.run(['bash', str(REPO / 'scripts/build-native.sh'), str(release_root), 'blob'],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return time.perf_counter() - started
+
+            cold = run_once()
+            warm = run_once()
+            self.assertLess(warm, cold * 0.5, 'warm {:.3f}s was not faster than cold {:.3f}s'.format(warm, cold))
+            installed = release_root / 'native/target/release/mjolnir-blob-door'
+            cached = cache / 'blob/release/mjolnir-blob-door'
+            self.assertEqual(installed.read_text(), 'blob-bytes')
+            self.assertNotEqual(installed.stat().st_ino, cached.stat().st_ino)
+            self.assertEqual(hashlib.sha256(installed.read_bytes()).hexdigest(),
+                             hashlib.sha256(cached.read_bytes()).hexdigest())
+            cached.write_text('mutated-build-output')
+            self.assertEqual(installed.read_text(), 'blob-bytes')
+            shutil.rmtree(cache)
+            self.assertEqual(installed.read_text(), 'blob-bytes')
+            with self.assertRaises(ValueError):
+                release.cargo_cache_dir('../escape', root=cache)
 
     def test_build_and_audit_failures_prevent_packaging(self):
         for failure in ['', 'deps.get', 'compile', 'findings']:
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temporary:
                 base = Path(temporary)
                 (base / 'priv').mkdir()
+                (base / 'scripts').mkdir()
+                reflect = base / 'scripts/build-reflect-quic.sh'
+                reflect.write_text('#!/bin/bash\nexit 0\n')
+                reflect.chmod(0o755)
                 stub = base / 'mise'
                 stub.write_text('''#!/usr/bin/env python3
 import json,os,sys

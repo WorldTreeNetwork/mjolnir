@@ -42,8 +42,13 @@ fi
 echo "Building release binary..."
 cargo zigbuild --release --locked --target x86_64-unknown-linux-musl --bin mjolnir-agent $FEATURES
 
-# Cargo workspace puts the binary in the workspace root's target dir
-BINARY="../target/x86_64-unknown-linux-musl/release/mjolnir-agent"
+# Cargo workspace puts the binary in the workspace target dir, or in
+# CARGO_TARGET_DIR when the deploy cache is outside the release tree.
+if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+    BINARY="${CARGO_TARGET_DIR}/x86_64-unknown-linux-musl/release/mjolnir-agent"
+else
+    BINARY="../target/x86_64-unknown-linux-musl/release/mjolnir-agent"
+fi
 
 if [[ -f "$BINARY" ]]; then
     echo ""
