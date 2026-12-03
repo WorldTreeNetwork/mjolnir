@@ -17,6 +17,8 @@ source "$SCRIPT_DIR/lib/guest-agent.sh"
 source "$SCRIPT_DIR/lib/mise.sh"
 # shellcheck source=lib/terminfo.sh
 source "$SCRIPT_DIR/lib/terminfo.sh"
+# shellcheck source=lib/serial-console.sh
+source "$SCRIPT_DIR/lib/serial-console.sh"
 
 # Find agent binary
 if [[ -z "$AGENT_BIN" ]]; then
@@ -84,14 +86,8 @@ cat > "$MOUNT_DIR/etc/fstab" << 'EOF'
 myfs / virtiofs rw 0 0
 EOF
 
-# Serial console
-mkdir -p "$MOUNT_DIR/etc/systemd/system/serial-getty@ttyS0.service.d"
-cat > "$MOUNT_DIR/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf" << 'EOF'
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin root --noclear %I 115200 linux
-EOF
-chroot "$MOUNT_DIR" systemctl enable serial-getty@ttyS0.service
+# Serial console. Masked unless MJOLNIR_SERIAL_CONSOLE=1 (mjolnir-606w).
+install_serial_console "$MOUNT_DIR"
 
 # Lock root password (serial console uses autologin, SSH uses key auth)
 chroot "$MOUNT_DIR" passwd -l root

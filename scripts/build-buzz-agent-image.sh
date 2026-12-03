@@ -113,6 +113,8 @@ source "$SCRIPT_DIR/lib/guest-agent.sh"
 source "$SCRIPT_DIR/lib/mise.sh"
 # shellcheck source=lib/terminfo.sh
 source "$SCRIPT_DIR/lib/terminfo.sh"
+# shellcheck source=lib/serial-console.sh
+source "$SCRIPT_DIR/lib/serial-console.sh"
 
 # Pinned sprig image. Tag+digest form: the tag stays human-traceable to its git
 # SHA while the digest does the pinning. Keep in sync with DEFAULT_IMAGE in
@@ -662,15 +664,8 @@ mkdir -p "$R/etc/systemd/system/multi-user.target.wants"
 ln -sfn /etc/systemd/system/buzz-harness.path \
     "$R/etc/systemd/system/multi-user.target.wants/buzz-harness.path"
 
-# ── Serial console autologin ─────────────────────────────────────────────────
-
-mkdir -p "$R/etc/systemd/system/serial-getty@ttyS0.service.d"
-cat > "$R/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf" << 'EOF'
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin root --noclear %I 115200 linux
-EOF
-chroot "$R" systemctl enable serial-getty@ttyS0.service
+# ── Serial console. Masked unless MJOLNIR_SERIAL_CONSOLE=1 (mjolnir-606w). ──
+install_serial_console "$R"
 
 # ── Disable IPv6 ─────────────────────────────────────────────────────────────
 

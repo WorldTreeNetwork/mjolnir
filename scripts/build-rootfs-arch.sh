@@ -17,6 +17,8 @@ AGENT_BIN="${AGENT_BIN:-}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/guest-agent.sh
 source "$SCRIPT_DIR/lib/guest-agent.sh"
+# shellcheck source=lib/serial-console.sh
+source "$SCRIPT_DIR/lib/serial-console.sh"
 # shellcheck source=lib/terminfo.sh
 source "$SCRIPT_DIR/lib/terminfo.sh"
 
@@ -150,14 +152,8 @@ cat > "$OUTPUT/etc/fstab" << 'EOF'
 myfs / virtiofs rw 0 0
 EOF
 
-# Serial console autologin
-mkdir -p "$OUTPUT/etc/systemd/system/serial-getty@ttyS0.service.d"
-cat > "$OUTPUT/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf" << 'EOF'
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin root --noclear %I 115200 linux
-EOF
-arch-chroot "$OUTPUT" systemctl enable serial-getty@ttyS0.service
+# Serial console. Masked unless MJOLNIR_SERIAL_CONSOLE=1 (mjolnir-606w).
+install_serial_console "$OUTPUT"
 
 arch-chroot "$OUTPUT" passwd -l root
 
