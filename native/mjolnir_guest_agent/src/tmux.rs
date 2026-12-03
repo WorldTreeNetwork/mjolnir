@@ -261,7 +261,7 @@ pub async fn capture_pane(session: &str, lines: i32) -> Result<(String, u16, u16
             "-t",
             session,
             "-p",
-            "#{pane_width}|#{pane_height}|#{pane_current_command}",
+            "#{pane_width}|#{pane_height}|#{pane_current_command}|#{pane_pid}|#{pane_start_command}",
         ])
         .output()
         .await?;
@@ -269,16 +269,17 @@ pub async fn capture_pane(session: &str, lines: i32) -> Result<(String, u16, u16
     let (pane_cols, pane_rows, running_command) = if display.status.success() {
         let info = String::from_utf8_lossy(&display.stdout);
         let info = info.trim();
-        let parts: Vec<&str> = info.splitn(3, '|').collect();
-        if parts.len() >= 3 {
+        let parts: Vec<&str> = info.splitn(5, '|').collect();
+        if parts.len() >= 5 {
             let cols: u16 = parts[0].parse().unwrap_or(200);
             let rows: u16 = parts[1].parse().unwrap_or(50);
-            let cmd = parts[2].trim().to_string();
-            let running = if cmd.is_empty() || is_idle_shell(&cmd) {
-                None
-            } else {
-                Some(cmd)
-            };
+            let current = parts[2].trim();
+            let pane_pid: u32 = parts[3].trim().parse().unwrap_or(0);
+            let start_command = parts[4].trim();
+            let running = running_command_if_busy(
+                current,
+                pane_shell_name(start_command, pane_pid).as_deref(),
+            );
             (cols, rows, running)
         } else {
             (200, 50, None)
@@ -310,38 +311,49 @@ pub async fn capture_pane(session: &str, lines: i32) -> Result<(String, u16, u16
     Ok((content, pane_rows, pane_cols, running_command))
 }
 
-/// Is `cmd` a shell sitting at a prompt, i.e. the pane is idle?
+/// Name of the process the pane was started as.
 ///
-/// This used to be presentational — "what is this pane running" — where a
-/// missed shell name cost nothing. `send_and_read` now GATES sentinel
-/// matching on it, so an unrecognised shell means the pane never looks idle
-/// and every call waits out its timeout. That is the safe direction (a
-/// timeout is honest; a wrong exit code is not), but it is still a real loss
-/// of function, and shared sessions are exactly where somebody's login shell
-/// is not bash. Hence the wider list.
-///
-/// Still a heuristic: a shell not named here degrades to "busy". If that
-/// bites, the durable fix is to ask tmux for the pane's own shell rather than
-/// pattern-matching names (mjolnir-40c).
-fn is_idle_shell(cmd: &str) -> bool {
-    matches!(
-        cmd,
-        "bash"
-            | "sh"
-            | "zsh"
-            | "dash"
-            | "ash"
-            | "busybox"
-            | "fish"
-            | "ksh"
-            | "mksh"
-            | "pdksh"
-            | "tcsh"
-            | "csh"
-            | "elvish"
-            | "nu"
-            | "xonsh"
-    )
+/// Prefer `/proc/<pane_pid>/comm`: `#{pane_start_command}` is the argv tmux
+/// recorded at creation and goes stale if that process execs. Fall back to
+/// the first token of the start command when `/proc` is unreadable.
+fn pane_shell_name(start_command: &str, pane_pid: u32) -> Option<String> {
+    if let Some(comm) = process_comm(pane_pid) {
+        return Some(comm);
+    }
+    let first = start_command.split_whitespace().next()?;
+    let base = first.rsplit('/').next().unwrap_or(first);
+    if base.is_empty() || base.starts_with('-') {
+        None
+    } else {
+        Some(base.to_string())
+    }
+}
+
+fn process_comm(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let raw = std::fs::read(format!("/proc/{pid}/comm")).ok()?;
+    let comm = String::from_utf8_lossy(&raw).trim().to_string();
+    if comm.is_empty() {
+        None
+    } else {
+        Some(comm)
+    }
+}
+
+/// `None` when `current` is the pane's own shell (or empty): the pane is at
+/// a prompt. Anything else is a foreground program and must not be typed into.
+/// An unknown shell with a non-empty current command is busy — typing is the
+/// unsafe direction (mjolnir-40c, mjolnir-5pc).
+fn running_command_if_busy(current: &str, shell: Option<&str>) -> Option<String> {
+    if current.is_empty() {
+        return None;
+    }
+    match shell {
+        Some(shell) if current == shell => None,
+        _ => Some(current.to_string()),
+    }
 }
 
 /// Send a command and poll until it completes, returning its output.
@@ -360,6 +372,16 @@ pub async fn send_and_read(
 
     let start = Instant::now();
     let sentinel = format!("__MJOLNIR_DONE_{}_$?__", sentinel_id);
+
+    // Refuse before typing. A shared pane may be inside vim, less, or any
+    // foreground process; send-keys would land in that program and the
+    // sentinel would never come back (mjolnir-5pc).
+    let (_, _, _, running_command) = capture_pane(session, 1).await?;
+    if let Some(cmd) = running_command {
+        return Err(anyhow!(
+            "pane is running '{cmd}', not its own shell; refused to type into it"
+        ));
+    }
 
     // Send the command with sentinel appended.
     // We use -l (literal) to prevent tmux from interpreting key names in the
@@ -431,7 +453,7 @@ pub async fn send_and_read(
         // and only flips to "bash" once the shell is back at an idle prompt,
         // which happens strictly after our appended `echo` (the real
         // sentinel) has run. `capture_pane` already normalizes shell names
-        // (bash/sh/zsh/empty) to `None`. So we only accept a sentinel match
+        // to `None` when it equals the pane's own shell. So we only accept a sentinel match
         // when the pane has returned to an idle shell — a lookalike printed
         // while the command is still running cannot satisfy that gate.
         let sentinel_idle_gate = running_command.is_none();
@@ -611,25 +633,103 @@ mod tests {
     /// at least one poll interval. Assert the floor so a future "optimize
     /// the happy path" pass sees the cost is deliberate, not accidental.
     #[test]
-    fn idle_shell_detection_covers_more_than_bash() {
-        // send_and_read GATES sentinel matching on this (mjolnir-xrv), so a
-        // shell missing from the list makes its pane look permanently busy and
-        // every call there waits out its timeout. Shared sessions are exactly
-        // where a login shell is not bash, so this pins the breadth rather than
-        // leaving it to be narrowed by someone tidying up.
-        for shell in [
-            "bash", "sh", "zsh", "dash", "ash", "busybox", "fish", "ksh", "nu",
-        ] {
-            assert!(
-                super::is_idle_shell(shell),
-                "{shell} must count as an idle shell, or send_and_read times out in its panes"
+    fn idle_is_the_panes_own_shell_whatever_it_is_named() {
+        // No name list (mjolnir-40c). A shell is idle when the current command
+        // is that pane's own process, including names nobody enumerated.
+        for shell in ["bash", "zsh", "fish", "nu", "xonsh", "mjsh12345"] {
+            assert_eq!(
+                super::running_command_if_busy(shell, Some(shell)),
+                None,
+                "{shell} must count as idle when it is the pane's own shell"
             );
         }
-
-        // A foreground process must NOT read as idle — that is the whole gate:
-        // a lookalike printed while one of these runs must not end the wait.
         for busy in ["sleep", "cargo", "vim", "ssh", "python3"] {
-            assert!(!super::is_idle_shell(busy), "{busy} must read as busy");
+            let running = super::running_command_if_busy(busy, Some("bash"));
+            assert_eq!(running.as_deref(), Some(busy));
+        }
+        // Unknown shell: do not guess. A non-empty current command stays busy.
+        assert_eq!(
+            super::running_command_if_busy("nu", None).as_deref(),
+            Some("nu")
+        );
+        assert_eq!(super::running_command_if_busy("", Some("bash")), None);
+    }
+
+    #[test]
+    fn pane_shell_name_falls_back_to_the_start_command_basename() {
+        // pid 0 never has a comm. The start command's first token is the shell.
+        assert_eq!(
+            super::pane_shell_name("/usr/bin/nu -l", 0).as_deref(),
+            Some("nu")
+        );
+        assert_eq!(super::pane_shell_name("", 0), None);
+        assert_eq!(super::pane_shell_name("-bash", 0), None);
+    }
+
+    /// A shell whose name is not in any historical list must still look idle,
+    /// and send_and_read must run there. The binary is a copy of bash so its
+    /// `/proc/pid/comm` is the copy's filename (mjolnir-40c).
+    #[tokio::test]
+    async fn send_and_read_treats_the_panes_own_shell_as_idle() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        // TASK_COMM_LEN is 16 including NUL.
+        let comm = format!("mjsh{}", nanos % 100_000);
+        let path = std::env::temp_dir().join(&comm);
+        std::fs::copy("/bin/bash", &path).expect("copy bash");
+        let _ =
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755));
+
+        let session = unique_session("ownshell");
+        let create = Command::new("tmux")
+            .args([
+                "new-session",
+                "-d",
+                "-s",
+                &session,
+                "-x",
+                "200",
+                "-y",
+                "50",
+                path.to_str().unwrap(),
+            ])
+            .output()
+            .await
+            .expect("tmux new-session");
+        assert!(
+            create.status.success(),
+            "new-session failed: {}",
+            String::from_utf8_lossy(&create.stderr)
+        );
+        // Let the shell print its prompt before we sample it.
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+
+        let cleanup = session.clone();
+        let result = tokio::spawn(async move {
+            let (_, _, _, running) = capture_pane(&session, 50).await.expect("capture");
+            assert_eq!(
+                running, None,
+                "a pane whose shell is {comm} must look idle, not {running:?}"
+            );
+            let ran = send_and_read(&session, "echo OWNSHELL_OK", 5_000, "sidOwn")
+                .await
+                .expect("send_and_read");
+            assert!(!ran.timed_out);
+            assert_eq!(ran.exit_code, Some(0));
+            assert!(
+                ran.output.contains("OWNSHELL_OK"),
+                "output: {:?}",
+                ran.output
+            );
+        })
+        .await;
+
+        let _ = kill_session(&cleanup).await;
+        let _ = std::fs::remove_file(&path);
+        if let Err(err) = result {
+            std::panic::resume_unwind(err.into_panic());
         }
     }
 
@@ -665,18 +765,24 @@ mod tests {
             assert!(slow.timed_out, "expected the slow command to time out");
             assert_eq!(slow.exit_code, None);
 
-            // Issued immediately after, on the same session, while the slow
-            // command above is still running in the background pane. Its own
-            // sentinel must be found without tripping over the stale one.
-            let fast = send_and_read(&session, "echo FAST_DONE", 5_000, "sidTimeoutFast")
+            // The pane is still inside `sleep`. A second call must refuse
+            // without typing, not burn its timeout inside the running command.
+            let refused = match send_and_read(&session, "echo FAST_DONE", 5_000, "sidTimeoutFast")
                 .await
-                .expect("send_and_read failed");
-            assert!(!fast.timed_out);
-            assert_eq!(fast.exit_code, Some(0));
+            {
+                Err(err) => err,
+                Ok(_) => panic!("send_and_read must refuse a busy pane"),
+            };
+            let message = refused.to_string();
             assert!(
-                fast.output.contains("FAST_DONE"),
-                "expected FAST_DONE in output, got: {:?}",
-                fast.output
+                message.contains("refused to type"),
+                "expected a refusal, got: {message}"
+            );
+            let (content, _, _, running) = capture_pane(&session, 200).await.expect("capture");
+            assert_eq!(running.as_deref(), Some("sleep"));
+            assert!(
+                !content.contains("FAST_DONE") && !content.contains("sidTimeoutFast"),
+                "refused call still typed into the pane: {content:?}"
             );
 
             // Let the slow command's now-stale sentinel land before the

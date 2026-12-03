@@ -607,7 +607,7 @@ impl MjolnirMcpService {
 
     #[tool(
         name = "terminal_send_and_read",
-        description = "Send a single-line command and wait for it to complete, returning the output. Preferred over separate send+read for simple command execution. Designed for single-line commands only; for multi-line scripts, write to a file first then execute it. Do NOT use for commands that spawn interactive processes (bash, python, ssh, docker exec -it, etc.) — these will timeout because no shell prompt returns."
+        description = "Send a single-line command and wait for it to complete, returning the output. The pane must already be idle at its own shell prompt; if it is running another program the call refuses and types nothing. Preferred over separate send+read for simple command execution. Designed for single-line commands only; for multi-line scripts, write to a file first then execute it. Do NOT use for commands that spawn interactive processes (bash, python, ssh, docker exec -it, etc.) — these will timeout because no shell prompt returns."
     )]
     async fn terminal_send_and_read(
         &self,
