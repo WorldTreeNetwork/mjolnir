@@ -245,6 +245,44 @@ struct AcmeState {
     cf: CloudflareClient,
 }
 
+/// Certificates the automatic renewal pass does not touch.
+struct RenewalGaps {
+    /// `[[cert]]` hosts. ACME never re-issues these.
+    extra: Vec<(String, SystemTime)>,
+    /// Primary cert when ACME is disabled (static or one-shot install).
+    static_primary: Option<SystemTime>,
+}
+
+fn warn_renewal_gaps(gaps: &RenewalGaps, threshold: Duration) {
+    let now = SystemTime::now();
+    for (host, not_after) in &gaps.extra {
+        if mjolnir_gateway::acme::expiry_reminder_due(*not_after, threshold, now) {
+            warn!(
+                event = "cert.renewal_reminder",
+                host = %host,
+                not_after = %humantime::format_rfc3339_seconds(*not_after),
+                "certificate is not covered by the ACME renewal pass"
+            );
+        }
+    }
+    if let Some(not_after) = gaps.static_primary {
+        if mjolnir_gateway::acme::expiry_reminder_due(not_after, threshold, now) {
+            warn!(
+                event = "cert.renewal_reminder",
+                host = "primary",
+                not_after = %humantime::format_rfc3339_seconds(not_after),
+                "static certificate is not covered by the ACME renewal pass"
+            );
+        }
+    }
+}
+
+fn extra_expiries(map: &HashMap<String, CertEntryRuntime>) -> Vec<(String, SystemTime)> {
+    map.iter()
+        .map(|(host, entry)| (host.clone(), entry.not_after))
+        .collect()
+}
+
 async fn renewal_loop(state: Arc<TlsState>, acme: Arc<AcmeState>) {
     let mut tick = tokio::time::interval(Duration::from_secs(12 * 3600));
     tick.tick().await;
@@ -574,10 +612,7 @@ fn request_path(header_bytes: &[u8]) -> Option<String> {
 /// That connection is loopback on this host, and loopback used to be the
 /// operator. Site content is `GET /…`. Control-plane paths are not.
 fn is_control_plane(path: &str) -> bool {
-    path == "/api"
-        || path.starts_with("/api/")
-        || path == "/auth"
-        || path.starts_with("/auth/")
+    path == "/api" || path.starts_with("/api/") || path == "/auth" || path.starts_with("/auth/")
 }
 
 async fn refuse_control_plane<W>(w: &mut W)
@@ -1497,6 +1532,11 @@ enum CertCommands {
         /// issuer plants challenge files here. Ignored with `--manual`.
         #[arg(long, default_value = "/var/lib/mjolnir-gateway/http-01")]
         http01_dir: PathBuf,
+        /// User that should own `fullchain.pem` and `privkey.pem`. The gateway
+        /// runs as `mjolnir` and cannot read a `0600` key owned by root.
+        /// The private key stays mode `0600`.
+        #[arg(long)]
+        owner: Option<String>,
     },
 }
 
@@ -1517,6 +1557,7 @@ async fn run_cert_issue(
     out: PathBuf,
     staging: bool,
     http01_dir: PathBuf,
+    owner: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if domains.is_empty() {
         return Err("at least one --domain is required".into());
@@ -1564,6 +1605,22 @@ async fn run_cert_issue(
         "  not_after: {}",
         humantime::format_rfc3339_seconds(issued.not_after)
     );
+    if let Some(owner) = owner {
+        mjolnir_gateway::acme::install_cert_owner(&out, &owner)?;
+        println!("  owner:     {owner} (privkey 0600, fullchain 0640)");
+    } else if manual {
+        eprintln!(
+            "warning: cert and key are mode 0600 owned by the current user. \
+             The gateway (User=mjolnir) cannot read them. Re-run with --owner mjolnir."
+        );
+    }
+    if manual {
+        eprintln!(
+            "note: `cert issue --manual` is not renewed by the ACME timer. \
+             Re-issue before not_after, or install the files as a [[cert]] entry \
+             (the gateway logs cert.renewal_reminder inside the renew-before window)."
+        );
+    }
     Ok(())
 }
 
@@ -1589,10 +1646,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 out,
                 staging,
                 http01_dir,
+                owner,
             },
     }) = cli.command
     {
-        return run_cert_issue(manual, domains, email, out, staging, http01_dir).await;
+        return run_cert_issue(manual, domains, email, out, staging, http01_dir, owner).await;
     }
 
     // ── Load config ───────────────────────────────────────────────────────────
@@ -1727,6 +1785,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── Bring-your-own (SNI) certs ────────────────────────────────────────────
     // Load per-host certs and install them into the primary's SNI resolver.
     // Files missing/unparseable are warn-and-skipped so startup never crashes.
+    let renew_before = loaded.acme_renew_before();
+    let mut gaps = RenewalGaps {
+        extra: Vec::new(),
+        static_primary: if acme_state.is_none() {
+            tls_state.as_ref().map(|tls| tls.current_not_after())
+        } else {
+            None
+        },
+    };
     if let Some(ref tls) = tls_state {
         let map = build_extra_cert_map(&loaded.extra_certs);
         let hosts: Vec<&String> = map.keys().collect();
@@ -1736,7 +1803,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             hosts = ?hosts,
             "bring-your-own SNI certs loaded"
         );
+        gaps.extra = extra_expiries(&map);
+        warn_renewal_gaps(&gaps, renew_before);
         tls.swap_extra_certs(map);
+    } else if gaps.static_primary.is_some() {
+        warn_renewal_gaps(&gaps, renew_before);
+    }
+    let renewal_gaps = Arc::new(std::sync::Mutex::new(gaps));
+    {
+        let renewal_gaps = Arc::clone(&renewal_gaps);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(12 * 3600));
+            // Startup already logged. Later ticks catch a cert that enters
+            // the window while the process stays up.
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let guard = renewal_gaps.lock().unwrap_or_else(|e| e.into_inner());
+                warn_renewal_gaps(&guard, renew_before);
+            }
+        });
     }
 
     let mut quic_server = if let Some(listener) = &loaded.quic {
@@ -1947,7 +2033,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         hosts = ?hosts,
                         "bring-your-own SNI certs reloaded"
                     );
-                    tls.swap_extra_certs(map);
+                    tls.swap_extra_certs(map.clone());
+                    if let Ok(mut guard) = renewal_gaps.lock() {
+                        guard.extra = extra_expiries(&map);
+                        if acme_state.is_none() {
+                            guard.static_primary = Some(tls.current_not_after());
+                        }
+                        warn_renewal_gaps(&guard, new_loaded.acme_renew_before());
+                    }
                 }
 
                 // Step 4: update ACME SAN list + kick a renewal (if ACME).

@@ -119,6 +119,97 @@ fn atomic_write(path: &std::path::Path, data: &[u8]) -> Result<(), AcmeError> {
     Ok(())
 }
 
+/// `true` when `not_after` is inside `threshold` of `now`, or already past.
+/// The ACME renewal loop does not renew `[[cert]]` entries or one-shot
+/// `cert issue --manual` files; callers log a warning when this is true.
+pub fn expiry_reminder_due(not_after: SystemTime, threshold: Duration, now: SystemTime) -> bool {
+    match not_after.duration_since(now) {
+        Ok(remaining) => remaining <= threshold,
+        Err(_) => true,
+    }
+}
+
+/// Point the issued files at `user` so the gateway (`User=mjolnir`) can read
+/// them. Private key stays mode `0600`. The chain and metadata are `0640`.
+/// The directory is `0750`. Other-access bits are never set.
+pub fn install_cert_owner(state_dir: &std::path::Path, user: &str) -> Result<(), AcmeError> {
+    if user.is_empty()
+        || user
+            .chars()
+            .any(|c| c == '\0' || c == '/' || c.is_whitespace())
+    {
+        return Err(AcmeError::Acme(format!("invalid --owner {user:?}")));
+    }
+    let (uid, gid) = lookup_unix_user(user)?;
+    apply_owner_and_modes(state_dir, uid, gid)
+}
+
+fn lookup_unix_user(name: &str) -> Result<(u32, u32), AcmeError> {
+    fn id_flag(flag: &str, name: &str) -> Result<u32, AcmeError> {
+        let output = std::process::Command::new("id")
+            .args([flag, name])
+            .output()?;
+        if !output.status.success() {
+            return Err(AcmeError::Acme(format!(
+                "unknown user {name}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse::<u32>()
+            .map_err(|e| AcmeError::Acme(format!("id {flag} {name}: {e}")))
+    }
+    Ok((id_flag("-u", name)?, id_flag("-g", name)?))
+}
+
+fn apply_owner_and_modes(state_dir: &std::path::Path, uid: u32, gid: u32) -> Result<(), AcmeError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{chown, PermissionsExt};
+        chown(state_dir, Some(uid), Some(gid))?;
+        let mut dir_perms = fs::metadata(state_dir)?.permissions();
+        dir_perms.set_mode(0o750);
+        fs::set_permissions(state_dir, dir_perms)?;
+
+        // Key material is owner-read only. The chain is group-readable and
+        // never world-readable.
+        const FILES: &[(&str, u32)] = &[
+            ("fullchain.pem", 0o640),
+            ("privkey.pem", 0o600),
+            ("metadata.json", 0o640),
+            ("account.json", 0o600),
+        ];
+        for (name, mode) in FILES {
+            let path = state_dir.join(name);
+            if !path.exists() {
+                continue;
+            }
+            chown(&path, Some(uid), Some(gid))?;
+            let mut perms = fs::metadata(&path)?.permissions();
+            perms.set_mode(*mode);
+            fs::set_permissions(&path, perms)?;
+            let got = fs::metadata(&path)?.permissions().mode() & 0o777;
+            if got & 0o007 != 0 {
+                return Err(AcmeError::Acme(format!(
+                    "{name} is world-accessible (mode {got:o})"
+                )));
+            }
+            if *name == "privkey.pem" && got != 0o600 {
+                return Err(AcmeError::Acme(format!(
+                    "privkey.pem mode is {got:o}; expected 0600"
+                )));
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state_dir, uid, gid);
+        Err(AcmeError::Acme("--owner is only supported on unix".into()))
+    }
+}
+
 // ── Public API ────────────────────────────────────────────────────────────────
 
 /// Load from disk only. Returns `None` if any file is missing.
@@ -1071,5 +1162,79 @@ mod tests {
             "_acme-challenge.vm.worldtree.network"
         );
         assert_eq!(challenge_fqdn("example.com"), "_acme-challenge.example.com");
+    }
+
+    #[test]
+    fn expiry_reminder_due_inside_threshold_and_past() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let threshold = Duration::from_secs(30 * 24 * 3600);
+        assert!(expiry_reminder_due(
+            now + Duration::from_secs(24 * 3600),
+            threshold,
+            now
+        ));
+        assert!(expiry_reminder_due(
+            now - Duration::from_secs(5),
+            threshold,
+            now
+        ));
+        assert!(!expiry_reminder_due(
+            now + Duration::from_secs(31 * 24 * 3600),
+            threshold,
+            now
+        ));
+        // Exactly on the threshold counts: the renewal window has opened.
+        assert!(expiry_reminder_due(now + threshold, threshold, now));
+    }
+
+    #[test]
+    fn install_cert_owner_sets_modes_for_current_user() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("fullchain.pem"), b"cert").unwrap();
+        fs::write(dir.path().join("privkey.pem"), b"key").unwrap();
+        fs::write(dir.path().join("metadata.json"), b"{}").unwrap();
+        let user = std::process::Command::new("id")
+            .arg("-un")
+            .output()
+            .unwrap();
+        assert!(user.status.success());
+        let name = String::from_utf8_lossy(&user.stdout).trim().to_owned();
+        install_cert_owner(dir.path(), &name).expect("chown to self");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |n: &str| {
+                fs::metadata(dir.path().join(n))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777
+            };
+            assert_eq!(mode("privkey.pem"), 0o600);
+            assert_eq!(mode("fullchain.pem"), 0o640);
+            assert_eq!(mode("metadata.json"), 0o640);
+            assert_eq!(
+                fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777,
+                0o750
+            );
+            let uid = std::process::Command::new("id").arg("-u").output().unwrap();
+            let expect: u32 = String::from_utf8_lossy(&uid.stdout).trim().parse().unwrap();
+            let got = fs::metadata(dir.path().join("privkey.pem")).unwrap();
+            assert_eq!(file_uid(&got), expect);
+        }
+    }
+
+    #[cfg(unix)]
+    fn file_uid(meta: &fs::Metadata) -> u32 {
+        use std::os::unix::fs::MetadataExt;
+        meta.uid()
+    }
+
+    #[test]
+    fn install_cert_owner_rejects_blank_user() {
+        let dir = TempDir::new().unwrap();
+        assert!(install_cert_owner(dir.path(), "").is_err());
+        assert!(install_cert_owner(dir.path(), "no such user").is_err());
     }
 }
