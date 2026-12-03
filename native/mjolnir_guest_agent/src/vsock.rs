@@ -913,13 +913,8 @@ async fn handle_request(
                 "ConfigureIdentity: vm_id={}, api_url={}, blob_door_url={:?}, aie_url={:?}",
                 vm_id, api_url, blob_door_url, aie_url
             );
-            let identity = crate::protocol::identity_json(
-                &vm_id,
-                &api_url,
-                blob_door_url,
-                aie_url,
-                locators,
-            );
+            let identity =
+                crate::protocol::identity_json(&vm_id, &api_url, blob_door_url, aie_url, locators);
             let result = (|| -> std::io::Result<()> {
                 std::fs::create_dir_all("/etc/mjolnir")?;
                 std::fs::write(
@@ -1163,6 +1158,12 @@ async fn handle_request(
             session_name,
             scrollback_lines,
         } => {
+            if let Err(e) = tmux::ensure_session(&session_name).await {
+                return VsockResponse::TerminalError {
+                    id,
+                    error: e.to_string(),
+                };
+            }
             let lines = scrollback_lines.unwrap_or(100);
             match tmux::capture_pane(&session_name, lines).await {
                 Ok((content, pane_rows, pane_cols, running_command)) => {
@@ -1186,13 +1187,21 @@ async fn handle_request(
             session_name,
             command,
             keys,
-        } => match tmux::send_keys(&session_name, command.as_deref(), keys.as_deref()).await {
-            Ok(()) => VsockResponse::TerminalSent { id, sent: true },
-            Err(e) => VsockResponse::TerminalError {
-                id,
-                error: e.to_string(),
-            },
-        },
+        } => {
+            if let Err(e) = tmux::ensure_session(&session_name).await {
+                return VsockResponse::TerminalError {
+                    id,
+                    error: e.to_string(),
+                };
+            }
+            match tmux::send_keys(&session_name, command.as_deref(), keys.as_deref()).await {
+                Ok(()) => VsockResponse::TerminalSent { id, sent: true },
+                Err(e) => VsockResponse::TerminalError {
+                    id,
+                    error: e.to_string(),
+                },
+            }
+        }
         #[cfg(feature = "full")]
         VsockRequest::TerminalSendAndRead {
             id,
@@ -1200,6 +1209,12 @@ async fn handle_request(
             command,
             timeout_ms,
         } => {
+            if let Err(e) = tmux::ensure_session(&session_name).await {
+                return VsockResponse::TerminalError {
+                    id,
+                    error: e.to_string(),
+                };
+            }
             let timeout = timeout_ms.unwrap_or(30_000);
             let sentinel_id = uuid::Uuid::new_v4().to_string();
             let write_tx = write_tx.clone();
