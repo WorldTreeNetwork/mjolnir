@@ -196,9 +196,10 @@ if retention = System.get_env("MJOLNIR_SITES_SNAPSHOT_RETENTION") do
   config :mjolnir, sites_snapshot_retention: String.to_integer(retention)
 end
 
-case Mjolnir.Sites.Storage.config_from_env(System.get_env("MJOLNIR_RECRYPT_STORAGE_URL")) do
-  [] -> :ok
-  overrides -> config :mjolnir, overrides
+if recrypt_storage_url = System.get_env("MJOLNIR_RECRYPT_STORAGE_URL") do
+  config :mjolnir,
+    sites_storage_backend: Mjolnir.Sites.Storage.Recrypt,
+    recrypt_storage_url: recrypt_storage_url
 end
 
 if blake3_bin = System.get_env("MJOLNIR_BLAKE3_BIN") do
