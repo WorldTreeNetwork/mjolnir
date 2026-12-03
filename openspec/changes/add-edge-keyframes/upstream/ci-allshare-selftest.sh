@@ -33,6 +33,12 @@ async def virtiofsd(virtiofs_dir: Path, tag: str, source: Path, cache: str, flag
     )
     return proc
 PY
+cat >> "$fixture" <<'PY'
+
+async def amain():
+    proc = await asyncio.create_subprocess_exec("qemu", close_fds=False)
+    return proc
+PY
 got=$(python3 "$HERE/ci-allshare-argv.py" "$fixture")
 test "$got" = "/nix/store/vm4ziscmwpi3bj0pb4irs1qyir3jggzd-virtiofsd-1.14.0/bin/virtiofsd"
 printf '\n        *(["--inode-file-handles=never"] if tag == "nix-store" else []),\n' >> "$fixture"

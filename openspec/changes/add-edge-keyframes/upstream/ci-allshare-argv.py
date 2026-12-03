@@ -17,8 +17,15 @@ TAIL = [
 
 def subprocess_call(src: str) -> ast.Call:
     tree = ast.parse(src)
+    funcs = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "virtiofsd"
+    ]
+    if len(funcs) != 1:
+        raise SystemExit(f"virtiofsd function count {len(funcs)}")
     found = []
-    for node in ast.walk(tree):
+    for node in ast.walk(funcs[0]):
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
@@ -26,7 +33,7 @@ def subprocess_call(src: str) -> ast.Call:
         ):
             found.append(node)
     if len(found) != 1:
-        raise SystemExit(f"create_subprocess_exec count {len(found)}")
+        raise SystemExit(f"virtiofsd create_subprocess_exec count {len(found)}")
     return found[0]
 
 
