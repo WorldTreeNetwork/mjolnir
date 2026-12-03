@@ -15,6 +15,26 @@ VITE_PORT="${HOSTED_BEING_VITE_PORT:-80}"
 # Vite 6+ blocks unknown Host headers (403). Ticket URL is <z32>.vm.worldtree.network.
 export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS="${HOSTED_BEING_ALLOWED_HOSTS:-.vm.worldtree.network}"
 
+# Same call covers a fresh clone and an already-cloned workdir: it runs after
+# the clone branch, not inside it. Signing stays off when the tmpfs key is absent
+# so commit.gpgsign cannot fail a guest that has no subkey (mjolnir-fi5z).
+configure_git_signing() {
+  local key="${1:-/run/mjolnir/git_signing_key}"
+  if [[ ! -r "$key" ]]; then
+    echo "hosted-being bootstrap: skipping commit.gpgsign; $key is not readable" >&2
+    return 0
+  fi
+  git config --global gpg.format ssh
+  git config --global user.signingkey "$key"
+  git config --global commit.gpgsign true
+  git config --global core.sshCommand "ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
+}
+
+# Tests source this file with HOSTED_BEING_BOOTSTRAP_LIB=1 and stop here.
+if [[ "${HOSTED_BEING_BOOTSTRAP_LIB:-}" == "1" ]]; then
+  return 0
+fi
+
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq git curl unzip tmux ca-certificates openssh-client
@@ -91,11 +111,7 @@ fi
 
 bun install
 
-# Git SSH signing + push against the injected tmpfs key (same key).
-git config --global gpg.format ssh
-git config --global user.signingkey /run/mjolnir/git_signing_key
-git config --global commit.gpgsign true
-git config --global core.sshCommand "ssh -i /run/mjolnir/git_signing_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
+configure_git_signing
 
 # tmux session=main for wrug /term and mj connect --session main.
 # Vite in a named window so the process survives mj exec and the shell pane stays usable.
