@@ -78,7 +78,9 @@ just deploy-gateway   # Gateway ONLY — never touches the Elixir service (see b
 just build-ci-image   # Build CI rootfs on server (@base/ci-ubuntu-24.04)
 ```
 
-`--gateway` is **gateway-only**: it builds, installs, and restarts `mjolnir-gateway` but deliberately does *not* run `mix release` or cut over the `mjolnir` service. A hand-run `systemctl restart mjolnir` still triggers Cleanup-kills-VMs → Reconcile, which bounces every guest. Deploy does not do that. An active node loads the new beams in place (`scripts/cutover-release.sh`). Add `--full` when you genuinely want the gateway and the Elixir release:
+`--gateway` is **gateway-only**: it builds, installs, and restarts `mjolnir-gateway` but deliberately does *not* run `mix release` or cut over the `mjolnir` service. A controller deploy activates through `scripts/cutover-release.sh` → `release_control.py activate`, which runs `systemctl restart mjolnir`: the unit is down for about 4 seconds, the hypervisor processes keep running, and Reconcile re-attaches every VM (observed 2026-12-03: 24 of 24 attached, guest uptime unbroken). Guests keep the agent they booted with; a new guest agent reaches a VM only when that VM is recreated or rebooted.
+
+Native builds on the host run with `CARGO_BUILD_JOBS=1` under a 200% CPU cap and keep their cargo cache in `/var/cache/mjolnir-cargo/<kind>` (`MJOLNIR_CARGO_CACHE`). A cold `--agent` deploy takes over an hour; with a warm cache it took 26 minutes. Run it in the background with a two-hour limit. Add `--full` when you genuinely want the gateway and the Elixir release:
 
 ```bash
 ./scripts/deploy.sh <host> --gateway          # gateway only, VMs untouched
