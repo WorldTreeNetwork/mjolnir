@@ -70,11 +70,17 @@ The guest agent stores its keypair at `/etc/mjolnir/iroh.key` (32 bytes, raw bin
 
 ```bash
 mj snapshot create <id> my-snapshot        # Default: generates NEW key for next spawn
-mj spawn --snapshot my-snapshot \
-  --preserve-iroh-key                      # Keep original key from snapshot
 ```
 
-Use `preserve_iroh_key: true` if you want downstream VMs to have the same Iroh identity (useful for access control—existing clients remain authorized).
+`mj spawn` has no `--preserve-iroh-key` flag. Respawn with `preserve_iroh_key: true` on `POST /api/vms` so the ticket URL survives. `mj spawn --target <name>` sends the field from `[targets.<name>]` in `mjolnir.toml`. See the [hosted-being runbook](../runbooks/hosted-being.md).
+
+```bash
+# API
+POST /api/vms
+{"snapshot":"my-snapshot","memory_mb":2048,"preserve_iroh_key":true}
+```
+
+Use `preserve_iroh_key: true` if you want downstream VMs to have the same Iroh identity (useful for access control—existing clients remain authorized). A shared bootstrap snapshot must omit the field; the API default is `false`. A `[targets.<name>]` table that names a `snapshot` defaults to `true`, so set `preserve_iroh_key = false` in it when two VMs must not share a node id.
 
 ### Relay Configuration
 
