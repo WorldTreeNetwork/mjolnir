@@ -209,13 +209,15 @@ bootstrap: _require-host
 # ═══════════════════════════════════════════════════════════════════════
 
 # Publish a directory as a public-mode IdentiKey site.
+# Sequence defaults to unix milliseconds inside the Mix task. Pass a fourth
+# argument to override it.
 # Example: just sites-publish ./blog abc123 blog
-sites-publish dir fp name sequence="1":
+sites-publish dir fp name sequence="":
     mix mjolnir.sites.publish {{dir}} \
         --identikey-fp {{fp}} \
         --site {{name}} \
         --base-url {{_api}} \
-        --sequence {{sequence}}
+        {{ if sequence == "" { "" } else { "--sequence " + sequence } }}
 
 # Add a custom-domain alias for a site.
 # Example: just sites-alias-add blog.duke.io abc123 blog ./identity.json

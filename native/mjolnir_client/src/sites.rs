@@ -705,8 +705,9 @@ pub async fn cmd_publish(
     site: &str,
     base_url: &Option<String>,
     keypair_file: &Option<String>,
-    sequence: u64,
+    sequence: Option<u64>,
 ) -> Result<()> {
+    let sequence = resolve_publish_sequence(sequence);
     let dir = PathBuf::from(directory);
     if !dir.is_dir() {
         bail!("{} is not a directory", dir.display());
@@ -865,6 +866,11 @@ pub fn cmd_keygen(out: &str, force: bool) -> Result<()> {
 /// Default alias sequence: unix-time in milliseconds. Strictly increases across
 /// invocations, so re-binding or tombstoning never trips the server's
 /// monotonic-sequence replay check (unlike a fixed default of 1).
+/// Default publish/alias sequence. Strictly increases across invocations.
+pub(crate) fn resolve_publish_sequence(explicit: Option<u64>) -> u64 {
+    explicit.unwrap_or_else(now_unix_ms)
+}
+
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1287,6 +1293,15 @@ mod tests {
         ));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn publish_sequence_defaults_to_unix_ms_and_keeps_an_explicit_override() {
+        let now = now_unix_ms();
+        let resolved = resolve_publish_sequence(None);
+        assert!(resolved >= now);
+        assert!(resolved > 1_700_000_000_000);
+        assert_eq!(resolve_publish_sequence(Some(3)), 3);
     }
 
     #[test]

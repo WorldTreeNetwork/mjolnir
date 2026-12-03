@@ -782,9 +782,10 @@ enum SitesAction {
         /// Path to a JSON keypair file; required by hosts that verify signatures
         #[arg(long)]
         keypair_file: Option<String>,
-        /// HEAD sequence number; must exceed the server's current sequence
-        #[arg(long, default_value = "1")]
-        sequence: u64,
+        /// HEAD sequence number; must exceed the server's current sequence.
+        /// Omitted: unix time in milliseconds, so a second publish is not a 409.
+        #[arg(long)]
+        sequence: Option<u64>,
         /// Mjolnir API base URL
         #[arg(long)]
         api: Option<String>,

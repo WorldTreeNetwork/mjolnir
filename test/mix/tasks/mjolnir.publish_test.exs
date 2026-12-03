@@ -5,6 +5,12 @@ defmodule Mix.Tasks.Mjolnir.PublishTest do
   alias Mjolnir.Sites.IdentiKey
 
   describe "default resolution helpers" do
+    test "default_sequence/0 is unix milliseconds, not the constant 1" do
+      seq = Publish.default_sequence()
+      assert seq > 1_700_000_000_000
+      assert seq <= System.system_time(:millisecond)
+    end
+
     test "default_site/1 is the directory basename" do
       assert Publish.default_site("./dist") == "dist"
       assert Publish.default_site("/tmp/some/public") == "public"

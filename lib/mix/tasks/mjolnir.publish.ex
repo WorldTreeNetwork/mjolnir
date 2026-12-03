@@ -19,8 +19,9 @@ defmodule Mix.Tasks.Mjolnir.Publish do
     * `--base-url` — Mjolnir host API (default: `http://localhost:<api_port>`)
     * `--identity` — path to an IdentiKey JSON file (default:
       `~/.config/mjolnir/identikey.json`, created on first use)
-    * `--sequence` — HEAD sequence for this publish (default: 1; must exceed the
-      current HEAD sequence on the host)
+    * `--sequence` — HEAD sequence for this publish (default: unix time in
+      milliseconds, so a second publish is not rejected as a replay; must
+      exceed the current HEAD sequence on the host)
     * `--public` — publish openly (this is the default)
     * `--to` — publish to specific recipients *(not yet available — mjolnir-9bq.5)*
     * `--keyspace` — publish to a keyspace/group *(not yet available — mjolnir-9bq.5)*
@@ -65,7 +66,7 @@ defmodule Mix.Tasks.Mjolnir.Publish do
 
     site = Keyword.get(opts, :site) || default_site(dir)
     base_url = Keyword.get(opts, :base_url) || default_base_url()
-    sequence = Keyword.get(opts, :sequence, 1)
+    sequence = Keyword.get(opts, :sequence, default_sequence())
 
     if created? do
       Mix.shell().info("""
@@ -126,6 +127,9 @@ defmodule Mix.Tasks.Mjolnir.Publish do
         :ok
     end
   end
+
+  @doc false
+  def default_sequence, do: System.system_time(:millisecond)
 
   @doc false
   def default_site(dir), do: dir |> Path.expand() |> Path.basename()

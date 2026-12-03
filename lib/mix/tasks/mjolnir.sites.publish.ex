@@ -23,7 +23,8 @@ defmodule Mix.Tasks.Mjolnir.Sites.Publish do
       and HEAD records are signed with the keypair's ED25519 secret. Required
       for any host whose SecretStore enforces signature verification (the
       default in Phase 1+).
-    * `--sequence` — HEAD sequence number for this publish (default: 1); must be
+    * `--sequence` — HEAD sequence number for this publish (default: unix time in
+      milliseconds, the same default as `mix mjolnir.publish`); must be
       strictly greater than the current HEAD sequence on the server
 
   ## Publishing flow
@@ -91,7 +92,7 @@ defmodule Mix.Tasks.Mjolnir.Sites.Publish do
     base_url =
       Keyword.get(opts, :base_url) || Mix.raise("mjolnir.sites.publish: --base-url is required")
 
-    sequence = Keyword.get(opts, :sequence, 1)
+    sequence = Keyword.get(opts, :sequence, Mix.Tasks.Mjolnir.Publish.default_sequence())
     keypair = load_keypair(Keyword.get(opts, :keypair_file))
 
     unless File.dir?(dir) do
