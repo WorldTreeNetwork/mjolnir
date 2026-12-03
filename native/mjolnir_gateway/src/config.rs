@@ -1142,6 +1142,26 @@ impl LoadedConfig {
     pub fn acme_renew_before(&self) -> Duration {
         Duration::from_secs(self.acme.renew_before_secs)
     }
+
+    /// Iroh dial targets to pre-warm: each `[[alias]]`, plus a route's Iroh
+    /// fallback (an alias the local route shadowed). Duplicates collapse.
+    pub fn alias_prewarm_targets(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for alias in &self.aliases {
+            let target = alias.target_subdomain();
+            if !out.iter().any(|e| e == &target) {
+                out.push(target);
+            }
+        }
+        for route in &self.routes {
+            if let Some(target) = route.fallback_target_subdomain() {
+                if !out.iter().any(|e| e == &target) {
+                    out.push(target);
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Load the Cloudflare API token: prefer `[acme].cloudflare_api_token_file`,
@@ -1772,6 +1792,38 @@ mod tests {
         assert!(!cert_host_covers("identikey.io", "zine.identikey.io"));
         // The wildcard name equals the cert host, so exact match covers it.
         assert!(cert_host_covers("*.identikey.io", "*.identikey.io"));
+    }
+
+    #[test]
+    fn alias_prewarm_targets_include_aliases_and_route_fallbacks() {
+        let toml = format!(
+            r#"
+            [[domain]]
+            suffix = "identikey.io"
+            fallthrough = "none"
+
+            [[alias]]
+            apex = "identikey.io"
+            subdomain = "zine"
+            node = "{TEST_NODE_Z32}"
+
+            [[route]]
+            apex = "identikey.io"
+            subdomain = "git"
+            backend = "127.0.0.1:3000"
+
+            [[alias]]
+            apex = "identikey.io"
+            subdomain = "git"
+            node = "{TEST_NODE_Z32}"
+            port = 9
+            "#
+        );
+        let cfg = load_from_toml_str(&toml).expect("loads");
+        let targets = cfg.alias_prewarm_targets();
+        assert!(targets.iter().any(|t| t == TEST_NODE_Z32));
+        assert!(targets.iter().any(|t| t == &format!("{TEST_NODE_Z32}-9")));
+        assert_eq!(targets.len(), 2, "duplicate node targets collapse");
     }
 
     /// Spec AC 1: env-fallback mode preserves the pre-upgrade single-apex

@@ -854,11 +854,81 @@ fn classify<'a>(table: &'a RouteTable, host: &str) -> Disposition<'a> {
 // ── Iroh proxy path ──────────────────────────────────────────────────────────
 
 /// Runtime knobs consumed by the Iroh path.
+#[derive(Clone)]
 struct IrohConfig {
     connect_timeout: Duration,
     response_timeout: Duration,
     pool_probe_timeout: Duration,
     default_port: u16,
+}
+
+/// Dial each alias target and insert it into the pool. A failed dial is logged
+/// and does not fail the caller, so config load and SIGHUP stay non-blocking.
+async fn prewarm_alias_targets<F, Fut>(targets: Vec<String>, mut dial: F)
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    for target in targets {
+        match dial(target.clone()).await {
+            Ok(()) => info!(
+                event = "alias.prewarmed",
+                target = %target,
+                "alias iroh connection pre-warmed"
+            ),
+            Err(e) => warn!(
+                event = "alias.prewarm_failed",
+                target = %target,
+                error = %e,
+                "alias connection pre-warm failed; startup continues"
+            ),
+        }
+    }
+}
+
+fn spawn_alias_prewarm(
+    loaded: &config::LoadedConfig,
+    ep: Arc<Endpoint>,
+    pool: Arc<ConnectionPool>,
+    cfg: Arc<IrohConfig>,
+) {
+    let targets = loaded.alias_prewarm_targets();
+    if targets.is_empty() {
+        return;
+    }
+    info!(
+        event = "alias.prewarm_start",
+        count = targets.len(),
+        "pre-warming alias iroh connections"
+    );
+    tokio::spawn(async move {
+        prewarm_alias_targets(targets, move |target| {
+            let ep = Arc::clone(&ep);
+            let pool = Arc::clone(&pool);
+            let cfg = cfg.clone();
+            async move { dial_into_pool(&target, &ep, &pool, &cfg).await }
+        })
+        .await;
+    });
+}
+
+async fn dial_into_pool(
+    target: &str,
+    ep: &Endpoint,
+    pool: &ConnectionPool,
+    cfg: &IrohConfig,
+) -> Result<(), String> {
+    let info = parse_z32_subdomain(target).map_err(|e| e.to_string())?;
+    let addr = resolve_ticket(&info.node_id_z32).map_err(|e| e.to_string())?;
+    if pool.get(&addr.id).is_some() {
+        return Ok(());
+    }
+    let conn = tokio::time::timeout(cfg.connect_timeout, ep.connect(addr.clone(), TCP_FWD_ALPN))
+        .await
+        .map_err(|_| "connect timeout".to_string())?
+        .map_err(|e| e.to_string())?;
+    pool.insert(addr.id, conn);
+    Ok(())
 }
 
 async fn setup_iroh_proxy(
@@ -1879,6 +1949,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         park_cache: Arc::new(sites_mod::ParkSnapshotCache::default()),
     });
 
+    // Dial alias nodes in the background. A failed warm-up only logs.
+    spawn_alias_prewarm(
+        &loaded,
+        Arc::clone(&ctx.ep),
+        Arc::clone(&ctx.pool),
+        Arc::clone(&ctx.iroh_cfg),
+    );
+
     // ── SIGHUP handler ────────────────────────────────────────────────────────
     #[cfg(unix)]
     let mut sighup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
@@ -2043,6 +2121,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
 
+                spawn_alias_prewarm(
+                    &new_loaded,
+                    Arc::clone(&ctx.ep),
+                    Arc::clone(&ctx.pool),
+                    Arc::clone(&ctx.iroh_cfg),
+                );
+
                 // Step 4: update ACME SAN list + kick a renewal (if ACME).
                 if let (Some(acme), Some(tls)) = (acme_state.as_ref(), tls_state.as_ref()) {
                     let new_sans = new_loaded.effective_acme_domains();
@@ -2108,6 +2193,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use mjolnir_gateway::config::{Alias, Apex, Fallthrough, LoadedConfig, Route};
+
+    #[tokio::test]
+    async fn alias_prewarm_failure_does_not_fail_the_caller() {
+        let mut saw = Vec::new();
+        prewarm_alias_targets(vec!["node-a".into(), "node-b".into()], |target| {
+            saw.push(target);
+            async { Err("dial refused".into()) }
+        })
+        .await;
+        // The helper returns after every target. A dial error is logged, not
+        // returned, so config load and reload stay unblocked.
+        assert_eq!(saw, vec!["node-a".to_string(), "node-b".to_string()]);
+    }
 
     // ── extract_host: binary request bodies ──────────────────────────────────
     //
