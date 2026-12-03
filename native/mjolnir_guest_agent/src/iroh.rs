@@ -38,6 +38,29 @@ fn is_peer_authorized(node_id: &str) -> bool {
 /// Default shell to spawn
 const DEFAULT_SHELL: &str = "/bin/bash";
 
+/// How long to wait for the client to acknowledge the Exit frame.
+///
+/// `write_frame` only fills the local QUIC buffer. Dropping the connection
+/// before `finish` + `stopped` races the driver, and the client then sees
+/// "connection lost" instead of the shell's exit code (mjolnir-lmx). A dead
+/// client must not pin the handler, so the wait is bounded.
+const SHELL_EXIT_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Finish the shell send stream after `Frame::Exit` and wait for the peer to
+/// retire it. Errors are logged: the shell is already gone, and a client that
+/// vanished should not fail the handler.
+async fn finish_shell_send(send: &mut iroh::endpoint::SendStream) {
+    if let Err(e) = send.finish() {
+        warn!("Shell exit finish failed: {e}");
+        return;
+    }
+    match tokio::time::timeout(SHELL_EXIT_ACK_TIMEOUT, send.stopped()).await {
+        Ok(Ok(_)) => info!("Peer acknowledged shell exit"),
+        Ok(Err(e)) => warn!("Peer stopped shell stream without an ack: {e}"),
+        Err(_) => warn!("Timed out waiting for the peer to acknowledge shell exit"),
+    }
+}
+
 pub async fn run_iroh_server(
     key_path: &Path,
     ready_tx: oneshot::Sender<IrohReady>,
@@ -280,6 +303,7 @@ async fn handle_shell_connection(
                         let code = pty.wait_exit_code().await;
                         info!("Shell exited with code {}", code);
                         let _ = write_frame(&mut send, &Frame::Exit { code }).await;
+                        finish_shell_send(&mut send).await;
                         break;
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -287,6 +311,7 @@ async fn handle_shell_connection(
                         if let Some(code) = pty.try_wait() {
                             info!("Shell exited with code {}", code);
                             let _ = write_frame(&mut send, &Frame::Exit { code }).await;
+                            finish_shell_send(&mut send).await;
                             break;
                         }
                         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
