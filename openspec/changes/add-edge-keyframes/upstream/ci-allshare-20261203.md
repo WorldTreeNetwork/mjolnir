@@ -1,6 +1,6 @@
 # All-share run, 2026-12-03
 
-Slot `/tmp/mj132-slot-held` claimed `2026-12-03T07:51:11Z` after `/tmp/mjC2-slot-taken` was absent. Released after this run. Container `moq-allshare-vm` is gone. Unrelated containers were left running. No capability, seccomp, or mount change. Full `just ci --all` was not started.
+Slot `/tmp/mj132-slot-held` was claimed after the live check at `2026-12-03T07:50:38Z`, once `/tmp/mjC2-slot-taken` was absent. Released `2026-12-03T07:56:38Z`. Container `moq-allshare-vm` is gone. Unrelated containers were left running. No capability, seccomp, or mount change. Full `just ci --all` was not started.
 
 Base `7bdae500f1eb97c392d0e56d9cc895c59fc0b6c5`, clean clone `/tmp/moq-allshare-base`. `flake.lock` SHA-256 `e70a738891cf3e5c3ddd4a44cee5abba8552ec14391aab8dc5dd826b14e012a9`. Seccomp SHA-256 `b14b3e4eaeff6c9f538b32a047a6b1e1548ae5eb24962b83474ab5b6aae76d86`. Patches are the accepted `029996b8` files reviewed at `4cdde56e`.
 
