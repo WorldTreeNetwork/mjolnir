@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+WorldTree Edge operations, client settings and public hostnames are documented in the [Iroh relay runbook](docs/runbooks/iroh-relay.md).
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Project Overview

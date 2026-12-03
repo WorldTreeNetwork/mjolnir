@@ -38,7 +38,7 @@ POST /api/vms/<id>/await-pty    # Poll until ready (includes relay connection ti
                     (if behind symmetric NAT)
 ```
 
-**Relay Role**: The Iroh relay is a STUN-like service—it helps peers discover each other's addresses and relays packets when direct connection isn't possible. It does NOT decrypt QUIC traffic (TLS 1.3 is end-to-end). If direct connection succeeds, relay is bypassed entirely.
+The relay helps peers rendezvous and forwards end-to-end encrypted packets while they need a relayed path. After migration to a direct path, payloads travel between the peers. The relay connection can remain open for signalling.
 
 ## Security Properties
 
@@ -47,7 +47,7 @@ POST /api/vms/<id>/await-pty    # Poll until ready (includes relay connection ti
 - **Peer identity**: ED25519 public key (the z32 ticket). Verified in TLS handshake.
 
 ### What's NOT Encrypted
-- **Relay metadata**: Relay sees connection timing, source IPs, destination node IDs, byte counts. No content privacy from relay.
+- **Relay metadata**: Relay sees connection timing, source IPs, destination node IDs, byte counts. Peer payloads remain encrypted.
 - **DNS**: z32 subdomains are resolved via standard DNS (Cloudflare, etc.). Resolver sees your VM ticket lookups.
 
 ### Peer Authorization
@@ -78,15 +78,9 @@ Use `preserve_iroh_key: true` if you want downstream VMs to have the same Iroh i
 
 ### Relay Configuration
 
-Iroh relay URL is compiled into the guest agent binary. Current: `https://iroh.worldtree.network` (Fastly-hosted, run by Worldtree).
+The gateway, Iroh-enabled guests and CLI shell and TCP proxy share a home-relay policy in `native/mjolnir_protocol/src/relay.rs`. They first register at `https://iroh-relay.worldtree.network`. If registration or reconnection takes more than three seconds, that endpoint switches to n0's relays for the rest of its lifetime.
 
-To use a different relay (self-hosted), rebuild the guest agent with:
-```rust
-// native/mjolnir_guest_agent/src/iroh.rs
-const RELAY_URL: &str = "https://your-relay.example.com";
-```
-
-Then deploy with `just deploy-full --agent`.
+WorldTree Edge also serves the relay at `https://edge.worldtree.network`. Both names accept any endpoint key that completes Iroh's native Ed25519 challenge. Native clients can discover their public UDP mapping on port 7842. Mjolnir's built-in policy skips that probe against WorldTree. For an application that uses only WorldTree, see the client configuration in the [WorldTree Edge runbook](../runbooks/iroh-relay.md).
 
 ## Threat Model
 
@@ -131,8 +125,7 @@ Then deploy with `just deploy-full --agent`.
 
 ```bash
 # Check if Iroh endpoint is online
-just iroh-status <id>
-# Returns: {"ready": true, "node_id": "...", "endpoints": [...], "relay": "..."}
+mj ticket get <id> --wait
 
 # Force relay reconnection (useful if relay seems stale)
 POST /api/vms/<id>/reconfigure-iroh
@@ -174,7 +167,7 @@ GET /api/vms/<id>/iroh-info
 2. **Rotate keys periodically**: Snapshot baseline → spawn fresh VMs monthly
 3. **Audit authorized inject peers**: List via `GET /api/vms/<id>/iroh-info`, revoke unused peers
 4. **Use short-lived VM tickets**: If ticket is exposed, retiring the VM is quickest fix
-5. **Test relay failover**: Run `just chaos-iroh-relay-down` to simulate relay outage
+5. **Test relay failover**: Run the relay policy regression tests documented in the [runbook](../runbooks/iroh-relay.md)
 6. **Monitor Iroh endpoint health**: Add `/api/vms/<id>/iroh-status` to your monitoring dashboard
 
 ## References

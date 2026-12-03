@@ -77,7 +77,9 @@ by a peer whitelist (`AUTHORIZED_INJECT_PEERS` in the guest agent). Only
 explicitly authorized Iroh node IDs can inject secrets. See
 `docs/secrets-architecture.md` for the full injection protocol.
 
-## Gateway (HTTPS Termination)
+## Gateway HTTPS and QUIC termination
+
+At `edge.worldtree.network` and `iroh-relay.worldtree.network`, the gateway authenticates itself with a public hostname certificate on TCP 443 and UDP 7842. The UDP listener reports the observed client address. On TCP, the relay challenges the endpoint key after WebSocket upgrade. This proves key possession. Authorization for guest services is separate. [WorldTree Edge runbook](../runbooks/iroh-relay.md)
 
 The Rust-based gateway (`mjolnir-gateway`) bridges HTTPS traffic to VMs
 via Iroh.

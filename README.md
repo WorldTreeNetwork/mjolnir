@@ -8,6 +8,8 @@ Stewarded by the **World Tree Network Foundation**. The host (orchestrator, gues
 
 ---
 
+WorldTree Edge at `edge.worldtree.network` provides Iroh rendezvous and encrypted relay traffic on TCP 443 and QUIC address discovery on UDP 7842. [Client configuration and operator runbook](docs/runbooks/iroh-relay.md)
+
 ## Which path are you on?
 
 | You want to… | Go to |

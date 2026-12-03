@@ -17,7 +17,7 @@ A proxy-class guest is a separate network class. The class signal is
 the data-dir drop-in. It has no default route, no public resolver, and
 no Iroh relay. The proxy process may use loopback and `10.200.0.1/32`,
 and no other remote address. Ordinary guests keep the stock setup, the
-`1.1.1.1` health probe, and the shell relay built with `presets::N0`.
+`1.1.1.1` health probe, and the [WorldTree-first shell relay policy](../iroh-relay/spec.md).
 The unmodified stock unit is not this egress boundary. Supported resume
 is `Mjolnir.VM.reboot/1`. Snapshot restore and dormant restore are
 outside this capability.

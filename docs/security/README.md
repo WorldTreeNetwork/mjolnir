@@ -12,6 +12,8 @@ Start here based on your role:
 - **[Host Hardening](./host-hardening.md)** — Kernel settings, firewall tuning, compliance
 
 ### **For Developers / Integrators**
+
+- **[WorldTree Edge runbook](../runbooks/iroh-relay.md)** — public endpoints, Ed25519 admission, QUIC discovery and operator metrics
 - **[Iroh Connectivity Guide](./iroh-connectivity-guide.md)** — P2P shell access, relay configuration, secret injection
 - **[Network & Transport Fundamentals](./network-transport.md)** — Protocol-level details (vsock, QUIC, ALPNs)
 - **[Threat Model](./threat-model.md)** — Attack scenarios, trust boundaries, security assumptions
@@ -186,7 +188,7 @@ Mjolnir's security model is **defense-in-depth** with three independent layers:
   - [ ] VMs without direct connectivity will timeout
   - [ ] Check relay URL & network reachability
   - [ ] Call `POST /api/vms/<id>/reconfigure-iroh` to reconnect
-  - [ ] If persistent, switch to self-hosted relay (see Iroh guide)
+  - [ ] Check the preferred WorldTree relay and whether the endpoint switched to n0 (see Iroh guide)
 
 - [ ] **Suspected Host Compromise**
   - [ ] Offline host immediately
@@ -202,7 +204,7 @@ Mjolnir's security model assumes:
 2. **Kernel is trustworthy** — if kernel has vulnerabilities, TAP isolation is breached
 3. **SSH keys are kept secure** — SSH key = full API access
 4. **Network environment is at least semi-trusted** — relay operator can observe metadata (not mitigated)
-5. **Iroh relay is reachable** — if relay is blocked, P2P connectivity fails (no fallback to direct-only by default)
+5. **Iroh relay is reachable** — relay availability supports rendezvous and relayed paths. Verify direct paths on the client
 
 ## External References
 

@@ -1,5 +1,7 @@
 # Edge relay
 
+WorldTree Edge serves Iroh discovery on UDP 7842 and relay WebSockets on TCP 443 at `edge.worldtree.network`. For its configuration and operating procedures, see the [WorldTree Edge runbook](iroh-relay.md).
+
 `mjolnir-relay` serves WebTransport on UDP 443. It is off by default.
 The production hostname and the switch that turns it on are Duke's.
 

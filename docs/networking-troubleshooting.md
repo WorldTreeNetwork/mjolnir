@@ -385,7 +385,7 @@ Mjolnir.VM.exec(vm.id, "journalctl -u mjolnir-agent -n 50")
 
 - **ALPN:** `mjolnir-shell/1`
 - **Key location:** `/etc/mjolnir/iroh.key` (generated if missing)
-- **Relay:** Uses n0's public relays by default
+- **Relay:** Prefers `https://iroh-relay.worldtree.network`. After three seconds offline, the endpoint switches to n0 for its lifetime.
 - **Protocol:** QUIC with TLS encryption
 
 ### Verifying Iroh Connectivity
@@ -396,14 +396,16 @@ Mjolnir.VM.exec(vm.id, "journalctl -u mjolnir-agent -n 50")
 Mjolnir.VM.exec(vm.id, "ss -unp | grep mjolnir")
 
 # Check DNS/relay reachability
-Mjolnir.VM.exec(vm.id, "curl -I https://relay.iroh.network")
+Mjolnir.VM.exec(vm.id, "curl -fsS -o /dev/null -w %{http_code} https://iroh-relay.worldtree.network/ping")
 ```
 
 **Packet capture (on host):**
 ```bash
-# Watch QUIC traffic (UDP port 443 for relay, random high ports for direct)
-tcpdump -i any -n 'udp and (port 443 or portrange 49152-65535)'
+# Inspect relay HTTPS and optional WorldTree QUIC address discovery
+tcpdump -i any -n 'host 45.76.77.97 and (tcp port 443 or udp port 7842)'
 ```
+
+Mjolnir endpoints skip the WorldTree discovery probe. For a QAD-enabled client, check UDP 7842 and the discovery metrics, then inspect the client’s selected path to verify a direct connection. [WorldTree Edge runbook](runbooks/iroh-relay.md)
 
 ### API Reference
 

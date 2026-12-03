@@ -1,5 +1,7 @@
 # Phase 2: Iroh Shell Server — Detailed Implementation
 
+This historical shell design used n0 relays. The deployed shell now prefers the WorldTree relay. See the [current relay specification](../../../openspec/specs/iroh-relay/spec.md).
+
 **Goal:** Interactive shell accessible via Iroh ticket from anywhere (NAT traversal)
 
 **Dependencies:** Phase 1 complete (guest has outbound networking for relay connectivity)

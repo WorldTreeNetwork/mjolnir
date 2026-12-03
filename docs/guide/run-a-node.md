@@ -80,6 +80,7 @@ services; Iroh carries them off-island.
 
 ## Related
 
+- [WorldTree Edge](../runbooks/iroh-relay.md) — public relay and address discovery used by native peers.
 - [README — run your own server](../../README.md#run-your-own-server)
 - [Lightning Mesh](https://github.com/WorldTreeNetwork/lightning-mesh)
   — the radio / Iroh base layer

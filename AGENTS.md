@@ -1,5 +1,7 @@
 # Agent Instructions
 
+WorldTree Edge operations, client settings and public hostnames are documented in the [Iroh relay runbook](docs/runbooks/iroh-relay.md).
+
 Vendored `native/vendor/moq-webrtc` is MIT OR Apache-2.0. See `native/vendor/moq-webrtc/VENDOR.md` and NOTICE.
 
 This project uses **bd** (beads) for issue tracking. Run `bd prime` for full workflow context.

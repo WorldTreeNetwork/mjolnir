@@ -1,5 +1,7 @@
 # Specification: NAT-Traversing Shell Access for Firecracker VMs
 
+This historical shell design used n0 relays. The deployed shell now prefers the WorldTree relay. See the [current relay specification](../../../openspec/specs/iroh-relay/spec.md).
+
 **Task ID:** iroh-shell
 **Created:** 2026-01-28
 **Status:** Ready for Implementation

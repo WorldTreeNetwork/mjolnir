@@ -1,5 +1,7 @@
 # WebRTC edge rollout (preparation only)
 
+WorldTree Edge serves Iroh discovery on UDP 7842 and relay WebSockets on TCP 443 at `edge.worldtree.network`. For its configuration and operating procedures, see the [WorldTree Edge runbook](iroh-relay.md).
+
 This is not a deployment approval and not a release acceptance. Nothing
 in this file authorizes `systemctl enable`, a certificate request, a DNS
 name, or a copy onto `45.76.77.97`.

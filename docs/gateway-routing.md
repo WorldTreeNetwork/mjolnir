@@ -7,7 +7,11 @@ running VM, and where every piece of that mapping is stored. Reference for the
 > For the cold-start latency work that builds on this, see
 > [`plans/gateway-local-routing.md`](plans/gateway-local-routing.md).
 
-## Request path (today)
+## WorldTree Edge
+
+The `iroh-relay.toml` route drop-in maps `edge.worldtree.network` and `iroh-relay.worldtree.network` to `127.0.0.1:3340` for HTTPS upgrades. QUIC discovery uses the `[quic]` listener in the base configuration and the gateway’s SNI certificates. On UDP 7842 the gateway negotiates `/iroh-qad/0` and reports the client’s observed address. SIGHUP reloads named certificates for both transports. Changing a listener address requires a gateway restart. [Configuration and verification](runbooks/iroh-relay.md)
+
+## HTTP request path
 
 ```
 Browser ──TLS(SNI=zine.identikey.io)──> mjolnir-gateway  (:443 on the host)
@@ -52,7 +56,7 @@ local dial fails, the gateway falls back to Iroh instead of returning 502.
   merges their `[[route]]`/`[[alias]]` into the base. Drop-ins **cannot** declare apexes,
   certs, or server settings (a security boundary). This is where machine-generated routes
   live.
-- **Routes are generated, not hand-edited.** `Mjolnir.Gateway.Routes` (Elixir) renders
+- **Application routes.** `Mjolnir.Gateway.Routes` (Elixir) renders
   `/etc/mjolnir/gateway.d/apps.toml` from live VM state + `Deploy.Registry` custom domains +
   `:gateway_extra_domains`; `RouteReconciler` regenerates it on VM lifecycle + deploy events
   (debounced), then reloads. Feature-flagged `:gateway_routes_enabled` (on in prod).
