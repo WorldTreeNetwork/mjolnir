@@ -238,6 +238,11 @@ sites-alias-remove fqdn fp site keypair_file sequence="9999999999":
         --base-url {{_api}} \
         --sequence {{sequence}}
 
+# Rebuild sites.head_index and sites.manifest_index from on-disk state.
+# Idempotent. Needs MJOLNIR_PG_ENABLED on the node that owns the stores.
+sites-reindex:
+    mix mjolnir.sites.reindex
+
 # Fetch the current HEAD record for a site
 sites-head fp name:
     {{api_curl}} -s --fail-with-body {{_api}}/api/sites/{{fp}}/{{name}}/head
