@@ -394,6 +394,16 @@ enum Command {
     },
 
     // --- Storage ---
+    /// List @base catalog names and unmanaged subvolumes
+    #[command(next_help_heading = "Storage")]
+    Bases {
+        /// Mjolnir API base URL
+        #[arg(long)]
+        api: Option<String>,
+        /// Bearer token for API auth
+        #[arg(long, env = "MJOLNIR_TOKEN")]
+        token: Option<String>,
+    },
     /// Show disk usage: whole-disk + per-area (base/vms/snapshots/trash)
     #[command(next_help_heading = "Storage")]
     Storage {
@@ -1183,6 +1193,7 @@ async fn main() {
         },
 
         // --- Storage ---
+        Command::Bases { api, token } => api::cmd_bases(&profile, &api, &token, json).await,
         Command::Storage { api, token } => api::cmd_storage(&profile, &api, &token, json).await,
         Command::Trash { action } => match action {
             TrashAction::List { api, token } => {

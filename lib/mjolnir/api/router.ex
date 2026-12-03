@@ -1694,6 +1694,24 @@ defmodule Mjolnir.API.Router do
     end
   end
 
+  # Declared catalog names plus unmanaged @base/ subvolumes. Read-only.
+  get "/api/base-images" do
+    conn = require_scope(conn, "snapshots:read")
+
+    unless conn.halted do
+      case Mjolnir.BaseImages.list_host() do
+        {:ok, images} ->
+          json(conn, 200, %{base_images: images})
+
+        {:error, reason} ->
+          Logger.error("Base image list failed: #{inspect(reason)}")
+          json(conn, 500, %{error: "base_image_list_failed"})
+      end
+    else
+      conn
+    end
+  end
+
   # List all snapshots
   get "/api/snapshots" do
     conn = require_scope(conn, "snapshots:read")

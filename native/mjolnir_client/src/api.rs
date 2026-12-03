@@ -902,6 +902,57 @@ pub async fn cmd_snapshot_create(
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct BaseImageEntry {
+    name: String,
+    status: String,
+    present: bool,
+    default: bool,
+}
+
+#[derive(Deserialize)]
+struct BaseImagesResponse {
+    base_images: Vec<BaseImageEntry>,
+}
+
+pub async fn cmd_bases(
+    profile: &Profile,
+    api_flag: &Option<String>,
+    token: &Option<String>,
+    json: bool,
+) -> Result<()> {
+    let client = api_client(token).await;
+    let api = crate::config::resolve_api(api_flag, profile);
+    let base = api.trim_end_matches('/');
+
+    let body = send_text(
+        client.get(format!("{}/api/base-images", base)),
+        "base images",
+    )
+    .await?;
+    if json {
+        println!("{}", body);
+        return Ok(());
+    }
+    let resp: BaseImagesResponse =
+        serde_json::from_str(&body).context("failed to parse base images response")?;
+
+    println!(
+        "{:<28} {:<12} {:<8} {}",
+        "NAME", "STATUS", "PRESENT", "DEFAULT"
+    );
+    for image in &resp.base_images {
+        println!(
+            "{:<28} {:<12} {:<8} {}",
+            image.name,
+            image.status,
+            image.present,
+            if image.default { "yes" } else { "" }
+        );
+    }
+    Ok(())
+}
+
 pub async fn cmd_snapshots(
     profile: &Profile,
     api_flag: &Option<String>,
