@@ -25,17 +25,11 @@ Do not reuse `ci-handles-vm-inner.sh`. It appends to `/tmp/moq-nix-store/ci-hand
 
 Image `ubuntu:24.04` `sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b`. `--cpus=2`, memory and memory-swap `8589934592`, blkio weight 100, `--dns 1.1.1.1`, `--device /dev/kvm`, `--security-opt seccomp=/tmp/moq-seccomp-docker29.9.2-iouring.json` SHA-256 `b14b3e4eaeff6c9f538b32a047a6b1e1548ae5eb24962b83474ab5b6aae76d86`, `-v /tmp/moq-nix-store:/nix`. `Privileged=false`, `CapAdd` empty, `CapDrop` empty. Nix 2.31.2 already in the store profile. Disposable tree: moq `7bdae500f1eb97c392d0e56d9cc895c59fc0b6c5` plus 0003 then this 0005, both `patch --fuzz=0`. Bind that tree read-only. Do not edit the pin. Stop on the first failure. No privilege retry.
 
-`ci-allshare-run.sh` exits 2 until the parent sets `RUN_ALLSHARE=1` after the C2 release. Setting the variable does not launch Docker by itself.
+`ci-allshare-run.sh` exits 2 until the parent sets `RUN_ALLSHARE=1` and `moq-allshare-vm` is absent. With that flag it stages 0003 and 0005 onto a clean `7bdae500` tree and starts the owned container. `ci-allshare-inner.sh` builds one launcher derivation, checks the three installed argv shapes, holds a client on each socket for the 30s startup, and only then runs the 1500s `github-runner-vm` build. Exit 0 means that Nix check exited 0.
 
 ## 1. Built launcher, three argv shapes
 
-Eval the check, build only the `run-virtiofsd-qemu` derivation it references, and do not build the VM test:
-
-```bash
-check=$(nix path-info --derivation --accept-flake-config .#checks.x86_64-linux.github-runner-vm)
-launcher=$(nix-store -q --requisites "$check" | grep -- '-run-virtiofsd-qemu-')
-nix build --no-link -L "$launcher^*"
-```
+The inner script lists `nix path-info --recursive --derivation` for the check and keeps a path only when it is exactly one `run-virtiofsd-qemu-1.0.drv`. Zero or several is a stop. It builds that derivation and does not build the VM test yet.
 
 Record the output path. `ruff format --check` must already be green in that build (the one-line star-args form is the historical rejection, not this patch). On the installed `__init__.py`, require one `--inode-file-handles=never` and no `tag ==` gate. Print the three lists the function builds. They differ only in tag, flag, cache, and paths:
 
