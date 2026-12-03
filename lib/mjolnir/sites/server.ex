@@ -25,7 +25,7 @@ defmodule Mjolnir.Sites.Server do
   require Logger
 
   alias Mjolnir.SecretStore
-  alias Mjolnir.Sites.{Crypto, HeadRecord, Manifest, Store}
+  alias Mjolnir.Sites.{Crypto, HeadIndex, HeadRecord, Manifest, Store}
 
   @type identikey_fp :: String.t()
   @type site_name :: String.t()
@@ -46,7 +46,7 @@ defmodule Mjolnir.Sites.Server do
   into HTTP bytes.
 
   Resolution:
-    1. SecretStore → HEAD → snapshot_hash
+    1. HeadIndex, confirmed against SecretStore HEAD → snapshot_hash
     2. Sites.Store → manifest envelope
     3. parse manifest, resolve path (with `/` → `/index.html` fallback)
     4. fetch chunk + outboard, verify Bao
@@ -72,7 +72,32 @@ defmodule Mjolnir.Sites.Server do
 
   ## Resolution helpers
 
+  # The index is a cache of the parsed pointer. SecretStore remains the
+  # source of truth: an index hit is served only when the filesystem still
+  # holds a HEAD the parser accepts. A disabled index, a miss, or a read
+  # error falls straight through to that same filesystem read.
   defp read_head(identikey_fp, site_name) do
+    resolve_indexed_head(
+      index_head(identikey_fp, site_name),
+      read_head_store(identikey_fp, site_name)
+    )
+  end
+
+  defp index_head(identikey_fp, site_name) do
+    try do
+      HeadIndex.get(identikey_fp, site_name)
+    rescue
+      e ->
+        Logger.warning("HeadIndex.get failed, falling back to SecretStore: #{inspect(e)}")
+        {:error, :index_unavailable}
+    catch
+      :exit, reason ->
+        Logger.warning("HeadIndex.get exited, falling back to SecretStore: #{inspect(reason)}")
+        {:error, :index_unavailable}
+    end
+  end
+
+  defp read_head_store(identikey_fp, site_name) do
     key = "sites/#{site_name}/HEAD"
 
     case SecretStore.get(identikey_fp, key) do
@@ -81,6 +106,25 @@ defmodule Mjolnir.Sites.Server do
       err -> err
     end
   end
+
+  @doc false
+  # Index and filesystem agree → serve the parsed envelope (it carries the
+  # signature the index does not). They disagree, or the filesystem rejects
+  # the bytes → the filesystem result wins. The index is never served alone.
+  def resolve_indexed_head({:ok, index_row}, {:ok, %HeadRecord{} = head}) do
+    if index_row.snapshot_hash == head.snapshot_hash and index_row.sequence == head.sequence do
+      {:ok, head}
+    else
+      Logger.warning(
+        "HeadIndex diverged from SecretStore for #{head.identikey_fp}/#{head.site_name}; serving filesystem"
+      )
+
+      {:ok, head}
+    end
+  end
+
+  def resolve_indexed_head(_index, {:ok, %HeadRecord{} = head}), do: {:ok, head}
+  def resolve_indexed_head(_index, {:error, _} = err), do: err
 
   defp read_manifest(snapshot_hash) do
     case Store.get_manifest(snapshot_hash) do
