@@ -53,12 +53,14 @@ done
     exit "$status"
   fi
   mapfile -t outs < /tmp/launcher-out
-  if [[ ${#outs[@]} -ne 1 ]]; then
-    echo "expected one launcher output" >&2
+  mapfile -t mains < <(printf '%s\n' "${outs[@]}" | grep -E '/[0-9a-df-np-z]{32}-run-virtiofsd-qemu-1\.0$' || true)
+  if [[ ${#mains[@]} -ne 1 ]]; then
+    echo "expected one run-virtiofsd-qemu-1.0 output" >&2
     printf '%s\n' "${outs[@]}"
     exit 1
   fi
-  mapfile -t inits < <(find "${outs[0]}" -path '*/run_virtiofsd_qemu/__init__.py' -type f)
+  printf '%s\n' "${mains[0]}" > /tmp/launcher-out
+  mapfile -t inits < <(find "${mains[0]}" -path '*/run_virtiofsd_qemu/__init__.py' -type f)
   if [[ ${#inits[@]} -ne 1 ]]; then
     echo "expected one installed __init__.py" >&2
     printf '%s\n' "${inits[@]}"

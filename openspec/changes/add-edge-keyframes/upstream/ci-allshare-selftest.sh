@@ -121,4 +121,10 @@ if grep -q 'just ci' "$HERE/ci-allshare-inner.sh"; then
   echo "inner script calls full CI" >&2
   exit 1
 fi
+printf '%s\n' \
+  /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-run-virtiofsd-qemu-1.0-dist \
+  /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-run-virtiofsd-qemu-1.0 \
+  | grep -E '/[0-9a-df-np-z]{32}-run-virtiofsd-qemu-1\.0$' > "$tmp/outs"
+test "$(wc -l < "$tmp/outs")" -eq 1
+grep -q bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb "$tmp/outs"
 echo SELFTEST_OK
