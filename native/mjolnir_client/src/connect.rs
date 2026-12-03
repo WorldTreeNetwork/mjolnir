@@ -1459,13 +1459,39 @@ pub async fn cmd_proxy(
     let s2c = async { tokio::io::copy(&mut recv, &mut stdout).await };
 
     let (c2s_result, s2c_result) = tokio::join!(c2s, s2c);
-    if let Err(e) = c2s_result {
+    report_proxy_copy(c2s_result, s2c_result)
+}
+
+/// After our side has finished the QUIC send, the peer closing the stream
+/// shows up as "connection lost" or a connection reset. That is a clean
+/// teardown (SSH exiting, for example). Any other read error is a failure.
+pub(crate) fn proxy_peer_close_is_clean(err: &std::io::Error) -> bool {
+    let msg = err.to_string().to_ascii_lowercase();
+    msg.contains("connection lost")
+        || matches!(
+            err.kind(),
+            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+        )
+}
+
+/// `c2s` is stdin→QUIC (already finished on success). `s2c` is QUIC→stdout.
+pub(crate) fn report_proxy_copy(
+    c2s: std::io::Result<u64>,
+    s2c: std::io::Result<u64>,
+) -> Result<()> {
+    if let Err(e) = &c2s {
         eprintln!("stdin->quic error: {}", e);
     }
-    if let Err(e) = s2c_result {
-        eprintln!("quic->stdout error: {}", e);
+    let clean_peer_close = c2s.is_ok()
+        && matches!(&s2c, Err(e) if proxy_peer_close_is_clean(e));
+    if let Err(e) = &s2c {
+        if !clean_peer_close {
+            eprintln!("quic->stdout error: {}", e);
+        }
     }
-
+    if c2s.is_err() || (s2c.is_err() && !clean_peer_close) {
+        anyhow::bail!("proxy copy failed");
+    }
     Ok(())
 }
 
@@ -1659,6 +1685,30 @@ pub async fn cmd_proxy_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proxy_eof_after_send_finished_is_a_clean_teardown() {
+        let lost = std::io::Error::new(std::io::ErrorKind::Other, "connection lost");
+        let reset = std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset,
+            "reset by peer",
+        );
+        assert!(proxy_peer_close_is_clean(&lost));
+        assert!(proxy_peer_close_is_clean(&reset));
+        assert!(report_proxy_copy(Ok(4), Err(lost)).is_ok());
+        assert!(report_proxy_copy(Ok(4), Err(reset)).is_ok());
+        assert!(report_proxy_copy(Ok(0), Ok(12)).is_ok());
+    }
+
+    #[test]
+    fn proxy_midstream_read_error_is_a_failure() {
+        let mid = std::io::Error::new(std::io::ErrorKind::TimedOut, "read timed out");
+        assert!(!proxy_peer_close_is_clean(&mid));
+        assert!(report_proxy_copy(Ok(4), Err(mid)).is_err());
+        let lost = std::io::Error::new(std::io::ErrorKind::Other, "connection lost");
+        // A send-side failure is still a failure even if the peer also closed.
+        assert!(report_proxy_copy(Err(lost), Ok(0)).is_err());
+    }
 
     #[test]
     fn is_vm_id_takes_base58_and_legacy_uuid_ids_but_not_tickets() {
