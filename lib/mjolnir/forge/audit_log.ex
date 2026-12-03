@@ -13,8 +13,18 @@ defmodule Mjolnir.Forge.AuditLog do
   Best-effort, like the Postgres derived indexes: we append + flush but do not
   `fsync` every line, so a hard crash may lose the last few events. The audit
   log is observability, not the source of truth (the `Forge.Store` records and
-  on-disk declarations are). Rotation is a future concern — see the v1+ notes
-  on the `mjolnir-70e` issue.
+  on-disk declarations are).
+
+  ## Rotation
+
+  When `audit.jsonl` reaches `:forge_audit_max_bytes` (default 1 MiB) the
+  active file is renamed to `audit.jsonl.1` and a new active file starts.
+  Older segments shift up (`audit.jsonl.2`, …). At most
+  `:forge_audit_segments` files are kept, counting the active file (default
+  8). `since/1` and `recent/1` read every segment that is still on disk, oldest
+  first. Event ids stay strictly monotonic across a rotation and a restart:
+  the next id is `max(os_time_µs, highest retained id + 1)`. A cursor older
+  than the oldest retained segment replays only what is still kept.
 
   ## Path resolution
 
@@ -100,6 +110,7 @@ defmodule Mjolnir.Forge.AuditLog do
     dir = Path.dirname(path())
 
     with :ok <- File.mkdir_p(dir),
+         :ok <- maybe_rotate(),
          {:ok, io} <- :file.open(path(), [:append, :raw, :binary]),
          :ok <- :file.write(io, line) do
       :file.close(io)
@@ -109,8 +120,70 @@ defmodule Mjolnir.Forge.AuditLog do
     end
   end
 
+  defp maybe_rotate do
+    limit = max_bytes()
+
+    case File.stat(path()) do
+      {:ok, %{size: size}} when size >= limit -> rotate()
+      _ -> :ok
+    end
+  end
+
+  # Shift `audit.jsonl.N` toward older indexes and move the active file to `.1`.
+  # The oldest index past the retention window is deleted first.
+  defp rotate do
+    dir = Path.dirname(path())
+    rotated_keep = max(segments() - 1, 1)
+    _ = File.rm(segment_path(dir, rotated_keep))
+
+    for i <- (rotated_keep - 1)..1//-1 do
+      src = segment_path(dir, i)
+
+      if File.exists?(src) do
+        File.rename(src, segment_path(dir, i + 1))
+      else
+        :ok
+      end
+    end
+
+    case File.rename(path(), segment_path(dir, 1)) do
+      :ok -> :ok
+      {:error, :enoent} -> :ok
+      {:error, _} = err -> err
+    end
+  end
+
+  defp segment_path(dir, n), do: Path.join(dir, @file_name <> ".#{n}")
+
+  defp max_bytes, do: Application.get_env(:mjolnir, :forge_audit_max_bytes, 1_048_576)
+
+  defp segments, do: Application.get_env(:mjolnir, :forge_audit_segments, 8)
+
   defp read_all do
-    case File.read(path()) do
+    dir = Path.dirname(path())
+
+    paths =
+      case File.ls(dir) do
+        {:ok, names} ->
+          names
+          |> Enum.flat_map(fn name ->
+            case Integer.parse(String.replace_prefix(name, @file_name <> ".", "")) do
+              {n, ""} when n > 0 -> [{n, Path.join(dir, name)}]
+              _ -> []
+            end
+          end)
+          |> Enum.sort_by(fn {n, _} -> -n end)
+          |> Enum.map(&elem(&1, 1))
+
+        _ ->
+          []
+      end
+
+    Enum.flat_map(paths ++ [path()], &read_file/1)
+  end
+
+  defp read_file(file) do
+    case File.read(file) do
       {:ok, bin} ->
         bin
         |> String.split("\n", trim: true)

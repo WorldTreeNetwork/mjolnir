@@ -76,6 +76,54 @@ defmodule Mjolnir.Forge.AuditLogTest do
     assert File.exists?(AuditLog.path())
   end
 
+  test "rotation keeps a bounded set of segments and replay crosses them", %{state_dir: state_dir} do
+    prev_bytes = Application.get_env(:mjolnir, :forge_audit_max_bytes)
+    prev_segments = Application.get_env(:mjolnir, :forge_audit_segments)
+    Application.put_env(:mjolnir, :forge_audit_max_bytes, 180)
+    Application.put_env(:mjolnir, :forge_audit_segments, 3)
+
+    on_exit(fn ->
+      restore_env(:forge_audit_max_bytes, prev_bytes)
+      restore_env(:forge_audit_segments, prev_segments)
+    end)
+
+    events = for _ <- 1..12, do: append("self", :probe)
+    ids = Enum.map(events, & &1.id)
+    assert ids == Enum.sort(ids)
+    assert length(Enum.uniq(ids)) == 12
+
+    dir = Path.join(state_dir, "_events")
+    {:ok, names} = File.ls(dir)
+    segments = Enum.filter(names, &String.starts_with?(&1, "audit.jsonl"))
+    assert length(segments) <= 3
+    assert "audit.jsonl.1" in segments
+
+    replayed = AuditLog.since(0) |> Enum.map(& &1.id)
+    assert replayed == Enum.sort(replayed)
+    assert List.last(replayed) == List.last(ids)
+    assert Enum.all?(replayed, &(&1 in ids))
+
+    recent = AuditLog.recent(4) |> Enum.map(& &1.id)
+    assert recent == Enum.take(replayed, -4)
+
+    last = List.last(events)
+    GenServer.stop(AuditLog)
+    assert wait_for_audit()
+    nxt = append("self", :drift)
+    assert nxt.id > last.id
+    assert Enum.map(AuditLog.since(last.id), & &1.id) == [nxt.id]
+  end
+
+  defp restore_env(key, nil), do: Application.delete_env(:mjolnir, key)
+  defp restore_env(key, value), do: Application.put_env(:mjolnir, key, value)
+
+  defp wait_for_audit do
+    Enum.any?(1..50, fn _ ->
+      Process.sleep(20)
+      is_pid(Process.whereis(AuditLog))
+    end)
+  end
+
   test "persisted lines round-trip back into Event structs (id/type preserved)" do
     a = append("roundtrip", :apply)
     [reloaded] = AuditLog.since(a.id - 1)
