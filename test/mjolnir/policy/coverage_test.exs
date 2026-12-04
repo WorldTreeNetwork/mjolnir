@@ -13,7 +13,10 @@ defmodule Mjolnir.Policy.CoverageTest do
     "/api/health",
     "/api/health/host",
     "/api/health/host/heal",
-    "/api/storage"
+    "/api/storage",
+    # Host-wide catalog of base image names. Not a tenant resource: there is
+    # no owner to check. Gated by the snapshots:read scope.
+    "/api/base-images"
   ]
 
   # These patterns indicate policy enforcement is present.
@@ -100,11 +103,16 @@ defmodule Mjolnir.Policy.CoverageTest do
     #   Read-only, no per-VM secrets or owner-scoped data; gated by
     #   require_scope("vms:read"). Like /api/health/host, an ownership check is
     #   not meaningful for a fabric-wide total.
+    # - /api/base-images: host-wide catalog of @base/ image names (declared
+    #   and unmanaged). Base images have no owner; gated by
+    #   require_scope("snapshots:read"). Any caller with that scope sees every
+    #   image name on the host.
     assert @whitelisted_paths == [
              "/api/health",
              "/api/health/host",
              "/api/health/host/heal",
-             "/api/storage"
+             "/api/storage",
+             "/api/base-images"
            ],
            "Update this test when adding new whitelisted paths"
   end

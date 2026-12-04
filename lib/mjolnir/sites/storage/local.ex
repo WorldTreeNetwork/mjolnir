@@ -24,17 +24,25 @@ defmodule Mjolnir.Sites.Storage.Local do
 
   def put_chunk(bao_hash58, ciphertext, outboard)
       when is_binary(ciphertext) and is_binary(outboard) do
-    with :ok <- verify_bao(bao_hash58, ciphertext),
-         :ok <- write_atomic(Store.chunk_path(bao_hash58), ciphertext),
-         :ok <- maybe_write_outboard(bao_hash58, outboard),
-         :ok <- confirm_stored(bao_hash58, ciphertext, outboard) do
-      :ok
-    else
-      {:error, reason} = err ->
-        _ = File.rm(Store.chunk_path(bao_hash58))
-        _ = File.rm(Store.outboard_path(bao_hash58))
-        _ = reason
-        err
+    # Reject a wrong hash before touching the disk: a failed write to an
+    # existing name must leave the bytes already stored there alone.
+    with :ok <- verify_bao(bao_hash58, ciphertext) do
+      existed? = File.exists?(Store.chunk_path(bao_hash58))
+
+      with :ok <- write_atomic(Store.chunk_path(bao_hash58), ciphertext),
+           :ok <- maybe_write_outboard(bao_hash58, outboard),
+           :ok <- confirm_stored(bao_hash58, ciphertext, outboard) do
+        :ok
+      else
+        {:error, _reason} = err ->
+          # Remove only what this call created.
+          unless existed? do
+            _ = File.rm(Store.chunk_path(bao_hash58))
+            _ = File.rm(Store.outboard_path(bao_hash58))
+          end
+
+          err
+      end
     end
   end
 
@@ -106,11 +114,9 @@ defmodule Mjolnir.Sites.Storage.Local do
     end
   end
 
-  defp confirm_outboard(bao_hash58, <<>>) do
-    if File.exists?(Store.outboard_path(bao_hash58)),
-      do: {:error, :stored_outboard_mismatch},
-      else: :ok
-  end
+  # No outboard supplied: an outboard kept from an earlier put of the same
+  # content stays as it is.
+  defp confirm_outboard(_bao_hash58, <<>>), do: :ok
 
   defp confirm_outboard(bao_hash58, outboard) do
     case File.read(Store.outboard_path(bao_hash58)) do
