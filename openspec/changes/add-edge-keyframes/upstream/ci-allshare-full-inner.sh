@@ -1,7 +1,13 @@
 #!/bin/bash
 # One strict just ci --all. Host enforces the 7200s deadline.
 # Does not set ALLOW_HOST_TOOLCHAIN and does not skip checks.
-exec >> /nix/ci-allshare-full.log 2>&1
+LOG=${FULL_LOG:?FULL_LOG is required}
+case "$LOG" in
+  /nix/ci-allshare-full-r2.log) ;;
+  *) echo "refusing log path $LOG" >&2; exit 2 ;;
+esac
+test ! -e /nix/ci-allshare-full.log || echo "PRESERVED ci-allshare-full.log"
+exec >> "$LOG" 2>&1
 set -eu
 echo "FULL_START $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 test ! -e /nix/ci-r4.log || echo "PRESERVED ci-r4.log"
@@ -21,11 +27,10 @@ test -x "$HOME/.nix-profile/bin/nix"
 # shellcheck disable=SC1091
 . "$HOME/.nix-profile/etc/profile.d/nix.sh"
 export PATH="/usr/bin:/bin:$HOME/.nix-profile/bin:$PATH"
-# Leave the historical /nix/src tree alone.
-rm -rf /nix/allshare-full-src
-mkdir -p /nix/allshare-full-src
-cp -a --no-preserve=ownership /moq/. /nix/allshare-full-src/
-cd /nix/allshare-full-src
+# Leave the historical /nix/src tree and the interrupted r1 tree alone.
+mkdir -p /nix/allshare-full-r2-src
+cp -a --no-preserve=ownership /moq/. /nix/allshare-full-r2-src/
+cd /nix/allshare-full-r2-src
 echo "NIX $(nix --version)"
 echo "HEAD $(git rev-parse HEAD)"
 echo "COMMIT_TREE $(git rev-parse 'HEAD^{tree}')"
