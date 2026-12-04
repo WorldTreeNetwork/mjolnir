@@ -267,10 +267,18 @@ defmodule Mjolnir.ReconcileTest do
       id = Mjolnir.VmId.generate()
       {:ok, _} = Registry.register(Mjolnir.VMRegistry, id, nil)
       old = Application.fetch_env!(:mjolnir, :socket_dir)
-      Application.put_env(:mjolnir, :socket_dir, ctx.btrfs_root)
-      on_exit(fn -> Application.put_env(:mjolnir, :socket_dir, old) end)
+      # A Unix socket path must fit SUN_LEN (104 bytes on macOS). The per-test
+      # tmp dir under /var/folders is already too long once the id is appended.
+      socket_dir = Path.join("/tmp", "mjr-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(socket_dir)
+      Application.put_env(:mjolnir, :socket_dir, socket_dir)
 
-      path = Mjolnir.VirtioFS.socket_path(ctx.btrfs_root, id)
+      on_exit(fn ->
+        Application.put_env(:mjolnir, :socket_dir, old)
+        File.rm_rf!(socket_dir)
+      end)
+
+      path = Mjolnir.VirtioFS.socket_path(socket_dir, id)
       {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ifaddr: {:local, path}])
 
       assert :ok = Reconcile.run()

@@ -367,7 +367,10 @@ mod guest_contract_tests {
 
     #[tokio::test]
     async fn live_retry_keeps_attempt_and_starts_only_one_worker() {
-        let dir = std::env::temp_dir().join(format!("aie-guest-{}", Uuid::new_v4()));
+        // Keep the name short: the socket inside it must fit SUN_LEN (104 bytes on
+        // macOS, where the temp dir alone is about 50).
+        let short = Uuid::new_v4().simple().to_string();
+        let dir = std::env::temp_dir().join(format!("aie-{}", &short[..8]));
         std::fs::create_dir_all(&dir).unwrap();
         std::env::set_var("AIE_OCCUPANCY_DIR", &dir);
         let beam = TcpListener::bind("127.0.0.1:0").await.unwrap();
