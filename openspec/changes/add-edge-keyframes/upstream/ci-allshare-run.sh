@@ -31,7 +31,9 @@ verify_hashes() {
   require_file_hash "$HERE/0003-narrow-modules-cer-overlay.patch" \
     b8d628b9b7f3ad987b02e61f449ea83fcfbf0e9ab1ceeef3d0ce1571a93b3bde
   require_file_hash "$HERE/0005-nix-store-inode-handles.patch" \
-    c4b9cd2c4c6bb4dda13959341a69487614d7c80ebbebdb7deb48587e91b1a2a2
+    c251e2bf59a0b445ec61c327d6c5ab287787beeee09145116cbadfaeba3f1e9c
+  require_file_hash "$HERE/0006-worklet-bind-ipv4.patch" \
+    e7dc637f49a6e88c7688f51d08eeac241e6a6be33e3b0d9c7b1442b053d71ac5
   require_file_hash "$HERE/nix/virtiofsd-nix-store-handles.patch" \
     8d7aa64a61b872d20ce35fd5c2f8fb28e4449efa62ba4890f384cdc3db3d675b
   require_file_hash "$HERE/nix/nixpkgs-inode-handles.nix" \
@@ -67,6 +69,7 @@ stage_tree() {
   cp -a "$MOQ_BASE"/. "$STAGED"/
   patch --fuzz=0 -p1 -d "$STAGED" < "$HERE/0003-narrow-modules-cer-overlay.patch"
   patch --fuzz=0 -p1 -d "$STAGED" < "$HERE/0005-nix-store-inode-handles.patch"
+  patch --fuzz=0 -p1 -d "$STAGED" < "$HERE/0006-worklet-bind-ipv4.patch"
   if [[ "$(sha "$STAGED/flake.lock")" != "$LOCK_SHA" ]]; then
     echo "patch moved flake.lock" >&2
     return 1
@@ -75,7 +78,8 @@ stage_tree() {
     flake.nix \
     nix/aggregate-modules-cer.nix \
     nix/nixpkgs-inode-handles.nix \
-    nix/virtiofsd-nix-store-handles.patch
+    nix/virtiofsd-nix-store-handles.patch \
+    js/common/worklet.test.ts
   require_file_hash "$STAGED/nix/virtiofsd-nix-store-handles.patch" \
     8d7aa64a61b872d20ce35fd5c2f8fb28e4449efa62ba4890f384cdc3db3d675b
 }

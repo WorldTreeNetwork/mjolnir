@@ -48,9 +48,10 @@ mkdir -p "$STAGED"
 cp -a "$BASE"/. "$STAGED"/
 patch --fuzz=0 -p1 -d "$STAGED" < "$HERE/0003-narrow-modules-cer-overlay.patch"
 patch --fuzz=0 -p1 -d "$STAGED" < "$HERE/0005-nix-store-inode-handles.patch"
+patch --fuzz=0 -p1 -d "$STAGED" < "$HERE/0006-worklet-bind-ipv4.patch"
 lock=$(sha256sum "$STAGED/flake.lock" | awk '{print $1}')
 test "$lock" = "$LOCK"
-git -C "$STAGED" add -- flake.nix nix/aggregate-modules-cer.nix nix/nixpkgs-inode-handles.nix nix/virtiofsd-nix-store-handles.patch
+git -C "$STAGED" add -- flake.nix nix/aggregate-modules-cer.nix nix/nixpkgs-inode-handles.nix nix/virtiofsd-nix-store-handles.patch js/common/worklet.test.ts
 {
   echo "RECORDED $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "FAILED_PRECONDITION host test -d /tmp/moq-nix-store/home/.nix-profile; symlink target /nix/var/nix/profiles/per-user/root/profile is not a host path"
@@ -59,6 +60,7 @@ git -C "$STAGED" add -- flake.nix nix/aggregate-modules-cer.nix nix/nixpkgs-inod
   echo "INDEX_TREE $(git -C "$STAGED" write-tree)"
   echo "LOCK $lock"
   sha256sum "$HERE/0003-narrow-modules-cer-overlay.patch" "$HERE/0005-nix-store-inode-handles.patch" \
+    "$HERE/0006-worklet-bind-ipv4.patch" \
     "$HERE/nix/virtiofsd-nix-store-handles.patch" "$HERE/nix/nixpkgs-inode-handles.nix" \
     "$SECCOMP" "$HERE/ci-full-preflight.sh"
 } | tee "$STORE/ci-allshare-full-r2-identity.txt"
