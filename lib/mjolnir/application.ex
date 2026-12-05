@@ -39,6 +39,8 @@ defmodule Mjolnir.Application do
             restart: :temporary
           },
 
+          Mjolnir.Network.TapPool,
+
           # Registry for VM processes
           {Registry, keys: :unique, name: Mjolnir.VMRegistry},
 

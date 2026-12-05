@@ -70,6 +70,10 @@ if System.get_env("MJOLNIR_AUTH_BYPASS_LOCALHOST") == "true" do
 end
 
 if config_env() == :prod do
+  size = String.to_integer(System.get_env("MJOLNIR_TAP_POOL_SIZE", "4"))
+  unless size in 0..64, do: raise("MJOLNIR_TAP_POOL_SIZE must be in 0..64")
+  config :mjolnir, :tap_pool_size, size
+
   config :mjolnir,
     operator_socket: System.get_env("MJOLNIR_OPERATOR_SOCKET", "/run/mjolnir/operator.sock"),
     aie_admit_socket: System.get_env("MJOLNIR_AIE_ADMIT_SOCKET", "/run/mjolnir/aie-admit.sock")

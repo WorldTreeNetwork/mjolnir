@@ -58,26 +58,53 @@ defmodule Mjolnir.Network do
     guest_ip = allocate_ip(vm_id)
     guest_mac = generate_mac(vm_id)
 
-    with :ok <- create_tap_device(tap_name),
-         :ok <- bring_tap_up(tap_name),
-         :ok <- enable_proxy_arp(tap_name),
-         :ok <- add_route(guest_ip, tap_name) do
-      Logger.info("Created TAP #{tap_name} for VM #{short_id(vm_id)} with IP #{guest_ip}")
-
-      {:ok,
-       %{
-         tap_name: tap_name,
-         guest_ip: guest_ip,
-         guest_mac: guest_mac
-       }}
-    else
-      {:error, reason} = err ->
-        Logger.error("Failed to create TAP for #{vm_id}: #{inspect(reason)}")
-        # Attempt cleanup
-        _ = delete_tap(tap_name, guest_ip)
-        err
+    with :ok <- acquire_tap(tap_name),
+         :ok <- configure_owned_tap(tap_name, fn -> add_route(guest_ip, tap_name) end) do
+      {:ok, %{tap_name: tap_name, guest_ip: guest_ip, guest_mac: guest_mac}}
     end
   end
+
+  defp acquire_tap(name) do
+    if Mjolnir.Network.TapPool.checkout(name) do
+      :ok
+    else
+      with :ok <- create_tap_device(name) do
+        configure_owned_tap(name, fn ->
+          with :ok <- bring_tap_up(name), do: enable_proxy_arp(name)
+        end)
+      end
+    end
+  end
+
+  # Only the caller that created or renamed the link may roll it back.
+  # Removing that link also removes routes attached to it.
+  defp configure_owned_tap(name, configure) do
+    case configure.() do
+      :ok ->
+        :ok
+
+      {:error, _} = error ->
+        discard_tap(name)
+        error
+    end
+  end
+
+  @doc false
+  def prepare_idle_tap(staging, idle) do
+    with :ok <- create_tap_device(staging) do
+      configure_owned_tap(staging, fn ->
+        with :ok <- enable_proxy_arp(staging),
+             do: run_cmd("ip", ["link", "set", "dev", staging, "name", idle])
+      end)
+    end
+  end
+
+  @doc false
+  def claim_idle_tap(idle, name),
+    do: run_cmd("ip", ["link", "set", "dev", idle, "name", name, "up"])
+
+  @doc false
+  def discard_tap(name), do: run_cmd("ip", ["link", "del", "dev", name])
 
   @doc "Read the existing TAP route during live adoption; never changes networking."
   def recover_tap(vm_id) do
@@ -690,12 +717,29 @@ defmodule Mjolnir.Network do
   end
 
   defp run_cmd(cmd, args) do
-    case System.cmd("sudo", ["-n", cmd | args], stderr_to_stdout: true) do
+    # The production controller runs as root. Starting sudo for each netlink
+    # operation dominated TAP setup on the development host.
+    {bin, argv} =
+      if effective_root?() do
+        {cmd, args}
+      else
+        {"sudo", ["-n", cmd | args]}
+      end
+
+    case System.cmd(bin, argv, stderr_to_stdout: true) do
       {_output, 0} ->
         :ok
 
       {output, code} ->
         {:error, {:cmd_failed, cmd, args, code, output}}
+    end
+  end
+
+  defp effective_root? do
+    with {:ok, status} <- File.read("/proc/self/status") do
+      Regex.match?(~r/^Uid:\s+\d+\s+0\s/m, status)
+    else
+      _ -> false
     end
   end
 end
