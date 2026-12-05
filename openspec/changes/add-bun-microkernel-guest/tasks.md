@@ -22,3 +22,8 @@
 - [ ] Tests: catalog kind resolution; manifest, target and spawn parsing and refusals; builder packing, pinning and reuse; boot command line; secrets file lifecycle; readiness; Linux deploys and spawns unchanged
 - [ ] Acceptance on Mjolnir host hardware: `bun-microkernel/examples/deploy-hello/test.sh deploy bun-microkernel` passes with and without `CHECK_SECRET=1`, and the same app reached through `mj spawn --base bun-microkernel`; transcript in `evidence/`
 - [ ] Docs: a "Bun microkernel" section in the deploy docs, with the option table and the app constraints (single bundled entry, no shell, no exec, no persistent writes, glibc-only native code)
+
+## Architecture review before implementation
+
+- [ ] Resolve the catalog exception, build-cache hit behavior, input validation and restart/secrets contracts in the [architecture review](reviews/2026-12-05-advise.md) (mjolnir-yzgm).
+- [ ] Fresh advise after preparation.
