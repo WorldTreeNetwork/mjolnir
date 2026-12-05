@@ -103,7 +103,7 @@ marker=$MARKER
 released=$RELEASED
 # shellcheck disable=SC1091
 . \"$HERE/ci-deadline-guard.sh\"
-while [[ \$(docker inspect -f '{{.State.Running}}' \"\$cid\" 2>/dev/null || echo false) == true ]]; do
+while [[ \$(deadline_keep_waiting \"\$(docker inspect -f '{{.State.Running}}' \"\$cid\" 2>/dev/null || true)\") == wait ]]; do
   if [[ \$(deadline_decision \"\$utc_deadline\" \"\$boot_deadline\") == stop ]]; then
     docker kill \"\$cid\" >/dev/null 2>&1 || true
     break

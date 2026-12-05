@@ -1,7 +1,7 @@
 diff --git a/flake.nix b/flake.nix
 --- a/flake.nix
 +++ b/flake.nix
-@@ -75,7 +75,12 @@
+@@ -75,7 +75,15 @@
      // eachSupportedSystem (
        system:
        let
@@ -10,7 +10,10 @@ diff --git a/flake.nix b/flake.nix
 +          inherit system;
 +          overlays = [ (import rust-overlay) ];
 +        };
-+        nixpkgsHandles = import ./nix/nixpkgs-inode-handles.nix { bootPkgs = pkgsBoot; inherit nixpkgs; };
++        nixpkgsHandles = import ./nix/nixpkgs-inode-handles.nix {
++          bootPkgs = pkgsBoot;
++          inherit nixpkgs;
++        };
 +        pkgs = import "${nixpkgsHandles}" {
            inherit system;
            overlays = [

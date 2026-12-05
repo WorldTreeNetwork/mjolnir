@@ -17,6 +17,11 @@ DEADLINE_NOW_EPOCH=1000 DEADLINE_BOOT_EPOCH=7300
 [[ $(deadline_decision 8200 7300) == stop ]] || fail "boottime past deadline should stop"
 unset DEADLINE_NOW_EPOCH DEADLINE_BOOT_EPOCH
 
+[[ $(deadline_keep_waiting true) == wait ]] || fail "running container should wait"
+[[ $(deadline_keep_waiting false) == stop ]] || fail "exited container must stop"
+[[ $(deadline_keep_waiting "") == stop ]] || fail "missing inspect must stop"
+[[ $(deadline_keep_waiting true) != stop ]] || fail "true is not stop"
+
 owned=$(mktemp)
 other=$(mktemp)
 rm -f "$owned" "$other"

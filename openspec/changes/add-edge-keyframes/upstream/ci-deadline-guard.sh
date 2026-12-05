@@ -21,6 +21,15 @@ deadline_boot_epoch() {
   fi
 }
 
+# An exited container still exists. Only State.Running == true keeps the waiter.
+deadline_keep_waiting() {
+  if [[ "${1:-}" == true ]]; then
+    printf 'wait\n'
+  else
+    printf 'stop\n'
+  fi
+}
+
 # Echo "stop" or "wait". Arguments: utc_deadline boot_deadline
 deadline_decision() {
   local utc_deadline="$1" boot_deadline="$2"
