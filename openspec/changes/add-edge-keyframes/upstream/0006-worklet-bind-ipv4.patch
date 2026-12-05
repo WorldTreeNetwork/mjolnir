@@ -2,7 +2,6 @@ diff --git a/js/common/worklet.test.ts b/js/common/worklet.test.ts
 --- a/js/common/worklet.test.ts
 +++ b/js/common/worklet.test.ts
 @@ -76,7 +76,7 @@
- 			logLevel: "silent",
  			root: dir,
  			base: "/app/",
  			plugins: [worklet()],

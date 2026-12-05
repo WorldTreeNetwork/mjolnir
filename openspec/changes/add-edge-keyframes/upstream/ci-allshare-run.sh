@@ -33,7 +33,7 @@ verify_hashes() {
   require_file_hash "$HERE/0005-nix-store-inode-handles.patch" \
     c251e2bf59a0b445ec61c327d6c5ab287787beeee09145116cbadfaeba3f1e9c
   require_file_hash "$HERE/0006-worklet-bind-ipv4.patch" \
-    e7dc637f49a6e88c7688f51d08eeac241e6a6be33e3b0d9c7b1442b053d71ac5
+    84846d34b8d7f1e539da09a52aea5edf628482a09119c038f0802b6c5c871fbf
   require_file_hash "$HERE/nix/virtiofsd-nix-store-handles.patch" \
     8d7aa64a61b872d20ce35fd5c2f8fb28e4449efa62ba4890f384cdc3db3d675b
   require_file_hash "$HERE/nix/nixpkgs-inode-handles.nix" \
