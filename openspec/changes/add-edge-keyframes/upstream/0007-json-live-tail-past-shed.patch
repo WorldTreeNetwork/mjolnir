@@ -1,89 +1,177 @@
 diff --git a/js/net/src/group.ts b/js/net/src/group.ts
 --- a/js/net/src/group.ts
 +++ b/js/net/src/group.ts
-@@ -31,6 +31,7 @@
+@@ -27,7 +27,9 @@
+ import {
+ 	type Expiry,
+ 	type GroupRecover,
++	checkTailBytes,
+ 	hooks,
++	PRODUCTION_TAIL_BYTES,
  	type ReadGroupFrame,
  	type RecoverCause,
  	type Replacement,
-+	tailBudget,
- } from "./internal.ts";
- import { Queue } from "./queue.ts";
- import { rescaleIn } from "./rescale.ts";
-@@ -40,7 +41,7 @@
+@@ -40,7 +42,7 @@
  import { MAX_FRAME_BYTES } from "./util/limits.ts";
  
  // A live tail budget, including a conservative charge for each frame's object and queue slot.
 -const TAIL_BYTES = 32 * 1024 * 1024;
-+// The number is `tailBudget()` so a test can narrow it. Production leaves it at 32 MiB.
++// Each group carries its own live-tail budget. Production leaves the constant; a test may narrow one group.
  const FRAME_BYTES = 256;
  
  function frameBytes(frame: Frame): number {
-@@ -398,7 +399,7 @@
+@@ -114,6 +116,8 @@
+ 	offset = 0;
+ 
+ 	cacheBytes = 0;
++	// This copy's live-tail budget. Unconfigured groups stay at the production constant.
++	tailBytes = PRODUCTION_TAIL_BYTES;
+ 	// The source copy's access record in its track's cache, while cached. A mirror shares its
+ 	// source's, so its reads count as accesses.
+ 	charge?: Charge;
+@@ -370,6 +374,14 @@
+ 		hooks.groupUnplacedFrom = (group) => (group.#state.closed.peek() === null ? undefined : group.#highest());
+ 		hooks.groupWrites = (group) => group.#state.total;
+ 		hooks.groupHeadless = (group) => group.#state.index > 0 || headShed(group.#state.frames.peek().first);
++		hooks.stampGroupTail = (group, bytes) => {
++			const budget = checkTailBytes(bytes);
++			const state = group.#state;
++			if (state.total.peek() !== 0 || state.closed.peek() !== undefined || group.#mirrors?.size) {
++				throw new Error("group already started");
++			}
++			state.tailBytes = budget;
++		};
+ 		hooks.holdGroup = (group) => {
+ 			group.#holds++;
+ 			let held = true;
+@@ -398,7 +410,7 @@
  				// chain of takeovers cannot grow a stalled reader's buffer: past the tail, it is behind it.
  				let unread = 0;
  				for (const frame of mirror.frames.peek()) unread += frameBytes(frame);
 -				if (unread > TAIL_BYTES) {
-+				if (unread > tailBudget()) {
++				if (unread > state.tailBytes) {
  					mirror.frames.set(new Queue());
  					mirror.cacheBytes = 0;
  					mirror.flate = undefined;
-@@ -771,7 +772,7 @@
+@@ -771,7 +783,7 @@
  		const state = this.#state;
  		const frames = state.frames.peek();
  		const bytes = state.cacheBytes;
 -		while (state.cacheBytes > TAIL_BYTES) {
-+		while (state.cacheBytes > tailBudget()) {
++		while (state.cacheBytes > state.tailBytes) {
  			const front = frames.first;
  			if (!front) break;
  			// A chunked front frame sheds its sealed segments first, keeping only its newest.
-
 diff --git a/js/net/src/internal.ts b/js/net/src/internal.ts
 --- a/js/net/src/internal.ts
 +++ b/js/net/src/internal.ts
-@@ -2427,3 +2427,30 @@
- 	if (identity !== undefined && Identity.isMinted(identity)) return 0n;
- 	return spreadHash(path, identity ? Identity.text(identity) : "");
+@@ -903,6 +903,27 @@
+ 	return end.group + (end.frame === 0 ? 0n : 1n);
  }
-+
-+/** Production live-tail budget: 32 MiB, including each frame's bookkeeping. */
+ 
++/** Production live-tail budget, including each frame's bookkeeping. Every unconfigured group uses this. */
 +export const PRODUCTION_TAIL_BYTES = 32 * 1024 * 1024;
++const MINIMUM_TAIL_BYTES = 1024;
 +
-+const MINIMUM_TEST_TAIL = 1024;
-+
-+let tailBytes = PRODUCTION_TAIL_BYTES;
-+
-+/// The budget `#trim` and a takeover read. Production never changes it.
-+export function tailBudget(): number {
-+	return tailBytes;
++/** A test may only narrow a tail. The number belongs to one group or one track, never a process default. */
++export function checkTailBytes(next: number): number {
++	if (!Number.isInteger(next) || next < MINIMUM_TAIL_BYTES || next > PRODUCTION_TAIL_BYTES) {
++		throw new RangeError(`tail budget ${next}`);
++	}
++	return next;
 +}
 +
 +/**
-+ * Narrow the budget for one test. `next` cannot exceed the production budget.
-+ * The returned function restores whatever was current. Not part of the package entrypoint.
++ * Give one track the tail its later groups copy at creation. Refuses a track that already holds a
++ * group, so a running group cannot change budget under its readers. There is no restore: closing
++ * the track does not change any other track.
 + */
-+export function testingTailBytes(next: number): () => void {
-+	if (!Number.isInteger(next) || next < MINIMUM_TEST_TAIL || next > PRODUCTION_TAIL_BYTES) {
-+		throw new RangeError(`tail budget ${next}`);
-+	}
-+	const previous = tailBytes;
-+	tailBytes = next;
-+	return () => {
-+		tailBytes = previous;
-+	};
++export function bindTrackTail(track: Producer, bytes: number): void {
++	hooks.bindTrackTail(track, checkTailBytes(bytes));
 +}
-
++
+ /** Hooks assigned in static blocks by the owning class. */
+ export const hooks: {
+ 	/** Make a request for an unanswered datagram track. */
+@@ -1625,6 +1646,10 @@
+ 	 * Fails those `next` cannot serve. Assigned by `group.ts`.
+ 	 */
+ 	succeedGroup: (next: GroupProducer, failed: GroupProducer) => void;
++	/** Copy `bytes` onto this group before it starts. Assigned by `group.ts`. */
++	stampGroupTail: (group: GroupProducer, bytes: number) => void;
++	/** Set the tail groups this track creates will copy. Assigned by `track.ts`. */
++	bindTrackTail: (producer: Producer, bytes: number) => void;
+ 	/** Read a payload chunk, releasing its wait when the output stream closes. */
+ 	readFrameChunk: (frame: FrameConsumer, closed: Promise<void>) => Promise<Uint8Array | undefined>;
+ 	/**
+@@ -2066,6 +2091,12 @@
+ 	succeedGroup: () => {
+ 		throw new Error("group.ts not loaded");
+ 	},
++	stampGroupTail: () => {
++		throw new Error("group.ts not loaded");
++	},
++	bindTrackTail: () => {
++		throw new Error("track.ts not loaded");
++	},
+ 	holdGroup: () => {
+ 		throw new Error("group.ts not loaded");
+ 	},
+diff --git a/js/net/src/track.ts b/js/net/src/track.ts
+--- a/js/net/src/track.ts
++++ b/js/net/src/track.ts
+@@ -35,7 +35,9 @@
+ 	groupBounds,
+ 	type Held,
+ 	type Hole,
++	checkTailBytes,
+ 	hooks,
++	PRODUCTION_TAIL_BYTES,
+ 	insertDrop,
+ 	insertDrops,
+ 	insertRun,
+@@ -1574,6 +1576,8 @@
+ 	// A metadata copy, whose groups hold each frame's header alone: a broadcast entry apart from
+ 	// the payload copy, which no payload reader is ever handed. Fixed before any group.
+ 	#meta = false;
++	// Copied onto each group this track creates. The default is the production constant.
++	#tailBytes = PRODUCTION_TAIL_BYTES;
+ 
+ 	constructor(name: string) {
+ 		checkName(name);
+@@ -1732,6 +1736,10 @@
+ 				throw new Error("track already caches groups");
+ 			producer.#account = producer.#openAccount(pool);
+ 		};
++		hooks.bindTrackTail = (producer, bytes) => {
++			if (producer.#cache.size > 0 || producer.#received > 0n) throw new Error("track already holds groups");
++			producer.#tailBytes = checkTailBytes(bytes);
++		};
+ 		hooks.metaTrack = (producer) => {
+ 			if (producer.#cache.size > 0 || producer.#received > 0n) throw new Error("track already holds groups");
+ 			producer.#meta = true;
+@@ -2908,6 +2916,7 @@
+ 	// A new group of this track: a metadata copy's holds each frame's header alone.
+ 	#newGroup(key: bigint): GroupProducer {
+ 		const group = new GroupProducer(key);
++		hooks.stampGroupTail(group, this.#tailBytes);
+ 		if (this.#meta) hooks.metaGroup(group);
+ 		return group;
+ 	}
 diff --git a/js/json/src/stream/stream.test.ts b/js/json/src/stream/stream.test.ts
 --- a/js/json/src/stream/stream.test.ts
 +++ b/js/json/src/stream/stream.test.ts
-@@ -2,6 +2,7 @@
- import { StreamCode, Time, Track } from "@moq/net";
+@@ -1,7 +1,8 @@
+ import { beforeEach, expect, spyOn, test } from "bun:test";
+-import { StreamCode, Time, Track } from "@moq/net";
++import { Group, StreamCode, Time, Track } from "@moq/net";
  import * as z from "zod/mini";
  import { key, resetKeys } from "../key.test-util.ts";
-+import { testingTailBytes } from "../../../net/src/internal.ts";
++import { bindTrackTail, hooks } from "../../../net/src/internal.ts";
  import { Consumer, Producer, Rolled } from "./index.ts";
  
  beforeEach(resetKeys);
-@@ -238,15 +239,26 @@
+@@ -238,15 +239,25 @@
  		expect(records.at(-1)).toBe(8999);
  	});
  
@@ -94,8 +182,7 @@ diff --git a/js/json/src/stream/stream.test.ts b/js/json/src/stream/stream.test.
  		const fast = new Consumer<{ n: number; pad: string }>({ track: track.subscribe() });
  		const slow = new Consumer<Rec>({ track: track.subscribe() });
 +		// One crossing of the real 32 MiB budget. These 1 MiB records first shed at
-+		// 32, so 28 still serves the start and 36 has shed it. That is not several
-+		// full replacements; the narrowed-budget test below does those.
++		// 32, so 28 still serves the start and 36 has shed it.
  		const pad = "x".repeat(1024 * 1024);
 -		for (let n = 0; n < 100; n++) {
 +		for (let n = 0; n < 36; n++) {
@@ -113,47 +200,134 @@ diff --git a/js/json/src/stream/stream.test.ts b/js/json/src/stream/stream.test.
  		}
  		await expect(slow.next()).rejects.toMatchObject({ code: StreamCode.Evicted });
  		const late = new Consumer<Rec>({ track: track.subscribe() });
-@@ -256,6 +268,44 @@
+@@ -256,6 +267,131 @@
  	});
  }
  
-+// 48 records of 1 KiB on an 8 KiB budget replace that tail several times.
-+// The same records on the production 32 MiB budget still start at record 0,
-+// so an Evicted result here is the shed, not a broken append.
++// 48 records of 1 KiB. On an 8 KiB or 4 KiB budget they replace that tail several times.
++// The same records on an unconfigured track still start at record 0.
 +const TURN_RECORDS = 48;
 +const TURN_PAD = "y".repeat(1024);
 +
++function opened(compress: boolean, name: string, budget?: number): Track.Producer {
++	const track = new Track.Producer(name).accept({ compression: compress ? "deflate" : "none" });
++	if (budget !== undefined) bindTrackTail(track, budget);
++	return track;
++}
++
++async function turnover(track: Track.Producer): Promise<Producer<{ n: number; pad: string }>> {
++	const producer = new Producer<{ n: number; pad: string }>({ track });
++	const fast = new Consumer<{ n: number; pad: string }>({ track: track.subscribe() });
++	const slow = new Consumer<Rec>({ track: track.subscribe() });
++	for (let n = 0; n < TURN_RECORDS; n++) {
++		producer.append({ n, pad: TURN_PAD }, key());
++		expect((await fast.next())?.value).toEqual({ n, pad: TURN_PAD });
++	}
++	await expect(slow.next()).rejects.toMatchObject({ code: StreamCode.Evicted });
++	const late = new Consumer<Rec>({ track: track.subscribe() });
++	await expect(late.next()).rejects.toMatchObject({ code: StreamCode.Evicted });
++	return producer;
++}
++
++async function stillStartsAtZero(track: Track.Producer): Promise<void> {
++	const producer = new Producer<{ n: number; pad: string }>({ track });
++	const slow = new Consumer<{ n: number; pad: string }>({ track: track.subscribe() });
++	for (let n = 0; n < TURN_RECORDS; n++) producer.append({ n, pad: TURN_PAD }, key());
++	expect((await slow.next())?.value).toEqual({ n: 0, pad: TURN_PAD });
++	producer.finish();
++}
++
 +for (const compress of [false, true]) {
-+	test(`several complete tails turn over on a narrowed budget (compress=${compress})`, async () => {
-+		const restore = testingTailBytes(8 * 1024);
-+		try {
-+			const track = new Track.Producer("test").accept({ compression: compress ? "deflate" : "none" });
-+			const producer = new Producer<{ n: number; pad: string }>({ track });
-+			const fast = new Consumer<{ n: number; pad: string }>({ track: track.subscribe() });
-+			const slow = new Consumer<Rec>({ track: track.subscribe() });
-+			for (let n = 0; n < TURN_RECORDS; n++) {
-+				producer.append({ n, pad: TURN_PAD }, key());
-+				expect((await fast.next())?.value).toEqual({ n, pad: TURN_PAD });
-+			}
-+			await expect(slow.next()).rejects.toMatchObject({ code: StreamCode.Evicted });
-+			const late = new Consumer<Rec>({ track: track.subscribe() });
-+			await expect(late.next()).rejects.toMatchObject({ code: StreamCode.Evicted });
-+			producer.finish();
-+			expect(await fast.next()).toBeUndefined();
-+		} finally {
-+			restore();
-+		}
++	test(`several complete tails turn over on one track's budget (compress=${compress})`, async () => {
++		const producer = await turnover(opened(compress, "narrow", 8 * 1024));
++		producer.finish();
++		expect(await stillStartsAtZero(opened(compress, "plain"))).toBeUndefined();
 +	});
 +
-+	test(`the production budget still delivers the first small record (compress=${compress})`, async () => {
-+		const track = new Track.Producer("test").accept({ compression: compress ? "deflate" : "none" });
-+		const producer = new Producer<{ n: number; pad: string }>({ track });
-+		const slow = new Consumer<{ n: number; pad: string }>({ track: track.subscribe() });
-+		for (let n = 0; n < TURN_RECORDS; n++) producer.append({ n, pad: TURN_PAD }, key());
-+		expect((await slow.next())?.value).toEqual({ n: 0, pad: TURN_PAD });
-+		producer.finish();
++	test(`overlapping fixtures stay independent (compress=${compress}, tighter created first)`, async () => {
++		const older = opened(compress, "older");
++		const olderProducer = new Producer<{ n: number; pad: string }>({ track: older });
++		const olderSlow = new Consumer<{ n: number; pad: string }>({ track: older.subscribe() });
++		for (let n = 0; n < TURN_RECORDS; n++) olderProducer.append({ n, pad: TURN_PAD }, key());
++
++		const tighter = opened(compress, "tighter", 4 * 1024);
++		const narrow = opened(compress, "narrow", 8 * 1024);
++		const born = opened(compress, "born");
++		const tighterProducer = await turnover(tighter);
++		const narrowProducer = await turnover(narrow);
++
++		expect((await olderSlow.next())?.value).toEqual({ n: 0, pad: TURN_PAD });
++		await stillStartsAtZero(born);
++		tighterProducer.finish();
++		const lateNarrow = new Consumer<Rec>({ track: narrow.subscribe() });
++		await expect(lateNarrow.next()).rejects.toMatchObject({ code: StreamCode.Evicted });
++		narrowProducer.finish();
++		olderProducer.finish();
++		await stillStartsAtZero(opened(compress, "after"));
++	});
++
++	test(`overlapping fixtures stay independent (compress=${compress}, narrow created and closed first)`, async () => {
++		const narrow = opened(compress, "narrow", 8 * 1024);
++		const tighter = opened(compress, "tighter", 4 * 1024);
++		const narrowProducer = await turnover(narrow);
++		const tighterProducer = await turnover(tighter);
++		narrowProducer.finish();
++		const lateTighter = new Consumer<Rec>({ track: tighter.subscribe() });
++		await expect(lateTighter.next()).rejects.toMatchObject({ code: StreamCode.Evicted });
++		tighterProducer.finish();
++		await stillStartsAtZero(opened(compress, "after"));
 +	});
 +}
++
++test("a tail cannot rise, and a track that already holds a group keeps the budget it copied", () => {
++	const track = new Track.Producer("bounds").accept({});
++	expect(() => bindTrackTail(track, 32 * 1024 * 1024 + 1)).toThrow(RangeError);
++	expect(() => bindTrackTail(track, 1023)).toThrow(RangeError);
++	expect(() => bindTrackTail(track, 8 * 1024 + 0.5)).toThrow(RangeError);
++	bindTrackTail(track, 8 * 1024);
++	track.createGroup(0n);
++	expect(() => bindTrackTail(track, 4 * 1024)).toThrow("track already holds groups");
++	const other = new Track.Producer("other").accept({});
++	bindTrackTail(other, 4 * 1024);
++	other.createGroup(0n);
++});
++
++test("takeover reads the successor group's tail while another group stays narrow", async () => {
++	const payload = new Uint8Array(800);
++	function held() {
++		const failed = new Group.Producer(0n);
++		const reader = failed.consume();
++		for (let i = 0; i < 4; i++) {
++			failed.writeFrame({ payload, timestamp: Time.Timestamp.unscaled(0n) });
++		}
++		const release = hooks.holdGroup(failed);
++		failed.abort(new Error("lost"));
++		return { failed, reader, release };
++	}
++
++	const parked = new Group.Producer(1n);
++	hooks.stampGroupTail(parked, 1024);
++
++	const wide = held();
++	const wideNext = new Group.Producer(0n);
++	hooks.succeedGroup(wideNext, wide.failed);
++	expect((await wide.reader.readFrame()).payload.byteLength).toBe(800);
++	wide.release();
++
++	const narrow = held();
++	const narrowNext = new Group.Producer(0n);
++	hooks.stampGroupTail(narrowNext, 1024);
++	hooks.succeedGroup(narrowNext, narrow.failed);
++	await expect(narrow.reader.readFrame()).rejects.toMatchObject({ code: StreamCode.Evicted });
++	narrow.release();
++
++	const again = held();
++	const againNext = new Group.Producer(0n);
++	hooks.succeedGroup(againNext, again.failed);
++	expect((await again.reader.readFrame()).payload.byteLength).toBe(800);
++	again.release();
++});
++
 +
  // Mirrors the Rust `stream::Finished` doctest: the log `finish` returns takes no record, at
  // compile time and at run time.
