@@ -1,0 +1,98 @@
+Fresh local controller review, 2026-12-06
+Source: eeccd11c plus receipts 382f0350; no controller source changes.
+Command: elixir -pa '_build/test/lib/*/ebin' /tmp/mjolnir-controller-review.exs
+Exit: 0. Local macOS only; no Mjolnir application startup, cargo, mix build, gateway or host operation.
+Existing compiled dependencies; production controller modules recompiled in memory from source.
+
+SCRIPT
+Code.compiler_options(ignore_module_conflict: true)
+for f <- ["lib/mjolnir/call_page.ex", "lib/mjolnir/api/call_origin_plug.ex", "lib/mjolnir/call_ingress/config.ex", "lib/mjolnir/call_ingress/custody.ex", "lib/mjolnir/call_ingress/plug.ex", "lib/mjolnir/call_ingress.ex", "test/support/call_page_fixture.ex"], do: Code.compile_file(f)
+{:ok, _} = Application.ensure_all_started(:bandit)
+ExUnit.start()
+Code.require_file("test/mjolnir/call_ingress_test.exs")
+defmodule ReviewAuthorityProbe do
+  def init(opts), do: opts
+  def call(conn, opts) do
+    IO.inspect({conn.scheme, conn.host, conn.port, conn.request_path, conn.query_string, conn.req_headers}, label: "OBSERVED_PLUG")
+    Mjolnir.CallIngress.Plug.call(conn, opts)
+  end
+end
+base = "/private/tmp/mjreview-#{System.unique_integer([:positive])}"
+File.mkdir!(base)
+File.chmod!(base, 0o700)
+page = Path.join(base, "page")
+Mjolnir.CallPageFixture.write!(page)
+Application.put_env(:mjolnir, :call_page_dir, page)
+Application.put_env(:mjolnir, :call_relays, "https://relay-a.example.test:443")
+path = Path.join(base, "s.sock")
+{:ok, listener} = Bandit.start_link(plug: {ReviewAuthorityProbe, %{host: "call.example.test", port: 443}}, ip: {:local, path}, port: 0, startup_log: false, http_2_options: [enabled: false])
+for target <- ["/call", "http://call.example.test:80/call", "https://call.example.test:80/call", "http://call.example.test:8443/call"] do
+  {:ok, socket} = :gen_tcp.connect({:local, path}, 0, [:binary, active: false], 1000)
+  :ok = :gen_tcp.send(socket, "GET #{target} HTTP/1.1\r\nhost: call.example.test\r\nconnection: close\r\n\r\n")
+  {:ok, bytes} = :gen_tcp.recv(socket, 0, 2000)
+  IO.inspect({target, hd(String.split(bytes, "\r\n"))}, label: "RAW_RESULT")
+  :gen_tcp.close(socket)
+end
+Supervisor.stop(listener)
+Mjolnir.CallPage.forget(page)
+Application.delete_env(:mjolnir, :call_page_dir)
+Application.delete_env(:mjolnir, :call_relays)
+File.rm_rf!(base)
+
+RAW OUTPUT
+     warning: the variable "len" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     │
+ 122 │         <<body::binary-size(len), tail::binary>> = rest
+     │                             ~
+     │
+     └─ test/mjolnir/call_ingress_test.exs:122:29: Mjolnir.CallIngressTest.parse/2
+
+OBSERVED_PLUG: {:http, "call.example.test", 80, "/call", "",
+ [{"host", "call.example.test"}, {"connection", "close"}]}
+RAW_RESULT: {"/call", "HTTP/1.1 200 OK"}
+OBSERVED_PLUG: {:http, "call.example.test", 80, "/call", "",
+ [{"host", "call.example.test"}, {"connection", "close"}]}
+RAW_RESULT: {"http://call.example.test:80/call", "HTTP/1.1 200 OK"}
+OBSERVED_PLUG: {:http, "call.example.test", 80, "/call", "",
+ [{"host", "call.example.test"}, {"connection", "close"}]}
+RAW_RESULT: {"https://call.example.test:80/call", "HTTP/1.1 200 OK"}
+OBSERVED_PLUG: {:http, "call.example.test", 8443, "/call", "",
+ [{"host", "call.example.test"}, {"connection", "close"}]}
+RAW_RESULT: {"http://call.example.test:8443/call", "HTTP/1.1 404 Not Found"}
+Running ExUnit with seed: 453701, max_cases: 20
+
+..
+11:17:57.472 [error] GenServer #PID<0.576.0> terminating
+** (stop) exited in: GenServer.stop(#PID<0.562.0>, :normal, :infinity)
+    ** (EXIT) no process: the process is not alive or there's no process currently associated with the given name, possibly because its application isn't started
+    (elixir 1.20.4) lib/gen_server.ex:1144: GenServer.stop/3
+    (stdlib 8.1) gen_server.erl:2482: :gen_server.try_terminate/3
+    (stdlib 8.1) gen_server.erl:2733: :gen_server.terminate/9
+    (stdlib 8.1) proc_lib.erl:333: :proc_lib.init_p_do_apply/3
+Process Label: {:thousand_island, :shutdown_listener, {0, Bandit.DelegatingHandler}}
+Last message: {:EXIT, #PID<0.561.0>, :killed}
+State: #PID<0.562.0>
+
+11:17:57.472 [error] GenServer #PID<0.563.0> terminating
+** (stop) killed
+Process Label: {:thousand_island, :acceptor_pool_supervisor, {0, Bandit.DelegatingHandler}}
+Last message: {:EXIT, #PID<0.561.0>, :killed}
+State: {:state, {#PID<0.563.0>, ThousandIsland.AcceptorPoolSupervisor}, :one_for_one, {["acceptor-4", "acceptor-3", "acceptor-2", "acceptor-1"], %{"acceptor-1" => {:child, #PID<0.564.0>, "acceptor-1", {ThousandIsland.AcceptorSupervisor, :start_link, [{#PID<0.561.0>, 1, %ThousandIsland.ServerConfig{port: 0, transport_module: ThousandIsland.Transports.TCP, transport_options: [ip: {:local, "/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mjci-3078/d/c.sock"}], handler_module: Bandit.DelegatingHandler, handler_options: %{opts: %{http: [], http_1: [], http_2: [], websocket: [enabled: false]}, plug: {Mjolnir.CallIngress.Plug, %{port: 443, host: "call.example.test"}}, handler_module: Bandit.InitialHandler, http_1_enabled: true, http_2_enabled: false}, genserver_options: [], supervisor_options: [], num_acceptors: 4, num_listen_sockets: 1, num_connections: 1024, max_connections_retry_count: 5, max_connections_retry_wait: 1000, read_timeout: 15000, handshake_timeout: 5000, shutdown_timeout: 5000, silent_terminate_on_error: false}}]}, :permanent, false, :infinity, :supervisor, [ThousandIsland.AcceptorSupervisor]}, "acceptor-2" => {:child, #PID<0.567.0>, "acceptor-2", {ThousandIsland.AcceptorSupervisor, :start_link, [{#PID<0.561.0>, 2, %ThousandIsland.ServerConfig{port: 0, transport_module: ThousandIsland.Transports.TCP, transport_options: [ip: {:local, "/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mjci-3078/d/c.sock"}], handler_module: Bandit.DelegatingHandler, handler_options: %{opts: %{http: [], http_1: [], http_2: [], websocket: [enabled: false]}, plug: {Mjolnir.CallIngress.Plug, %{port: 443, host: "call.example.test"}}, handler_module: Bandit.InitialHandler, http_1_enabled: true, http_2_enabled: false}, genserver_options: [], supervisor_options: [], num_acceptors: 4, num_listen_sockets: 1, num_connections: 1024, max_connections_retry_count: 5, max_connections_retry_wait: 1000, read_timeout: 15000, handshake_timeout: 5000, shutdown_timeout: 5000, silent_terminate_on_error: false}}]}, :permanent, false, :infinity, :supervisor, [ThousandIsland.AcceptorSupervisor]}, "acceptor-3" => {:child, #PID<0.570.0>, "acceptor-3", {ThousandIsland.AcceptorSupervisor, :start_link, [{#PID<0.561.0>, 3, %ThousandIsland.ServerConfig{port: 0, transport_module: ThousandIsland.Transports.TCP, transport_options: [ip: {:local, "/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mjci-3078/d/c.sock"}], handler_module: Bandit.DelegatingHandler, handler_options: %{opts: %{http: [], http_1: [], http_2: [], websocket: [enabled: false]}, plug: {Mjolnir.CallIngress.Plug, %{port: 443, host: "call.example.test"}}, handler_module: Bandit.InitialHandler, http_1_enabled: true, http_2_enabled: false}, genserver_options: [], supervisor_options: [], num_acceptors: 4, num_listen_sockets: 1, num_connections: 1024, max_connections_retry_count: 5, max_connections_retry_wait: 1000, read_timeout: 15000, handshake_timeout: 5000, shutdown_timeout: 5000, silent_terminate_on_error: false}}]}, :permanent, false, :infinity, :supervisor, [ThousandIsland.AcceptorSupervisor]}, "acceptor-4" => {:child, #PID<0.573.0>, "acceptor-4", {ThousandIsland.AcceptorSupervisor, :start_link, [{#PID<0.561.0>, 4, %ThousandIsland.ServerConfig{port: 0, transport_module: ThousandIsland.Transports.TCP, transport_options: [ip: {:local, "/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/mjci-3078/d/c.sock"}], handler_module: Bandit.DelegatingHandler, handler_options: %{opts: %{http: [], http_1: [], http_2: [], websocket: [enabled: false]}, plug: {Mjolnir.CallIngress.Plug, %{port: 443, host: "call.example.test"}}, handler_module: Bandit.InitialHandler, http_1_enabled: true, http_2_enabled: false}, genserver_options: [], ...}}]}, ...}}}, ...}
+.............
+11:17:57.650 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:17:57.652 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:17:57.652 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+11:17:57.653 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+11:17:57.653 [error] ** (Bandit.HTTPError) Header contains invalid host
+.......
+11:17:57.689 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+11:17:57.690 [error] ** (Bandit.HTTPError) Header contains invalid port
+.........
+Finished in 0.6 seconds (0.3s on load, 0.00s async, 0.2s sync)
+
+Result: 31 passed
