@@ -28,7 +28,7 @@ export type InviteError = "invite_invalid" | "invite_unsupported";
 export interface InviteFields {
   kid: number;
   /** 32 secret bytes. The caller owns them and MUST zero them (credential.ts does, in `finally`). */
-  key: Uint8Array;
+  key: Uint8Array<ArrayBuffer>;
   removedLabels: string[];
   token: string;
   root: string;
@@ -49,7 +49,7 @@ export function b64urlEncode(bytes: Uint8Array): string {
 }
 
 /** Canonical unpadded base64url only: the decoded bytes must re-encode to the identical text. */
-export function b64urlDecode(text: string): Uint8Array | null {
+export function b64urlDecode(text: string): Uint8Array<ArrayBuffer> | null {
   if (!B64URL.test(text) || text.length % 4 === 1) return null;
   let bin: string;
   try {

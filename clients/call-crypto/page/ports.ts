@@ -75,12 +75,12 @@ export interface EncryptLike {
 
 export interface CredentialLike<G> {
   path(semantic: string): Promise<unknown>;
-  produce(): G & { readonly epoch: string };
+  produce(): G;
 }
 
-/** A captured track as the adapter sees it: the core's CaptureTrack plus the platform track. */
-export interface MediaTrack extends CaptureTrack {
-  readonly media: unknown;
+/** A captured track as the adapter sees it: the core's CaptureTrack plus its platform source. */
+export interface MediaTrack<S> extends CaptureTrack {
+  readonly media: S;
 }
 
 /** The MediaStreamTrack subset PlatformTrack uses. */
@@ -92,7 +92,7 @@ export interface TrackSource {
 }
 
 /** A browser capture track: `ended` (incl. the browser's own stop-sharing control) and mute/unmute. */
-export class PlatformTrack<T extends TrackSource> implements MediaTrack {
+export class PlatformTrack<T extends TrackSource> implements MediaTrack<T> {
   readonly media: T;
   constructor(media: T) {
     this.media = media;
@@ -118,43 +118,74 @@ export class PlatformTrack<T extends TrackSource> implements MediaTrack {
   }
 }
 
-export interface HangDeps<O, P, G, In> {
+/**
+ * The concrete types an instantiation binds: page/call-session.ts binds the pinned Hang, bridge and
+ * DOM types (so tsc checks every real constructor against the props passed here); tests bind stubs.
+ */
+export interface HangTypes {
+  /** Origin producer (relay, local plaintext, mirrors). */
+  origin: unknown;
+  /** Broadcast path (Path.Valid). */
+  path: unknown;
+  /** A producing generation. */
+  generation: { readonly epoch: string };
+  /** A connection's consume input. */
+  input: unknown;
+  credential: CredentialLike<this["generation"]>;
+  policy: unknown;
+  broadcast: Disposable;
+  videoCapture: Disposable;
+  audioCapture: Disposable;
+  /** The captured platform track (the core's track media). */
+  source: TrackSource;
+  /** The same track, narrowed to the kind Video.Capture / Audio.Capture accept. */
+  videoSource: unknown;
+  audioSource: unknown;
+  /** What a DecryptBridge connect resolves to (NetBroadcast.Consumer). */
+  consumer: unknown;
+  canvas: unknown;
+}
+
+export interface HangDeps<T extends HangTypes> {
   profile: string;
   kid: number;
   label: string;
-  credential(label: string): CredentialLike<G>;
-  path(s: string): P;
-  origins: { relayOut: O; local: O; mirror: O; selfMirror: O };
-  localPath: P;
-  Broadcast: new (props: { origin: O; enabled: boolean; name: P; stats: boolean; echoPath: undefined }) => Disposable;
-  EncryptBridge: new (o: { local: O; localPath: P; relay: O; path: P; generation: G; report(e: BridgeReport): void }) => EncryptLike;
+  credential(label: string): T["credential"];
+  path(s: string): T["path"];
+  origins: { relayOut: T["origin"]; local: T["origin"]; mirror: T["origin"]; selfMirror: T["origin"] };
+  localPath: T["path"];
+  Broadcast: new (props: { origin: T["origin"]; enabled: boolean; name: T["path"]; stats: boolean; echoPath: undefined }) => T["broadcast"];
+  EncryptBridge: new (o: { local: T["origin"]; localPath: T["path"]; relay: T["origin"]; path: T["path"]; generation: T["generation"]; report(e: BridgeReport): void }) => EncryptLike;
   DecryptBridge: new (o: {
-    policy: unknown;
-    credential: CredentialLike<G>;
-    connect(epoch: string, signal: AbortSignal): Promise<unknown>;
-    local: O;
-    localPath: P;
+    policy: T["policy"];
+    credential: T["credential"];
+    connect(epoch: string, signal: AbortSignal): Promise<T["consumer"] | undefined>;
+    local: T["origin"];
+    localPath: T["path"];
     report(e: BridgeReport): void;
   }) => DecryptLike;
-  InstancePolicy: new (scope: { profile: string; kid: number; label: string; opaque: string }, ownEpoch: string | undefined) => unknown;
+  InstancePolicy: new (scope: { profile: string; kid: number; label: string; opaque: string }, ownEpoch: string | undefined) => T["policy"];
   /** followConnector(input, pathFor) from bridge.ts. */
-  connector(input: In, pathFor: (epoch: string) => P): (epoch: string, signal: AbortSignal) => Promise<unknown>;
-  Player: new (props: { origin: O; name: P; video: { canvas: unknown; backend: "2d" }; audio: { muted: boolean; volume: number } }) => PlayerLike;
-  VideoCapture: new (props: { source: unknown }) => Disposable;
-  VideoEncoder: new (name: string, props: { broadcast: Disposable; capture: Disposable; enabled: boolean; config: { codec: string } }) => EncoderLike;
-  AudioCapture: new (props: { source: unknown }) => Disposable;
-  AudioEncoder: new (name: string, props: { broadcast: Disposable; capture: Disposable; enabled: boolean }) => EncoderLike;
-  canvas(label: string): unknown;
+  connector(input: T["input"], pathFor: (epoch: string) => T["path"]): (epoch: string, signal: AbortSignal) => Promise<T["consumer"] | undefined>;
+  Player: new (props: { origin: T["origin"]; name: T["path"]; video: { canvas: T["canvas"]; backend: "2d" }; audio: { muted: boolean; volume: number } }) => PlayerLike;
+  /** The track as a video / audio capture source, or undefined when its kind differs (refused, never cast). */
+  videoSource(s: T["source"]): T["videoSource"] | undefined;
+  audioSource(s: T["source"]): T["audioSource"] | undefined;
+  VideoCapture: new (props: { source: T["videoSource"] }) => T["videoCapture"];
+  VideoEncoder: new (name: string, props: { broadcast: T["broadcast"]; capture: T["videoCapture"]; enabled: boolean; config: { codec: typeof CALL_VIDEO_CODEC } }) => EncoderLike;
+  AudioCapture: new (props: { source: T["audioSource"] }) => T["audioCapture"];
+  AudioEncoder: new (name: string, props: { broadcast: T["broadcast"]; capture: T["audioCapture"]; enabled: boolean }) => EncoderLike;
+  canvas(label: string): T["canvas"];
   setInterval(fn: () => void, ms: number): unknown;
   clearInterval(h: unknown): void;
 }
 
-export interface FactoryEvents {
+export interface FactoryEvents<C = unknown> {
   peers(labels: { label: string; codec?: string; frames: number }[]): void;
-  remoteCanvas(label: string, canvas: unknown): void;
+  remoteCanvas(label: string, canvas: C | undefined): void;
 }
 
-type Factories<In> = Pick<SessionPorts<In>, "reader" | "publisher" | "video" | "audio">;
+type Factories<T extends HangTypes> = Pick<SessionPorts<T["input"], MediaTrack<T["source"]>>, "reader" | "publisher" | "video" | "audio">;
 
 /** Subscribe to a Signal through the attempt's fence. */
 const watch = <T>(at: Attempt, s: Getter<T>, fn: (v: T) => void) => s.subscribe(at.fence(fn));
@@ -164,17 +195,22 @@ const watchNow = <T>(at: Attempt, s: Getter<T>, fn: (v: T) => void) => {
   f(s.peek());
   return s.subscribe(f);
 };
+/** A track of the wrong kind never reaches a Capture: the attempt fails before anything is allocated. */
+const kinded = <S>(s: S | undefined): S => {
+  if (s === undefined) throw new Error("track_kind");
+  return s;
+};
 /** A resolved config's identity: codec, size and frame rate. Bitrate (grants) is never an input. */
 const configKey = (c: { codec: string; width?: number; height?: number; framerate?: number } | undefined) =>
   c ? `${c.codec}/${c.width ?? 0}x${c.height ?? 0}@${c.framerate ?? 0}` : undefined;
 
-export function hangFactories<O, P, G, In>(d: HangDeps<O, P, G, In>, ev: FactoryEvents): Factories<In> {
+export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEvents<T["canvas"]>): Factories<T> {
   /** The live generation's Broadcast, cleared by the generation's own release. */
-  let broadcast: Disposable | undefined;
+  let broadcast: T["broadcast"] | undefined;
   const remotes = new Map<string, { label: string; frames: number; codec?: string }>();
   const reportPeers = () => ev.peers([...remotes.values()].map((x) => ({ label: x.label, codec: x.codec, frames: x.frames })));
 
-  const reader = async (label: string, input: () => In | undefined, opts: { audio: boolean; ownEpoch?: string }, at: Attempt): Promise<Reader> => {
+  const reader = async (label: string, input: () => T["input"] | undefined, opts: { audio: boolean; ownEpoch?: string }, at: Attempt): Promise<Reader> => {
     const cred = d.credential(label);
     const opaque = String(await cred.path("call"));
     at.check(); // nothing below is allocated for a reader whose attempt ended during derivation
@@ -291,7 +327,7 @@ export function hangFactories<O, P, G, In>(d: HangDeps<O, P, G, In>, ev: Factory
   };
 
   /** Capture, then Encoder: each owned as soon as it exists, so an Encoder throw closes the Capture. */
-  const rendition = (at: Attempt, makeCapture: () => Disposable, makeEncoder: (b: Disposable, c: Disposable) => EncoderLike, codecOf: (cat: { codec?: string; enabled?: boolean } | undefined) => string | undefined): Rendition => {
+  const rendition = <C extends Disposable>(at: Attempt, makeCapture: () => C, makeEncoder: (b: T["broadcast"], c: C) => EncoderLike, codecOf: (cat: { codec?: string; enabled?: boolean } | undefined) => string | undefined): Rendition => {
     const b = broadcast;
     if (!b) throw new Error("no broadcast");
     const capture = makeCapture();
@@ -316,14 +352,14 @@ export function hangFactories<O, P, G, In>(d: HangDeps<O, P, G, In>, ev: Factory
     video: (kind, track, at) =>
       rendition(
         at,
-        () => new d.VideoCapture({ source: (track as MediaTrack).media }),
+        () => new d.VideoCapture({ source: kinded(d.videoSource(track.media)) }),
         (broadcast, capture) => new d.VideoEncoder(kind === "camera" ? "video" : "screen", { broadcast, capture, enabled: true, config: { codec: CALL_VIDEO_CODEC } }),
         (cat) => cat?.codec,
       ),
     audio: (track, at) =>
       rendition(
         at,
-        () => new d.AudioCapture({ source: (track as MediaTrack).media }),
+        () => new d.AudioCapture({ source: kinded(d.audioSource(track.media)) }),
         (broadcast, capture) => new d.AudioEncoder("audio", { broadcast, capture, enabled: true }),
         (cat) => (cat ? (cat.codec ?? "audio") : undefined),
       ),

@@ -7,13 +7,18 @@
 import { composeInvite, parseInvite, type InviteError } from "./invite.ts";
 import type { OwnerMint } from "./owner-token.ts";
 
+/**
+ * The one WebCrypto import the call needs, typed so DOM `SubtleCrypto` satisfies it directly. Key
+ * bytes are `Uint8Array<ArrayBuffer>` (WebCrypto's `BufferSource` excludes SharedArrayBuffer views);
+ * every key buffer here is a fresh, non-shared allocation.
+ */
 export interface Subtle {
-  importKey(format: "raw", key: Uint8Array, alg: "HKDF", extractable: false, usages: ["deriveBits"]): Promise<CryptoKey>;
+  importKey(format: "raw", key: Uint8Array<ArrayBuffer>, alg: "HKDF", extractable: false, usages: ["deriveBits"]): Promise<CryptoKey>;
 }
 
 /** The one WebCrypto call the same-key check needs (injectable for custody tests). */
 export interface KeyProbe {
-  deriveBits(alg: { name: "HKDF"; hash: "SHA-256"; salt: Uint8Array; info: Uint8Array }, key: CryptoKey, length: 256): Promise<ArrayBuffer>;
+  deriveBits(alg: { name: "HKDF"; hash: "SHA-256"; salt: Uint8Array<ArrayBuffer>; info: Uint8Array<ArrayBuffer> }, key: CryptoKey, length: 256): Promise<ArrayBuffer>;
 }
 
 const SAME_KEY_INFO = new TextEncoder().encode("mjolnir-call/v1/same-key-probe");
@@ -45,7 +50,7 @@ export async function sameCallKey(probe: KeyProbe, a: CryptoKey, b: CryptoKey): 
 export const contextFor = (owner: string, room: string, label: string) => `mjolnir-call/v1/${owner}/${room}/${label}`;
 
 /** Import 32 bytes as a non-extractable HKDF key. Does not zero: callers zero in their own finally. */
-export function importSecret(subtle: Subtle, bytes: Uint8Array): Promise<CryptoKey> {
+export function importSecret(subtle: Subtle, bytes: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
   return subtle.importKey("raw", bytes, "HKDF", false, ["deriveBits"]);
 }
 
@@ -89,8 +94,8 @@ export interface OwnerCall {
 }
 
 /** The owner's explicit start-call action: a fresh 32-byte secret, never reused for a later call. */
-export function startOwnerCall(subtle: Subtle, random: (b: Uint8Array) => Uint8Array, kid = 1): OwnerCall {
-  let raw: Uint8Array | null = random(new Uint8Array(32));
+export function startOwnerCall(subtle: Subtle, random: (b: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer>, kid = 1): OwnerCall {
+  let raw: Uint8Array<ArrayBuffer> | null = random(new Uint8Array(32));
   const live = () => {
     if (!raw) throw new Error("call_discarded");
     return raw;

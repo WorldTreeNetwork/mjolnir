@@ -3,7 +3,7 @@
 // State is surfaced in the DOM (`data-state`, `data-code`) for people and for acceptance drivers;
 // there are no window diagnostics. Text comes from copy.ts. Inputs holding pasted credentials are
 // cleared as soon as they are read.
-import { admitInvite, sameCallKey, startOwnerCall, type GuestCredential, type KeyProbe, type OwnerCall } from "../call/credential.ts";
+import { admitInvite, sameCallKey, startOwnerCall, type GuestCredential, type OwnerCall } from "../call/credential.ts";
 import { parseOwnerMint, type OwnerMint } from "../call/owner-token.ts";
 import { OwnerInvites } from "../call/owner-invites.ts";
 import { Admission } from "../call/admission.ts";
@@ -81,7 +81,7 @@ function status(ctx: Ctx, code: string) {
 // ---- no credential: owner start, or guest paste ----
 function renderHome(ctx: Ctx, state: string) {
   const startBtn = el("button", { id: "start-call", type: "button" }, "Start a protected call");
-  const paste = el("textarea", { id: "invite-paste", rows: "3", autocomplete: "off", spellcheck: "false", placeholder: "Paste an invite" }) as HTMLTextAreaElement;
+  const paste = el("textarea", { id: "invite-paste", rows: "3", autocomplete: "off", spellcheck: "false", placeholder: "Paste an invite" });
   const join = el("button", { id: "invite-join", type: "button" }, "Use invite");
   startBtn.addEventListener("click", () => {
     ctx.owner = startOwnerCall(crypto.subtle, (b) => crypto.getRandomValues(b));
@@ -105,7 +105,7 @@ function renderHome(ctx: Ctx, state: string) {
 // ---- owner: self admission, then guest invites ----
 function renderOwner(ctx: Ctx, room: string, label: string) {
   const cmd = el("code", { id: "owner-mint-cmd" }, MINT_HELP(room, label));
-  const paste = el("textarea", { id: "owner-mint-paste", rows: "4", autocomplete: "off", spellcheck: "false", placeholder: "Paste the JSON output" }) as HTMLTextAreaElement;
+  const paste = el("textarea", { id: "owner-mint-paste", rows: "4", autocomplete: "off", spellcheck: "false", placeholder: "Paste the JSON output" });
   const accept = el("button", { id: "owner-mint-accept", type: "button" }, "Use my admission");
   accept.addEventListener("click", () => {
     if (!ctx.owner) return;
@@ -122,9 +122,9 @@ function renderOwner(ctx: Ctx, room: string, label: string) {
 /** The owner's guest-invite composer; the same instance and private owner key in both views (R8). */
 function inviteSection(ctx: Ctx, inv: OwnerInvites, room: string): HTMLElement {
   const cmd = el("code", { id: "guest-mint-cmd" }, MINT_HELP(room, inv.label));
-  const paste = el("textarea", { id: "guest-mint-paste", rows: "4", autocomplete: "off", spellcheck: "false", placeholder: "Paste the guest's JSON output" }) as HTMLTextAreaElement;
+  const paste = el("textarea", { id: "guest-mint-paste", rows: "4", autocomplete: "off", spellcheck: "false", placeholder: "Paste the guest's JSON output" });
   const make = el("button", { id: "guest-invite-make", type: "button" }, "Create invite link");
-  const out = el("textarea", { id: "guest-invite-out", rows: "3", readonly: "", autocomplete: "off", spellcheck: "false" }) as HTMLTextAreaElement;
+  const out = el("textarea", { id: "guest-invite-out", rows: "3", readonly: "", autocomplete: "off", spellcheck: "false" });
   const copy = el("button", { id: "guest-invite-copy", type: "button", disabled: "" }, "Copy link");
   make.addEventListener("click", () => {
     if (ctx.invites !== inv) return; // the call ended or was replaced
@@ -300,7 +300,7 @@ function tickDeadline(ctx: Ctx) {
 }
 
 function refreshBox(ctx: Ctx) {
-  const paste = el("textarea", { id: "refresh-paste", rows: "2", autocomplete: "off", spellcheck: "false", placeholder: "Paste a refreshed admission" }) as HTMLTextAreaElement;
+  const paste = el("textarea", { id: "refresh-paste", rows: "2", autocomplete: "off", spellcheck: "false", placeholder: "Paste a refreshed admission" });
   const btn = el("button", { id: "refresh-apply", type: "button" }, "Refresh admission");
   btn.addEventListener("click", async () => {
     const a = ctx.admission;
@@ -323,7 +323,7 @@ function refreshBox(ctx: Ctx) {
       // Same call key only if same kid AND the actual secrets are equal (R7); a new key is a replacement (C4/I1).
       if (ctx.guest === undefined || r.credential.kid !== ctx.guest.kid) sameKey = false;
       else {
-        const eq = await sameCallKey(crypto.subtle as unknown as KeyProbe, r.credential.secret, ctx.guest.secret);
+        const eq = await sameCallKey(crypto.subtle, r.credential.secret, ctx.guest.secret);
         if (!live() || ctx.admission !== a) return;
         if (!eq.ok) return status(ctx, eq.error);
         sameKey = eq.same;

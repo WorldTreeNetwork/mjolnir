@@ -157,7 +157,8 @@ export interface Rendition {
   onConfig(fn: (key: string | undefined) => void): () => void;
 }
 
-export interface SessionPorts<I> {
+/** `Tr`: the adapter's capture track type, handed back unchanged to its own video/audio/classify ports. */
+export interface SessionPorts<I, Tr extends CaptureTrack = CaptureTrack> {
   caps(): Capabilities;
   timers: Timers;
   newInput(): I;
@@ -172,10 +173,10 @@ export interface SessionPorts<I> {
    */
   reader(label: string, input: () => I | undefined, opts: { audio: boolean; ownEpoch?: string }, at: Attempt): Promise<Reader>;
   publisher(at: Attempt): Promise<Publisher>;
-  acquire(kind: "camera" | "screen" | "microphone"): Promise<CaptureTrack>;
-  video(kind: "camera" | "screen", track: CaptureTrack, at: Attempt): Rendition;
-  audio(track: CaptureTrack, at: Attempt): Rendition;
-  classify(track: CaptureTrack): Promise<"supported" | "unsupported" | "inconclusive">;
+  acquire(kind: "camera" | "screen" | "microphone"): Promise<Tr>;
+  video(kind: "camera" | "screen", track: Tr, at: Attempt): Rendition;
+  audio(track: Tr, at: Attempt): Rendition;
+  classify(track: Tr): Promise<"supported" | "unsupported" | "inconclusive">;
   log(code: LogCode): void;
 }
 
@@ -219,10 +220,10 @@ interface Own {
   reader: Promise<Reader | undefined> | undefined;
 }
 
-export class CallSession<I> {
+export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
   readonly #p: SessionParams;
   readonly #ev: SessionEvents;
-  readonly #ports: SessionPorts<I>;
+  readonly #ports: SessionPorts<I, Tr>;
   /** Media, readers and the publisher. Closed first on leave. */
   readonly #root = new Lifetime();
   /** Connections. Closed after the root's retirements settle, so retirement can still be written. */
@@ -246,7 +247,7 @@ export class CallSession<I> {
   #audioLife: Lifetime | undefined;
   #left: Promise<void> | undefined;
 
-  constructor(p: SessionParams, ev: SessionEvents, ports: SessionPorts<I>) {
+  constructor(p: SessionParams, ev: SessionEvents, ports: SessionPorts<I, Tr>) {
     this.#p = p;
     this.#ev = ev;
     this.#ports = ports;
@@ -614,7 +615,7 @@ export class CallSession<I> {
     avail.conditions(attempt, { enabled: true });
     const c = this.#ports.caps();
     if (!(kind === "screen" ? c.screen : c.videoPublish)) return avail.failed(attempt, "api_missing");
-    let track: CaptureTrack;
+    let track: Tr;
     try {
       track = await this.#ports.acquire(kind);
     } catch (e) {
@@ -669,7 +670,7 @@ export class CallSession<I> {
         avail.conditions(attempt, { enabled: true, captureReady: !muted, demand });
       }),
     );
-    let verdict: Awaited<ReturnType<SessionPorts<I>["classify"]>>;
+    let verdict: Awaited<ReturnType<SessionPorts<I, Tr>["classify"]>>;
     try {
       verdict = await this.#ports.classify(track);
     } catch {
@@ -707,7 +708,7 @@ export class CallSession<I> {
     const life = (this.#audioLife = new Lifetime(this.#pubLife ?? this.#root));
     const attempt = this.#audio.newAttempt();
     if (!this.#ports.caps().audioPublish) return this.#audio.failed(attempt, "api_missing");
-    let track: CaptureTrack;
+    let track: Tr;
     try {
       track = await this.#ports.acquire("microphone");
     } catch (e) {

@@ -29,7 +29,8 @@ export interface HangProbe {
   avc: { format: "annexb" };
 }
 
-type IsConfigSupported = (config: Record<string, unknown>) => Promise<{ supported?: boolean }>;
+/** Typed by the probe it receives, so the DOM `VideoEncoder.isConfigSupported` fits without a cast. */
+type IsConfigSupported = (config: HangProbe) => Promise<{ supported?: boolean }>;
 
 const exact = (p: HangProbe): boolean =>
   (HANG_AVC1_CANDIDATES as readonly string[]).includes(p.codec) &&

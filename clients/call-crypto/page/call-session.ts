@@ -5,12 +5,12 @@
 // allocating factories live in ./ports.ts (both node-tested). This file binds them to the pinned Hang
 // publish/watch classes, @moq/net transport and browser media APIs. It never logs, stores or reports a secret, token or URL;
 // logs are the finite codes the core passes to `log`.
-import { Connection, Origin, Path } from "@moq/net";
+import { Connection, Origin, Path, type Broadcast as NetBroadcast } from "@moq/net";
 import { Credential } from "@moq/e2ee";
 import * as Publish from "@moq/publish";
 import * as Watch from "@moq/watch";
 import { DecryptBridge, EncryptBridge, followConnector } from "../bridge.ts";
-import { hangFactories, PlatformTrack } from "./ports.ts";
+import { hangFactories, PlatformTrack, type HangTypes } from "./ports.ts";
 import { InstancePolicy } from "../reader-policy.ts";
 import type { Admission } from "../call/admission.ts";
 import { contextFor } from "../call/credential.ts";
@@ -43,7 +43,8 @@ export interface SessionEvents {
   remoteCanvas(label: string, canvas: HTMLCanvasElement | undefined): void;
 }
 
-const g = globalThis as unknown as Record<string, unknown>;
+// Feature detection: the DOM lib declares these always present; Partial models a browser without them.
+const g: Partial<typeof globalThis> = globalThis;
 const caps = () =>
   capabilities({
     isSecureContext: globalThis.isSecureContext,
@@ -57,6 +58,28 @@ const caps = () =>
     getDisplayMedia: navigator.mediaDevices?.getDisplayMedia?.bind(navigator.mediaDevices),
   });
 
+/** The pinned Hang, e2ee, bridge and DOM types this page binds the factories to (checked by tsc). */
+interface Bound extends HangTypes {
+  origin: Origin.Producer;
+  path: Path.Valid;
+  generation: ReturnType<Credential["produce"]>;
+  input: Origin.Producer;
+  credential: Credential;
+  policy: InstancePolicy;
+  broadcast: Publish.Broadcast;
+  videoCapture: Publish.Video.Capture;
+  audioCapture: Publish.Audio.Capture;
+  source: MediaStreamTrack;
+  videoSource: Publish.Video.StreamTrack;
+  audioSource: Publish.Audio.StreamTrack;
+  consumer: NetBroadcast.Consumer;
+  canvas: HTMLCanvasElement;
+}
+// Narrowed by the track's own kind (getUserMedia/getDisplayMedia set it); a mismatch is refused.
+const isVideo = (t: MediaStreamTrack): t is Publish.Video.StreamTrack => t.kind === "video";
+const isAudio = (t: MediaStreamTrack): t is Publish.Audio.StreamTrack => t.kind === "audio";
+type Track = PlatformTrack<MediaStreamTrack>;
+
 const LOG_TEXT: Record<LogCode, string> = {
   relay_connect_failed: "call: relay connect failed",
   reader_failed: "call: remote reader failed",
@@ -65,7 +88,7 @@ const LOG_TEXT: Record<LogCode, string> = {
 };
 
 export class CallSession {
-  readonly #core: Core<Origin.Producer>;
+  readonly #core: Core<Origin.Producer, Track>;
 
   constructor(p: SessionParams, ev: SessionEvents) {
     // Hosted, same-origin worklets/workers from the versioned directory this chunk was loaded from.
@@ -79,7 +102,7 @@ export class CallSession {
     const mirror = new Origin.Producer(); // decrypted remote media, never attached to a session
     const selfMirror = new Origin.Producer(); // self reader output, never attached and never read
     // Allocating factories (page/ports.ts): attempt-owned, node-tested against constructor stubs.
-    const factories = hangFactories(
+    const factories = hangFactories<Bound>(
       {
         profile: PROFILE,
         kid: p.kid,
@@ -88,16 +111,18 @@ export class CallSession {
         path: (s: string) => Path.from(s),
         origins: { relayOut, local, mirror, selfMirror },
         localPath: LOCAL,
-        Broadcast: Publish.Broadcast as never,
-        EncryptBridge: EncryptBridge as never,
-        DecryptBridge: DecryptBridge as never,
-        InstancePolicy: InstancePolicy as never,
+        Broadcast: Publish.Broadcast,
+        EncryptBridge: EncryptBridge,
+        DecryptBridge: DecryptBridge,
+        InstancePolicy: InstancePolicy,
         connector: (input: Origin.Producer, pathFor: (e: string) => Path.Valid) => followConnector(input, pathFor),
-        Player: Watch.Player as never,
-        VideoCapture: Publish.Video.Capture as never,
-        VideoEncoder: Publish.Video.Encoder as never,
-        AudioCapture: Publish.Audio.Capture as never,
-        AudioEncoder: Publish.Audio.Encoder as never,
+        Player: Watch.Player,
+        videoSource: (t) => (isVideo(t) ? t : undefined),
+        audioSource: (t) => (isAudio(t) ? t : undefined),
+        VideoCapture: Publish.Video.Capture,
+        VideoEncoder: Publish.Video.Encoder,
+        AudioCapture: Publish.Audio.Capture,
+        AudioEncoder: Publish.Audio.Encoder,
         canvas: (label: string) => {
           const c = document.createElement("canvas");
           c.dataset.label = label;
@@ -106,28 +131,28 @@ export class CallSession {
         setInterval: (fn: () => void, ms: number) => window.setInterval(fn, ms),
         clearInterval: (h: unknown) => window.clearInterval(h as number),
       },
-      { peers: ev.peers, remoteCanvas: (label, canvas) => ev.remoteCanvas(label, canvas as HTMLCanvasElement | undefined) },
+      { peers: ev.peers, remoteCanvas: ev.remoteCanvas },
     );
 
-    const ports: SessionPorts<Origin.Producer> = {
+    const ports: SessionPorts<Origin.Producer, Track> = {
       caps,
       timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as number) },
       newInput: () => new Origin.Producer(),
       closeInput: (input) => input.close(),
-      dial: async (url, input) =>
-        (await Connection.connect({
+      dial: (url, input) =>
+        Connection.connect({
           url: new URL(url),
           websocket: { enabled: false },
           publish: relayOut.consume(),
           consume: input,
-        } as never)) as never,
+        }),
       announcements: (input) => {
         const ann = input.announced();
         return {
           next: () => ann.next(),
           synced: () => ann.synced.peek(),
           onSynced: (fn) => ann.synced.subscribe(() => fn()),
-          close: () => (ann as unknown as { close?: () => void }).close?.(),
+          close: () => ann.close(),
         };
       },
       ...factories,
@@ -147,7 +172,10 @@ export class CallSession {
       // R5: Hang's coded size depends on its internal capture scale and slot ceilings, which this page
       // cannot observe, so it cannot reproduce Hang's exact probes: always inconclusive (never
       // `video_codec_unsupported`). Hang's own exhaustion reaches the page as an encoder error.
-      classify: () => classifyH264(g.VideoEncoder ? (cfg) => (g.VideoEncoder as typeof VideoEncoder).isConfigSupported(cfg as never) : undefined, undefined),
+      classify: () => {
+        const VE = g.VideoEncoder;
+        return classifyH264(VE ? (cfg) => VE.isConfigSupported(cfg) : undefined, undefined);
+      },
       log: (code) => console.warn(LOG_TEXT[code]),
     };
 

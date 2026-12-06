@@ -12,7 +12,7 @@ import { admitInvite, contextFor, importSecret, sameCallKey, startOwnerCall, typ
 import { Admission } from "./admission.ts";
 import { admissionUrl, parseRelays, redact } from "./relay-config.ts";
 import { STARTUP_BOUND_MS, AudioAvailability, VideoAvailability, captureFailure, summarize, type Timers } from "./media-state.ts";
-import { CALL_VIDEO_CODEC, capabilities, classifyH264 } from "./codec-policy.ts";
+import { CALL_VIDEO_CODEC, capabilities, classifyH264, type HangProbe } from "./codec-policy.ts";
 import { bootstrap, type BootWindow } from "./bootstrap.ts";
 
 const subtle = webcrypto.subtle as unknown as Subtle;
@@ -179,7 +179,7 @@ test("§3: non-JSON paste is refused with a code that does not echo it", () => {
 test("§3: each start-call makes a fresh secret; the invite carries it; discard zeroes it and blocks reuse", async () => {
   const buffers: Uint8Array[] = [];
   let n = 0;
-  const random = (b: Uint8Array) => {
+  const random = (b: Uint8Array<ArrayBuffer>) => {
     b.fill(++n);
     buffers.push(b);
     return b;
@@ -256,9 +256,9 @@ test("§1: the call video codec is the avc1 prefix (camera, screen, renditions s
   assert.equal(CALL_VIDEO_CODEC, "avc1");
 });
 
-function probe(answer: (c: Record<string, unknown>) => unknown) {
-  const configs: Record<string, unknown>[] = [];
-  return { configs, fn: async (c: Record<string, unknown>) => { configs.push(c); const a = answer(c); if (a instanceof Error) throw a; return a as { supported?: boolean }; } };
+function probe(answer: (c: HangProbe) => unknown) {
+  const configs: HangProbe[] = [];
+  return { configs, fn: async (c: HangProbe) => { configs.push(c); const a = answer(c); if (a instanceof Error) throw a; return a as { supported?: boolean }; } };
 }
 /** The exact config shape Hang 4a6f522 #bestCodec probes (bitrate = its ceiling, constant mode). */
 const hangProbe = (codec: string, hardwareAcceleration: "prefer-hardware" | "prefer-software") => ({

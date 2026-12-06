@@ -32,7 +32,7 @@ void bootstrap(window, {
   },
   invalid: (error, actions) => {
     const status = h("p", { id: "status", "data-code": error }, RECOVERY_TEXT[error] ?? RECOVERY_TEXT.invite_invalid);
-    const paste = h("textarea", { id: "invite-paste", rows: "3", autocomplete: "off", spellcheck: "false", placeholder: "Paste an invite" }) as HTMLTextAreaElement;
+    const paste = h("textarea", { id: "invite-paste", rows: "3", autocomplete: "off", spellcheck: "false", placeholder: "Paste an invite" });
     const use = h("button", { id: "invite-join", type: "button" }, "Use invite");
     const start = h("button", { id: "start-call", type: "button" }, "Start a protected call");
     let busy = false;

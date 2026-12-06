@@ -5,9 +5,9 @@
 // classes and not browser media; they prove ordering and custody, not media behaviour.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CallSession, type Announcement, type AnnouncementStream, type CaptureTrack, type SessionPorts } from "../call/session.ts";
+import { CallSession, type Announcement, type AnnouncementStream, type SessionPorts } from "../call/session.ts";
 import type { Capabilities } from "../call/codec-policy.ts";
-import { hangFactories, PlatformTrack, type BridgeReport, type Getter, type HangDeps, type ReaderStatus, type TrackSource } from "./ports.ts";
+import { hangFactories, PlatformTrack, type BridgeReport, type CredentialLike, type Disposable, type Getter, type HangDeps, type HangTypes, type MediaTrack, type ReaderStatus, type TrackSource } from "./ports.ts";
 
 type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
 function deferred<T>(): Deferred<T> {
@@ -74,6 +74,8 @@ class Stream implements AnnouncementStream {
 class FakeSource implements TrackSource {
   muted = false;
   stops = 0;
+  /** Unset: either kind (most tests). Set: the stub kind guards refuse the other one. */
+  kind: "video" | "audio" | undefined;
   #l = new Map<string, Set<() => void>>();
   readonly name: string;
   readonly #log: string[];
@@ -102,6 +104,25 @@ class FakeSource implements TrackSource {
   }
 }
 
+/** The stub binding of the adapter's types (page/call-session.ts binds the real Hang ones). */
+interface StubTypes extends HangTypes {
+  origin: string;
+  path: string;
+  generation: { epoch: string };
+  input: number;
+  credential: CredentialLike<{ epoch: string }>;
+  policy: object;
+  broadcast: Disposable;
+  videoCapture: Disposable;
+  audioCapture: Disposable;
+  source: FakeSource;
+  videoSource: FakeSource;
+  audioSource: FakeSource;
+  consumer: never;
+  canvas: { label: string };
+}
+type StubTrack = MediaTrack<FakeSource>;
+
 /** Stub knobs a test may set before the constructor runs. */
 interface Knobs {
   playerThrows?: boolean;
@@ -127,11 +148,11 @@ function rig() {
   const transports: { closes: number }[] = [];
   const dials: Deferred<void>[] = [];
   const streams: Stream[] = [];
-  const acquires: { kind: string; d: Deferred<CaptureTrack> }[] = [];
+  const acquires: { kind: string; d: Deferred<StubTrack> }[] = [];
   let epochSeq = 0;
 
   const status: ReaderStatus = { playback: "waiting", superseded: false, olderStreamOnly: false, budgetExhausted: false };
-  const deps: HangDeps<string, string, { epoch: string }, number> = {
+  const deps: HangDeps<StubTypes> = {
     profile: "P",
     kid: 1,
     label: "me",
@@ -199,6 +220,8 @@ function rig() {
         if (knobs.playerCloseThrows) throw new Error("close threw");
       }
     },
+    videoSource: (s) => (s.kind === "audio" ? undefined : s),
+    audioSource: (s) => (s.kind === "video" ? undefined : s),
     VideoCapture: class {
       constructor() {
         log.push("new VideoCapture");
@@ -261,7 +284,7 @@ function rig() {
     remoteCanvas: (label, canvas) => void canvases.push({ label, canvas }),
   });
   let inputs = 0;
-  const ports: SessionPorts<number> = {
+  const ports: SessionPorts<number, StubTrack> = {
     caps: () => ALL,
     timers: { set: () => 0, clear: () => {} },
     newInput: () => ++inputs,
@@ -281,14 +304,14 @@ function rig() {
     },
     ...factories,
     acquire: (kind) => {
-      const d = deferred<CaptureTrack>();
+      const d = deferred<StubTrack>();
       acquires.push({ kind, d });
       return d.promise;
     },
     classify: () => Promise.resolve("supported"),
     log: (c) => void log.push(`log:${c}`),
   };
-  const session = new CallSession<number>(
+  const session = new CallSession<number, StubTrack>(
     { label: "me", removedLabels: [], relays: ["https://relay.example.test:443"], token: () => "TOKEN_SENTINEL_1" },
     { state: (c) => void states.push(c), video: (k, s) => void videos.push(`${k}:${s.code}`), audio: () => {}, receive: () => {}, peer: () => {} },
     ports,
@@ -462,6 +485,22 @@ test("ports: an audio Encoder constructor throw closes the Capture and stops the
   await tick();
   const tail = r.log.slice(r.log.lastIndexOf("new AudioCapture"));
   assert.deepEqual(tail, ["new AudioCapture", "log:rendition_failed", "close AudioCapture", "stop mic2"]);
+});
+
+test("ports: a track of the wrong kind never reaches a Capture: no Capture or Encoder, the track stops", async () => {
+  const r = rig();
+  await joinedRig(r);
+  void r.session.camera(true);
+  await tick();
+  const t = r.track("not-video");
+  t.src.kind = "audio";
+  const before = r.log.length;
+  r.acquires.filter((a) => a.kind === "camera").at(-1)!.d.resolve(t);
+  await tick();
+  const tail = r.log.slice(before);
+  assert.ok(!tail.some((l) => l.startsWith("new VideoCapture") || l.startsWith("new VideoEncoder")), tail.join("|"));
+  assert.ok(tail.includes("log:rendition_failed"));
+  assert.ok(tail.includes("stop not-video"));
 });
 
 test("ports: a throwing Encoder.close still closes the Capture and stops the track; H.264 is the only video codec", async () => {
