@@ -31,7 +31,7 @@ asks for by name.
   the pin. Capability: `deploy-build`.
 - A new boot path starts that image as a pmem DAX root with a vsock device for the
   boot agent and a TAP network configured by the kernel's `ip=` option, including DNS
-  servers. Deploy secrets arrive on a second read-only device, never the command line.
+  servers. Deploy secrets arrive over a single-use per-boot vsock connection before Bun starts.
   The default memory is 128 MB. Capabilities: `bun-microkernel-guest` (new),
   `unikernel-guest` (the guest-kind list).
 - Host TAP checkout is implemented in `ed251339`. See [host measurements](evidence/host-tap.md). Capability: `vm-network`.

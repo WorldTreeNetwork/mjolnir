@@ -174,23 +174,48 @@ for a Linux spawn. The guest runs at 64 MB (fact 8), and the 64 MB above that is
 headroom for the app. `memory_mb`, `--memory` and target `memory_mb` override it, with
 a floor of 64 MB for this kind.
 
-### Secrets: a second read-only device, never the command line
+### Environment delivery before Bun starts
 
-The Linux kind mounts LUKS-escrowed `/secrets` and injects values through the full
-agent. The boot agent refuses `inject_secrets`, and the command line is readable by
-everything in the guest. The proposal:
+The guest init child pulls its environment from host CID 2, port 5100, before
+execing Bun. The boot agent stays on 5000 and inherits none of these values.
+A managed microkernel boot always requires a valid message, including for an
+empty environment. The kernel command line carries only the transport selector
+and other non-secret boot settings. The trusted entry path is fixed before
+applying the environment. A supplied key cannot override guest bootstrap controls.
 
-- Mjolnir writes the app's secrets as an env file into
-  `<socket_dir>/<vm_id>.secrets`, mode 0600, and attaches it as a second
-  read-only pmem device (or virtio-blk). This copies how the unikernel kind
-  delivers its entity key.
-- `/init` reads that device before starting Bun, adds each `NAME=value` to Bun's
-  environment, and never writes the values to the serial log.
-- Mjolnir removes the host file once the guest is ready, on boot failure and on
-  stop. Cloud Hypervisor keeps its open descriptor, so the guest is unaffected.
+Before vm.boot, the controller creates a launch-specific listener beside the
+guest vsock path in a host-owned 0700 directory, mode 0600. It identifies the
+VMM through the peer of the Cloud Hypervisor API Unix connection, verifies the
+configured executable and exact systemd scope/control group in the instance's
+slice, and retains a live process handle (pidfd) for that boot. The handoff
+requires the same live process and UID from kernel peer credentials on the
+accepted connection. The guest CID, caller-supplied PID and unit name alone
+are insufficient. Reject a foreign peer without consuming the one shot.
 
-This needs a change in bun-microkernel's `/init` (about 40 lines). Its cost goes
-through that repo's verified-improvement loop.
+Use network byte order: four magic bytes `MJE1`, a u32 body length (at most
+65536), then a u16 count (0–128) and exactly that many pairs. A pair has u16
+key length and u32 value length followed by their bytes. Keys are distinct
+ASCII environment identifiers, 1–128 bytes. Values are UTF-8 without NUL;
+empty values, newlines and equals signs round trip verbatim. Reject duplicate
+keys, reserved bootstrap keys, malformed lengths, excess or missing data.
+Validate the entire payload before exposing any of it to Bun.
+
+Resolve protected escrow using the authorized VM owner and release/VM reference
+on each cold boot. Values stay in memory through delivery; persistent VM state,
+argv, serial, diagnostics, dry-run output and API responses carry no values.
+Close and unlink the listener before sending the authorized frame. Use one
+absolute monotonic deadline for accept, read and write, bounded by the boot
+deadline. On failure, cancellation, guest exit or controller death, discard
+the pending delivery. Fail boot before Bun on partial delivery or timeout.
+Live adoption must never reopen delivery, including after an ambiguous send.
+A failed pre-ready boot may retry as a new boot only after the old VMM is
+confirmed dead, with a new endpoint and verified process identity.
+
+The production gate includes guest parsing, live-scope identity, concurrent VMs,
+wrong peers, duplicate claims, cancellation, controller restart before and after
+delivery, empty environments, and the reference app with and without secrets.
+Measure escrow lookup through boot-agent pong and verified app readiness under
+the same 2% median paired limit. [Local KVM evidence](evidence/vsock/results.md).
 
 ### Readiness, exit and restart
 

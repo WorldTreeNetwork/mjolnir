@@ -46,21 +46,28 @@ serving.
 
 ### Requirement: Microkernel secrets never touch the command line
 
-When the app has deploy secrets, the system SHALL write them as an env file to
-`<socket_dir>/<vm_id>.secrets` with mode 0600, attach that file to the guest as a
-read-only device, and remove the file once the guest is ready, on every boot failure
-and when the guest stops. No secret value SHALL appear in the kernel command line, the
-serial log, `spawn_config`, any API response or any log line.
+Every managed boot SHALL deliver one bounded, versioned environment frame from authorized host escrow over vsock before execing Bun. This applies to deploy, target and standalone spawn and includes the empty environment. The system SHALL persist only an owner-scoped escrow reference in spawn metadata. Values SHALL stay out of per-boot host files, command lines, responses, dry runs and host or bootstrap logs.
 
-Every boot SHALL materialize the read-only device from protected host escrow. Target environment and standalone spawn environment SHALL use the same channel and a VM-scoped escrow reference. Only the reference may be persisted in spawn metadata. Dry-run output SHALL omit values.
+#### Scenario: Exclusive delivery
 
-#### Scenario: Secret visible to the app only
+- GIVEN two VMs with separate environments
+- WHEN each guest connects before starting Bun
+- THEN its private one-shot listener verifies the same live VMM process authenticated through its API socket in the expected scope and slice
+- AND only its own complete environment reaches its app, including values containing newlines or equals signs
+- AND a wrong peer cannot consume the authorized delivery.
 
-- GIVEN `mj secrets set deploy-hello APP_SECRET=<value>` and a microkernel deploy
-- WHEN the service VM is ready
-- THEN `GET /env` reports `app_secret_present: true`
-- AND `/proc/cmdline` in the guest and the serial log do not contain the value
-- AND `<socket_dir>/<vm_id>.secrets` no longer exists
+#### Scenario: Invalid or interrupted delivery
+
+- GIVEN a missing, malformed, oversized, duplicate-key or incomplete frame, a timeout, or cancellation
+- WHEN the guest attempts startup
+- THEN Bun does not execute with a partial or default environment and the host closes the handoff without logging values.
+
+#### Scenario: Controller restart
+
+- GIVEN delivery may already have occurred when the controller exits
+- WHEN a live VMM is adopted
+- THEN the host never re-arms its listener or replays the environment
+- AND a cold retry uses fresh launch identity and escrow only after confirming the previous VMM is gone.
 
 ### Requirement: A microkernel service that exits is restarted
 
@@ -69,7 +76,7 @@ the exit code from the serial line `bun-microkernel: exit <code>` and SHALL rest
 the service under the existing restart policy and backoff. This differs from the
 unikernel kind, whose guest exit is final.
 
-After controller restart, reconciliation SHALL boot a restart-eligible guest from its recorded immutable image and recreate its environment device. Absence of a Linux rootfs is expected. A missing image SHALL surface as a missing release artifact. Exec, connect, snapshot, freeze, thaw and clone SHALL return `unsupported_guest_kind` before invoking Linux-specific machinery.
+After controller restart, reconciliation SHALL boot a restart-eligible guest from its recorded immutable image and establish a fresh vsock environment handoff. Absence of a Linux rootfs is expected. A missing image SHALL surface as a missing release artifact. Exec, connect, snapshot, freeze, thaw and clone SHALL return `unsupported_guest_kind` before invoking Linux-specific machinery.
 
 #### Scenario: Crash and restart
 
