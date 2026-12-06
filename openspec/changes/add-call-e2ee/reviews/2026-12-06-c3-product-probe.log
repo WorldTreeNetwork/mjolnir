@@ -1,0 +1,7 @@
+Independent finite local probe against f945fe12. Dependency stubs; no network, browser or real media. Assertions confirm defects, not acceptance.
+REPRO late connection after leave: connected emitted, late transport close count=0
+REPRO microphone capture after leave: audio encoder constructed, late track stop count=0
+REPRO successful reconnect: closing old transport emits reconnect_failed while replacement remains open
+REPRO missing AudioDecoder: audioPublish gate=true (required all-audio capability gate absent)
+
+Fresh node --test clients/call-crypto/call/call.test.ts: 76 tests, 76 pass, 0 fail (111 ms).
