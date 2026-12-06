@@ -124,6 +124,10 @@ defmodule Mjolnir.API.Router do
   require Logger
 
   plug(Plug.Logger)
+  # The call page origin boundary (add-call-e2ee §2) runs before body
+  # parsing, vanity, AIE and Auth. On the configured call host it halts every
+  # request; elsewhere it refuses only call paths (404, never Auth's 401).
+  plug(Mjolnir.API.CallOriginPlug)
   plug(:maybe_parse_body)
   # Vanity sites are public content. They run before Auth so a gateway
   # splice of `GET /` does not need to be the operator. `/api` and

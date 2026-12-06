@@ -1,0 +1,5 @@
+E1 plug after Auth: rc=2 KILLED ['Result: 2/12 passed']
+E2 forwarded host trusted: rc=2 KILLED ['Result: 11/12 passed']
+E3 unknown call-host path falls through: rc=2 KILLED ['Result: 10/12 passed']
+E4 decoded path matched: rc=2 KILLED ['Result: 11/12 passed']
+E5 query allowed: rc=2 KILLED ['Result: 11/12 passed']

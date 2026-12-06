@@ -45,6 +45,15 @@ if host = System.get_env("MJOLNIR_RELAY_HOST") do
   if host != "", do: config(:mjolnir, relay_host: host)
 end
 
+# Protected call page (add-call-e2ee §2/§3). Unset origin: no call route on any host.
+if origin = System.get_env("MJOLNIR_CALL_ORIGIN") do
+  if origin != "", do: config(:mjolnir, call_origin: origin)
+end
+
+if relays = System.get_env("MJOLNIR_CALL_RELAYS") do
+  if relays != "", do: config(:mjolnir, call_relays: relays)
+end
+
 if bin = System.get_env("MJOLNIR_CLOUD_HYPERVISOR_BIN") do
   config :mjolnir, cloud_hypervisor_bin: bin
 end
