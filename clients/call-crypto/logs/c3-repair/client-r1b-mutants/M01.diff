@@ -1,0 +1,13 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -359,10 +359,6 @@
+       return false;
+     }
+     // Outer fence: #dial's own check ran before its return; Leave may have run since (07711e22).
+-    if (this.#root.closed || conn.life.closed) {
+-      conn.life.close();
+-      return false;
+-    }
+     this.#install(conn);
+     this.#emit("connected");
+     if (!this.#root.closed) this.#ev.receive(this.#ports.caps().audioWatch ? "audio_receive_ok" : "audio_receive_api_missing");

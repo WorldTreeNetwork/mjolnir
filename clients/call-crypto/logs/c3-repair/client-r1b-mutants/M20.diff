@@ -1,0 +1,11 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -218,7 +218,7 @@
+       relay: d.origins.relayOut,
+       path: d.path(`${d.label}/${opaque}/${generation.epoch}`),
+       generation,
+-      report: at.fence((e: BridgeReport) => {
++      report: ((e: BridgeReport) => {
+         if (e.kind !== "track_failed") return;
+         failed = true;
+         for (const f of failures) f();

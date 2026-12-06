@@ -1,0 +1,11 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -339,7 +339,7 @@
+   join(): Promise<boolean> {
+     if (this.#root.closed) return Promise.resolve(false);
+     // The pending (or settled successful) operation first: callers share it through its boundary.
+-    if (this.#joining) return this.#joining;
++    if (this.#joined) return Promise.resolve(true);
+     this.#joining = this.#join().then((ok) => {
+       if (!ok) this.#joining = undefined;
+       return ok;

@@ -1,0 +1,11 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -532,7 +532,7 @@
+     life.adopt(() => {
+       if (this.#publisher === pub) this.#publisher = undefined;
+     });
+-    life.adopt(pub.onFailed(() => !life.closed && this.#emit("publish_failed")));
++    life.adopt(pub.onFailed(() => this.#emit("publish_failed")));
+     this.#startSelf(life, pub.epoch);
+     return true;
+   }

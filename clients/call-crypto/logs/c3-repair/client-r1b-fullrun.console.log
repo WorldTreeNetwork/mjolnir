@@ -1,0 +1,35 @@
+# raw logs: <repo>/clients/call-crypto/logs/c3-repair/client-r1b-fullrun (2026-12-06T18:35:39Z)
+# pinned-deps: rc=0
+# events: rc=0
+ℹ tests 11
+ℹ pass 11
+ℹ fail 0
+# lifecycle: rc=0
+Ran 4 tests in 3.503s
+OK
+# node v26.3.0
+# node: rc=0
+ℹ tests 273
+ℹ pass 273
+ℹ fail 0
+# bun 1.3.14
+# bun: rc=0
+ 358 pass
+ 0 fail
+Ran 358 tests across 15 files. [48.19s]
+# page-build: rc=1
+ℹ tests 13
+ℹ pass 12
+ℹ fail 1
+ℹ skipped 0
+✖ §4: the release check accepts the real build (closed, pinned, current sources) (59.376916ms)
+✖ failing tests:
+✖ §4: the release check accepts the real build (closed, pinned, current sources) (59.376916ms)
+# vectors: rc=0
+# shared JS vectors: pin 4a6f522483168ace392718d68b58a402533c897d JSON b3327368cd46a16aa23967b0290963cd6eaafc3715d29c96d7665839e1399f6f
+ 7 pass
+ 0 fail
+Ran 7 tests across 1 file. [59.00ms]
+# tsc: rc=0
+# raw logs: <repo>/clients/call-crypto/logs/c3-repair/client-r1b-fullrun (2026-12-06T18:36:44Z)
+FAILED: page-build(rc=1)

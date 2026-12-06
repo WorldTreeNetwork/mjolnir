@@ -1,0 +1,10 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -512,7 +512,6 @@
+ 
+   /** Start a producing generation; true once the publisher is ready. Never on a closed root. */
+   async #startPublishing(): Promise<boolean> {
+-    if (this.#root.closed) return false;
+     const life = (this.#pubLife = new Lifetime(this.#root));
+     let pub: Publisher;
+     try {

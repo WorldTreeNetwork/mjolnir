@@ -1,0 +1,10 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -196,7 +196,6 @@
+   const publisher = async (at: Attempt): Promise<Publisher> => {
+     const own = d.credential(d.label);
+     const opaque = String(await own.path("call"));
+-    at.check(); // fence BEFORE the Generation, Broadcast and Bridge exist
+     const generation = own.produce();
+     const b = new d.Broadcast({ origin: d.origins.local, enabled: true, name: d.localPath, stats: false, echoPath: undefined });
+     let retiring: Promise<unknown> | undefined;

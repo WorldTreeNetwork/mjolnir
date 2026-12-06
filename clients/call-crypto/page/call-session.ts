@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Hang/@moq adapter for the protected call session (design D1/D2/D4, amendment §1, §3).
 //
-// Ordering, attempt authority, reconnect handoff and teardown live in ../call/session.ts (tested
-// in node against these ports). This file only binds those ports to the pinned Hang publish/watch,
-// @moq/net transport and browser media APIs. It never logs, stores or reports a secret, token or URL;
+// Ordering, attempt authority, reconnect handoff and teardown live in ../call/session.ts; the
+// allocating factories live in ./ports.ts (both node-tested). This file binds them to the pinned Hang
+// publish/watch classes, @moq/net transport and browser media APIs. It never logs, stores or reports a secret, token or URL;
 // logs are the finite codes the core passes to `log`.
 import { Connection, Origin, Path } from "@moq/net";
 import { Credential } from "@moq/e2ee";
 import * as Publish from "@moq/publish";
 import * as Watch from "@moq/watch";
-import { DecryptBridge, EncryptBridge, followConnector, type BridgeEvent } from "../bridge.ts";
+import { DecryptBridge, EncryptBridge, followConnector } from "../bridge.ts";
+import { hangFactories } from "./ports.ts";
 import { InstancePolicy } from "../reader-policy.ts";
 import type { Admission } from "../call/admission.ts";
 import { contextFor } from "../call/credential.ts";
-import { CALL_VIDEO_CODEC, capabilities, classifyH264 } from "../call/codec-policy.ts";
+import { capabilities, classifyH264 } from "../call/codec-policy.ts";
 import type { AudioState, VideoState } from "../call/media-state.ts";
-import { CallSession as Core, type CaptureTrack, type LogCode, type Reader, type ReaderFacts, type Rendition, type SessionPorts, type SessionState } from "../call/session.ts";
+import { CallSession as Core, type CaptureTrack, type LogCode, type ReaderFacts, type SessionPorts, type SessionState } from "../call/session.ts";
 
 const PROFILE = "moq-e2ee-01-wip";
 const enc = new TextEncoder();
@@ -40,11 +41,6 @@ export interface SessionEvents {
   peer(label: string, facts: ReaderFacts): void;
   peers(labels: { label: string; codec?: string; frames: number }[]): void;
   remoteCanvas(label: string, canvas: HTMLCanvasElement | undefined): void;
-}
-
-/** Every video publisher — camera, screen share, any future rendition — is built here, with H.264. */
-function h264Encoder(name: string, broadcast: Publish.Broadcast, capture: Publish.Video.Capture, enabled: boolean) {
-  return new Publish.Video.Encoder(name, { broadcast, capture, enabled, config: { codec: CALL_VIDEO_CODEC } } as never);
 }
 
 const g = globalThis as unknown as Record<string, unknown>;
@@ -93,9 +89,36 @@ export class CallSession {
     const local = new Origin.Producer(); // plaintext, never attached to a session
     const mirror = new Origin.Producer(); // decrypted remote media, never attached to a session
     const selfMirror = new Origin.Producer(); // self reader output, never attached and never read
-    let broadcast: Publish.Broadcast | undefined;
-    const remotes = new Map<string, { label: string; frames: number; codec?: string }>();
-    const reportPeers = () => ev.peers([...remotes.values()].map((x) => ({ label: x.label, codec: x.codec, frames: x.frames })));
+    // Allocating factories (page/ports.ts): attempt-owned, node-tested against constructor stubs.
+    const factories = hangFactories(
+      {
+        profile: PROFILE,
+        kid: p.kid,
+        label: p.label,
+        credential,
+        path: (s: string) => Path.from(s),
+        origins: { relayOut, local, mirror, selfMirror },
+        localPath: LOCAL,
+        Broadcast: Publish.Broadcast as never,
+        EncryptBridge: EncryptBridge as never,
+        DecryptBridge: DecryptBridge as never,
+        InstancePolicy: InstancePolicy as never,
+        connector: (input: Origin.Producer, pathFor: (e: string) => Path.Valid) => followConnector(input, pathFor),
+        Player: Watch.Player as never,
+        VideoCapture: Publish.Video.Capture as never,
+        VideoEncoder: Publish.Video.Encoder as never,
+        AudioCapture: Publish.Audio.Capture as never,
+        AudioEncoder: Publish.Audio.Encoder as never,
+        canvas: (label: string) => {
+          const c = document.createElement("canvas");
+          c.dataset.label = label;
+          return c;
+        },
+        setInterval: (fn: () => void, ms: number) => window.setInterval(fn, ms),
+        clearInterval: (h: unknown) => window.clearInterval(h as number),
+      },
+      { peers: ev.peers, remoteCanvas: (label, canvas) => ev.remoteCanvas(label, canvas as HTMLCanvasElement | undefined) },
+    );
 
     const ports: SessionPorts<Origin.Producer> = {
       caps,
@@ -118,125 +141,7 @@ export class CallSession {
           close: () => (ann as unknown as { close?: () => void }).close?.(),
         };
       },
-      reader: async (label, input, opts): Promise<Reader> => {
-        const cred = credential(label);
-        const opaque = String(await cred.path("call"));
-        const self = opts.ownEpoch !== undefined;
-        // The self reader writes into its own throwaway mirror that nothing ever reads.
-        const mirrorPath = Path.from(self ? "self" : `mirror/${label}`);
-        const listeners = new Set<(f: ReaderFacts) => void>();
-        let metadataDifference = false;
-        let dec: DecryptBridge | undefined = undefined;
-        const facts = (): ReaderFacts => {
-          const st = dec!.policy.status;
-          return {
-            playback: st.playback === "ready",
-            superseded: st.superseded,
-            olderStreamOnly: st.olderStreamOnly,
-            retryable: st.budgetExhausted || (st.playback !== "ready" && !st.olderStreamOnly),
-            metadataDifference,
-          };
-        };
-        dec = new DecryptBridge({
-          // Self: the reader policy compares the accepted (authenticated) epoch with this device's
-          // producing epoch (reader-policy.ts status.superseded).
-          policy: new InstancePolicy({ profile: PROFILE, kid: p.kid, label, opaque }, opts.ownEpoch),
-          credential: cred,
-          // Follows the CURRENT connection's input, so a reconnect resubscribes on the new one.
-          connect: (epoch, signal) => {
-            const i = input();
-            return i ? followConnector(i, (e) => Path.from(`${label}/${opaque}/${e}`))(epoch, signal) : Promise.resolve(undefined);
-          },
-          local: self ? selfMirror : mirror,
-          localPath: mirrorPath,
-          report: (e: BridgeEvent) => {
-            if (e.kind === "metadata_difference") metadataDifference = true;
-            if (!dec) return;
-            const f = facts();
-            for (const l of listeners) l(f);
-          },
-        });
-        const onFacts = (fn: (f: ReaderFacts) => void) => {
-          listeners.add(fn);
-          return () => void listeners.delete(fn);
-        };
-        if (self) {
-          const d = dec;
-          return {
-            announce: (path) => void d.announce(path),
-            withdraw: (path) => d.withdraw(path),
-            reconcile: (active) => void d.reconcile(active),
-            onFacts,
-            close: () => {
-              listeners.clear();
-              return d.close();
-            },
-          };
-        }
-        const d = dec;
-        const canvas = document.createElement("canvas");
-        canvas.dataset.label = label;
-        const player = new Watch.Player({ origin: mirror, name: mirrorPath, video: { canvas, backend: "2d" }, audio: { muted: !opts.audio, volume: 1 } } as never);
-        // muted (no native AudioEncoder+AudioDecoder+AudioWorklet): Hang's Player neither downloads
-        // audio nor connects its emitter worklet (watch/src/player.ts audio.muted, audio/emitter.ts).
-        const r = { label, frames: 0, codec: undefined as string | undefined };
-        remotes.set(label, r);
-        ev.remoteCanvas(label, canvas);
-        const tick = window.setInterval(() => {
-          r.frames = (player as never as { video: { out: { stats: { peek(): { frameCount?: number } | undefined } } } }).video.out.stats.peek()?.frameCount ?? 0;
-          const cat = (player as never as { broadcast?: { out?: { catalog?: { peek(): unknown } } } }).broadcast?.out?.catalog?.peek?.() as
-            | { video?: { renditions?: Record<string, { codec?: string }> } }
-            | undefined;
-          r.codec = Object.values(cat?.video?.renditions ?? {})[0]?.codec;
-          reportPeers();
-        }, 500);
-        return {
-          announce: (path) => void d.announce(path),
-          withdraw: (path) => d.withdraw(path),
-          reconcile: (active) => void d.reconcile(active),
-          onFacts,
-          close: async () => {
-            listeners.clear();
-            clearInterval(tick);
-            remotes.delete(label);
-            (player as unknown as { close?: () => void }).close?.();
-            ev.remoteCanvas(label, undefined);
-            return d.close();
-          },
-        };
-      },
-      publisher: async () => {
-        const own = credential(p.label);
-        const opaque = String(await own.path("call"));
-        const generation = credential(p.label).produce();
-        const b = new Publish.Broadcast({ origin: local, enabled: true, name: LOCAL, stats: false, echoPath: undefined } as never);
-        const bridge = new EncryptBridge({
-          local,
-          localPath: LOCAL,
-          relay: relayOut,
-          path: Path.from(`${p.label}/${opaque}/${generation.epoch}`),
-          generation,
-          report: (e: BridgeEvent) => {
-            if (e.kind === "track_failed") ev.state("publish_failed");
-          },
-        });
-        try {
-          await bridge.start();
-        } catch (e) {
-          (b as unknown as { close?: () => void }).close?.();
-          throw e;
-        }
-        broadcast = b;
-        return {
-          epoch: generation.epoch,
-          retire: async () => {
-            broadcast = undefined;
-            const ok = await bridge.retire().catch(() => false);
-            (b as unknown as { close?: () => void }).close?.();
-            return ok;
-          },
-        };
-      },
+      ...factories,
       acquire: async (kind) => {
         const md = navigator.mediaDevices;
         const stream =
@@ -249,32 +154,6 @@ export class CallSession {
         for (const extra of tracks.slice(1)) extra.stop();
         if (!tracks[0]) throw Object.assign(new Error("no track"), { name: "NotFoundError" });
         return new Track(tracks[0]);
-      },
-      video: (kind, track): Rendition => {
-        if (!broadcast) throw new Error("no broadcast");
-        const capture = new Publish.Video.Capture({ source: (track as Track).media } as never);
-        const encoder = h264Encoder(kind === "camera" ? "video" : "screen", broadcast, capture, true);
-        return {
-          onCatalog: (fn) => encoder.out.catalog.subscribe((cat) => fn((cat as { codec?: string } | undefined)?.codec)),
-          onError: (fn) => encoder.out.error.subscribe((err) => (err ? fn() : undefined)),
-          close: () => {
-            encoder.close?.();
-            capture.close?.();
-          },
-        };
-      },
-      audio: (track): Rendition => {
-        if (!broadcast) throw new Error("no broadcast");
-        const capture = new Publish.Audio.Capture({ source: (track as Track).media } as never);
-        const encoder = new Publish.Audio.Encoder("audio", { broadcast, capture, enabled: true } as never);
-        return {
-          onCatalog: (fn) => encoder.out.catalog.subscribe((cat) => fn(cat ? (cat as { codec?: string }).codec ?? "audio" : undefined)),
-          onError: (fn) => encoder.out.error.subscribe((err) => (err ? fn() : undefined)),
-          close: () => {
-            encoder.close?.();
-            capture.close?.();
-          },
-        };
       },
       classify: (track) => {
         const s = (track as Track).media.getSettings();

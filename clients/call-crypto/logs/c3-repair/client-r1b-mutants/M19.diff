@@ -1,0 +1,10 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -243,7 +243,6 @@
+     const b = broadcast;
+     if (!b) throw new Error("no broadcast");
+     const capture = makeCapture();
+-    at.own(() => capture.close());
+     const encoder = makeEncoder(b, capture);
+     at.own(() => encoder.close());
+     return {

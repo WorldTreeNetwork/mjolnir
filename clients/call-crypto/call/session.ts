@@ -27,6 +27,26 @@
 //     and mints a NEW generation (a newer UUIDv7 epoch). Remote readers report their label facts
 //     (playback, older_stream_only, unavailable_retryable, metadata_difference) beside playback.
 //   * Logs are finite codes only (`LogCode`), never error text (R9).
+//   * Factories receive their attempt's authority (review 07711e22). Every port that allocates
+//     (`reader`, `publisher`, `video`, `audio`) gets an `Attempt` bound to a child Lifetime and must
+//     `own` each allocation the moment it exists and `check()` after each await, BEFORE allocating
+//     further. A rejected or thrown factory has its attempt closed by the core, which releases
+//     whatever it had already registered (a DecryptBridge before a throwing Player, a Capture before
+//     a throwing Encoder). Each release is registered and protected separately, so one throwing
+//     release cannot skip the next. Retirement is registered BEFORE `await start`, so Leave (or a
+//     rejection) wakes the pending start instead of waiting for it.
+//   * Join's success boundary is: connection installed AND publisher ready. Media availability is
+//     partial and reported separately. A second `join()` shares the pending operation until it
+//     settles; `reconnect()` before that boundary shares the pending join (or is refused when none).
+//
+// Custody limits (stated, not claimed away). Closing an attempt drops the core's and the adapter's
+// references and runs every registered release, but an awaited platform promise that is already
+// pending (for example `Credential.path`, an HKDF/HMAC `crypto.subtle` call, `getUserMedia`) cannot
+// be cancelled: its closure, and any credential it captured, stays reachable until that promise
+// settles, after which the continuation's `check()` throws and nothing is allocated. Release
+// promises started after `leave()` has taken its snapshot (only possible for a late result that
+// adopts into an already closed attempt) run, but are not awaited by `leave()`. Nothing here claims
+// that JavaScript erases CryptoKey material or that garbage collection is immediate.
 import { admissionUrl } from "./relay-config.ts";
 import { Lifetime } from "./lifetime.ts";
 import { AudioAvailability, VideoAvailability, captureFailure, type AudioState, type Timers, type VideoState } from "./media-state.ts";
@@ -76,32 +96,57 @@ export interface ReaderFacts {
   metadataDifference: boolean;
 }
 
-/** One label's reader (DecryptBridge [+ player for a remote label] in the page). */
+/** The attempt was closed while a factory was working: it allocated nothing further. */
+export class Cancelled extends Error {
+  constructor() {
+    super("cancelled");
+    this.name = "Cancelled";
+  }
+}
+
+/**
+ * A factory's authority, bound to one attempt Lifetime (a reader, a producing generation, a capture
+ * slot). Closing it releases everything owned, newest first, each release independently.
+ */
+export interface Attempt {
+  readonly closed: boolean;
+  /**
+   * Own `release` from now on. If the attempt already closed, `release` runs at once and this
+   * returns false. A returned promise is awaited by `leave()` before connections close.
+   */
+  own(release: () => unknown): boolean;
+  /** Throw `Cancelled` if the attempt has closed. Call after every await, before allocating. */
+  check(): void;
+  /** `fn`, made inert once the attempt has closed (for direct platform callbacks). */
+  fence<A extends unknown[]>(fn: (...a: A) => void): (...a: A) => void;
+}
+
+/** One label's reader (DecryptBridge [+ player for a remote label] in the page). Released via its Attempt. */
 export interface Reader {
   announce(path: string): void;
   withdraw(path: string): void;
   reconcile(active: string[]): void;
   /** Facts after each bridge report; returns a disposer. */
   onFacts(fn: (f: ReaderFacts) => void): () => void;
-  close(): Promise<unknown>;
 }
 
+/** A producing generation. Retired via its Attempt (registered before its start was awaited). */
 export interface Publisher {
   /** This generation's producing epoch (UUIDv7 text; ordered newest last). */
   readonly epoch: string;
-  /** Retire the producing generation; resolves once retirement is written or abandoned. */
-  retire(): Promise<unknown>;
+  /** A track of this generation failed (sticky: a late subscriber is told at once). Returns a disposer. */
+  onFailed(fn: () => void): () => void;
 }
 
 export interface CaptureTrack {
   stop(): void;
 }
 
+/** An encoder over a capture. Its Capture and Encoder are released via the slot's Attempt. */
 export interface Rendition {
   /** The emitted catalog codec (undefined when withdrawn). Returns a disposer. */
   onCatalog(fn: (codec: string | undefined) => void): () => void;
   onError(fn: () => void): () => void;
-  close(): void;
 }
 
 export interface SessionPorts<I> {
@@ -117,11 +162,11 @@ export interface SessionPorts<I> {
    * `ownEpoch` set: the SELF reader for this device's own label, with that producing epoch, and no
    * playback at all.
    */
-  reader(label: string, input: () => I | undefined, opts: { audio: boolean; ownEpoch?: string }): Promise<Reader>;
-  publisher(): Promise<Publisher>;
+  reader(label: string, input: () => I | undefined, opts: { audio: boolean; ownEpoch?: string }, at: Attempt): Promise<Reader>;
+  publisher(at: Attempt): Promise<Publisher>;
   acquire(kind: "camera" | "screen" | "microphone"): Promise<CaptureTrack>;
-  video(kind: "camera" | "screen", track: CaptureTrack): Rendition;
-  audio(track: CaptureTrack): Rendition;
+  video(kind: "camera" | "screen", track: CaptureTrack, at: Attempt): Rendition;
+  audio(track: CaptureTrack, at: Attempt): Rendition;
   classify(track: CaptureTrack): Promise<"supported" | "unsupported" | "inconclusive">;
   log(code: LogCode): void;
 }
@@ -224,6 +269,27 @@ export class CallSession<I> {
     this.#settling.push(p.catch(() => undefined));
   }
 
+  /** A factory's authority over `life` (see `Attempt`). */
+  #attempt(life: Lifetime): Attempt {
+    const settle = (r: unknown) => {
+      if (r && typeof (r as PromiseLike<unknown>).then === "function") this.#settle(Promise.resolve(r));
+    };
+    return {
+      get closed() {
+        return life.closed;
+      },
+      own: (release) => life.adopt(() => settle(release())) !== undefined,
+      check: () => {
+        if (life.closed) throw new Cancelled();
+      },
+      fence:
+        <A extends unknown[]>(fn: (...a: A) => void) =>
+        (...a: A) => {
+          if (!life.closed) fn(...a);
+        },
+    };
+  }
+
   // ---- connections ----
 
   /** Dial each configured relay in order with a fresh input. Undefined if none answered or the session closed. */
@@ -272,8 +338,9 @@ export class CallSession<I> {
 
   join(): Promise<boolean> {
     if (this.#root.closed) return Promise.resolve(false);
-    if (this.#joined) return Promise.resolve(true);
-    this.#joining ??= this.#join().then((ok) => {
+    // The pending (or settled successful) operation first: callers share it through its boundary.
+    if (this.#joining) return this.#joining;
+    this.#joining = this.#join().then((ok) => {
       if (!ok) this.#joining = undefined;
       return ok;
     });
@@ -291,16 +358,27 @@ export class CallSession<I> {
       this.#emit("reconnect_failed");
       return false;
     }
+    // Outer fence: #dial's own check ran before its return; Leave may have run since (07711e22).
+    if (this.#root.closed || conn.life.closed) {
+      conn.life.close();
+      return false;
+    }
     this.#install(conn);
-    this.#joined = true;
     this.#emit("connected");
     if (!this.#root.closed) this.#ev.receive(this.#ports.caps().audioWatch ? "audio_receive_ok" : "audio_receive_api_missing");
-    await this.#startPublishing();
+    // Success boundary: connection AND publisher. A publisher failure is a failed join (the
+    // connection stays, so watching continues and a later join() retries publishing).
+    if (!(await this.#startPublishing())) return false;
+    this.#joined = true;
+    // Partial media availability is allowed and reported per slot; it does not change the result.
+    await Promise.all([this.camera(true), this.microphone(true)]);
     return !this.#root.closed;
   }
 
   reconnect(): Promise<boolean> {
-    if (this.#root.closed || !this.#joined) return Promise.resolve(false);
+    if (this.#root.closed) return Promise.resolve(false);
+    // Before the join boundary: share the pending join, or refuse when there is none.
+    if (!this.#joined) return this.#joining ?? Promise.resolve(false);
     this.#reconnecting ??= this.#reconnect().finally(() => {
       this.#reconnecting = undefined;
     });
@@ -314,6 +392,10 @@ export class CallSession<I> {
     if (!next) {
       // The old connection (if it is still current) and its input are untouched.
       this.#emit(old !== undefined && this.#conn === old ? "reconnect_kept" : "reconnect_failed");
+      return false;
+    }
+    if (this.#root.closed || next.life.closed) {
+      next.life.close();
       return false;
     }
     this.#install(next);
@@ -397,43 +479,62 @@ export class CallSession<I> {
     if (this.#root.closed) return Promise.resolve(undefined);
     let p = this.#readers.get(label);
     if (!p) {
-      p = this.#ports
-        .reader(label, () => this.#conn?.input, { audio: this.#ports.caps().audioWatch })
-        .then(
-          (r) => {
-            if (!this.#root.adopt(() => this.#settle(r.close()))) return undefined;
-            this.#root.adopt(r.onFacts((f) => !this.#root.closed && this.#ev.peer(label, f)));
-            return r;
-          },
-          () => {
-            this.#ports.log("reader_failed");
-            return undefined;
-          },
-        );
+      const life = new Lifetime(this.#root);
+      p = this.#built(life, this.#ports.reader(label, () => this.#conn?.input, { audio: this.#ports.caps().audioWatch }, this.#attempt(life)), (r) => {
+        life.adopt(r.onFacts((f) => !life.closed && this.#ev.peer(label, f)));
+      });
       this.#readers.set(label, p);
     }
     return p;
   }
 
+  /**
+   * Settle a reader factory: on success (attempt still open) wire it; on rejection close the
+   * attempt, which releases whatever the factory had already registered. `Cancelled` is not a fault.
+   */
+  #built(life: Lifetime, made: Promise<Reader>, wire: (r: Reader) => void): Promise<Reader | undefined> {
+    return made.then(
+      (r) => {
+        if (life.closed) return undefined;
+        wire(r);
+        return r;
+      },
+      (e: unknown) => {
+        const ended = life.closed;
+        life.close();
+        if (!ended && !(e instanceof Cancelled)) this.#ports.log("reader_failed");
+        return undefined;
+      },
+    );
+  }
+
   // ---- publishing ----
 
-  async #startPublishing() {
+  /** Start a producing generation; true once the publisher is ready. Never on a closed root. */
+  async #startPublishing(): Promise<boolean> {
+    if (this.#root.closed) return false;
     const life = (this.#pubLife = new Lifetime(this.#root));
     let pub: Publisher;
     try {
-      pub = await this.#ports.publisher();
-    } catch {
-      this.#ports.log("publish_failed");
-      if (!life.closed) this.#emit("publish_failed");
-      return;
+      pub = await this.#ports.publisher(this.#attempt(life));
+    } catch (e) {
+      const ended = life.closed;
+      life.close(); // releases (retires) whatever the factory registered before failing
+      if (!ended && !(e instanceof Cancelled)) {
+        this.#ports.log("publish_failed");
+        this.#emit("publish_failed");
+      }
+      return false;
     }
-    if (!life.adopt(() => this.#settle(pub.retire()))) return;
+    // No field is written for a publisher whose attempt already ended.
+    if (life.closed) return false;
     this.#publisher = pub;
     life.adopt(() => {
       if (this.#publisher === pub) this.#publisher = undefined;
     });
+    life.adopt(pub.onFailed(() => !life.closed && this.#emit("publish_failed")));
     this.#startSelf(life, pub.epoch);
-    await Promise.all([this.camera(true), this.microphone(true)]);
+    return true;
   }
 
   /** The authenticated self reader for this generation (R2). */
@@ -443,23 +544,16 @@ export class CallSession<I> {
     life.adopt(() => {
       if (this.#own === own) this.#own = undefined;
     });
-    own.reader = this.#ports.reader(this.#p.label, () => this.#conn?.input, { audio: false, ownEpoch: epoch }).then(
-      (r) => {
-        if (!life.adopt(() => this.#settle(r.close()))) return undefined;
-        life.adopt(
-          r.onFacts((f) => {
-            if (f.superseded && this.#own === own) this.#supersede(life);
-          }),
-        );
-        const conn = this.#conn;
-        if (conn) r.reconcile(this.#ownGreater(conn, epoch));
-        return r;
-      },
-      () => {
-        this.#ports.log("reader_failed");
-        return undefined;
-      },
-    );
+    const rlife = new Lifetime(life);
+    own.reader = this.#built(rlife, this.#ports.reader(this.#p.label, () => this.#conn?.input, { audio: false, ownEpoch: epoch }, this.#attempt(rlife)), (r) => {
+      rlife.adopt(
+        r.onFacts((f) => {
+          if (f.superseded && this.#own === own) this.#supersede(life);
+        }),
+      );
+      const conn = this.#conn;
+      if (conn) r.reconcile(this.#ownGreater(conn, epoch));
+    });
   }
 
   /** An authenticated greater instance of this label exists: retire this generation; never fight. */
@@ -480,7 +574,8 @@ export class CallSession<I> {
     this.#resuming = (async () => {
       this.#superseded = false;
       this.#emit("resuming");
-      await this.#startPublishing();
+      if (!(await this.#startPublishing())) return false;
+      await Promise.all([this.camera(true), this.microphone(true)]);
       const ok = !this.#root.closed && this.#publisher !== undefined;
       if (ok) this.#emit("connected");
       return ok;
@@ -493,6 +588,11 @@ export class CallSession<I> {
   /** Diagnostics for tests. */
   get superseded(): boolean {
     return this.#superseded;
+  }
+
+  /** Diagnostics for tests: whether a producing generation's publisher is currently held. */
+  get publishing(): boolean {
+    return this.#publisher !== undefined;
   }
 
   // ---- video: one child Lifetime per attempt ----
@@ -514,12 +614,14 @@ export class CallSession<I> {
     if (!life.adopt(() => track.stop())) return;
     let r: Rendition;
     try {
-      r = this.#ports.video(kind, track);
+      r = this.#ports.video(kind, track, this.#attempt(life));
     } catch {
       this.#ports.log("rendition_failed");
-      return slot.avail.failed(attempt, "encoder_error");
+      slot.avail.failed(attempt, "encoder_error");
+      // Releases the track and any Capture the factory registered before its Encoder threw.
+      life.close();
+      return;
     }
-    life.adopt(() => r.close());
     life.adopt(
       r.onCatalog((codec) => {
         if (codec) slot.avail.emitted(attempt, codec);
@@ -575,12 +677,13 @@ export class CallSession<I> {
     if (!life.adopt(() => track.stop())) return;
     let r: Rendition;
     try {
-      r = this.#ports.audio(track);
+      r = this.#ports.audio(track, this.#attempt(life));
     } catch {
       this.#ports.log("rendition_failed");
-      return this.#audio.failed(attempt, "unknown");
+      this.#audio.failed(attempt, "unknown");
+      life.close();
+      return;
     }
-    life.adopt(() => r.close());
     let live = false;
     life.adopt(
       r.onCatalog((codec) => {

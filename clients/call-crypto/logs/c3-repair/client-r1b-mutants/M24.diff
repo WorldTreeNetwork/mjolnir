@@ -1,0 +1,11 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -114,7 +114,7 @@
+ type Factories<In> = Pick<SessionPorts<In>, "reader" | "publisher" | "video" | "audio">;
+ 
+ /** Subscribe to a Signal through the attempt's fence. */
+-const watch = <T>(at: Attempt, s: Getter<T>, fn: (v: T) => void) => s.subscribe(at.fence(fn));
++const watch = <T>(at: Attempt, s: Getter<T>, fn: (v: T) => void) => s.subscribe(fn);
+ 
+ export function hangFactories<O, P, G, In>(d: HangDeps<O, P, G, In>, ev: FactoryEvents): Factories<In> {
+   /** The live generation's Broadcast, cleared by the generation's own release. */

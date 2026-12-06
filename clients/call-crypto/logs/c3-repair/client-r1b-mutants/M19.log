@@ -1,0 +1,131 @@
+$ node --test --test-timeout=5000 call/session.test.ts page/ports.test.ts
+# rc=1
+✔ Lifetime: adopt after close releases at once; releases run once, newest first, despite throws (1.24575ms)
+✔ R1: a dial that resolves after leave is closed, never reported connected, never publishes (3.780666ms)
+✔ R1: microphone permission granted after leave stops the late track and builds no encoder (1.0905ms)
+✔ R1: publisher derivation finishing after leave is retired at once and acquires nothing (0.425417ms)
+✔ R1: a reader whose derivation finishes after leave is closed and never fed (0.681042ms)
+✔ R1: camera replaced while permission is pending: the old attempt's track is stopped (0.437041ms)
+✔ R1: concurrent joins coalesce into one dial; leave is irreversible and idempotent (0.426708ms)
+✔ R1: leave releases media and readers, retires the publisher, THEN closes the transport (0.651084ms)
+✔ R3: a failed reconnect keeps the healthy old transport and input (0.535083ms)
+✔ R3: a successful reconnect hands off atomically; the old close does not report failure (0.746208ms)
+✔ R3: concurrent reconnects coalesce; reconnect presents the CURRENT (refreshed) token (0.538833ms)
+✔ R3: after handoff the old feed is ignored and readers are reconciled with the new complete set (0.725083ms)
+✔ R1: a reader resolving while leave is still retiring the publisher is closed and never fed (0.837542ms)
+✔ R3: an old-feed event whose reader is still deriving at handoff is never applied (0.50875ms)
+✔ R3: the reader connector follows the current connection's input (0.411958ms)
+✔ R3: reconnect is refused before a successful join (0.073666ms)
+✔ own and removed labels are never read as remotes; concurrent events build one reader per label (0.426208ms)
+✔ R9: a dial error whose name carries a secret and URL is logged only as a fixed code (0.22975ms)
+✔ R4: without the audio watch gate, readers are built with audio off and the state says so; video unaffected (0.369084ms)
+✔ R4: with the gate, readers get audio and the receive state is ok (0.249459ms)
+✔ R4: microphone catalog withdrawal or encoder error after live clears the live state (0.40625ms)
+✔ R2: only own-label announcements ABOVE the producing epoch reach the self reader; never a remote (0.456666ms)
+✔ R2: a forged greater announcement (never authenticated) does not stop publication (0.342541ms)
+✔ R2: an authenticated greater instance retires this generation, stops capture, never restarts by itself (0.469958ms)
+✔ R2: resume is explicit, refused unless superseded, and mints a NEW generation with its own self reader (0.98075ms)
+✔ R2: the self reader is reconciled with the greater own set at creation and after a reconnect (0.475ms)
+✔ R2: remote reader facts are reported beside playback, and stop after leave (0.323542ms)
+✔ R1b: dial resolves, Leave queued in the next microtask: no feed, no publisher, transport closed, join false (0.289667ms)
+✔ R1b: reconnect dial resolves, Leave in the next microtask: reconnect false, no new feed, new transport closed (0.494292ms)
+✔ R1b: expiry (timer-driven leave) while the publisher factory is pending: join false, nothing published (1.434584ms)
+✔ R1b: replacement (old leaves, new joins) in the microtask after the old dial resolved (0.202541ms)
+✔ R1b: join() during the publisher phase shares the PENDING join, not an early true (0.26175ms)
+✔ R1b: a publisher factory failure is a failed join (never true); a later join retries (0.253541ms)
+✔ R1b: reconnect during a pending join shares the join instead of dialing (0.234125ms)
+✔ R1b: Leave closes a PENDING publisher factory's attempt and runs its early-registered retirement before transports close (0.23225ms)
+✔ R1b: a rejected publisher factory has its attempt closed: partial registrations released, no field kept (0.256ms)
+✔ R1b: Attempt.check throws Cancelled once closed; fence makes a direct callback inert (0.381541ms)
+✔ R1b: a rejected reader factory closes its attempt (a DecryptBridge built before a throwing Player is closed) (0.268167ms)
+✔ R1b: a video Encoder constructor throw after Capture closes the Capture and stops the track (0.818083ms)
+✔ R1b: an audio Encoder constructor throw after Capture closes the Capture and stops the track (0.456167ms)
+✔ R1b: publisher track failure reports publish_failed while live; inert after supersession and leave (0.341375ms)
+✔ R1b: Leave while the self reader factory is pending closes its attempt; the late reader is released (1.234667ms)
+✔ R1b: a remote reader factory pending across a reconnect keeps its attempt and is reconciled on the new stream (0.4635ms)
+✔ R1b: resume while a superseded generation's camera permission is pending: the late track belongs to the closed slot (0.420292ms)
+✔ R1b: a re-entrant Leave from the 'connected' state callback: the publisher factory is never invoked (0.195667ms)
+✔ R1b: a non-compliant factory resolving after Leave leaves no publisher field behind (0.194708ms)
+✔ R1b: a publisher whose failure-listener disposer is ineffective still cannot report after its generation ended (0.280083ms)
+✔ ports: Leave during Credential.path: the late path allocates no Generation, Broadcast or EncryptBridge (3.293917ms)
+✔ ports: Leave during a pending EncryptBridge.start retires (waking start) BEFORE transports close; Broadcast closes after (0.783084ms)
+✔ ports: a rejected start (not Leave) retires the bridge and closes the Broadcast; join is false (0.646458ms)
+✔ ports: track_failed reports go through the core: publish_failed while live, nothing after Leave (1.345833ms)
+✔ ports: Leave during a remote reader's Credential.path: no DecryptBridge, Player, canvas, interval or remoteCanvas (0.704ms)
+✔ ports: a throwing Player constructor closes the DecryptBridge already built for that reader (0.685708ms)
+✔ ports: a remote reader's compound release survives throwing closes; its interval and canvas callbacks stop (1.194708ms)
+✔ ports: the self reader builds a DecryptBridge into the self mirror and no Player or canvas (0.541666ms)
+✖ ports: a video Encoder constructor throw closes the Capture and stops the track (1.275458ms)
+✖ ports: an audio Encoder constructor throw closes the Capture and stops the track (1.220417ms)
+✖ ports: a throwing Encoder.close still closes the Capture and stops the track; H.264 is the only video codec (0.744625ms)
+✔ ports: encoder Signal callbacks are fenced: catalog/error changes after Leave report nothing (0.628375ms)
+ℹ tests 59
+ℹ suites 0
+ℹ pass 56
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 119.551542
+
+✖ failing tests:
+
+test at page/ports.test.ts:402:1
+✖ ports: a video Encoder constructor throw closes the Capture and stops the track (1.275458ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+      'new VideoCapture',
+      'log:rendition_failed',
+  -   'close VideoCapture',
+      'stop camera2'
+    ]
+  
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/ports.test.ts:412:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'new VideoCapture', 'log:rendition_failed', 'stop camera2' ],
+    expected: [ 'new VideoCapture', 'log:rendition_failed', 'close VideoCapture', 'stop camera2' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at page/ports.test.ts:415:1
+✖ ports: an audio Encoder constructor throw closes the Capture and stops the track (1.220417ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+      'new AudioCapture',
+      'log:rendition_failed',
+  -   'close AudioCapture',
+      'stop mic2'
+    ]
+  
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/ports.test.ts:425:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'new AudioCapture', 'log:rendition_failed', 'stop mic2' ],
+    expected: [ 'new AudioCapture', 'log:rendition_failed', 'close AudioCapture', 'stop mic2' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at page/ports.test.ts:428:1
+✖ ports: a throwing Encoder.close still closes the Capture and stops the track; H.264 is the only video codec (0.744625ms)
+  AssertionError [ERR_ASSERTION]: close VideoCapture
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/ports.test.ts:434:116)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

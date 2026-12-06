@@ -1,0 +1,11 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -618,8 +618,6 @@
+     } catch {
+       this.#ports.log("rendition_failed");
+       slot.avail.failed(attempt, "encoder_error");
+-      // Releases the track and any Capture the factory registered before its Encoder threw.
+-      life.close();
+       return;
+     }
+     life.adopt(

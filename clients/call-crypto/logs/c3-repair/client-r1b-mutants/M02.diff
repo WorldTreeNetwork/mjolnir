@@ -1,0 +1,13 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -394,10 +394,6 @@
+       this.#emit(old !== undefined && this.#conn === old ? "reconnect_kept" : "reconnect_failed");
+       return false;
+     }
+-    if (this.#root.closed || next.life.closed) {
+-      next.life.close();
+-      return false;
+-    }
+     this.#install(next);
+     this.#emit("connected");
+     return true;

@@ -1,0 +1,10 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -519,7 +519,6 @@
+       pub = await this.#ports.publisher(this.#attempt(life));
+     } catch (e) {
+       const ended = life.closed;
+-      life.close(); // releases (retires) whatever the factory registered before failing
+       if (!ended && !(e instanceof Cancelled)) {
+         this.#ports.log("publish_failed");
+         this.#emit("publish_failed");

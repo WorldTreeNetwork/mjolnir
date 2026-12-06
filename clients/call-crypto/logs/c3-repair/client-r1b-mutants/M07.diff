@@ -1,0 +1,10 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -501,7 +501,6 @@
+       },
+       (e: unknown) => {
+         const ended = life.closed;
+-        life.close();
+         if (!ended && !(e instanceof Cancelled)) this.#ports.log("reader_failed");
+         return undefined;
+       },

@@ -1,0 +1,11 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -378,7 +378,7 @@
+   reconnect(): Promise<boolean> {
+     if (this.#root.closed) return Promise.resolve(false);
+     // Before the join boundary: share the pending join, or refuse when there is none.
+-    if (!this.#joined) return this.#joining ?? Promise.resolve(false);
++    if (!this.#joined) return Promise.resolve(false);
+     this.#reconnecting ??= this.#reconnect().finally(() => {
+       this.#reconnecting = undefined;
+     });

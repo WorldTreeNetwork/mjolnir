@@ -1,0 +1,12 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -225,8 +225,8 @@
+       }),
+     });
+     // Registered BEFORE awaiting start: Leave or a rejection retires (and so wakes) the pending start.
++    await bridge.start();
+     at.own(() => (retiring = bridge.retire().catch(() => false)));
+-    await bridge.start();
+     at.check();
+     return {
+       epoch: generation.epoch,

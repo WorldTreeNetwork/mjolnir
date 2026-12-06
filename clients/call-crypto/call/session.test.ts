@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Lifetime } from "./lifetime.ts";
-import { CallSession, type Announcement, type AnnouncementStream, type CaptureTrack, type Reader, type ReaderFacts, type Rendition, type SessionPorts } from "./session.ts";
+import { CallSession, Cancelled, type Attempt, type Announcement, type AnnouncementStream, type CaptureTrack, type Reader, type ReaderFacts, type Rendition, type SessionPorts } from "./session.ts";
 import type { Capabilities } from "./codec-policy.ts";
 
 type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
@@ -126,17 +126,40 @@ class FakeRendition implements Rendition {
   }
 }
 
+interface FakePub {
+  epoch: string;
+  retired: number;
+  retire(): Promise<unknown>;
+  onFailed(fn: () => void): () => void;
+  fail(): void;
+}
+function fakePub(epoch: string, retire: () => Promise<unknown>, opts: { stickyListener?: boolean } = {}): FakePub {
+  let failed: (() => void) | undefined;
+  const p: FakePub = {
+    epoch,
+    retired: 0,
+    retire: () => ((p.retired += 1), retire()),
+    // stickyListener: a port whose disposer is ineffective (the core's own fence must still hold).
+    onFailed: (fn) => ((failed = fn), () => (opts.stickyListener ? undefined : (failed = undefined))),
+    fail: () => failed?.(),
+  };
+  return p;
+}
+
 /** Ports whose every async boundary is a queue of deferreds the test resolves explicitly. */
-function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabilities } = {}) {
+function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabilities; onState?: (c: string, s: CallSession<number>) => void; laxPublisher?: boolean } = {}) {
   const dials: { url: string; input: number; d: Deferred<FakeTransport> }[] = [];
   const streams = new Map<number, FakeStream>();
-  const readers: { label: string; d: Deferred<FakeReader>; input: () => number | undefined; audio: boolean; ownEpoch?: string }[] = [];
+  const readers: { label: string; d: Deferred<FakeReader>; input: () => number | undefined; audio: boolean; ownEpoch?: string; at: Attempt }[] = [];
   const peers: { label: string; facts: ReaderFacts }[] = [];
   const audioStates: string[] = [];
   const receive: string[] = [];
-  const publishers: Deferred<{ epoch: string; retire(): Promise<unknown>; retired: number }>[] = [];
+  const publishers: Deferred<FakePub>[] = [];
+  const publisherAts: Attempt[] = [];
   const acquires: { kind: string; d: Deferred<CaptureTrack> }[] = [];
-  const renditions: { kind: string; r: FakeRendition }[] = [];
+  const renditions: { kind: string; r: FakeRendition; at: Attempt }[] = [];
+  /** Optional per-test factory behaviour, run inside the port before the deferred is awaited. */
+  const hooks: { publisher?: (at: Attempt) => void; video?: (at: Attempt) => void; audio?: (at: Attempt) => void; reader?: (at: Attempt) => void } = {};
   const logs: string[] = [];
   const states: string[] = [];
   const inputsClosed: number[] = [];
@@ -157,29 +180,45 @@ function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabil
       streams.set(input, s);
       return s;
     },
-    reader: (label, input, o) => {
+    // Contract-following fakes: the resolved resource is owned by the attempt the moment it exists;
+    // a late one (attempt closed) is released at once and the factory reports Cancelled.
+    reader: (label, input, o, at) => {
       const d = deferred<FakeReader>();
-      readers.push({ label, d, input, audio: o.audio, ownEpoch: o.ownEpoch });
-      return d.promise;
+      readers.push({ label, d, input, audio: o.audio, ownEpoch: o.ownEpoch, at });
+      hooks.reader?.(at);
+      return d.promise.then((r) => {
+        if (!at.own(() => r.close())) throw new Cancelled();
+        return r;
+      });
     },
-    publisher: () => {
-      const d = deferred<{ epoch: string; retire(): Promise<unknown>; retired: number }>();
+    publisher: (at) => {
+      const d = deferred<FakePub>();
       publishers.push(d);
-      return d.promise;
+      publisherAts.push(at);
+      hooks.publisher?.(at);
+      if (opts.laxPublisher) return d.promise; // a NON-compliant factory: resolves without owning or checking
+      return d.promise.then((p) => {
+        if (!at.own(() => p.retire())) throw new Cancelled();
+        return p;
+      });
     },
     acquire: (kind) => {
       const d = deferred<CaptureTrack>();
       acquires.push({ kind, d });
       return d.promise;
     },
-    video: (kind) => {
+    video: (kind, _track, at) => {
+      hooks.video?.(at);
       const r = new FakeRendition();
-      renditions.push({ kind, r });
+      at.own(() => r.close());
+      renditions.push({ kind, r, at });
       return r;
     },
-    audio: () => {
+    audio: (_track, at) => {
+      hooks.audio?.(at);
       const r = new FakeRendition();
-      renditions.push({ kind: "audio", r });
+      at.own(() => r.close());
+      renditions.push({ kind: "audio", r, at });
       return r;
     },
     classify: () => Promise.resolve("supported"),
@@ -187,14 +226,11 @@ function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabil
   };
   const session = new CallSession<number>(
     { label: "me", removedLabels: ["gone"], relays: opts.relays ?? ["https://relay.example.test:443"], token: opts.token ?? (() => "TOKEN_SENTINEL_1") },
-    { state: (c) => void states.push(c), video: () => {}, audio: (a) => void audioStates.push(a.code), receive: (c) => void receive.push(c), peer: (label, facts) => void peers.push({ label, facts }) },
+    { state: (c) => (states.push(c), opts.onState?.(c, session)), video: () => {}, audio: (a) => void audioStates.push(a.code), receive: (c) => void receive.push(c), peer: (label, facts) => void peers.push({ label, facts }) },
     ports,
   );
-  const publisher = (epoch = "e5") => {
-    const p = { epoch, retired: 0, retire: () => ((p.retired += 1), order.push("retire"), Promise.resolve(true)) };
-    return p;
-  };
-  return { session, dials, streams, readers, publishers, acquires, renditions, logs, states, inputsClosed, order, publisher, audioStates, receive, peers };
+  const publisher = (epoch = "e5") => fakePub(epoch, () => (order.push("retire"), Promise.resolve(true)));
+  return { session, dials, streams, readers, publishers, publisherAts, hooks, acquires, renditions, logs, states, inputsClosed, order, publisher, audioStates, receive, peers };
 }
 
 /** The first reader built for a REMOTE label (the self reader has `ownEpoch`). */
@@ -455,7 +491,7 @@ test("R1: a reader resolving while leave is still retiring the publisher is clos
   h.dials[0].d.resolve(new FakeTransport());
   await tick();
   const slow = deferred<boolean>();
-  const pub = { retired: 0, retire: () => ((pub.retired += 1), slow.promise) };
+  const pub = fakePub("e5", () => slow.promise);
   h.publishers[0].resolve(pub);
   await tick();
   for (const a of h.acquires) a.d.resolve(new FakeTrack());
@@ -712,4 +748,352 @@ test("R2: remote reader facts are reported beside playback, and stop after leave
   await h.session.leave();
   r.emit({ playback: true });
   assert.equal(h.peers.length, 3);
+});
+
+// ---- R1 (review 07711e22): outer dial fence, schedules, join success boundary ----
+
+test("R1b: dial resolves, Leave queued in the next microtask: no feed, no publisher, transport closed, join false", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  const t = new FakeTransport();
+  h.dials[0].d.resolve(t);
+  queueMicrotask(() => void h.session.leave());
+  assert.equal(await join, false);
+  await tick();
+  assert.equal(h.streams.size, 0, "no announcement feed");
+  assert.equal(h.publishers.length, 0, "publisher factory not invoked");
+  assert.equal(t.closes, 1);
+});
+
+test("R1b: reconnect dial resolves, Leave in the next microtask: reconnect false, no new feed, new transport closed", async () => {
+  const h = harness();
+  await joined(h);
+  const rc = h.session.reconnect();
+  await tick();
+  const next = new FakeTransport();
+  h.dials[1].d.resolve(next);
+  queueMicrotask(() => void h.session.leave());
+  assert.equal(await rc, false);
+  await tick();
+  assert.equal(h.streams.size, 1, "no feed for the post-leave connection");
+  assert.equal(next.closes, 1);
+});
+
+test("R1b: expiry (timer-driven leave) while the publisher factory is pending: join false, nothing published", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  assert.equal(h.publishers.length, 1);
+  await new Promise<void>((r) =>
+    setTimeout(() => {
+      void h.session.leave(); // the page's endCall("call_ended") path
+      r();
+    }, 0),
+  );
+  const pub = h.publisher();
+  h.publishers[0].resolve(pub);
+  assert.equal(await join, false);
+  await tick();
+  assert.equal(h.acquires.length, 0);
+});
+
+test("R1b: replacement (old leaves, new joins) in the microtask after the old dial resolved", async () => {
+  const a = harness();
+  const b = harness();
+  const ja = a.session.join();
+  await tick();
+  const t = new FakeTransport();
+  a.dials[0].d.resolve(t);
+  let jb: Promise<boolean> | undefined;
+  queueMicrotask(() => {
+    void a.session.leave();
+    jb = b.session.join();
+  });
+  assert.equal(await ja, false);
+  await tick();
+  assert.equal(a.streams.size, 0);
+  assert.equal(a.publishers.length, 0);
+  assert.equal(t.closes, 1);
+  assert.equal(b.dials.length, 1, "the replacement dials on its own");
+  void jb;
+});
+
+test("R1b: join() during the publisher phase shares the PENDING join, not an early true", async () => {
+  const h = harness();
+  const first = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  const second = h.session.join();
+  let settled = false;
+  void second.then(() => (settled = true));
+  await tick();
+  assert.equal(settled, false, "second join must not resolve before the success boundary");
+  assert.equal(second, first);
+  h.publishers[0].reject(new Error("derive failed"));
+  assert.equal(await first, false);
+  assert.equal(await second, false);
+});
+
+test("R1b: a publisher factory failure is a failed join (never true); a later join retries", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  h.publishers[0].reject(new Error("start failed"));
+  assert.equal(await join, false);
+  assert.ok(h.states.includes("publish_failed"));
+  assert.equal(await h.session.reconnect(), false, "no reconnect before a successful join");
+  const again = h.session.join();
+  await tick();
+  assert.equal(h.dials.length, 2, "retry dials again");
+  void again;
+});
+
+test("R1b: reconnect during a pending join shares the join instead of dialing", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  const rc = h.session.reconnect();
+  await tick();
+  assert.equal(h.dials.length, 1, "no second dial before the join boundary");
+  h.publishers[0].resolve(h.publisher());
+  await tick();
+  for (const a of h.acquires) a.d.resolve(new FakeTrack());
+  assert.equal(await join, true);
+  assert.equal(await rc, true);
+});
+
+// ---- R1 (07711e22): factories hold attempt authority and register before they await ----
+
+test("R1b: Leave closes a PENDING publisher factory's attempt and runs its early-registered retirement before transports close", async () => {
+  const h = harness();
+  const wake = deferred<void>();
+  h.hooks.publisher = (at) => {
+    at.own(() => (h.order.push("retire-early"), wake.resolve(), wake.promise)); // EncryptBridge.retire registered before await start
+  };
+  const join = h.session.join();
+  await tick();
+  const t = new FakeTransport();
+  const close = t.close.bind(t);
+  t.close = () => (h.order.push("transport"), close());
+  h.dials[0].d.resolve(t);
+  await tick();
+  await h.session.leave();
+  assert.equal(h.publisherAts[0].closed, true);
+  assert.deepEqual(h.order, ["retire-early", "transport"]);
+  h.publishers[0].resolve(h.publisher()); // start finally settles: late handle released at once
+  assert.equal(await join, false);
+  assert.equal(h.order.filter((x) => x === "retire").length, 1);
+});
+
+test("R1b: a rejected publisher factory has its attempt closed: partial registrations released, no field kept", async () => {
+  const h = harness();
+  const released: string[] = [];
+  h.hooks.publisher = (at) => {
+    at.own(() => released.push("broadcast"));
+    at.own(() => {
+      released.push("bridge");
+      throw new Error("retire threw"); // must not skip the broadcast release
+    });
+  };
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  h.publishers[0].reject(new Error("start rejected"));
+  assert.equal(await join, false);
+  assert.deepEqual(released, ["bridge", "broadcast"]);
+  assert.equal(h.publisherAts[0].closed, true);
+  await h.session.camera(true);
+  assert.equal(h.acquires.length, 0, "no publisher field survived the failure");
+});
+
+test("R1b: Attempt.check throws Cancelled once closed; fence makes a direct callback inert", async () => {
+  const h = harness();
+  let at!: Attempt;
+  h.hooks.publisher = (a) => (at = a);
+  void h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  let calls = 0;
+  const cb = at.fence(() => (calls += 1));
+  cb();
+  at.check();
+  await h.session.leave();
+  cb();
+  assert.equal(calls, 1);
+  assert.throws(() => at.check(), Cancelled);
+  assert.equal(at.own(() => (calls += 10)), false);
+  assert.equal(calls, 11, "own after close releases at once");
+});
+
+test("R1b: a rejected reader factory closes its attempt (a DecryptBridge built before a throwing Player is closed)", async () => {
+  const h = harness();
+  await joined(h);
+  const closed: string[] = [];
+  h.hooks.reader = (at) => void at.own(() => closed.push("decrypt-bridge"));
+  h.streams.get(1)!.push("present", "alice/opq/1");
+  await tick();
+  remoteReader(h).d.reject(new Error("Player constructor threw"));
+  await tick();
+  assert.deepEqual(closed, ["decrypt-bridge"]);
+  assert.equal(remoteReader(h).at.closed, true);
+  assert.deepEqual(h.logs, ["reader_failed"]);
+});
+
+test("R1b: a video Encoder constructor throw after Capture closes the Capture and stops the track", async () => {
+  const h = harness();
+  await joined(h);
+  const released: string[] = [];
+  h.hooks.video = (at) => {
+    at.own(() => released.push("capture"));
+    throw new Error("Encoder constructor threw");
+  };
+  void h.session.camera(true);
+  await tick();
+  const track = new FakeTrack();
+  h.acquires.filter((a) => a.kind === "camera").at(-1)!.d.resolve(track);
+  await tick();
+  assert.deepEqual(released, ["capture"]);
+  assert.equal(track.stops, 1);
+  assert.deepEqual(h.logs, ["rendition_failed"]);
+});
+
+test("R1b: an audio Encoder constructor throw after Capture closes the Capture and stops the track", async () => {
+  const h = harness();
+  await joined(h);
+  const released: string[] = [];
+  h.hooks.audio = (at) => {
+    at.own(() => released.push("capture"));
+    throw new Error("Encoder constructor threw");
+  };
+  void h.session.microphone(true);
+  await tick();
+  const track = new FakeTrack();
+  h.acquires.filter((a) => a.kind === "microphone").at(-1)!.d.resolve(track);
+  await tick();
+  assert.deepEqual(released, ["capture"]);
+  assert.equal(track.stops, 1);
+  assert.equal(h.audioStates.at(-1), "audio_unavailable");
+});
+
+test("R1b: publisher track failure reports publish_failed while live; inert after supersession and leave", async () => {
+  const h = harness();
+  const { pub, self } = await joinedWithSelf(h);
+  (pub as FakePub).fail();
+  assert.equal(h.states.at(-1), "publish_failed");
+  self.emit({ playback: true, superseded: true });
+  await tick();
+  const n = h.states.length;
+  (pub as FakePub).fail();
+  await h.session.leave();
+  (pub as FakePub).fail();
+  assert.equal(h.states.length, n);
+});
+
+test("R1b: Leave while the self reader factory is pending closes its attempt; the late reader is released", async () => {
+  const h = harness();
+  await joined(h);
+  const [self] = selfReader(h);
+  await h.session.leave();
+  assert.equal(self.at.closed, true);
+  const r = new FakeReader();
+  self.d.resolve(r);
+  await tick();
+  assert.equal(r.closes, 1);
+  assert.deepEqual(r.log, []);
+});
+
+test("R1b: a remote reader factory pending across a reconnect keeps its attempt and is reconciled on the new stream", async () => {
+  const h = harness();
+  await joined(h);
+  h.streams.get(1)!.push("present", "bob/opq/1");
+  await tick();
+  const rc = h.session.reconnect();
+  await tick();
+  h.dials[1].d.resolve(new FakeTransport());
+  assert.equal(await rc, true);
+  assert.equal(remoteReader(h).at.closed, false, "readers outlive a connection");
+  const r = new FakeReader();
+  remoteReader(h).d.resolve(r);
+  await tick();
+  h.streams.get(2)!.push("present", "bob/opq/2");
+  await tick();
+  h.streams.get(2)!.sync();
+  await tick();
+  assert.deepEqual(r.log, ["+bob/opq/2", "=bob/opq/2"]);
+});
+
+test("R1b: resume while a superseded generation's camera permission is pending: the late track belongs to the closed slot", async () => {
+  const h = harness();
+  const { self } = await joinedWithSelf(h);
+  void h.session.camera(true); // replace: new permission request pending
+  await tick();
+  const pending = h.acquires.filter((a) => a.kind === "camera").at(-1)!;
+  self.emit({ playback: true, superseded: true });
+  await tick();
+  const resumed = h.session.resume();
+  await tick();
+  h.publishers[1].resolve(h.publisher("e7"));
+  await tick();
+  const late = new FakeTrack();
+  pending.d.resolve(late);
+  await tick();
+  assert.equal(late.stops, 1, "the old generation's late track is stopped");
+  for (const a of h.acquires.slice(-2)) a.d.resolve(new FakeTrack());
+  assert.equal(await resumed, true);
+});
+
+test("R1b: a re-entrant Leave from the 'connected' state callback: the publisher factory is never invoked", async () => {
+  const h = harness({ onState: (c, s) => c === "connected" && void s.leave() });
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  assert.equal(await join, false);
+  assert.equal(h.publishers.length, 0);
+});
+
+test("R1b: a non-compliant factory resolving after Leave leaves no publisher field behind", async () => {
+  const h = harness({ laxPublisher: true });
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  await h.session.leave();
+  h.publishers[0].resolve(h.publisher());
+  assert.equal(await join, false);
+  assert.equal(h.session.publishing, false);
+  assert.equal(selfReader(h).length, 0, "no self reader factory call for a generation that ended");
+});
+
+test("R1b: a publisher whose failure-listener disposer is ineffective still cannot report after its generation ended", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  const pub = fakePub("e5", () => Promise.resolve(true), { stickyListener: true });
+  h.publishers[0].resolve(pub);
+  await tick();
+  for (const a of h.acquires) a.d.resolve(new FakeTrack());
+  assert.equal(await join, true);
+  assert.equal(h.session.publishing, true);
+  const [self] = selfReader(h);
+  const r = new FakeReader();
+  self.d.resolve(r);
+  await tick();
+  r.emit({ playback: true, superseded: true }); // the generation ends; the root stays open
+  await tick();
+  const n = h.states.length;
+  pub.fail();
+  assert.equal(h.states.length, n);
+  assert.equal(h.session.publishing, false);
 });

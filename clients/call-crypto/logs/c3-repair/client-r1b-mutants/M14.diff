@@ -1,0 +1,10 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -527,7 +527,6 @@
+       return false;
+     }
+     // No field is written for a publisher whose attempt already ended.
+-    if (life.closed) return false;
+     this.#publisher = pub;
+     life.adopt(() => {
+       if (this.#publisher === pub) this.#publisher = undefined;

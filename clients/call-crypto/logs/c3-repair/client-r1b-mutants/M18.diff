@@ -1,0 +1,10 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -158,7 +158,6 @@
+       }),
+     });
+     const bridge = dec;
+-    at.own(() => bridge.close());
+     const handle: Reader = {
+       announce: (path) => void bridge.announce(path),
+       withdraw: (path) => bridge.withdraw(path),

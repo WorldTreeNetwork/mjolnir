@@ -1,0 +1,10 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -173,7 +173,6 @@
+     const canvas = d.canvas(label);
+     // A throwing constructor leaves the DecryptBridge above owned: the core closes the attempt.
+     const player = new d.Player({ origin: d.origins.mirror, name: mirrorPath, video: { canvas, backend: "2d" }, audio: { muted: !opts.audio, volume: 1 } });
+-    at.own(() => player.close());
+     const r = { label, frames: 0, codec: undefined as string | undefined };
+     remotes.set(label, r);
+     at.own(() => {

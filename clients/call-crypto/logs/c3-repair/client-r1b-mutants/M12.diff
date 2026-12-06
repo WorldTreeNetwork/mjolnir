@@ -1,0 +1,11 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -285,7 +285,7 @@
+       fence:
+         <A extends unknown[]>(fn: (...a: A) => void) =>
+         (...a: A) => {
+-          if (!life.closed) fn(...a);
++          fn(...a);
+         },
+     };
+   }

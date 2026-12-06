@@ -1,0 +1,10 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -280,7 +280,6 @@
+       },
+       own: (release) => life.adopt(() => settle(release())) !== undefined,
+       check: () => {
+-        if (life.closed) throw new Cancelled();
+       },
+       fence:
+         <A extends unknown[]>(fn: (...a: A) => void) =>

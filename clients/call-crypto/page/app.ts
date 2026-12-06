@@ -206,33 +206,42 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
     else delete node.dataset.codec;
     node.textContent = `${text(code)}${reason ? ` ${REASON_TEXT[reason] ?? ""}` : ""}`;
   };
+  // Session events are fenced by this context's epoch as well as by the session (review 07711e22):
+  // none can write into a later home or call view after endCall/replacement moved the epoch.
+  const live = fence(ctx);
+  const ui =
+    <A extends unknown[]>(fn: (...a: A) => void) =>
+    (...a: A) => {
+      if (live()) fn(...a);
+    };
   const session = new CallSession(
     { ...p, admission: ctx.admission!, relays: ctx.relays },
     {
-      state: (code) => {
+      state: ui((code) => {
         ctx.root.dataset.state = code;
         status(ctx, code);
         resume.hidden = code !== "superseded_by_another_instance";
-      },
-      peer: (label, f) => {
+      }),
+      peer: ui((label, f) => {
         const states = [f.playback ? "ready" : f.olderStreamOnly ? "older_stream_only" : "unavailable_retryable"];
         if (f.playback && f.retryable) states.push("unavailable_retryable");
         if (f.metadataDifference) states.push("metadata_difference");
         peerStates.set(label, states);
         renderPeerStates();
-      },
-      video: (kind, s) => show(kind === "camera" ? videoState : screenState, s.code, s.reason, s.codec),
-      audio: (s) => show(audioState, s.code),
-      receive: (code) => {
+      }),
+      video: ui((kind, s) => show(kind === "camera" ? videoState : screenState, s.code, s.reason, s.codec)),
+      audio: ui((s) => show(audioState, s.code)),
+      receive: ui((code) => {
         receiveState.dataset.code = code;
         receiveState.textContent = text(code);
-      },
-      peers: (list) =>
+      }),
+      peers: ui((list) =>
         peers.replaceChildren(...list.map((x) => el("li", { "data-label": x.label, "data-codec": x.codec ?? "", "data-frames": String(x.frames) }, `${x.label}: ${x.frames} frames ${x.codec ?? ""}`))),
-      remoteCanvas: (label, canvas) => {
+      ),
+      remoteCanvas: ui((label, canvas) => {
         stage.querySelector(`[data-label="${CSS.escape(label)}"]`)?.remove();
         if (canvas) stage.append(canvas);
-      },
+      }),
     },
   );
   ctx.session = session;

@@ -1,0 +1,12 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -368,8 +368,8 @@
+     if (!this.#root.closed) this.#ev.receive(this.#ports.caps().audioWatch ? "audio_receive_ok" : "audio_receive_api_missing");
+     // Success boundary: connection AND publisher. A publisher failure is a failed join (the
+     // connection stays, so watching continues and a later join() retries publishing).
++    this.#joined = true;
+     if (!(await this.#startPublishing())) return false;
+-    this.#joined = true;
+     // Partial media availability is allowed and reported per slot; it does not change the result.
+     await Promise.all([this.camera(true), this.microphone(true)]);
+     return !this.#root.closed;

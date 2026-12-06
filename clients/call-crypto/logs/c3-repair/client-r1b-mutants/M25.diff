@@ -1,0 +1,10 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -245,7 +245,6 @@
+     const capture = makeCapture();
+     at.own(() => capture.close());
+     const encoder = makeEncoder(b, capture);
+-    at.own(() => encoder.close());
+     return {
+       onCatalog: (fn) => watch(at, encoder.out.catalog, (cat) => fn(codecOf(cat))),
+       onError: (fn) => watch(at, encoder.out.error, (err) => (err ? fn() : undefined)),

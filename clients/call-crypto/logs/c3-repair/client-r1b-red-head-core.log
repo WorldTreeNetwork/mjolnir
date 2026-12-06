@@ -1,0 +1,94 @@
+✖ R1b: dial resolves, Leave queued in the next microtask: no feed, no publisher, transport closed, join false (5003.922041ms)
+✖ R1b: reconnect dial resolves, Leave in the next microtask: reconnect false, no new feed, new transport closed (3.893458ms)
+✔ R1b: expiry (timer-driven leave) while the publisher factory is pending: join false, nothing published (1.836125ms)
+✖ R1b: replacement (old leaves, new joins) in the microtask after the old dial resolved (5001.381666ms)
+✖ R1b: join() during the publisher phase shares the PENDING join, not an early true (1.810875ms)
+✖ R1b: a publisher factory failure is a failed join (never true); a later join retries (1.9045ms)
+✖ R1b: reconnect during a pending join shares the join instead of dialing (0.466125ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 1
+ℹ fail 4
+ℹ cancelled 2
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10108.92625
+
+✖ failing tests:
+
+test at call/session.test.ts:719:1
+✖ R1b: dial resolves, Leave queued in the next microtask: no feed, no publisher, transport closed, join false (5003.922041ms)
+  'test timed out after 5000ms'
+
+test at call/session.test.ts:733:1
+✖ R1b: reconnect dial resolves, Leave in the next microtask: reconnect false, no new feed, new transport closed (3.893458ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file://<scratch>/r1b-red/call/session.test.ts:741:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at call/session.test.ts:767:1
+✖ R1b: replacement (old leaves, new joins) in the microtask after the old dial resolved (5001.381666ms)
+  'test timed out after 5000ms'
+
+test at call/session.test.ts:788:1
+✖ R1b: join() during the publisher phase shares the PENDING join, not an early true (1.810875ms)
+  AssertionError [ERR_ASSERTION]: second join must not resolve before the success boundary
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file://<scratch>/r1b-red/call/session.test.ts:798:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at call/session.test.ts:805:1
+✖ R1b: a publisher factory failure is a failed join (never true); a later join retries (1.9045ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file://<scratch>/r1b-red/call/session.test.ts:812:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at call/session.test.ts:821:1
+✖ R1b: reconnect during a pending join shares the join instead of dialing (0.466125ms)
+  AssertionError [ERR_ASSERTION]: no second dial before the join boundary
+  
+  2 !== 1
+  
+      at TestContext.<anonymous> (file://<scratch>/r1b-red/call/session.test.ts:829:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 2,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+rc=1

@@ -1,0 +1,11 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -179,7 +179,7 @@
+     at.own(() => {
+       if (remotes.get(label) === r) remotes.delete(label);
+     });
+-    at.fence(() => ev.remoteCanvas(label, canvas))();
++    ev.remoteCanvas(label, canvas);
+     at.own(() => ev.remoteCanvas(label, undefined));
+     const tick = d.setInterval(
+       at.fence(() => {

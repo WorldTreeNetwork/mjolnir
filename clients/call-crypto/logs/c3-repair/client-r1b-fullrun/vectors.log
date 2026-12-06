@@ -1,0 +1,8 @@
+pinned-deps: verified 1379 files against lock (pin 4a6f522483168ace392718d68b58a402533c897d)
+# shared JS vectors: pin 4a6f522483168ace392718d68b58a402533c897d JSON b3327368cd46a16aa23967b0290963cd6eaafc3715d29c96d7665839e1399f6f
+bun test v1.3.14 (0d9b296a)
+
+ 7 pass
+ 0 fail
+ 182 expect() calls
+Ran 7 tests across 1 file. [59.00ms]

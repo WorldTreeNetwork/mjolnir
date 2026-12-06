@@ -1,0 +1,10 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -125,7 +125,6 @@
+   const reader = async (label: string, input: () => In | undefined, opts: { audio: boolean; ownEpoch?: string }, at: Attempt): Promise<Reader> => {
+     const cred = d.credential(label);
+     const opaque = String(await cred.path("call"));
+-    at.check(); // nothing below is allocated for a reader whose attempt ended during derivation
+     const self = opts.ownEpoch !== undefined;
+     const mirrorPath = d.path(self ? "self" : `mirror/${label}`);
+     const listeners = new Set<(f: ReaderFacts) => void>();

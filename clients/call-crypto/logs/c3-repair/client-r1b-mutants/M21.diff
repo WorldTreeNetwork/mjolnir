@@ -1,0 +1,11 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -182,7 +182,7 @@
+     at.fence(() => ev.remoteCanvas(label, canvas))();
+     at.own(() => ev.remoteCanvas(label, undefined));
+     const tick = d.setInterval(
+-      at.fence(() => {
++      (() => {
+         r.frames = player.video.out.stats.peek()?.frameCount ?? 0;
+         r.codec = Object.values(player.broadcast?.out?.catalog?.peek()?.video?.renditions ?? {})[0]?.codec;
+         reportPeers();

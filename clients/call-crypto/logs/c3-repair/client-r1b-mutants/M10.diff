@@ -1,0 +1,10 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -681,7 +681,6 @@
+     } catch {
+       this.#ports.log("rendition_failed");
+       this.#audio.failed(attempt, "unknown");
+-      life.close();
+       return;
+     }
+     let live = false;

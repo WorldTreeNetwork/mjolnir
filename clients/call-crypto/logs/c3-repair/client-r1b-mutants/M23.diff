@@ -1,0 +1,13 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -202,9 +202,7 @@
+     let retiring: Promise<unknown> | undefined;
+     // Runs last (registered first): close the Broadcast only once retirement has settled.
+     at.own(() =>
+-      (retiring ?? Promise.resolve()).finally(() => {
+-        b.close();
+-      }),
++      b.close(),
+     );
+     broadcast = b;
+     at.own(() => {
