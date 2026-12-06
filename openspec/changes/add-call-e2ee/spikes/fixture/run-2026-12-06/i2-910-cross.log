@@ -1,0 +1,15 @@
+
+running 1 test
+cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a24a0b-52c3-7742-b65b-ca35c0349757
+native publish: listed catalog.json timescale Some(Timescale::MILLI) manifest start 218701721463
+native publish: listed catalog timescale Some(Timescale::MILLI) manifest start 218701721464
+native publish: listed opus timescale Some(Timescale::MICRO) manifest start 218701721465
+native publish: listed video timescale Some(Timescale::MICRO) manifest start 218701721468
+cross: native reader discovered alice/mI5WLvryMAlmeYGL3jVRWQ/01a24a0b-5b78-77b5-bee8-ad78377ae5c7
+test cross has been running for over 60 seconds
+cross: NATIVE READS BROWSER {"runId":"90d48843859226e53fc189ca4ddad65d","path":"alice/mI5WLvryMAlmeYGL3jVRWQ/01a24a0b-5b78-77b5-bee8-ad78377ae5c7","epoch":"01a24a0b-5b78-77b5-bee8-ad78377ae5c7","error":"timeout: no decoded frames in 60 s"}
+cross: NATIVE PUBLISHER {"failures":[],"refusedGroups":0,"refused":[],"runId":"90d48843859226e53fc189ca4ddad65d","ok":true,"readerFailures":[],"final":true}
+test cross ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 63.20s
+

@@ -1,0 +1,12 @@
+2026-12-06T06:26:08Z
+cmd: ~/c2-gate2/bin/complete_cross codec_tests --test-threads=1 (the 2026-12-02 binary dc648192)
+
+running 4 tests
+test native::codec_tests::catalog_task_settles_with_an_error_or_aborts_within_the_bound ... ok
+test native::codec_tests::reads_every_video_rendition_codec_from_the_decrypted_catalog ... ok
+test native::codec_tests::refuses_non_json_and_codec_less_catalogs_explicitly ... ok
+test native::codec_tests::serialized_playback_keeps_names_and_codecs ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.05s
+
+rc=0

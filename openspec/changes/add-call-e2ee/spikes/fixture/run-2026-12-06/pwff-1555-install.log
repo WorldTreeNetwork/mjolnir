@@ -1,0 +1,52 @@
+2026-12-06T06:28:07Z
+playwright-core 1.64.1 browsers.json firefox: {"name":"firefox","revision":"1555","installByDefault":true,"browserVersion":"157.0","title":"Firefox"}
+BEWARE: your OS is not officially supported by Playwright; downloading fallback build for ubuntu24.04-x64.
+2026-12-06T06:28:08.181Z pw:install downloading Firefox 157.0 (playwright firefox v1555) - attempt #1
+Downloading Firefox 157.0 (playwright firefox v1555) from https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1555/firefox-ubuntu-24.04.zip
+2026-12-06T06:28:08.199Z pw:install running download:
+2026-12-06T06:28:08.199Z pw:install -- from url: https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1555/firefox-ubuntu-24.04.zip
+2026-12-06T06:28:08.199Z pw:install -- to location: /tmp/mjC2-pwff/tmp/playwright-download-dyUdMF/playwright-download-firefox-ubuntu24.04-x64-1555.zip
+2026-12-06T06:28:08.560Z pw:install -- response status code: 200
+2026-12-06T06:28:08.560Z pw:install -- is chunked: false
+2026-12-06T06:28:08.560Z pw:install -- total bytes: 116377639
+2026-12-06T06:28:17.365Z pw:install -- download complete, size: 116377639
+2026-12-06T06:28:17.366Z pw:install SUCCESS downloading Firefox 157.0 (playwright firefox v1555)
+2026-12-06T06:28:17.366Z pw:install removing existing browser directory if any
+2026-12-06T06:28:17.367Z pw:install extracting archive
+2026-12-06T06:28:19.102Z pw:install fixing permissions at /tmp/mjC2-pwff/browsers/firefox-1555/firefox/firefox
+2026-12-06T06:28:19.108Z pw:install SUCCESS installing Firefox 157.0 (playwright firefox v1555)
+Firefox 157.0 (playwright firefox v1555) downloaded to /tmp/mjC2-pwff/browsers/firefox-1555
+BEWARE: your OS is not officially supported by Playwright; downloading fallback build for ubuntu24.04-x64.
+2026-12-06T06:28:19.115Z pw:install downloading FFmpeg (playwright ffmpeg v1013) - attempt #1
+Downloading FFmpeg (playwright ffmpeg v1013) from https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip
+2026-12-06T06:28:19.115Z pw:install running download:
+2026-12-06T06:28:19.115Z pw:install -- from url: https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip
+2026-12-06T06:28:19.115Z pw:install -- to location: /tmp/mjC2-pwff/tmp/playwright-download-jnxaaw/playwright-download-ffmpeg-ubuntu24.04-x64-1013.zip
+2026-12-06T06:28:19.491Z pw:install -- response status code: 200
+2026-12-06T06:28:19.491Z pw:install -- is chunked: false
+2026-12-06T06:28:19.492Z pw:install -- total bytes: 2302701
+2026-12-06T06:28:19.814Z pw:install -- download complete, size: 2302701
+2026-12-06T06:28:19.814Z pw:install SUCCESS downloading FFmpeg (playwright ffmpeg v1013)
+2026-12-06T06:28:19.814Z pw:install removing existing browser directory if any
+2026-12-06T06:28:19.815Z pw:install extracting archive
+2026-12-06T06:28:19.851Z pw:install fixing permissions at /tmp/mjC2-pwff/browsers/ffmpeg-1013/ffmpeg-linux
+2026-12-06T06:28:19.858Z pw:install SUCCESS installing FFmpeg (playwright ffmpeg v1013)
+FFmpeg (playwright ffmpeg v1013) downloaded to /tmp/mjC2-pwff/browsers/ffmpeg-1013
+2026-12-06T06:28:19.860Z pw:install validating host requirements for "firefox"
+2026-12-06T06:28:19.895Z pw:install validation passed for firefox
+2026-12-06T06:28:19.896Z pw:install validating host requirements for "ffmpeg"
+2026-12-06T06:28:19.896Z pw:install validation passed for ffmpeg
+rc=0
+2026-12-06T06:28:19Z
+tree manifest sha256: eb00221675fff7d81740a01448296a4d3b4587405e378c510b9b90844dd59cbd files 44
+1f637a7cfe8f1a3ec814a7da7e38c360a3e3c39553b8c7245ac5d6643fd495eb  firefox/firefox
+13290f667a6ba71cddd3394d38a546f86b2c602d73bccfe6cf1bc0f5afb2d3bc  firefox/libxul.so
+[App]
+Vendor=Mozilla
+Name=Firefox
+RemotingName=firefox-default
+CodeName=Nightly
+Version=157.0
+BuildID=20261002045259
+ID={ec8030f7-c20a-464f-9b0e-13a3a9e97384}
+

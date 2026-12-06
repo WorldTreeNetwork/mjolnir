@@ -1,0 +1,22 @@
+
+running 1 test
+cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a24a08-2d5f-75cf-9a6e-63689b53941e
+native publish: listed catalog.json timescale Some(Timescale::MILLI) manifest start 218701578032
+
+thread 'tokio-rt-worker' (1263454) panicked at tests/../../complete/native.rs:226:17:
+injected publisher panic after listing catalog.json (negative control)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+cross: NATIVE PUBLISHER FAILED {"failures":["task panicked: injected publisher panic after listing catalog.json (negative control)"],"refusedGroups":0,"refused":[],"runId":"cae4a21fb1b4db2059a50629b7fa063d","ok":false,"final":false}
+cross: NATIVE PUBLISHER {"failures":["task panicked: injected publisher panic after listing catalog.json (negative control)"],"refusedGroups":0,"refused":[],"runId":"cae4a21fb1b4db2059a50629b7fa063d","ok":false,"readerFailures":[],"final":true}
+
+thread 'cross' (1263444) panicked at tests/complete_cross.rs:104:5:
+native fixture task failure: ["task panicked: injected publisher panic after listing catalog.json (negative control)"] []
+test cross ... FAILED
+
+failures:
+
+failures:
+    cross
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 10.45s
+

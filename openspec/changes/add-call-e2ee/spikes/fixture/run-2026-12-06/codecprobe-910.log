@@ -1,0 +1,4 @@
+2026-12-06T06:32:43Z
+{"browser":"firefox","version":"157.0","VideoEncoder":"function","AudioEncoder":"function","MediaStreamTrackProcessor":"undefined","avc1.42e01f":true,"avc1.640028":true,"vp8":true,"vp09.00.10.08":true,"av01.0.04M.08":true,"opus":true}
+{"browser":"chromium","version":"158.0.8127.107","VideoEncoder":"function","AudioEncoder":"function","MediaStreamTrackProcessor":"function","avc1.42e01f":true,"avc1.640028":true,"vp8":true,"vp09.00.10.08":true,"av01.0.04M.08":true,"opus":true}
+rc=0

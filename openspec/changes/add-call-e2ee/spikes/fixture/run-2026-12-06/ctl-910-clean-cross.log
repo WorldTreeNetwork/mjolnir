@@ -1,0 +1,12 @@
+
+running 1 test
+cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a24a08-563c-7097-8c5b-320018e97e5b
+native publish: listed catalog.json timescale Some(Timescale::MILLI) manifest start 218701564306
+native publish: listed catalog timescale Some(Timescale::MILLI) manifest start 218701564307
+native publish: listed opus timescale Some(Timescale::MICRO) manifest start 218701564308
+native publish: listed video timescale Some(Timescale::MICRO) manifest start 218701564309
+cross: NATIVE PUBLISHER {"failures":[],"refusedGroups":0,"refused":[],"runId":"1240abbef3f1f252d127398084d79f21","ok":true,"readerFailures":[],"final":true}
+test cross ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 10.46s
+
