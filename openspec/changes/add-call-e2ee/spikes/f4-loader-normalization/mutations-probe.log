@@ -1,0 +1,82 @@
+# MOQ_ROOT=<scratch>/moqws/moq node openspec/changes/add-call-e2ee/spikes/f4-loader-normalization/mutations-probe.mjs <scratch>/norm/raw <scratch>/f4/raw
+
+CASE control
+  normalized: addModule -> AA = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"
+  normalized: Worker -> $M = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"
+  normalized: addModule -> BP = constant "/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"
+  current: addModule -> AA = base-dependent (1 param; body ConditionalExpression)
+  current: Worker -> $M = base-dependent (1 param; body ConditionalExpression)
+  current: addModule -> BP = base-dependent (1 param; body ConditionalExpression)
+
+CASE initializer: "new URL(`./`,``+import.meta.url)" -> "new URL(`/unmanifested/`,``+import.meta.url)"
+  normalized: addModule -> AA = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"
+  normalized: Worker -> $M = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"
+  normalized: addModule -> BP = constant "/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"
+  current: addModule -> AA = base-dependent (1 param; body ConditionalExpression)
+  current: Worker -> $M = base-dependent (1 param; body ConditionalExpression)
+  current: addModule -> BP = base-dependent (1 param; body ConditionalExpression)
+
+CASE member: "AA(TA.url)" -> "AA(o.url)"
+  normalized: addModule -> AA = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"
+  normalized: Worker -> $M = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"
+  normalized: addModule -> BP = constant "/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"
+  current: addModule -> AA = base-dependent (1 param; body ConditionalExpression)
+  current: Worker -> $M = base-dependent (1 param; body ConditionalExpression)
+  current: addModule -> BP = base-dependent (1 param; body ConditionalExpression)
+
+CASE setter-shadow: "constructor(e,t){let n=new URL(`./`,``+import.meta.url);" -> "constructor(e,t){const EA=()=>{};let n=new URL(`./`,``+import.meta.url);"
+  normalized: addModule -> AA = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"
+  normalized: Worker -> $M = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"
+  normalized: addModule -> BP = constant "/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"
+  current: addModule -> AA = base-dependent (1 param; body ConditionalExpression)
+  current: Worker -> $M = base-dependent (1 param; body ConditionalExpression)
+  current: addModule -> BP = base-dependent (1 param; body ConditionalExpression)
+
+CASE setter-reassign: "EA(n),UN(n);" -> "EA=()=>{};EA(n),UN(n);"
+  normalized: addModule -> AA = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"
+  normalized: Worker -> $M = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"
+  normalized: addModule -> BP = constant "/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"
+  current: addModule -> AA = base-dependent (1 param; body ConditionalExpression)
+  current: Worker -> $M = base-dependent (1 param; body ConditionalExpression)
+  current: addModule -> BP = base-dependent (1 param; body ConditionalExpression)
+
+CASE binding-reassign: "EA(n),UN(n);" -> "n=new URL(`/unmanifested/`,import.meta.url);EA(n),UN(n);"
+  normalized: addModule -> AA = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"
+  normalized: Worker -> $M = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"
+  normalized: addModule -> BP = constant "/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"
+  current: addModule -> AA = base-dependent (1 param; body ConditionalExpression)
+  current: Worker -> $M = base-dependent (1 param; body ConditionalExpression)
+  current: addModule -> BP = base-dependent (1 param; body ConditionalExpression)
+
+CASE mutable-initializer: "EA(n),UN(n);" -> "n.pathname=`/unmanifested/`;EA(n),UN(n);"
+  normalized: addModule -> AA = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"
+  normalized: Worker -> $M = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"
+  normalized: addModule -> BP = constant "/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"
+  current: addModule -> AA = base-dependent (1 param; body ConditionalExpression)
+  current: Worker -> $M = base-dependent (1 param; body ConditionalExpression)
+  current: addModule -> BP = base-dependent (1 param; body ConditionalExpression)
+
+CASE mutable-holder-read: "EA(n),UN(n);" -> "EA(n),UN(n);TA.url.pathname=`/unmanifested/`;HN.url.pathname=`/unmanifested/`;"
+  normalized: addModule -> AA = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"
+  normalized: Worker -> $M = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"
+  normalized: addModule -> BP = constant "/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"
+  current: addModule -> AA = base-dependent (1 param; body ConditionalExpression)
+  current: Worker -> $M = base-dependent (1 param; body ConditionalExpression)
+  current: addModule -> BP = base-dependent (1 param; body ConditionalExpression)
+
+CASE guard-side-effect: "if(t.href!==new URL(`.`,t).href)" -> "if((t.pathname=`/unmanifested/`,false))"
+  normalized: addModule -> AA = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"
+  normalized: Worker -> $M = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"
+  normalized: addModule -> BP = constant "/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"
+  current: addModule -> AA = base-dependent (1 param; body ConditionalExpression)
+  current: Worker -> $M = base-dependent (1 param; body ConditionalExpression)
+  current: addModule -> BP = base-dependent (1 param; body ConditionalExpression)
+
+CASE generator-setter: ";set(e){let t=new URL(e,document.baseURI);" -> ";*set(e){let t=new URL(e,document.baseURI);"
+  normalized: addModule -> AA = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"
+  normalized: Worker -> $M = constant "/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"
+  normalized: addModule -> BP = constant "/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"
+  current: addModule -> AA = base-dependent (1 param; body ConditionalExpression)
+  current: Worker -> $M = base-dependent (1 param; body ConditionalExpression)
+  current: addModule -> BP = base-dependent (1 param; body ConditionalExpression)
+rc=0

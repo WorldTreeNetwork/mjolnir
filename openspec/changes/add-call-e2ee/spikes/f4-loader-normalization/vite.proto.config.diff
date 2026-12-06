@@ -1,0 +1,57 @@
+--- page/vite.config.ts
++++ prototype/vite.proto.config.ts
+@@ -85,6 +85,45 @@
+   };
+ }
+ 
++
++// ---- PROTOTYPE ONLY (not product): normalize the three pinned hosted loaders ----
++const HOSTED_LOADERS: Record<string, string> = {
++  "publish/src/video/capture-worker.ts": "capture-worker.js",
++  "publish/src/audio/capture-worklet.ts": "capture-worklet.js",
++  "watch/src/audio/render-worklet.ts": "render-worklet.js",
++};
++function pinnedTemplate(name: string, path: string): string {
++  return [
++    `export default async (base) => {`,
++    `\tif (base) return new URL(${JSON.stringify(name)}, base).href;`,
++    `\treturn (await import(${JSON.stringify(path + "?worklet-blob")})).default;`,
++    `};`,
++  ].join("\n");
++}
++function normalizeLoaders(): Plugin {
++  const seen = new Set<string>();
++  return {
++    name: "mjolnir-call-hosted-loaders",
++    enforce: "post",
++    transform(code, id) {
++      if (!id.endsWith("?worklet")) return null;
++      const path = id.slice(0, -"?worklet".length);
++      const rel = path.startsWith(pinJs! + "/") ? path.slice(pinJs!.length + 1) : "";
++      const name = HOSTED_LOADERS[rel];
++      if (!name) throw new Error(`hosted loader not pinned: ${id}`);
++      // Exactly the pinned plugin template; the pipeline appends one trailing newline after load().
++      if (code !== pinnedTemplate(name, path) && code !== pinnedTemplate(name, path) + "\n") throw new Error(`pinned worklet plugin output drifted for ${rel}`);
++      seen.add(rel);
++      return { code: `export default async () => ${JSON.stringify(BASE_PLACEHOLDER + name)};\n`, map: null };
++    },
++    buildEnd(error) {
++      if (error) return; // the transform error above is the real failure
++      const missing = Object.keys(HOSTED_LOADERS).filter((r) => !seen.has(r));
++      if (missing.length) throw new Error(`hosted loaders not normalized: ${missing.join(", ")}`);
++    },
++  };
++}
++
+ export default defineConfig(async () => {
+   const common = path.join(pinJs, "common");
+   const { worklet } = await import(pathToFileURL(path.join(common, "vite-plugin-worklet.ts")).href);
+@@ -93,7 +132,7 @@
+     root: __dirname,
+     base: BASE_PLACEHOLDER,
+     logLevel: "info",
+-    plugins: [boundary(alias), worklet(alias), moduleList()],
++    plugins: [boundary(alias), worklet(alias), normalizeLoaders(), moduleList()],
+     build: {
+       outDir: process.env.CALL_PAGE_OUT ?? path.join(__dirname, "../.page-build"),
+       emptyOutDir: true,

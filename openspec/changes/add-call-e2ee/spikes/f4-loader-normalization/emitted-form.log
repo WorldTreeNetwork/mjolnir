@@ -1,0 +1,25 @@
+# PROTOTYPE emitted form. Scratch Vite build with vite.proto.config.ts (not committed as config; see .diff):
+#   MOQ_PIN_JS=<scratch>/moqws/moq/js CALL_PAGE_OUT=<scratch>/norm/raw vite build --config vite.proto.config.ts   (rc=0)
+# Not finalized, not a producer artifact, not product acceptance.
+
+## normalized app chunk app-Wm3FCzLw.js: the three loader declarations
+AA=async()=>`/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js`
+$M=async()=>`/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js`
+BP=async()=>`/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js`
+
+## current app chunk app-BD_gS9z9.js (retained raw build, sha256 2e3fea62a6039c62…): the same declarations
+AA=async e=>e?new URL(`capture-worklet.js`,e).href:(await o(async()=>{let{default:e}=await import(`./_mjolnir-call_no-worklet-blob-DXDsD-kE.js`)
+$M=async e=>e?new URL(`capture-worker.js`,e).href:(await o(async()=>{let{default:e}=await import(`./_mjolnir-call_no-worklet-blob-DXDsD-kE.js`)
+BP=async e=>e?new URL(`render-worklet.js`,e).href:(await o(async()=>{let{default:e}=await import(`./_mjolnir-call_no-worklet-blob-DXDsD-kE.js`)
+
+## call sites, unchanged in the normalized chunk
+let e=TA.url,t;try{t=aN(new Worker(await $M(e)))}
+AA(TA.url).then(async e=>(await o.audioWorklet.addModule(e),!0))
+BP(HN.url).then(async e=>(await o.audioWorklet.addModule(e),!0))
+
+## graph
+no-worklet-blob references in normalized app chunk: 0  (current: 3)
+no-worklet-blob chunk emitted: normalized 0, current 1
+assets/capture-worker.js: byte-identical to current build (b9973e7ec74f9f6b…)
+assets/capture-worklet.js: byte-identical to current build (ed626331f912c184…)
+assets/render-worklet.js: byte-identical to current build (cee73a7f88c7d383…)
