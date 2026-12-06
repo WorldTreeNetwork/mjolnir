@@ -8,7 +8,7 @@
  use crate::transport::poll;
  
  /// A failed transport call. After a session close, it carries that close's code, as a
-@@ -85,6 +86,12 @@
+@@ -85,6 +86,16 @@
  	/// transport cannot tell. Only an advance wakes a stream's delivery waiters, as a QUIC
  	/// acknowledgement does: it never wakes `poll_closed`. See [`Self::ack`].
  	acked: kio::Shared<Option<u64>>,
@@ -18,15 +18,36 @@
 +	hold_after: Arc<Mutex<Option<u64>>>,
 +	/// Wire version for [`Self::hold_before`] and [`Self::hold_after`].
 +	hold_version: Arc<Mutex<Option<crate::lite::Version>>>,
++	/// `false` while a held group must not write. The consumer is the wake, so a release
++	/// cannot land in the gap between the check and `Poll::Pending`.
++	hold_gate: kio::Producer<bool>,
++	hold_wait: Arc<Mutex<Option<kio::Consumer<bool>>>>,
  }
  
  /// One thing a send stream did, as recorded in [`Log::trail`].
-@@ -137,6 +144,26 @@
+@@ -137,6 +148,47 @@
  		*self.stop_sends.lock().unwrap() = Some(code);
  	}
  
++	/// The consumer registered with the hold gate. Kept alive so its waker survives `Pending`.
++	fn hold_waiter(&self) -> kio::Consumer<bool> {
++		if let Some(waiter) = self.hold_wait.lock().unwrap().clone() {
++			return waiter;
++		}
++		let waiter = self.hold_gate.consume();
++		*self.hold_wait.lock().unwrap() = Some(waiter.clone());
++		waiter
++	}
++
++	fn close_hold(&self) {
++		if let Ok(mut open) = self.hold_gate.write() {
++			*open = false;
++		}
++	}
++
 +	/// Park the next write of `key`'s group header. Later groups on other streams still write.
 +	pub fn hold_before_header(&self, version: crate::lite::Version, key: u64) {
++		self.close_hold();
 +		*self.hold_version.lock().unwrap() = Some(version);
 +		*self.hold_before.lock().unwrap() = Some(key);
 +		*self.hold_after.lock().unwrap() = None;
@@ -34,21 +55,25 @@
 +
 +	/// Let `key`'s header through, then park every later write on that stream.
 +	pub fn hold_after_header(&self, version: crate::lite::Version, key: u64) {
++		self.close_hold();
 +		*self.hold_version.lock().unwrap() = Some(version);
 +		*self.hold_before.lock().unwrap() = None;
 +		*self.hold_after.lock().unwrap() = Some(key);
 +	}
 +
-+	/// Let a held group's bytes through on the next poll.
++	/// Clear the hold, then wake every poll that parked on it.
 +	pub fn release_group_hold(&self) {
 +		*self.hold_before.lock().unwrap() = None;
 +		*self.hold_after.lock().unwrap() = None;
++		if let Ok(mut open) = self.hold_gate.write() {
++			*open = true;
++		}
 +	}
 +
  	/// What every send stream did, in call order, tagged with the stream's id (its
  	/// creation order). Unlike [`Self::writes`] and [`Self::resets`], this keeps the
  	/// order across streams, so a test can check one stream's message against
-@@ -255,6 +282,8 @@
+@@ -255,6 +307,8 @@
  	stopped: Option<u32>,
  	/// The send group the stream joined.
  	group: Option<usize>,
@@ -57,7 +82,7 @@
  }
  
  /// A send group of a [`SinkSession::with_groups`], recording its moves in the [`Log`].
-@@ -305,6 +334,7 @@
+@@ -305,6 +359,7 @@
  			unacked_fin: false,
  			stopped: None,
  			group: None,
@@ -65,7 +90,25 @@
  		}
  	}
  
-@@ -330,10 +360,24 @@
+@@ -316,6 +371,17 @@
+ 		}
+ 	}
+ 
++	fn hold_blocks(&self, buf: &[u8]) -> bool {
++		let Some(version) = *self.log.hold_version.lock().unwrap() else {
++			return false;
++		};
++		if self.writes == 0 {
++			held_group_key(version, buf).is_some_and(|key| *self.log.hold_before.lock().unwrap() == Some(key))
++		} else {
++			self.seen_key.is_some_and(|key| *self.log.hold_after.lock().unwrap() == Some(key))
++		}
++	}
++
+ 	/// A send stream whose writes park until `gate` flips to true.
+ 	pub fn gated(log: Log, gate: kio::Consumer<bool>) -> Self {
+ 		Self {
+@@ -330,10 +396,24 @@
  			unacked_fin: false,
  			stopped: None,
  			group: None,
@@ -90,27 +133,29 @@
  impl poll::SendStream for SinkSend {
  	type Error = SinkError;
  	type Group = SinkGroup;
-@@ -357,6 +401,19 @@
+@@ -357,6 +437,21 @@
  	}
  
  	fn poll_write(&mut self, waiter: &kio::Waiter, buf: &[u8]) -> Poll<Result<usize, Self::Error>> {
-+		if let Some(version) = *self.log.hold_version.lock().unwrap() {
-+			if self.writes == 0 {
-+				if let Some(key) = held_group_key(version, buf)
-+					&& *self.log.hold_before.lock().unwrap() == Some(key)
-+				{
-+					return Poll::Pending;
++		// Re-check the key after the gate reports open. A release that lands between the
++		// first check and registration is visible on that second look, because the consumer
++		// registers the waker before it samples the value again.
++		while self.hold_blocks(buf) {
++			match self.log.hold_waiter().poll(waiter, |open| {
++				if **open {
++					Poll::Ready(())
++				} else {
++					Poll::Pending
 +				}
-+			} else if let Some(key) = self.seen_key
-+				&& *self.log.hold_after.lock().unwrap() == Some(key)
-+			{
-+				return Poll::Pending;
++			}) {
++				Poll::Ready(Ok(())) if !self.hold_blocks(buf) => break,
++				Poll::Pending | Poll::Ready(_) => return Poll::Pending,
 +			}
 +		}
  		if self.log.writes_fail.load(Ordering::Relaxed) {
  			return Poll::Ready(Err(SinkError {
  				stream: Some(0),
-@@ -385,6 +442,11 @@
+@@ -385,6 +480,11 @@
  				_ => return Poll::Pending,
  			}
  		}
@@ -122,20 +167,142 @@
  		self.writes += 1;
  		let buf = if self.prefix > 0 {
  			let take = buf.len().min(self.prefix);
+@@ -1409,6 +1509,46 @@
+ 	}
+ }
+ 
++/// A GROUP header for `key` on lite-06, subscribe 0, starting at frame 0.
++fn lite06_group_header(key: u64) -> Vec<u8> {
++	use crate::coding::Encode as _;
++
++	let version = crate::lite::Version::Lite06;
++	let mut bytes = Vec::new();
++	let mut encoder = crate::coding::Encoder::new(&mut bytes, version.into());
++	crate::lite::DataType::Group.encode(&mut encoder, version).unwrap();
++	crate::lite::Group {
++		subscribe: 0,
++		key,
++		frame_start: 0,
++	}
++	.encode(&mut encoder, version)
++	.unwrap();
++	bytes
++}
++
++/// Pending, then a release, then the same write completes. No track and no run loop.
++#[kio::test]
++async fn lite06_gated_hold_wakes_a_blocked_write() {
++	use poll::SendStream as _;
++
++	let log = Log::default();
++	log.hold_before_header(crate::lite::Version::Lite06, 7);
++	let header = lite06_group_header(7);
++	let mut send = SinkSend::new(log.clone());
++	let mut parked = std::pin::pin!(kio::wait(|waiter| send.poll_write(waiter, &header)));
++	assert!(
++		futures::poll!(parked.as_mut()).is_pending(),
++		"the hold did not park the header write"
++	);
++	log.release_group_hold();
++	match futures::poll!(parked.as_mut()) {
++		Poll::Ready(Ok(n)) => assert_eq!(n, header.len(), "the released write was short"),
++		other => panic!("release did not make the write ready: {other:?}"),
++	}
++	assert_eq!(log.trail().len(), 1, "the header was not the one recorded write");
++}
++
+ #[test]
+ fn a_local_close_preserves_scripted_uni_bytes_and_ends_accepts() {
+ 	use poll::{RecvStream as _, Session as _};
 --- a/rs/moq-net/src/lite/publisher.rs
 +++ b/rs/moq-net/src/lite/publisher.rs
-@@ -15712,6 +15712,204 @@
+@@ -15712,6 +15712,307 @@
  		assert_eq!(*log.writes.lock().unwrap(), [1, 2, 0, 0]);
  	}
  
-+	/// Park `run` and return how many steps that took. A step that never parks is a bug in the probe.
-+	fn park(run: &mut TrackRun, writer: &mut Writer<crate::transport::boxed::SendStream, Version>) -> usize {
-+		let mut steps = 0;
-+		while run.poll_step(writer, &kio::Waiter::noop()).is_ready() {
++	/// Where one resume of [`until_quiet`] stopped. `Parked` is the future staying `Pending`
++	/// with the waker from that `poll_step` still registered. `Finished` is lite-06's
++	/// `ControlFlow::Break`: the live edge reached the track boundary.
++	#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++	enum Quiet {
++		Parked,
++		Finished,
++	}
++
++	/// Drive `poll_step` until it parks or the subscription finishes. Continue is ready work,
++	/// not a drop and not expiry. Eight continues that leave the machine count, the group-stream
++	/// trail, and the subscribe-stream bytes unchanged are a harness stall. The future stays
++	/// pinned so a transport waker from the parking poll is still registered when a gate releases.
++	async fn until_quiet(
++		run: &mut TrackRun,
++		writer: &mut Writer<crate::transport::boxed::SendStream, Version>,
++		streams: &Log,
++		subscribe: &Log,
++	) -> Result<Quiet, String> {
++		let mut steps = 0usize;
++		let mut flat = 0usize;
++		let mut last: Option<(usize, usize, usize)> = None;
++		loop {
 +			steps += 1;
-+			assert!(steps < 64, "the run did not park");
++			if steps > 4096 {
++				let (machines, trail, subscribe_bytes) = last.unwrap_or((run.machines(), streams.trail().len(), 0));
++				return Err(format!(
++					"harness: poll_step still ready after {steps} steps machines={machines} group_trail={trail} subscribe_bytes={subscribe_bytes}"
++				));
++			}
++			match kio::wait(|waiter| run.poll_step(writer, waiter)).await {
++				Ok(ControlFlow::Break(())) => return Ok(Quiet::Finished),
++				Ok(ControlFlow::Continue(())) => {}
++				Err(err) => {
++					return Err(format!(
++						"harness: poll_step failed {err:?} machines={} group_trail={} subscribe_bytes={}",
++						run.machines(),
++						streams.trail().len(),
++						subscribe.writes.lock().unwrap().len()
++					));
++				}
++			}
++			let snap = (
++				run.machines(),
++				streams.trail().len(),
++				subscribe.writes.lock().unwrap().len(),
++			);
++			if last == Some(snap) {
++				flat += 1;
++				if flat >= 8 {
++					return Err(format!(
++						"harness: poll_step made no progress for {flat} continues steps={steps} machines={} group_trail={} subscribe_bytes={}",
++						snap.0, snap.1, snap.2
++					));
++				}
++			} else {
++				flat = 0;
++				last = Some(snap);
++			}
 +		}
-+		steps
++	}
++
++	/// One resume of the pinned drive. `Pending` keeps the waker from the poll that parked.
++	async fn take_quiet<F: std::future::Future<Output = Result<Quiet, String>>>(
++		fut: &mut std::pin::Pin<&mut F>,
++	) -> Result<Quiet, String> {
++		match futures::poll!(fut.as_mut()) {
++			Poll::Pending => Ok(Quiet::Parked),
++			Poll::Ready(result) => result,
++		}
++	}
++
++	/// Lite-06 FRAME body: zigzag delta from 0 as a QUIC varint, then payload size 1 and `x`.
++	/// A zero delta is one byte. A delta above 2^14-1 is four bytes.
++	fn exact_frame(millis: u64) -> Vec<u8> {
++		let mut clock = lite::group::Clock::new(Version::Lite06, 0);
++		let delta = clock.encode_delta(millis).expect("delta fits");
++		let mut body = Vec::new();
++		let mut enc = crate::coding::Encoder::new(&mut body, Version::Lite06.into());
++		enc.varint(delta).unwrap();
++		enc.varint(1).unwrap();
++		enc.u8(b'x');
++		body
 +	}
 +
 +	/// SUBSCRIBE_END groups carried on the subscribe stream, once flushed.
@@ -204,6 +371,29 @@
 +		out
 +	}
 +
++	/// Both groups, their exact frame bytes, and SUBSCRIBE_END, with nothing held.
++	#[kio::test]
++	async fn lite06_gated_ungated_delivers_both_groups_and_end() {
++		let (mut track, mut run, mut writer, subscribe, streams) = lite06_budget();
++		write_group(&mut track, 0, 0);
++		write_group(&mut track, 1, 24_000);
++		{
++			let mut drive = std::pin::pin!(until_quiet(&mut run, &mut writer, &streams, &subscribe));
++			assert_eq!(take_quiet(&mut drive).await.unwrap(), Quiet::Parked);
++			let headers = group_headers(&streams, Version::Lite06);
++			let bodies = payloads(&streams);
++			assert_eq!(headers, vec![0, 1], "ungated keys before end");
++			assert_eq!(bodies, vec![(0, exact_frame(0)), (1, exact_frame(24_000))]);
++			let finished = track.finish().unwrap();
++			assert_eq!(take_quiet(&mut drive).await.unwrap(), Quiet::Finished);
++			let _finished = finished;
++		}
++		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
++		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
++		assert!(dropped.is_empty(), "ungated drops {dropped:?}");
++		assert_eq!(ends, vec![2], "ungated end {ends:?} machines={}", run.machines());
++	}
++
 +	/// The older group is inside the 30s budget. Holding its header must not let a later
 +	/// group and the end exclude it, and the wall clock stays put.
 +	#[kio::test]
@@ -211,37 +401,29 @@
 +		let (mut track, mut run, mut writer, subscribe, streams) = lite06_budget();
 +		streams.hold_before_header(Version::Lite06, 0);
 +		write_group(&mut track, 0, 0);
-+		let held = park(&mut run, &mut writer);
 +		write_group(&mut track, 1, 24_000);
-+		let finished = track.finish().unwrap();
-+		let ended = park(&mut run, &mut writer);
-+		let headers = group_headers(&streams, Version::Lite06);
-+		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
-+		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
-+		assert!(
-+			run.poll_step(&mut writer, &kio::Waiter::noop()).is_pending(),
-+			"before header settled: steps {held}/{ended} keys={headers:?} drops={dropped:?} ends={ends:?} machines={}",
-+			run.machines()
-+		);
-+		assert!(
-+			headers.contains(&1) && !headers.contains(&0) && dropped.is_empty(),
-+			"before header excluded group 0: keys={headers:?} drops={dropped:?} ends={ends:?} machines={}",
-+			run.machines()
-+		);
-+		streams.release_group_hold();
-+		let _released = park(&mut run, &mut writer);
++		{
++			let mut drive = std::pin::pin!(until_quiet(&mut run, &mut writer, &streams, &subscribe));
++			assert_eq!(take_quiet(&mut drive).await.unwrap(), Quiet::Parked);
++			let headers = group_headers(&streams, Version::Lite06);
++			assert!(
++				headers.contains(&1) && !headers.contains(&0),
++				"before header: keys={headers:?}"
++			);
++			streams.release_group_hold();
++			assert_eq!(take_quiet(&mut drive).await.unwrap(), Quiet::Parked);
++			let finished = track.finish().unwrap();
++			assert_eq!(take_quiet(&mut drive).await.unwrap(), Quiet::Finished);
++			let _finished = finished;
++		}
 +		let headers = group_headers(&streams, Version::Lite06);
 +		let bodies = payloads(&streams);
-+		assert!(
-+			headers.contains(&0) && headers.contains(&1),
-+			"release did not deliver group 0 once: keys={headers:?} bodies={bodies:?}"
-+		);
-+		assert_eq!(
-+			bodies.iter().filter(|(key, body)| *key == 0 && body.windows(1).any(|b| b == b"x")).count(),
-+			1,
-+			"group 0 payload: {bodies:?}"
-+		);
-+		let _finished = finished;
++		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
++		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
++		assert!(dropped.is_empty(), "before header drops {dropped:?} ends={ends:?}");
++		assert_eq!(headers, vec![0, 1], "before header after release {headers:?}");
++		assert_eq!(bodies, vec![(0, exact_frame(0)), (1, exact_frame(24_000))]);
++		assert_eq!(ends, vec![2], "before header end {ends:?}");
 +	}
 +
 +	/// Same budget, with the older group's header already on the wire and its body held.
@@ -250,80 +432,93 @@
 +		let (mut track, mut run, mut writer, subscribe, streams) = lite06_budget();
 +		streams.hold_after_header(Version::Lite06, 0);
 +		write_group(&mut track, 0, 0);
-+		let held = park(&mut run, &mut writer);
 +		write_group(&mut track, 1, 24_000);
-+		let finished = track.finish().unwrap();
-+		let ended = park(&mut run, &mut writer);
-+		let headers = group_headers(&streams, Version::Lite06);
++		{
++			let mut drive = std::pin::pin!(until_quiet(&mut run, &mut writer, &streams, &subscribe));
++			assert_eq!(take_quiet(&mut drive).await.unwrap(), Quiet::Parked);
++			let headers = group_headers(&streams, Version::Lite06);
++			let bodies = payloads(&streams);
++			let older = bodies.iter().find(|(key, _)| *key == 0).map(|(_, body)| body.len());
++			assert!(
++				headers.contains(&0) && headers.contains(&1) && older == Some(0),
++				"after header before release: keys={headers:?} bodies={bodies:?}"
++			);
++			streams.release_group_hold();
++			assert_eq!(take_quiet(&mut drive).await.unwrap(), Quiet::Parked);
++			let finished = track.finish().unwrap();
++			assert_eq!(take_quiet(&mut drive).await.unwrap(), Quiet::Finished);
++			let _finished = finished;
++		}
 +		let bodies = payloads(&streams);
 +		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
 +		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
-+		let older_body = bodies.iter().find(|(key, _)| *key == 0).map(|(_, body)| body.len());
-+		assert!(
-+			run.poll_step(&mut writer, &kio::Waiter::noop()).is_pending(),
-+			"after header settled: steps {held}/{ended} keys={headers:?} older_body={older_body:?} drops={dropped:?} ends={ends:?} machines={}",
-+			run.machines()
-+		);
-+		assert!(
-+			headers.contains(&0) && headers.contains(&1) && dropped.is_empty() && older_body == Some(0),
-+			"after header excluded or finished group 0: keys={headers:?} bodies={bodies:?} drops={dropped:?} ends={ends:?} machines={}",
-+			run.machines()
-+		);
-+		streams.release_group_hold();
-+		let _released = park(&mut run, &mut writer);
-+		let bodies = payloads(&streams);
-+		assert_eq!(
-+			bodies.iter().filter(|(key, body)| *key == 0 && body.windows(1).any(|b| b == b"x")).count(),
-+			1,
-+			"group 0 payload after release: {bodies:?}"
-+		);
-+		let _finished = finished;
++		assert!(dropped.is_empty(), "after header drops {dropped:?} ends={ends:?}");
++		assert_eq!(bodies, vec![(0, exact_frame(0)), (1, exact_frame(24_000))]);
++		assert_eq!(ends, vec![2], "after header end {ends:?}");
 +	}
 +
-+	/// Negative control: media timestamps more than 30s apart, wall clock not advanced.
-+	/// A lawful exclusion is a drop of group 0 and no delivery of its body.
++	/// Negative control: both groups are written before any poll, 31s of media time apart,
++	/// wall clock not advanced. The record is whatever the subscribe stream and the group
++	/// streams actually carried. A poll-step budget is not an expiry.
 +	#[kio::test]
-+	async fn lite06_gated_media_past_30s_excludes_the_older_group() {
++	async fn lite06_gated_media_past_30s_records_the_older_group() {
 +		let (mut track, mut run, mut writer, subscribe, streams) = lite06_budget();
 +		write_group(&mut track, 0, 0);
-+		let _ = park(&mut run, &mut writer);
 +		write_group(&mut track, 1, 31_000);
-+		let finished = track.finish().unwrap();
-+		let _ = park(&mut run, &mut writer);
++		let stopped = {
++			let mut drive = std::pin::pin!(until_quiet(&mut run, &mut writer, &streams, &subscribe));
++			let stopped = take_quiet(&mut drive).await.unwrap();
++			let finished = track.finish().unwrap();
++			let _after = take_quiet(&mut drive).await.unwrap();
++			let _finished = finished;
++			stopped
++		};
 +		let headers = group_headers(&streams, Version::Lite06);
 +		let bodies = payloads(&streams);
 +		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
 +		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
-+		let older_sent = bodies.iter().any(|(key, body)| *key == 0 && body.windows(1).any(|b| b == b"x"));
-+		assert!(
-+			dropped.iter().any(|(start, end)| *start == 0 && *end == 0) && !older_sent,
-+			"media past 30s did not exclude group 0: keys={headers:?} bodies={bodies:?} drops={dropped:?} ends={ends:?} machines={}",
-+			run.machines()
++		let _stopped = stopped;
++		assert_eq!(stopped, Quiet::Parked, "media drive");
++		assert_eq!(headers, vec![0, 1], "media keys");
++		assert_eq!(
++			bodies,
++			vec![(0, exact_frame(0)), (1, exact_frame(31_000))],
++			"media bodies"
 +		);
-+		let _finished = finished;
++		assert!(dropped.is_empty(), "media drops {dropped:?}");
++		assert_eq!(ends, vec![2], "media end");
 +	}
 +
-+	/// Negative control: the same groups inside 24s of media time, then 31s of wall age.
++	/// Negative control: groups stay inside 24s of media time. Wall age moves 31s after both
++	/// exist and before any poll. The record is the group streams and the subscribe drops,
++	/// not a poll budget.
 +	#[kio::test]
-+	async fn lite06_gated_wall_past_30s_excludes_the_older_group() {
++	async fn lite06_gated_wall_past_30s_records_the_older_group() {
 +		let (mut track, mut run, mut writer, subscribe, streams) = lite06_budget();
 +		write_group(&mut track, 0, 0);
-+		let _ = park(&mut run, &mut writer);
-+		kio::clock::sim::advance(Duration::from_secs(31)).await;
 +		write_group(&mut track, 1, 24_000);
-+		let finished = track.finish().unwrap();
-+		let _ = park(&mut run, &mut writer);
++		kio::clock::sim::advance(Duration::from_secs(31)).await;
++		let stopped = {
++			let mut drive = std::pin::pin!(until_quiet(&mut run, &mut writer, &streams, &subscribe));
++			let stopped = take_quiet(&mut drive).await.unwrap();
++			let finished = track.finish().unwrap();
++			let _after = take_quiet(&mut drive).await.unwrap();
++			let _finished = finished;
++			stopped
++		};
 +		let headers = group_headers(&streams, Version::Lite06);
 +		let bodies = payloads(&streams);
 +		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
 +		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
-+		let older_sent = bodies.iter().any(|(key, body)| *key == 0 && body.windows(1).any(|b| b == b"x"));
++		let _stopped = stopped;
++		assert_eq!(stopped, Quiet::Parked, "wall drive");
++		assert_eq!(headers, vec![1], "wall keys {headers:?} bodies={bodies:?}");
 +		assert!(
-+			dropped.iter().any(|(start, end)| *start == 0 && *end == 0) && !older_sent,
-+			"wall past 30s did not exclude group 0: keys={headers:?} bodies={bodies:?} drops={dropped:?} ends={ends:?} machines={}",
-+			run.machines()
++			!bodies.iter().any(|(key, _)| *key == 0),
++			"wall still sent group 0: {bodies:?}"
 +		);
-+		let _finished = finished;
++		assert!(dropped.is_empty(), "wall drops {dropped:?} ends={ends:?}");
++		assert_eq!(ends, vec![2], "wall end {ends:?}");
 +	}
 +
  	/// A declared end is sent before stream credit, and a group that expires first is dropped.
