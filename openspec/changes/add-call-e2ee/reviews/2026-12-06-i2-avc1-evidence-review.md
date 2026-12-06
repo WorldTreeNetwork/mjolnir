@@ -1,0 +1,49 @@
+# Narrow I2 evidence audit: 15f4a0e9
+
+**ACCEPT the recorded Firefox 157 → native H.264 compatibility result, with the provenance qualification below. This is not approval of the complete .9.10 lifecycle guarantee or closure of .9/.9.10.** No evidence found here invalidates this run's observed decode result. The separate ownership source gate remains outstanding.
+
+Independent Codex review, 2026-12-06 UTC: evidence commit `15f4a0e90382e037f1d31b956d19981aa4265e78`, fixture selector `b09196b0`, lifecycle/instrumentation `1dd7e54e`, preceding review `f1998b83`, and failed diagnostic `fc9a6507`. Read root/OpenSpec AGENTS, bd prime, .9/.9.10, raw receipts and relevant source. Local hashes, JSON checks and Node helpers only; no new Framework/browser/native run, build, source edit, delegation, closure, deployment or publication. Existing C5 browser shared-vector acceptances are preserved.
+
+## Evidence chain
+
+All eight files named by `spikes/fixture/run-2026-12-06/avc1/SHA256` match. The replaced drive/runner hashes match 1dd7e54e; both replacement hashes match b09196b0. This commit changes the fixture's requested prefix from `h264` to `avc1`, not its verdict or product policy.
+
+`avc1/i2-avc1.log:6-8` records WebTransport and moq-lite-06. Its structured observation at line 33 identifies publisher `firefox 157.0` and `serverCertificateHashes (normal pinned trust)`; the separate Chromium version is not the publisher. drive.mjs launches Firefox without ignoreHTTPSErrors, requires a currently valid pinnable certificate through trustPlan, and main.ts supplies the hash to WebTransport. Explicit WebTransport preferences are recorded source behavior. These are actual fixture receipts with source corroboration, not a fresh reviewer browser execution or a new vendor-authenticity audit. common.rs:116 still sets native `tls.insecure=true`; no native TLS-authentication acceptance follows.
+
+The request is not codec evidence. The actual live VideoEncoder id0 was configured at page-relative 656 ms with `avc1.42E01E`, 320×176, 30 fps, 389604 bit/s, constant bitrate, realtime latency, prefer-software and Annex B. It records 66 encode calls, 25 outputs (1 key + 24 delta), 13,270 output bytes and no encoder errors. Its output callback records decoderConfig `avc1.42E01E`, 320×176, hasDescription:false. The wrapper calls the original encoder/configure/encode/output functions; it does not fabricate encoded bytes. Encoders 1–6 are closed probe encoders, not the live output evidence. All three prefer-hardware H.264 probes fail; high/main-profile software candidates are skipped with recorded frame-reordering warnings. This demonstrates the software-requested path, not hardware capability.
+
+The native catalog subscription uses moq_e2ee::broadcast::Consumer and parses `f.plaintext` after read_frame. Raw progress records the initial no-video catalog, then a decrypted catalog carrying video rendition `avc1.42E01E`, 320×176, 389604 bit/s, 30 fps. The catalog codec result is the same `codec:avc1.42E01E` as the encoder output. Browser emittedCatalog is null at collection and supplies no independent catalog proof. Source plus native authenticated/decrypted receipt supplies that link.
+
+Exact binding across the native JSON, observation JSON and cross log:
+
+- Run: `94effc93107cac04d637e875fce3dfaa`.
+- Path: `alice/mI5WLvryMAlmeYGL3jVRWQ/01a24a26-f642-72f8-afea-1082d38b8464`.
+- Epoch: `01a24a26-f642-72f8-afea-1082d38b8464`.
+- Native decoded video: 20 frames, 20 distinct pixel checksums; 22 video frames decrypted from one group. First decrypted video at native-relative 4607 ms, first decoded video at 4709 ms.
+- Native decoded audio: 20 frames, 37,776 samples. This is a decode count, not proof of audible playback, perfect continuity or microphone capture.
+
+The native playback source obtains real player video_frames/audio_frames, converts video surfaces to I420 and counts frames. It does not equate incoming encrypted frames with decoded frames.
+
+## Final health and visible errors
+
+There is exactly one final RESULT, at log line 36, after `cross exit 0` at line 34. Cross logs the matching final publisher health before its passing test summary. publisher.json has this run id, ok:true, final:true, failures:[], readerFailures:[], refusedGroups:0; native readerTaskFailures is also []. Driver observation is explicitly provisional. Runner waits for cross, then final-result.mjs recomputes the aggregate against the exact unredacted binding files. Re-evaluation of these actual files passes. Five local mutations (cross101, nonfinal publisher, late reader failure, foreign native path, only nine frames) each fail. Existing events tests pass 11/11.
+
+The five browser publish warnings remain visible: one audio `error writing data` at page-relative 4415 ms and four `remote error: 1` warnings at 4417–4418 ms. Do not compare those page-relative numbers directly with native-relative elapsed time. The native source closes read_scope after playback and before publishing native-read-browser.json; closing those subscriptions is consistent with these browser warnings. Native result and final health contain no required task failure. There is no recorded spawn error/pageerror, and the diagnostic collector reports dropped:0. These observations support teardown classification for this finite read; console diagnostics are not globally failure-gated, so this is not proof that every browser publish error is harmless or that teardown is universally clean.
+
+The initial `catalog has no video renditions` occurs once and is followed by the successful video catalog. Audio `old` occurs 38 times across 39 groups; native.rs deliberately records per-group read errors and returns success after ending that group. They are tolerated diagnostics, not hidden empty failure arrays. Their cause/continuity implications remain uninvestigated. Absence of the older browser audio group-not-found warning in this 6.62-second run does not establish a repair.
+
+## Provenance and scan limits
+
+Recorded native binary identity is `2aecfac6ad02602c31de511eacff16c7602ff02da54fb52b7de826a9579e86d8` in r1r2/bin-diag/SHA256, reused by the diagnostic and this run. The avc1 header identifies that binary; no Rust change/rebuild is claimed or performed. Carry 205fc771, dependency locks and Hang encoder identity are inherited builder provenance. No binary bytes or fresh host hash were independently obtained in this local-only audit.
+
+**Qualification:** only 13 of 14 inherited pre-diag/synced.sha256 entries match 1dd7e54e. scope.rs lists `9879223b9699c71e4ab4d48995ffe88948d3aaf90dfc7015ec7b629638321219`, whereas committed source hashes to `61383fa5640e32c9ba8c487f813e5001ebe723b5763ffaa554ab7ba3673b24ed`. The documented failed first build and subsequent callback Mutex fix explain a stale pre-fix receipt, but do not replace a post-fix consumed-source hash. Do not claim every consumed source identity was independently verified. The avc1 replacement pair is verified; unchanged main.ts/Hang and full binary source closure remain inherited assertions where no fresh manifest is supplied. Preserve old receipts and append corrected provenance through the existing .9.10 work.
+
+The run reports zero matching content-key representations in 306 captured page requests. Source scans serialized URL/header/body records for four finite representations (hex, base64url, base64, Latin-1) of the synthetic fixture key, before diagnostic redaction. This is not a universal leak proof or a relay-decrypted traffic audit; the Latin-1 search against JSON-escaped serialization also has limited coverage. Raw request bodies are not committed for independent rescan. Diagnostic string values are separately redacted for those representations and alice/bob/tap tokens; final displayed path replaces its opaque segment while binding JSON retains it. README records the builder's separate token/TLS-key-fragment/private-key-marker sanitization scan as zero hits. That is sanitization provenance, not an independently reproduced private-input scan by this reviewer, nor a claim that all raw logs passed through the deep-redaction helper.
+
+## Remaining decision and gate
+
+The precise new evidence is a requested H.264-compatible Firefox157 synthetic publication decoded by this native player, at this size/profile/software setting and pin. Failed diagnostic fc9a6507 remains failed: h264 produced no probe/configure/output and no video catalog. Prior attempt5 is not retroactively accepted.
+
+Actual mixed-room codec selection remains a product decision: how publishers choose a codec compatible with participating browser/native readers, and what fallback/capability behavior applies. The successful fixture prefix does not resolve it. Also distinguish three defaults: this I2 runner now requests avc1; this fixture page without a codec query uses vp8; the recorded Hang analysis says its unrestricted candidate order tries VP9 first. Omitting only the query therefore does not itself exercise unrestricted Hang selection. The external Hang encoder source was not available locally for independent reinspection; its hash/filter/order provenance is the diagnostic record.
+
+The separate 1dd7e54e ownership re-review reports cancellation during child close can discard joining ownership. This narrow audit neither resolves that source finding nor closes .9.10. On this recorded success, child close precedes publication of the native result that the driver awaits; the identified parent-stop overlap is not demonstrated in these receipts. Thus the scoped decode evidence stands, subject to any later concrete provenance/result invalidation; the all-path guarantee does not follow from a clean run. Keep .9/.9.10 open and track the source/provenance follow-through there. No default Firefox interoperability, hardware encoding, product codec choice, native TLS auth, full C2, C3/C4 or broader C5 claim is accepted.
