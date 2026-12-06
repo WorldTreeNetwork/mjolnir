@@ -17,13 +17,31 @@
 //     Readers keep their accepted marks and mirrors (the reader policy outlives a connection); once
 //     the new announcement stream is synced, every reader is reconciled with the complete active
 //     set from that stream. The publisher's generation (its producing claims) is untouched.
+//   * Own-label supersession (R2). The publisher's generation, its capture slots and an
+//     authenticated SELF reader share one Lifetime. The self reader is fed only own-label
+//     announcements whose epoch is GREATER than this device's producing epoch, so this device never
+//     downloads its own media and an unauthenticated (forged) greater announcement is never
+//     accepted. Only when the reader policy reports an authenticated greater instance
+//     (`superseded`) does the generation retire: capture stops, the publisher retires, and the state
+//     is `superseded_by_another_instance`. Nothing restarts automatically; `resume()` is explicit
+//     and mints a NEW generation (a newer UUIDv7 epoch). Remote readers report their label facts
+//     (playback, older_stream_only, unavailable_retryable, metadata_difference) beside playback.
 //   * Logs are finite codes only (`LogCode`), never error text (R9).
 import { admissionUrl } from "./relay-config.ts";
 import { Lifetime } from "./lifetime.ts";
 import { AudioAvailability, VideoAvailability, captureFailure, type AudioState, type Timers, type VideoState } from "./media-state.ts";
 import type { Capabilities } from "./codec-policy.ts";
 
-export type SessionState = "transport_api_missing" | "connecting" | "connected" | "reconnecting" | "reconnect_kept" | "reconnect_failed" | "publish_failed";
+export type SessionState =
+  | "transport_api_missing"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "reconnect_kept"
+  | "reconnect_failed"
+  | "publish_failed"
+  | "superseded_by_another_instance"
+  | "resuming";
 export type LogCode = "relay_connect_failed" | "reader_failed" | "publish_failed" | "rendition_failed";
 
 export interface Transport {
@@ -45,15 +63,32 @@ export interface AnnouncementStream {
   close(): void;
 }
 
-/** One remote label's reader (DecryptBridge + player in the page). */
+/** A label reader's facts, side by side (spec "Adapter states"): none replaces another. */
+export interface ReaderFacts {
+  /** An authenticated instance is accepted and may render. */
+  playback: boolean;
+  /** Self reader only: the accepted instance is greater than this device's producing epoch. */
+  superseded: boolean;
+  olderStreamOnly: boolean;
+  /** Probing budget spent, or nothing accepted yet with candidates outstanding. */
+  retryable: boolean;
+  /** A later manifest disagreed with fixed track metadata (sticky for the reader's life). */
+  metadataDifference: boolean;
+}
+
+/** One label's reader (DecryptBridge [+ player for a remote label] in the page). */
 export interface Reader {
   announce(path: string): void;
   withdraw(path: string): void;
   reconcile(active: string[]): void;
+  /** Facts after each bridge report; returns a disposer. */
+  onFacts(fn: (f: ReaderFacts) => void): () => void;
   close(): Promise<unknown>;
 }
 
 export interface Publisher {
+  /** This generation's producing epoch (UUIDv7 text; ordered newest last). */
+  readonly epoch: string;
   /** Retire the producing generation; resolves once retirement is written or abandoned. */
   retire(): Promise<unknown>;
 }
@@ -79,8 +114,10 @@ export interface SessionPorts<I> {
   /**
    * Build the reader for `label`; `input()` is the CURRENT connection's input, or undefined.
    * `audio: false` (no native audio watch gate) means no audio playback path is constructed.
+   * `ownEpoch` set: the SELF reader for this device's own label, with that producing epoch, and no
+   * playback at all.
    */
-  reader(label: string, input: () => I | undefined, opts: { audio: boolean }): Promise<Reader>;
+  reader(label: string, input: () => I | undefined, opts: { audio: boolean; ownEpoch?: string }): Promise<Reader>;
   publisher(): Promise<Publisher>;
   acquire(kind: "camera" | "screen" | "microphone"): Promise<CaptureTrack>;
   video(kind: "camera" | "screen", track: CaptureTrack): Rendition;
@@ -103,6 +140,8 @@ export interface SessionEvents {
   audio(s: AudioState): void;
   /** Remote audio playback availability for this browser (R4), reported once per join. */
   receive(code: "audio_receive_ok" | "audio_receive_api_missing"): void;
+  /** A remote label's reader facts (R2). */
+  peer(label: string, facts: ReaderFacts): void;
 }
 
 interface Conn<I> {
@@ -120,6 +159,12 @@ interface VideoSlot {
 }
 
 const ACTIVE = new Set(["present", "available"]);
+const epochOf = (path: string) => path.split("/")[2] ?? "";
+
+interface Own {
+  epoch: string;
+  reader: Promise<Reader | undefined> | undefined;
+}
 
 export class CallSession<I> {
   readonly #p: SessionParams;
@@ -136,6 +181,11 @@ export class CallSession<I> {
   #joined = false;
   #reconnecting: Promise<boolean> | undefined;
   #publisher: Publisher | undefined;
+  /** The current producing generation: publisher, self reader and capture slots. */
+  #pubLife: Lifetime | undefined;
+  #own: Own | undefined;
+  #superseded = false;
+  #resuming: Promise<boolean> | undefined;
   #readers = new Map<string, Promise<Reader | undefined>>();
   #camera: VideoSlot;
   #screen: VideoSlot;
@@ -292,13 +342,18 @@ export class CallSession<I> {
       const parts = path.split("/");
       if (parts.length !== 3) continue;
       const [label] = parts;
-      // Own label: R2 (own-instance supersession) is handled separately; it is never read as a remote.
-      if (label === this.#p.label || this.#p.removedLabels.includes(label)) continue;
+      if (this.#p.removedLabels.includes(label)) continue;
       const set = conn.active.get(label) ?? new Set<string>();
       conn.active.set(label, set);
       const on = ACTIVE.has(ev.kind);
       if (on) set.add(path);
       else set.delete(path);
+      if (label === this.#p.label) {
+        // Own label: never a remote; only the self reader sees it, and only greater epochs (R2).
+        if (this.#conn === conn) this.#routeOwn(path, on);
+        reconcileWhenSynced();
+        continue;
+      }
       const r = await this.#reader(label);
       if (!r || conn.life.closed || this.#conn !== conn) return;
       if (on) r.announce(path);
@@ -311,11 +366,30 @@ export class CallSession<I> {
   async #reconcile(conn: Conn<I>, stream: AnnouncementStream) {
     if (conn.reconciled || conn.life.closed || !stream.synced()) return;
     conn.reconciled = true;
+    const own = this.#own;
+    void own?.reader?.then((r) => {
+      if (r && this.#own === own && this.#conn === conn && own) r.reconcile(this.#ownGreater(conn, own.epoch));
+    });
     for (const [label, pending] of [...this.#readers]) {
       const r = await pending;
       if (conn.life.closed || this.#conn !== conn) return;
       r?.reconcile([...(conn.active.get(label) ?? [])]);
     }
+  }
+
+  /** Own-label paths on `conn` above this device's producing epoch. */
+  #ownGreater(conn: Conn<I>, epoch: string): string[] {
+    return [...(conn.active.get(this.#p.label) ?? [])].filter((p) => epochOf(p) > epoch);
+  }
+
+  #routeOwn(path: string, on: boolean) {
+    const own = this.#own;
+    if (!own?.reader || !(epochOf(path) > own.epoch)) return;
+    void own.reader.then((r) => {
+      if (!r || this.#own !== own) return;
+      if (on) r.announce(path);
+      else r.withdraw(path);
+    });
   }
 
   /** One reader per label for the session, created once even under concurrent announcements. */
@@ -326,7 +400,11 @@ export class CallSession<I> {
       p = this.#ports
         .reader(label, () => this.#conn?.input, { audio: this.#ports.caps().audioWatch })
         .then(
-          (r) => (this.#root.adopt(() => this.#settle(r.close())) ? r : undefined),
+          (r) => {
+            if (!this.#root.adopt(() => this.#settle(r.close()))) return undefined;
+            this.#root.adopt(r.onFacts((f) => !this.#root.closed && this.#ev.peer(label, f)));
+            return r;
+          },
           () => {
             this.#ports.log("reader_failed");
             return undefined;
@@ -340,24 +418,88 @@ export class CallSession<I> {
   // ---- publishing ----
 
   async #startPublishing() {
+    const life = (this.#pubLife = new Lifetime(this.#root));
     let pub: Publisher;
     try {
       pub = await this.#ports.publisher();
     } catch {
       this.#ports.log("publish_failed");
-      this.#emit("publish_failed");
+      if (!life.closed) this.#emit("publish_failed");
       return;
     }
-    if (!this.#root.adopt(() => this.#settle(pub.retire()))) return;
+    if (!life.adopt(() => this.#settle(pub.retire()))) return;
     this.#publisher = pub;
+    life.adopt(() => {
+      if (this.#publisher === pub) this.#publisher = undefined;
+    });
+    this.#startSelf(life, pub.epoch);
     await Promise.all([this.camera(true), this.microphone(true)]);
+  }
+
+  /** The authenticated self reader for this generation (R2). */
+  #startSelf(life: Lifetime, epoch: string) {
+    const own: Own = { epoch, reader: undefined };
+    this.#own = own;
+    life.adopt(() => {
+      if (this.#own === own) this.#own = undefined;
+    });
+    own.reader = this.#ports.reader(this.#p.label, () => this.#conn?.input, { audio: false, ownEpoch: epoch }).then(
+      (r) => {
+        if (!life.adopt(() => this.#settle(r.close()))) return undefined;
+        life.adopt(
+          r.onFacts((f) => {
+            if (f.superseded && this.#own === own) this.#supersede(life);
+          }),
+        );
+        const conn = this.#conn;
+        if (conn) r.reconcile(this.#ownGreater(conn, epoch));
+        return r;
+      },
+      () => {
+        this.#ports.log("reader_failed");
+        return undefined;
+      },
+    );
+  }
+
+  /** An authenticated greater instance of this label exists: retire this generation; never fight. */
+  #supersede(life: Lifetime) {
+    if (life.closed || this.#root.closed || this.#superseded) return;
+    this.#superseded = true;
+    this.#camera.avail.fence("replace");
+    this.#screen.avail.fence("replace");
+    this.#audio.fence("leave");
+    life.close();
+    this.#emit("superseded_by_another_instance");
+  }
+
+  /** Explicitly publish again from this device, with a NEW generation (refused unless superseded). */
+  resume(): Promise<boolean> {
+    if (this.#resuming) return this.#resuming;
+    if (this.#root.closed || !this.#superseded || !this.#conn) return Promise.resolve(false);
+    this.#resuming = (async () => {
+      this.#superseded = false;
+      this.#emit("resuming");
+      await this.#startPublishing();
+      const ok = !this.#root.closed && this.#publisher !== undefined;
+      if (ok) this.#emit("connected");
+      return ok;
+    })().finally(() => {
+      this.#resuming = undefined;
+    });
+    return this.#resuming;
+  }
+
+  /** Diagnostics for tests. */
+  get superseded(): boolean {
+    return this.#superseded;
   }
 
   // ---- video: one child Lifetime per attempt ----
 
   async #startVideo(slot: VideoSlot, kind: "camera" | "screen") {
     if (!this.#publisher || this.#root.closed) return;
-    const life = (slot.life = new Lifetime(this.#root));
+    const life = (slot.life = new Lifetime(this.#pubLife ?? this.#root));
     const attempt = slot.avail.newAttempt();
     slot.avail.conditions(attempt, { enabled: true });
     const c = this.#ports.caps();
@@ -420,7 +562,7 @@ export class CallSession<I> {
     this.#audioLife = undefined;
     if (!on) return this.#audio.fence("mute");
     if (!this.#publisher) return;
-    const life = (this.#audioLife = new Lifetime(this.#root));
+    const life = (this.#audioLife = new Lifetime(this.#pubLife ?? this.#root));
     const attempt = this.#audio.newAttempt();
     if (!this.#ports.caps().audioPublish) return this.#audio.failed(attempt, "api_missing");
     let track: CaptureTrack;

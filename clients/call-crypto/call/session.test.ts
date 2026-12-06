@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Lifetime } from "./lifetime.ts";
-import { CallSession, type Announcement, type AnnouncementStream, type CaptureTrack, type Reader, type Rendition, type SessionPorts } from "./session.ts";
+import { CallSession, type Announcement, type AnnouncementStream, type CaptureTrack, type Reader, type ReaderFacts, type Rendition, type SessionPorts } from "./session.ts";
 import type { Capabilities } from "./codec-policy.ts";
 
 type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
@@ -74,9 +74,19 @@ class FakeStream implements AnnouncementStream {
   }
 }
 
+const FACTS: ReaderFacts = { playback: false, superseded: false, olderStreamOnly: false, retryable: false, metadataDifference: false };
+
 class FakeReader implements Reader {
   log: string[] = [];
   closes = 0;
+  facts: ((f: ReaderFacts) => void) | undefined;
+  onFacts(fn: (f: ReaderFacts) => void) {
+    this.facts = fn;
+    return () => (this.facts = undefined);
+  }
+  emit(f: Partial<ReaderFacts>) {
+    this.facts?.({ ...FACTS, ...f });
+  }
   announce(p: string) {
     this.log.push(`+${p}`);
   }
@@ -120,10 +130,11 @@ class FakeRendition implements Rendition {
 function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabilities } = {}) {
   const dials: { url: string; input: number; d: Deferred<FakeTransport> }[] = [];
   const streams = new Map<number, FakeStream>();
-  const readers: { label: string; d: Deferred<FakeReader>; input: () => number | undefined; audio: boolean }[] = [];
+  const readers: { label: string; d: Deferred<FakeReader>; input: () => number | undefined; audio: boolean; ownEpoch?: string }[] = [];
+  const peers: { label: string; facts: ReaderFacts }[] = [];
   const audioStates: string[] = [];
   const receive: string[] = [];
-  const publishers: Deferred<{ retire(): Promise<unknown>; retired: number }>[] = [];
+  const publishers: Deferred<{ epoch: string; retire(): Promise<unknown>; retired: number }>[] = [];
   const acquires: { kind: string; d: Deferred<CaptureTrack> }[] = [];
   const renditions: { kind: string; r: FakeRendition }[] = [];
   const logs: string[] = [];
@@ -148,11 +159,11 @@ function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabil
     },
     reader: (label, input, o) => {
       const d = deferred<FakeReader>();
-      readers.push({ label, d, input, audio: o.audio });
+      readers.push({ label, d, input, audio: o.audio, ownEpoch: o.ownEpoch });
       return d.promise;
     },
     publisher: () => {
-      const d = deferred<{ retire(): Promise<unknown>; retired: number }>();
+      const d = deferred<{ epoch: string; retire(): Promise<unknown>; retired: number }>();
       publishers.push(d);
       return d.promise;
     },
@@ -176,15 +187,23 @@ function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabil
   };
   const session = new CallSession<number>(
     { label: "me", removedLabels: ["gone"], relays: opts.relays ?? ["https://relay.example.test:443"], token: opts.token ?? (() => "TOKEN_SENTINEL_1") },
-    { state: (c) => void states.push(c), video: () => {}, audio: (a) => void audioStates.push(a.code), receive: (c) => void receive.push(c) },
+    { state: (c) => void states.push(c), video: () => {}, audio: (a) => void audioStates.push(a.code), receive: (c) => void receive.push(c), peer: (label, facts) => void peers.push({ label, facts }) },
     ports,
   );
-  const publisher = () => {
-    const p = { retired: 0, retire: () => ((p.retired += 1), order.push("retire"), Promise.resolve(true)) };
+  const publisher = (epoch = "e5") => {
+    const p = { epoch, retired: 0, retire: () => ((p.retired += 1), order.push("retire"), Promise.resolve(true)) };
     return p;
   };
-  return { session, dials, streams, readers, publishers, acquires, renditions, logs, states, inputsClosed, order, publisher, audioStates, receive };
+  return { session, dials, streams, readers, publishers, acquires, renditions, logs, states, inputsClosed, order, publisher, audioStates, receive, peers };
 }
+
+/** The first reader built for a REMOTE label (the self reader has `ownEpoch`). */
+function remoteReader(h: ReturnType<typeof harness>) {
+  const r = h.readers.find((x) => x.ownEpoch === undefined);
+  assert.ok(r, "a remote reader was requested");
+  return r;
+}
+const selfReader = (h: ReturnType<typeof harness>) => h.readers.filter((x) => x.ownEpoch !== undefined);
 
 /** Join fully: dial ok, publisher ok, camera + mic tracks granted. */
 async function joined(h: ReturnType<typeof harness>) {
@@ -285,10 +304,10 @@ test("R1: a reader whose derivation finishes after leave is closed and never fed
   await joined(h);
   h.streams.get(1)!.push("present", "alice/opq/1");
   await tick();
-  assert.equal(h.readers.length, 1);
+  assert.equal(h.readers.filter((x) => x.ownEpoch === undefined).length, 1);
   await h.session.leave();
   const r = new FakeReader();
-  h.readers[0].d.resolve(r);
+  remoteReader(h).d.resolve(r);
   await tick();
   assert.equal(r.closes, 1);
   assert.deepEqual(r.log, []);
@@ -337,7 +356,7 @@ test("R1: leave releases media and readers, retires the publisher, THEN closes t
   h.streams.get(1)!.push("present", "alice/opq/1");
   await tick();
   const r = new FakeReader();
-  h.readers[0].d.resolve(r);
+  remoteReader(h).d.resolve(r);
   await tick();
   await h.session.leave();
   assert.deepEqual(h.order, ["retire", "transport"]);
@@ -406,7 +425,7 @@ test("R3: after handoff the old feed is ignored and readers are reconciled with 
   s1.push("present", "alice/opq/5");
   await tick();
   const r = new FakeReader();
-  h.readers[0].d.resolve(r);
+  remoteReader(h).d.resolve(r);
   await tick();
   assert.deepEqual(r.log, ["+alice/opq/5"]);
   const rc = h.session.reconnect();
@@ -425,7 +444,7 @@ test("R3: after handoff the old feed is ignored and readers are reconciled with 
   await tick();
   // Authoritative: 5 is not active on the new stream, 6 is. The reader (and its marks) is the same object.
   assert.deepEqual(r.log, ["+alice/opq/5", "+alice/opq/6", "=alice/opq/6"]);
-  assert.equal(h.readers.length, 1, "no second reader for the same label");
+  assert.equal(h.readers.filter((x) => x.label === "alice").length, 1, "no second reader for the same label");
   assert.equal(r.closes, 0);
 });
 
@@ -445,7 +464,7 @@ test("R1: a reader resolving while leave is still retiring the publisher is clos
   await tick();
   const leaving = h.session.leave(); // retirement pending: connections still open
   const r = new FakeReader();
-  h.readers[0].d.resolve(r);
+  remoteReader(h).d.resolve(r);
   await tick();
   assert.deepEqual(r.log, []);
   assert.equal(r.closes, 1);
@@ -464,7 +483,7 @@ test("R3: an old-feed event whose reader is still deriving at handoff is never a
   await rc;
   await tick();
   const r = new FakeReader();
-  h.readers[0].d.resolve(r);
+  remoteReader(h).d.resolve(r);
   await tick();
   assert.deepEqual(r.log, [], "the old connection's announcement must not reach the reader");
   h.streams.get(2)!.sync();
@@ -477,7 +496,7 @@ test("R3: the reader connector follows the current connection's input", async ()
   await joined(h);
   h.streams.get(1)!.push("present", "alice/opq/1");
   await tick();
-  const getInput = h.readers[0].input;
+  const getInput = remoteReader(h).input;
   assert.equal(getInput(), 1);
   const rc = h.session.reconnect();
   await tick();
@@ -504,7 +523,7 @@ test("own and removed labels are never read as remotes; concurrent events build 
   s.push("present", "bob/opq/2");
   await tick();
   assert.deepEqual(
-    h.readers.map((r) => r.label),
+    h.readers.filter((r) => r.ownEpoch === undefined).map((r) => r.label),
     ["bob"],
   );
 });
@@ -535,7 +554,7 @@ test("R4: without the audio watch gate, readers are built with audio off and the
   assert.ok(h.renditions.some((r) => r.kind === "camera"), "video still published");
   h.streams.get(1)!.push("present", "alice/opq/1");
   await tick();
-  assert.equal(h.readers[0].audio, false);
+  assert.equal(remoteReader(h).audio, false);
 });
 
 test("R4: with the gate, readers get audio and the receive state is ok", async () => {
@@ -544,7 +563,7 @@ test("R4: with the gate, readers get audio and the receive state is ok", async (
   assert.deepEqual(h.receive, ["audio_receive_ok"]);
   h.streams.get(1)!.push("present", "alice/opq/1");
   await tick();
-  assert.equal(h.readers[0].audio, true);
+  assert.equal(remoteReader(h).audio, true);
 });
 
 test("R4: microphone catalog withdrawal or encoder error after live clears the live state", async () => {
@@ -558,4 +577,139 @@ test("R4: microphone catalog withdrawal or encoder error after live clears the l
     else mic.error!();
     assert.equal(h.audioStates.at(-1), "audio_unavailable", how);
   }
+});
+
+// ---- R2: authenticated own-label supersession, explicit resume, remote reader facts ----
+
+/** Join, then resolve the self reader. */
+async function joinedWithSelf(h: ReturnType<typeof harness>) {
+  const j = await joined(h);
+  const [self] = selfReader(h);
+  assert.ok(self, "a self reader is built for the producing generation");
+  assert.equal(self.label, "me");
+  assert.equal(self.ownEpoch, "e5");
+  assert.equal(self.audio, false);
+  const r = new FakeReader();
+  self.d.resolve(r);
+  await tick();
+  return { ...j, self: r };
+}
+
+test("R2: only own-label announcements ABOVE the producing epoch reach the self reader; never a remote", async () => {
+  const h = harness();
+  const { self } = await joinedWithSelf(h);
+  const s = h.streams.get(1)!;
+  s.push("present", "me/opq/e5"); // this device's own instance
+  s.push("present", "me/opq/e1"); // older
+  s.push("present", "me/opq/e9"); // greater: a candidate, not yet authenticated
+  await tick();
+  assert.deepEqual(self.log.filter((x) => x.startsWith("+")), ["+me/opq/e9"]);
+  assert.equal(h.readers.filter((x) => x.label === "me" && x.ownEpoch === undefined).length, 0);
+});
+
+test("R2: a forged greater announcement (never authenticated) does not stop publication", async () => {
+  const h = harness();
+  const { self, pub } = await joinedWithSelf(h);
+  h.streams.get(1)!.push("present", "me/opq/e9");
+  await tick();
+  self.emit({ retryable: true }); // probe failed authentication: no acceptance
+  await tick();
+  assert.equal(pub.retired, 0);
+  assert.equal(h.session.superseded, false);
+  assert.ok(!h.states.includes("superseded_by_another_instance"));
+  for (const x of h.renditions) assert.equal(x.r.closes, 0, x.kind);
+});
+
+test("R2: an authenticated greater instance retires this generation, stops capture, never restarts by itself", async () => {
+  const h = harness();
+  const { self, pub } = await joinedWithSelf(h);
+  h.streams.get(1)!.push("present", "alice/opq/1");
+  await tick();
+  const remote = new FakeReader();
+  remoteReader(h).d.resolve(remote);
+  h.streams.get(1)!.push("present", "me/opq/e9");
+  await tick();
+  self.emit({ playback: true, superseded: true });
+  await tick();
+  assert.equal(pub.retired, 1);
+  assert.equal(self.closes, 1);
+  for (const x of h.renditions) assert.equal(x.r.closes, 1, x.kind);
+  assert.equal(h.states.at(-1), "superseded_by_another_instance");
+  assert.equal(h.session.superseded, true);
+  assert.equal(remote.closes, 0, "watching others continues");
+  assert.equal(h.publishers.length, 1, "no automatic new generation");
+  await h.session.camera(true);
+  assert.equal(h.acquires.filter((a) => a.kind === "camera").length, 1, "no capture while superseded");
+});
+
+test("R2: resume is explicit, refused unless superseded, and mints a NEW generation with its own self reader", async () => {
+  const h = harness();
+  const { self } = await joinedWithSelf(h);
+  assert.equal(await h.session.resume(), false);
+  assert.equal(h.publishers.length, 1);
+  self.emit({ playback: true, superseded: true });
+  await tick();
+  const resumed = h.session.resume();
+  assert.equal(h.session.resume(), resumed, "coalesced");
+  await tick();
+  assert.equal(h.publishers.length, 2);
+  h.publishers[1].resolve(h.publisher("e7"));
+  await tick();
+  const selves = selfReader(h);
+  assert.equal(selves.length, 2);
+  assert.equal(selves[1].ownEpoch, "e7");
+  for (const a of h.acquires.slice(-2)) a.d.resolve(new FakeTrack());
+  assert.equal(await resumed, true);
+  assert.equal(h.session.superseded, false);
+  assert.deepEqual(h.states.slice(-2), ["resuming", "connected"]);
+});
+
+test("R2: the self reader is reconciled with the greater own set at creation and after a reconnect", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  h.streams.get(1)!.push("present", "me/opq/e9"); // seen before our publisher exists
+  h.streams.get(1)!.push("present", "me/opq/e2");
+  await tick();
+  h.publishers[0].resolve(h.publisher("e5"));
+  await tick();
+  for (const a of h.acquires) a.d.resolve(new FakeTrack());
+  await join;
+  const r = new FakeReader();
+  selfReader(h)[0].d.resolve(r);
+  await tick();
+  assert.deepEqual(r.log, ["=me/opq/e9"]);
+  const rc = h.session.reconnect();
+  await tick();
+  h.dials[1].d.resolve(new FakeTransport());
+  await rc;
+  h.streams.get(2)!.sync();
+  await tick();
+  assert.deepEqual(r.log, ["=me/opq/e9", "="]);
+});
+
+test("R2: remote reader facts are reported beside playback, and stop after leave", async () => {
+  const h = harness();
+  await joined(h);
+  h.streams.get(1)!.push("present", "alice/opq/1");
+  await tick();
+  const r = new FakeReader();
+  remoteReader(h).d.resolve(r);
+  await tick();
+  r.emit({ playback: true, metadataDifference: true });
+  r.emit({ playback: false, olderStreamOnly: true });
+  r.emit({ playback: true, retryable: true });
+  assert.deepEqual(
+    h.peers.map((p) => [p.label, p.facts.playback, p.facts.metadataDifference, p.facts.olderStreamOnly, p.facts.retryable]),
+    [
+      ["alice", true, true, false, false],
+      ["alice", false, false, true, false],
+      ["alice", true, false, false, true],
+    ],
+  );
+  await h.session.leave();
+  r.emit({ playback: true });
+  assert.equal(h.peers.length, 3);
 });

@@ -1,0 +1,13 @@
+KILLED  own epoch filter dropped (own instance fed)
+KILLED  supersede on any facts (unauthenticated)
+KILLED  supersede keeps capture
+KILLED  auto restart after supersede
+KILLED  resume without supersession
+KILLED  slots not owned by generation
+KILLED  own label read as remote
+KILLED  self not reconciled at creation
+KILLED  self not reconciled after reconnect
+KILLED  peer facts dropped
+KILLED  peer facts after leave
+KILLED  self reader with audio
+restored byte-exact sha256 ef72f9450d01693ed5d224ed104981cdb82ac37e565bab88bf8f814659e7e6e9

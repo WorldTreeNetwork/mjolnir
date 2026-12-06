@@ -15,7 +15,7 @@ import type { Admission } from "../call/admission.ts";
 import { contextFor } from "../call/credential.ts";
 import { CALL_VIDEO_CODEC, capabilities, classifyH264 } from "../call/codec-policy.ts";
 import type { AudioState, VideoState } from "../call/media-state.ts";
-import { CallSession as Core, type CaptureTrack, type LogCode, type Reader, type Rendition, type SessionPorts, type SessionState } from "../call/session.ts";
+import { CallSession as Core, type CaptureTrack, type LogCode, type Reader, type ReaderFacts, type Rendition, type SessionPorts, type SessionState } from "../call/session.ts";
 
 const PROFILE = "moq-e2ee-01-wip";
 const enc = new TextEncoder();
@@ -37,6 +37,7 @@ export interface SessionEvents {
   video(kind: "camera" | "screen", s: VideoState): void;
   audio(s: AudioState): void;
   receive(code: "audio_receive_ok" | "audio_receive_api_missing"): void;
+  peer(label: string, facts: ReaderFacts): void;
   peers(labels: { label: string; codec?: string; frames: number }[]): void;
   remoteCanvas(label: string, canvas: HTMLCanvasElement | undefined): void;
 }
@@ -91,6 +92,7 @@ export class CallSession {
     const relayOut = new Origin.Producer(); // what we publish (EncryptBridge writes here only)
     const local = new Origin.Producer(); // plaintext, never attached to a session
     const mirror = new Origin.Producer(); // decrypted remote media, never attached to a session
+    const selfMirror = new Origin.Producer(); // self reader output, never attached and never read
     let broadcast: Publish.Broadcast | undefined;
     const remotes = new Map<string, { label: string; frames: number; codec?: string }>();
     const reportPeers = () => ev.peers([...remotes.values()].map((x) => ({ label: x.label, codec: x.codec, frames: x.frames })));
@@ -119,19 +121,59 @@ export class CallSession {
       reader: async (label, input, opts): Promise<Reader> => {
         const cred = credential(label);
         const opaque = String(await cred.path("call"));
-        const mirrorPath = Path.from(`mirror/${label}`);
-        const dec = new DecryptBridge({
-          policy: new InstancePolicy({ profile: PROFILE, kid: p.kid, label, opaque }),
+        const self = opts.ownEpoch !== undefined;
+        // The self reader writes into its own throwaway mirror that nothing ever reads.
+        const mirrorPath = Path.from(self ? "self" : `mirror/${label}`);
+        const listeners = new Set<(f: ReaderFacts) => void>();
+        let metadataDifference = false;
+        let dec: DecryptBridge | undefined = undefined;
+        const facts = (): ReaderFacts => {
+          const st = dec!.policy.status;
+          return {
+            playback: st.playback === "ready",
+            superseded: st.superseded,
+            olderStreamOnly: st.olderStreamOnly,
+            retryable: st.budgetExhausted || (st.playback !== "ready" && !st.olderStreamOnly),
+            metadataDifference,
+          };
+        };
+        dec = new DecryptBridge({
+          // Self: the reader policy compares the accepted (authenticated) epoch with this device's
+          // producing epoch (reader-policy.ts status.superseded).
+          policy: new InstancePolicy({ profile: PROFILE, kid: p.kid, label, opaque }, opts.ownEpoch),
           credential: cred,
           // Follows the CURRENT connection's input, so a reconnect resubscribes on the new one.
           connect: (epoch, signal) => {
             const i = input();
             return i ? followConnector(i, (e) => Path.from(`${label}/${opaque}/${e}`))(epoch, signal) : Promise.resolve(undefined);
           },
-          local: mirror,
+          local: self ? selfMirror : mirror,
           localPath: mirrorPath,
-          report: (_e: BridgeEvent) => {},
+          report: (e: BridgeEvent) => {
+            if (e.kind === "metadata_difference") metadataDifference = true;
+            if (!dec) return;
+            const f = facts();
+            for (const l of listeners) l(f);
+          },
         });
+        const onFacts = (fn: (f: ReaderFacts) => void) => {
+          listeners.add(fn);
+          return () => void listeners.delete(fn);
+        };
+        if (self) {
+          const d = dec;
+          return {
+            announce: (path) => void d.announce(path),
+            withdraw: (path) => d.withdraw(path),
+            reconcile: (active) => void d.reconcile(active),
+            onFacts,
+            close: () => {
+              listeners.clear();
+              return d.close();
+            },
+          };
+        }
+        const d = dec;
         const canvas = document.createElement("canvas");
         canvas.dataset.label = label;
         const player = new Watch.Player({ origin: mirror, name: mirrorPath, video: { canvas, backend: "2d" }, audio: { muted: !opts.audio, volume: 1 } } as never);
@@ -149,15 +191,17 @@ export class CallSession {
           reportPeers();
         }, 500);
         return {
-          announce: (path) => void dec.announce(path),
-          withdraw: (path) => dec.withdraw(path),
-          reconcile: (active) => void dec.reconcile(active),
+          announce: (path) => void d.announce(path),
+          withdraw: (path) => d.withdraw(path),
+          reconcile: (active) => void d.reconcile(active),
+          onFacts,
           close: async () => {
+            listeners.clear();
             clearInterval(tick);
             remotes.delete(label);
             (player as unknown as { close?: () => void }).close?.();
             ev.remoteCanvas(label, undefined);
-            return dec.close();
+            return d.close();
           },
         };
       },
@@ -184,6 +228,7 @@ export class CallSession {
         }
         broadcast = b;
         return {
+          epoch: generation.epoch,
           retire: async () => {
             broadcast = undefined;
             const ok = await bridge.retire().catch(() => false);
@@ -244,7 +289,7 @@ export class CallSession {
 
     this.#core = new Core(
       { label: p.label, removedLabels: p.removedLabels, relays: p.relays, token: () => p.admission.token },
-      { state: ev.state, video: ev.video, audio: ev.audio, receive: ev.receive },
+      { state: ev.state, video: ev.video, audio: ev.audio, receive: ev.receive, peer: ev.peer },
       ports,
     );
   }
@@ -257,6 +302,9 @@ export class CallSession {
   }
   reconnect() {
     return this.#core.reconnect();
+  }
+  resume() {
+    return this.#core.resume();
   }
   camera(on: boolean) {
     return this.#core.camera(on);

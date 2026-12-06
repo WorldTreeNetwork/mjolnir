@@ -185,13 +185,21 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   const audioState = el("p", { id: "audio-state", "data-code": "audio_idle" }, text("audio_idle"));
   const receiveState = el("p", { id: "audio-receive-state", "data-code": "" }, "");
   const peers = el("ul", { id: "peers" });
+  const peerStates = new Map<string, string[]>();
+  const peerFacts = el("ul", { id: "peer-states" });
+  const renderPeerStates = () =>
+    peerFacts.replaceChildren(
+      ...[...peerStates].map(([label, st]) => el("li", { "data-label": label, "data-states": st.join(" ") }, `${label}: ${st.map((c) => text(c)).join(" · ")}`)),
+    );
   const stage = el("div", { id: "stage" });
   const cam = el("button", { id: "toggle-camera", type: "button", "aria-pressed": "true" }, "Camera");
   const mic = el("button", { id: "toggle-mic", type: "button", "aria-pressed": "true" }, "Microphone");
   const scr = el("button", { id: "toggle-screen", type: "button", "aria-pressed": "false" }, "Share screen");
   const retry = el("button", { id: "retry-video", type: "button" }, "Retry video");
   const reconnect = el("button", { id: "reconnect", type: "button" }, "Reconnect");
-  render(ctx, "connecting", el("p", { id: "deadline" }, ""), videoState, screenState, audioState, receiveState, el("div", { class: "controls" }, cam, mic, scr, retry, reconnect), stage, peers, refreshBox(ctx), leaveButton(ctx));
+  // Shown only after an authenticated newer instance of this label took over (R2); never automatic.
+  const resume = el("button", { id: "resume-here", type: "button", hidden: "" }, "Publish from this device again");
+  render(ctx, "connecting", el("p", { id: "deadline" }, ""), videoState, screenState, audioState, receiveState, el("div", { class: "controls" }, cam, mic, scr, retry, reconnect, resume), stage, peers, peerFacts, refreshBox(ctx), leaveButton(ctx));
   const show = (node: HTMLElement, code: string, reason?: string, codec?: string) => {
     node.dataset.code = code;
     if (codec) node.dataset.codec = codec;
@@ -204,6 +212,14 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
       state: (code) => {
         ctx.root.dataset.state = code;
         status(ctx, code);
+        resume.hidden = code !== "superseded_by_another_instance";
+      },
+      peer: (label, f) => {
+        const states = [f.playback ? "ready" : f.olderStreamOnly ? "older_stream_only" : "unavailable_retryable"];
+        if (f.playback && f.retryable) states.push("unavailable_retryable");
+        if (f.metadataDifference) states.push("metadata_difference");
+        peerStates.set(label, states);
+        renderPeerStates();
       },
       video: (kind, s) => show(kind === "camera" ? videoState : screenState, s.code, s.reason, s.codec),
       audio: (s) => show(audioState, s.code),
@@ -237,6 +253,7 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   });
   retry.addEventListener("click", () => void session.camera(true));
   reconnect.addEventListener("click", () => void session.reconnect());
+  resume.addEventListener("click", () => void session.resume());
   tickDeadline(ctx);
   // The session fences every await itself: a leave or expiry during join releases late results.
   await session.join();

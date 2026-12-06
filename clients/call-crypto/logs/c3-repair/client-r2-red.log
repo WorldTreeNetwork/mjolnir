@@ -1,0 +1,145 @@
+✔ Lifetime: adopt after close releases at once; releases run once, newest first, despite throws (1.128959ms)
+✔ R1: a dial that resolves after leave is closed, never reported connected, never publishes (2.863375ms)
+✔ R1: microphone permission granted after leave stops the late track and builds no encoder (0.963917ms)
+✔ R1: publisher derivation finishing after leave is retired at once and acquires nothing (0.376209ms)
+✔ R1: a reader whose derivation finishes after leave is closed and never fed (0.618375ms)
+✔ R1: camera replaced while permission is pending: the old attempt's track is stopped (0.415833ms)
+✔ R1: concurrent joins coalesce into one dial; leave is irreversible and idempotent (0.310166ms)
+✔ R1: leave releases media and readers, retires the publisher, THEN closes the transport (0.943917ms)
+✔ R3: a failed reconnect keeps the healthy old transport and input (0.557375ms)
+✔ R3: a successful reconnect hands off atomically; the old close does not report failure (0.521875ms)
+✔ R3: concurrent reconnects coalesce; reconnect presents the CURRENT (refreshed) token (0.565833ms)
+✔ R3: after handoff the old feed is ignored and readers are reconciled with the new complete set (0.539459ms)
+✔ R1: a reader resolving while leave is still retiring the publisher is closed and never fed (0.35075ms)
+✔ R3: an old-feed event whose reader is still deriving at handoff is never applied (0.420416ms)
+✔ R3: the reader connector follows the current connection's input (0.361167ms)
+✔ R3: reconnect is refused before a successful join (0.071083ms)
+✔ own and removed labels are never read as remotes; concurrent events build one reader per label (0.414167ms)
+✔ R9: a dial error whose name carries a secret and URL is logged only as a fixed code (0.252916ms)
+✔ R4: without the audio watch gate, readers are built with audio off and the state says so; video unaffected (0.33275ms)
+✔ R4: with the gate, readers get audio and the receive state is ok (0.2875ms)
+✔ R4: microphone catalog withdrawal or encoder error after live clears the live state (0.7775ms)
+✖ R2: only own-label announcements ABOVE the producing epoch reach the self reader; never a remote (0.63925ms)
+✖ R2: a forged greater announcement (never authenticated) does not stop publication (0.575792ms)
+✖ R2: an authenticated greater instance retires this generation, stops capture, never restarts by itself (0.387333ms)
+✖ R2: resume is explicit, refused unless superseded, and mints a NEW generation with its own self reader (0.373917ms)
+✖ R2: the self reader is reconciled with the greater own set at creation and after a reconnect (0.405625ms)
+✖ R2: remote reader facts are reported beside playback, and stop after leave (0.885917ms)
+ℹ tests 27
+ℹ suites 0
+ℹ pass 21
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 105.499208
+
+✖ failing tests:
+
+test at call/session.test.ts:598:1
+✖ R2: only own-label announcements ABOVE the producing epoch reach the self reader; never a remote (0.63925ms)
+  AssertionError [ERR_ASSERTION]: a self reader is built for the producing generation
+      at joinedWithSelf (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:588:10)
+      at async TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:600:20)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at call/session.test.ts:610:1
+✖ R2: a forged greater announcement (never authenticated) does not stop publication (0.575792ms)
+  AssertionError [ERR_ASSERTION]: a self reader is built for the producing generation
+      at joinedWithSelf (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:588:10)
+      at async TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:612:25)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at call/session.test.ts:623:1
+✖ R2: an authenticated greater instance retires this generation, stops capture, never restarts by itself (0.387333ms)
+  AssertionError [ERR_ASSERTION]: a self reader is built for the producing generation
+      at joinedWithSelf (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:588:10)
+      at async TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:625:25)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at call/session.test.ts:645:1
+✖ R2: resume is explicit, refused unless superseded, and mints a NEW generation with its own self reader (0.373917ms)
+  AssertionError [ERR_ASSERTION]: a self reader is built for the producing generation
+      at joinedWithSelf (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:588:10)
+      at async TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:647:20)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at call/session.test.ts:667:1
+✖ R2: the self reader is reconciled with the greater own set at creation and after a reconnect (0.405625ms)
+  TypeError: Cannot read properties of undefined (reading 'd')
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:681:19)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at call/session.test.ts:693:1
+✖ R2: remote reader facts are reported beside playback, and stop after leave (0.885917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + []
+  - [
+  -   [
+  -     'alice',
+  -     true,
+  -     true,
+  -     false,
+  -     false
+  -   ],
+  -   [
+  -     'alice',
+  -     false,
+  -     false,
+  -     true,
+  -     false
+  -   ],
+  -   [
+  -     'alice',
+  -     true,
+  -     false,
+  -     false,
+  -     true
+  -   ]
+  - ]
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:704:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [],
+    expected: [ [ 'alice', true, true, false, false ], [ 'alice', false, false, true, false ], [ 'alice', true, false, false, true ] ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
