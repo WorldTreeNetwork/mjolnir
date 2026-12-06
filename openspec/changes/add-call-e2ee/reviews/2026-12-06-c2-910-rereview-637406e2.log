@@ -1,0 +1,26 @@
+   Compiling scopecheck v0.0.0 (/tmp/mj-rereview-07ca871d)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.01s
+     Running unittests lib.rs (/tmp/mj-rereview-07ca871d/target/debug/deps/scopecheck-ca104f2a85e6010b)
+
+running 12 tests
+test adversarial::parent_close_before_child_close_is_clean ... ok
+test scope::tests::a_drain_that_cannot_finish_in_the_bound_is_an_explicit_failure ... ok
+test scope::tests::an_interrupted_drain_that_cannot_join_in_drop_is_an_explicit_failure ... ok
+test scope::tests::close_is_bounded_and_spawns_after_close_are_refused ... ok
+test scope::tests::concurrent_closes_are_idempotent ... ok
+test scope::tests::failure_callback_runs_after_the_resumed_drain_with_complete_health ... ok
+test scope::tests::handles_never_keep_the_owner_alive ... ok
+test scope::tests::nested_reader_fault_in_a_grandchild_reaches_the_root_and_nothing_is_left ... ok
+test scope::tests::outer_timeout_then_close_cancels_and_joins_descendants_and_keeps_their_fault ... ok
+test scope::tests::parent_close_aborting_a_reader_mid_child_close_still_joins_and_keeps_outcomes ... ok
+test scope::tests::parent_close_before_child_close_is_clean ... ok
+test scope::tests::setup_panic_after_creation_closes_joins_and_records_the_fault ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.19s
+
+   Doc-tests scopecheck
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
