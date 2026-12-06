@@ -1,0 +1,5 @@
+# bash <scratch>/art/tmp/artifact-test.IgNw8C/clone/clients/call-crypto/scripts/produce-artifact.sh <scratch>/art/tmp/artifact-test.IgNw8C/p2
+produce-artifact: sources: mjolnir 743e66e8906558a8da9501934b07222094dc17f2, moq 4a6f522483168ace392718d68b58a402533c897d
+produce-artifact: frozen install (isolated HOME/cache/TMPDIR, --ignore-scripts)
+produce-artifact: build
+produce-artifact: OK build 17324fb05023bb932012 -> <scratch>/art/tmp/artifact-test.IgNw8C/p2 (1218560 bytes)

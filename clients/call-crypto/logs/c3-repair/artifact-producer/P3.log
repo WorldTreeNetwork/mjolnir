@@ -1,0 +1,2 @@
+# env BUN_ZIP=<scratch>/art/tmp/artifact-test.IgNw8C/bad.zip bash <repo>/clients/call-crypto/scripts/produce-artifact.sh <scratch>/art/tmp/artifact-test.IgNw8C/p3
+produce-artifact: BUN_ZIP sha256 is not the pinned bun-darwin-aarch64.zip 1.4.4

@@ -1,0 +1,4 @@
+# env PRODUCER_CACHE=<scratch>/art/tmp/artifact-test.IgNw8C/cache bash <repo>/clients/call-crypto/scripts/produce-artifact.sh <scratch>/art/tmp/artifact-test.IgNw8C/p5
+produce-artifact: sources: mjolnir 743e66e8906558a8da9501934b07222094dc17f2, moq 4a6f522483168ace392718d68b58a402533c897d
+produce-artifact: frozen install (isolated HOME/cache/TMPDIR, --ignore-scripts)
+produce-artifact: installed tree bfc620adafc000706b9214ab175d27abe214bda469bf86137a9c36bbfb644d0a != pinned 2b5a0cf305ca6152eebde70b88a70a37204ac21060bdc4c55f6bb317065fd8d7 (cache or registry content changed)
