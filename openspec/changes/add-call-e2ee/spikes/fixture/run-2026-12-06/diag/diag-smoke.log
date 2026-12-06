@@ -1,0 +1,6 @@
+2026-12-06T06:53:26Z
+72fb37e4a26f42b1c70459c92b9bb1f706747ad6c1041df09460c104b769a48c  diag.mjs
+d0cf0eb09b93f8e6181282a0cd8680b30f68529d20e39b199dba70f017d732f6  diag-smoke.mjs
+DIAG-SMOKE {"browser":"firefox","version":"157.0","pass":true,"checks":{"spawnMessage":true,"spawnStack":true,"causeChain":true,"rejection":true,"probe":true,"configure":true,"encodeOutput":true,"redacted":true},"decoderConfig":{"codec":"avc1.42E01E","codedWidth":320,"codedHeight":180,"hasDescription":false}}
+DIAG-SMOKE {"browser":"chromium","version":"158.0.8127.107","pass":true,"checks":{"spawnMessage":true,"spawnStack":true,"causeChain":true,"rejection":true,"probe":true,"configure":true,"encodeOutput":true,"redacted":true},"decoderConfig":{"codec":"avc1.42E01E","codedWidth":320,"codedHeight":180,"hasDescription":false}}
+rc=0
