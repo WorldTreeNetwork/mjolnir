@@ -10,6 +10,11 @@
 //   3. parse and validate bounded canonical fields (invite.ts);
 //   4. import a non-extractable key, zeroing the temporary bytes in `finally` (credential.ts);
 //   5. only then load the application with a secret-free start state.
+//
+// An invalid or unsupported invite does NOT load the application (R6): `invalid` renders a small
+// recovery surface from the entry graph (no session, Hang or media modules). Its actions load the
+// application only after a valid step: a pasted invite that validates and imports, or an explicit
+// "start a new call" (the same as an empty URL). The actions are single-use.
 import { admitInvite, type GuestCredential, type ImportError, type Subtle } from "./credential.ts";
 
 export const CANONICAL_PATH = "/call";
@@ -26,6 +31,20 @@ export type StartState =
 
 export type BootOutcome = { kind: "bootstrap_scrub_failed" } | StartState;
 
+export interface RecoveryActions {
+  /** Validate a pasted invite (a full link or its fragment). Undefined when it was valid and the app is loading; else the bounded error. */
+  paste(text: string): Promise<ImportError | undefined>;
+  /** Start a new call: load the application as for an empty URL. */
+  startNew(): Promise<void>;
+}
+
+/** The fragment of a pasted link, or the paste itself. */
+export const pastedFragment = (text: string) => {
+  const t = text.trim();
+  const i = t.indexOf("#");
+  return i >= 0 ? t.slice(i + 1) : t;
+};
+
 /** Steps 1–2. Returns the captured fragment (without '#') only if the URL is verifiably clean. */
 export function captureAndScrub(win: BootWindow): { ok: true; fragment: string } | { ok: false } {
   const raw = win.location.hash;
@@ -38,7 +57,15 @@ export function captureAndScrub(win: BootWindow): { ok: true; fragment: string }
   return { ok: true, fragment: raw.startsWith("#") ? raw.slice(1) : raw };
 }
 
-export async function bootstrap(win: BootWindow, deps: { subtle: Subtle; loadApp: (start: StartState) => Promise<void> | void; scrubFailed: () => void }): Promise<BootOutcome> {
+export async function bootstrap(
+  win: BootWindow,
+  deps: {
+    subtle: Subtle;
+    loadApp: (start: StartState) => Promise<void> | void;
+    scrubFailed: () => void;
+    invalid: (error: ImportError, actions: RecoveryActions) => void;
+  },
+): Promise<BootOutcome> {
   const scrubbed = captureAndScrub(win);
   if (!scrubbed.ok) {
     deps.scrubFailed();
@@ -49,6 +76,25 @@ export async function bootstrap(win: BootWindow, deps: { subtle: Subtle; loadApp
   else {
     const admitted = await admitInvite(scrubbed.fragment, deps.subtle);
     start = admitted.ok ? { kind: "guest", credential: admitted.credential } : { kind: "invite_error", error: admitted.error };
+  }
+  if (start.kind === "invite_error") {
+    let used = false;
+    const load = async (st: StartState) => {
+      if (used) return;
+      used = true;
+      await deps.loadApp(st);
+    };
+    deps.invalid(start.error, {
+      paste: async (text) => {
+        if (used) return undefined;
+        const r = await admitInvite(pastedFragment(text), deps.subtle);
+        if (!r.ok) return r.error;
+        await load({ kind: "guest", credential: r.credential });
+        return undefined;
+      },
+      startNew: () => load({ kind: "invite_needed" }),
+    });
+    return start;
   }
   await deps.loadApp(start);
   return start;

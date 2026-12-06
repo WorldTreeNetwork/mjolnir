@@ -7,7 +7,7 @@ import { webcrypto } from "node:crypto";
 import { b58encode } from "./b58.ts";
 import { INVITE_MAX, b64urlEncode, composeInvite, parseInvite } from "./invite.ts";
 import { parseOwnerMint } from "./owner-token.ts";
-import { admitInvite, contextFor, startOwnerCall, type Subtle } from "./credential.ts";
+import { admitInvite, contextFor, importSecret, sameCallKey, startOwnerCall, type KeyProbe, type Subtle } from "./credential.ts";
 import { Admission } from "./admission.ts";
 import { admissionUrl, parseRelays, redact } from "./relay-config.ts";
 import { STARTUP_BOUND_MS, AudioAvailability, VideoAvailability, captureFailure, summarize, type Timers } from "./media-state.ts";
@@ -218,6 +218,18 @@ test("§3: refresh is not rekey: a different credential, call or label is refuse
   assert.equal(g.token, "a.b.c");
 });
 
+test("§3 (R7): a SHORTER guest replacement never moves the fixed deadline; its expiry only constrains admission", () => {
+  const g = new Admission("guest", { token: "a.b.c", exp: 2000, root: ROOT, label: "guest1" });
+  assert.deepEqual(g.refresh({ token: "d.e.f", exp: 1500, root: ROOT, label: "guest1" }, 1000, true), { ok: true });
+  assert.equal(g.deadline, 2000, "the countdown stays at the first admitted exp");
+  assert.equal(g.secondsLeft(1000), 1000);
+  assert.equal(g.token, "d.e.f");
+  assert.equal(g.tokenExp, 1500);
+  assert.equal(g.admissible(1499), true);
+  assert.equal(g.admissible(1500), false, "the replacement token cannot admit past its own exp");
+  assert.equal(g.ended(1500), false, "the call itself has not ended");
+});
+
 test("§3: the owner's own refresh extends the owner session (owner can mint)", () => {
   const o = new Admission("owner", { token: "a.b.c", exp: 2000, root: ROOT, label: "host" });
   o.refresh({ token: "d.e.f", exp: 5000, root: ROOT, label: "host" }, 1000, true);
@@ -388,11 +400,17 @@ test("§1: camera NotAllowedError → video_permission_denied while audio stays 
   assert.deepEqual(summarize(v.state.code, au.state.code, "data_live"), { video: "video_permission_denied", audio: "audio_live", data: "data_live", partial: true });
 });
 
-test("§1/§4: missing AudioEncoder gates audio only; insecure context gates everything", () => {
+test("§1/§4 (R4): AudioEncoder, AudioDecoder and AudioWorklet each gate BOTH audio paths; video independent", () => {
   const fn = () => {};
   const all = { isSecureContext: true, VideoEncoder: fn, VideoDecoder: fn, AudioEncoder: fn, AudioDecoder: fn, AudioWorkletNode: fn, WebTransport: fn, getUserMedia: fn, getDisplayMedia: fn };
-  const noAudio = capabilities({ ...all, AudioEncoder: undefined });
-  assert.deepEqual([noAudio.audioPublish, noAudio.videoPublish, noAudio.audioWatch, noAudio.screen], [false, true, true, true]);
+  assert.deepEqual([capabilities(all).audioPublish, capabilities(all).audioWatch], [true, true]);
+  for (const missing of ["AudioEncoder", "AudioDecoder", "AudioWorkletNode"] as const) {
+    const c = capabilities({ ...all, [missing]: undefined });
+    assert.deepEqual([c.audioPublish, c.audioWatch, c.videoPublish, c.videoWatch, c.screen], [false, false, true, true, true], missing);
+  }
+  // Watching audio needs no microphone; publishing does.
+  const noMic = capabilities({ ...all, getUserMedia: undefined });
+  assert.deepEqual([noMic.audioPublish, noMic.audioWatch], [false, true]);
   const au = new AudioAvailability();
   au.failed(au.newAttempt(), "api_missing");
   assert.equal(au.state.code, "audio_api_missing");
@@ -463,22 +481,24 @@ for (const [name, hash, kind] of bootCases)
           saw.push(st.kind);
         },
         scrubFailed: () => order.push("scrub-failed"),
+        invalid: () => order.push("recovery"),
       });
       assert.equal(out.kind, kind);
     } finally {
       globalThis.fetch = origFetch;
     }
     assert.deepEqual(order.slice(0, 2), ["read-hash", "scrub"]);
-    assert.equal(order.at(-1), "app");
+    // R6: only a valid invite or an empty URL loads the application.
+    assert.equal(order.at(-1), kind === "invite_error" ? "recovery" : "app");
     if (kind !== "guest") assert.ok(!order.includes("import"));
-    assert.deepEqual(saw, [kind]);
+    assert.deepEqual(saw, kind === "invite_error" ? [] : [kind]);
   });
 
 for (const mode of ["throw", "noop"] as const)
   test(`§5: scrub failure (${mode}) → bootstrap_scrub_failed, no import, no app, no connect`, async () => {
     const { win, order } = fakeWindow("#" + valid(), { scrub: mode });
     let app = false;
-    const out = await bootstrap(win, { subtle, loadApp: () => void (app = true), scrubFailed: () => order.push("scrub-failed") });
+    const out = await bootstrap(win, { subtle, loadApp: () => void (app = true), scrubFailed: () => order.push("scrub-failed"), invalid: () => void (app = true) });
     assert.equal(out.kind, "bootstrap_scrub_failed");
     assert.equal(app, false);
     assert.ok(!order.includes("import"));
@@ -487,10 +507,100 @@ for (const mode of ["throw", "noop"] as const)
 
 test("§5: a guest start state carries a handle, not bytes; invite_error carries only a code", async () => {
   const { win } = fakeWindow("#" + valid());
-  const out = await bootstrap(win, { subtle, loadApp: () => {}, scrubFailed: () => {} });
+  const out = await bootstrap(win, { subtle, loadApp: () => {}, scrubFailed: () => {}, invalid: () => {} });
   assert.equal(out.kind, "guest");
   const flat = JSON.stringify(out, (_k, v) => (v instanceof Uint8Array ? "BYTES" : v));
   assert.ok(!flat.includes("BYTES") && !flat.includes(K));
-  const bad = await bootstrap(fakeWindow("#v=1&k=" + K).win, { subtle, loadApp: () => {}, scrubFailed: () => {} });
+  const bad = await bootstrap(fakeWindow("#v=1&k=" + K).win, { subtle, loadApp: () => {}, scrubFailed: () => {}, invalid: () => {} });
   assert.ok(!JSON.stringify(bad).includes(K));
+});
+
+// ---------- R7: actual key equality, with custody of both derivations ----------
+const rawKey = (fill: number) => new Uint8Array(32).fill(fill);
+
+test("R7: identical secrets compare equal; same kid with a different secret does not (real WebCrypto)", async () => {
+  const a = await importSecret(subtle, rawKey(7));
+  const b = await importSecret(subtle, rawKey(7));
+  const c = await importSecret(subtle, rawKey(8));
+  const ws = webcrypto.subtle as unknown as KeyProbe;
+  assert.deepEqual(await sameCallKey(ws, a, b), { ok: true, same: true });
+  assert.deepEqual(await sameCallKey(ws, a, c), { ok: true, same: false });
+});
+
+function spyProbe(fail: "none" | "first" | "second" | "both") {
+  const outputs: Uint8Array[] = [];
+  let n = 0;
+  const probe: KeyProbe = {
+    async deriveBits() {
+      const i = n++;
+      await new Promise((r) => setImmediate(r));
+      if (fail === "both" || (fail === "first" && i === 0) || (fail === "second" && i === 1)) throw new Error("OperationError SECRET_SENTINEL");
+      const buf = new ArrayBuffer(32);
+      new Uint8Array(buf).fill(0xa5);
+      outputs.push(new Uint8Array(buf));
+      return buf;
+    },
+  };
+  return { probe, outputs };
+}
+
+for (const fail of ["none", "first", "second", "both"] as const)
+  test(`R7: every derivation output is zeroed (failure: ${fail}); failure is a bounded code`, async () => {
+    const { probe, outputs } = spyProbe(fail);
+    const k = {} as CryptoKey;
+    const r = await sameCallKey(probe, k, k);
+    if (fail === "none") assert.deepEqual(r, { ok: true, same: true });
+    else assert.deepEqual(r, { ok: false, error: "refresh_key_check_failed" });
+    assert.equal(outputs.length, fail === "none" ? 2 : fail === "both" ? 0 : 1);
+    for (const o of outputs) assert.ok(o.every((x) => x === 0), "derived bytes zeroed");
+    assert.ok(!JSON.stringify(r).includes("SECRET"));
+  });
+
+// ---------- R6: an invalid invite never loads the session/media application ----------
+for (const [name, hash] of bootCases.filter(([, , kind]) => kind === "invite_error"))
+  test(`R6: invalid invite (${name}) shows recovery without importing the app`, async () => {
+    const { win } = fakeWindow(hash);
+    const loaded: string[] = [];
+    const recovered: string[] = [];
+    const out = await bootstrap(win, {
+      subtle,
+      loadApp: (st) => void loaded.push(st.kind),
+      scrubFailed: () => {},
+      invalid: (error) => void recovered.push(error),
+    });
+    assert.equal(out.kind, "invite_error");
+    assert.deepEqual(loaded, [], "no application import for an invalid invite");
+    assert.equal(recovered.length, 1);
+  });
+
+test("R6: from recovery, a valid pasted invite or 'start a call' loads the app; another invalid paste does not", async () => {
+  const { win } = fakeWindow("#v=1&k=bad");
+  const loaded: string[] = [];
+  let actions: Parameters<NonNullable<Parameters<typeof bootstrap>[1]["invalid"]>>[1] | undefined;
+  await bootstrap(win, { subtle, loadApp: (st) => void loaded.push(st.kind), scrubFailed: () => {}, invalid: (_e, a) => void (actions = a) });
+  assert.ok(actions);
+  assert.equal(await actions.paste("v=1&k=still-bad"), "invite_invalid");
+  assert.deepEqual(loaded, []);
+  assert.equal(await actions.paste("https://call.example.test/call#" + valid()), undefined);
+  assert.deepEqual(loaded, ["guest"]);
+  // Actions are single-use once the app is loaded.
+  await actions.startNew();
+  assert.deepEqual(loaded, ["guest"]);
+  const fresh = fakeWindow("#v=1&k=bad");
+  const loaded2: string[] = [];
+  await bootstrap(fresh.win, { subtle, loadApp: (st) => void loaded2.push(st.kind), scrubFailed: () => {}, invalid: (_e, a) => void a.startNew() });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(loaded2, ["invite_needed"]);
+});
+
+test("R7: the comparison covers every byte (outputs differing only in the last byte are different keys)", async () => {
+  let n = 0;
+  const probe: KeyProbe = {
+    async deriveBits() {
+      const b = new Uint8Array(32).fill(1);
+      if (n++ === 1) b[31] = 2;
+      return b.buffer;
+    },
+  };
+  assert.deepEqual(await sameCallKey(probe, {} as CryptoKey, {} as CryptoKey), { ok: true, same: false });
 });

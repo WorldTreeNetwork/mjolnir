@@ -71,17 +71,22 @@ export interface Capabilities {
   screen: boolean;
 }
 
-/** Native-only capability gate, evaluated BEFORE any audio/video path is constructed (§4: no polyfill). */
+/**
+ * Native-only capability gate, evaluated BEFORE any audio/video path is constructed (§4: no polyfill).
+ * Audio: AudioEncoder, AudioDecoder and AudioWorkletNode together gate BOTH the publish and the watch
+ * path (the agreed §4 gate, R4); publishing also needs getUserMedia. Video is independent.
+ */
 export function capabilities(g: CapabilityGlobals): Capabilities {
   const secure = g.isSecureContext === true;
   const fn = (v: unknown) => typeof v === "function";
+  const audio = secure && fn(g.AudioEncoder) && fn(g.AudioDecoder) && fn(g.AudioWorkletNode);
   return {
     secure,
     transport: secure && fn(g.WebTransport),
     videoPublish: secure && fn(g.VideoEncoder) && fn(g.getUserMedia),
     videoWatch: secure && fn(g.VideoDecoder),
-    audioPublish: secure && fn(g.AudioEncoder) && fn(g.AudioWorkletNode) && fn(g.getUserMedia),
-    audioWatch: secure && fn(g.AudioDecoder) && fn(g.AudioWorkletNode),
+    audioPublish: audio && fn(g.getUserMedia),
+    audioWatch: audio,
     screen: secure && fn(g.VideoEncoder) && fn(g.getDisplayMedia),
   };
 }

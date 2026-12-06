@@ -36,6 +36,7 @@ export interface SessionEvents {
   state(code: SessionState): void;
   video(kind: "camera" | "screen", s: VideoState): void;
   audio(s: AudioState): void;
+  receive(code: "audio_receive_ok" | "audio_receive_api_missing"): void;
   peers(labels: { label: string; codec?: string; frames: number }[]): void;
   remoteCanvas(label: string, canvas: HTMLCanvasElement | undefined): void;
 }
@@ -115,7 +116,7 @@ export class CallSession {
           close: () => (ann as unknown as { close?: () => void }).close?.(),
         };
       },
-      reader: async (label, input): Promise<Reader> => {
+      reader: async (label, input, opts): Promise<Reader> => {
         const cred = credential(label);
         const opaque = String(await cred.path("call"));
         const mirrorPath = Path.from(`mirror/${label}`);
@@ -133,7 +134,9 @@ export class CallSession {
         });
         const canvas = document.createElement("canvas");
         canvas.dataset.label = label;
-        const player = new Watch.Player({ origin: mirror, name: mirrorPath, video: { canvas, backend: "2d" }, audio: { muted: false, volume: 1 } } as never);
+        const player = new Watch.Player({ origin: mirror, name: mirrorPath, video: { canvas, backend: "2d" }, audio: { muted: !opts.audio, volume: 1 } } as never);
+        // muted (no native AudioEncoder+AudioDecoder+AudioWorklet): Hang's Player neither downloads
+        // audio nor connects its emitter worklet (watch/src/player.ts audio.muted, audio/emitter.ts).
         const r = { label, frames: 0, codec: undefined as string | undefined };
         remotes.set(label, r);
         ev.remoteCanvas(label, canvas);
@@ -220,8 +223,8 @@ export class CallSession {
         const capture = new Publish.Audio.Capture({ source: (track as Track).media } as never);
         const encoder = new Publish.Audio.Encoder("audio", { broadcast, capture, enabled: true } as never);
         return {
-          onCatalog: (fn) => encoder.out?.catalog?.subscribe?.((cat: unknown) => fn(cat ? "audio" : undefined)) ?? (() => {}),
-          onError: () => () => {},
+          onCatalog: (fn) => encoder.out.catalog.subscribe((cat) => fn(cat ? (cat as { codec?: string }).codec ?? "audio" : undefined)),
+          onError: (fn) => encoder.out.error.subscribe((err) => (err ? fn() : undefined)),
           close: () => {
             encoder.close?.();
             capture.close?.();
@@ -241,7 +244,7 @@ export class CallSession {
 
     this.#core = new Core(
       { label: p.label, removedLabels: p.removedLabels, relays: p.relays, token: () => p.admission.token },
-      { state: ev.state, video: ev.video, audio: ev.audio },
+      { state: ev.state, video: ev.video, audio: ev.audio, receive: ev.receive },
       ports,
     );
   }

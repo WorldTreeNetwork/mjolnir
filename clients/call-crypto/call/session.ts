@@ -76,8 +76,11 @@ export interface SessionPorts<I> {
   closeInput(input: I): void;
   dial(url: string, input: I): Promise<Transport>;
   announcements(input: I): AnnouncementStream;
-  /** Build the reader for `label`; `input()` is the CURRENT connection's input, or undefined. */
-  reader(label: string, input: () => I | undefined): Promise<Reader>;
+  /**
+   * Build the reader for `label`; `input()` is the CURRENT connection's input, or undefined.
+   * `audio: false` (no native audio watch gate) means no audio playback path is constructed.
+   */
+  reader(label: string, input: () => I | undefined, opts: { audio: boolean }): Promise<Reader>;
   publisher(): Promise<Publisher>;
   acquire(kind: "camera" | "screen" | "microphone"): Promise<CaptureTrack>;
   video(kind: "camera" | "screen", track: CaptureTrack): Rendition;
@@ -98,6 +101,8 @@ export interface SessionEvents {
   state(code: SessionState): void;
   video(kind: "camera" | "screen", s: VideoState): void;
   audio(s: AudioState): void;
+  /** Remote audio playback availability for this browser (R4), reported once per join. */
+  receive(code: "audio_receive_ok" | "audio_receive_api_missing"): void;
 }
 
 interface Conn<I> {
@@ -239,6 +244,7 @@ export class CallSession<I> {
     this.#install(conn);
     this.#joined = true;
     this.#emit("connected");
+    if (!this.#root.closed) this.#ev.receive(this.#ports.caps().audioWatch ? "audio_receive_ok" : "audio_receive_api_missing");
     await this.#startPublishing();
     return !this.#root.closed;
   }
@@ -318,7 +324,7 @@ export class CallSession<I> {
     let p = this.#readers.get(label);
     if (!p) {
       p = this.#ports
-        .reader(label, () => this.#conn?.input)
+        .reader(label, () => this.#conn?.input, { audio: this.#ports.caps().audioWatch })
         .then(
           (r) => (this.#root.adopt(() => this.#settle(r.close())) ? r : undefined),
           () => {
@@ -433,9 +439,23 @@ export class CallSession<I> {
       return this.#audio.failed(attempt, "unknown");
     }
     life.adopt(() => r.close());
+    let live = false;
     life.adopt(
       r.onCatalog((codec) => {
-        if (codec) this.#audio.live(attempt);
+        if (codec) {
+          live = true;
+          this.#audio.live(attempt);
+        } else if (live) {
+          // Catalog withdrawn after success: no longer live (R4).
+          live = false;
+          this.#audio.failed(attempt, "unknown");
+        }
+      }),
+    );
+    life.adopt(
+      r.onError(() => {
+        live = false;
+        this.#audio.failed(attempt, "unknown");
       }),
     );
   }

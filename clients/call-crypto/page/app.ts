@@ -3,7 +3,7 @@
 // State is surfaced in the DOM (`data-state`, `data-code`) for people and for acceptance drivers;
 // there are no window diagnostics. Text comes from copy.ts. Inputs holding pasted credentials are
 // cleared as soon as they are read.
-import { admitInvite, startOwnerCall, type GuestCredential, type OwnerCall } from "../call/credential.ts";
+import { admitInvite, sameCallKey, startOwnerCall, type GuestCredential, type KeyProbe, type OwnerCall } from "../call/credential.ts";
 import { parseOwnerMint, type OwnerMint } from "../call/owner-token.ts";
 import { Admission } from "../call/admission.ts";
 import { parseRelays } from "../call/relay-config.ts";
@@ -58,6 +58,7 @@ export async function start(root: HTMLElement, startState: StartState) {
     ctx.guest = startState.credential;
     return renderGuest(ctx);
   }
+  // An invalid invite never reaches here (bootstrap's recovery surface handles it, R6).
   return renderHome(ctx, startState.kind === "invite_error" ? startState.error : "invite_needed");
 }
 
@@ -182,6 +183,7 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   const videoState = el("p", { id: "video-state", "data-code": "video_idle" }, text("video_idle"));
   const screenState = el("p", { id: "screen-state", "data-code": "video_idle" }, "");
   const audioState = el("p", { id: "audio-state", "data-code": "audio_idle" }, text("audio_idle"));
+  const receiveState = el("p", { id: "audio-receive-state", "data-code": "" }, "");
   const peers = el("ul", { id: "peers" });
   const stage = el("div", { id: "stage" });
   const cam = el("button", { id: "toggle-camera", type: "button", "aria-pressed": "true" }, "Camera");
@@ -189,7 +191,7 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   const scr = el("button", { id: "toggle-screen", type: "button", "aria-pressed": "false" }, "Share screen");
   const retry = el("button", { id: "retry-video", type: "button" }, "Retry video");
   const reconnect = el("button", { id: "reconnect", type: "button" }, "Reconnect");
-  render(ctx, "connecting", el("p", { id: "deadline" }, ""), videoState, screenState, audioState, el("div", { class: "controls" }, cam, mic, scr, retry, reconnect), stage, peers, refreshBox(ctx), leaveButton(ctx));
+  render(ctx, "connecting", el("p", { id: "deadline" }, ""), videoState, screenState, audioState, receiveState, el("div", { class: "controls" }, cam, mic, scr, retry, reconnect), stage, peers, refreshBox(ctx), leaveButton(ctx));
   const show = (node: HTMLElement, code: string, reason?: string, codec?: string) => {
     node.dataset.code = code;
     if (codec) node.dataset.codec = codec;
@@ -205,6 +207,10 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
       },
       video: (kind, s) => show(kind === "camera" ? videoState : screenState, s.code, s.reason, s.codec),
       audio: (s) => show(audioState, s.code),
+      receive: (code) => {
+        receiveState.dataset.code = code;
+        receiveState.textContent = text(code);
+      },
       peers: (list) =>
         peers.replaceChildren(...list.map((x) => el("li", { "data-label": x.label, "data-codec": x.codec ?? "", "data-frames": String(x.frames) }, `${x.label}: ${x.frames} frames ${x.codec ?? ""}`))),
       remoteCanvas: (label, canvas) => {
@@ -272,24 +278,22 @@ function refreshBox(ctx: Ctx) {
       const r = await admitInvite(frag, crypto.subtle);
       if (!live() || ctx.admission !== a) return;
       if (!r.ok) return status(ctx, r.error);
-      // Same call key only if same kid and the derived label context matches; a new kid is a replacement (C4/I1).
-      sameKey = ctx.guest !== undefined && r.credential.kid === ctx.guest.kid && (await sameSecret(r.credential.secret, ctx.guest.secret));
+      // Same call key only if same kid AND the actual secrets are equal (R7); a new key is a replacement (C4/I1).
+      if (ctx.guest === undefined || r.credential.kid !== ctx.guest.kid) sameKey = false;
+      else {
+        const eq = await sameCallKey(crypto.subtle as unknown as KeyProbe, r.credential.secret, ctx.guest.secret);
+        if (!live() || ctx.admission !== a) return;
+        if (!eq.ok) return status(ctx, eq.error);
+        sameKey = eq.same;
+      }
       next = { token: r.credential.token, exp: r.credential.exp, root: r.credential.root, label: r.credential.label };
     }
     if (!live() || ctx.admission !== a) return;
     const res = a.refresh(next, nowSec(), sameKey);
-    status(ctx, res.ok ? "refresh_ok" : res.error);
+    status(ctx, res.ok ? (a.role === "owner" ? "refresh_ok_owner" : "refresh_ok") : res.error);
     tickDeadline(ctx);
   });
   return el("section", { class: "refresh" }, paste, btn);
-}
-
-/** Compare two non-extractable HKDF handles by deriving a fixed, non-secret probe from each. */
-async function sameSecret(a: CryptoKey, b: CryptoKey) {
-  const probe = async (k: CryptoKey) =>
-    new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: new TextEncoder().encode("mjolnir-call/v1/same-key-probe") }, k, 256));
-  const [x, y] = await Promise.all([probe(a), probe(b)]);
-  return x.length === y.length && x.every((v, i) => v === y[i]);
 }
 
 function leaveButton(ctx: Ctx) {

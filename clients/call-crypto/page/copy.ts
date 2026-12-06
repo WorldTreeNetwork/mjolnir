@@ -2,6 +2,7 @@
 // Every user-visible string for the protected call page, in one table, so mjolnir-rurh.5 can review
 // and replace the wording without touching behaviour. Codes are the adapter's contract; text is not.
 // No string here ever interpolates a secret, token, invite or URL.
+// The invalid-invite recovery strings live in page/boot.ts (entry chunk, no static import); review them too.
 
 export const SECURITY_NOTE =
   "End-to-end protected: the relay carries encrypted media it cannot read. " +
@@ -58,6 +59,10 @@ export const STATE_TEXT: Record<string, string> = {
   refresh_wrong_key: "That invite uses a different call key. Leave and rejoin with it.",
   refresh_expired: "That token has expired.",
   refresh_ok: "Admission refreshed for the next reconnect. The call end time is unchanged.",
+  refresh_ok_owner: "Admission refreshed. Your call now ends at the new token's expiry.",
+  refresh_key_check_failed: "This browser could not check that invite's call key. Nothing was changed.",
+  audio_receive_ok: "",
+  audio_receive_api_missing: "This browser cannot play call audio here; video still works.",
 };
 
 export const REASON_TEXT: Record<string, string> = {

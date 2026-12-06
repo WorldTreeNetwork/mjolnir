@@ -36,7 +36,17 @@ export class Admission {
     return this.#token;
   }
 
-  /** Epoch seconds when this page's call ends. Guests: fixed at first admission. */
+  /** Expiry of the CURRENT admission token: a separate constraint from the call's end. */
+  get tokenExp() {
+    return this.#tokenExp;
+  }
+
+  /** Whether the current token can still admit a (re)connection. */
+  admissible(nowSec: number) {
+    return nowSec < this.#tokenExp && !this.ended(nowSec);
+  }
+
+  /** Epoch seconds when this page's call ends. Guests: fixed at first admission, immutable. */
   get deadline() {
     return this.role === "guest" ? this.#deadline : this.#tokenExp;
   }
@@ -59,9 +69,10 @@ export class Admission {
     if (next.label !== this.label) return { ok: false, error: "refresh_wrong_label" };
     if (!sameKey) return { ok: false, error: "refresh_wrong_key" };
     if (next.exp <= nowSec) return { ok: false, error: "refresh_expired" };
+    // The guest's call end never moves, in either direction (R7); a shorter replacement only limits
+    // when this token can admit (`admissible`).
     this.#token = next.token;
     this.#tokenExp = next.exp;
-    if (this.role === "guest") this.#deadline = Math.min(this.#deadline, next.exp);
     return { ok: true };
   }
 }

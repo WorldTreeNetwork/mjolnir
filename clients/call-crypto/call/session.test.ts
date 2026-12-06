@@ -106,8 +106,10 @@ class FakeRendition implements Rendition {
     this.catalog = fn;
     return () => (this.catalog = undefined);
   }
-  onError() {
-    return () => {};
+  error: (() => void) | undefined;
+  onError(fn: () => void) {
+    this.error = fn;
+    return () => (this.error = undefined);
   }
   close() {
     this.closes += 1;
@@ -118,7 +120,9 @@ class FakeRendition implements Rendition {
 function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabilities } = {}) {
   const dials: { url: string; input: number; d: Deferred<FakeTransport> }[] = [];
   const streams = new Map<number, FakeStream>();
-  const readers: { label: string; d: Deferred<FakeReader>; input: () => number | undefined }[] = [];
+  const readers: { label: string; d: Deferred<FakeReader>; input: () => number | undefined; audio: boolean }[] = [];
+  const audioStates: string[] = [];
+  const receive: string[] = [];
   const publishers: Deferred<{ retire(): Promise<unknown>; retired: number }>[] = [];
   const acquires: { kind: string; d: Deferred<CaptureTrack> }[] = [];
   const renditions: { kind: string; r: FakeRendition }[] = [];
@@ -142,9 +146,9 @@ function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabil
       streams.set(input, s);
       return s;
     },
-    reader: (label, input) => {
+    reader: (label, input, o) => {
       const d = deferred<FakeReader>();
-      readers.push({ label, d, input });
+      readers.push({ label, d, input, audio: o.audio });
       return d.promise;
     },
     publisher: () => {
@@ -172,14 +176,14 @@ function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabil
   };
   const session = new CallSession<number>(
     { label: "me", removedLabels: ["gone"], relays: opts.relays ?? ["https://relay.example.test:443"], token: opts.token ?? (() => "TOKEN_SENTINEL_1") },
-    { state: (c) => void states.push(c), video: () => {}, audio: () => {} },
+    { state: (c) => void states.push(c), video: () => {}, audio: (a) => void audioStates.push(a.code), receive: (c) => void receive.push(c) },
     ports,
   );
   const publisher = () => {
     const p = { retired: 0, retire: () => ((p.retired += 1), order.push("retire"), Promise.resolve(true)) };
     return p;
   };
-  return { session, dials, streams, readers, publishers, acquires, renditions, logs, states, inputsClosed, order, publisher };
+  return { session, dials, streams, readers, publishers, acquires, renditions, logs, states, inputsClosed, order, publisher, audioStates, receive };
 }
 
 /** Join fully: dial ok, publisher ok, camera + mic tracks granted. */
@@ -518,4 +522,40 @@ test("R9: a dial error whose name carries a secret and URL is logged only as a f
   assert.equal(await join, false);
   assert.deepEqual(h.logs, ["relay_connect_failed", "relay_connect_failed"]);
   assert.ok(!h.states.join().includes("SECRET"));
+});
+
+// ---- R4: native audio gates at the actual construction boundaries ----
+
+test("R4: without the audio watch gate, readers are built with audio off and the state says so; video unaffected", async () => {
+  const h = harness({ caps: { ...ALL, audioWatch: false, audioPublish: false } });
+  await joined(h);
+  assert.deepEqual(h.receive, ["audio_receive_api_missing"]);
+  assert.ok(h.audioStates.includes("audio_api_missing"));
+  assert.ok(!h.acquires.some((a) => a.kind === "microphone"), "no microphone request without the gate");
+  assert.ok(h.renditions.some((r) => r.kind === "camera"), "video still published");
+  h.streams.get(1)!.push("present", "alice/opq/1");
+  await tick();
+  assert.equal(h.readers[0].audio, false);
+});
+
+test("R4: with the gate, readers get audio and the receive state is ok", async () => {
+  const h = harness();
+  await joined(h);
+  assert.deepEqual(h.receive, ["audio_receive_ok"]);
+  h.streams.get(1)!.push("present", "alice/opq/1");
+  await tick();
+  assert.equal(h.readers[0].audio, true);
+});
+
+test("R4: microphone catalog withdrawal or encoder error after live clears the live state", async () => {
+  for (const how of ["withdraw", "error"] as const) {
+    const h = harness();
+    await joined(h);
+    const mic = h.renditions.find((r) => r.kind === "audio")!.r;
+    mic.catalog!("opus");
+    assert.equal(h.audioStates.at(-1), "audio_live");
+    if (how === "withdraw") mic.catalog!(undefined);
+    else mic.error!();
+    assert.equal(h.audioStates.at(-1), "audio_unavailable", how);
+  }
 });

@@ -1,0 +1,142 @@
+✔ Lifetime: adopt after close releases at once; releases run once, newest first, despite throws (0.86175ms)
+✔ R1: a dial that resolves after leave is closed, never reported connected, never publishes (2.259916ms)
+✔ R1: microphone permission granted after leave stops the late track and builds no encoder (1.02525ms)
+✔ R1: publisher derivation finishing after leave is retired at once and acquires nothing (0.348834ms)
+✖ R1: a reader whose derivation finishes after leave is closed and never fed (0.743041ms)
+✔ R1: camera replaced while permission is pending: the old attempt's track is stopped (1.220916ms)
+✔ R1: concurrent joins coalesce into one dial; leave is irreversible and idempotent (0.260708ms)
+✖ R1: leave releases media and readers, retires the publisher, THEN closes the transport (0.377667ms)
+✔ R3: a failed reconnect keeps the healthy old transport and input (0.697458ms)
+✔ R3: a successful reconnect hands off atomically; the old close does not report failure (1.36575ms)
+✔ R3: concurrent reconnects coalesce; reconnect presents the CURRENT (refreshed) token (0.4875ms)
+✖ R3: after handoff the old feed is ignored and readers are reconciled with the new complete set (0.361375ms)
+✖ R1: a reader resolving while leave is still retiring the publisher is closed and never fed (0.479084ms)
+✖ R3: an old-feed event whose reader is still deriving at handoff is never applied (0.517167ms)
+✖ R3: the reader connector follows the current connection's input (0.45325ms)
+✔ R3: reconnect is refused before a successful join (0.122ms)
+✖ own and removed labels are never read as remotes; concurrent events build one reader per label (0.409ms)
+✔ R9: a dial error whose name carries a secret and URL is logged only as a fixed code (0.599208ms)
+✖ R4: without the audio watch gate, readers are built with audio off and the state says so; video unaffected (0.446667ms)
+✖ R4: with the gate, readers get audio and the receive state is ok (0.375917ms)
+✖ R4: microphone catalog withdrawal or encoder error after live clears the live state (0.428583ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 11
+ℹ fail 10
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 97.700084
+
+✖ failing tests:
+
+test at call/session.test.ts:283:1
+✖ R1: a reader whose derivation finishes after leave is closed and never fed (0.743041ms)
+  TypeError: Cannot read properties of undefined (reading 'audio')
+      at Object.reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:151:48)
+      at #reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:321:10)
+      at #feed (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:296:35)
+
+test at call/session.test.ts:329:1
+✖ R1: leave releases media and readers, retires the publisher, THEN closes the transport (0.377667ms)
+  TypeError: Cannot read properties of undefined (reading 'audio')
+      at Object.reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:151:48)
+      at #reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:321:10)
+      at #feed (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:296:35)
+
+test at call/session.test.ts:402:1
+✖ R3: after handoff the old feed is ignored and readers are reconciled with the new complete set (0.361375ms)
+  TypeError: Cannot read properties of undefined (reading 'audio')
+      at Object.reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:151:48)
+      at #reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:321:10)
+      at #feed (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:296:35)
+
+test at call/session.test.ts:432:1
+✖ R1: a reader resolving while leave is still retiring the publisher is closed and never fed (0.479084ms)
+  TypeError: Cannot read properties of undefined (reading 'audio')
+      at Object.reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:151:48)
+      at #reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:321:10)
+      at #feed (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:296:35)
+
+test at call/session.test.ts:456:1
+✖ R3: an old-feed event whose reader is still deriving at handoff is never applied (0.517167ms)
+  TypeError: Cannot read properties of undefined (reading 'audio')
+      at Object.reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:151:48)
+      at #reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:321:10)
+      at #feed (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:296:35)
+
+test at call/session.test.ts:475:1
+✖ R3: the reader connector follows the current connection's input (0.45325ms)
+  TypeError: Cannot read properties of undefined (reading 'audio')
+      at Object.reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:151:48)
+      at #reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:321:10)
+      at #feed (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:296:35)
+
+test at call/session.test.ts:497:1
+✖ own and removed labels are never read as remotes; concurrent events build one reader per label (0.409ms)
+  TypeError: Cannot read properties of undefined (reading 'audio')
+      at Object.reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:151:48)
+      at #reader (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:321:10)
+      at #feed (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.ts:296:35)
+
+test at call/session.test.ts:529:1
+✖ R4: without the audio watch gate, readers are built with audio off and the state says so; video unaffected (0.446667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + []
+  - [
+  -   'audio_receive_api_missing'
+  - ]
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:532:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [],
+    expected: [ 'audio_receive_api_missing' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at call/session.test.ts:541:1
+✖ R4: with the gate, readers get audio and the receive state is ok (0.375917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + []
+  - [
+  -   'audio_receive_ok'
+  - ]
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:544:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [],
+    expected: [ 'audio_receive_ok' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at call/session.test.ts:550:1
+✖ R4: microphone catalog withdrawal or encoder error after live clears the live state (0.428583ms)
+  AssertionError [ERR_ASSERTION]: withdraw
+  + actual - expected
+  
+  + 'audio_live'
+  - 'audio_unavailable'
+           ^
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/session.test.ts:559:12)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'audio_live',
+    expected: 'audio_unavailable',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

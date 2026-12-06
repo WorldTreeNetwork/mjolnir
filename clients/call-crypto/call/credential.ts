@@ -11,6 +11,37 @@ export interface Subtle {
   importKey(format: "raw", key: Uint8Array, alg: "HKDF", extractable: false, usages: ["deriveBits"]): Promise<CryptoKey>;
 }
 
+/** The one WebCrypto call the same-key check needs (injectable for custody tests). */
+export interface KeyProbe {
+  deriveBits(alg: { name: "HKDF"; hash: "SHA-256"; salt: Uint8Array; info: Uint8Array }, key: CryptoKey, length: 256): Promise<ArrayBuffer>;
+}
+
+const SAME_KEY_INFO = new TextEncoder().encode("mjolnir-call/v1/same-key-probe");
+
+/**
+ * Whether two non-extractable HKDF handles hold the same call secret (C3 R7): a 256-bit derivation
+ * from each under a local, domain-separated info string (zero salt, distinct from every media/path/
+ * name derivation), compared in full. Kid equality alone is not enough and is not used.
+ *
+ * Both outputs are key-derived secret material. Each settles independently (no lost sibling on
+ * partial failure), every buffer that was produced is zeroed in `finally`, and any failure is the
+ * bounded code `refresh_key_check_failed`. The result is never persisted or reported.
+ */
+export async function sameCallKey(probe: KeyProbe, a: CryptoKey, b: CryptoKey): Promise<{ ok: true; same: boolean } | { ok: false; error: "refresh_key_check_failed" }> {
+  const derive = (k: CryptoKey) => probe.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: SAME_KEY_INFO }, k, 256).then((buf) => new Uint8Array(buf));
+  const settled = await Promise.allSettled([derive(a), derive(b)]);
+  const outs = settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  try {
+    if (outs.length !== 2) return { ok: false, error: "refresh_key_check_failed" };
+    const [x, y] = outs;
+    let diff = x.length ^ y.length;
+    for (let i = 0; i < Math.min(x.length, y.length); i++) diff |= x[i] ^ y[i];
+    return { ok: true, same: diff === 0 };
+  } finally {
+    for (const o of outs) o.fill(0);
+  }
+}
+
 export const contextFor = (owner: string, room: string, label: string) => `mjolnir-call/v1/${owner}/${room}/${label}`;
 
 /** Import 32 bytes as a non-extractable HKDF key. Does not zero: callers zero in their own finally. */

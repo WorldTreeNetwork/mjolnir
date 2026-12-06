@@ -1,0 +1,25 @@
+file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/call/call.test.ts:10
+import { admitInvite, contextFor, importSecret, sameCallKey, startOwnerCall,                            } from "./credential.ts";
+                                                ^^^^^^^^^^^
+SyntaxError: The requested module './credential.ts' does not provide an export named 'sameCallKey'
+    at #asyncInstantiate (node:internal/modules/esm/module_job:327:21)
+    at async ModuleJob.run (node:internal/modules/esm/module_job:431:5)
+    at async node:internal/modules/esm/loader:646:26
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)
+
+Node.js v26.3.0
+✖ call/call.test.ts (94.0535ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 98.155458
+
+✖ failing tests:
+
+test at call/call.test.ts:1:1
+✖ call/call.test.ts (94.0535ms)
+  'test failed'
