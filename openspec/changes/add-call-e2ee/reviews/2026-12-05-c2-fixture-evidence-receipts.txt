@@ -7,7 +7,7 @@ LOG check-spike.attempt1-cargo-panic.log 7f425f933d8e1ebb6feb9390e2535e3556a5c99
 LOG check-spike.log 2d2f140f5cead835c1af85d113584f3041d6a180fea2a2583a3f95010caa24e7
 LOG spike-fetch.log 3ae8a800b24fac597d482c1eaea8cd850324e6030f104f8df6395c4416f1ae86
 carry consumed blobs/modes 5094 mismatches []
-carry untracked 
+carry untracked
 vector JSON b3327368cd46a16aa23967b0290963cd6eaafc3715d29c96d7665839e1399f6f carry lock be7123248a307771e42b31bb5f2eab2d5171c1083ceae3747eb192440b4b2a05
 FIXTURE c2-gate2
 archive files 284 mismatches [] manifest 7a82a95a4473323c4343d95a8eb8a7ea37744f698f669f1f776b0978877007f7
@@ -26,13 +26,13 @@ LOG i2.attempt4-firefox-no-webtransport-prefs.log 029b14bbec7ff7185b03647eb88cc1
 LOG vectors-rust.attempt1-not-member.log a0bc1477707434c95929f74f758ce6bc796b078d0447678980b3785611ad103c
 LOG vectors-rust.log 5efedd93638a73719f70212814950f84c72a24110eeead6f101bb5baa1bf8c57
 carry consumed blobs/modes 5094 mismatches []
-carry untracked 
+carry untracked
 vector JSON b3327368cd46a16aa23967b0290963cd6eaafc3715d29c96d7665839e1399f6f carry lock be7123248a307771e42b31bb5f2eab2d5171c1083ceae3747eb192440b4b2a05
 BINARY harness a13cb7141a36a4e9d710bf34bb39a7b131fd958702225bf812fb36de937c9d15
 BINARY complete_cross dc648192d6a14bcf504a74a055496ddcba97a6e966287e1c8a6b45b19a07a01a
 CERT notBefore=Dec  1 00:00:00 2026 GMT
 notAfter=Dec 14 00:00:00 2026 GMT
-X509v3 Subject Alternative Name: 
+X509v3 Subject Alternative Name:
     DNS:localhost, IP Address:127.0.0.1
 sha256 Fingerprint=95:DC:FC:07:44:97:63:37:12:B5:FA:38:20:3C:AB:31:2F:4E:3E:FA:01:82:24:68:12:13:80:EA:80:23:AE:F3
 
@@ -40,7 +40,7 @@ CERT DER SHA256 95dcfc074497633712b5fa38203cab312f4e3efa01822468121380ea8023aef3
 CERT KEY Public Key Algorithm: id-ecPublicKey
 ASN1 OID: prime256v1
 I2 native result wapVXX {"runId":"451089a5ea3b4e8333c8dd4c98b74bfe","error":"no alice announcement"}
-CROSS LOG wapVXX 
+CROSS LOG wapVXX
 running 1 test
 native publish: listed catalog.json timescale Some(Timescale::MILLI)
 cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a2385c-dcfe-75ec-923a-c5eaa766b04d
@@ -56,7 +56,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; fini
 
 
 I2 native result mVTzQx absent
-CROSS LOG mVTzQx 
+CROSS LOG mVTzQx
 running 1 test
 cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a2385e-13f6-7363-a74f-1009ef1d823b
 native publish: listed catalog.json timescale Some(Timescale::MILLI)
@@ -71,7 +71,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; fini
 
 
 I2 native result vSy7yk {"runId":"2a20dc7aedd96e5873d9cd1a80a32da4","error":"no alice announcement"}
-CROSS LOG vSy7yk 
+CROSS LOG vSy7yk
 running 1 test
 native publish: listed catalog.json timescale Some(Timescale::MILLI)
 cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a2385e-c7fa-752f-a3da-241a42ce0d64
