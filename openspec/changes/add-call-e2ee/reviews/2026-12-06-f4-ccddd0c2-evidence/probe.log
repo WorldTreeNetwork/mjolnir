@@ -1,0 +1,17 @@
+CURRENT CHECKER fixture control []
+CURRENT CHECKER fixture var initializer []
+CURRENT CHECKER fixture for-of write []
+CURRENT CHECKER fixture generator callback []
+INPUT norm app-Wm3FCzLw.js 2538184e86058255e094227ef6658c91bf0e07566912f1780038b0b829328c20
+EXTRACTED constant AA /call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js /call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js
+EXTRACTED constant $M /call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js /call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js
+EXTRACTED constant BP /call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js /call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js
+NORMALIZED real-site replacement, extracted callback execution control ["/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"]
+NORMALIZED real-site replacement, extracted callback execution var initializer ["/unmanifested/extensionless"]
+NORMALIZED real-site replacement, extracted callback execution for-of write ["/unmanifested/extensionless"]
+NORMALIZED real-site replacement, extracted callback execution generator callback []
+HOSTED equal capture-worker.js b9973e7ec74f9f6b50629f8a8e7893b65b8693b07ffca415636bf0f267cde73c
+HOSTED equal capture-worklet.js ed626331f912c18404c68573c0e5f0ecfb7d667ad508ae2b853d2d0b707d2eec
+HOSTED equal render-worklet.js cee73a7f88c7d383722130ce8a480502658bfd4dc2e55fbafb008e6c1a469d25
+INPUT f4 app-BD_gS9z9.js 2e3fea62a6039c62edaeeddde477a0c06f616be5675b3f272ee35501c865f73b
+No finalizer, producer, stage, build or browser run. Current checker fixture != proposed checker. Callback execution uses a recording stub.

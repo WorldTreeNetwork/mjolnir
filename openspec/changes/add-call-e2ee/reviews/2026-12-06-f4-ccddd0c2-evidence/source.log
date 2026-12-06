@@ -1,0 +1,18 @@
+Retained workspace is an extracted tree, not a Git repository; initial git show there failed (128).
+Independent git-object comparison unavailable at probed local paths; source guard inspected, not executed.
+DYNAMIC index.js: ['app-Wm3FCzLw.js']
+DYNAMIC _mjolnir-call_no-polyfill-732-UQDg.js: []
+MODULE app-Wm3FCzLw.js: /private/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/publish/src/audio/capture-worklet.ts?worklet
+MODULE app-Wm3FCzLw.js: /private/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/publish/src/video/capture-worker.ts?worklet
+MODULE app-Wm3FCzLw.js: /private/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/watch/src/audio/render-worklet.ts?worklet
+DYNAMIC app-Wm3FCzLw.js: ['_mjolnir-call_no-polyfill-732-UQDg.js', 'captions-aYdpCN01.js', 'cmaf-Bvv7fikX.js', 'connection-BfOCy7no.js', 'src-BDk0SN6-.js']
+DYNAMIC captions-aYdpCN01.js: ['errors-BrKpJYaf.js', 'srt-parser-BI2DpzTF.js', 'ssa-parser-CqDo0tWF.js']
+DYNAMIC cmaf-Bvv7fikX.js: []
+DYNAMIC connection-BfOCy7no.js: []
+DYNAMIC errors-BrKpJYaf.js: []
+DYNAMIC src-BDk0SN6-.js: []
+DYNAMIC srt-parser-BI2DpzTF.js: []
+DYNAMIC ssa-parser-CqDo0tWF.js: ['errors-BrKpJYaf.js']
+DYNAMIC timer-CQWQfBfp.js: []
+DYNAMIC types-BrnIjK7N.js: []
+Source guard inspected: build-page.sh compares js path/hash sets to git archive pin, refuses symlinks, then runs Vite. No build run in review.
