@@ -244,4 +244,42 @@ defmodule Mjolnir.API.CallOriginPlugTest do
     File.ln_s!(target <> ".real", target)
     assert {:error, _} = CallPage.load(dir)
   end
+
+  # Parity over the REAL finalized build (clients/call-crypto/scripts/build-page.sh -> priv/call),
+  # when one is present: the controller serves it closed, with exactly the shared policy headers
+  # that page/serve-built.mjs serves (page/build.test.mjs checks that side).
+  @built Path.expand("../../../priv/call", __DIR__)
+  if File.exists?(Path.join(@built, "manifest.json")) do
+    test "the real build loads closed and is served with exactly the shared header policy" do
+      Application.put_env(:mjolnir, :call_page_dir, @built)
+      CallPage.forget(@built)
+      assert {:ok, page} = CallPage.load(@built)
+      policy = Jason.decode!(File.read!(Path.join(@built, "security-headers.json")))
+      relays = "https://relay-a.example.test:443 https://relay-b.example.test:4443"
+
+      expect = fn kind ->
+        policy["common"]
+        |> Map.merge(policy[kind])
+        |> Map.new(fn {k, v} -> {String.downcase(k), String.replace(v, "{relays}", relays)} end)
+      end
+
+      shell = req(:get, "/call/", @call_host)
+      assert shell.status == 200
+      for {k, v} <- expect.("shell"), do: assert(get_resp_header(shell, k) == [v], k)
+      refute shell.resp_body =~ "__MJOLNIR_CALL_RELAYS__"
+
+      manifest = Jason.decode!(File.read!(Path.join(@built, "manifest.json")))
+
+      for %{"name" => name, "type" => type, "sha256" => sha} <- manifest["assets"] do
+        c = req(:get, "/call/assets/#{page.build_id}/#{name}", @call_host)
+        assert c.status == 200, name
+        assert [ct] = get_resp_header(c, "content-type")
+        assert String.starts_with?(ct, type), name
+        assert Base.encode16(:crypto.hash(:sha256, c.resp_body), case: :lower) == sha, name
+        for {k, v} <- expect.("asset"), do: assert(get_resp_header(c, k) == [v], "#{name} #{k}")
+      end
+
+      CallPage.forget(@built)
+    end
+  end
 end

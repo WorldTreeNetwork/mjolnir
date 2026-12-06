@@ -67,3 +67,8 @@ groups/*/inventory.json
 /priv/reflect-quic-client
 /priv/reflect-entity
 /priv/*.tmp
+
+# Protected call page build outputs (clients/call-crypto/scripts/build-page.sh)
+/priv/call
+/clients/call-crypto/.page-build
+/clients/call-crypto/page/node_modules

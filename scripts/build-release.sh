@@ -16,6 +16,14 @@ mise exec -- elixir --version
 mise exec -- mix local.hex --force --if-missing
 mise exec -- mix local.rebar --force --if-missing
 mise exec -- mix deps.get --check-locked
+# Protected call page (add-call-e2ee §4): before compile/release. Builds only where a verified
+# pinned moq workspace is provided; always verifies. A present page that is stale (sources changed),
+# unclosed or wrongly pinned refuses the release. An absent page ships no call route unless
+# MJOLNIR_REQUIRE_CALL_PAGE=1.
+if [ "${MJOLNIR_CALL_PAGE_BUILD:-0}" = 1 ]; then
+  bash clients/call-crypto/scripts/build-page.sh priv/call
+fi
+python3 clients/call-crypto/scripts/check-page.py priv/call --repo .
 mise exec -- mix compile --force
 mise exec -- mix hex.audit --format sarif --output .release-audit.json
 python3 - <<'PY'
