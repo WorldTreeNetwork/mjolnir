@@ -1,0 +1,38 @@
+2026-12-06T09:42:42Z
+pinned-deps: verified 1379 files against lock (pin 4a6f522483168ace392718d68b58a402533c897d)
+✔ retire requires a new end for the active epoch, not reconnect history (0.483917ms)
+✔ trustPlan pins a current <=14-day localhost/IP cert with no bypass flags (1.471042ms)
+✔ trustPlan refuses, under requireNormal, every non-pinnable cert (never a silent bypass) (0.315292ms)
+✔ trustPlan without requireNormal labels the bypass as a bypass, not pinning (0.128542ms)
+✔ nativeVerdict accepts only a result bound to this run and publication with decode and codec (0.141ms)
+✔ nativeVerdict refuses stale, foreign, errored, undecoded and codec-less results (0.258833ms)
+✔ publisherHealth: an injected/real publisher failure fails the run even without any announcement (0.110041ms)
+✔ publisherHealth: absent mid-run is not-yet-failed (not proof); a clean final file passes (0.060625ms)
+✔ finalI2Result: everything bound and clean is the only final success (0.138375ms)
+✔ finalI2Result: a LATE fault after a valid native result never yields final ok (0.166708ms)
+✔ finalI2Result: binding, observation and decode/codec predicates are not weakened (0.112792ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 49.60225
+....
+----------------------------------------------------------------------
+Ran 4 tests in 3.472s
+
+OK
+# node v26.3.0
+ℹ tests 126
+ℹ pass 126
+ℹ fail 0
+# bun 1.3.14
+(fail) V8 probe generations: bounded, fail closed when full, never rebound (Q4 inverse) [750230.87ms]
+(fail) W5 (P1 inverse) track replacement behind a held seal: unsettled copies stay at the cap across pumps [882698.23ms]
+ 48 pass
+ 10 fail
+Ran 58 tests across 12 files. [1648.55s]
+rc=1
+2026-12-06T10:12:35Z

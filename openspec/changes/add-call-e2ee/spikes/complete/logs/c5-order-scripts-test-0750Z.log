@@ -1,0 +1,16 @@
+2026-12-06T07:50:27Z
+pinned-deps: verified 1379 files against lock (pin 4a6f522483168ace392718d68b58a402533c897d)
+ℹ tests 11
+ℹ pass 11
+ℹ fail 0
+Ran 4 tests in 4.821s
+OK
+# node v26.3.0
+ℹ tests 126
+ℹ pass 126
+ℹ fail 0
+# bun 1.3.14
+ 204 pass
+ 1 fail
+Ran 205 tests across 12 files. [59.65s]
+rc=

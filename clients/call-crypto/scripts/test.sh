@@ -12,7 +12,7 @@ python3 browser/lifecycle.test.py
 echo "# node $(node -v)"
 node --test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts writable-signal.test.ts 2>&1 | grep -E '^ℹ (tests|pass|fail)'
 echo "# bun $(bun -v)"
-bun test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts owned-reader.pinned.test.ts bridge.pinned.test.ts c2-review.pinned.test.ts lite06.pinned.test.ts c2-errors.pinned.test.ts session-close.pinned.test.ts c5-tamper.pinned.test.ts writable-signal.test.ts 2>&1 | grep -E '^\((pass|fail)\) [A-Z][0-9]|^ *[0-9]+ (pass|fail)$|^Ran'
+bun test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts owned-reader.pinned.test.ts bridge.pinned.test.ts c2-review.pinned.test.ts lite06.pinned.test.ts c2-errors.pinned.test.ts session-close.pinned.test.ts c5-tamper.pinned.test.ts c5-order.pinned.test.ts writable-signal.test.ts 2>&1 | grep -E '^\((pass|fail)\) [A-Z][0-9]|^ *[0-9]+ (pass|fail)$|^Ran'
 scripts/test-vectors.sh
 TSC=${TSC:-npx -p typescript@6.0.3 tsc}
 v=$($TSC --version)

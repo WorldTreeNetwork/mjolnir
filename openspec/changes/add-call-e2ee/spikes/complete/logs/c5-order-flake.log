@@ -1,0 +1,30 @@
+21 |     if (Date.now() > end) throw new Error(`timeout: ${what}`);
+                                         ^
+error: timeout: low 00000001-0000-7000-8000-000000000000
+      at until (/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/pinned-support.ts:21:37)
+      at async <anonymous> (/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/c2-review.pinned.test.ts:438:11)
+(fail) W1 acceptance releases only below-mark generations; those epochs are never probed again [196564.84ms]
+--
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24a5e-106a-72cc-8b3b-66f9a073a1d1 track=0TdKqeAcG0SzTuyB4FOvYYaeJcwLMwk-AgZ87MYiMLEy4TvUuDvrKKoSW-Y
+subscribe close: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24a5e-106a-72cc-8b3b-66f9a073a1d1 track=TJpfB1atfDRzP_iHh65GPQyjgHYKxdW-LWDO61ncfVEduyA9HBuJq4C-h7w
+subscribe close: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24a5e-106a-72cc-8b3b-66f9a073a1d1 track=dr38pIBZ3SXs_5jRF4MEnZPgbsGwUeeXl6Deh-ZQH4N9Dgk5RgSQ79QMTGE
+subscribe close: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24a5e-106a-72cc-8b3b-66f9a073a1d1 track=0TdKqeAcG0SzTuyB4FOvYYaeJcwLMwk-AgZ87MYiMLEy4TvUuDvrKKoSW-Y
+announce: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24a5e-106a-72cc-8b3b-66f9a073a1d1 active=false lost=false
+announce stream failed: 356 | 	close(_closeInfo?: WebTransportCloseInfo): void {
+357 | 		const info = _closeInfo ?? { closeCode: 0, reason: "" };
+358 | 		this.#closeResolve(info);
+359 | 
+360 | 		// Shaped like the WebTransportError a real session close fails its streams with.
+361 | 		const closed = Object.assign(new Error("session closed"), { source: "session", streamErrorCode: null });
+                                         ^
+error: session closed
+     source: "session",
+ streamErrorCode: null,
+
+      at close (/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/node_modules/@moq/net/src/mock.ts:361:36)
+      at #closeTransport (/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/node_modules/@moq/net/src/lite/connection.ts:350:15)
+      at abort (/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/node_modules/@moq/net/src/lite/connection.ts:344:8)
+
+
+c5-tamper.pinned.test.ts:
+(fail) T1 wrong kid, natural: the reader refuses the real announcement before any transport (opaque differs by kid) [5126.79ms]

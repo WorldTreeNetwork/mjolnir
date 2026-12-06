@@ -1,0 +1,35 @@
+== M1-catalog-window-like-media: manifest.ts
+   - if (name === MANIFEST || CATALOG_NAMES.has(name)) return 0n;
+   + if (name === MANIFEST) return 0n;
+(fail) O3 zero reorder for catalog.json on reordered AUTHENTIC groups: one tick below the mark is too_old (the same reorder on media is admitted)
+ 0 pass
+ 1 fail
+== M2-media-window-zero: manifest.ts
+   - export const MEDIA_WINDOW_MS = 120n;
+   + export const MEDIA_WINDOW_MS = 0n;
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest
+(fail) O3 zero reorder for catalog.json on reordered AUTHENTIC groups: one tick below the mark is too_old (the same reorder on media is admitted)
+ 0 pass
+ 3 fail
+== M3-boundary-off-by-one: reader-policy.ts
+   - if (group <= this.#evictedThrough || (this.#mark && group < this.#mark.group - this.window))
+   + if (group <= this.#evictedThrough || (this.#mark && group <= this.#mark.group - this.window))
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest
+ 0 pass
+ 2 fail
+== M4-manifest-skips-C1-gate: bridge.ts
+   - if (r !== "deliver") return this.#emit({ kind: "frame_refused", track: MANIFEST, group: f.group, index: f.index, result: r });
+   + if (r !== "deliver" && r !== "too_old") return this.#emit({ kind: "frame_refused", track: MANIFEST, group: f.group, index: f.index, result: r });
+(fail) O4 replay of a REAL older manifest snapshot: refused (window 0), never applied, track list never rolled back
+ 0 pass
+ 1 fail
+== M5-media-skips-too_old: bridge.ts
+   - if (r === "deliver") this.#write(lg, f, timestamp);
+   + if (r === "deliver" || r === "too_old") this.#write(lg, f, timestamp);
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest
+ 1 pass
+ 2 fail
+tree clean after mutants:        0
