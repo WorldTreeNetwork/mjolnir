@@ -1,0 +1,26 @@
+{
+ "schema": "mjolnir-call-producer-pins/1",
+ "moq": {
+  "pin": "4a6f522483168ace392718d68b58a402533c897d",
+  "bun_lock_sha256": "57106f14f04da60cf3627bb753d30139db54db11774751dad2a3caf44854c131"
+ },
+ "bun_version": "1.4.4",
+ "node_version": "v26.3.0",
+ "platforms": {
+  "darwin-aarch64": {
+   "bun_zip_sha256": "c240d7f0ccb90c263a849fcdb09b7ee62630d921348ed6aafda86b9d577bc510",
+   "bun_binary_sha256": "0a2237cdcfa0d16ef501d9acca9f0026309ef348bea7393a64e8d1e3609565cc",
+   "node_binary_sha256": "e033d704a7ca322e1893a08800d5250144b7fc6945800acbfb2000696235aeff",
+   "tree_sha256": "2b5a0cf305ca6152eebde70b88a70a37204ac21060bdc4c55f6bb317065fd8d7"
+  },
+  "darwin-x64": {
+   "bun_zip_sha256": "50a3491f73abc2fe81673171a85762d3bc2cc1680ccecadd983de99adf77977e"
+  },
+  "linux-x64": {
+   "bun_zip_sha256": "bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c"
+  },
+  "linux-aarch64": {
+   "bun_zip_sha256": "baa6bb36f51d6e58561e02bbea825038a9df454f673d6d776e8bbf86f8c7850e"
+  }
+ }
+}

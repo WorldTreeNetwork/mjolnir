@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Staging tests for scripts/artifact.py (C3 server review R2). ARTIFACT_DIR is a produced
-artifact (scripts/produce-artifact.sh); every case works on a private copy of it."""
+"""Staging tests for scripts/artifact.py (C3 server review R2; review 47dd4bcc F2). ARTIFACT_DIR is
+a produced artifact (scripts/produce-artifact.sh) and REPO the source tree it was built from; every
+case works on a private copy of it. The caller's expected provenance digest is taken from the
+ORIGINAL directory in setUp and held apart from the copy, as build-release.sh holds
+MJOLNIR_CALL_ARTIFACT_SHA256 apart from MJOLNIR_CALL_ARTIFACT."""
 import hashlib
 import io
 import json
@@ -26,6 +29,10 @@ def run(*args):
     return subprocess.run([sys.executable, TOOL, *args], capture_output=True, text=True)
 
 
+def stage(art, dest, expect):
+    return run("stage", art, dest, "--expect-provenance-sha256", expect, "--repo", os.environ["REPO"])
+
+
 @unittest.skipUnless(SRC, "ARTIFACT_DIR not set")
 class Stage(unittest.TestCase):
     def setUp(self):
@@ -35,6 +42,25 @@ class Stage(unittest.TestCase):
         self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
         self.tar = os.path.join(self.art, self.prov["archive"]["name"])
         self.dest = os.path.join(self.tmp, "priv-call")
+        self.expect = sha(open(os.path.join(SRC, "provenance.json"), "rb").read())
+
+    def stage(self, expect=None):
+        return stage(self.art, self.dest, expect or self.expect)
+
+    def current_expect(self):
+        """What a caller handed the ALTERED provenance would expect: the downstream checks must
+        still refuse substituted bytes even then."""
+        return sha(open(os.path.join(self.art, "provenance.json"), "rb").read())
+
+    def reprov(self, mutate):
+        """Rewrite provenance through `mutate(dict)` and resum; the expectation follows it, so the
+        provenance VALIDATION (not the digest) is what must refuse."""
+        mutate(self.prov)
+        self.resum()
+        r = self.stage(self.current_expect())
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertFalse(os.path.lexists(self.dest))
+        return r.stderr
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -60,21 +86,24 @@ class Stage(unittest.TestCase):
         self.resum()
 
     def refused(self, why):
-        r = run("stage", self.art, self.dest)
+        r = self.stage()
         self.assertNotEqual(r.returncode, 0, why)
         self.assertFalse(os.path.lexists(self.dest), why)
         self.assertFalse([n for n in os.listdir(self.tmp) if "staging" in n], why)
         return r
 
     def test_good_artifact_stages_and_passes_the_release_check(self):
-        r = run("stage", self.art, self.dest)
+        r = self.stage()
         self.assertEqual(r.returncode, 0, r.stderr)
+        for root, dirs, files in os.walk(self.dest):
+            for n in [root] + [os.path.join(root, f) for f in files]:
+                self.assertEqual(os.lstat(n).st_mode & 0o077, 0, n)
         c = subprocess.run([sys.executable, CHECK, self.dest, "--repo", os.environ["REPO"], "--require"], capture_output=True, text=True)
         self.assertEqual(c.returncode, 0, c.stdout + c.stderr)
 
     def test_existing_destination_refused(self):
         os.mkdir(self.dest)
-        r = run("stage", self.art, self.dest)
+        r = self.stage()
         self.assertNotEqual(r.returncode, 0)
 
     def test_tampered_archive_byte(self):
@@ -103,9 +132,9 @@ class Stage(unittest.TestCase):
             return out
 
         self.rebuild(mut)
-        # Staging accepts the archive (its manifest still matches provenance) but the release
-        # check refuses the changed bytes against the manifest.
-        r = run("stage", self.art, self.dest)
+        # Even a caller handed this provenance digest: staging accepts the archive (its manifest
+        # still matches provenance) but the release check refuses the changed bytes.
+        r = self.stage(self.current_expect())
         self.assertEqual(r.returncode, 0, r.stderr)
         c = subprocess.run([sys.executable, CHECK, self.dest, "--repo", os.environ["REPO"], "--require"], capture_output=True, text=True)
         self.assertNotEqual(c.returncode, 0)
@@ -140,7 +169,7 @@ class Stage(unittest.TestCase):
         self.rebuild(mut)
         self.prov["page"]["manifest_sha256"] = sha(new_manifest["bytes"])
         self.resum()
-        r = run("stage", self.art, self.dest)
+        r = self.stage(self.current_expect())
         self.assertEqual(r.returncode, 0, r.stderr)
         c = subprocess.run([sys.executable, CHECK, self.dest, "--repo", os.environ["REPO"], "--require"], capture_output=True, text=True)
         self.assertNotEqual(c.returncode, 0)
@@ -158,6 +187,75 @@ class Stage(unittest.TestCase):
 
         self.rebuild(mut)
         self.refused("manifest vs provenance")
+
+    # ---- review 47dd4bcc F2: the caller's expected digest and strict provenance ----
+
+    def test_missing_expectation_refused(self):
+        r = run("stage", self.art, self.dest)
+        self.assertNotEqual(r.returncode, 0)
+        r = stage(self.art, self.dest, "")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.lexists(self.dest))
+
+    def test_wrong_expectation_refused(self):
+        r = self.stage("f" * 64)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("expected", r.stderr)
+
+    def test_resummed_valid_looking_provenance_refused_against_the_original_digest(self):
+        self.prov["mjolnir"]["rev"] = "1" * 40
+        self.resum()
+        r = self.refused("re-written provenance, directory sums consistent")
+        self.assertIn("expected", r.stderr)
+
+    def test_recorded_unpinned_refused(self):
+        self.assertIn("recorded-unpinned", self.reprov(lambda p: p["install"].__setitem__("tree", "recorded-unpinned")))
+
+    def test_each_pin_refused(self):
+        cases = {
+            "moq pin": lambda p: p["moq"].__setitem__("pin", "0" * 40),
+            "bun.lock": lambda p: p["moq"].__setitem__("bun_lock_sha256", "0" * 64),
+            "bun version": lambda p: p["tools"]["bun"].__setitem__("version", "1.4.3"),
+            "bun zip": lambda p: p["tools"]["bun"].__setitem__("zip_sha256", "0" * 64),
+            "bun binary": lambda p: p["tools"]["bun"].__setitem__("binary_sha256", "0" * 64),
+            "node version": lambda p: p["tools"]["node"].__setitem__("version", "v26.2.0"),
+            "node binary": lambda p: p["tools"]["node"].__setitem__("binary_sha256", "0" * 64),
+            "tree": lambda p: p["install"].__setitem__("node_modules_manifest_sha256", "0" * 64),
+            "unpinned platform": lambda p: p["tools"]["bun"].__setitem__("platform", "linux-x64"),
+            "null rev": lambda p: p["mjolnir"].__setitem__("rev", "0" * 40),
+            "short tree": lambda p: p["mjolnir"].__setitem__("tree", "abc"),
+            "sources": lambda p: p["mjolnir"].__setitem__("sources_sha256", "0" * 64),
+            "extra key": lambda p: p.__setitem__("note", "x"),
+            "missing key": lambda p: p["tools"].pop("node"),
+            "extra tool key": lambda p: p["tools"]["node"].__setitem__("path", "/x"),
+            "schema id": lambda p: p.__setitem__("schema", "mjolnir-call-artifact/2"),
+        }
+        for label, mut in cases.items():
+            with self.subTest(pin=label):
+                self.prov = json.load(open(os.path.join(SRC, "provenance.json")))
+                self.reprov(mut)
+
+    def test_review_probe_relabelled_old_page_refused(self):
+        """Review 47dd4bcc probe.py, synthetic: zero rev/tree, wrong moq/lock/node and
+        recorded-unpinned install, local sums recomputed; even with its own digest expected."""
+        self.reprov(lambda p: (p["mjolnir"].update(rev="0" * 40, tree="0" * 40),
+                               p["moq"].update(pin="wrong", bun_lock_sha256="wrong"),
+                               p["tools"]["node"].update(version="wrong", binary_sha256="wrong"),
+                               p["install"].__setitem__("tree", "recorded-unpinned")))
+
+    def test_provenance_symlink_refused(self):
+        p = os.path.join(self.art, "provenance.json")
+        real = os.path.join(self.tmp, "prov-real.json")
+        os.rename(p, real)
+        os.symlink(real, p)
+        self.refused("provenance symlink")
+
+    def test_symlinked_destination_parent_refused(self):
+        os.mkdir(os.path.join(self.tmp, "real"))
+        os.symlink(os.path.join(self.tmp, "real"), os.path.join(self.tmp, "link"))
+        r = stage(self.art, os.path.join(self.tmp, "link", "call"), self.expect)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(os.listdir(os.path.join(self.tmp, "real")), [])
 
     def _member(self, name, kind=tarfile.REGTYPE, linkname=""):
         def mut(ms):
