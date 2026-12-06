@@ -1,0 +1,23 @@
+   Compiling scopecheck v0.0.0 (/private/tmp/mj-parent-scope-race-red)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+     Running unittests lib.rs (/private/tmp/mj-rereview-07ca871d/target/debug/deps/scopecheck-ca104f2a85e6010b)
+
+running 1 test
+test scope::tests::parent_close_before_child_close_is_clean ... FAILED
+
+failures:
+
+---- scope::tests::parent_close_before_child_close_is_clean stdout ----
+TaskScope: dropped before join: ["owner dropped without close"]
+
+thread 'scope::tests::parent_close_before_child_close_is_clean' (10607328) panicked at scope.rs:392:13:
+iteration 338: ["owner dropped without close"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    scope::tests::parent_close_before_child_close_is_clean
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `--lib`

@@ -154,9 +154,12 @@ fn walk(n: &Node, f: &mut impl FnMut(&mut ScopeState)) {
 /// One in-place pass: close, abort and reap every scope in the tree. Returns the tasks still owned.
 /// Nothing leaves the shared state, so this is safe to interrupt and to run from several closers.
 fn sweep(n: &Node) -> usize {
+    // Publish ancestor-close intent to the entire subtree before aborting any task.
+    // An aborted parent task may immediately drop its child's owner on another worker.
+    // Children created after this walk reaches their parent are born closed as well.
+    walk(n, &mut |s| s.closed = true);
     let mut left = 0;
     walk(n, &mut |s| {
-        s.closed = true;
         s.set.abort_all();
         s.reap();
         left += s.set.len();
@@ -368,6 +371,31 @@ mod tests {
         }
     }
     const B: Duration = Duration::from_secs(2);
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn parent_close_before_child_close_is_clean() {
+        for iteration in 0..10_000 {
+            let root = TaskScope::default();
+            let child = root.child();
+            let live = Arc::new(AtomicUsize::new(0));
+            let sentinel = Sentinel::new(&live);
+            let (ready, started) = tokio::sync::oneshot::channel();
+            root.spawn("reader", async move {
+                let _owned = child;
+                let _sentinel = sentinel;
+                ready.send(()).unwrap();
+                std::future::pending::<()>().await;
+                Ok(())
+            });
+            started.await.unwrap();
+            let failures = root.close(B).await;
+            assert!(root.joined(), "not joined at iteration {iteration}");
+            assert_eq!(root.live_tasks(), 0);
+            assert_eq!(live.load(Ordering::SeqCst), 0);
+            assert!(failures.is_empty(), "iteration {iteration}: {failures:?}");
+        }
+    }
+
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn nested_reader_fault_in_a_grandchild_reaches_the_root_and_nothing_is_left() {
