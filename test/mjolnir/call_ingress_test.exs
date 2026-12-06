@@ -83,8 +83,12 @@ defmodule Mjolnir.CallIngressTest do
     read(s, methods)
   end
 
-  defp read(s, methods), do: read(s, methods, "", [])
-  defp read(_s, [], _buf, acc), do: Enum.reverse(acc)
+  defp read(s, methods), do: read(s, methods, Process.delete({:wire_tail, s}) || "", [])
+
+  defp read(s, [], buf, acc) do
+    Process.put({:wire_tail, s}, buf)
+    Enum.reverse(acc)
+  end
 
   defp read(s, [m | ms] = all, buf, acc) do
     case parse(buf, m) do
@@ -94,8 +98,19 @@ defmodule Mjolnir.CallIngressTest do
 
       :more ->
         case :gen_tcp.recv(s, 0, 2000) do
-          {:ok, more} -> read(s, all, buf <> more, acc)
-          {:error, _} -> Enum.reverse([:closed | acc])
+          {:ok, more} ->
+            read(s, all, buf <> more, acc)
+
+          {:error, :closed} ->
+            Process.put({:wire_closed, s}, true)
+            Process.put({:wire_tail, s}, buf)
+            Enum.reverse([:closed | acc])
+
+          {:error, :timeout} ->
+            flunk("wire reader timed out; the socket did not close")
+
+          {:error, reason} ->
+            flunk("wire reader failed: #{inspect(reason)}")
         end
     end
   end
@@ -144,7 +159,19 @@ defmodule Mjolnir.CallIngressTest do
 
   defp denied?(_), do: false
 
-  defp closed?(s), do: match?({:error, :closed}, :gen_tcp.recv(s, 0, 2000))
+  defp closed?(s) do
+    # A close cannot erase data already consumed from the socket but not parsed.
+    (Process.get({:wire_tail, s}) || "") == "" and
+      (Process.get({:wire_closed, s}, false) or
+         case :gen_tcp.recv(s, 0, 2000) do
+           {:error, :closed} ->
+             Process.put({:wire_closed, s}, true)
+             true
+
+           _ ->
+             false
+         end)
+  end
 
   defp statuses(resps),
     do:
@@ -441,11 +468,22 @@ defmodule Mjolnir.CallIngressTest do
   defp good(port), do: req("GET", "/call", "#{@host}:#{port}")
 
   defp three(path, port, data, method \\ "GET") do
-    first = exchange(open(path), data, [method])
+    first_socket = open(path)
+    first = exchange(first_socket, data, [method])
+    assert_parser_closed(first_socket, first)
     s = open(path)
     later = exchange(s, good(port), ["GET"]) ++ exchange(s, data, [method])
-    piped = exchange(open(path), good(port) <> data <> good(port), ["GET", method, "GET"])
+    assert_parser_closed(s, later)
+    piped_socket = open(path)
+    piped = exchange(piped_socket, good(port) <> data <> good(port), ["GET", method, "GET"])
+    assert_parser_closed(piped_socket, piped)
     %{first: first, later: later, piped: piped}
+  end
+
+  defp assert_parser_closed(socket, responses) do
+    if Enum.any?(responses, &match?(%{status: 400}, &1)) do
+      assert closed?(socket), "parser error must close with no residual bytes"
+    end
   end
 
   # The surrounding shell GETs are always the served shell, whatever the case under test.
@@ -468,7 +506,7 @@ defmodule Mjolnir.CallIngressTest do
       {400, [g1, rp | rest]} ->
         assert warm?(g1, shell), "piped head #{label}"
         one(rp, 400, base, "piped #{label}")
-        assert rest in [[], [:closed]], "piped tail dispatched after 400: #{label}"
+        assert rest == [:closed], "piped tail dispatched after 400: #{label}"
 
       {_, [g1, rp, g2]} ->
         assert warm?(g1, shell), "piped head #{label}"
@@ -679,6 +717,57 @@ defmodule Mjolnir.CallIngressTest do
       assert g.status == 200 and g.body == shell
       assert denied?(r) and header(r, "connection") == "close"
       assert closed?(s)
+    end
+  end
+
+  test "ambiguous framing closes before a pipelined request", %{cfg: cfg, shell: shell} do
+    start!(cfg)
+    [base] = exchange(open(cfg.path), good(443), ["GET"])
+
+    for headers <- [
+          ["content-length: 1", "transfer-encoding: chunked"],
+          ["content-length: 1", "content-length: 2"]
+        ] do
+      data = req("GET", "/call", @host, headers)
+      check(three(cfg.path, 443, data), 400, base, inspect(headers), shell)
+    end
+  end
+
+  defp tcp_pair() do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, {_, port}} = :inet.sockname(listener)
+    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 1000)
+    {:ok, server} = :gen_tcp.accept(listener, 1000)
+    :gen_tcp.close(listener)
+    {client, server}
+  end
+
+  test "wire reader retains a coalesced extra response across a close assertion" do
+    {client, server} = tcp_pair()
+    :gen_tcp.close(server)
+    denied = "HTTP/1.1 404 Not Found\r\ncontent-length: 9\r\nconnection: close\r\n\r\nnot found"
+    extra = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nEXTRA"
+
+    try do
+      assert [%{status: 404}] = read(client, ["GET"], denied <> extra, [])
+      refute closed?(client), "buffered extra response must invalidate the close proof"
+      assert [%{status: 200, body: "EXTRA"}] = read(client, ["GET"])
+      assert closed?(client)
+    after
+      :gen_tcp.close(client)
+    end
+  end
+
+  test "wire reader never treats an idle timeout as closure" do
+    {client, server} = tcp_pair()
+
+    try do
+      assert_raise ExUnit.AssertionError, ~r/timed out/, fn -> read(client, ["GET"]) end
+      :ok = :gen_tcp.send(server, "still open")
+      assert {:ok, "still open"} = :gen_tcp.recv(client, 0, 1000)
+    after
+      :gen_tcp.close(client)
+      :gen_tcp.close(server)
     end
   end
 
