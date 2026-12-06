@@ -1,0 +1,21 @@
+{
+  "comparison_log_sha256": "4b884f41b31584cbaee786113f3c2245082e4f739b824e8329397bdfca00e38b",
+  "r8_log_sha256": "81b9217b4f003dbf2026827a67c0cb8a0e6d103100047995a768ef390819f30c",
+  "comparison_passes": 14147,
+  "r8_passes": 14157,
+  "removed": [],
+  "added": [
+    "moq-net lite::publisher::serve_group_test::lite06_gated_after_header_keeps_the_older_group",
+    "moq-net lite::publisher::serve_group_test::lite06_gated_before_header_keeps_the_older_group",
+    "moq-net lite::publisher::serve_group_test::lite06_gated_media_past_30s_records_the_older_group",
+    "moq-net lite::publisher::serve_group_test::lite06_gated_relay_after_header_keeps_the_older_group",
+    "moq-net lite::publisher::serve_group_test::lite06_gated_relay_before_header_keeps_the_older_group",
+    "moq-net lite::publisher::serve_group_test::lite06_gated_relay_ungated_delivers_both_groups_and_end",
+    "moq-net lite::publisher::serve_group_test::lite06_gated_relay_wall_past_30s_records_the_older_group",
+    "moq-net lite::publisher::serve_group_test::lite06_gated_ungated_delivers_both_groups_and_end",
+    "moq-net lite::publisher::serve_group_test::lite06_gated_wall_past_30s_records_the_older_group",
+    "moq-net lite::test_transport::lite06_gated_hold_wakes_a_blocked_write"
+  ],
+  "comparison_sorted_names_sha256": "f5f74fb2bbaddf5e456a371e52169961f96584b1f8752a71c6b52b6dc9425a9c",
+  "r8_sorted_names_sha256": "ca6533ff5eb58baea400098ab8f89b8eda4627de2f61dc2eced59948564e24bc"
+}

@@ -1,0 +1,30 @@
+{
+  "Id": "290c92510b4e7bbbd94de6a07f605b33c5b6c3e3a845288eab53c129eabf7750",
+  "Image": "ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b",
+  "Env": [
+    "FULL_LOG=/nix/ci-allshare-full-r8.log",
+    "CHECK_JOBS=1",
+    "CI_STRICT=1",
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  ],
+  "Cmd": [
+    "bash",
+    "/opt/ci-allshare-full-r8-inner.sh"
+  ],
+  "HostConfig": {
+    "NanoCpus": 2000000000,
+    "Memory": 8589934592,
+    "MemorySwap": 8589934592,
+    "Privileged": false,
+    "CapAdd": null,
+    "Devices": [
+      {
+        "PathOnHost": "/dev/kvm",
+        "PathInContainer": "/dev/kvm",
+        "CgroupPermissions": "rwm"
+      }
+    ]
+  },
+  "seccomp_semantically_equal_to_committed_profile": true,
+  "committed_seccomp_sha256": "4b871d98dae1297d008141b2fd07e777e29122bd9e3fc022be587dbf5e89df93"
+}

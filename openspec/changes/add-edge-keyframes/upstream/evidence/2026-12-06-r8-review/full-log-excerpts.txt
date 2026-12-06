@@ -1,0 +1,211 @@
+Raw source: /tmp/moq-nix-store/ci-allshare-full-r8.log
+SHA-256 81b9217b4f003dbf2026827a67c0cb8a0e6d103100047995a768ef390819f30c
+Byte size 3152166
+Selected lines, not the full log; line numbers refer to raw UTF-8 splitlines.
+
+1: FULL_START 2026-12-06T05:20:38Z
+2: CHECK_JOBS_OUTER 1
+3: CI_STRICT_OUTER 1
+4: PRESERVED ci-allshare-full.log
+5: PRESERVED ci-allshare-full-r2.log
+6: PRESERVED ci-allshare-full-r3.log
+7: PRESERVED ci-allshare-full-r4.log
+8: PRESERVED ci-allshare-full-r5.log
+9: PRESERVED ci-allshare-full-r6.log
+10: PRESERVED ci-allshare-full-r7.log
+11: PRESERVED ci-allshare-full-r7-fmtcheck.log
+12: PRESERVED_R6_BIN a70d2bc8d912d83d86446a685a53dbca4037ca14518302f99e426157046293c5  /nix/r6-preserved/moq-c8136d4a11a90367
+377: PRESERVED r6 source flake
+381: FLAKE_SHA 780886d87d9a307e4d12624c2bccd0b5161bb456e4df99f18cba55adf18b154f
+382: LOCK_SHA e70a738891cf3e5c3ddd4a44cee5abba8552ec14391aab8dc5dd826b14e012a9
+383: INDEX_TREE ca18549c80582889badf07088c727ff33d353f30
+384: CONSUMED flake.nix 780886d87d9a307e4d12624c2bccd0b5161bb456e4df99f18cba55adf18b154f
+385: CONSUMED nix/aggregate-modules-cer.nix 3acaf4279fcc80a25a1254b6f0b6b146c1c64fadfd46b8916d70bb8edffef17e
+386: CONSUMED nix/nixpkgs-inode-handles.nix 97d7d1714d135a1f6f0c22dcc26b4723af083ba70bd4436d561863f022360ed7
+387: CONSUMED nix/virtiofsd-nix-store-handles.patch 8d7aa64a61b872d20ce35fd5c2f8fb28e4449efa62ba4890f384cdc3db3d675b
+388: CONSUMED js/common/worklet.test.ts 5cb526b8a36b3773b2e065084575aecd148b4a4c40a4f27fff825126f13d666a
+389: CONSUMED js/net/src/group.ts d1a561302315b150f43e0d6798f0db90f1a390784df4e176cf309dd91de90c98
+390: CONSUMED js/net/src/internal.ts 8eb3bc64f325a313964ab692cc0363763e37dcca30ce90f77374f3e2e4aeb2ef
+391: CONSUMED js/net/src/track.ts d9a4685c4ab0e9c4df1e530c94784ccf9f0fb849aeba3d2df7a5fdf3070196a4
+392: CONSUMED js/json/src/stream/stream.test.ts 74c71373e56812ee6675f163fadcfabccad3313e20aebd06e9effdebc5f57481
+393: CONSUMED js/clock/src/guard.test.ts c9466ce1524a5c84f59fab78bd828033704984c46b7113854c07fc366113b511
+394: CONSUMED rs/moq-srt/src/server.rs d3a2ec4a9d08942f7996f71e3c921d8d31bb1d92f33b2371098ccf1c52c86702
+395: CONSUMED rs/moq-cli/src/publish.rs c566dddd16a2dd2ea744a9aecea21cc6661d26f3c2b0391c9ee974a0481bfcc9
+396: CONSUMED rs/moq-net/src/lite/publisher.rs 8358d0d695312d4686fd44a199305b1a86cf40345998f53a393ce53eb9b43de6
+397: CONSUMED rs/moq-net/src/lite/test_transport.rs 4e1a54bdb24f1edd6a65eda635169ec3ba5671eef3552e8fbfa4198125183283
+399: HEAD 7bdae500f1eb97c392d0e56d9cc895c59fc0b6c5
+400: COMMIT_TREE 7e3712eca9000316576381f2141dfbd217f8007e
+401: EFFECTIVE_CHECK_JOBS 1
+402: DISPATCH_LIMIT_SOURCE 555:limit=${CHECK_JOBS:-3}
+403: CI_STRICT_OUTER 1
+404: NEXTEST_PROFILE_OUTER unset-until-just
+405: NIXFMT nixfmt 1.5.0
+406: NIXFMT_CHECK 0
+407: PREFLIGHT_GIT /nix/store/i2m3w4ly2w6grrmk1j59rb7zp09bssia-git-2.56.0/bin/git git version 2.56.0
+408: PREFLIGHT_RUSTC rustc 1.98.1 (48a229cea 2026-09-01)
+409: PREFLIGHT_RUSTFMT rustfmt 1.9.0-stable (48a229ceae 2026-09-01)
+410: PREFLIGHT_BUN 1.4.4
+411: CARGO_FMT_CHECK 0
+450: BIOME_CHECK 0
+1004: CHECK_JS 0
+1005: CLIPPY_GATE check rs
+1111: CARGO_BUILD_WARNINGS=deny RUSTC_WORKSPACE_WRAPPER='/nix/store/jqx7yhf9hnxfi9lgb1bfl608xyjq57jm-rust-minimal-1.98.1/bin/clippy-driver' bash sh/local.sh cargo check --locked --benches --examples "$@"
+1513: CHECK_RS 0
+1514: CLIPPY_GATE check rs_cross
+1554: CHECK_RS_CROSS 0
+1555: PREFLIGHT_GATE_OK
+1556: JUST_CI_ARGV just ci --all
+1557: CI_STRICT=1 NEXTEST_PROFILE=ci sh/dispatch.sh ci "$BASE"
+1558: ==> check py
+1868: ==> test py
+1927: ==> check dart
+2185: ==> check rs
+2257: CARGO_BUILD_WARNINGS=deny RUSTC_WORKSPACE_WRAPPER='/nix/store/jqx7yhf9hnxfi9lgb1bfl608xyjq57jm-rust-minimal-1.98.1/bin/clippy-driver' bash sh/local.sh cargo check --locked --benches --examples "$@"
+2664: ==> test rs
+2669: KIO_DENY_HOST_TIMERS=1 CARGO_BUILD_WARNINGS=deny RUSTC_WORKSPACE_WRAPPER='/nix/store/jqx7yhf9hnxfi9lgb1bfl608xyjq57jm-rust-minimal-1.98.1/bin/clippy-driver' bash sh/rs/nextest.sh cargo nextest run --locked --tests "$@"
+2700:  Nextest run ID d38eb750-6c92-4a65-93df-dd3e79d1ceb6 with nextest profile: ci
+2701:     Starting 14157 tests across 82 binaries (171 tests skipped)
+4544:         PASS [   1.088s] ( 1843/14157) moq-cli::bin/moq publish::tests::ts_passthrough_crosses_a_relay_through_a_flagged_jump
+7147:         PASS [   0.013s] ( 4446/14157) moq-mux container::mkv::import_test::laced_opus_frames
+9597:         PASS [   0.011s] ( 6896/14157) moq-net lite::publisher::serve_group_test::lite06_gated_after_header_keeps_the_older_group
+9598:         PASS [   0.010s] ( 6897/14157) moq-net lite::publisher::serve_group_test::lite06_gated_before_header_keeps_the_older_group
+9599:         PASS [   0.010s] ( 6898/14157) moq-net lite::publisher::serve_group_test::lite06_gated_media_past_30s_records_the_older_group
+9600:         PASS [   0.019s] ( 6899/14157) moq-net lite::publisher::serve_group_test::lite06_gated_relay_after_header_keeps_the_older_group
+9602:         PASS [   0.020s] ( 6901/14157) moq-net lite::publisher::serve_group_test::lite06_gated_relay_before_header_keeps_the_older_group
+9603:         PASS [   0.060s] ( 6902/14157) moq-net lite::publisher::serve_group_test::lite06_gated_ungated_delivers_both_groups_and_end
+9604:         PASS [   0.067s] ( 6903/14157) moq-net lite::publisher::serve_group_test::lite06_gated_relay_ungated_delivers_both_groups_and_end
+9605:         PASS [   0.068s] ( 6904/14157) moq-net lite::publisher::serve_group_test::lite06_gated_relay_wall_past_30s_records_the_older_group
+9607:         PASS [   0.009s] ( 6906/14157) moq-net lite::publisher::serve_group_test::lite06_gated_wall_past_30s_records_the_older_group
+10029:         PASS [   0.004s] ( 7328/14157) moq-net lite::test_transport::lite06_gated_hold_wakes_a_blocked_write
+16860:      Summary [ 291.630s] 14157 tests run: 14157 passed, 171 skipped
+16861: ==> check rs_cross
+16874: ==> check cargo_nix
+16877: ==> check c
+16964: ==> check cpp
+17045: ==> check obs_compile
+17067: ==> check biome
+17071: ==> check js
+17626: ==> test js
+17668: @moq/clock:test           |  50 pass
+17669: @moq/clock:test           |  0 fail
+18521: (pass) worklet modules load a lazy blob or a hosted script, leaving no child process [8.94ms]
+18524: (pass) the dev server serves hosted worklets where builds emit them [76.37ms]
+18538: @moq/json:test            |  209 pass
+18539: @moq/json:test            |  0 fail
+34989: ==> check dead_code
+34997: ==> check audio_quality
+35021: ==> check kt
+35079: ==> check flake
+35140: ==> check bench
+35156: ==> check carla
+35180: ==> check carla_bridge
+35247: ==> check swift
+35250: swift check: no swift toolchain on PATH, skipping
+35251: ==> check go
+35254: go check: gofmt -l...
+35255: go check: go vet modzip...
+35256: go stage: building moq-ffi for x86_64-unknown-linux-gnu...
+35258: go stage: generating bindings...
+35259: go stage: assembling ffi module...
+35260:   go lib linux_amd64 <- x86_64-unknown-linux-gnu (722 MiB)
+35261:   go lib linux_arm64: skipped, /nix/allshare-full-r8-src/dist/go-libs/aarch64-unknown-linux-gnu/libmoq_ffi.a missing
+35262:   go lib darwin_arm64: skipped, /nix/allshare-full-r8-src/dist/go-libs/aarch64-apple-darwin/libmoq_ffi.a missing
+35263:   go lib windows_amd64: skipped, /nix/allshare-full-r8-src/dist/go-libs/x86_64-pc-windows-msvc/moq_ffi.lib missing
+35266: go stage: staging wrapper module...
+35267:   skipping go mod tidy (no go.sum staged)
+35270: go check: checking error sentinels...
+35271: go check: go vet ./...
+35272: go check: go build ./...
+35273: go check: go test -race ./...
+35281: go check: ok
+35282: ==> check drafts
+35329: ==> check markdown
+35330: ==> check gh
+35366: ==> check tooling
+35566: ==> check biome
+35573: ==> check js
+35574: ==> test js
+35575: ==> check dead_code
+35577: ==> check gh
+35580: ==> check workers
+35584: ==> check quest
+35586: ==> check shell
+35592: ==> check large_files
+35594: ==> check markdown
+35597: ==> check text
+35599: ==> check toml
+35602: ==> check nix
+35603: ==> check justfile
+35605:      0       0  check biome
+35606:      0       0  check js
+35607:      1       0  test js
+35608:      0       0  check dead_code
+35609:      1       0  check markdown
+35610:      1       0  check gh
+35611:      0       0  check workers
+35612:      0       0  check quest
+35613:      0       0  check shell
+35614:      0       0  check large_files
+35615:      0       0  check text
+35616:      0       0  check toml
+35617:      0       0  check nix
+35618:      1       0  check justfile
+35619:      4       0  whole run
+35656: publish-wrapper test: no rsync on PATH, skipping
+35714: ==> check drill
+35728: ==> check workers
+35876: ==> check moq_sh
+35879: ==> check quest
+35882: ==> check obs
+35883: ==> check ts_paths
+35884: ==> check python
+35887: ==> check shell
+35888: ==> check large_files
+35889: ==> check migrate
+35890: ==> check text
+35891: ==> check coverage_tables
+35892: ==> check toml
+35893: ==> check nix
+35894: ==> check justfile
+35896:     60      85  check py
+35897:     69       6  test py
+35898:     23      27  check dart
+35899:     96     163  check rs
+35900:    604    1125  test rs
+35901:      3       1  check rs_cross
+35902:      2       2  check cargo_nix
+35903:     85     109  check c
+35904:     60      67  check cpp
+35905:     23      21  check obs_compile
+35906:      6      10  check biome
+35907:     62     114  check js
+35908:     33      51  test js
+35909:      4       4  check dead_code
+35910:      5       5  check audio_quality
+35911:    105       6  check kt
+35912:     24      31  check flake
+35913:     16      16  check bench
+35914:      3       3  check carla
+35915:     68     109  check carla_bridge
+35916:      2       0  check swift
+35917:     47      60  check go
+35918:     20       5  check drafts
+35919:      6       6  check markdown
+35920:     10      15  check gh
+35921:    110     217  check tooling
+35922:      0       0  check drill
+35923:      4       5  check workers
+35924:      2       1  check moq_sh
+35925:      1       1  check quest
+35926:      0       0  check obs
+35927:      1       0  check ts_paths
+35928:      0       0  check python
+35929:     12      22  check shell
+35930:      0       0  check large_files
+35931:      0       0  check migrate
+35932:      1       0  check text
+35933:      2       2  check coverage_tables
+35934:      0       0  check toml
+35935:      2       1  check nix
+35936:      0       0  check justfile
+35937:   1571    2309  whole run
