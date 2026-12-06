@@ -9,7 +9,7 @@
 //! of the gateway's runtime configuration.
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -169,6 +169,10 @@ pub struct RouteDecl {
     pub apex: String,
     pub subdomain: String,
     pub backend: String,
+    /// Required and `true` for every `unix:` backend. Omitted on a TCP backend.
+    /// `false` or omitted on a unix backend is a startup/reload error.
+    #[serde(default)]
+    pub require_tls: Option<bool>,
 }
 
 /// A vanity-subdomain → Iroh node alias as declared in TOML. Unlike a
@@ -220,13 +224,39 @@ pub struct Apex {
     pub fallthrough: Fallthrough,
 }
 
+/// Where a local `[[route]]` dials. TCP is the historical backend. `Unix` is
+/// the call-ingress socket and is only constructed when `require_tls = true`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalBackend {
+    Tcp(SocketAddr),
+    Unix(PathBuf),
+}
+
+impl LocalBackend {
+    pub fn tcp_addr(&self) -> Option<SocketAddr> {
+        match self {
+            Self::Tcp(addr) => Some(*addr),
+            Self::Unix(_) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for LocalBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Tcp(addr) => write!(f, "{addr}"),
+            Self::Unix(path) => write!(f, "unix:{}", path.display()),
+        }
+    }
+}
+
 /// A single configured local-route entry. `subdomain` is lowercased and
 /// does NOT contain the apex.
 #[derive(Debug, Clone)]
 pub struct Route {
     pub apex: String,
     pub subdomain: String,
-    pub backend: SocketAddr,
+    pub backend: LocalBackend,
     /// If a `[[route]]` shadows an `[[alias]]` for the same `(apex, subdomain)`,
     /// the alias's Iroh node is retained here so the gateway can fail over to
     /// the global overlay when the local backend is unreachable (Phase 3).
@@ -382,6 +412,37 @@ fn is_ascii_fqdn(s: &str) -> bool {
         }
     }
     true
+}
+
+/// `unix:<absolute path>` or a hard error if the value claims to be unix.
+/// `None` means this is not a unix backend (TCP parsing applies).
+fn unix_backend_path(backend: &str) -> Option<Result<PathBuf, String>> {
+    let backend = backend.trim();
+    let Some(rest) = backend.get(..5).filter(|p| p.eq_ignore_ascii_case("unix:")) else {
+        return None;
+    };
+    if !backend.starts_with("unix:") {
+        return Some(Err("backend prefix must be lowercase 'unix:'".to_owned()));
+    }
+    let rest = &backend[rest.len()..];
+    if rest.is_empty() || rest.chars().any(|c| c.is_control() || c == '\0') {
+        return Some(Err(
+            "path must be an absolute path with no control characters".to_owned(),
+        ));
+    }
+    let path = PathBuf::from(rest);
+    if !path.is_absolute() {
+        return Some(Err("path must be absolute".to_owned()));
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
+    {
+        return Some(Err(
+            "path must not contain '.' or '..' components".to_owned()
+        ));
+    }
+    Some(Ok(path))
 }
 
 fn is_ascii_label(s: &str) -> bool {
@@ -805,10 +866,55 @@ fn validate_and_normalize(
     }
 
     // ── Routes ────────────────────────────────────────────────────────────────
+    // Unix backends are validated before the TCP skip path. An unsafe unix
+    // declaration must fail the load, not disappear into wildcard/sites/Iroh.
     let mut routes: Vec<Route> = Vec::new();
     for r in &file.routes {
         let apex_lower = r.apex.to_ascii_lowercase();
         let sub_lower = r.subdomain.to_ascii_lowercase();
+        let where_ = format!("{apex_lower}/{sub_lower}");
+
+        if let Some(unix_path) = unix_backend_path(&r.backend) {
+            let path = unix_path
+                .map_err(|detail| ConfigError::Invalid(format!("unix route {where_}: {detail}")))?;
+            if r.require_tls != Some(true) {
+                return Err(ConfigError::Invalid(format!(
+                    "unix route {where_} requires require_tls = true"
+                )));
+            }
+            if !apexes.iter().any(|a| a.suffix == apex_lower) {
+                return Err(ConfigError::Invalid(format!(
+                    "unix route {where_} apex does not match any [[domain]]"
+                )));
+            }
+            if !sub_lower.is_empty() && !is_ascii_label(&sub_lower) {
+                return Err(ConfigError::Invalid(format!(
+                    "unix route {where_} subdomain is not a valid ASCII hostname label"
+                )));
+            }
+            if routes
+                .iter()
+                .any(|existing| existing.apex == apex_lower && existing.subdomain == sub_lower)
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "duplicate unix route {where_}"
+                )));
+            }
+            routes.push(Route {
+                apex: apex_lower,
+                subdomain: sub_lower,
+                backend: LocalBackend::Unix(path),
+                fallback_node: None,
+                fallback_port: None,
+            });
+            continue;
+        }
+
+        if r.require_tls == Some(true) {
+            return Err(ConfigError::Invalid(format!(
+                "route {where_} sets require_tls but backend is not unix:"
+            )));
+        }
 
         if !apexes.iter().any(|a| a.suffix == apex_lower) {
             warn!(
@@ -847,10 +953,15 @@ fn validate_and_normalize(
                 continue;
             }
         };
-        if routes
+        if let Some(existing) = routes
             .iter()
-            .any(|existing| existing.apex == apex_lower && existing.subdomain == sub_lower)
+            .find(|existing| existing.apex == apex_lower && existing.subdomain == sub_lower)
         {
+            if matches!(existing.backend, LocalBackend::Unix(_)) {
+                return Err(ConfigError::Invalid(format!(
+                    "duplicate unix route {where_}"
+                )));
+            }
             warn!(
                 event = "config.duplicate_route",
                 apex = %apex_lower,
@@ -862,7 +973,7 @@ fn validate_and_normalize(
         routes.push(Route {
             apex: apex_lower,
             subdomain: sub_lower,
-            backend,
+            backend: LocalBackend::Tcp(backend),
             fallback_node: None,
             fallback_port: None,
         });
@@ -911,6 +1022,11 @@ fn validate_and_normalize(
             .iter_mut()
             .find(|r| r.apex == apex_lower && r.subdomain == sub_lower)
         {
+            if matches!(route.backend, LocalBackend::Unix(_)) {
+                return Err(ConfigError::Invalid(format!(
+                    "unix route {apex_lower}/{sub_lower} conflicts with [[alias]] (no Iroh fallback)"
+                )));
+            }
             route.fallback_node = Some(a.node.clone());
             route.fallback_port = a.port;
             warn!(
@@ -1288,7 +1404,7 @@ mod tests {
         "#;
         let cfg = load_from_toml_str(text).expect("parse");
         assert_eq!(cfg.routes.len(), 1);
-        assert_eq!(cfg.routes[0].backend.port(), 3000);
+        assert_eq!(cfg.routes[0].backend.tcp_addr().unwrap().port(), 3000);
     }
 
     #[test]
@@ -1343,7 +1459,7 @@ mod tests {
         );
         assert_eq!(cfg.routes[0].subdomain, "");
         assert_eq!(cfg.routes[0].apex, "startupcentral.build");
-        assert_eq!(cfg.routes[0].backend.port(), 3000);
+        assert_eq!(cfg.routes[0].backend.tcp_addr().unwrap().port(), 3000);
     }
 
     #[test]
@@ -1504,7 +1620,7 @@ mod tests {
         "#;
         let cfg = load_from_toml_str(text).expect("parse");
         assert_eq!(cfg.routes.len(), 1);
-        let backend = cfg.routes[0].backend;
+        let backend = cfg.routes[0].backend.tcp_addr().expect("tcp");
         assert!(
             backend.is_ipv6(),
             "expected IPv6 backend, got {:?}",
@@ -1543,14 +1659,14 @@ mod tests {
             Route {
                 apex: "worldtree.network".into(),
                 subdomain: "git".into(),
-                backend: "127.0.0.1:3000".parse().unwrap(),
+                backend: LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap()),
                 fallback_node: None,
                 fallback_port: None,
             },
             Route {
                 apex: "worldtree.network".into(),
                 subdomain: "chat".into(),
-                backend: "127.0.0.1:4000".parse().unwrap(),
+                backend: LocalBackend::Tcp("127.0.0.1:4000".parse().unwrap()),
                 fallback_node: None,
                 fallback_port: None,
             },
@@ -1578,7 +1694,7 @@ mod tests {
         let routes = vec![Route {
             apex: "worldtree.network".into(),
             subdomain: "git".into(),
-            backend: "127.0.0.1:3000".parse().unwrap(),
+            backend: LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap()),
             fallback_node: None,
             fallback_port: None,
         }];
@@ -1745,7 +1861,7 @@ mod tests {
         let routes = vec![Route {
             apex: "identikey.io".into(),
             subdomain: "git".into(),
-            backend: "127.0.0.1:3000".parse().unwrap(),
+            backend: LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap()),
             fallback_node: None,
             fallback_port: None,
         }];
@@ -2008,7 +2124,10 @@ mod tests {
             .iter()
             .find(|r| r.subdomain == "zine")
             .expect("drop-in route merged");
-        assert_eq!(zine.backend, "10.0.0.5:3000".parse().unwrap());
+        assert_eq!(
+            zine.backend.tcp_addr(),
+            Some("10.0.0.5:3000".parse().unwrap())
+        );
         // Drop-in alias merged in.
         let alias = cfg
             .aliases
@@ -2047,7 +2166,7 @@ mod tests {
         assert_eq!(cfg.routes.len(), 1);
         assert!(cfg.aliases.is_empty(), "route shadows base alias");
         let r = &cfg.routes[0];
-        assert_eq!(r.backend, "10.0.0.9:3000".parse().unwrap());
+        assert_eq!(r.backend.tcp_addr(), Some("10.0.0.9:3000".parse().unwrap()));
         assert_eq!(r.fallback_node.as_deref(), Some(TEST_NODE_Z32));
         assert_eq!(r.fallback_port, Some(3000));
     }
@@ -2137,8 +2256,8 @@ mod tests {
         let dup: Vec<_> = cfg.routes.iter().filter(|r| r.subdomain == "dup").collect();
         assert_eq!(dup.len(), 1, "duplicate route deduplicated");
         assert_eq!(
-            dup[0].backend,
-            "10.0.0.1:3001".parse().unwrap(),
+            dup[0].backend.tcp_addr(),
+            Some("10.0.0.1:3001".parse().unwrap()),
             "earlier filename wins"
         );
     }
@@ -2200,5 +2319,174 @@ mod tests {
         let cfg = load_from_toml_str(text).expect("parse");
         let sites = cfg.sites_resolver.expect("resolver configured");
         assert_eq!(sites.sites_root, PathBuf::from("/srv/materialized"));
+    }
+
+    fn call_domain() -> &'static str {
+        r#"
+            [[domain]]
+            suffix = "example.org"
+            fallthrough = "none"
+        "#
+    }
+
+    #[test]
+    fn unix_route_requires_explicit_tls_and_absolute_path() {
+        let ok = r#"
+            [[domain]]
+            suffix = "example.org"
+            fallthrough = "none"
+
+            [[route]]
+            apex = "example.org"
+            subdomain = "call"
+            backend = "unix:/run/mjolnir/call-ingress.sock"
+            require_tls = true
+        "#;
+        let cfg = load_from_toml_str(ok).expect("unix route");
+        assert_eq!(
+            cfg.routes[0].backend,
+            LocalBackend::Unix(PathBuf::from("/run/mjolnir/call-ingress.sock"))
+        );
+        assert!(cfg.routes[0].fallback_node.is_none());
+
+        for bad in [
+            "backend = \"unix:/run/mjolnir/call-ingress.sock\"\n",
+            "backend = \"unix:/run/mjolnir/call-ingress.sock\"\nrequire_tls = false\n",
+            "backend = \"unix:relative.sock\"\nrequire_tls = true\n",
+            "backend = \"unix:\"\nrequire_tls = true\n",
+            "backend = \"unix:/tmp/../call.sock\"\nrequire_tls = true\n",
+            "backend = \"UNIX:/tmp/call.sock\"\nrequire_tls = true\n",
+        ] {
+            let text = format!(
+                "{}\n[[route]]\napex = \"example.org\"\nsubdomain = \"call\"\n{bad}",
+                call_domain()
+            );
+            assert!(
+                load_from_toml_str(&text).is_err(),
+                "expected reject for {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn unix_orphan_duplicate_and_alias_are_fatal() {
+        let orphan = r#"
+            [[domain]]
+            suffix = "example.org"
+            [[route]]
+            apex = "other.org"
+            subdomain = "call"
+            backend = "unix:/run/mjolnir/call-ingress.sock"
+            require_tls = true
+        "#;
+        assert!(load_from_toml_str(orphan).is_err());
+
+        let dup = r#"
+            [[domain]]
+            suffix = "example.org"
+            fallthrough = "none"
+            [[route]]
+            apex = "example.org"
+            subdomain = "call"
+            backend = "unix:/run/mjolnir/call-ingress.sock"
+            require_tls = true
+            [[route]]
+            apex = "example.org"
+            subdomain = "call"
+            backend = "127.0.0.1:4000"
+        "#;
+        assert!(load_from_toml_str(dup).is_err());
+
+        let alias = format!(
+            r#"
+            [[domain]]
+            suffix = "example.org"
+            fallthrough = "none"
+            [[route]]
+            apex = "example.org"
+            subdomain = "call"
+            backend = "unix:/run/mjolnir/call-ingress.sock"
+            require_tls = true
+            [[alias]]
+            apex = "example.org"
+            subdomain = "call"
+            node = "{TEST_NODE_Z32}"
+            "#
+        );
+        let err = load_from_toml_str(&alias).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("conflicts with [[alias]]"), "{msg}");
+    }
+
+    #[test]
+    fn tcp_routes_stay_optional_and_skippable() {
+        let text = r#"
+            [[domain]]
+            suffix = "a.com"
+            [[route]]
+            apex = "a.com"
+            subdomain = "git"
+            backend = "127.0.0.1:3000"
+            [[route]]
+            apex = "a.com"
+            subdomain = "bad"
+            backend = "not-an-addr"
+            [[route]]
+            apex = "missing.example"
+            subdomain = "git"
+            backend = "127.0.0.1:9"
+        "#;
+        let cfg = load_from_toml_str(text).expect("tcp defaults");
+        assert_eq!(cfg.routes.len(), 1);
+        assert_eq!(
+            cfg.routes[0].backend.tcp_addr(),
+            Some("127.0.0.1:3000".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn require_tls_on_tcp_backend_is_rejected() {
+        let text = r#"
+            [[domain]]
+            suffix = "a.com"
+            [[route]]
+            apex = "a.com"
+            subdomain = "git"
+            backend = "127.0.0.1:3000"
+            require_tls = true
+        "#;
+        assert!(load_from_toml_str(text).is_err());
+    }
+
+    #[test]
+    fn failed_unix_reload_does_not_replace_a_good_table() {
+        let good = r#"
+            [[domain]]
+            suffix = "a.com"
+            [[route]]
+            apex = "a.com"
+            subdomain = "git"
+            backend = "127.0.0.1:3000"
+        "#;
+        let previous = load_from_toml_str(good).unwrap();
+        let bad = r#"
+            [[domain]]
+            suffix = "a.com"
+            [[route]]
+            apex = "a.com"
+            subdomain = "call"
+            backend = "unix:/tmp/call.sock"
+        "#;
+        let attempt = load_from_toml_str(bad);
+        assert!(attempt.is_err());
+        let kept = match attempt {
+            Ok(_) => panic!("bad unix config loaded"),
+            Err(_) => previous,
+        };
+        assert_eq!(kept.routes.len(), 1);
+        assert_eq!(
+            kept.routes[0].backend.tcp_addr(),
+            Some("127.0.0.1:3000".parse().unwrap())
+        );
     }
 }

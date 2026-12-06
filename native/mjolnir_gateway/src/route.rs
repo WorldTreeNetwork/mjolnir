@@ -4,10 +4,9 @@
 //! cheap to clone (backing data is an `Arc`) but the **live** table is stored
 //! behind an [`arc_swap::ArcSwap`] so SIGHUP can atomically swap it in.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 
-use crate::config::{Alias, Apex, LoadedConfig, Route};
+use crate::config::{Alias, Apex, LoadedConfig, LocalBackend, Route};
 
 /// Immutable snapshot of the routing state: apex list (sorted for longest-suffix
 /// match) + `(apex, subdomain) → backend` map + vanity `(apex, subdomain) → Iroh
@@ -77,12 +76,12 @@ impl RouteTable {
     }
 
     /// Look up a local backend for `(apex, subdomain)`.
-    pub fn lookup_local(&self, apex: &Apex, subdomain: &str) -> Option<SocketAddr> {
+    pub fn lookup_local(&self, apex: &Apex, subdomain: &str) -> Option<LocalBackend> {
         let sub_lower = subdomain.to_ascii_lowercase();
         self.routes
             .iter()
             .find(|r| r.apex == apex.suffix && r.subdomain == sub_lower)
-            .map(|r| r.backend)
+            .map(|r| r.backend.clone())
     }
 
     /// Look up the retained Iroh fallback for `(apex, subdomain)`. On hit (the
@@ -225,7 +224,7 @@ mod tests {
             vec![Route {
                 apex: "worldtree.network".into(),
                 subdomain: "git-3001".into(),
-                backend: "127.0.0.1:3000".parse().unwrap(),
+                backend: LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap()),
                 fallback_node: None,
                 fallback_port: None,
             }],
@@ -233,7 +232,10 @@ mod tests {
         let (a, sub) = t.match_host("git-3001.worldtree.network").expect("match");
         assert_eq!(sub, "git-3001");
         let backend = t.lookup_local(a, &sub).expect("route hit");
-        assert_eq!(backend, "127.0.0.1:3000".parse::<SocketAddr>().unwrap());
+        assert_eq!(
+            backend,
+            LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap())
+        );
     }
 
     #[test]
@@ -245,7 +247,7 @@ mod tests {
             vec![Route {
                 apex: "startupcentral.build".into(),
                 subdomain: String::new(),
-                backend: "127.0.0.1:3000".parse().unwrap(),
+                backend: LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap()),
                 fallback_node: None,
                 fallback_port: None,
             }],
@@ -253,7 +255,10 @@ mod tests {
         let (a, sub) = t.match_host("startupcentral.build").expect("match");
         assert_eq!(sub, "", "bare apex yields empty subdomain");
         let backend = t.lookup_local(a, &sub).expect("apex route hit");
-        assert_eq!(backend, "127.0.0.1:3000".parse::<SocketAddr>().unwrap());
+        assert_eq!(
+            backend,
+            LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap())
+        );
     }
 
     #[test]
@@ -279,7 +284,7 @@ mod tests {
             vec![Route {
                 apex: "worldtree.network".into(),
                 subdomain: "git".into(),
-                backend: "127.0.0.1:3000".parse().unwrap(),
+                backend: LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap()),
                 fallback_node: None,
                 fallback_port: None,
             }],
@@ -355,7 +360,7 @@ mod tests {
             vec![Route {
                 apex: "identikey.io".into(),
                 subdomain: "zine".into(),
-                backend: "10.0.0.5:3000".parse().unwrap(),
+                backend: LocalBackend::Tcp("10.0.0.5:3000".parse().unwrap()),
                 fallback_node: Some(NODE_Z32.into()),
                 fallback_port: Some(3000),
             }],
@@ -376,7 +381,7 @@ mod tests {
             vec![Route {
                 apex: "identikey.io".into(),
                 subdomain: "git".into(),
-                backend: "10.0.0.5:3000".parse().unwrap(),
+                backend: LocalBackend::Tcp("10.0.0.5:3000".parse().unwrap()),
                 fallback_node: None,
                 fallback_port: None,
             }],

@@ -3,12 +3,16 @@
 //!
 //! Two routing dispositions after matching the Host header's apex:
 //!
-//! 1. **Local route**: `(apex, subdomain)` is pinned in the loaded config;
-//!    the gateway TCP-dials the backend and hands off to `run_proxy_local`.
-//!    Host is preserved. `X-Forwarded-Proto` is set to `https` on the TLS
-//!    listener (and `http` on :80) so backends that emit `Secure` session
-//!    cookies (Medusa, Rails, …) actually `Set-Cookie`. Client-supplied
-//!    `X-Forwarded-Proto` is overwritten so it cannot be spoofed.
+//! 1. **Local route**: `(apex, subdomain)` is pinned in the loaded config.
+//!    A TCP backend is dialled as before. A `unix:` backend is dialled only
+//!    from the TLS listener when `require_tls = true`; the plain listener
+//!    returns a fixed 404 and does not dial. Either way the handoff is
+//!    `run_proxy_local`: the first header block may have `X-Forwarded-Proto`
+//!    rewritten, and every later byte is copied raw. Host is preserved.
+//!    `X-Forwarded-Proto` is set to `https` only when the TLS ClientHello
+//!    carried SNI (and `http` otherwise) so backends that emit `Secure`
+//!    session cookies (Medusa, Rails, …) actually `Set-Cookie`. That rewrite
+//!    is not a per-request authority check.
 //!
 //! 2. **Iroh fallthrough**: apex declared `fallthrough = "iroh"`, no local
 //!    route hit. The subdomain is z32-decoded into a node ID and forwarded
@@ -25,7 +29,7 @@ use iroh::endpoint::{Connection, Endpoint};
 use iroh::{EndpointAddr, PublicKey};
 use mjolnir_gateway::acme::{AcmeConfig, IssuedCert};
 use mjolnir_gateway::cloudflare::CloudflareClient;
-use mjolnir_gateway::config::{self, Apex, Fallthrough, SitesResolver};
+use mjolnir_gateway::config::{self, Apex, Fallthrough, LocalBackend, SitesResolver};
 use mjolnir_gateway::parked;
 use mjolnir_gateway::route::RouteTable;
 use mjolnir_gateway::sites::{self as sites_mod, LookupResult};
@@ -802,10 +806,10 @@ fn try_serve_http01(header_bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// Outcome of Host → route resolution *before* any network work.
 enum Disposition<'a> {
-    /// Local TCP backend. The trailing `Option<String>` is the retained Iroh
-    /// fallback target (`<node>[-<port>]`) when this route shadowed an alias —
-    /// used for self-healing failover if the local dial fails (Phase 3).
-    Local(&'a Apex, String, SocketAddr, Option<String>),
+    /// Local backend. The trailing `Option<String>` is the retained Iroh
+    /// fallback target (`<node>[-<port>]`) when a TCP route shadowed an alias.
+    /// A unix backend never carries a fallback.
+    Local(&'a Apex, String, LocalBackend, Option<String>),
     Iroh(&'a Apex, String),
     /// Unbound name on a `fallthrough = "parked"` apex. Serve the berth page
     /// (after Sites lookup, which still wins).
@@ -1106,11 +1110,69 @@ async fn dial_local(
         .map_err(|e| ProxyError::LocalBackendUnreachable(format!("{} → {}", backend, e)))
 }
 
+/// One Unix connect, bounded by the same timeout as TCP local dials.
+/// The client response never includes `path` or the OS error.
+async fn dial_unix(
+    path: &std::path::Path,
+    connect_timeout: Duration,
+) -> Result<tokio::net::UnixStream, ProxyError> {
+    dial_unix_inner(tokio::net::UnixStream::connect(path), connect_timeout, path).await
+}
+
+async fn dial_unix_inner<F>(
+    connect: F,
+    connect_timeout: Duration,
+    path: &std::path::Path,
+) -> Result<tokio::net::UnixStream, ProxyError>
+where
+    F: std::future::Future<Output = std::io::Result<tokio::net::UnixStream>>,
+{
+    match tokio::time::timeout(connect_timeout, connect).await {
+        Ok(Ok(stream)) => Ok(stream),
+        Ok(Err(e)) => {
+            warn!(
+                event = "call_ingress.unix_connect_failed",
+                path = %path.display(),
+                error = %e,
+                "unix ingress connect failed"
+            );
+            Err(ProxyError::LocalBackendUnreachable("unix".into()))
+        }
+        Err(_) => {
+            warn!(
+                event = "call_ingress.unix_connect_timeout",
+                path = %path.display(),
+                "unix ingress connect timed out"
+            );
+            Err(ProxyError::LocalBackendUnreachable("unix-timeout".into()))
+        }
+    }
+}
+
+/// Fixed plaintext refusal for a `require_tls` unix route. No Location.
+fn call_ingress_plaintext_denial() -> &'static [u8] {
+    b"HTTP/1.1 404 Not Found\r\n\
+cache-control: no-store\r\n\
+content-security-policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
+cross-origin-opener-policy: same-origin\r\n\
+cross-origin-resource-policy: same-origin\r\n\
+permissions-policy: camera=(), microphone=(), display-capture=()\r\n\
+referrer-policy: no-referrer\r\n\
+x-content-type-options: nosniff\r\n\
+content-type: text/plain; charset=utf-8\r\n\
+content-length: 9\r\n\
+connection: close\r\n\
+\r\n\
+not found"
+}
+
 /// Forward `header_buf` + the rest of `client` to an already-dialled
-/// `backend_stream` bidirectionally. Does NOT rewrite headers.
-async fn run_proxy_local<S>(client: S, backend_stream: tokio::net::TcpStream, header_buf: Vec<u8>)
+/// backend bidirectionally. Does NOT rewrite headers. The caller may already
+/// have rewritten the first header block; every later byte is copied raw.
+async fn run_proxy_local<S, B>(client: S, backend_stream: B, header_buf: Vec<u8>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    B: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (mut bk_read, mut bk_write) = tokio::io::split(backend_stream);
     let (mut cl_read, mut cl_write) = tokio::io::split(client);
@@ -1159,13 +1221,28 @@ struct AppCtx {
     park_cache: Arc<sites_mod::ParkSnapshotCache>,
 }
 
-/// Handle a single incoming connection (plain TCP or TLS). `sni_hostname`, when
-/// set, forces SNI=Host enforcement (Decision 4).
+/// Which listener accepted the connection. Independent of client headers and
+/// of whether the ClientHello carried SNI.
+enum ListenerProvenance {
+    Plain,
+    Tls { sni: Option<String> },
+}
+
+impl ListenerProvenance {
+    fn sni(&self) -> Option<&str> {
+        match self {
+            Self::Tls { sni: Some(s) } => Some(s.as_str()),
+            _ => None,
+        }
+    }
+}
+
+/// Handle a single incoming connection (plain TCP or TLS).
 async fn handle_connection<S>(
     mut stream: S,
     peer: SocketAddr,
     ctx: Arc<AppCtx>,
-    sni_hostname: Option<String>,
+    provenance: ListenerProvenance,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -1202,8 +1279,10 @@ async fn handle_connection<S>(
         }
     };
 
-    // SNI ≡ Host enforcement on the TLS path.
-    if let Some(ref sni) = sni_hostname {
+    // SNI ≡ first Host on the TLS path, only when the ClientHello carried SNI.
+    // Absence of SNI is not a positive TLS assertion for a unix route; that
+    // check happens after classify, using listener provenance.
+    if let Some(sni) = provenance.sni() {
         let host_bare = host_without_port(&host).to_ascii_lowercase();
         if host_bare != sni.to_ascii_lowercase() {
             let e = ProxyError::MisdirectedRequest;
@@ -1216,7 +1295,9 @@ async fn handle_connection<S>(
 
     // TLS terminator: the backend sees HTTP. Without this, express-session
     // (Medusa) and friends skip Set-Cookie when cookie.secure is true.
-    let proto = if sni_hostname.is_some() {
+    // Stamped only when SNI was present, matching the historical TCP/TLS path.
+    // This rewrites the first header block only. Later requests are raw.
+    let proto = if provenance.sni().is_some() {
         "https"
     } else {
         "http"
@@ -1233,6 +1314,43 @@ async fn handle_connection<S>(
                 "proxy decision"
             );
             let connect_timeout = ctx.iroh_cfg.connect_timeout;
+            if let LocalBackend::Unix(path) = backend {
+                match provenance {
+                    ListenerProvenance::Plain => {
+                        info!(
+                            peer = %peer,
+                            apex = %apex.suffix,
+                            subdomain = %subdomain,
+                            "unix route refused on the plain listener"
+                        );
+                        let _ = stream.write_all(call_ingress_plaintext_denial()).await;
+                        let _ = stream.shutdown().await;
+                        return;
+                    }
+                    ListenerProvenance::Tls { sni: None } => {
+                        warn!("{}: unix route missing SNI — refusing before dial", peer);
+                        let e = ProxyError::MisdirectedRequest;
+                        let _ = stream.write_all(&error_to_http_response(&e)).await;
+                        let _ = stream.shutdown().await;
+                        return;
+                    }
+                    ListenerProvenance::Tls { sni: Some(_) } => {}
+                }
+                // One dial. No Iroh/TCP/sites fallback and no retry.
+                match dial_unix(&path, connect_timeout).await {
+                    Ok(backend_stream) => {
+                        run_proxy_local(stream, backend_stream, header_buf).await;
+                    }
+                    Err(e) => {
+                        warn!("{}: unix ingress unavailable", peer);
+                        write_error_and_shutdown(&mut stream, &e).await;
+                    }
+                }
+                return;
+            }
+            let LocalBackend::Tcp(backend) = backend else {
+                return;
+            };
             match dial_local(backend, connect_timeout).await {
                 Ok(backend_stream) => {
                     run_proxy_local(stream, backend_stream, header_buf).await;
@@ -2030,7 +2148,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Event::Plain(Ok((stream, peer))) => {
                 let ctx = Arc::clone(&ctx);
                 tokio::spawn(async move {
-                    handle_connection(stream, peer, ctx, None).await;
+                    handle_connection(stream, peer, ctx, ListenerProvenance::Plain).await;
                 });
             }
             Event::Plain(Err(e)) => warn!("Plaintext accept error: {}", e),
@@ -2045,7 +2163,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .1
                                 .server_name()
                                 .map(|s| s.to_ascii_lowercase());
-                            handle_connection(tls_stream, peer, ctx, sni).await;
+                            handle_connection(
+                                tls_stream,
+                                peer,
+                                ctx,
+                                ListenerProvenance::Tls { sni },
+                            )
+                            .await;
                         }
                         Err(e) => warn!("{}: TLS handshake failed: {}", peer, e),
                     }
@@ -2654,7 +2778,7 @@ mod tests {
         Route {
             apex: apex.to_owned(),
             subdomain: sub.to_owned(),
-            backend: backend.parse().unwrap(),
+            backend: LocalBackend::Tcp(backend.parse().unwrap()),
             fallback_node: None,
             fallback_port: None,
         }
@@ -2671,7 +2795,7 @@ mod tests {
         Route {
             apex: apex.to_owned(),
             subdomain: sub.to_owned(),
-            backend: backend.parse().unwrap(),
+            backend: LocalBackend::Tcp(backend.parse().unwrap()),
             fallback_node: Some(node.to_owned()),
             fallback_port: port,
         }
@@ -2844,7 +2968,10 @@ mod tests {
             Disposition::Local(a, sub, backend, fallback) => {
                 assert_eq!(a.suffix, "startupcentral.build");
                 assert_eq!(sub, "");
-                assert_eq!(backend, "127.0.0.1:3000".parse().unwrap());
+                assert_eq!(
+                    backend,
+                    LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap())
+                );
                 assert!(fallback.is_none());
             }
             _ => panic!("expected Local disposition for bare apex with apex route"),
@@ -3099,7 +3226,13 @@ mod tests {
             *collector_clone.lock().await = buf;
         });
 
-        handle_connection(proxy_side, "127.0.0.1:9999".parse().unwrap(), ctx, None).await;
+        handle_connection(
+            proxy_side,
+            "127.0.0.1:9999".parse().unwrap(),
+            ctx,
+            ListenerProvenance::Plain,
+        )
+        .await;
 
         // Give the collector task time to drain.
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -3162,7 +3295,13 @@ mod tests {
             *collector_clone.lock().await = buf;
         });
 
-        handle_connection(proxy_side, "127.0.0.1:9999".parse().unwrap(), ctx, sni).await;
+        handle_connection(
+            proxy_side,
+            "127.0.0.1:9999".parse().unwrap(),
+            ctx,
+            ListenerProvenance::Tls { sni },
+        )
+        .await;
 
         tokio::time::sleep(Duration::from_millis(50)).await;
         let response = response_collector.lock().await.clone();
@@ -3238,7 +3377,13 @@ mod tests {
             *sink.lock().await = buf;
         });
 
-        handle_connection(proxy_side, "127.0.0.1:9999".parse().unwrap(), ctx, None).await;
+        handle_connection(
+            proxy_side,
+            "127.0.0.1:9999".parse().unwrap(),
+            ctx,
+            ListenerProvenance::Plain,
+        )
+        .await;
         tokio::time::sleep(Duration::from_millis(50)).await;
         let bytes = collected.lock().await.clone();
         String::from_utf8_lossy(&bytes).into_owned()
@@ -3488,3 +3633,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../../../openspec/changes/add-call-e2ee/spikes/c3-ingress/gateway_ingress_tests.rs"]
+mod gateway_ingress_tests;
