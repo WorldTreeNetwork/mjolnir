@@ -12,30 +12,34 @@
 //   * `new Worker(` and `.addModule(` only at the pinned sites (1 Worker in the chunk holding
 //     publish/src/video/processor.ts; 2 addModule in chunks holding publish/src/audio/capture.ts
 //     or watch/src/audio/decoder.ts); SharedWorker, importScripts, serviceWorker fail;
-//   * each site's ARGUMENT is bound to its hosted factory (review 47dd4bcc F4): a factory is a
-//     top-level `F = async p => p ? new URL(`<hosted>`, p).href : <import() fallback>` (or the
-//     bare `new URL(`<hosted>`, p).href` body) whose base is its own parameter p; a Worker site is
-//     `new Worker(await F(base))`, an addModule site `X.audioWorklet.addModule(await F(base))` or
-//     `F(base).then(async u => … X.audioWorklet.addModule(u) …)`, where F is that unshadowed,
-//     never-reassigned top-level factory and base is a PROVEN asset base (review 1577fcdf F4):
-//       - the initializer `new URL("./", import.meta.url)` (also `""+import.meta.url`), bound by an
-//         unreassigned let/const;
-//       - `H.url` of a base holder H: top-level `var H = new K` of a holder class K (one private
-//         field written only by `set(p)`, from p or `new URL(p, document.baseURI)`, read by
-//         `get url`), whose only writes are setters `function S(p){H.set(p)}` called only with a
-//         proven initializer binding; H itself only read as `H.url` or written in its setter;
-//       - an unreassigned let/const alias `x = H.url`.
-//     Any other base (a member of another object, a literal, a computed string, a different
-//     initializer path, a shadowed or reassigned binding) is refused. Each hosted file is loaded at exactly one site, the worker by
-//     Worker and the worklets by addModule. Literal, computed, absolute or extensionless URLs at a
-//     site, a hosted `new URL` outside its factory, or a factory with any other base fail;
-//   * `new URL(<literal>.js|.css|.wasm, …)` only for the declared HOSTED files, inside a factory;
+//   * hosted loaders are CONSTANT (C3 F4 normalization, hosted-loaders.mjs; proposal 2026-12-06,
+//     amended b45f5ce2): each hosted H has exactly one top-level declarator
+//     `F = async () => "<PLACEHOLDER>H"` (string or expression-free template; no parameters, no
+//     block), in the chunk holding H's pinned source module, declared once and never reassigned.
+//     Any other string naming a hosted file (a reintroduced `new URL("H", …)`, a second loader, a
+//     different base) fails, as does a `?worklet-blob` / `\0mjolnir-call:no-worklet-blob` module
+//     in the bundler graph;
+//   * each site binds a constant loader by an EXACT emitted-form grammar (no dataflow):
+//       - `new Worker(await F(x))`: callee the unshadowed identifier Worker, one argument, no options;
+//       - `await X.audioWorklet.addModule(await F(x))`: the direct form, one argument, no options;
+//       - `F(x).then(async u => (await X.audioWorklet.addModule(u), !0))`: an ordinary async arrow
+//         with one plain identifier parameter whose expression body is exactly that awaited call of
+//         the parameter followed by the pinned `!0`, the sole argument of a plain `.then` on `F(x)`.
+//     Calls and members are plain (non-optional, non-computed), X is an identifier, F is lexically
+//     unshadowed at the site, `x` is one non-spread argument (still evaluated, but unread by a
+//     parameterless loader). Every other shape (blocks, defaults/destructuring, loops, generators,
+//     nested callbacks, extra handlers, wrong callback position, options) fails. Each hosted file
+//     is loaded at exactly one site of its own kind, in the chunk holding its pinned source module;
 //   * strings naming the versioned base, and Vite's `__vite__mapDeps` table, name emitted files;
-//   * any other string literal shaped like a module URL fails;
+//   * any other string literal shaped like a module URL, and any `new URL(<module>.js|.css|.wasm,
+//     …)`, fails;
 //   * CSS: no @import; url() only `data:` or an emitted file;
 //   * shell: allowlisted tags; `src`/`href` only under the versioned base naming emitted files.
-// This is a proof over the forms this bundle can contain, not a general JS sandbox: it does not
-// claim to see URLs assembled at run time by non-loading APIs (fetch of relay certificates, etc.).
+// Ignored loader arguments still evaluate; the targets are constant when the unchanged loading
+// path executes. The root-relative targets resolve against the document, which has no <base>
+// (shell allowlist) under `base-uri 'none'`. This is a proof over the forms this bundle can
+// contain, not a general JS sandbox: it does not claim to see URLs assembled at run time by
+// non-loading APIs (fetch of relay certificates, etc.).
 
 export const PLACEHOLDER = "/call/assets/__MJOLNIR_BUILD_ID__/";
 
@@ -52,6 +56,7 @@ export const SITE_COUNTS = Object.freeze({ Worker: 1, addModule: 2 });
 const REL = /^\.\/([A-Za-z0-9_][A-Za-z0-9._-]*\.js)$/;
 const MODULE_URL = /^(?:\/|\.\.?\/|[A-Za-z][A-Za-z0-9+.-]*:|\/\/)[^\s]*\.(?:m?js|css|wasm)(?:[?#][^\s]*)?$/;
 const MODULE_SUFFIX = /\.(?:m?js|css|wasm)(?:[?#].*)?$/;
+const BLOB_MODULE = /\?worklet-blob$|^\0mjolnir-call:no-worklet-blob$/;
 const TAGS = new Set(["html", "head", "meta", "title", "script", "link", "body", "main", "noscript"]);
 const ATTRS = {
   html: ["lang"],
@@ -127,109 +132,20 @@ function shadowed(name, ancestors) {
   return false;
 }
 
-const strLit = (n) => (n?.type === "Literal" && typeof n.value === "string" ? n.value : n?.type === "TemplateLiteral" && n.expressions.length === 0 ? n.quasis[0].value.cooked : undefined);
-const isMetaUrl = (n) => n?.type === "MemberExpression" && !n.computed && n.property.name === "url" && n.object.type === "MetaProperty" && n.object.meta.name === "import" && n.object.property.name === "meta";
+const lit = (n) => (n?.type === "Literal" && typeof n.value === "string" ? n.value : n?.type === "TemplateLiteral" && n.expressions.length === 0 ? n.quasis[0].value.cooked : undefined);
+const plainMember = (n, prop) => n?.type === "MemberExpression" && !n.computed && !n.optional && n.property.type === "Identifier" && n.property.name === prop;
 
-/** The asset-base initializer: `new URL("./", import.meta.url)` or with `""+`/`+""` around it. */
-function isBaseInit(n) {
-  if (n?.type !== "NewExpression" || n.callee.type !== "Identifier" || n.callee.name !== "URL" || n.arguments.length !== 2) return false;
-  if (strLit(n.arguments[0]) !== "./") return false;
-  const b = n.arguments[1];
-  if (isMetaUrl(b)) return true;
-  return b.type === "BinaryExpression" && b.operator === "+" && ((strLit(b.left) === "" && isMetaUrl(b.right)) || (isMetaUrl(b.left) && strLit(b.right) === ""));
+/** The constant hosted loader: `async () => "<PLACEHOLDER>H"`, returning H or undefined. */
+function constantLoader(fn) {
+  if (fn?.type !== "ArrowFunctionExpression" || !fn.async || fn.generator || fn.params.length !== 0 || !fn.expression) return undefined;
+  const v = lit(fn.body);
+  if (v === undefined || !v.startsWith(PLACEHOLDER)) return undefined;
+  const h = v.slice(PLACEHOLDER.length);
+  return Object.hasOwn(HOSTED, h) ? h : undefined;
 }
 
-/** Does anything under `node` assign or update the identifier `v`? (Fails closed on shadowed names.) */
-function assignsIn(node, v) {
-  let hit = false;
-  const walk = (x) => {
-    if (!x || typeof x.type !== "string") return;
-    if ((x.type === "AssignmentExpression" && patternNames(x.left).includes(v)) || (x.type === "UpdateExpression" && x.argument.name === v)) hit = true;
-    for (const k in x) if (k !== "type" && x[k] && typeof x[k] === "object") (Array.isArray(x[k]) ? x[k].forEach(walk) : walk(x[k]));
-  };
-  walk(node);
-  return hit;
-}
-
-/** The declarator of `name` in a statement list (let/const always; var when `withVar`). */
-function declIn(stmts, name, withVar) {
-  for (const st of stmts) {
-    const d = st?.type === "ExportNamedDeclaration" ? st.declaration : st;
-    if (d?.type === "VariableDeclaration" && (withVar || d.kind !== "var"))
-      for (const x of d.declarations) if (patternNames(x.id).includes(name)) return { declarator: x.id.type === "Identifier" ? x : null, kind: d.kind };
-    if ((d?.type === "FunctionDeclaration" || d?.type === "ClassDeclaration") && d.id?.name === name) return { declarator: null, kind: "other" };
-  }
-  return undefined;
-}
-
-/**
- * Resolve `name` from a site whose ancestors are `ancestors` (outermost first): the innermost
- * binding, as {declarator, kind, scope}; declarator is null for params, functions, classes and
- * destructuring. undefined = not declared in the file.
- */
-function declarationOf(name, ancestors) {
-  for (let i = ancestors.length - 1; i >= 0; i--) {
-    const a = ancestors[i];
-    let r;
-    if (a.type === "Program") r = declIn(a.body, name, true);
-    else if (FUNCS.has(a.type)) {
-      if (a.params.flatMap((p) => patternNames(p)).includes(name) || (a.type === "FunctionExpression" && a.id?.name === name)) r = { declarator: null, kind: "param" };
-      else if (varNames(a.body).includes(name)) r = { declarator: null, kind: "var" }; // hoisted var: never a proven base
-    } else if (a.type === "BlockStatement" || a.type === "StaticBlock") r = declIn(a.body, name, false);
-    else if (a.type === "SwitchStatement") r = declIn(a.cases.flatMap((c) => c.consequent), name, false);
-    else if (a.type === "CatchClause" && patternNames(a.param).includes(name)) r = { declarator: null, kind: "param" };
-    else if (a.type === "ForStatement" || a.type === "ForInStatement" || a.type === "ForOfStatement") {
-      const d = a.type === "ForStatement" ? a.init : a.left;
-      if (d?.type === "VariableDeclaration" && d.kind !== "var" && d.declarations.flatMap((x) => patternNames(x.id)).includes(name)) r = { declarator: null, kind: "loop" };
-    } else if (a.type === "ClassExpression" && a.id?.name === name) r = { declarator: null, kind: "other" };
-    if (r) return { ...r, scope: a };
-  }
-  return undefined;
-}
-
-/** A base-holder class: `class{#k; set(p){[let t=new URL(p,document.baseURI);] [if(…)throw …;]* this.#k=t|p} get url(){return this.#k}}`. */
-function isHolderClass(c) {
-  if (c?.type !== "ClassExpression" && c?.type !== "ClassDeclaration") return false;
-  if (c.superClass) return false;
-  const body = c.body.body;
-  const field = body.filter((m) => m.type === "PropertyDefinition");
-  const methods = body.filter((m) => m.type === "MethodDefinition");
-  if (body.length !== 3 || field.length !== 1 || methods.length !== 2) return false;
-  const f = field[0];
-  if (f.static || f.value || f.key.type !== "PrivateIdentifier") return false;
-  const k = f.key.name;
-  const priv = (n) => n?.type === "MemberExpression" && n.object.type === "ThisExpression" && n.property.type === "PrivateIdentifier" && n.property.name === k;
-  const set = methods.find((m) => m.kind === "method" && !m.static && !m.computed && m.key.name === "set");
-  const get = methods.find((m) => m.kind === "get" && !m.static && !m.computed && m.key.name === "url");
-  if (!set || !get) return false;
-  const g = get.value.body.body;
-  if (g.length !== 1 || g[0].type !== "ReturnStatement" || !priv(g[0].argument)) return false;
-  if (set.value.params.length !== 1 || set.value.params[0].type !== "Identifier") return false;
-  const p = set.value.params[0].name;
-  const st = set.value.body.body;
-  let t;
-  let i = 0;
-  if (st[0]?.type === "VariableDeclaration" && st[0].declarations.length === 1) {
-    const d = st[0].declarations[0], init = d.init;
-    const docBase = (n) => n?.type === "MemberExpression" && !n.computed && n.property.name === "baseURI" && n.object.type === "Identifier" && n.object.name === "document";
-    if (d.id.type !== "Identifier" || init?.type !== "NewExpression" || init.callee.name !== "URL" || init.arguments.length !== 2 || init.arguments[0].type !== "Identifier" || init.arguments[0].name !== p || !docBase(init.arguments[1])) return false;
-    t = d.id.name;
-    i = 1;
-  }
-  for (; i < st.length - 1; i++) if (st[i].type !== "IfStatement" || st[i].alternate || !(st[i].consequent.type === "ThrowStatement" || (st[i].consequent.type === "BlockStatement" && st[i].consequent.body.length === 1 && st[i].consequent.body[0].type === "ThrowStatement"))) return false;
-  const last = st[st.length - 1]?.expression;
-  if (last?.type !== "AssignmentExpression" || last.operator !== "=" || !priv(last.left) || last.right.type !== "Identifier" || ![p, t].includes(last.right.name)) return false;
-  if (assignsIn(set.value.body, p) || (t && assignsIn({ type: "X", b: st.slice(1) }, t))) return false;
-  // #k is written nowhere else in the class.
-  let writes = 0;
-  const walk = (x) => {
-    if (!x || typeof x.type !== "string") return;
-    if ((x.type === "AssignmentExpression" && priv(x.left)) || (x.type === "UpdateExpression" && priv(x.argument))) writes++;
-    for (const kk in x) if (kk !== "type" && x[kk] && typeof x[kk] === "object") (Array.isArray(x[kk]) ? x[kk].forEach(walk) : walk(x[kk]));
-  };
-  walk(c.body);
-  return writes === 1;
-}
+/** Does this string name a hosted file anywhere in it? */
+const namesHosted = (v) => Object.keys(HOSTED).some((h) => v.includes(h));
 
 /**
  * @param {object} a
@@ -261,6 +177,7 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
       if (!files.has(t)) err(`${n}: graph edge to missing ${t}`);
       edge(n, t);
     }
+  for (const [n, c] of chunks) for (const m of c.modules) if (BLOB_MODULE.test(m)) err(`${n}: hosted-loader blob module in the graph: ${JSON.stringify(m)}`);
   for (const h of Object.keys(HOSTED)) if (!assets.has(h)) err(`hosted file not emitted as an asset: ${h}`);
   for (const a of assets) if (a.endsWith(".js") && !(a in HOSTED)) err(`undeclared hosted script: ${a}`);
   const has = (chunk, sites) => (chunks.get(chunk)?.modules ?? []).some((m) => sites.some((s) => m.endsWith(s)));
@@ -295,6 +212,7 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
   // 3. JS: every loading form is a recognized literal graph edge.
   const sites = { Worker: [], addModule: [] };
   const loads = new Map(Object.keys(HOSTED).map((h) => [h, []])); // hosted -> ["Worker@chunk", …]
+  const loaderCount = new Map(Object.keys(HOSTED).map((h) => [h, 0]));
   for (const [name, bytes] of files) {
     if (!name.endsWith(".js")) continue;
     let ast;
@@ -307,129 +225,75 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
     const meta = chunks.get(name) ?? { imports: [], dynamicImports: [] }; // hosted: no imports at all
     const consumed = new Set();
     const consume = (n) => (consumed.add(n), n?.type === "TemplateLiteral" && n.quasis.forEach((q) => consumed.add(q)));
-    const lit = (n) => {
-      if (n?.type === "Literal" && typeof n.value === "string") return n.value;
-      if (n?.type === "TemplateLiteral" && n.expressions.length === 0) return n.quasis[0].value.cooked;
-      return undefined;
-    };
     const propName = (n) => (n?.type === "MemberExpression" && !n.computed ? n.property.name : n?.type === "MemberExpression" && n.computed ? lit(n.property) : undefined);
     const nameOf = (n) => (n?.type === "Identifier" ? n.name : propName(n));
 
-    // Hosted factories: top-level declarators of the recognized shape (F4). The accepted
-    // `new URL(<hosted>, p)` nodes are recorded; any other hosted `new URL` is refused below.
-    const factories = new Map(); // name -> hosted file
-    const boundUrls = new Set();
-    const hrefOf = (n, p) =>
-      n?.type === "MemberExpression" && !n.computed && n.property.name === "href" &&
-      n.object.type === "NewExpression" && nameOf(n.object.callee) === "URL" && n.object.arguments.length === 2 &&
-      lit(n.object.arguments[0]) in HOSTED && n.object.arguments[1].type === "Identifier" && n.object.arguments[1].name === p
-        ? n.object
-        : undefined;
-    const fallbackOk = (n) => {
-      // The pinned plugin's no-base branch: one bundler import() and nothing else that names a URL.
-      let imports = 0, bad = false;
-      const walk = (x) => {
-        if (!x || typeof x.type !== "string") return;
-        if (x.type === "ImportExpression") return void imports++; // its specifier is checked as an import()
-        if (x.type === "NewExpression" || (x.type === "Literal" && typeof x.value === "string") || x.type === "TemplateLiteral") bad = true;
-        for (const k in x) if (k !== "type" && x[k] && typeof x[k] === "object") (Array.isArray(x[k]) ? x[k].forEach(walk) : walk(x[k]));
-      };
-      walk(n);
-      return imports === 1 && !bad;
-    };
-    const assigns = (fn, v) => {
-      let hit = false;
-      const walk = (x) => {
-        if (!x || typeof x.type !== "string") return;
-        if ((x.type === "AssignmentExpression" && patternNames(x.left).includes(v)) || (x.type === "UpdateExpression" && x.argument.name === v)) hit = true;
-        for (const k in x) if (k !== "type" && x[k] && typeof x[k] === "object") (Array.isArray(x[k]) ? x[k].forEach(walk) : walk(x[k]));
-      };
-      walk(fn.body);
-      return hit;
-    };
-    const factoryOf = (fn) => {
-      if (!fn || (fn.type !== "ArrowFunctionExpression" && fn.type !== "FunctionExpression") || fn.params[0]?.type !== "Identifier") return undefined;
-      const p = fn.params[0].name;
-      let e = fn.body;
-      if (e.type === "BlockStatement") e = e.body.length === 1 && e.body[0].type === "ReturnStatement" ? e.body[0].argument : undefined;
-      let url = hrefOf(e, p);
-      if (!url && e?.type === "ConditionalExpression" && e.test.type === "Identifier" && e.test.name === p && fallbackOk(e.alternate)) url = hrefOf(e.consequent, p);
-      if (!url || assigns(fn, p)) return undefined;
-      return url;
-    };
+    // Constant hosted loaders: top-level declarators of the exact shape, each consumed as an edge.
+    const loaders = new Map(); // name -> hosted file
     const topNames = new Map();
-    for (const st of ast?.body ?? []) {
+    for (const st of ast.body) {
       const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
       const names = d?.type === "VariableDeclaration" ? d.declarations.flatMap((x) => patternNames(x.id)) : d?.id ? [d.id.name] : [];
       for (const nm of names) topNames.set(nm, (topNames.get(nm) ?? 0) + 1);
       if (d?.type !== "VariableDeclaration") continue;
       for (const x of d.declarations) {
-        const url = x.id.type === "Identifier" ? factoryOf(x.init) : undefined;
-        if (url) factories.set(x.id.name, lit(url.arguments[0])), boundUrls.add(url);
+        const h = x.id.type === "Identifier" ? constantLoader(x.init) : undefined;
+        if (!h) continue;
+        consume(x.init.body);
+        loaders.set(x.id.name, h);
+        loaderCount.set(h, loaderCount.get(h) + 1);
+        if (!has(name, [HOSTED[h]])) err(`${name}: hosted ${h} loader outside the chunk holding ${HOSTED[h]}`);
+        else edge(name, h);
       }
     }
-    for (const [f] of factories) if (topNames.get(f) !== 1) err(`${name}: hosted factory ${f} is declared more than once`);
+    for (const [f] of loaders) if (topNames.get(f) !== 1) err(`${name}: hosted loader ${f} is declared more than once`);
 
-    // Asset-base holders and setters (1577fcdf F4): finite, explicit forms only.
-    const holderClasses = new Set(), holders = new Set(), setters = new Map(); // setter -> holder
-    for (const st of ast?.body ?? []) {
-      const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
-      if (d?.type === "ClassDeclaration" && isHolderClass(d)) holderClasses.add(d.id.name);
-      if (d?.type === "VariableDeclaration") for (const x of d.declarations) if (x.id.type === "Identifier" && isHolderClass(x.init)) holderClasses.add(x.id.name);
-    }
-    for (const st of ast?.body ?? []) {
-      const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
-      if (d?.type === "VariableDeclaration")
-        for (const x of d.declarations)
-          if (x.id.type === "Identifier" && x.init?.type === "NewExpression" && x.init.callee.type === "Identifier" && holderClasses.has(x.init.callee.name) && x.init.arguments.length === 0) holders.add(x.id.name);
-    }
-    for (const st of ast?.body ?? []) {
-      if (st.type !== "FunctionDeclaration" || st.params.length !== 1 || st.params[0].type !== "Identifier" || st.body.body.length !== 1) continue;
-      const e = st.body.body[0].expression, p = st.params[0].name;
-      if (e?.type === "CallExpression" && e.callee.type === "MemberExpression" && !e.callee.computed && e.callee.property.name === "set" && e.callee.object.type === "Identifier" && holders.has(e.callee.object.name) && e.arguments.length === 1 && e.arguments[0].type === "Identifier" && e.arguments[0].name === p)
-        setters.set(st.id.name, { holder: e.callee.object.name, call: e });
-    }
-    for (const nm of [...holderClasses, ...holders, ...setters.keys()]) if (topNames.get(nm) !== 1) err(`${name}: asset-base binding ${nm} is declared more than once`);
-    const setterCalls = new Set([...setters.values()].map((v) => v.call));
-    // A let/const binding of the initializer (or, with `alias`, of `H.url`) never reassigned.
-    const provenBinding = (id, ancestors, alias) => {
-      const r = declarationOf(id.name, ancestors);
-      if (!r?.declarator || (r.kind !== "let" && r.kind !== "const") || r.declarator.id.type !== "Identifier") return false;
-      if (assignsIn(r.scope, id.name)) return false;
-      const init = r.declarator.init;
-      if (isBaseInit(init)) return true;
-      return alias && holderRead(init, ancestors.slice(0, ancestors.indexOf(r.scope) + 1));
-    };
-    const holderRead = (n, ancestors) =>
-      n?.type === "MemberExpression" && !n.computed && n.property.name === "url" && n.object.type === "Identifier" && holders.has(n.object.name) && !shadowed(n.object.name, ancestors);
-    const provenBase = (n, ancestors) => holderRead(n, ancestors) || (n?.type === "Identifier" && provenBinding(n, ancestors, true));
-
-    // Bind a Worker/addModule argument to a factory call `F(base)`; returns the hosted file.
+    // `F(x)`: a plain call of an unshadowed constant loader with one non-spread argument.
     const stack = [];
-    const callOf = (fcall, ancestors, kind) => {
-      if (fcall?.type !== "CallExpression" || fcall.callee.type !== "Identifier" || fcall.arguments.length !== 1) return void err(`${name}: ${kind} argument is not a hosted factory call`);
-      const f = fcall.callee.name;
-      if (!factories.has(f)) return void err(`${name}: ${kind} argument calls ${f}, not a hosted factory of this chunk`);
-      if (shadowed(f, ancestors)) return void err(`${name}: ${kind} factory ${f} is shadowed at the site`);
-      if (!provenBase(fcall.arguments[0], ancestors)) return void err(`${name}: ${kind} factory base is not a proven asset base (initializer, holder .url or their alias)`);
-      return factories.get(f);
+    const loaderCall = (c, ancestors, kind) => {
+      if (c?.type !== "CallExpression" || c.optional || c.callee.type !== "Identifier" || c.arguments.length !== 1 || c.arguments[0].type === "SpreadElement")
+        return void err(`${name}: ${kind} target is not a plain one-argument hosted loader call`);
+      const f = c.callee.name;
+      if (!loaders.has(f)) return void err(`${name}: ${kind} target calls ${f}, not a constant hosted loader of this chunk`);
+      if (shadowed(f, ancestors)) return void err(`${name}: ${kind} loader ${f} is shadowed at the site`);
+      return loaders.get(f);
     };
-    const bindSite = (n, kind) => {
-      const arg = n.arguments[0];
-      if (n.arguments.length !== 1) return void err(`${name}: ${kind} must take exactly one argument`);
-      if (arg.type === "AwaitExpression") return callOf(arg.argument, stack, kind);
-      if (arg.type === "Identifier") {
-        // `F(base).then(async u => … addModule(u) …)`: u is the nearest function's own parameter.
-        let i = stack.length - 1;
-        while (i >= 0 && !FUNCS.has(stack[i].type)) i--;
-        const fn = stack[i], call = stack[i - 1];
-        if (!fn || fn.params.length !== 1 || fn.params[0].type !== "Identifier" || fn.params[0].name !== arg.name || shadowed(arg.name, stack.slice(i + 1)) || assigns(fn, arg.name))
-          return void err(`${name}: ${kind} argument ${arg.name} is not the parameter of a factory .then callback`);
-        if (call?.type !== "CallExpression" || call.arguments[0] !== fn || call.callee.type !== "MemberExpression" || call.callee.computed || call.callee.property.name !== "then")
-          return void err(`${name}: ${kind} argument ${arg.name} is not the parameter of a factory .then callback`);
-        return callOf(call.callee.object, stack.slice(0, i), kind);
+    const inChain = (i) => stack[i]?.type === "ChainExpression";
+    // `new Worker(await F(x))`.
+    const workerSite = (n) => {
+      if (n.callee.type !== "Identifier" || shadowed("Worker", stack)) return void err(`${name}: Worker callee is not the unshadowed global Worker`);
+      if (n.arguments.length !== 1) return void err(`${name}: Worker must take exactly one argument (no options)`);
+      const a = n.arguments[0];
+      if (a.type !== "AwaitExpression") return void err(`${name}: Worker argument is not \`await F(x)\``);
+      return loaderCall(a.argument, stack, "Worker");
+    };
+    // `await X.audioWorklet.addModule(await F(x))` or the pinned `.then` callback.
+    const addModuleSite = (n) => {
+      const L = stack.length;
+      const c = n.callee;
+      if (n.optional || !plainMember(c, "addModule") || !plainMember(c.object, "audioWorklet") || c.object.object.type !== "Identifier" || inChain(L - 1))
+        return void err(`${name}: addModule is not a plain X.audioWorklet.addModule(…) call`);
+      if (n.arguments.length !== 1) return void err(`${name}: addModule must take exactly one argument (no options)`);
+      const a = n.arguments[0];
+      const awaited = stack[L - 1]?.type === "AwaitExpression" && stack[L - 1].argument === n;
+      if (a.type === "AwaitExpression") {
+        if (!awaited) return void err(`${name}: direct addModule(await F(x)) is not itself awaited`);
+        return loaderCall(a.argument, stack, "addModule");
       }
-      return void err(`${name}: ${kind} argument refused (literal, computed or unbound URL)`);
+      // F(x).then(async u => (await X.audioWorklet.addModule(u), !0))
+      const seq = stack[L - 2], fn = stack[L - 3], then = stack[L - 4];
+      const bad = (why) => void err(`${name}: addModule delivery is not the pinned \`F(x).then(async u => (await X.audioWorklet.addModule(u), !0))\` (${why})`);
+      if (a.type !== "Identifier") return bad("argument");
+      if (!awaited) return bad("addModule not awaited");
+      if (seq?.type !== "SequenceExpression" || seq.expressions.length !== 2 || seq.expressions[0] !== stack[L - 1]) return bad("await/result shape");
+      const r = seq.expressions[1];
+      if (r.type !== "UnaryExpression" || r.operator !== "!" || r.argument.type !== "Literal" || r.argument.value !== 0) return bad("result is not !0");
+      if (fn?.type !== "ArrowFunctionExpression" || !fn.async || fn.generator || !fn.expression || fn.body !== seq) return bad("callback is not an expression-bodied async arrow");
+      if (fn.params.length !== 1 || fn.params[0].type !== "Identifier" || fn.params[0].name !== a.name) return bad("callback parameter");
+      if (c.object.object.name === a.name) return bad("audio context is the parameter");
+      if (then?.type !== "CallExpression" || then.optional || then.arguments.length !== 1 || then.arguments[0] !== fn || !plainMember(then.callee, "then") || inChain(L - 5))
+        return bad("not the sole argument of a plain .then");
+      return loaderCall(then.callee.object, stack.slice(0, L - 4), "addModule");
     };
 
     const visit = (n, parent) => {
@@ -458,17 +322,14 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
           const c = nameOf(n.callee);
           if (c === "Worker") {
             sites.Worker.push(name);
-            const h = bindSite(n, "Worker");
+            const h = workerSite(n);
             if (h) loads.get(h).push(`Worker@${name}`);
           } else if (c === "SharedWorker") err(`${name}: SharedWorker refused`);
           else if (c === "URL") {
             const v = lit(n.arguments[0]);
-            if (v !== undefined && (MODULE_SUFFIX.test(v) || v in HOSTED)) {
+            if (v !== undefined && (MODULE_SUFFIX.test(v) || namesHosted(v))) {
               consume(n.arguments[0]);
-              if (!(v in HOSTED)) err(`${name}: new URL("${v}") names no declared hosted file`);
-              else if (!has(name, [HOSTED[v]])) err(`${name}: hosted ${v} referenced outside the chunk holding ${HOSTED[v]}`);
-              else if (!boundUrls.has(n)) err(`${name}: hosted ${v} new URL is not inside its factory with the factory's own base`);
-              else edge(name, v);
+              err(`${name}: new URL("${v}") refused (hosted files load only through their constant loader)`);
             }
           }
           break;
@@ -477,13 +338,8 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
           const c = nameOf(n.callee);
           if (n.callee.type === "MemberExpression" && c === "addModule") {
             sites.addModule.push(name);
-            if (propName(n.callee.object) !== "audioWorklet") err(`${name}: addModule is not on an audioWorklet`);
-            const h = bindSite(n, "addModule");
+            const h = addModuleSite(n);
             if (h) loads.get(h).push(`addModule@${name}`);
-          }
-          if (n.callee.type === "Identifier" && setters.has(n.callee.name) && !shadowed(n.callee.name, stack)) {
-            const a0 = n.arguments[0];
-            if (n.arguments.length !== 1 || a0.type !== "Identifier" || !provenBinding(a0, stack, false)) err(`${name}: asset-base setter ${n.callee.name} called with an unproven base`);
           }
           if (c === "importScripts") err(`${name}: importScripts refused`);
           if (c === "createElement" && /^(script|iframe|frame|object|embed)$/i.test(lit(n.arguments[0]) ?? "")) err(`${name}: createElement("${lit(n.arguments[0])}") refused`);
@@ -495,32 +351,11 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
         case "AssignmentExpression":
         case "UpdateExpression":
           for (const v of n.type === "UpdateExpression" ? [n.argument.name] : patternNames(n.left))
-            if ((factories.has(v) || holders.has(v) || setters.has(v) || holderClasses.has(v)) && !shadowed(v, stack)) err(`${name}: ${factories.has(v) ? "hosted factory" : "asset-base binding"} ${v} is reassigned`);
+            if (loaders.has(v) && !shadowed(v, stack)) err(`${name}: hosted loader ${v} is reassigned`);
           break;
-        case "Identifier": {
+        case "Identifier":
           if ((n.name === "serviceWorker" || n.name === "importScripts") && parent?.type !== "MemberExpression") err(`${name}: ${n.name} refused`);
-          const isRefNode = !(
-            (parent?.type === "MemberExpression" && parent.property === n && !parent.computed) ||
-            (parent?.type === "Property" && parent.key === n && !parent.computed && !parent.shorthand) ||
-            ((parent?.type === "MethodDefinition" || parent?.type === "PropertyDefinition") && parent.key === n && !parent.computed) ||
-            (parent?.type === "VariableDeclarator" && parent.id === n && stack.length === 3) || // top-level declarator (Program > Decl > Declarator)
-            (parent?.type === "FunctionDeclaration" && parent.id === n) ||
-            (parent?.type === "ClassDeclaration" && parent.id === n)
-          );
-          if (!isRefNode || shadowed(n.name, stack)) break;
-          const gp = stack[stack.length - 2];
-          if (holders.has(n.name)) {
-            const read = parent?.type === "MemberExpression" && parent.object === n && !parent.computed && parent.property.name === "url" &&
-              !(gp?.type === "AssignmentExpression" && gp.left === parent) && !(gp?.type === "UpdateExpression") && !(gp?.type === "UnaryExpression" && gp.operator === "delete");
-            const write = parent?.type === "MemberExpression" && parent.object === n && setterCalls.has(gp) && gp.callee === parent;
-            if (!read && !write) err(`${name}: asset-base holder ${n.name} used outside \`${n.name}.url\` reads and its setter`);
-          } else if (setters.has(n.name)) {
-            if (!(parent?.type === "CallExpression" && parent.callee === n)) err(`${name}: asset-base setter ${n.name} used other than as a direct call`);
-          } else if (holderClasses.has(n.name)) {
-            if (!(parent?.type === "NewExpression" && parent.callee === n && stack.length === 4)) err(`${name}: asset-base holder class ${n.name} used outside a top-level holder`);
-          }
           break;
-        }
         case "VariableDeclarator":
           if (n.id?.name === "__vite__mapDeps") {
             const walk = (x) => {
@@ -531,6 +366,7 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
                   if (v === undefined) continue;
                   consume(el);
                   if (!files.has(v)) err(`${name}: __vite__mapDeps names a file not emitted: ${v}`);
+                  else if (v in HOSTED) err(`${name}: __vite__mapDeps names hosted ${v}`);
                   else edge(name, v);
                 }
               for (const k in x) if (k !== "type" && x[k] && typeof x[k] === "object") walk(x[k]);
@@ -549,13 +385,14 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
       stack.pop();
     };
     visit(ast, null);
-    // Remaining string literals: the versioned base must name an emitted file; nothing else may
-    // look like a module URL.
+    // Remaining string literals: no hosted name outside its constant loader; the versioned base
+    // must name an emitted file; nothing else may look like a module URL.
     const strings = (n) => {
       if (!n || typeof n !== "object") return;
       if (!consumed.has(n)) {
         const v = n.type === "Literal" && typeof n.value === "string" ? n.value : n.type === "TemplateElement" ? n.value.cooked : undefined;
         if (v !== undefined) {
+          if (namesHosted(v)) err(`${name}: hosted file named outside its constant loader: ${JSON.stringify(v)}`);
           for (const m of v.matchAll(/\/call\/assets\/__MJOLNIR_BUILD_ID__\/([^"'`\s)?#]*)/g)) {
             if (m[1] === "") continue; // the base itself (Vite's preload helper prefixes deps)
             if (!files.has(m[1])) err(`${name}: versioned-base reference to a file not emitted: ${m[1]}`);
@@ -568,6 +405,7 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
     };
     strings(ast);
   }
+  for (const [h, n] of loaderCount) if (n !== 1) err(`hosted ${h}: ${n} constant loaders, pinned exactly one`);
   for (const [kind, want] of Object.entries(SITE_COUNTS))
     if (sites[kind].length !== want) err(`${kind} sites: ${sites[kind].length}, pinned ${want} (${sites[kind].join(", ")})`);
   for (const c of sites.Worker) if (!has(c, WORKER_SITES)) err(`${c}: new Worker outside the chunk holding ${WORKER_SITES[0]}`);

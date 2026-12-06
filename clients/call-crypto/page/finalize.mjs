@@ -45,7 +45,7 @@ const modules = JSON.parse(files.get("modules.json")?.toString("utf8") ?? fail("
 files.delete("modules.json");
 const bundle = JSON.parse(files.get("bundle.json")?.toString("utf8") ?? fail("bundle.json missing"));
 files.delete("bundle.json");
-const forbidden = modules.filter((id) => /[\\/]libav[\\/]|@moq[\\/]libav|libavjs-webcodecs-polyfill|\.wasm($|\?)|\?worklet-blob$/.test(id));
+const forbidden = modules.filter((id) => /[\\/]libav[\\/]|@moq[\\/]libav|libavjs-webcodecs-polyfill|\.wasm($|\?)|\?worklet-blob$|^\0mjolnir-call:no-worklet-blob$/.test(id));
 if (forbidden.length) fail(`forbidden graph members: ${forbidden.join(", ")}`);
 if (!modules.includes("\0mjolnir-call:no-polyfill")) console.log("finalize: note: libav boundary module not referenced (no polyfill edge in graph)");
 

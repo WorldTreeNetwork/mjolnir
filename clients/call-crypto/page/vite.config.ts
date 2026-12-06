@@ -3,8 +3,10 @@
 //  - NO libav() plugin, and BOTH polyfill import edges of hang/src/util/libav.ts (@moq/libav and
 //    @kixelated/libavjs-webcodecs-polyfill) resolve to a module that throws a typed audio_api_missing
 //    (advise 38840270 A4). The page's capability gate keeps those paths from being constructed.
-//  - The pinned worklet plugin emits hosted worklets/workers; its `?worklet-blob` fallback branch is
-//    replaced by a module that refuses, so no inlined blob: worker source enters the graph.
+//  - The pinned worklet plugin emits hosted worklets/workers. Its three generated loaders are then
+//    normalized (hosted-loaders.mjs, C3 F4) to parameterless async arrows returning the CONSTANT
+//    versioned target, so no runtime base URL object and no `?worklet-blob` fallback edge remains.
+//    `?worklet-blob` still resolves to a refusing module as a backstop.
 //  - Every emitted file lands under one versioned directory; finalize.mjs replaces the base placeholder
 //    with the content-derived build id and writes the closed manifest.
 // Inputs come from the VERIFIED pinned tree only (MOQ_PIN_JS, checked by build-page.sh), never a HOME alias.
@@ -12,6 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { hostedLoaders } from "./hosted-loaders.mjs";
 
 const pinJs = process.env.MOQ_PIN_JS;
 if (!pinJs) throw new Error("MOQ_PIN_JS (verified pinned moq js/) is required; run scripts/build-page.sh");
@@ -93,7 +96,7 @@ export default defineConfig(async () => {
     root: __dirname,
     base: BASE_PLACEHOLDER,
     logLevel: "info",
-    plugins: [boundary(alias), worklet(alias), moduleList()],
+    plugins: [boundary(alias), worklet(alias), hostedLoaders({ pinJs, placeholder: BASE_PLACEHOLDER }), moduleList()],
     build: {
       outDir: process.env.CALL_PAGE_OUT ?? path.join(__dirname, "../.page-build"),
       emptyOutDir: true,

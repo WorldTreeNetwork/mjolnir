@@ -75,14 +75,18 @@ test("§4/§5: the entry chunk has no static imports; the app is one dynamic imp
 test("§4 spot check: text references in the final bytes resolve to manifested files", { skip }, () => {
   const p = loadPage(dir);
   const refs = new Set();
+  const hosted = ["capture-worklet.js", "render-worklet.js", "capture-worker.js"];
+  const targets = new Map(hosted.map((w) => [w, 0]));
   for (const [, a] of [...p.assets, ["index.html", { bytes: Buffer.from(p.shell) }]]) {
     const t = a.bytes.toString("utf8");
-    for (const m of t.matchAll(new RegExp(`/call/assets/${p.buildId}/([^"'\`\\s)?#]+)`, "g"))) refs.add(m[1]);
+    for (const m of t.matchAll(new RegExp(`/call/assets/${p.buildId}/([^"'\`\\s)?#]+)`, "g"))) refs.add(m[1]), targets.has(m[1]) && targets.set(m[1], targets.get(m[1]) + 1);
     for (const m of t.matchAll(/["'`]\.\/([A-Za-z0-9_.-]+\.(?:js|css))["'`]/g)) refs.add(m[1]);
-    for (const m of t.matchAll(/new URL\(\s*["'`]([A-Za-z0-9_.-]+\.js)["'`]\s*,/g)) refs.add(m[1]);
+    // C3 F4 normalization: no base-relative hosted URL survives in the served bytes.
+    assert.doesNotMatch(t, /new URL\(\s*["'`](?:capture-worker|capture-worklet|render-worklet)\.js["'`]/);
   }
   for (const r of refs) assert.ok(p.assets.has(r), `unresolved ${r}`);
-  for (const w of ["capture-worklet.js", "render-worklet.js", "capture-worker.js"]) assert.ok(p.assets.has(w), `hosted ${w}`);
+  // Each hosted file is named once, by its constant versioned loader target.
+  for (const w of hosted) assert.ok(p.assets.has(w), `hosted ${w}`), assert.equal(targets.get(w), 1, `constant target for ${w}`);
 });
 
 // ---------- positive controls: each check must fail when broken ----------
