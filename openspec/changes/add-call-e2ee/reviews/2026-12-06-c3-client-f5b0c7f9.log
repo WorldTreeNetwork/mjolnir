@@ -1,0 +1,146 @@
+Checkpoint f5b0c7f9; Node v26.7.0; Bun 1.3.14. Final probes run from /tmp/c3-review-f5b0c7f9.mgbnOj git archive; verified pinned node_modules shared read-only.
+
+=== probe ===
+(node:8976) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+REPRO R1: leave between dial and install still starts announcement feed and publisher
+REPRO R1/R3: reconnect resolves true after leave wins the post-dial boundary
+REPRO coalescing: second join resolves before the first publisher/capture setup finishes
+MUTANT drop-return-only: retired=1; captures=0
+MUTANT drop-adoption: retired=0; captures=0
+REPRO R1 adapter: audio/video encoder construction throws, allocated captures never closed
+REPRO R1 adapter: pending/rejected bridge.start has no retire cleanup; direct report bypasses core fence
+REPRO R1 adapter: reader factory emits canvas and allocates player/interval before late-result adoption can close it
+REPRO R1 adapter: player constructor failure leaves previously allocated DecryptBridge unclosed
+
+=== pin ===
+PASS actual pin Announced.Consumer: sync follows processing final initial event; reconnect reconciles complete new snapshot
+
+=== core ===
+✔ Lifetime: adopt after close releases at once; releases run once, newest first, despite throws (1.497666ms)
+✔ R1: a dial that resolves after leave is closed, never reported connected, never publishes (2.630958ms)
+✔ R1: microphone permission granted after leave stops the late track and builds no encoder (0.926875ms)
+✔ R1: publisher derivation finishing after leave is retired at once and acquires nothing (0.4825ms)
+✔ R1: a reader whose derivation finishes after leave is closed and never fed (0.565417ms)
+✔ R1: camera replaced while permission is pending: the old attempt's track is stopped (0.393791ms)
+✔ R1: concurrent joins coalesce into one dial; leave is irreversible and idempotent (0.268625ms)
+✔ R1: leave releases media and readers, retires the publisher, THEN closes the transport (0.3615ms)
+✔ R3: a failed reconnect keeps the healthy old transport and input (0.447875ms)
+✔ R3: a successful reconnect hands off atomically; the old close does not report failure (0.706875ms)
+✔ R3: concurrent reconnects coalesce; reconnect presents the CURRENT (refreshed) token (1.1625ms)
+✔ R3: after handoff the old feed is ignored and readers are reconciled with the new complete set (0.549042ms)
+✔ R1: a reader resolving while leave is still retiring the publisher is closed and never fed (0.416666ms)
+✔ R3: an old-feed event whose reader is still deriving at handoff is never applied (0.419208ms)
+✔ R3: the reader connector follows the current connection's input (0.355125ms)
+✔ R3: reconnect is refused before a successful join (0.062042ms)
+✔ own and removed labels are never read as remotes; concurrent events build one reader per label (0.310583ms)
+✔ R9: a dial error whose name carries a secret and URL is logged only as a fixed code (0.1995ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 120.431708
+
+=== bridge ===
+bun test v1.3.14 (0d9b296a)
+
+session-close.pinned.test.ts:
+https://localhost:443 negotiated ALPN: moq-lite-06
+announced: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d
+announce: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d
+announce: broadcast= active=true instance=01a24c8d-ac9b-77e7-a01f-69d98f483b2d
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d active=true instance=e85ecc20423c1d13da52db2d7ec0ba18
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=EJHaG-iFb76odmD7YyXOV5bLU5bTQkQaeMaOipqF0U8sXA3r7ewEk1t0Sms
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=EJHaG-iFb76odmD7YyXOV5bLU5bTQkQaeMaOipqF0U8sXA3r7ewEk1t0Sms
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=EJHaG-iFb76odmD7YyXOV5bLU5bTQkQaeMaOipqF0U8sXA3r7ewEk1t0Sms
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=EJHaG-iFb76odmD7YyXOV5bLU5bTQkQaeMaOipqF0U8sXA3r7ewEk1t0Sms
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=sJa3VmtowoWhC8wsmpj8k2yq-MReB0QKonz6FlVwNSTwmMgOfR34E2w2e-I
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=sJa3VmtowoWhC8wsmpj8k2yq-MReB0QKonz6FlVwNSTwmMgOfR34E2w2e-I
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=sJa3VmtowoWhC8wsmpj8k2yq-MReB0QKonz6FlVwNSTwmMgOfR34E2w2e-I
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=sJa3VmtowoWhC8wsmpj8k2yq-MReB0QKonz6FlVwNSTwmMgOfR34E2w2e-I
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=KV8o6uIn6fhjn3gQjkVj8tsXbmd7x3GzX26rVH9E_kzTvn1PxdXPm4pxPKU
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=KV8o6uIn6fhjn3gQjkVj8tsXbmd7x3GzX26rVH9E_kzTvn1PxdXPm4pxPKU
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=KV8o6uIn6fhjn3gQjkVj8tsXbmd7x3GzX26rVH9E_kzTvn1PxdXPm4pxPKU
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=KV8o6uIn6fhjn3gQjkVj8tsXbmd7x3GzX26rVH9E_kzTvn1PxdXPm4pxPKU
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=EJHaG-iFb76odmD7YyXOV5bLU5bTQkQaeMaOipqF0U8sXA3r7ewEk1t0Sms error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=sJa3VmtowoWhC8wsmpj8k2yq-MReB0QKonz6FlVwNSTwmMgOfR34E2w2e-I error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=KV8o6uIn6fhjn3gQjkVj8tsXbmd7x3GzX26rVH9E_kzTvn1PxdXPm4pxPKU error=session closed
+subscribe error: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=EJHaG-iFb76odmD7YyXOV5bLU5bTQkQaeMaOipqF0U8sXA3r7ewEk1t0Sms error=remote error: 0
+subscribe error: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=sJa3VmtowoWhC8wsmpj8k2yq-MReB0QKonz6FlVwNSTwmMgOfR34E2w2e-I error=remote error: 0
+subscribe error: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-ac9b-77e7-a01f-69d98f483b2d track=KV8o6uIn6fhjn3gQjkVj8tsXbmd7x3GzX26rVH9E_kzTvn1PxdXPm4pxPKU error=remote error: 0
+(pass) S1 lite06 close is one instance end, no track charges (manifest delayed=false) [290.77ms]
+https://localhost:443 negotiated ALPN: moq-lite-06
+announced: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0
+announce: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0
+announce: broadcast= active=true instance=01a24c8d-adb6-720e-b153-5cbd6e3a8cb0
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 active=true instance=10c4cc5d94ae4d9f71c780b2fc1da8e0
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=W-7GPQ9b1n8I7xXmLMnMzTtyaLgfmHqPyn3zZ5sWTypGUlAPQAHoiBKQtHU
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=W-7GPQ9b1n8I7xXmLMnMzTtyaLgfmHqPyn3zZ5sWTypGUlAPQAHoiBKQtHU
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=W-7GPQ9b1n8I7xXmLMnMzTtyaLgfmHqPyn3zZ5sWTypGUlAPQAHoiBKQtHU
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=W-7GPQ9b1n8I7xXmLMnMzTtyaLgfmHqPyn3zZ5sWTypGUlAPQAHoiBKQtHU
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=3Vzwy41DnK71SQ5tp6Zo6RZVeA8giIsY85TFthMpIuPaYHJJO7kTY7gIOEM
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=3Vzwy41DnK71SQ5tp6Zo6RZVeA8giIsY85TFthMpIuPaYHJJO7kTY7gIOEM
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=3Vzwy41DnK71SQ5tp6Zo6RZVeA8giIsY85TFthMpIuPaYHJJO7kTY7gIOEM
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=3Vzwy41DnK71SQ5tp6Zo6RZVeA8giIsY85TFthMpIuPaYHJJO7kTY7gIOEM
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=5S0ReT6XVQPRUupG-EMkaWUjF6PY4AwSj9x--8dlTx-pqhb2XyDNyqRsL4w
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=5S0ReT6XVQPRUupG-EMkaWUjF6PY4AwSj9x--8dlTx-pqhb2XyDNyqRsL4w
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=5S0ReT6XVQPRUupG-EMkaWUjF6PY4AwSj9x--8dlTx-pqhb2XyDNyqRsL4w
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=5S0ReT6XVQPRUupG-EMkaWUjF6PY4AwSj9x--8dlTx-pqhb2XyDNyqRsL4w
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=W-7GPQ9b1n8I7xXmLMnMzTtyaLgfmHqPyn3zZ5sWTypGUlAPQAHoiBKQtHU error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=3Vzwy41DnK71SQ5tp6Zo6RZVeA8giIsY85TFthMpIuPaYHJJO7kTY7gIOEM error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=5S0ReT6XVQPRUupG-EMkaWUjF6PY4AwSj9x--8dlTx-pqhb2XyDNyqRsL4w error=session closed
+subscribe error: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=W-7GPQ9b1n8I7xXmLMnMzTtyaLgfmHqPyn3zZ5sWTypGUlAPQAHoiBKQtHU error=remote error: 0
+subscribe error: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=3Vzwy41DnK71SQ5tp6Zo6RZVeA8giIsY85TFthMpIuPaYHJJO7kTY7gIOEM error=remote error: 0
+subscribe error: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c8d-adb6-720e-b153-5cbd6e3a8cb0 track=5S0ReT6XVQPRUupG-EMkaWUjF6PY4AwSj9x--8dlTx-pqhb2XyDNyqRsL4w error=remote error: 0
+(pass) S1 lite06 close is one instance end, no track charges (manifest delayed=true) [229.90ms]
+(pass) S2 open dispatch: session [64.52ms]
+(pass) S2 open dispatch: stream session-closed [55.23ms]
+(pass) S2 open dispatch: stream internal zero [14.95ms]
+(pass) S2 open dispatch: forged message [15.68ms]
+(pass) S2 open dispatch: authentication [16.83ms]
+(pass) S2 open dispatch: identity [16.65ms]
+(pass) S3 session recovery preserves an already-spent auth retry, generation, mark and held mirror [55.12ms]
+
+c2-review.pinned.test.ts:
+(pass) V5 (R5 inverse) no seal starts after retire, even for plaintext appended to an open group [157.43ms]
+(pass) V5b queued writes and a held seal: zero new seals after retire, held ciphertext never reaches the relay [135.64ms]
+(pass) V5c retire during start (no local broadcast yet) wakes start; nothing is routed; tasks settle [288.90ms]
+(pass) V3 (R3 inverse) parent close cancels owned tracks/groups and closes raw subscriptions [1.79ms]
+(pass) V3b close during an in-flight open: open rejects, its raw subscription is released [0.58ms]
+(pass) V6 (R6 inverse) probe timeout closes its subscriber; a late frame is never decrypted; close settles [44.15ms]
+(pass) V7 after DecryptBridge.close: no report, policy change or mirror write; owned tasks settled [475.32ms]
+(pass) V2 (R2 inverse) snapshot churn: C1 admits before allocation; state plateaus at caps [118.08ms]
+(pass) V8 probe generations: bounded, fail closed when full, never rebound (Q4 inverse) [2985.79ms]
+(pass) V9 publisher: lifetime name cap before allocation; one pump per name; bounded copies [3398.01ms]
+(pass) V4 (R4 inverse) __proto__ is encoded and round-trips [0.25ms]
+(pass) W1 acceptance releases only below-mark generations; those epochs are never probed again [6444.80ms]
+(pass) W2 (Q3 inverse) parking keeps the actual mirror: the same mirror group continues after re-listing [48.68ms]
+(pass) W2b park/re-add with failures: failures stay charged to C1; reopens are rate-bounded per epoch [290.64ms]
+(pass) W3 (Q1 inverse) uncancellable connector: one outstanding call, no task growth, close settles, late remotes closed [99.18ms]
+(pass) W3b cancellable connector: deadline and close while connecting release the Following [35.46ms]
+(pass) W4 (Q2 inverse) manifest refreshes coalesce behind a held seal; retire clears the pending write [149.69ms]
+(pass) W4b media copies (active + draining) stay bounded behind a held seal [385.31ms]
+W5 max copies 32, max tasks 35
+(pass) W5 (P1 inverse) track replacement behind a held seal: unsettled copies stay at the cap across pumps [3090.37ms]
+(pass) W5b retire while replaced copies are still draining: no new seal, all permits and tasks settle [365.27ms]
+
+ 29 pass
+ 0 fail
+Ran 29 tests across 2 files. [19.34s]
+
+=== artifact ===
+Traceback (most recent call last):
+  File "/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/check-page.py", line 129, in <module>
+    main(sys.argv[1:])
+  File "/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/check-page.py", line 118, in main
+    repo = argv[argv.index("--repo") + 1]
+                ^^^^^^^^^^^^^^^^^^^^
+ValueError: '--repo' is not in list
+
+Execution corrections: initial pin probe accidentally read builder-updated workspace and failed on missing receive callback; rerun above on f5b0c7f9 passed. Initial Bun invocation used filter paths from repository root and selected untracked dorje mirror tests: 29 pass, 2 module-resolution failures; corrected explicit ./ files inside archived clients/call-crypto passed 29/29. A subsequent wrong-cwd explicit invocation found no tests. Initial archive command ran outside git and initial check-page invocation omitted required directory; both corrected. These are harness errors, not checkpoint product regressions. Artifact result is current live checkout, not the archived source hash; checkpoint stale failure is independently preserved in committed fullrun/page-build.log.
+
+Artifact invocation also required --repo; final corrected invocation (exit 1):
+check-page: STALE page: built from sources 93acb460f0b3924264ea16ff86183314e239c19af14d11813b3cb02318e5c2a5, current 208f94b37e4124ea0ed04c1a6a6cdb6e7ffbd1830218c863efaba70f69342527; rebuild with scripts/build-page.sh
