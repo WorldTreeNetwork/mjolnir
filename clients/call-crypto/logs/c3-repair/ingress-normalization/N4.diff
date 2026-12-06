@@ -1,0 +1,11 @@
+--- a/lib/mjolnir/call_ingress/plug.ex
++++ b/lib/mjolnir/call_ingress/plug.ex
+@@ -42,7 +42,7 @@
+     cond do
+       framed_body?(conn) or upgrade?(conn) -> CallOriginPlug.deny(conn, close: true)
+       authority?(conn, host, port) -> CallOriginPlug.serve(conn)
+-      true -> CallOriginPlug.deny(conn)
++      true -> CallOriginPlug.deny(conn, close: true)
+     end
+   end
+ 

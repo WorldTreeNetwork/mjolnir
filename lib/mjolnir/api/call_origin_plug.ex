@@ -9,8 +9,9 @@ defmodule Mjolnir.API.CallOriginPlug do
       (`MJOLNIR_CALL_ORIGIN`) and must equal the request's origin EXACTLY:
       scheme, host and port (an omitted port is the scheme default, never a
       wildcard). The request origin is built from connection facts only:
-        - authority: the single raw `Host` header, canonical, and equal to the
-          adapter's `conn.host` (so an absolute-form target cannot disagree);
+        - authority: the single parser-delivered `Host` header, canonical, whose
+          hostname equals the adapter's `conn.host` (an absolute-form target cannot
+          name another host; its port and spelling are not compared here);
         - scheme: the connection's own scheme (direct TLS, or explicit local
           http). `X-Forwarded-Proto` is never trusted: a request from a configured
           ingress peer (`MJOLNIR_CALL_INGRESS_PEERS`) is denied on the call host
@@ -18,7 +19,9 @@ defmodule Mjolnir.API.CallOriginPlug do
       `Forwarded`, `X-Forwarded-*` are never read.
       See `docs/runbooks/call-page-ingress.md`.
     * On the call host EVERY request halts here. Only `GET`/`HEAD` with an empty
-      query and no upgrade, on the raw (undecoded) paths `/call`, `/call/`
+      adapter query and no upgrade, on the adapter's undecoded `request_path`
+      (the parser has already dropped any fragment and collapsed an empty `?`;
+      no decoding or dot-segment normalization) of exactly `/call`, `/call/`
       (the same shell, no redirect) and `/call/assets/<build-id>/<name>` for a
       manifested name, are served. Everything else is 404 with no detail.
     * On any other host — or when no call origin is configured — call paths

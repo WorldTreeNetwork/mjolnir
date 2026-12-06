@@ -1,0 +1,476 @@
+Compiling 1 file (.ex)
+    warning: the following clause will never match:
+
+        :absent ->
+
+    because it attempts to match on the result of:
+
+        parse_params(identity)
+
+    which has type:
+
+        dynamic(
+          {:error, term()} or
+            {:ok,
+             %{auth_tag: nil or binary(), env: term(), private_key_nsec: binary(), relay_url: binary()}}
+        )
+
+    type warning found at:
+    \x{2502}
+ 78 \x{2502}       :absent ->
+    \x{2502}       ~~~~~~~~~~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/identity.ex:78: Mjolnir.Identity.put/2
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic({:error, :invalid_delegation or :invalid_keypair or :keypair_mismatch or :wrong_edge_xid})
+
+     type warning found at:
+     \x{2502}
+ 125 \x{2502}       false -> {:error, :invalid_delegation}
+     \x{2502}       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/auth/edge_keys.ex:125: Mjolnir.Auth.EdgeKeys.delegate/4
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic(
+           {:error,
+            :delegation_outside_validity or :invalid_delegation or :invalid_delegation_signature or
+              :invalid_identity_public or :missing_pin or :pin_mismatch or :wrong_edge_xid}
+         )
+
+     type warning found at:
+     \x{2502}
+ 145 \x{2502}       false -> {:error, :invalid_delegation}
+     \x{2502}       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/auth/edge_keys.ex:145: Mjolnir.Auth.EdgeKeys.verify_delegation/4
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic(
+           ({:error, :bad_permissions} and
+              not {:ok,
+               %{
+                 current_kid: term(),
+                 current_private: binary(),
+                 delegations: term(),
+                 edge_xid: term(),
+                 restore_ids: term(),
+                 stable_public: binary(),
+                 supersessions: term()
+               }} and not {:error, :legacy_edge_pin} and not {:error, :unsafe_auth_path} and
+              not {:ok, term()} and not {:error, :enoent}) or
+             ({:error, :invalid_supersession} and not {:ok, term()} and
+                not {:ok, %{exp_now: integer(), kid: binary(), next_kid: binary(), signature: term()}}) or
+             ({:error, :legacy_edge_pin} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }} and not {:error, :enoent}) or
+             ({:error, :invalid_keypair or :keypair_mismatch} and not {:ok, term()} and
+                not {:ok, %{exp_now: integer(), kid: binary(), next_kid: binary(), signature: term()}}) or
+             ({:error, :invalid_operational_state} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }}) or
+             ({:error, :missing_operational_state} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }}) or
+             ({:error, :stable_private_unavailable} and
+                not {:ok, %{..., ed25519_public: term()} or binary()}) or
+             ({:error, :unsafe_auth_path} and not {:ok, binary()}) or
+             ({:error, :invalid_delegation or :invalid_keypair or :keypair_mismatch or :wrong_edge_xid} and
+                not {:ok,
+                 %{
+                   edge_xid: term(),
+                   exp: term(),
+                   kid: term(),
+                   nbf: float() or integer(),
+                   no_onward: term(),
+                   op_public: term(),
+                   purposes: term(),
+                   signature: term()
+                 }}) or ({:error, term()} and not {:error, :bad_permissions or :enoent}) or
+             {:error, term()}
+         )
+
+     type warning found at:
+     \x{2502}
+ 320 \x{2502}       false -> {:error, :rotation_failed}
+     \x{2502}       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/auth/edge_keys.ex:320: Mjolnir.Auth.EdgeKeys.rotate/1
+
+    warning: the following clause is redundant:
+
+        {:error, reason} ->
+
+    previous clauses have already matched on the following types:
+
+        {term(), term()}
+
+    where "reason" was given the type:
+
+        # type: dynamic()
+        # from: lib/mjolnir/git_signing.ex
+        {:error, reason}
+
+    type warning found at:
+    \x{2502}
+ 62 \x{2502}       {:error, reason} ->
+    \x{2502}                        ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/git_signing.ex:62:24: Mjolnir.GitSigning.generate/0
+
+      warning: comparison between distinct types found:
+
+          result == {:error, :peer_key_refused}
+
+      given types:
+
+          dynamic(not {:error, :peer_key_refused}) == {:error, :peer_key_refused}
+
+      where "result" was given the types:
+
+          # type: dynamic()
+          # from: lib/mjolnir/vm.ex
+          {result, nil}
+
+          # type: dynamic(not {:error, :peer_key_refused})
+          # from: lib/mjolnir/vm.ex
+          {result, nil}
+
+      While Elixir can compare across all types, you are comparing across types which are always disjoint, and the result is either always true or always false
+
+      type warning found at:
+      \x{2502}
+ 1729 \x{2502}         result == {:error, :peer_key_refused}
+      \x{2502}                ~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:1729:16: Mjolnir.VM.handle_call/3
+
+      warning: this clause of defp cid_or_nil/1 is never used (or it will always fail/warn when invoked)
+      \x{2502}
+ 2601 \x{2502}   defp cid_or_nil(_), do: nil
+      \x{2502}        ~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:2601:8: Mjolnir.VM.cid_or_nil/1
+
+      warning: the following clause will never match:
+
+          :skipped ->
+
+      because it attempts to match on the result of:
+
+          maybe_configure_identity(state, probe, vsock_path, state.id, api_url, locators)
+
+      which has type:
+
+          dynamic(:ok or {:error, term()})
+
+      type warning found at:
+      \x{2502}
+ 2891 \x{2502}         :skipped -> Logger.info("VM identity present, skipped for VM #{state.id}")
+      \x{2502}         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:2891: Mjolnir.VM.complete_guest_setup/1
+
+      warning: this clause of defp maybe_unlock_secrets/2 is never used (or it will always fail/warn when invoked)
+      \x{2502}
+ 3911 \x{2502}   defp maybe_unlock_secrets(_state, _vsock_path), do: :skipped
+      \x{2502}        ~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:3911:8: Mjolnir.VM.maybe_unlock_secrets/2
+
+     warning: the variable "i" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     \x{2502}
+ 112 \x{2502}     <<_::binary-size(i), byte, _::binary>> = bin
+     \x{2502}                      ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/sites/wrap_shape.ex:112:22: Mjolnir.Sites.WrapShape.header/2
+
+     warning: the variable "n" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     \x{2502}
+ 129 \x{2502}     <<arg::unsigned-big-integer-size(n * 8)>> = binary_part(bin, i, n)
+     \x{2502}                                      ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/sites/wrap_shape.ex:129:38: Mjolnir.Sites.WrapShape.read_be/4
+
+    warning: unused require Logger
+    \x{2502}
+ 19 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/health/iroh_connection.ex:19:3
+
+    warning: unused require Logger
+    \x{2502}
+ 11 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/api/adopt.ex:11:3
+
+     warning: the following clause will never match:
+
+         {:error, _} = err ->
+
+     it is expected to match on type:
+
+         dynamic(:error)
+
+     type warning found at:
+     \x{2502}
+ 668 \x{2502}       {:error, _} = err -> err
+     \x{2502}                   ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/secret_store.ex:668:19: Mjolnir.SecretStore.verify_identity_bootstrap/2
+
+    warning: unused require Logger
+    \x{2502}
+ 14 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/health/vsock_connection.ex:14:3
+
+    warning: unused require Logger
+    \x{2502}
+ 26 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/entropy/probe.ex:26:3
+
+    warning: unused require Logger
+    \x{2502}
+ 20 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/secrets/quiesce.ex:20:3
+
+    warning: unused require Logger
+    \x{2502}
+ 50 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/sites/storage/recrypt.ex:50:3
+
+    warning: this clause of defp validate_ident/1 is never used (or it will always fail/warn when invoked)
+    \x{2502}
+ 92 \x{2502}   defp validate_ident(s), do: {:error, {:invalid_ident, s}}
+    \x{2502}        ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/postgres/tenants.ex:92:8: Mjolnir.Postgres.Tenants.validate_ident/1
+
+    warning: the variable "length" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+    \x{2502}
+ 53 \x{2502}     <<payload::binary-size(length), remaining::binary>> = rest
+    \x{2502}                            ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/vsock/protocol.ex:53:28: Mjolnir.Vsock.Protocol.decode_frame/1
+
+    warning: unused require Logger
+    \x{2502}
+ 37 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/api/domains.ex:37:3
+
+    warning: unused require Logger
+    \x{2502}
+ 10 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/runner/config_writer.ex:10:3
+
+     warning: the variable "nbytes" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     \x{2502}
+ 337 \x{2502}       <<bytes::binary-size(nbytes), _rest::bitstring>> = bits
+     \x{2502}                            ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/gateway/classify.ex:337:28: Mjolnir.Gateway.Classify.z32_node?/1
+
+Running ExUnit with seed: 562770, max_cases: 20
+Excluding tags: [:integration, :e2e, :chaos, :destructive, :requires_ots, :postgres, :recrypt_storage, :needs_getent, :needs_btrfs]
+
+     warning: the variable "len" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     \x{2502}
+ 122 \x{2502}         <<body::binary-size(len), tail::binary>> = rest
+     \x{2502}                             ~
+     \x{2502}
+     \x{2514}\x{2500} test/mjolnir/call_ingress_test.exs:122:29: Mjolnir.CallIngressTest.parse/2
+
+......
+
+  1) test the same four requests pipelined in ONE write answer in order (Mjolnir.CallIngressTest)
+     test/mjolnir/call_ingress_test.exs:183
+     Assertion with == failed
+     code:  assert statuses(resps) == [200, 404, 404, 200]
+     left:  [200, 404, 404, :closed]
+     right: [200, 404, 404, 200]
+     stacktrace:
+       test/mjolnir/call_ingress_test.exs:187: (test)
+
+...
+
+  2) test amendment limits: target normalization, Host parsing, no path canonicalizer (Mjolnir.CallIngressTest)
+     test/mjolnir/call_ingress_test.exs:529
+     first "GET /call HTTP/1.1\r\nhost: call.example.test:\r\n\r\n"
+     code: for {data, code} <- cases,
+     stacktrace:
+       test/mjolnir/call_ingress_test.exs:464: Mjolnir.CallIngressTest.check/5
+       test/mjolnir/call_ingress_test.exs:572: anonymous fn/5 in Mjolnir.CallIngressTest."test amendment limits: target normalization, Host parsing, no path canonicalizer"/1
+       (elixir 1.20.4) lib/enum.ex:2622: Enum."-reduce/3-lists^foldl/2-0-"/3
+       test/mjolnir/call_ingress_test.exs:571: (test)
+
+
+
+  3) test forwarded headers have no authority on first or later requests (Mjolnir.CallIngressTest)
+     test/mjolnir/call_ingress_test.exs:324
+     Assertion with == failed
+     code:  assert statuses(resps) == [200, 404, 200]
+     left:  [200, 404, :closed]
+     right: [200, 404, 200]
+     stacktrace:
+       test/mjolnir/call_ingress_test.exs:347: (test)
+
+
+
+  4) test amendment core matrix, public port 443: first, later and pipelined (Mjolnir.CallIngressTest)
+     test/mjolnir/call_ingress_test.exs:505
+     first call.example.test http://call.example.test:443/call
+     code: for {^public, suffix, row} <- @matrix, {col, code} <- row do
+     stacktrace:
+       test/mjolnir/call_ingress_test.exs:464: Mjolnir.CallIngressTest.check/5
+       (elixir 1.20.4) lib/enum.ex:1725: Enum."-map/2-lists^map/1-1-"/2
+       test/mjolnir/call_ingress_test.exs:522: anonymous fn/6 in Mjolnir.CallIngressTest."test amendment core matrix, public port 443: first, later and pipelined"/1
+       (elixir 1.20.4) lib/enum.ex:2622: Enum."-reduce/3-lists^foldl/2-0-"/3
+       test/mjolnir/call_ingress_test.exs:514: (test)
+
+..
+11:42:28.255 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:42:28.256 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:42:28.257 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:42:28.257 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:42:28.257 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:42:28.257 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:42:28.257 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+11:42:28.258 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+11:42:28.258 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+
+  5) test amendment: raw Host failures never serve, first, later or pipelined (Mjolnir.CallIngressTest)
+     test/mjolnir/call_ingress_test.exs:631
+     first "GET /call HTTP/1.1\r\nhost: \r\n\r\n"
+     code: for {data, code} <- [
+     stacktrace:
+       test/mjolnir/call_ingress_test.exs:464: Mjolnir.CallIngressTest.check/5
+       test/mjolnir/call_ingress_test.exs:650: anonymous fn/5 in Mjolnir.CallIngressTest."test amendment: raw Host failures never serve, first, later or pipelined"/1
+       (elixir 1.20.4) lib/enum.ex:2622: Enum."-reduce/3-lists^foldl/2-0-"/3
+       test/mjolnir/call_ingress_test.exs:638: (test)
+
+.....
+11:42:28.305 [error] GenServer #PID<0.1442.0> terminating
+** (stop) killed
+Process Label: {:thousand_island, :acceptor_pool_supervisor, {0, Bandit.DelegatingHandler}}
+Last message: {:EXIT, #PID<0.1440.0>, :killed}
+
+11:42:28.305 [error] GenServer #PID<0.1455.0> terminating
+** (stop) exited in: GenServer.stop(#PID<0.1441.0>, :normal, :infinity)
+    ** (EXIT) no process: the process is not alive or there's no process currently associated with the given name, possibly because its application isn't started
+    (elixir 1.20.4) lib/gen_server.ex:1144: GenServer.stop/3
+    (stdlib 8.1) gen_server.erl:2482: :gen_server.try_terminate/3
+    (stdlib 8.1) gen_server.erl:2733: :gen_server.terminate/9
+    (stdlib 8.1) proc_lib.erl:333: :proc_lib.init_p_do_apply/3
+Process Label: {:thousand_island, :shutdown_listener, {0, Bandit.DelegatingHandler}}
+Last message: {:EXIT, #PID<0.1440.0>, :killed}
+.
+11:42:28.315 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+11:42:28.315 [error] ** (Bandit.HTTPError) Header contains invalid port
+...
+
+  6) test keep-alive: shell 200, call-host /api/vms 404, wrong host 404, spoofed proto 200 \x{2014} in order (Mjolnir.CallIngressTest)
+     test/mjolnir/call_ingress_test.exs:168
+     ** (MatchError) no match of right hand side value:
+
+         {:error, :closed}
+
+     code: resps = Enum.flat_map(four(), &exchange(s, &1, ["GET"]))
+     stacktrace:
+       test/mjolnir/call_ingress_test.exs:82: Mjolnir.CallIngressTest.exchange/3
+       (elixir 1.20.4) lib/enum.ex:4594: Enum.flat_map_list/2
+       (elixir 1.20.4) lib/enum.ex:4597: Enum.flat_map_list/2
+       test/mjolnir/call_ingress_test.exs:172: (test)
+
+..
+11:42:28.376 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:42:28.377 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:42:28.377 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+11:42:28.377 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+11:42:28.377 [error] ** (Bandit.HTTPError) Header contains invalid host
+.........
+
+  7) test amendment core matrix, public port 8443: first, later and pipelined (Mjolnir.CallIngressTest)
+     test/mjolnir/call_ingress_test.exs:505
+     first call.example.test /call
+     code: for {^public, suffix, row} <- @matrix, {col, code} <- row do
+     stacktrace:
+       test/mjolnir/call_ingress_test.exs:464: Mjolnir.CallIngressTest.check/5
+       (elixir 1.20.4) lib/enum.ex:1725: Enum."-map/2-lists^map/1-1-"/2
+       test/mjolnir/call_ingress_test.exs:522: anonymous fn/6 in Mjolnir.CallIngressTest."test amendment core matrix, public port 8443: first, later and pipelined"/1
+       (elixir 1.20.4) lib/enum.ex:2622: Enum."-reduce/3-lists^foldl/2-0-"/3
+       test/mjolnir/call_ingress_test.exs:514: (test)
+
+..
+Finished in 0.8 seconds (0.00s async, 0.8s sync)
+
+Result: 33/40 passed
+Failed: 7 tests
+rc=2

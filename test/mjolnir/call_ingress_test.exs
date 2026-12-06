@@ -426,6 +426,262 @@ defmodule Mjolnir.CallIngressTest do
     assert denied?(r)
   end
 
+  # ── finite target-normalization amendment (advise d7482373 on amendment 3dd152c3) ──────────
+  #
+  # The authority is the single parser-delivered Host field (Bandit lowercases header names and
+  # trims field whitespace; CallPage lowercases the DNS name) resolved against the configured
+  # public origin, default 443; AND the adapter's hostname (case-insensitive) and numeric port
+  # must agree with that Host using the parser default 80. The raw request-target is NOT matched
+  # byte for byte: Bandit has already dropped the fragment, collapsed an empty query, and read
+  # the target port numerically (empty = absent, leading zeros skipped). Every case below runs
+  # FIRST on a fresh connection, LATER on a keep-alive connection after a served shell, and
+  # PIPELINED between two shell requests in one write.
+
+  defp good(443), do: req("GET", "/call", @host)
+  defp good(port), do: req("GET", "/call", "#{@host}:#{port}")
+
+  defp three(path, port, data, method \\ "GET") do
+    first = exchange(open(path), data, [method])
+    s = open(path)
+    later = exchange(s, good(port), ["GET"]) ++ exchange(s, data, [method])
+    piped = exchange(open(path), good(port) <> data <> good(port), ["GET", method, "GET"])
+    %{first: first, later: later, piped: piped}
+  end
+
+  # The surrounding shell GETs are always the served shell, whatever the case under test.
+  defp warm?(%{status: 200, body: b}, shell), do: b == shell
+  defp warm?(_, _), do: false
+
+  defp no_date(r), do: Enum.reject(r.headers, &match?({"date", _}, &1))
+
+  # 200: byte-identical body and every header (date aside) equal to the origin-form baseline.
+  # 404: the fixed deny WITHOUT close, so the connection carries on. 400: Bandit's bounded parser
+  # error, which closes, after every response buffered ahead of it was delivered whole.
+  defp check(%{first: f, later: l, piped: p}, code, base, label, shell) do
+    [rf] = f
+    [g, rl] = l
+    assert warm?(g, shell), "later warm-up #{label}"
+    one(rf, code, base, "first #{label}")
+    one(rl, code, base, "later #{label}")
+
+    case {code, p} do
+      {400, [g1, rp | rest]} ->
+        assert warm?(g1, shell), "piped head #{label}"
+        one(rp, 400, base, "piped #{label}")
+        assert rest in [[], [:closed]], "piped tail dispatched after 400: #{label}"
+
+      {_, [g1, rp, g2]} ->
+        assert warm?(g1, shell), "piped head #{label}"
+        one(rp, code, base, "piped #{label}")
+        assert warm?(g2, shell), "piped tail #{label}"
+    end
+  end
+
+  defp one(r, 200, base, label) do
+    assert %{status: 200} = r, label
+    assert r.body == if(r.method == "HEAD", do: "", else: base.body), label
+    assert no_date(r) == no_date(base), label
+  end
+
+  defp one(r, 404, _base, label) do
+    assert denied?(r), "#{label}: #{inspect(r)}"
+    refute header(r, "connection") == "close", label
+  end
+
+  defp one(r, 400, _base, label), do: assert(%{status: 400} = r, "#{label}: #{inspect(r)}")
+
+  # Exact core matrix of advise d7482373 (GET /call; absolute columns for BOTH http and https).
+  @matrix [
+    {443, "", [origin: 200, omitted: 200, p80: 200, p443: 404, p8443: 404]},
+    {443, ":443", [origin: 200, omitted: 404, p80: 404, p443: 200, p8443: 404]},
+    {443, ":8443", [origin: 404, omitted: 404, p80: 404, p443: 404, p8443: 404]},
+    {8443, "", [origin: 404, omitted: 404, p80: 404, p443: 404, p8443: 404]},
+    {8443, ":443", [origin: 404, omitted: 404, p80: 404, p443: 404, p8443: 404]},
+    {8443, ":8443", [origin: 200, omitted: 404, p80: 404, p443: 404, p8443: 200]}
+  ]
+  @col %{omitted: "", p80: ":80", p443: ":443", p8443: ":8443"}
+
+  for public <- [443, 8443] do
+    test "amendment core matrix, public port #{public}: first, later and pipelined", %{
+      cfg: cfg,
+      shell: shell
+    } do
+      public = unquote(public)
+      start!(%{cfg | port: public})
+      [base] = exchange(open(cfg.path), good(public), ["GET"])
+      assert base.status == 200
+
+      for {^public, suffix, row} <- @matrix, {col, code} <- row do
+        host = @host <> suffix
+
+        targets =
+          if col == :origin,
+            do: ["/call"],
+            else: for(sch <- ["http", "https"], do: "#{sch}://#{@host}#{@col[col]}/call")
+
+        for t <- targets do
+          check(three(cfg.path, public, req("GET", t, host)), code, base, "#{host} #{t}", shell)
+        end
+      end
+    end
+  end
+
+  test "amendment limits: target normalization, Host parsing, no path canonicalizer", %{
+    cfg: cfg,
+    shell: shell
+  } do
+    start!(cfg)
+    [base] = exchange(open(cfg.path), good(443), ["GET"])
+    raw = fn target, lines -> "GET #{target} HTTP/1.1\r\n#{Enum.map(lines, &"#{&1}\r\n")}\r\n" end
+
+    cases = [
+      # 1. target port spelling is lost (Host keeps the canonical decimal grammar)
+      {req("GET", "http://#{@host}:/call", @host), 200},
+      {req("GET", "https://#{@host}:00080/call", @host), 200},
+      {req("GET", "https://#{@host}:00443/call", "#{@host}:443"), 200},
+      {req("GET", "/call", "#{@host}:"), 404},
+      {req("GET", "/call", "#{@host}:0443"), 404},
+      {req("GET", "http://#{@host}:4294967376/call", @host), 400},
+      {req("GET", "http://#{@host}:-1/call", @host), 400},
+      # 2. fragment stripped, empty query collapsed; a nonempty query survives and is denied
+      {req("GET", "/call#ignored?x=1", @host), 200},
+      {req("GET", "/call?", @host), 200},
+      {req("GET", "http://#{@host}/call#ignored", @host), 200},
+      {req("GET", "/call?x=1#ignored", @host), 404},
+      {req("GET", "/call?x=1", @host), 404},
+      # 3. case and header parsing: target hostname/scheme case, Host name case, OWS, value case
+      {req("GET", "https://CALL.EXAMPLE.TEST/call", @host), 200},
+      {req("GET", "HTTPS://#{@host}/call", @host), 200},
+      {raw.("/call", ["HOST: #{@host}"]), 200},
+      {raw.("/call", ["host: \t #{@host} \t"]), 200},
+      {raw.("/call", ["host: CALL.Example.TEST"]), 200},
+      # conflicting normalized hostname is denied even with a valid Host
+      {req("GET", "http://evil.example.test/call", @host), 404},
+      {req("GET", "http://x.#{@host}/call", @host), 404},
+      {req("GET", "http://#{@host}.:80/call", @host), 404},
+      # 4. no path canonicalizer; userinfo and other schemes are parser errors
+      {req("GET", "/%63all", @host), 404},
+      {req("GET", "/call/../call", @host), 404},
+      {req("GET", "//call", @host), 404},
+      {req("GET", "/api/vms", @host), 404},
+      {req("GET", "ftp://#{@host}/call", @host), 400},
+      {req("GET", "http://user@#{@host}/call", @host), 400}
+    ]
+
+    for {data, code} <- cases,
+        do: check(three(cfg.path, 443, data), code, base, inspect(data), shell)
+  end
+
+  test "amendment: HTTP/1.0 keeps the single-Host rule", %{cfg: cfg, shell: shell} do
+    start!(cfg)
+    s = open(cfg.path)
+
+    assert [%{status: 200, body: ^shell}] =
+             exchange(s, "GET /call HTTP/1.0\r\nhost: #{@host}\r\n\r\n", ["GET"])
+
+    s = open(cfg.path)
+    assert [r] = exchange(s, "GET /call HTTP/1.0\r\n\r\n", ["GET"])
+    assert denied?(r)
+  end
+
+  test "amendment: accepted aliases reach assets and HEAD with identical headers", %{
+    cfg: cfg,
+    shell: shell
+  } do
+    start!(cfg)
+    b = Fixture.build()
+    asset = "/call/assets/#{b}/boot.js"
+    s = open(cfg.path)
+
+    [shell_get, shell_head, asset_get, asset_head] =
+      exchange(
+        s,
+        good(443) <>
+          req("HEAD", "/call", @host) <>
+          req("GET", asset, @host) <>
+          req("HEAD", asset, @host),
+        ["GET", "HEAD", "GET", "HEAD"]
+      )
+
+    assert no_date(shell_head) == no_date(shell_get)
+    assert no_date(asset_head) == no_date(asset_get)
+
+    for {path, get, head} <- [{"/call", shell_get, shell_head}, {asset, asset_get, asset_head}],
+        alias_target <- [
+          "http://#{@host}#{path}",
+          "https://#{@host}:80#{path}",
+          "http://#{@host}:#{path}",
+          "https://#{@host}:00080#{path}",
+          "HTTPS://CALL.EXAMPLE.TEST#{path}",
+          "#{path}?",
+          "#{path}#frag"
+        ] do
+      check(three(cfg.path, 443, req("GET", alias_target, @host)), 200, get, alias_target, shell)
+
+      check(
+        three(cfg.path, 443, req("HEAD", alias_target, @host), "HEAD"),
+        200,
+        head,
+        "HEAD " <> alias_target,
+        shell
+      )
+    end
+  end
+
+  test "amendment: raw Host failures never serve, first, later or pipelined", %{
+    cfg: cfg,
+    shell: shell
+  } do
+    start!(cfg)
+    [base] = exchange(open(cfg.path), good(443), ["GET"])
+
+    for {data, code} <- [
+          {req("GET", "/call", [@host, @host]), 400},
+          {req("GET", "/call", [@host, "api.example.test"]), 400},
+          {req("GET", "/call", nil), 400},
+          {req("GET", "/call", ""), 404},
+          {req("GET", "/call", "call example"), 400},
+          {req("GET", "/call", "user@#{@host}"), 400},
+          {req("GET", "/call", "#{@host}:0"), 404},
+          {req("GET", "/call", "#{@host}:65536"), 400},
+          {req("GET", "/call", "#{@host}."), 404},
+          {req("GET", "/call", "[::1]"), 404}
+        ] do
+      check(three(cfg.path, 443, data), code, base, inspect(data), shell)
+    end
+  end
+
+  # Body/upgrade as a LATER or PIPELINED request: the served shell ahead of it arrives whole, the
+  # refused request gets the fixed 404 + close, and neither its body (which here is itself a
+  # request) nor the appended tail is ever dispatched.
+  for {name, extra, body} <- [
+        {"content-length smuggling a request", ["content-length: 40"],
+         "GET /api/vms HTTP/1.1\r\nhost: x.test\r\n\r\n"},
+        {"chunked", ["transfer-encoding: chunked"], "5\r\nhello\r\n0\r\n\r\n"},
+        {"upgrade", ["connection: upgrade", "upgrade: websocket"], ""}
+      ] do
+    test "amendment tails, #{name}: later and pipelined close without dispatch", %{
+      cfg: cfg,
+      shell: shell
+    } do
+      start!(cfg)
+      bad = req("GET", "/call", @host, unquote(extra)) <> unquote(body)
+      tail = req("GET", "/call", @host)
+
+      s = open(cfg.path)
+      assert [%{status: 200, body: ^shell}] = exchange(s, good(443), ["GET"])
+      assert [r] = exchange(s, bad <> tail, ["GET"])
+      assert denied?(r) and header(r, "connection") == "close"
+      assert closed?(s)
+
+      s = open(cfg.path)
+      assert [g, r] = exchange(s, good(443) <> bad <> tail, ["GET", "GET"])
+      assert g.status == 200 and g.body == shell
+      assert denied?(r) and header(r, "connection") == "close"
+      assert closed?(s)
+    end
+  end
+
   # ── configuration ──────────────────────────────────────────────────────────────────────
 
   describe "Config.load/1" do

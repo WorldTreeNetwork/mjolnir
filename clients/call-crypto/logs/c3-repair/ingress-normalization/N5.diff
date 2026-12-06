@@ -1,0 +1,11 @@
+--- a/lib/mjolnir/call_ingress/plug.ex
++++ b/lib/mjolnir/call_ingress/plug.ex
+@@ -65,7 +65,7 @@
+     with [raw] <- get_req_header(conn, "host"),
+          {:ok, ^host, stated} <- CallPage.parse_authority(raw) do
+       (stated || 443) == port and String.downcase(conn.host || "") == host and
+-        conn.port == (stated || 80)
++        conn.port == (stated || 443)
+     else
+       _ -> false
+     end

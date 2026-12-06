@@ -1,0 +1,11 @@
+--- a/lib/mjolnir/call_ingress/plug.ex
++++ b/lib/mjolnir/call_ingress/plug.ex
+@@ -64,7 +64,7 @@
+   def authority?(conn, host, port) do
+     with [raw] <- get_req_header(conn, "host"),
+          {:ok, ^host, stated} <- CallPage.parse_authority(raw) do
+-      (stated || 443) == port and String.downcase(conn.host || "") == host and
++      String.downcase(conn.host || "") == host and
+         conn.port == (stated || 80)
+     else
+       _ -> false

@@ -29,9 +29,11 @@ origin at all: no call route on any host.
 
 The request origin is built from connection facts:
 
-- **Authority.** The single raw `Host` header, canonical, port in 1..65535 or omitted (omitted =
-  the scheme default, never "any port"). It must equal the adapter's `conn.host`, so an
-  absolute-form request target cannot disagree with it. A second `Host` header is refused.
+- **Authority.** The single parser-delivered `Host` header, canonical, port in 1..65535 or
+  omitted (omitted = the scheme default, never "any port"). Its hostname must equal the
+  adapter's `conn.host`, so an absolute-form target cannot name another host; in this mode the
+  target's port and spelling are not compared (the P1 ingress below also checks the port). A
+  second `Host` header is refused.
 - **Scheme.** The connection's own scheme only: direct TLS, or explicit local http testing.
   `X-Forwarded-Proto` is never a scheme fact. A request whose TCP peer is listed in
   `MJOLNIR_CALL_INGRESS_PEERS` has no usable scheme and is denied on the call host: trusted-proxy
@@ -165,27 +167,64 @@ If the socket is set and any of these is invalid, startup fails. No TCP fallback
     start. A stale socket of the owner's is reclaimed only if its inode is unchanged.
   - Shutdown unlinks only the inode the listener sealed.
   - Recovery after a refusal: inspect the path, and remove it yourself only if nothing listens.
-- **Per request.**
-  - Exactly one canonical `Host`. It must name the configured host, with its port (omitted =
-    443) equal to the configured port.
-  - The adapter's host and port must agree with it, so an absolute-form target cannot override
-    either.
+- **Per request.** Two distinct checks, under the finite target-normalization amendment
+  (`openspec/changes/add-call-e2ee/reviews/2026-12-06-call-target-normalization-advise.md`,
+  accepted). It replaces P1's stricter "exact raw target" reading; it does not say the earlier
+  controller met that reading.
+  - **Host.** Exactly one `Host` field as the parser delivers it. Bandit lowercases header
+    names and trims surrounding whitespace, so this is not a check of raw wire octets. The value
+    must pass the canonical grammar (DNS name case-insensitive; no empty or zero-padded port),
+    name the configured host, and carry a port (omitted = 443) equal to the configured port.
+  - **Adapter agreement.** The adapter's hostname (case-insensitive) and numeric port must agree
+    with that `Host`, using the parser default 80. That default is never the external port.
+  - **Resource.** The exact adapter `request_path` (`/call`, `/call/` or a manifested asset)
+    with an empty adapter query. The raw request-target is not matched byte for byte.
   - `Forwarded` and `X-Forwarded-*` are never read.
   - A request with a nonzero `Content-Length`, any `Transfer-Encoding`, `Expect`, an upgrade or
     `CONNECT` gets the fixed 404 with `connection: close`. The body is not drained and the
     pipelined tail is not dispatched.
-  - Everything else is served by `CallOriginPlug.serve/1`, or gets the fixed deny.
-- **Residual.**
-  - An absolute-form target that repeats the `Host` authority with an explicit `:80` cannot be
-    told apart, through the Plug API, from an origin-form request. The `Host` header still
-    decides the external authority, and only the same public shell is reachable.
-  - Bandit parser errors (duplicate `Host`, port 0 or out of range) are Bandit's bounded `400`
-    and close, not the plug's deny headers.
+  - An authority conflict gets the fixed deny without `close`; the next request on the
+    connection is still answered.
+- **Core matrix** (GET `/call`; absolute columns hold for `http://` and `https://` targets alike;
+  the same result on a first, a later keep-alive and a pipelined request):
+
+  | Public port | `Host` | Origin form | Absolute, no port | Absolute `:80` | Absolute `:443` | Absolute `:8443` |
+  |---|---|---|---|---|---|---|
+  | 443 | bare | 200 | 200 | 200 | 404 | 404 |
+  | 443 | `:443` | 200 | 404 | 404 | 200 | 404 |
+  | 443 | `:8443` | 404 | 404 | 404 | 404 | 404 |
+  | 8443 | bare | 404 | 404 | 404 | 404 | 404 |
+  | 8443 | `:443` | 404 | 404 | 404 | 404 | 404 |
+  | 8443 | `:8443` | 200 | 404 | 404 | 404 | 200 |
+
+  So `https://host/call` with `Host: host:443` is refused while `http://host:443/call` with it
+  is served. Nothing here promises general absolute-form support or target-scheme enforcement.
+- **Normalization limits** (accepted, finite; each alias reaches only the same closed asset map):
+  - Target port spelling is lost: `host:` is absent and leading zeros are skipped
+    (`https://host:00080/call` is port 80). The `Host` field keeps the canonical grammar, so
+    `Host: host:` and `Host: host:0443` are denied. Negative or overflowing target ports are
+    parser `400`s, never a wrap to 80.
+  - The fragment is dropped and an empty query collapses: `/call#x?y=1`, `/call?` and
+    `http://host/call#x` serve the shell; `/call?x=1#y` keeps a query and is denied. The same
+    holds for asset paths. Clients must not put secrets in raw targets; no parser or log
+    redaction is promised.
+  - Target hostname and scheme case are ignored (`HTTPS://CALL.EXAMPLE.TEST/call`). A target
+    hostname that disagrees with `Host` is denied even when `Host` is valid.
+  - No path canonicalizer: `/%63all`, `/call/../call` and `//call` are denied.
+  - HTTP/1.0 is accepted under the same single-`Host` rule.
+- **Parser errors.** Bandit answers its own bounded `HTTP/1.0 400` and closes, without the plug's
+  deny headers: missing `Host` on HTTP/1.1, duplicate `Host`, `Host` with whitespace or
+  userinfo, `Host` port above 65535, userinfo or `ftp://` targets, negative or overflowing
+  target ports. Responses already buffered ahead of it on the connection are delivered whole.
 
 Evidence: `test/mjolnir/call_ingress_test.exs`. It runs a real Bandit on a temporary Unix socket
-with a raw client: keep-alive, pipelined and split requests, HEAD, assets, the authority matrix,
-bodies, upgrades and custody. Mutant receipts are under
-`clients/call-crypto/logs/c3-repair/ingress-controller/`.
+with a raw client: keep-alive, pipelined and split requests, HEAD, assets, bodies, upgrades and
+custody. The `amendment …` tests run the core matrix, every limit above, alias parity for assets
+and HEAD, raw `Host` failures and body/upgrade tails, each as a first, a later and a pipelined
+request, and compare every accepted alias's headers with the origin-form response. Mutant
+receipts: `clients/call-crypto/logs/c3-repair/ingress-controller/` and
+`clients/call-crypto/logs/c3-repair/ingress-normalization/`. Linux distinct-identity custody and
+the real gateway TLS → Bandit integration are still owed.
 
 ## Not covered
 
