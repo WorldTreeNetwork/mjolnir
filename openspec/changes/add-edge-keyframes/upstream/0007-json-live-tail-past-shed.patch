@@ -1,0 +1,15 @@
+diff --git a/js/json/src/stream/stream.test.ts b/js/json/src/stream/stream.test.ts
+--- a/js/json/src/stream/stream.test.ts
++++ b/js/json/src/stream/stream.test.ts
+@@ -243,8 +243,10 @@
+ 		const producer = new Producer<{ n: number; pad: string }>({ track });
+ 		const fast = new Consumer<{ n: number; pad: string }>({ track: track.subscribe() });
+ 		const slow = new Consumer<Rec>({ track: track.subscribe() });
++		// 36 frames of 1 MiB cross the 32 MiB live tail. More deflate work still
++		// evicts, and it passes bun's 5s default only while this process has a core.
+ 		const pad = "x".repeat(1024 * 1024);
+-		for (let n = 0; n < 100; n++) {
++		for (let n = 0; n < 36; n++) {
+ 			producer.append({ n, pad }, key());
+ 			expect((await fast.next())?.value.n).toBe(n);
+ 		}

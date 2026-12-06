@@ -1,0 +1,36 @@
+diff --git a/rs/moq-srt/src/server.rs b/rs/moq-srt/src/server.rs
+--- a/rs/moq-srt/src/server.rs
++++ b/rs/moq-srt/src/server.rs
+@@ -892,9 +892,12 @@
+ 		})
+ 		.await
+ 		.expect("the sender never reported its data");
+-		// Loopback loses nothing, so every data packet went out once.
+-		assert_eq!(report.tx_data, MESSAGES);
+-		assert_eq!(srt_bytes(report.tx_bytes, report.tx_data), MESSAGES * (PAYLOAD + 16));
++		// tx_data counts retransmissions. Loopback still retransmits when other
++		// tests share the CPUs; tx_unique_data is the originals, and every counted
++		// data packet is the payload plus the 16 byte SRT header.
++		assert_eq!(report.tx_unique_data, MESSAGES);
++		assert_eq!(report.tx_data, report.tx_unique_data + report.tx_retransmit_data);
++		assert_eq!(srt_bytes(report.tx_bytes, report.tx_data), report.tx_data * (PAYLOAD + 16));
+ 		// The receiver counts the same packets on its own.
+ 		let report = kio::clock::timeout(Duration::from_secs(10), async {
+ 			loop {
+@@ -906,7 +909,15 @@
+ 		})
+ 		.await
+ 		.expect("the receiver never reported its data");
+-		assert_eq!(srt_bytes(report.rx_bytes, report.rx_data), MESSAGES * (PAYLOAD + 16));
++		// rx_data counts every DATA packet, including retransmissions.
++		// rx_unique_data is not the original count. srt-protocol 0.4.4 adds an
++		// accepted packet to it unless the action is flagged recovered, and
++		// ReceivedWithLoss is never recovered, so a retransmit that also reports a
++		// gap is counted there. Under shared CPUs that counter was 67 while 64
++		// payloads were delivered. Those payloads are the reads above. Each counted
++		// DATA packet is the payload plus the 16 byte SRT header.
++		assert_eq!(report.rx_decrypt_errors, 0);
++		assert_eq!(srt_bytes(report.rx_bytes, report.rx_data), report.rx_data * (PAYLOAD + 16));
+ 
+ 		drop((sender, receiver));
+ 		for task in tracking {
