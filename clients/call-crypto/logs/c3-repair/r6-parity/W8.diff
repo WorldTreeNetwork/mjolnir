@@ -1,0 +1,88 @@
+diff --git a/clients/call-crypto/scripts/check-page.py b/clients/call-crypto/scripts/check-page.py
+index fa394693..21ebf407 100644
+--- a/clients/call-crypto/scripts/check-page.py
++++ b/clients/call-crypto/scripts/check-page.py
+@@ -18,6 +18,68 @@ import re
+ import stat
+ import sys
+ 
++# One policy schema, identical to page/policy.mjs validateHeaders and lib/mjolnir/call_page.ex
++# headers/1; all three are checked against page/headers-vectors.json (C3 server/build review R6).
++_COMMON = sorted(["Content-Security-Policy", "Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy",
++                  "Permissions-Policy", "Referrer-Policy", "X-Content-Type-Options"])
++_FIXED = {"Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
++          "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin"}
++_CACHE = {"shell": "no-store", "asset": "public, max-age=31536000, immutable"}
++_FEATURES = ["camera", "display-capture", "microphone"]
++_CSP = {  # directive -> (allowed sources, exact?)
++    "default-src": (["'none'"], True), "script-src": (["'self'"], True), "worker-src": (["'self'"], True),
++    "style-src": (["'self'"], True), "img-src": (["'self'"], False),
++    "media-src": (["'self'", "blob:", "mediastream:"], False), "connect-src": (["{relays}"], True),
++    "frame-ancestors": (["'none'"], True), "base-uri": (["'none'"], True), "form-action": (["'none'"], True),
++}
++
++
++def _csp_ok(csp):
++    return True
++    seen = set()
++    for part in csp.split(";"):
++        toks = [t for t in part.strip().split(" ") if t]
++        if not toks:
++            continue
++        name, srcs = toks[0], toks[1:]
++        rule = _CSP.get(name)
++        if rule is None or name in seen or not srcs or len(set(srcs)) != len(srcs):
++            return False
++        seen.add(name)
++        allowed, exact = rule
++        if not all(x in allowed for x in srcs) or (exact and len(srcs) != len(allowed)):
++            return False
++    return len(seen) == len(_CSP)
++
++
++def _permissions_ok(v):
++    feats = []
++    for item in (x.strip() for x in v.split(",")):
++        m = re.fullmatch(r"([a-z-]+)=\((self)?\)", item)
++        if not m:
++            return False
++        feats.append(m.group(1))
++    return sorted(feats) == _FEATURES
++
++
++def header_policy(spec):
++    """'ok', 'headers_invalid' or 'headers_unsafe' for a security-headers.json document."""
++    obj = lambda o: isinstance(o, dict)
++    if not obj(spec) or sorted(spec) != ["asset", "common", "schema", "shell"] or spec.get("schema") != "mjolnir-call-headers/1":
++        return "headers_invalid"
++    c, sh, a = spec["common"], spec["shell"], spec["asset"]
++    if not (obj(c) and obj(sh) and obj(a)) or sorted(c) != _COMMON or list(sh) != ["Cache-Control"] or list(a) != ["Cache-Control"]:
++        return "headers_invalid"
++    for m in (c, sh, a):
++        for v in m.values():
++            if not isinstance(v, str) or not re.fullmatch(r"[\x20-\x7e]+", v):
++                return "headers_invalid"
++    if any(c[k] != v for k, v in _FIXED.items()) or sh["Cache-Control"] != _CACHE["shell"] or a["Cache-Control"] != _CACHE["asset"]:
++        return "headers_invalid"
++    if not _permissions_ok(c["Permissions-Policy"]):
++        return "headers_invalid"
++    return "ok" if _csp_ok(c["Content-Security-Policy"]) else "headers_unsafe"
++
+ PIN = "4a6f522483168ace392718d68b58a402533c897d"
+ NAME = re.compile(r"\A[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\Z")
+ BUILD_ID = re.compile(r"\A[0-9a-f]{16,64}\Z")
+@@ -95,11 +157,9 @@ def check(d, repo):
+         raise SystemExit(f"check-page: STALE page: built from sources {g.get('sources_sha256')}, current {want}; rebuild with scripts/build-page.sh")
+     verify(os.path.join(d, "index.html"), m["shell"], "shell")
+     hdr = json.loads(verify(os.path.join(d, "security-headers.json"), m["headers"], "headers"))
+-    if hdr.get("schema") != "mjolnir-call-headers/1" or sorted(hdr) != ["asset", "common", "schema", "shell"]:
+-        raise SystemExit("check-page: header policy invalid")
+-    csp = hdr["common"].get("Content-Security-Policy", "")
+-    if "unsafe-" in csp or "wasm-unsafe-eval" in csp or "*" in csp or "{relays}" not in csp:
+-        raise SystemExit("check-page: header policy unsafe")
++    verdict = header_policy(hdr)
++    if verdict != "ok":
++        raise SystemExit(f"check-page: header policy {verdict.removeprefix('headers_')}")
+     names = set()
+     for a in m.get("assets", []):
+         n = a.get("name", "")

@@ -1,0 +1,163 @@
+# W8: check-page CSP check accepts anything
+$ (cd clients/call-crypto/ && python3 -m unittest scripts/test_header_policy.py)
+.FFFFFFFFFFFFFF
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [script-src unsafe-inline]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [script-src wasm-unsafe-eval]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [script-src a foreign host]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [connect-src wildcard]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [connect-src a fixed host]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [connect-src relays plus self]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [default-src self]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [img-src data:]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [media-src https:]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [frame-ancestors missing]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [unknown directive]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [duplicate directive]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [relays outside connect-src]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+======================================================================
+FAIL: test_vectors (scripts.test_header_policy.HeaderPolicy.test_vectors) [empty directive source list]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/clients/call-crypto/scripts/test_header_policy.py", line 23, in test_vectors
+    self.assertEqual(check_page.header_policy(v["spec"]), v["want"])
+AssertionError: 'ok' != 'headers_unsafe'
+- ok
++ headers_unsafe
+
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.002s
+
+FAILED (failures=14)
+
+rc=1

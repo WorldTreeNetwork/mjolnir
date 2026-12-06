@@ -1,0 +1,113 @@
+diff --git a/clients/call-crypto/page/policy.mjs b/clients/call-crypto/page/policy.mjs
+index b61ca89b..c9bb8844 100644
+--- a/clients/call-crypto/page/policy.mjs
++++ b/clients/call-crypto/page/policy.mjs
+@@ -22,16 +22,103 @@ export const TYPES = {
+ 
+ export const sha256 = (b) => createHash("sha256").update(b).digest("hex");
+ 
++// One policy schema, implemented identically in lib/mjolnir/call_page.ex `headers/1` and checked by
++// both suites against page/headers-vectors.json (C3 server/build review R6). Fully constrained:
++// exact header names (shell/asset may set only Cache-Control, never override common), fixed values
++// for the non-CSP headers, and a parsed CSP whose directives and sources come from fixed sets.
++const COMMON = ["Content-Security-Policy", "Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy", "Permissions-Policy", "Referrer-Policy", "X-Content-Type-Options"];
++const FIXED = {
++  "Referrer-Policy": "no-referrer",
++  "X-Content-Type-Options": "nosniff",
++  "Cross-Origin-Opener-Policy": "same-origin",
++  "Cross-Origin-Resource-Policy": "same-origin",
++};
++const CACHE = { shell: "no-store", asset: "public, max-age=31536000, immutable" };
++const PERMISSION_FEATURES = ["camera", "display-capture", "microphone"];
++// directive -> [allowed sources, exact?]  (exact: the list must equal it; otherwise a nonempty subset)
++const CSP_DIRECTIVES = {
++  "default-src": [["'none'"], true],
++  "script-src": [["'self'"], true],
++  "worker-src": [["'self'"], true],
++  "style-src": [["'self'"], true],
++  "img-src": [["'self'"], false],
++  "media-src": [["'self'", "blob:", "mediastream:"], false],
++  "connect-src": [["{relays}"], true],
++  "frame-ancestors": [["'none'"], true],
++  "base-uri": [["'none'"], true],
++  "form-action": [["'none'"], true],
++};
++
++const sameKeys = (o, keys) => o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).sort().join("\n") === [...keys].sort().join("\n");
++
++export function cspOk(csp) {
++  const seen = new Set();
++  for (const part of csp.split(";")) {
++    const [name, ...srcs] = part.trim().split(/ +/).filter(Boolean);
++    if (!name) continue;
++    const rule = CSP_DIRECTIVES[name];
++    if (!rule || seen.has(name) || !srcs.length || new Set(srcs).size !== srcs.length) return false;
++    seen.add(name);
++    const [allowed, exact] = rule;
++    if (!srcs.every((x) => allowed.includes(x)) || (exact && srcs.length !== allowed.length)) return false;
++  }
++  return seen.size === Object.keys(CSP_DIRECTIVES).length;
++}
++
++function permissionsOk(v) {
++  const items = v.split(",").map((x) => x.trim());
++  const feats = items.map((x) => /^([a-z-]+)=\((self)?\)$/.exec(x)?.[1]);
++  return !feats.includes(undefined) && [...feats].sort().join(",") === PERMISSION_FEATURES.join(",");
++}
++
+ export function validateHeaders(spec) {
+-  const keys = Object.keys(spec ?? {}).sort().join(",");
+-  if (spec?.schema !== HEADER_SCHEMA || keys !== "asset,common,schema,shell") throw new Error("headers_invalid");
++  if (!sameKeys(spec, ["schema", "common", "shell", "asset"]) || spec.schema !== HEADER_SCHEMA) throw new Error("headers_invalid");
++  if (!sameKeys(spec.common, COMMON) || !sameKeys(spec.shell, ["Cache-Control"]) || !sameKeys(spec.asset, ["Cache-Control"])) throw new Error("headers_invalid");
+   for (const k of ["common", "shell", "asset"])
+-    for (const [n, v] of Object.entries(spec[k])) if (!/^[A-Za-z-]+$/.test(n) || typeof v !== "string") throw new Error("headers_invalid");
+-  if (!spec.common["Content-Security-Policy"] || !spec.common["Referrer-Policy"]) throw new Error("headers_invalid");
+-  if (/unsafe-|wasm-unsafe-eval|\*/.test(spec.common["Content-Security-Policy"])) throw new Error("headers_unsafe");
++    for (const v of Object.values(spec[k])) if (typeof v !== "string" || !/^[\x20-\x7e]+$/.test(v)) throw new Error("headers_invalid");
++  for (const [k, v] of Object.entries(FIXED)) if (spec.common[k] !== v) throw new Error("headers_invalid");
++  if (spec.shell["Cache-Control"] !== CACHE.shell || spec.asset["Cache-Control"] !== CACHE.asset) throw new Error("headers_invalid");
++  if (!permissionsOk(spec.common["Permissions-Policy"])) throw new Error("headers_invalid");
++  if (!cspOk(spec.common["Content-Security-Policy"])) throw new Error("headers_unsafe");
+   return spec;
+ }
+ 
++/** Every refusal, page loaded or not: identical to Mjolnir.API.CallOriginPlug.deny_headers/0. */
++export const DENY_HEADERS = Object.freeze({
++  "cache-control": "no-store",
++  "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
++  "cross-origin-opener-policy": "same-origin",
++  "cross-origin-resource-policy": "same-origin",
++  "referrer-policy": "no-referrer",
++  "x-content-type-options": "nosniff",
++});
++
++// Origin and Host grammar, identical to lib/mjolnir/call_page.ex parse_origin/1 and parse_authority/1.
++const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
++const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
++const canonicalHost = (h) => h.length <= 253 && h.split(".").every((l) => LABEL.test(l));
++const portOf = (digits, dflt) => (digits === undefined ? dflt : Number(digits) >= 1 && Number(digits) <= 65535 ? Number(digits) : NaN);
++export const defaultPort = (scheme) => (scheme === "https" ? 443 : 80);
++
++/** `{scheme, host, port}` or null: canonical https, or http on a local host only. */
++export function parseOrigin(text) {
++  const m = /^(https|http):\/\/([^/:?#@\s[\]]+)(?::([1-9][0-9]{0,4}))?\/?$/.exec(String(text ?? ""));
++  if (!m) return null;
++  const host = m[2].toLowerCase();
++  const port = portOf(m[3], defaultPort(m[1]));
++  if (!canonicalHost(host) || !(m[1] === "https" || LOCAL_HOSTS.includes(host)) || Number.isNaN(port)) return null;
++  return { scheme: m[1], host, port };
++}
++
++/** A Host header value as `{host, port|null}` (host lowercased), or null. */
++export function parseAuthority(raw) {
++  const m = /^([^/:?#@\s[\]]+)(?::([1-9][0-9]{0,4}))?$/.exec(String(raw ?? ""));
++  if (!m) return null;
++  const host = m[1].toLowerCase();
++  const port = portOf(m[2], null);
++  return canonicalHost(host) && !Number.isNaN(port) ? { host, port } : null;
++}
++
+ /** Explicit https://host:port only; invalid configuration yields [] (connect-src 'none'). */
+ export function parseRelays(text) {
+   const items = String(text ?? "").split(/[\s,]+/).filter(Boolean);

@@ -1,0 +1,47 @@
+✖ §4: the release check accepts the real build (closed, pinned, current sources) (28.052291ms)
+✔ §4: no libav, polyfill, wasm, WebAssembly or blob-worker in any served asset or in the package graph (10.533709ms)
+✔ §4/§5: the entry chunk has no static imports; the app is one dynamic import (nothing runs before bootstrap) (1.7035ms)
+✔ §4 spot check: text references in the final bytes resolve to manifested files (3.276834ms)
+✔ control: an unmanifested extra file fails the release check (27.165041ms)
+✔ control: one tampered byte fails the release check and the loader (28.871833ms)
+✔ control: a symlinked asset fails the release check (28.363541ms)
+✔ control: stale sources fail the release check (29.328209ms)
+✔ control: an unsafe header policy is refused (0.383208ms)
+✔ control: finalize refuses a libav/polyfill/wasm graph member and a WebAssembly text (158.354667ms)
+✔ §2/§4: built-asset server: /call and /call/ serve the same shell, no redirect, exact policy headers (58.453667ms)
+✔ §4: built-asset server: every manifested asset is served with its MIME type and immutable caching (67.303875ms)
+✔ §2: built-asset server denies other paths, methods, queries, upgrades and encoded variants (59.920375ms)
+✔ R6: built-asset server checks the request authority, not the listen address (57.97925ms)
+✔ R6: one empty-query rule with the controller: fragment dropped, empty ? collapses, query denied (59.999667ms)
+✔ R6: upgrade and CONNECT get the header-bearing deny and close (55.270792ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 15
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 732.397875
+
+✖ failing tests:
+
+test at page/build.test.mjs:44:1
+✖ §4: the release check accepts the real build (closed, pinned, current sources) (28.052291ms)
+  AssertionError [ERR_ASSERTION]: check-page: STALE page: built from sources a4b4d52c87abb288aa1e298853d34865118fa21c051f87af6a79c8cb0495d7fd, current 634d9720a8bf2425974d5f2a739cb102e0217a0361206c9e8fcd1a3f63338a03; rebuild with scripts/build-page.sh
+  
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/build.test.mjs:46:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.start (node:internal/test_runner/test:1242:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+rc=1
