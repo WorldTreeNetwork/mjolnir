@@ -1,0 +1,7 @@
+KILLED  scheme ignored  ['Result: 17/18 passed']  restored sha256 3168f9f2e9a8
+KILLED  omitted port wildcard  ['Result: 16/18 passed']  restored sha256 3168f9f2e9a8
+KILLED  XFP trusted from any peer  ['Result: 16/18 passed']  restored sha256 3168f9f2e9a8
+KILLED  Host/conn.host agreement dropped  ['Result: 17/18 passed']  restored sha256 3168f9f2e9a8
+KILLED  port range unchecked  ['Result: 17/18 passed']  restored sha256 3539a2c2f521
+KILLED  page-dependent deny (no policy)  ['Result: 17/18 passed']  restored sha256 3168f9f2e9a8
+KILLED  invalid ingress config fails open  ['Result: 17/18 passed']  restored sha256 3539a2c2f521

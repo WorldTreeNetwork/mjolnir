@@ -1,0 +1,6 @@
+09:48:25.133 [error] Failed to open PTY for VM not-a-registered-vm: :not_found
+09:48:25.133 [error] Failed to open PTY for VM not-a-registered-vm: :vm_busy
+09:48:25.137 [error] Failed to open PTY for VM not-a-registered-vm: {:vm_not_running, :booting}
+09:48:25.140 [error] Failed to open PTY for VM not-a-registered-vm: :not_found
+09:48:27.252 [warning] Failed to create dormant registry directory: :eacces
+Result: 259 passed

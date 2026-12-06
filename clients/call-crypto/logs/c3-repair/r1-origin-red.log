@@ -1,0 +1,541 @@
+    warning: the following clause will never match:
+
+        :absent ->
+
+    because it attempts to match on the result of:
+
+        parse_params(identity)
+
+    which has type:
+
+        dynamic(
+          {:error, term()} or
+            {:ok,
+             %{auth_tag: nil or binary(), env: term(), private_key_nsec: binary(), relay_url: binary()}}
+        )
+
+    type warning found at:
+    \x{2502}
+ 78 \x{2502}       :absent ->
+    \x{2502}       ~~~~~~~~~~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/identity.ex:78: Mjolnir.Identity.put/2
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic({:error, :invalid_delegation or :invalid_keypair or :keypair_mismatch or :wrong_edge_xid})
+
+     type warning found at:
+     \x{2502}
+ 125 \x{2502}       false -> {:error, :invalid_delegation}
+     \x{2502}       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/auth/edge_keys.ex:125: Mjolnir.Auth.EdgeKeys.delegate/4
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic(
+           {:error,
+            :delegation_outside_validity or :invalid_delegation or :invalid_delegation_signature or
+              :invalid_identity_public or :missing_pin or :pin_mismatch or :wrong_edge_xid}
+         )
+
+     type warning found at:
+     \x{2502}
+ 145 \x{2502}       false -> {:error, :invalid_delegation}
+     \x{2502}       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/auth/edge_keys.ex:145: Mjolnir.Auth.EdgeKeys.verify_delegation/4
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic(
+           ({:error, :bad_permissions} and
+              not {:ok,
+               %{
+                 current_kid: term(),
+                 current_private: binary(),
+                 delegations: term(),
+                 edge_xid: term(),
+                 restore_ids: term(),
+                 stable_public: binary(),
+                 supersessions: term()
+               }} and not {:error, :legacy_edge_pin} and not {:error, :unsafe_auth_path} and
+              not {:ok, term()} and not {:error, :enoent}) or
+             ({:error, :invalid_supersession} and not {:ok, term()} and
+                not {:ok, %{exp_now: integer(), kid: binary(), next_kid: binary(), signature: term()}}) or
+             ({:error, :legacy_edge_pin} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }} and not {:error, :enoent}) or
+             ({:error, :invalid_keypair or :keypair_mismatch} and not {:ok, term()} and
+                not {:ok, %{exp_now: integer(), kid: binary(), next_kid: binary(), signature: term()}}) or
+             ({:error, :invalid_operational_state} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }}) or
+             ({:error, :missing_operational_state} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }}) or
+             ({:error, :stable_private_unavailable} and
+                not {:ok, %{..., ed25519_public: term()} or binary()}) or
+             ({:error, :unsafe_auth_path} and not {:ok, binary()}) or
+             ({:error, :invalid_delegation or :invalid_keypair or :keypair_mismatch or :wrong_edge_xid} and
+                not {:ok,
+                 %{
+                   edge_xid: term(),
+                   exp: term(),
+                   kid: term(),
+                   nbf: float() or integer(),
+                   no_onward: term(),
+                   op_public: term(),
+                   purposes: term(),
+                   signature: term()
+                 }}) or ({:error, term()} and not {:error, :bad_permissions or :enoent}) or
+             {:error, term()}
+         )
+
+     type warning found at:
+     \x{2502}
+ 320 \x{2502}       false -> {:error, :rotation_failed}
+     \x{2502}       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/auth/edge_keys.ex:320: Mjolnir.Auth.EdgeKeys.rotate/1
+
+    warning: the following clause is redundant:
+
+        {:error, reason} ->
+
+    previous clauses have already matched on the following types:
+
+        {term(), term()}
+
+    where "reason" was given the type:
+
+        # type: dynamic()
+        # from: lib/mjolnir/git_signing.ex
+        {:error, reason}
+
+    type warning found at:
+    \x{2502}
+ 62 \x{2502}       {:error, reason} ->
+    \x{2502}                        ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/git_signing.ex:62:24: Mjolnir.GitSigning.generate/0
+
+      warning: comparison between distinct types found:
+
+          result == {:error, :peer_key_refused}
+
+      given types:
+
+          dynamic(not {:error, :peer_key_refused}) == {:error, :peer_key_refused}
+
+      where "result" was given the types:
+
+          # type: dynamic()
+          # from: lib/mjolnir/vm.ex
+          {result, nil}
+
+          # type: dynamic(not {:error, :peer_key_refused})
+          # from: lib/mjolnir/vm.ex
+          {result, nil}
+
+      While Elixir can compare across all types, you are comparing across types which are always disjoint, and the result is either always true or always false
+
+      type warning found at:
+      \x{2502}
+ 1729 \x{2502}         result == {:error, :peer_key_refused}
+      \x{2502}                ~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:1729:16: Mjolnir.VM.handle_call/3
+
+      warning: this clause of defp cid_or_nil/1 is never used (or it will always fail/warn when invoked)
+      \x{2502}
+ 2601 \x{2502}   defp cid_or_nil(_), do: nil
+      \x{2502}        ~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:2601:8: Mjolnir.VM.cid_or_nil/1
+
+      warning: the following clause will never match:
+
+          :skipped ->
+
+      because it attempts to match on the result of:
+
+          maybe_configure_identity(state, probe, vsock_path, state.id, api_url, locators)
+
+      which has type:
+
+          dynamic(:ok or {:error, term()})
+
+      type warning found at:
+      \x{2502}
+ 2891 \x{2502}         :skipped -> Logger.info("VM identity present, skipped for VM #{state.id}")
+      \x{2502}         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:2891: Mjolnir.VM.complete_guest_setup/1
+
+      warning: this clause of defp maybe_unlock_secrets/2 is never used (or it will always fail/warn when invoked)
+      \x{2502}
+ 3911 \x{2502}   defp maybe_unlock_secrets(_state, _vsock_path), do: :skipped
+      \x{2502}        ~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:3911:8: Mjolnir.VM.maybe_unlock_secrets/2
+
+     warning: the variable "i" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     \x{2502}
+ 112 \x{2502}     <<_::binary-size(i), byte, _::binary>> = bin
+     \x{2502}                      ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/sites/wrap_shape.ex:112:22: Mjolnir.Sites.WrapShape.header/2
+
+     warning: the variable "n" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     \x{2502}
+ 129 \x{2502}     <<arg::unsigned-big-integer-size(n * 8)>> = binary_part(bin, i, n)
+     \x{2502}                                      ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/sites/wrap_shape.ex:129:38: Mjolnir.Sites.WrapShape.read_be/4
+
+    warning: unused require Logger
+    \x{2502}
+ 19 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/health/iroh_connection.ex:19:3
+
+    warning: unused require Logger
+    \x{2502}
+ 11 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/api/adopt.ex:11:3
+
+     warning: the following clause will never match:
+
+         {:error, _} = err ->
+
+     it is expected to match on type:
+
+         dynamic(:error)
+
+     type warning found at:
+     \x{2502}
+ 668 \x{2502}       {:error, _} = err -> err
+     \x{2502}                   ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/secret_store.ex:668:19: Mjolnir.SecretStore.verify_identity_bootstrap/2
+
+    warning: unused require Logger
+    \x{2502}
+ 14 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/health/vsock_connection.ex:14:3
+
+    warning: unused require Logger
+    \x{2502}
+ 26 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/entropy/probe.ex:26:3
+
+    warning: unused require Logger
+    \x{2502}
+ 20 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/secrets/quiesce.ex:20:3
+
+    warning: unused require Logger
+    \x{2502}
+ 50 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/sites/storage/recrypt.ex:50:3
+
+    warning: this clause of defp validate_ident/1 is never used (or it will always fail/warn when invoked)
+    \x{2502}
+ 92 \x{2502}   defp validate_ident(s), do: {:error, {:invalid_ident, s}}
+    \x{2502}        ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/postgres/tenants.ex:92:8: Mjolnir.Postgres.Tenants.validate_ident/1
+
+    warning: the variable "length" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+    \x{2502}
+ 53 \x{2502}     <<payload::binary-size(length), remaining::binary>> = rest
+    \x{2502}                            ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/vsock/protocol.ex:53:28: Mjolnir.Vsock.Protocol.decode_frame/1
+
+    warning: unused require Logger
+    \x{2502}
+ 37 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/api/domains.ex:37:3
+
+    warning: unused require Logger
+    \x{2502}
+ 10 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/runner/config_writer.ex:10:3
+
+     warning: the variable "nbytes" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     \x{2502}
+ 337 \x{2502}       <<bytes::binary-size(nbytes), _rest::bitstring>> = bits
+     \x{2502}                            ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/gateway/classify.ex:337:28: Mjolnir.Gateway.Classify.z32_node?/1
+
+Running ExUnit with seed: 673031, max_cases: 20
+Excluding tags: [:integration, :e2e, :chaos, :destructive, :requires_ots, :postgres, :recrypt_storage, :needs_getent, :needs_btrfs]
+
+..
+
+  1) test every 404 carries the safe deny policy: wrong host, disabled origin, missing page (Mjolnir.API.CallOriginPlugTest)
+     test/mjolnir/api/call_origin_plug_test.exs:336
+     ** (MatchError) no match of right hand side value:
+
+         []
+
+     code: check.(req(:get, "/call", "api.example.test"), "wrong host")
+     stacktrace:
+       test/mjolnir/api/call_origin_plug_test.exs:339: anonymous fn/2 in Mjolnir.API.CallOriginPlugTest."test every 404 carries the safe deny policy: wrong host, disabled origin, missing page"/1
+       test/mjolnir/api/call_origin_plug_test.exs:352: (test)
+
+....
+
+  2) test origins that are not canonical https (or explicit localhost http) are ignored (Mjolnir.API.CallOriginPlugTest)
+     test/mjolnir/api/call_origin_plug_test.exs:247
+     https://call.example.test:99999
+     code: for bad <- [
+     stacktrace:
+       test/mjolnir/api/call_origin_plug_test.exs:271: anonymous fn/2 in Mjolnir.API.CallOriginPlugTest."test origins that are not canonical https (or explicit localhost http) are ignored"/1
+       (elixir 1.20.4) lib/enum.ex:2622: Enum."-reduce/3-lists^foldl/2-0-"/3
+       test/mjolnir/api/call_origin_plug_test.exs:248: (test)
+
+
+
+  3) test an explicit localhost test origin is honoured with its exact port (direct, no ingress) (Mjolnir.API.CallOriginPlugTest)
+     test/mjolnir/api/call_origin_plug_test.exs:234
+     Assertion with == failed
+     code:  assert req(:get, "/call", "localhost:4123", [], proto: nil).status == 200
+     left:  404
+     right: 200
+     stacktrace:
+       test/mjolnir/api/call_origin_plug_test.exs:237: (test)
+
+...
+
+  4) test scheme comes only from a configured ingress peer's single X-Forwarded-Proto (Mjolnir.API.CallOriginPlugTest)
+     test/mjolnir/api/call_origin_plug_test.exs:299
+     Expected truthy, got false
+     code: assert denied?(req(:get, "/call", @call_host, [], peer: {10, 200, 0, 7}))
+     arguments:
+
+         # 1
+         %Plug.Conn{
+           adapter: {Plug.Adapters.Test.Conn, :...},
+           assigns: %{},
+           body_params: %Plug.Conn.Unfetched{aspect: :body_params},
+           cookies: %Plug.Conn.Unfetched{aspect: :cookies},
+           halted: true,
+           host: "call.example.test",
+           method: "GET",
+           owner: nil,
+           params: %Plug.Conn.Unfetched{aspect: :params},
+           path_info: ["call"],
+           path_params: %{},
+           port: 80,
+           private: %{
+             before_send: [#Function<1.49774691/1 in Plug.Logger.call/2>]
+           },
+           query_params: %Plug.Conn.Unfetched{aspect: :query_params},
+           query_string: "",
+           remote_ip: {10, 200, 0, 7},
+           req_cookies: %Plug.Conn.Unfetched{aspect: :cookies},
+           req_headers: [
+             {"host", "call.example.test"},
+             {"x-forwarded-proto", "https"}
+           ],
+           request_path: "/call",
+           resp_body: "<!doctype html><meta name=\"mjolnir-call-relays\" content=\"https://relay-a.example.test:443 https://relay-b.example.test:4443\"><script type=\"module\" src=\"/call/assets/0123456789abcdef0123/boot.js\"></script>",
+           resp_cookies: %{},
+           resp_headers: [
+             {"cache-control", "no-store"},
+             {"content-security-policy",
+              "default-src 'none'; script-src 'self'; connect-src https://relay-a.example.test:443 https://relay-b.example.test:4443; frame-ancestors 'none'"},
+             {"referrer-policy", "no-referrer"},
+             {"x-content-type-options", "nosniff"},
+             {"content-type", "text/html; charset=utf-8"}
+           ],
+           scheme: :http,
+           script_name: [],
+           secret_key_base: nil,
+           state: :sent,
+           status: 200
+         }
+
+     stacktrace:
+       test/mjolnir/api/call_origin_plug_test.exs:301: (test)
+
+
+
+  5) test canonical origins resolve the default port and lowercase the host (Mjolnir.API.CallOriginPlugTest)
+     test/mjolnir/api/call_origin_plug_test.exs:275
+     Assertion with == failed
+     code:  assert CallPage.parse_origin("https://call.example.test") == {"https", "call.example.test", 443}
+     left:  {"https", "call.example.test", nil}
+     right: {"https", "call.example.test", 443}
+     stacktrace:
+       test/mjolnir/api/call_origin_plug_test.exs:276: (test)
+
+..
+
+  6) test the request origin must equal the configured origin exactly: scheme, host and port (Mjolnir.API.CallOriginPlugTest)
+     test/mjolnir/api/call_origin_plug_test.exs:284
+     Expected truthy, got false
+     code: assert denied?(req(:get, "/call", @call_host, [], proto: "http"))
+     arguments:
+
+         # 1
+         %Plug.Conn{
+           adapter: {Plug.Adapters.Test.Conn, :...},
+           assigns: %{},
+           body_params: %Plug.Conn.Unfetched{aspect: :body_params},
+           cookies: %Plug.Conn.Unfetched{aspect: :cookies},
+           halted: true,
+           host: "call.example.test",
+           method: "GET",
+           owner: nil,
+           params: %Plug.Conn.Unfetched{aspect: :params},
+           path_info: ["call"],
+           path_params: %{},
+           port: 80,
+           private: %{
+             before_send: [#Function<1.49774691/1 in Plug.Logger.call/2>]
+           },
+           query_params: %Plug.Conn.Unfetched{aspect: :query_params},
+           query_string: "",
+           remote_ip: {127, 0, 0, 1},
+           req_cookies: %Plug.Conn.Unfetched{aspect: :cookies},
+           req_headers: [
+             {"host", "call.example.test"},
+             {"x-forwarded-proto", "http"}
+           ],
+           request_path: "/call",
+           resp_body: "<!doctype html><meta name=\"mjolnir-call-relays\" content=\"https://relay-a.example.test:443 https://relay-b.example.test:4443\"><script type=\"module\" src=\"/call/assets/0123456789abcdef0123/boot.js\"></script>",
+           resp_cookies: %{},
+           resp_headers: [
+             {"cache-control", "no-store"},
+             {"content-security-policy",
+              "default-src 'none'; script-src 'self'; connect-src https://relay-a.example.test:443 https://relay-b.example.test:4443; frame-ancestors 'none'"},
+             {"referrer-policy", "no-referrer"},
+             {"x-content-type-options", "nosniff"},
+             {"content-type", "text/html; charset=utf-8"}
+           ],
+           scheme: :http,
+           script_name: [],
+           secret_key_base: nil,
+           state: :sent,
+           status: 200
+         }
+
+     stacktrace:
+       test/mjolnir/api/call_origin_plug_test.exs:286: (test)
+
+
+
+  7) test the Host header and the adapter's host must agree (absolute-form target spoof) (Mjolnir.API.CallOriginPlugTest)
+     test/mjolnir/api/call_origin_plug_test.exs:329
+     Expected truthy, got false
+     code: assert denied?(req(:get, "/call", "api.example.test", [], conn_host: @call_host))
+     arguments:
+
+         # 1
+         %Plug.Conn{
+           adapter: {Plug.Adapters.Test.Conn, :...},
+           assigns: %{},
+           body_params: %Plug.Conn.Unfetched{aspect: :body_params},
+           cookies: %Plug.Conn.Unfetched{aspect: :cookies},
+           halted: true,
+           host: "call.example.test",
+           method: "GET",
+           owner: nil,
+           params: %Plug.Conn.Unfetched{aspect: :params},
+           path_info: ["call"],
+           path_params: %{},
+           port: 80,
+           private: %{
+             before_send: [#Function<1.49774691/1 in Plug.Logger.call/2>]
+           },
+           query_params: %Plug.Conn.Unfetched{aspect: :query_params},
+           query_string: "",
+           remote_ip: {127, 0, 0, 1},
+           req_cookies: %Plug.Conn.Unfetched{aspect: :cookies},
+           req_headers: [
+             {"host", "api.example.test"},
+             {"x-forwarded-proto", "https"}
+           ],
+           request_path: "/call",
+           resp_body: "<!doctype html><meta name=\"mjolnir-call-relays\" content=\"https://relay-a.example.test:443 https://relay-b.example.test:4443\"><script type=\"module\" src=\"/call/assets/0123456789abcdef0123/boot.js\"></script>",
+           resp_cookies: %{},
+           resp_headers: [
+             {"cache-control", "no-store"},
+             {"content-security-policy",
+              "default-src 'none'; script-src 'self'; connect-src https://relay-a.example.test:443 https://relay-b.example.test:4443; frame-ancestors 'none'"},
+             {"referrer-policy", "no-referrer"},
+             {"x-content-type-options", "nosniff"},
+             {"content-type", "text/html; charset=utf-8"}
+           ],
+           scheme: :http,
+           script_name: [],
+           secret_key_base: nil,
+           state: :sent,
+           status: 200
+         }
+
+     stacktrace:
+       test/mjolnir/api/call_origin_plug_test.exs:330: (test)
+
+
+Finished in 0.2 seconds (0.00s async, 0.2s sync)
+
+Result: 11/18 passed
+Failed: 7 tests

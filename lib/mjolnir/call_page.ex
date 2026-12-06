@@ -34,41 +34,94 @@ defmodule Mjolnir.CallPage do
           headers: %{common: map(), shell: map(), asset: map()}
         }
 
-  @doc "Configured canonical call origin as `{scheme, host, port | nil}`, or nil (no call route anywhere)."
+  @doc """
+  Configured canonical call origin as `{scheme, host, port}` with the port always resolved
+  (https default 443, explicit-localhost http default 80), or nil: no call route anywhere.
+  An invalid `MJOLNIR_CALL_INGRESS_PEERS` also yields nil (fail closed).
+  """
   def origin do
-    case Application.get_env(:mjolnir, :call_origin) do
-      nil -> nil
-      "" -> nil
-      text when is_binary(text) -> parse_origin(text)
+    with text when is_binary(text) and text != "" <- Application.get_env(:mjolnir, :call_origin),
+         {:ok, _} <- ingress_peers() do
+      parse_origin(text)
+    else
       _ -> nil
     end
   end
 
+  # scheme://host[:port][/] — lowercase scheme, no userinfo/path/query/fragment, canonical port.
+  @origin_re ~r/\A(https|http):\/\/([^\/:?#@\s\[\]]+)(?::([1-9][0-9]{0,4}))?\/?\z/
+  @authority_re ~r/\A([^\/:?#@\s\[\]]+)(?::([1-9][0-9]{0,4}))?\z/
+  @label ~r/\A[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\z/
+  @local_hosts ["localhost", "127.0.0.1"]
+
   @doc false
-  def parse_origin(text) do
-    uri = URI.parse(text)
-
-    cond do
-      uri.scheme == "https" and valid_host?(uri.host) and bare?(uri) ->
-        {"https", String.downcase(uri.host), explicit_port(text, uri)}
-
-      uri.scheme == "http" and uri.host in ["localhost", "127.0.0.1"] and bare?(uri) ->
-        {"http", uri.host, explicit_port(text, uri)}
-
-      true ->
-        nil
+  def parse_origin(text) when is_binary(text) do
+    with [_, scheme, host | port] <- Regex.run(@origin_re, text),
+         host = String.downcase(host),
+         true <- canonical_host?(host),
+         true <- scheme == "https" or host in @local_hosts,
+         {:ok, port} <- port(port, scheme) do
+      {scheme, host, port}
+    else
+      _ -> nil
     end
   end
 
-  defp bare?(uri),
-    do:
-      uri.path in [nil, "", "/"] and is_nil(uri.query) and is_nil(uri.fragment) and
-        is_nil(uri.userinfo)
+  def parse_origin(_), do: nil
 
-  defp valid_host?(host), do: is_binary(host) and Regex.match?(~r/\A[A-Za-z0-9.-]{1,253}\z/, host)
+  @doc """
+  A raw HTTP/1.1 `Host` header value as `{host, port | nil}` (host lowercased), or `:error`.
+  The port, when present, is canonical decimal in 1..65535.
+  """
+  def parse_authority(raw) when is_binary(raw) do
+    with [_, host | port] <- Regex.run(@authority_re, raw),
+         host = String.downcase(host),
+         true <- canonical_host?(host),
+         {:ok, port} <- port(port, nil) do
+      {:ok, host, port}
+    else
+      _ -> :error
+    end
+  end
 
-  defp explicit_port(text, uri) do
-    if Regex.match?(~r/\Ahttps?:\/\/[^\/]+:[0-9]+\/?\z/, text), do: uri.port, else: nil
+  def parse_authority(_), do: :error
+
+  @doc "Default port for an origin scheme."
+  def default_port("https"), do: 443
+  def default_port("http"), do: 80
+
+  defp port([], scheme) when is_binary(scheme), do: {:ok, default_port(scheme)}
+  defp port([], nil), do: {:ok, nil}
+  defp port([""], scheme), do: port([], scheme)
+
+  defp port([digits], _) do
+    n = String.to_integer(digits)
+    if n in 1..65_535, do: {:ok, n}, else: :error
+  end
+
+  defp canonical_host?(host) do
+    byte_size(host) <= 253 and
+      host |> String.split(".") |> Enum.all?(&Regex.match?(@label, &1))
+  end
+
+  @doc """
+  Trusted ingress peers (`MJOLNIR_CALL_INGRESS_PEERS`): IP literals whose single
+  `X-Forwarded-Proto` header states the request scheme. This is the TLS-terminating gateway,
+  which dials the controller from loopback and overwrites that header
+  (`native/mjolnir_gateway` `set_or_replace_header`). No other peer's forwarded facts are read;
+  `Forwarded`, `X-Forwarded-Host` and `X-Forwarded-Port` are never read from anyone.
+  `{:ok, []}` when unset; `:error` on any invalid entry.
+  """
+  def ingress_peers do
+    items =
+      (Application.get_env(:mjolnir, :call_ingress_peers) || "")
+      |> String.split(~r/[\s,]+/, trim: true)
+
+    parsed = Enum.map(items, &(&1 |> String.to_charlist() |> :inet.parse_strict_address()))
+
+    if Enum.all?(parsed, &match?({:ok, _}, &1)) and length(items) <= 4,
+      do: {:ok, Enum.map(parsed, fn {:ok, ip} -> ip end)},
+      else: :error
   end
 
   @doc "Trusted relay origins (`MJOLNIR_CALL_RELAYS`), explicit `https://host:port` only; invalid config yields []."

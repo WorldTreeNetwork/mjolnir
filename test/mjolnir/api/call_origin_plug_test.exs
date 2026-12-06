@@ -15,11 +15,14 @@ defmodule Mjolnir.API.CallOriginPlugTest do
   setup do
     dir = Path.join(System.tmp_dir!(), "call-page-#{System.unique_integer([:positive])}")
     write_fixture(dir)
-    keys = [:call_origin, :call_relays, :call_page_dir, :auth]
+    keys = [:call_origin, :call_relays, :call_page_dir, :call_ingress_peers, :auth]
     saved = Map.new(keys, &{&1, Application.get_env(:mjolnir, &1)})
     Application.put_env(:mjolnir, :call_origin, "https://#{@call_host}")
     Application.put_env(:mjolnir, :call_relays, @relays)
     Application.put_env(:mjolnir, :call_page_dir, dir)
+    # The trusted-ingress arrangement under test: the gateway terminates TLS, dials the controller
+    # from loopback and overwrites X-Forwarded-Proto (native/mjolnir_gateway set_or_replace_header).
+    Application.put_env(:mjolnir, :call_ingress_peers, "127.0.0.1")
     # Auth would answer 401 to a non-local caller; that is how we see a request
     # reached (or did not reach) Auth.
     Application.put_env(:mjolnir, :auth, bypass_localhost: false)
@@ -89,13 +92,37 @@ defmodule Mjolnir.API.CallOriginPlugTest do
     File.write!(Path.join(dir, "manifest.json"), Jason.encode!(manifest))
   end
 
-  defp req(method, path, host, extra \\ []) do
-    conn(method, path)
-    |> Map.put(:host, host)
-    |> Map.put(:remote_ip, {203, 0, 113, 9})
-    |> then(fn c -> Enum.reduce(extra, c, fn {k, v}, acc -> put_req_header(acc, k, v) end) end)
+  # A request as the controller sees it. Default: carried by the trusted gateway (loopback peer,
+  # gateway-overwritten X-Forwarded-Proto: https), raw Host header = `authority`. `:peer`, `:proto`
+  # (nil = no header) and `:conn_host` (adapter-derived host, e.g. from an absolute-form target)
+  # override that.
+  defp req(method, path, authority, extra \\ [], opts \\ []) do
+    host = authority |> String.split(":") |> hd()
+
+    base =
+      conn(method, path)
+      |> Map.merge(%{
+        host: Keyword.get(opts, :conn_host, host),
+        remote_ip: Keyword.get(opts, :peer, {127, 0, 0, 1}),
+        scheme: Keyword.get(opts, :scheme, :http),
+        port: Keyword.get(opts, :port, 80)
+      })
+      |> raw_header("host", authority)
+
+    base =
+      case Keyword.get(opts, :proto, "https") do
+        nil -> base
+        p -> raw_header(base, "x-forwarded-proto", p)
+      end
+
+    extra
+    |> Enum.reduce(base, fn {k, v}, acc -> raw_header(acc, k, v) end)
     |> Router.call(@opts)
   end
+
+  # Appends without Plug.Test's validation, so a raw (or duplicated) Host header reaches the plug
+  # as an HTTP/1.1 adapter would hand it over.
+  defp raw_header(conn, k, v), do: %{conn | req_headers: conn.req_headers ++ [{k, v}]}
 
   defp denied?(conn), do: conn.status == 404 and conn.resp_body == "not found" and conn.halted
 
@@ -204,12 +231,17 @@ defmodule Mjolnir.API.CallOriginPlugTest do
     end
   end
 
-  test "an explicit localhost test origin is honoured with its port" do
+  test "an explicit localhost test origin is honoured with its exact port (direct, no ingress)" do
     Application.put_env(:mjolnir, :call_origin, "http://localhost:4123")
-    c = conn(:get, "/call") |> Map.merge(%{host: "localhost", port: 4123}) |> Router.call(@opts)
-    assert c.status == 200
-    c = conn(:get, "/call") |> Map.merge(%{host: "localhost", port: 4124}) |> Router.call(@opts)
-    assert c.status == 404
+    Application.delete_env(:mjolnir, :call_ingress_peers)
+    assert req(:get, "/call", "localhost:4123", [], proto: nil).status == 200
+    assert denied?(req(:get, "/call", "localhost:4124", [], proto: nil))
+    # Omitted port means the scheme default (80), not "any port".
+    assert denied?(req(:get, "/call", "localhost", [], proto: nil))
+    Application.put_env(:mjolnir, :call_origin, "http://localhost")
+    assert req(:get, "/call", "localhost", [], proto: nil).status == 200
+    assert req(:get, "/call", "localhost:80", [], proto: nil).status == 200
+    assert denied?(req(:get, "/call", "localhost:4123", [], proto: nil))
   end
 
   test "origins that are not canonical https (or explicit localhost http) are ignored" do
@@ -218,10 +250,135 @@ defmodule Mjolnir.API.CallOriginPlugTest do
           "https://call.example.test/call",
           "https://u:p@call.example.test",
           "https://call.example.test/?x=1",
-          "ftp://x"
+          "https://call.example.test#f",
+          "ftp://x",
+          "https://call.example.test:99999",
+          "https://call.example.test:65536",
+          "https://call.example.test:0",
+          "https://call.example.test:0443",
+          "https://call.example.test:",
+          "https://call.example.test:44a",
+          "https://-call.example.test",
+          "https://call..example.test",
+          "https://call.example.test.",
+          "https://call_x.example.test",
+          "https://[::1]:443",
+          " https://call.example.test",
+          "https://call.example.test//",
+          "HTTPS://call.example.test",
+          "http://localhost:99999"
         ] do
       assert CallPage.parse_origin(bad) == nil, bad
     end
+  end
+
+  test "canonical origins resolve the default port and lowercase the host" do
+    assert CallPage.parse_origin("https://call.example.test") ==
+             {"https", "call.example.test", 443}
+
+    assert CallPage.parse_origin("https://Call.Example.Test/") ==
+             {"https", "call.example.test", 443}
+
+    assert CallPage.parse_origin("https://call.example.test:443") ==
+             {"https", "call.example.test", 443}
+
+    assert CallPage.parse_origin("https://call.example.test:8443") ==
+             {"https", "call.example.test", 8443}
+
+    assert CallPage.parse_origin("http://localhost") == {"http", "localhost", 80}
+    assert CallPage.parse_origin("http://127.0.0.1:65535") == {"http", "127.0.0.1", 65535}
+  end
+
+  test "the request origin must equal the configured origin exactly: scheme, host and port" do
+    # Same host over plain HTTP (the gateway's :80 listener stamps proto=http): refused.
+    assert denied?(req(:get, "/call", @call_host, [], proto: "http"))
+    # Same host AND port, wrong scheme: only the scheme differs, and it must still be refused.
+    assert denied?(req(:get, "/call", "#{@call_host}:443", [], proto: "http"))
+    # Default https port is 443: explicit :443 is the same origin, any other port is not.
+    assert req(:get, "/call", "#{@call_host}:443").status == 200
+
+    for a <- [
+          "#{@call_host}:4443",
+          "#{@call_host}:80",
+          "#{@call_host}:99999",
+          "#{@call_host}:0",
+          "#{@call_host}:",
+          "#{@call_host}:443:443",
+          "#{@call_host}.",
+          "call.example.test.evil"
+        ] do
+      assert denied?(req(:get, "/call", a)), a
+    end
+
+    Application.put_env(:mjolnir, :call_origin, "https://#{@call_host}:8443")
+    assert req(:get, "/call", "#{@call_host}:8443").status == 200
+    assert denied?(req(:get, "/call", @call_host))
+  end
+
+  test "scheme comes only from a configured ingress peer's single X-Forwarded-Proto" do
+    # Untrusted peer (e.g. a guest on 10.200.0.x) claiming https is still plain http.
+    assert denied?(req(:get, "/call", @call_host, [], peer: {10, 200, 0, 7}))
+    assert denied?(req(:get, "/call", @call_host, [], peer: {203, 0, 113, 9}))
+    # Loopback is not trusted when no ingress peer is configured.
+    Application.delete_env(:mjolnir, :call_ingress_peers)
+    assert denied?(req(:get, "/call", @call_host))
+    Application.put_env(:mjolnir, :call_ingress_peers, "127.0.0.1")
+    # Trusted peer, but the proto fact is missing, duplicated or not exactly one token.
+    assert denied?(req(:get, "/call", @call_host, [], proto: nil))
+    assert denied?(req(:get, "/call", @call_host, [{"x-forwarded-proto", "https"}]))
+
+    for p <- ["https,http", "HTTPS", "https ", "wss", ""] do
+      assert denied?(req(:get, "/call", @call_host, [], proto: p)), p
+    end
+
+    # Forwarded / X-Forwarded-Host / X-Forwarded-Port never change the authority.
+    for hdr <- [
+          {"forwarded", "proto=https;host=#{@call_host}"},
+          {"x-forwarded-host", @call_host},
+          {"x-forwarded-port", "443"}
+        ] do
+      assert denied?(req(:get, "/call", "api.example.test", [hdr]))
+      assert denied?(req(:get, "/call", @call_host, [hdr], peer: {203, 0, 113, 9}))
+    end
+
+    # An invalid ingress configuration fails closed: no call route at all.
+    Application.put_env(:mjolnir, :call_ingress_peers, "127.0.0.1, not-an-ip")
+    assert denied?(req(:get, "/call", @call_host))
+  end
+
+  test "the Host header and the adapter's host must agree (absolute-form target spoof)" do
+    assert denied?(req(:get, "/call", "api.example.test", [], conn_host: @call_host))
+    assert denied?(req(:get, "/call", @call_host, [], conn_host: "api.example.test"))
+    # Two Host headers: refused.
+    assert denied?(req(:get, "/call", @call_host, [{"host", @call_host}]))
+  end
+
+  test "every 404 carries the safe deny policy: wrong host, disabled origin, missing page", %{
+    dir: dir
+  } do
+    check = fn c, label ->
+      assert denied?(c), label
+      [csp] = get_resp_header(c, "content-security-policy")
+      assert csp =~ "default-src 'none'", label
+      assert csp =~ "frame-ancestors 'none'", label
+      refute csp =~ "unsafe", label
+      assert get_resp_header(c, "cache-control") == ["no-store"], label
+      assert get_resp_header(c, "x-content-type-options") == ["nosniff"], label
+      assert get_resp_header(c, "referrer-policy") == ["no-referrer"], label
+      assert get_resp_header(c, "cross-origin-opener-policy") == ["same-origin"], label
+      assert get_resp_header(c, "cross-origin-resource-policy") == ["same-origin"], label
+      assert [_] = get_resp_header(c, "permissions-policy"), label
+      assert get_resp_header(c, "set-cookie") == [], label
+    end
+
+    check.(req(:get, "/call", "api.example.test"), "wrong host")
+    check.(req(:post, "/call", @call_host), "call host, bad method")
+    Application.delete_env(:mjolnir, :call_origin)
+    check.(req(:get, "/call", @call_host), "disabled")
+    Application.put_env(:mjolnir, :call_origin, "https://#{@call_host}")
+    CallPage.forget(dir)
+    File.rm!(Path.join(dir, "manifest.json"))
+    check.(req(:get, "/call", @call_host), "missing page")
   end
 
   test "call responses never set cookies, including after a terminal cookie exists" do

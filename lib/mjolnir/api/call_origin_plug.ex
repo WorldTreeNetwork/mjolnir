@@ -5,10 +5,18 @@ defmodule Mjolnir.API.CallOriginPlug do
   Runs immediately after `Plug.Logger`, before body parsing, vanity hosts, AIE
   and Auth.
 
-    * The call host is selected only by trusted configuration
-      (`MJOLNIR_CALL_ORIGIN`), compared with `conn.host` (and the port when the
-      origin names one). `X-Forwarded-Host` and `Forwarded` are never read.
-      The gateway must pass the original `Host` through for the call host.
+    * The call origin is selected only by trusted configuration
+      (`MJOLNIR_CALL_ORIGIN`) and must equal the request's origin EXACTLY:
+      scheme, host and port (an omitted port is the scheme default, never a
+      wildcard). The request origin is built from connection facts only:
+        - authority: the single raw `Host` header, canonical, and equal to the
+          adapter's `conn.host` (so an absolute-form target cannot disagree);
+        - scheme: the single `X-Forwarded-Proto` header (`https` or `http`) when
+          the TCP peer is a configured ingress peer (`MJOLNIR_CALL_INGRESS_PEERS`,
+          the TLS-terminating gateway, which overwrites that header); otherwise
+          the connection's own scheme.
+      `Forwarded`, `X-Forwarded-Host` and `X-Forwarded-Port` are never read.
+      See `docs/runbooks/call-page-ingress.md`.
     * On the call host EVERY request halts here. Only `GET`/`HEAD` with an empty
       query and no upgrade, on the raw (undecoded) paths `/call`, `/call/`
       (the same shell, no redirect) and `/call/assets/<build-id>/<name>` for a
@@ -16,7 +24,8 @@ defmodule Mjolnir.API.CallOriginPlug do
     * On any other host — or when no call origin is configured — call paths
       are refused here with 404, so they never reach Auth (which would answer
       401) and there is no API-origin fallback.
-    * No response sets a cookie.
+    * No response sets a cookie. Every 404 carries the same fixed safe deny
+      policy, whether or not a page is loaded.
   """
 
   @behaviour Plug
@@ -33,8 +42,8 @@ defmodule Mjolnir.API.CallOriginPlug do
     origin = CallPage.origin()
 
     cond do
-      origin != nil and call_host?(conn, origin) -> serve(conn)
-      call_path?(conn.request_path) -> deny(conn, nil)
+      origin != nil and request_origin(conn) == origin -> serve(conn)
+      call_path?(conn.request_path) -> deny(conn)
       true -> conn
     end
   end
@@ -45,8 +54,30 @@ defmodule Mjolnir.API.CallOriginPlug do
       path == "/call" or String.starts_with?(path, "/call/") or
         Regex.match?(~r/\A\/call[;%\\.]/, path)
 
-  defp call_host?(conn, {_scheme, host, port}) do
-    String.downcase(conn.host || "") == host and (port == nil or conn.port == port)
+  @doc false
+  # The request's origin from trusted connection facts, or nil.
+  def request_origin(conn) do
+    with [raw] <- get_req_header(conn, "host"),
+         {:ok, host, port} <- CallPage.parse_authority(raw),
+         true <- host == String.downcase(conn.host || ""),
+         {:ok, scheme} <- request_scheme(conn) do
+      {scheme, host, port || CallPage.default_port(scheme)}
+    else
+      _ -> nil
+    end
+  end
+
+  defp request_scheme(conn) do
+    {:ok, peers} = CallPage.ingress_peers()
+
+    if conn.remote_ip in peers do
+      case get_req_header(conn, "x-forwarded-proto") do
+        [p] when p in ["https", "http"] -> {:ok, p}
+        _ -> :error
+      end
+    else
+      {:ok, Atom.to_string(conn.scheme)}
+    end
   end
 
   defp serve(conn) do
@@ -57,10 +88,10 @@ defmodule Mjolnir.API.CallOriginPlug do
       end
 
     cond do
-      page == nil -> deny(conn, nil)
-      conn.method not in ["GET", "HEAD"] -> deny(conn, page)
-      conn.query_string != "" -> deny(conn, page)
-      upgrade?(conn) -> deny(conn, page)
+      page == nil -> deny(conn)
+      conn.method not in ["GET", "HEAD"] -> deny(conn)
+      conn.query_string != "" -> deny(conn)
+      upgrade?(conn) -> deny(conn)
       conn.request_path in ["/call", "/call/"] -> shell(conn, page)
       true -> asset(conn, page)
     end
@@ -94,7 +125,7 @@ defmodule Mjolnir.API.CallOriginPlug do
       |> send_resp(200, bytes)
       |> halt()
     else
-      _ -> deny(conn, page)
+      _ -> deny(conn)
     end
   end
 
@@ -110,17 +141,25 @@ defmodule Mjolnir.API.CallOriginPlug do
     end)
   end
 
-  defp deny(conn, page) do
-    conn =
-      if page,
-        do: headers(conn, page, :deny, CallPage.relays()),
-        else:
-          conn
-          |> put_resp_header("cache-control", "no-store")
-          |> put_resp_header("x-content-type-options", "nosniff")
-          |> put_resp_header("referrer-policy", "no-referrer")
+  # One fixed policy for every refusal: it must not depend on whether a page loaded, so a wrong
+  # host, a disabled origin and a missing/invalid page are all denied identically.
+  @deny_headers [
+    {"cache-control", "no-store"},
+    {"content-security-policy",
+     "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"},
+    {"cross-origin-opener-policy", "same-origin"},
+    {"cross-origin-resource-policy", "same-origin"},
+    {"permissions-policy", "camera=(), microphone=(), display-capture=()"},
+    {"referrer-policy", "no-referrer"},
+    {"x-content-type-options", "nosniff"}
+  ]
 
-    conn
+  @doc false
+  def deny_headers, do: @deny_headers
+
+  defp deny(conn) do
+    @deny_headers
+    |> Enum.reduce(conn, fn {k, v}, c -> put_resp_header(c, k, v) end)
     |> put_resp_content_type("text/plain", "utf-8")
     |> send_resp(404, "not found")
     |> halt()
