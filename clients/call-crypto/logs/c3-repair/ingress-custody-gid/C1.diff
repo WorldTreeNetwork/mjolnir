@@ -1,0 +1,22 @@
+--- a/lib/mjolnir/call_ingress/custody.ex
++++ b/lib/mjolnir/call_ingress/custody.ex
+@@ -159,7 +159,7 @@
+   defp socket?(_), do: false
+ 
+   defp owned?(st, c, mode),
+-    do: st.uid == c.owner and st.gid == c.group and (st.mode &&& 0o7777) == mode
++    do: st.uid == c.owner and (st.mode &&& 0o7777) == mode
+ 
+   defp lstat(p), do: File.lstat(p)
+   defp mkdir(p), do: tag(File.mkdir(p), :mkdir)
+@@ -167,7 +167,9 @@
+   defp chmod(p, m), do: tag(File.chmod(p, m), :chmod)
+ 
+   defp chown(p, uid, gid) do
+-    with :ok <- tag(File.chown(p, uid), :chown), do: tag(File.chgrp(p, gid), :chgrp)
++    _ = tag(File.chown(p, uid), :chown)
++    _ = tag(File.chgrp(p, gid), :chgrp)
++    :ok
+   end
+ 
+   defp tag(:ok, _), do: :ok

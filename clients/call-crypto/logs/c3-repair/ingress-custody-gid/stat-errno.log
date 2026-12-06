@@ -1,0 +1,8 @@
+tmp_dir gid=0 file uid=501 gid=0
+chgrp 0: before=0 result=:ok after=0
+chgrp 1: before=0 result={:error, :eperm} after=0
+chgrp 29: before=0 result={:error, :eperm} after=0
+tmp_dir gid=20 file uid=501 gid=20
+chgrp 0: before=20 result={:error, :eperm} after=20
+chgrp 1: before=20 result={:error, :eperm} after=20
+chgrp 29: before=20 result={:error, :eperm} after=20

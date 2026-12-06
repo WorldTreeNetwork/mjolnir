@@ -935,10 +935,32 @@ defmodule Mjolnir.CallIngressTest do
 
   test "permission setup failure stops the ingress: no listener, directory stays 0700",
        %{cfg: cfg} do
-    {mine, 0} = System.cmd("id", ["-G"])
-    mine = mine |> String.split() |> Enum.map(&String.to_integer/1)
-    foreign = Enum.find(0..400, &(&1 not in mine))
-    assert {:error, _} = start(%{cfg | group: foreign})
+    # mjolnir-rurh.9.11.3: "not in `id -G`" does not make chgrp fail. A new file takes its parent
+    # directory's group on macOS (BSD semantics), and an owner may always "change" a file to the
+    # group it already has. Under a wheel-owned temp tree, gid 0 was both "foreign" and the
+    # socket's inherited group, so the chgrp was a permitted no-op and seal correctly verified it.
+    # The control therefore proves its own premise: a gid the OS ACTUALLY refuses, measured by a
+    # real chgrp of a sibling file in the same directory tree (errno recorded, gid unchanged).
+    probe = Path.join(Path.dirname(cfg.dir), "chgrp-probe")
+    File.write!(probe, "")
+    inherited = File.lstat!(probe).gid
+
+    attempts =
+      for g <- Enum.uniq([0, 1, 2, 3, 4, 5, 8, 9, 29, 65_534, 4_000_000]), g != inherited do
+        {g, File.chgrp(probe, g), File.lstat!(probe).gid}
+      end
+
+    File.rm!(probe)
+
+    {foreign, _, _} =
+      Enum.find(attempts, &match?({_, {:error, :eperm}, ^inherited}, &1)) ||
+        flunk(
+          "no gid is refused for uid #{File.lstat!(Path.dirname(cfg.dir)).uid} " <>
+            "(inherited gid #{inherited}): #{inspect(attempts)}; a privileged identity can " <>
+            "chgrp to any gid — the Linux distinct-identity custody run covers that case"
+        )
+
+    assert {:error, _} = start(%{cfg | group: foreign}), inspect(attempts)
     assert mode(cfg.dir) == 0o700
 
     assert {:error, _} =
