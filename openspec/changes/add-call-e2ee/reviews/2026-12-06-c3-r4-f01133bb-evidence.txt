@@ -1,0 +1,825 @@
+Fresh finite R4 reviewer evidence; no browser/native execution.
+
+=== Original pinned run ===
+bun test v1.4.4 (38afee6c8)
+
+video-player.pinned.test.ts:
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+effect error 66 | 			const root = effect.get(this.source.out.root);
+67 | 			if (!root) return;
+68 | 
+69 | 			// Seed the level without subscribing: rebuilding the node on a volume change would jump
+70 | 			// straight to the new level and skip the fade below.
+71 | 			const gain = new GainNode(root.context, { gain: this.in.muted.peek() ? 0 : this.in.volume.peek() });
+                         ^
+ReferenceError: GainNode is not defined
+      at <anonymous> (<scratch>/moqws/moq/js/watch/src/audio/emitter.ts:71:21)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+      at <anonymous> (<scratch>/moqws/moq/js/signals/src/index.ts:731:9)
+ Error: created here:
+    at new Effect (<scratch>/moqws/moq/js/signals/src/index.ts:713:13)
+    at run (<scratch>/moqws/moq/js/signals/src/index.ts:964:22)
+    at new Emitter (<scratch>/moqws/moq/js/watch/src/audio/emitter.ts:65:17)
+    at new Player (<scratch>/moqws/moq/js/watch/src/player.ts:183:28)
+    at <anonymous> (<tmp>/watch-pinned.NUBv9G/video-player.pinned.test.ts:157:22)
+(pass) control: the real Watch.Player, muted, with the same catalog constructs audio (detector is live) [37.31ms]
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+(pass) video-only player: remote audio catalog, all audio APIs present missing → no audio object, video selected [52.41ms]
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+(pass) video-only player: remote audio catalog, AudioEncoder missing → no audio object, video selected [51.59ms]
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+(pass) video-only player: remote audio catalog, AudioDecoder missing → no audio object, video selected [52.74ms]
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+(pass) video-only player: remote audio catalog, AudioWorkletNode missing → no audio object, video selected [51.39ms]
+
+ 5 pass
+ 0 fail
+ 21 expect() calls
+Ran 5 tests across 1 file. [388.00ms]
+
+=== Completed fixture and actual M2 ===
+PIN files 1028 mismatches []
+LOCK SHA256 57106f14f04da60cf3627bb753d30139db54db11774751dad2a3caf44854c131
+COMPLETED FIXTURE 0
+bun test v1.4.4 (38afee6c8)
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+
+video-player.pinned.test.ts:
+(pass) control: the real Watch.Player, muted, with the same catalog constructs audio (detector is live) [20.20ms]
+(pass) video-only player: remote audio catalog, all audio APIs present missing → no audio object, video selected [51.91ms]
+(pass) video-only player: remote audio catalog, AudioEncoder missing → no audio object, video selected [53.75ms]
+(pass) video-only player: remote audio catalog, AudioDecoder missing → no audio object, video selected [51.50ms]
+(pass) video-only player: remote audio catalog, AudioWorkletNode missing → no audio object, video selected [51.25ms]
+
+ 5 pass
+ 0 fail
+ 21 expect() calls
+Ran 5 tests across 1 file. [287.00ms]
+
+M2 WITH COMPLETED FIXTURE 1
+bun test v1.4.4 (38afee6c8)
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+
+video-player.pinned.test.ts:
+(pass) control: the real Watch.Player, muted, with the same catalog constructs audio (detector is live) [19.25ms]
+181 |       expect(player.video.source.out.track.peek()).toBe("camera");
+182 |       expect(player.broadcast.out.catalog.peek()?.audio?.renditions?.audio?.codec).toBe("opus"); // the audio catalog DID arrive
+183 |       expect(player.video.in.enabled.peek()).toBe(true);
+184 |       // Give any audio effect every chance to run.
+185 |       for (let i = 0; i < 20; i++) await new Promise((res) => setTimeout(res, 2));
+186 |       expect(counts).toEqual({ AudioContext: 0, AudioWorkletNode: 0, AudioDecoder: 0, AudioEncoder: 0, addModule: 0 });
+                           ^
+error: expect(received).toEqual(expected)
+
+  {
+-   "AudioContext": 0,
++   "AudioContext": 1,
+    "AudioDecoder": 0,
+    "AudioEncoder": 0,
+-   "AudioWorkletNode": 0,
+-   "addModule": 0,
++   "AudioWorkletNode": 1,
++   "addModule": 1,
+  }
+
+- Expected  - 3
++ Received  + 3
+
+      at <anonymous> (<tmp>/r4-fresh-hnailovk/video-player.pinned.test.ts:186:22)
+(fail) video-only player: remote audio catalog, all audio APIs present missing → no audio object, video selected [59.15ms]
+using libav WebCodecs polyfill; performance may be degraded
+[Source] audio rendition audio (opus) support probe failed; treating as unsupported error: Cannot find module '@moq/libav' from '<scratch>/moqws/moq/js/hang/src/util/libav.ts'
+[Source] no supported audio renditions found: {
+  audio: {
+    codec: "opus",
+    container: {
+      kind: "legacy",
+    },
+    sampleRate: 48000,
+    numberOfChannels: 1,
+    bitrate: 32000,
+  },
+}
+(pass) video-only player: remote audio catalog, AudioEncoder missing → no audio object, video selected [53.29ms]
+[Source] audio rendition audio (opus) support probe failed; treating as unsupported error: Cannot find module '@moq/libav' from '<scratch>/moqws/moq/js/hang/src/util/libav.ts'
+[Source] no supported audio renditions found: {
+  audio: {
+    codec: "opus",
+    container: {
+      kind: "legacy",
+    },
+    sampleRate: 48000,
+    numberOfChannels: 1,
+    bitrate: 32000,
+  },
+}
+(pass) video-only player: remote audio catalog, AudioDecoder missing → no audio object, video selected [51.70ms]
+[Source] audio rendition audio (opus) support probe failed; treating as unsupported error: Cannot find module '@moq/libav' from '<scratch>/moqws/moq/js/hang/src/util/libav.ts'
+[Source] no supported audio renditions found: {
+  audio: {
+    codec: "opus",
+    container: {
+      kind: "legacy",
+    },
+    sampleRate: 48000,
+    numberOfChannels: 1,
+    bitrate: 32000,
+  },
+}
+(pass) video-only player: remote audio catalog, AudioWorkletNode missing → no audio object, video selected [51.85ms]
+
+ 4 pass
+ 1 fail
+ 20 expect() calls
+Ran 5 tests across 1 file. [289.00ms]
+
+
+=== Actual M1 ===
+✔ ports: Leave during Credential.path: the late path allocates no Generation, Broadcast or EncryptBridge (3.597334ms)
+✔ ports: Leave during a pending EncryptBridge.start retires (waking start) BEFORE transports close; Broadcast closes after (0.84275ms)
+✔ ports: a rejected start (not Leave) retires the bridge and closes the Broadcast; join is false (0.556584ms)
+✔ ports: track_failed reports go through the core: publish_failed while live, nothing after Leave (1.705625ms)
+✔ ports: Leave during a remote reader's Credential.path: no DecryptBridge, Player, canvas, interval or remoteCanvas (0.701292ms)
+✔ ports: a throwing Player constructor closes the DecryptBridge already built for that reader (0.498959ms)
+✔ ports: a remote reader's compound release survives throwing closes; its interval and canvas callbacks stop (0.836292ms)
+✖ ports R4: without the audio receive gate a remote reader is video-only: no Player, no audio prop; released on Leave (0.956833ms)
+✔ ports R4: with the audio receive gate the full Player plays audio unmuted (0.954709ms)
+✔ ports: the self reader builds a DecryptBridge into the self mirror and no Player or canvas (0.544875ms)
+✔ ports: a video Encoder constructor throw closes the Capture and stops the track (0.571291ms)
+✔ ports: an audio Encoder constructor throw closes the Capture and stops the track (0.9275ms)
+✔ ports: a track of the wrong kind never reaches a Capture: no Capture or Encoder, the track stops (0.554625ms)
+✔ ports: a throwing Encoder.close still closes the Capture and stops the track; H.264 is the only video codec (0.419291ms)
+✔ ports: encoder Signal callbacks are fenced: catalog/error changes after Leave report nothing (0.376708ms)
+✔ ports R5: the browser's stop-sharing control (track 'ended') makes screen video unavailable; listeners removed on release (0.44475ms)
+✔ ports R5: Hang out.active is demand; out.resolved identity changes restart the attempt; bitrate does not (0.344167ms)
+✔ ports R5: a catalog reporting enabled:false after success is withdrawn; re-enabled recovers (0.365666ms)
+✔ ports R5: a track already muted at capture does not start the bound until unmuted (0.398292ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 18
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 111.658083
+
+✖ failing tests:
+
+test at page/ports.test.ts:466:1
+✖ ports R4: without the audio receive gate a remote reader is video-only: no Player, no audio prop; released on Leave (0.956833ms)
+  AssertionError [ERR_ASSERTION]: new Generation|new Broadcast|new EncryptBridge|start|new VideoCapture|new VideoEncoder(video,avc1)|new AudioCapture|new AudioEncoder|new DecryptBridge(mirror)|canvas(alice)|new Player(muted=false)|setInterval
+      at TestContext.<anonymous> (file://<tmp>/r4-m1-bggs2w3s/page/ports.test.ts:474:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+exit=1
+
+=== Node focused ===
+✔ §5: a valid invite parses; owner and room come from the canonical root (1.598125ms)
+✔ §5: malformed invite refused, not truncated: unknown field (0.100583ms)
+✔ §5: malformed invite refused, not truncated: duplicate field (0.050625ms)
+✔ §5: malformed invite refused, not truncated: missing token (0.046792ms)
+✔ §5: malformed invite refused, not truncated: missing exp (0.057834ms)
+✔ §5: malformed invite refused, not truncated: empty part (0.042792ms)
+✔ §5: malformed invite refused, not truncated: bare name (0.045792ms)
+✔ §5: malformed invite refused, not truncated: unsupported version (0.042166ms)
+✔ §5: malformed invite refused, not truncated: unsupported profile (0.078209ms)
+✔ §5: malformed invite refused, not truncated: kid leading zero (0.108083ms)
+✔ §5: malformed invite refused, not truncated: kid beyond u53 (0.052583ms)
+✔ §5: malformed invite refused, not truncated: key 42 chars (0.115958ms)
+✔ §5: malformed invite refused, not truncated: key 44 chars (0.05175ms)
+✔ §5: malformed invite refused, not truncated: key noncanonical tail bits (0.076667ms)
+✔ §5: malformed invite refused, not truncated: key percent-encoded (0.065209ms)
+✔ §5: malformed invite refused, not truncated: token whitespace (0.037125ms)
+✔ §5: malformed invite refused, not truncated: token not jwt-shaped (0.04275ms)
+✔ §5: malformed invite refused, not truncated: open root (0.029ms)
+✔ §5: malformed invite refused, not truncated: owner not 32 bytes (0.040875ms)
+✔ §5: malformed invite refused, not truncated: root encoded slash (0.025166ms)
+✔ §5: malformed invite refused, not truncated: label too long (0.026583ms)
+✔ §5: malformed invite refused, not truncated: label dot (0.026125ms)
+✔ §5: malformed invite refused, not truncated: exp zero (0.023625ms)
+✔ §5: malformed invite refused, not truncated: oversize (0.029708ms)
+✔ §5: malformed invite refused, not truncated: removedLabels duplicate (0.131125ms)
+✔ §5: malformed invite refused, not truncated: removedLabels 33 entries (0.56275ms)
+✔ §5: malformed invite refused, not truncated: removedLabels noncanonical label (0.08725ms)
+✔ §5: malformed invite refused, not truncated: removedLabels not array (0.060958ms)
+✔ §5: malformed invite refused, not truncated: removedLabels over 4096 chars (0.055541ms)
+✔ §5: removedLabels within bounds parses (32 unique canonical labels) (0.159ms)
+✔ §3: a composed invite round-trips through the §5 parser (0.17775ms)
+✔ §5: temporary key bytes are zero after a successful import, and the handle is non-extractable (0.937125ms)
+✔ §5: temporary key bytes are zero after a failed import, and the error carries no input (0.107375ms)
+✔ §5: every error code is a fixed secret-free string (no key, token or root bytes) (0.386542ms)
+✔ §3: the actual mint response shape is accepted; extra fields are ignored and relay_host is not a destination (0.1665ms)
+✔ §3: omitted kind means protected (mint default) (0.060167ms)
+✔ §3: the JWT is never decoded: claims inside the token cannot change routing (0.088917ms)
+✔ §3: owner paste refused: open kind (0.048417ms)
+✔ §3: owner paste refused: open root (0.025ms)
+✔ §3: owner paste refused: wrong root shape (0.030167ms)
+✔ §3: owner paste refused: label mismatch (0.040917ms)
+✔ §3: owner paste refused: publish not label/** (0.037875ms)
+✔ §3: owner paste refused: publish array (claims schema, not response) (0.036542ms)
+✔ §3: owner paste refused: missing expires (0.024084ms)
+✔ §3: owner paste refused: token with whitespace (0.048166ms)
+✔ §3: owner paste refused: expired (0.076375ms)
+✔ §3: owner paste refused: different call root (0.057166ms)
+✔ §3: non-JSON paste is refused with a code that does not echo it (0.06475ms)
+✔ §3: each start-call makes a fresh secret; the invite carries it; discard zeroes it and blocks reuse (0.495417ms)
+✔ §3: context is label-bound per D1 (0.046875ms)
+✔ §3: a refreshed token never moves the guest deadline; it is used for the next admission only (0.098291ms)
+✔ §3: refresh is not rekey: a different credential, call or label is refused (0.050291ms)
+✔ §3 (R7): a SHORTER guest replacement never moves the fixed deadline; its expiry only constrains admission (0.056791ms)
+✔ §3: the owner's own refresh extends the owner session (owner can mint) (0.033958ms)
+✔ §3: relays come only from the trusted list, as explicit https host:port (0.233375ms)
+✔ §3: the admission URL is the selected relay plus jwt only; redaction removes it (0.171292ms)
+✔ §1: the call video codec is the avc1 prefix (camera, screen, renditions share it) (0.025166ms)
+✔ §1 R5: every exact Hang probe answering supported:false → unsupported; exactly those configs are asked (0.190416ms)
+✔ §1 R5: weaker probes (no bitrate / bitrate mode) or an incomplete candidate set are inconclusive, never unsupported (0.086417ms)
+✔ §1: a throw, a missing answer or a missing API is inconclusive, never unsupported (0.114542ms)
+✔ §1: no output → only video_unavailable/startup_timeout at 10 s, never codec_unsupported (0.667125ms)
+✔ §1: the bound starts only with capture ready + enabled + demand (0.106ms)
+✔ §1: a manifest refresh (same conditions again) does not restart the bound (0.052542ms)
+✔ §1: slow success inside and after 10 s (same attempt) both recover to live (0.089208ms)
+✔ §1: a late success from a replaced attempt is ignored; mute/replace/leave cancel the bound (0.107625ms)
+✔ §1: a non-avc1 emitted catalog is never live (no silent VP9) (0.046375ms)
+✔ §1: explicit failures map to distinct codes; disable after live clears live (0.088792ms)
+✔ §1: camera NotAllowedError → video_permission_denied while audio stays live (partial) (0.108167ms)
+✔ §1/§4 (R4): AudioEncoder, AudioDecoder and AudioWorklet each gate BOTH audio paths; video independent (0.134833ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: valid (0.343334ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: empty (0.035ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: malformed (0.044334ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: oversize (0.039209ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: duplicate (0.044584ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: unknown (0.02925ms)
+✔ §5: scrub failure (throw) → bootstrap_scrub_failed, no import, no app, no connect (0.070917ms)
+✔ §5: scrub failure (noop) → bootstrap_scrub_failed, no import, no app, no connect (0.021875ms)
+✔ §5: a guest start state carries a handle, not bytes; invite_error carries only a code (0.155042ms)
+✔ R7: identical secrets compare equal; same kid with a different secret does not (real WebCrypto) (11.304834ms)
+✔ R7: every derivation output is zeroed (failure: none); failure is a bounded code (0.432625ms)
+✔ R7: every derivation output is zeroed (failure: first); failure is a bounded code (0.196792ms)
+✔ R7: every derivation output is zeroed (failure: second); failure is a bounded code (1.058ms)
+✔ R7: every derivation output is zeroed (failure: both); failure is a bounded code (0.226416ms)
+✔ R6: invalid invite (malformed) shows recovery without importing the app (0.141625ms)
+✔ R6: invalid invite (oversize) shows recovery without importing the app (0.0315ms)
+✔ R6: invalid invite (duplicate) shows recovery without importing the app (0.030083ms)
+✔ R6: invalid invite (unknown) shows recovery without importing the app (0.026208ms)
+✔ R6: from recovery, a valid pasted invite or 'start a call' loads the app; another invalid paste does not (0.57925ms)
+✔ R7: the comparison covers every byte (outputs differing only in the last byte are different keys) (0.091083ms)
+✔ §1 R5: catalog withdrawal after live is unavailable (catalog_withdrawn) without restarting the bound; a later catalog recovers (0.090417ms)
+✔ §1 R5: a withdrawal before any success is not a failure; capture loss cancels a running bound (0.052875ms)
+✔ R8: an invite composed during the call admits the guest under the same call key; the suggested label advances (0.575834ms)
+✔ R8: the owner's own label, a label already invited, another room and a discarded call are refused (0.17325ms)
+✔ Lifetime: adopt after close releases at once; releases run once, newest first, despite throws (1.297041ms)
+✔ R1: a dial that resolves after leave is closed, never reported connected, never publishes (4.541917ms)
+✔ R1: microphone permission granted after leave stops the late track and builds no encoder (1.147375ms)
+✔ R1: publisher derivation finishing after leave is retired at once and acquires nothing (0.406708ms)
+✔ R1: a reader whose derivation finishes after leave is closed and never fed (0.707833ms)
+✔ R1: camera replaced while permission is pending: the old attempt's track is stopped (0.619708ms)
+✔ R1: concurrent joins coalesce into one dial; leave is irreversible and idempotent (0.415208ms)
+✔ R1: leave releases media and readers, retires the publisher, THEN closes the transport (0.554416ms)
+✔ R3: a failed reconnect keeps the healthy old transport and input (0.552833ms)
+✔ R3: a successful reconnect hands off atomically; the old close does not report failure (0.669458ms)
+✔ R3: concurrent reconnects coalesce; reconnect presents the CURRENT (refreshed) token (0.54975ms)
+✔ R3: after handoff the old feed is ignored and readers are reconciled with the new complete set (1.059958ms)
+✔ R1: a reader resolving while leave is still retiring the publisher is closed and never fed (0.474542ms)
+✔ R3: an old-feed event whose reader is still deriving at handoff is never applied (0.573417ms)
+✔ R3: the reader connector follows the current connection's input (0.434125ms)
+✔ R3: reconnect is refused before a successful join (0.073834ms)
+✔ own and removed labels are never read as remotes; concurrent events build one reader per label (0.458167ms)
+✔ R9: a dial error whose name carries a secret and URL is logged only as a fixed code (0.259042ms)
+✔ R4: without the audio watch gate, readers are built with audio off and the state says so; video unaffected (0.309667ms)
+✔ R4: with the gate, readers get audio and the receive state is ok (0.264166ms)
+✔ R4: microphone catalog withdrawal or encoder error after live clears the live state (0.494834ms)
+✔ R2: only own-label announcements ABOVE the producing epoch reach the self reader; never a remote (0.421208ms)
+✔ R2: a forged greater announcement (never authenticated) does not stop publication (0.375041ms)
+✔ R2: an authenticated greater instance retires this generation, stops capture, never restarts by itself (0.964375ms)
+✔ R2: resume is explicit, refused unless superseded, and mints a NEW generation with its own self reader (0.50425ms)
+✔ R2: the self reader is reconciled with the greater own set at creation and after a reconnect (0.411959ms)
+✔ R2: remote reader facts are reported beside playback, and stop after leave (0.38025ms)
+✔ R1b: dial resolves, Leave queued in the next microtask: no feed, no publisher, transport closed, join false (0.236833ms)
+✔ R1b: reconnect dial resolves, Leave in the next microtask: reconnect false, no new feed, new transport closed (0.382583ms)
+✔ R1b: expiry (timer-driven leave) while the publisher factory is pending: join false, nothing published (1.526125ms)
+✔ R1b: replacement (old leaves, new joins) in the microtask after the old dial resolved (0.363416ms)
+✔ R1b: join() during the publisher phase shares the PENDING join, not an early true (0.383042ms)
+✔ R1b: a publisher factory failure is a failed join (never true); a later join retries (0.281541ms)
+✔ R1b: reconnect during a pending join shares the join instead of dialing (0.302958ms)
+✔ R1b: Leave closes a PENDING publisher factory's attempt and runs its early-registered retirement before transports close (0.339917ms)
+✔ R1b: a rejected publisher factory has its attempt closed: partial registrations released, no field kept (0.257875ms)
+✔ R1b: Attempt.check throws Cancelled once closed; fence makes a direct callback inert (1.002708ms)
+✔ R1b: a rejected reader factory closes its attempt (a DecryptBridge built before a throwing Player is closed) (0.405542ms)
+✔ R1b: a video Encoder constructor throw after Capture closes the Capture and stops the track (0.355042ms)
+✔ R1b: an audio Encoder constructor throw after Capture closes the Capture and stops the track (1.221125ms)
+✔ R1b: publisher track failure reports publish_failed while live; inert after supersession and leave (0.468166ms)
+✔ R1b: Leave while the self reader factory is pending closes its attempt; the late reader is released (0.341625ms)
+✔ R1b: a remote reader factory pending across a reconnect keeps its attempt and is reconciled on the new stream (0.348292ms)
+✔ R1b: resume while a superseded generation's camera permission is pending: the late track belongs to the closed slot (0.465916ms)
+✔ R1b: a re-entrant Leave from the 'connected' state callback: the publisher factory is never invoked (0.227292ms)
+✔ R1b: a non-compliant factory resolving after Leave leaves no publisher field behind (0.1995ms)
+✔ R1b: a publisher whose failure-listener disposer is ineffective still cannot report after its generation ended (0.295458ms)
+✔ R5: capture ended by the browser's own control after live: video_unavailable capture_ended (0.305292ms)
+✔ R5: no demand (encoder inactive) never starts the bound; demand starts it; losing demand cancels it (0.286791ms)
+✔ R5: an encoder config change is a new attempt: the bound restarts and the new catalog is live (0.340083ms)
+✔ R5: track muted (no frames) cancels starting; unmuted resumes (0.403417ms)
+✔ R5: catalog withdrawn / disabled after success is no longer live; late recovery in the same attempt (0.299083ms)
+✔ R5: a capture-ended event from a REPLACED camera attempt is ignored (0.36875ms)
+✔ R5: microphone capture ended after live: audio_unavailable (0.396916ms)
+✔ R2: failed resume retains explicit retry until a new publisher is ready (0.631334ms)
+✔ R2: reconnect status never erases the independent supersession fact (0.477166ms)
+✔ ports: Leave during Credential.path: the late path allocates no Generation, Broadcast or EncryptBridge (3.67325ms)
+✔ ports: Leave during a pending EncryptBridge.start retires (waking start) BEFORE transports close; Broadcast closes after (1.016083ms)
+✔ ports: a rejected start (not Leave) retires the bridge and closes the Broadcast; join is false (0.989417ms)
+✔ ports: track_failed reports go through the core: publish_failed while live, nothing after Leave (1.869125ms)
+✔ ports: Leave during a remote reader's Credential.path: no DecryptBridge, Player, canvas, interval or remoteCanvas (0.826375ms)
+✔ ports: a throwing Player constructor closes the DecryptBridge already built for that reader (0.546167ms)
+✔ ports: a remote reader's compound release survives throwing closes; its interval and canvas callbacks stop (0.885ms)
+✔ ports R4: without the audio receive gate a remote reader is video-only: no Player, no audio prop; released on Leave (0.844291ms)
+✔ ports R4: with the audio receive gate the full Player plays audio unmuted (0.596666ms)
+✔ ports: the self reader builds a DecryptBridge into the self mirror and no Player or canvas (0.780625ms)
+✔ ports: a video Encoder constructor throw closes the Capture and stops the track (0.687167ms)
+✔ ports: an audio Encoder constructor throw closes the Capture and stops the track (1.051417ms)
+✔ ports: a track of the wrong kind never reaches a Capture: no Capture or Encoder, the track stops (0.543209ms)
+✔ ports: a throwing Encoder.close still closes the Capture and stops the track; H.264 is the only video codec (0.474ms)
+✔ ports: encoder Signal callbacks are fenced: catalog/error changes after Leave report nothing (0.469375ms)
+✔ ports R5: the browser's stop-sharing control (track 'ended') makes screen video unavailable; listeners removed on release (0.544083ms)
+✔ ports R5: Hang out.active is demand; out.resolved identity changes restart the attempt; bitrate does not (0.403666ms)
+✔ ports R5: a catalog reporting enabled:false after success is withdrawn; re-enabled recovers (0.462542ms)
+✔ ports R5: a track already muted at capture does not start the bound until unmuted (0.503334ms)
+ℹ tests 168
+ℹ suites 0
+ℹ pass 168
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 137.504458
+
+=== Bun focused ===
+bun test v1.3.14 (0d9b296a)
+
+call/call.test.ts:
+(pass) §5: a valid invite parses; owner and room come from the canonical root [1.31ms]
+(pass) §5: malformed invite refused, not truncated: unknown field [0.04ms]
+(pass) §5: malformed invite refused, not truncated: duplicate field [0.02ms]
+(pass) §5: malformed invite refused, not truncated: missing token
+(pass) §5: malformed invite refused, not truncated: missing exp [0.01ms]
+(pass) §5: malformed invite refused, not truncated: empty part
+(pass) §5: malformed invite refused, not truncated: bare name
+(pass) §5: malformed invite refused, not truncated: unsupported version
+(pass) §5: malformed invite refused, not truncated: unsupported profile
+(pass) §5: malformed invite refused, not truncated: kid leading zero [0.02ms]
+(pass) §5: malformed invite refused, not truncated: kid beyond u53
+(pass) §5: malformed invite refused, not truncated: key 42 chars [0.06ms]
+(pass) §5: malformed invite refused, not truncated: key 44 chars [0.05ms]
+(pass) §5: malformed invite refused, not truncated: key noncanonical tail bits [0.07ms]
+(pass) §5: malformed invite refused, not truncated: key percent-encoded [0.04ms]
+(pass) §5: malformed invite refused, not truncated: token whitespace
+(pass) §5: malformed invite refused, not truncated: token not jwt-shaped [0.01ms]
+(pass) §5: malformed invite refused, not truncated: open root [0.01ms]
+(pass) §5: malformed invite refused, not truncated: owner not 32 bytes [0.06ms]
+(pass) §5: malformed invite refused, not truncated: root encoded slash [0.01ms]
+(pass) §5: malformed invite refused, not truncated: label too long [0.01ms]
+(pass) §5: malformed invite refused, not truncated: label dot [0.01ms]
+(pass) §5: malformed invite refused, not truncated: exp zero [0.01ms]
+(pass) §5: malformed invite refused, not truncated: oversize
+(pass) §5: malformed invite refused, not truncated: removedLabels duplicate [0.15ms]
+(pass) §5: malformed invite refused, not truncated: removedLabels 33 entries [0.10ms]
+(pass) §5: malformed invite refused, not truncated: removedLabels noncanonical label [0.05ms]
+(pass) §5: malformed invite refused, not truncated: removedLabels not array [0.04ms]
+(pass) §5: malformed invite refused, not truncated: removedLabels over 4096 chars [0.03ms]
+(pass) §5: removedLabels within bounds parses (32 unique canonical labels) [0.21ms]
+(pass) §3: a composed invite round-trips through the §5 parser [0.20ms]
+(pass) §5: temporary key bytes are zero after a successful import, and the handle is non-extractable [0.63ms]
+(pass) §5: temporary key bytes are zero after a failed import, and the error carries no input [0.14ms]
+(pass) §5: every error code is a fixed secret-free string (no key, token or root bytes) [0.52ms]
+(pass) §3: the actual mint response shape is accepted; extra fields are ignored and relay_host is not a destination [0.16ms]
+(pass) §3: omitted kind means protected (mint default) [0.06ms]
+(pass) §3: the JWT is never decoded: claims inside the token cannot change routing [0.07ms]
+(pass) §3: owner paste refused: open kind [0.03ms]
+(pass) §3: owner paste refused: open root
+(pass) §3: owner paste refused: wrong root shape
+(pass) §3: owner paste refused: label mismatch [0.02ms]
+(pass) §3: owner paste refused: publish not label/** [0.03ms]
+(pass) §3: owner paste refused: publish array (claims schema, not response) [0.02ms]
+(pass) §3: owner paste refused: missing expires
+(pass) §3: owner paste refused: token with whitespace
+(pass) §3: owner paste refused: expired [0.02ms]
+(pass) §3: owner paste refused: different call root [0.03ms]
+(pass) §3: non-JSON paste is refused with a code that does not echo it [0.05ms]
+(pass) §3: each start-call makes a fresh secret; the invite carries it; discard zeroes it and blocks reuse [0.51ms]
+(pass) §3: context is label-bound per D1 [0.02ms]
+(pass) §3: a refreshed token never moves the guest deadline; it is used for the next admission only [0.10ms]
+(pass) §3: refresh is not rekey: a different credential, call or label is refused [0.03ms]
+(pass) §3 (R7): a SHORTER guest replacement never moves the fixed deadline; its expiry only constrains admission [0.04ms]
+(pass) §3: the owner's own refresh extends the owner session (owner can mint) [0.02ms]
+(pass) §3: relays come only from the trusted list, as explicit https host:port [0.28ms]
+(pass) §3: the admission URL is the selected relay plus jwt only; redaction removes it [0.09ms]
+(pass) §1: the call video codec is the avc1 prefix (camera, screen, renditions share it)
+(pass) §1 R5: every exact Hang probe answering supported:false → unsupported; exactly those configs are asked [0.27ms]
+(pass) §1 R5: weaker probes (no bitrate / bitrate mode) or an incomplete candidate set are inconclusive, never unsupported [0.09ms]
+(pass) §1: a throw, a missing answer or a missing API is inconclusive, never unsupported [0.13ms]
+(pass) §1: no output → only video_unavailable/startup_timeout at 10 s, never codec_unsupported [0.23ms]
+(pass) §1: the bound starts only with capture ready + enabled + demand [0.07ms]
+(pass) §1: a manifest refresh (same conditions again) does not restart the bound [0.03ms]
+(pass) §1: slow success inside and after 10 s (same attempt) both recover to live [0.06ms]
+(pass) §1: a late success from a replaced attempt is ignored; mute/replace/leave cancel the bound [0.10ms]
+(pass) §1: a non-avc1 emitted catalog is never live (no silent VP9) [0.03ms]
+(pass) §1: explicit failures map to distinct codes; disable after live clears live [0.06ms]
+(pass) §1: camera NotAllowedError → video_permission_denied while audio stays live (partial) [0.12ms]
+(pass) §1/§4 (R4): AudioEncoder, AudioDecoder and AudioWorklet each gate BOTH audio paths; video independent [0.11ms]
+(pass) §5: bootstrap scrubs before parse/import/app for every load: valid [0.33ms]
+(pass) §5: bootstrap scrubs before parse/import/app for every load: empty [0.02ms]
+(pass) §5: bootstrap scrubs before parse/import/app for every load: malformed [0.02ms]
+(pass) §5: bootstrap scrubs before parse/import/app for every load: oversize [0.01ms]
+(pass) §5: bootstrap scrubs before parse/import/app for every load: duplicate [0.02ms]
+(pass) §5: bootstrap scrubs before parse/import/app for every load: unknown [0.02ms]
+(pass) §5: scrub failure (throw) → bootstrap_scrub_failed, no import, no app, no connect [0.08ms]
+(pass) §5: scrub failure (noop) → bootstrap_scrub_failed, no import, no app, no connect
+(pass) §5: a guest start state carries a handle, not bytes; invite_error carries only a code [0.17ms]
+(pass) R7: identical secrets compare equal; same kid with a different secret does not (real WebCrypto) [0.51ms]
+(pass) R7: every derivation output is zeroed (failure: none); failure is a bounded code [0.29ms]
+(pass) R7: every derivation output is zeroed (failure: first); failure is a bounded code [0.03ms]
+(pass) R7: every derivation output is zeroed (failure: second); failure is a bounded code [0.02ms]
+(pass) R7: every derivation output is zeroed (failure: both); failure is a bounded code [0.02ms]
+(pass) R6: invalid invite (malformed) shows recovery without importing the app [0.08ms]
+(pass) R6: invalid invite (oversize) shows recovery without importing the app
+(pass) R6: invalid invite (duplicate) shows recovery without importing the app
+(pass) R6: invalid invite (unknown) shows recovery without importing the app
+(pass) R6: from recovery, a valid pasted invite or 'start a call' loads the app; another invalid paste does not [0.26ms]
+(pass) R7: the comparison covers every byte (outputs differing only in the last byte are different keys) [0.07ms]
+(pass) §1 R5: catalog withdrawal after live is unavailable (catalog_withdrawn) without restarting the bound; a later catalog recovers [0.05ms]
+(pass) §1 R5: a withdrawal before any success is not a failure; capture loss cancels a running bound [0.04ms]
+(pass) R8: an invite composed during the call admits the guest under the same call key; the suggested label advances [0.31ms]
+(pass) R8: the owner's own label, a label already invited, another room and a discarded call are refused [0.18ms]
+
+call/session.test.ts:
+(pass) Lifetime: adopt after close releases at once; releases run once, newest first, despite throws [0.20ms]
+(pass) R1: a dial that resolves after leave is closed, never reported connected, never publishes [0.63ms]
+(pass) R1: microphone permission granted after leave stops the late track and builds no encoder [1.10ms]
+(pass) R1: publisher derivation finishing after leave is retired at once and acquires nothing [0.17ms]
+(pass) R1: a reader whose derivation finishes after leave is closed and never fed [0.50ms]
+(pass) R1: camera replaced while permission is pending: the old attempt's track is stopped [0.16ms]
+(pass) R1: concurrent joins coalesce into one dial; leave is irreversible and idempotent [0.15ms]
+(pass) R1: leave releases media and readers, retires the publisher, THEN closes the transport [0.28ms]
+(pass) R3: a failed reconnect keeps the healthy old transport and input [0.25ms]
+(pass) R3: a successful reconnect hands off atomically; the old close does not report failure [0.16ms]
+(pass) R3: concurrent reconnects coalesce; reconnect presents the CURRENT (refreshed) token [0.21ms]
+(pass) R3: after handoff the old feed is ignored and readers are reconciled with the new complete set [0.25ms]
+(pass) R1: a reader resolving while leave is still retiring the publisher is closed and never fed [0.18ms]
+(pass) R3: an old-feed event whose reader is still deriving at handoff is never applied [0.16ms]
+(pass) R3: the reader connector follows the current connection's input [0.15ms]
+(pass) R3: reconnect is refused before a successful join [0.03ms]
+(pass) own and removed labels are never read as remotes; concurrent events build one reader per label [0.15ms]
+(pass) R9: a dial error whose name carries a secret and URL is logged only as a fixed code [0.09ms]
+(pass) R4: without the audio watch gate, readers are built with audio off and the state says so; video unaffected [0.13ms]
+(pass) R4: with the gate, readers get audio and the receive state is ok [0.07ms]
+(pass) R4: microphone catalog withdrawal or encoder error after live clears the live state [0.20ms]
+(pass) R2: only own-label announcements ABOVE the producing epoch reach the self reader; never a remote [0.22ms]
+(pass) R2: a forged greater announcement (never authenticated) does not stop publication [0.17ms]
+(pass) R2: an authenticated greater instance retires this generation, stops capture, never restarts by itself [0.22ms]
+(pass) R2: resume is explicit, refused unless superseded, and mints a NEW generation with its own self reader [0.27ms]
+(pass) R2: the self reader is reconciled with the greater own set at creation and after a reconnect [0.19ms]
+(pass) R2: remote reader facts are reported beside playback, and stop after leave [0.16ms]
+(pass) R1b: dial resolves, Leave queued in the next microtask: no feed, no publisher, transport closed, join false [0.09ms]
+(pass) R1b: reconnect dial resolves, Leave in the next microtask: reconnect false, no new feed, new transport closed [0.12ms]
+(pass) R1b: expiry (timer-driven leave) while the publisher factory is pending: join false, nothing published [1.25ms]
+(pass) R1b: replacement (old leaves, new joins) in the microtask after the old dial resolved [0.10ms]
+(pass) R1b: join() during the publisher phase shares the PENDING join, not an early true [0.10ms]
+(pass) R1b: a publisher factory failure is a failed join (never true); a later join retries [0.10ms]
+(pass) R1b: reconnect during a pending join shares the join instead of dialing [0.14ms]
+(pass) R1b: Leave closes a PENDING publisher factory's attempt and runs its early-registered retirement before transports close [0.16ms]
+(pass) R1b: a rejected publisher factory has its attempt closed: partial registrations released, no field kept [0.13ms]
+(pass) R1b: Attempt.check throws Cancelled once closed; fence makes a direct callback inert [0.16ms]
+(pass) R1b: a rejected reader factory closes its attempt (a DecryptBridge built before a throwing Player is closed) [0.10ms]
+(pass) R1b: a video Encoder constructor throw after Capture closes the Capture and stops the track [0.15ms]
+(pass) R1b: an audio Encoder constructor throw after Capture closes the Capture and stops the track [0.14ms]
+(pass) R1b: publisher track failure reports publish_failed while live; inert after supersession and leave [0.12ms]
+(pass) R1b: Leave while the self reader factory is pending closes its attempt; the late reader is released [0.10ms]
+(pass) R1b: a remote reader factory pending across a reconnect keeps its attempt and is reconciled on the new stream [0.15ms]
+(pass) R1b: resume while a superseded generation's camera permission is pending: the late track belongs to the closed slot [0.19ms]
+(pass) R1b: a re-entrant Leave from the 'connected' state callback: the publisher factory is never invoked [0.07ms]
+(pass) R1b: a non-compliant factory resolving after Leave leaves no publisher field behind [0.08ms]
+(pass) R1b: a publisher whose failure-listener disposer is ineffective still cannot report after its generation ended [0.16ms]
+(pass) R5: capture ended by the browser's own control after live: video_unavailable capture_ended [0.17ms]
+(pass) R5: no demand (encoder inactive) never starts the bound; demand starts it; losing demand cancels it [0.08ms]
+(pass) R5: an encoder config change is a new attempt: the bound restarts and the new catalog is live [0.10ms]
+(pass) R5: track muted (no frames) cancels starting; unmuted resumes [0.08ms]
+(pass) R5: catalog withdrawn / disabled after success is no longer live; late recovery in the same attempt [0.06ms]
+(pass) R5: a capture-ended event from a REPLACED camera attempt is ignored [0.09ms]
+(pass) R5: microphone capture ended after live: audio_unavailable [0.13ms]
+(pass) R2: failed resume retains explicit retry until a new publisher is ready [0.26ms]
+(pass) R2: reconnect status never erases the independent supersession fact [0.18ms]
+
+page/ports.test.ts:
+(pass) ports: Leave during Credential.path: the late path allocates no Generation, Broadcast or EncryptBridge [0.67ms]
+(pass) ports: Leave during a pending EncryptBridge.start retires (waking start) BEFORE transports close; Broadcast closes after [0.25ms]
+(pass) ports: a rejected start (not Leave) retires the bridge and closes the Broadcast; join is false [0.12ms]
+(pass) ports: track_failed reports go through the core: publish_failed while live, nothing after Leave [0.90ms]
+(pass) ports: Leave during a remote reader's Credential.path: no DecryptBridge, Player, canvas, interval or remoteCanvas [0.26ms]
+(pass) ports: a throwing Player constructor closes the DecryptBridge already built for that reader [0.21ms]
+(pass) ports: a remote reader's compound release survives throwing closes; its interval and canvas callbacks stop [0.39ms]
+(pass) ports R4: without the audio receive gate a remote reader is video-only: no Player, no audio prop; released on Leave [0.28ms]
+(pass) ports R4: with the audio receive gate the full Player plays audio unmuted [0.15ms]
+(pass) ports: the self reader builds a DecryptBridge into the self mirror and no Player or canvas [0.16ms]
+(pass) ports: a video Encoder constructor throw closes the Capture and stops the track [0.15ms]
+(pass) ports: an audio Encoder constructor throw closes the Capture and stops the track [0.15ms]
+(pass) ports: a track of the wrong kind never reaches a Capture: no Capture or Encoder, the track stops [0.14ms]
+(pass) ports: a throwing Encoder.close still closes the Capture and stops the track; H.264 is the only video codec [0.16ms]
+(pass) ports: encoder Signal callbacks are fenced: catalog/error changes after Leave report nothing [0.17ms]
+(pass) ports R5: the browser's stop-sharing control (track 'ended') makes screen video unavailable; listeners removed on release [0.32ms]
+(pass) ports R5: Hang out.active is demand; out.resolved identity changes restart the attempt; bitrate does not [0.17ms]
+(pass) ports R5: a catalog reporting enabled:false after success is withdrawn; re-enabled recovers [0.32ms]
+(pass) ports R5: a track already muted at capture does not start the bound until unmuted [0.24ms]
+
+ 168 pass
+ 0 fail
+Ran 168 tests across 3 files. [54.00ms]
+
+=== Page types ===
+typecheck-page: MOQ_ROOT js equals pin (1028 files)
+typecheck-page: OK (tsc Version 6.0.3, pin 4a6f522483168ace392718d68b58a402533c897d)
+
+Root strict tsc 6.0.3: rc=0 with --typeRoots pointing to pinned workspace node_modules/@types and --types node; roots clients/call-crypto/*.ts, call/*.ts, page/ports.ts, page/ports.test.ts. Initial invocation omitted Node type roots and failed type resolution; corrected invocation passed.
