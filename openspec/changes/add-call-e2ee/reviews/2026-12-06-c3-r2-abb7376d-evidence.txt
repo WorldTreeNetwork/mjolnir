@@ -1,0 +1,137 @@
+Fresh R2 review of abb7376dea0e4355800061b5eb634b4669005847 against 233b12e5.
+
+node --test clients/call-crypto/call/session.test.ts
+✔ Lifetime: adopt after close releases at once; releases run once, newest first, despite throws (1.208125ms)
+✔ R1: a dial that resolves after leave is closed, never reported connected, never publishes (3.765125ms)
+✔ R1: microphone permission granted after leave stops the late track and builds no encoder (1.190625ms)
+✔ R1: publisher derivation finishing after leave is retired at once and acquires nothing (0.435542ms)
+✔ R1: a reader whose derivation finishes after leave is closed and never fed (0.796959ms)
+✔ R1: camera replaced while permission is pending: the old attempt's track is stopped (0.567542ms)
+✔ R1: concurrent joins coalesce into one dial; leave is irreversible and idempotent (0.421792ms)
+✔ R1: leave releases media and readers, retires the publisher, THEN closes the transport (0.607292ms)
+✔ R3: a failed reconnect keeps the healthy old transport and input (0.619458ms)
+✔ R3: a successful reconnect hands off atomically; the old close does not report failure (0.628541ms)
+✔ R3: concurrent reconnects coalesce; reconnect presents the CURRENT (refreshed) token (0.472417ms)
+✔ R3: after handoff the old feed is ignored and readers are reconciled with the new complete set (1.085459ms)
+✔ R1: a reader resolving while leave is still retiring the publisher is closed and never fed (0.376375ms)
+✔ R3: an old-feed event whose reader is still deriving at handoff is never applied (0.407333ms)
+✔ R3: the reader connector follows the current connection's input (0.353125ms)
+✔ R3: reconnect is refused before a successful join (0.071292ms)
+✔ own and removed labels are never read as remotes; concurrent events build one reader per label (0.443084ms)
+✔ R9: a dial error whose name carries a secret and URL is logged only as a fixed code (0.226ms)
+✔ R4: without the audio watch gate, readers are built with audio off and the state says so; video unaffected (0.323917ms)
+✔ R4: with the gate, readers get audio and the receive state is ok (0.283209ms)
+✔ R4: microphone catalog withdrawal or encoder error after live clears the live state (0.385416ms)
+✔ R2: only own-label announcements ABOVE the producing epoch reach the self reader; never a remote (0.355542ms)
+✔ R2: a forged greater announcement (never authenticated) does not stop publication (0.314375ms)
+✔ R2: an authenticated greater instance retires this generation, stops capture, never restarts by itself (0.954125ms)
+✔ R2: resume is explicit, refused unless superseded, and mints a NEW generation with its own self reader (0.434791ms)
+✔ R2: the self reader is reconciled with the greater own set at creation and after a reconnect (0.388208ms)
+✔ R2: remote reader facts are reported beside playback, and stop after leave (0.347333ms)
+✔ R1b: dial resolves, Leave queued in the next microtask: no feed, no publisher, transport closed, join false (0.216333ms)
+✔ R1b: reconnect dial resolves, Leave in the next microtask: reconnect false, no new feed, new transport closed (0.291459ms)
+✔ R1b: expiry (timer-driven leave) while the publisher factory is pending: join false, nothing published (1.622917ms)
+✔ R1b: replacement (old leaves, new joins) in the microtask after the old dial resolved (0.356333ms)
+✔ R1b: join() during the publisher phase shares the PENDING join, not an early true (0.3445ms)
+✔ R1b: a publisher factory failure is a failed join (never true); a later join retries (0.219542ms)
+✔ R1b: reconnect during a pending join shares the join instead of dialing (0.299209ms)
+✔ R1b: Leave closes a PENDING publisher factory's attempt and runs its early-registered retirement before transports close (0.315875ms)
+✔ R1b: a rejected publisher factory has its attempt closed: partial registrations released, no field kept (0.264ms)
+✔ R1b: Attempt.check throws Cancelled once closed; fence makes a direct callback inert (1.0205ms)
+✔ R1b: a rejected reader factory closes its attempt (a DecryptBridge built before a throwing Player is closed) (0.466375ms)
+✔ R1b: a video Encoder constructor throw after Capture closes the Capture and stops the track (0.338416ms)
+✔ R1b: an audio Encoder constructor throw after Capture closes the Capture and stops the track (1.039166ms)
+✔ R1b: publisher track failure reports publish_failed while live; inert after supersession and leave (0.418416ms)
+✔ R1b: Leave while the self reader factory is pending closes its attempt; the late reader is released (0.364625ms)
+✔ R1b: a remote reader factory pending across a reconnect keeps its attempt and is reconciled on the new stream (0.390209ms)
+✔ R1b: resume while a superseded generation's camera permission is pending: the late track belongs to the closed slot (0.521708ms)
+✔ R1b: a re-entrant Leave from the 'connected' state callback: the publisher factory is never invoked (0.17925ms)
+✔ R1b: a non-compliant factory resolving after Leave leaves no publisher field behind (0.196542ms)
+✔ R1b: a publisher whose failure-listener disposer is ineffective still cannot report after its generation ended (0.315542ms)
+✔ R5: capture ended by the browser's own control after live: video_unavailable capture_ended (0.339792ms)
+✔ R5: no demand (encoder inactive) never starts the bound; demand starts it; losing demand cancels it (0.205542ms)
+✔ R5: an encoder config change is a new attempt: the bound restarts and the new catalog is live (0.216791ms)
+✔ R5: track muted (no frames) cancels starting; unmuted resumes (0.227708ms)
+✔ R5: catalog withdrawn / disabled after success is no longer live; late recovery in the same attempt (0.20725ms)
+✔ R5: a capture-ended event from a REPLACED camera attempt is ignored (0.252125ms)
+✔ R5: microphone capture ended after live: audio_unavailable (0.218958ms)
+✔ R2: failed resume retains explicit retry until a new publisher is ready (0.331125ms)
+✔ R2: reconnect status never erases the independent supersession fact (0.43025ms)
+ℹ tests 56
+ℹ suites 0
+ℹ pass 56
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 124.49925
+
+bun test clients/call-crypto/call/session.test.ts
+bun test v1.3.14 (0d9b296a)
+
+clients/call-crypto/call/session.test.ts:
+(pass) Lifetime: adopt after close releases at once; releases run once, newest first, despite throws [0.29ms]
+(pass) R1: a dial that resolves after leave is closed, never reported connected, never publishes [0.98ms]
+(pass) R1: microphone permission granted after leave stops the late track and builds no encoder [1.26ms]
+(pass) R1: publisher derivation finishing after leave is retired at once and acquires nothing [0.23ms]
+(pass) R1: a reader whose derivation finishes after leave is closed and never fed [0.54ms]
+(pass) R1: camera replaced while permission is pending: the old attempt's track is stopped [0.21ms]
+(pass) R1: concurrent joins coalesce into one dial; leave is irreversible and idempotent [0.12ms]
+(pass) R1: leave releases media and readers, retires the publisher, THEN closes the transport [0.29ms]
+(pass) R3: a failed reconnect keeps the healthy old transport and input [0.27ms]
+(pass) R3: a successful reconnect hands off atomically; the old close does not report failure [0.17ms]
+(pass) R3: concurrent reconnects coalesce; reconnect presents the CURRENT (refreshed) token [0.28ms]
+(pass) R3: after handoff the old feed is ignored and readers are reconciled with the new complete set [0.30ms]
+(pass) R1: a reader resolving while leave is still retiring the publisher is closed and never fed [0.23ms]
+(pass) R3: an old-feed event whose reader is still deriving at handoff is never applied [0.16ms]
+(pass) R3: the reader connector follows the current connection's input [0.19ms]
+(pass) R3: reconnect is refused before a successful join [0.04ms]
+(pass) own and removed labels are never read as remotes; concurrent events build one reader per label [0.18ms]
+(pass) R9: a dial error whose name carries a secret and URL is logged only as a fixed code [0.10ms]
+(pass) R4: without the audio watch gate, readers are built with audio off and the state says so; video unaffected [0.22ms]
+(pass) R4: with the gate, readers get audio and the receive state is ok [0.09ms]
+(pass) R4: microphone catalog withdrawal or encoder error after live clears the live state [0.21ms]
+(pass) R2: only own-label announcements ABOVE the producing epoch reach the self reader; never a remote [0.26ms]
+(pass) R2: a forged greater announcement (never authenticated) does not stop publication [0.22ms]
+(pass) R2: an authenticated greater instance retires this generation, stops capture, never restarts by itself [0.24ms]
+(pass) R2: resume is explicit, refused unless superseded, and mints a NEW generation with its own self reader [0.31ms]
+(pass) R2: the self reader is reconciled with the greater own set at creation and after a reconnect [0.22ms]
+(pass) R2: remote reader facts are reported beside playback, and stop after leave [0.18ms]
+(pass) R1b: dial resolves, Leave queued in the next microtask: no feed, no publisher, transport closed, join false [0.09ms]
+(pass) R1b: reconnect dial resolves, Leave in the next microtask: reconnect false, no new feed, new transport closed [0.14ms]
+(pass) R1b: expiry (timer-driven leave) while the publisher factory is pending: join false, nothing published [1.39ms]
+(pass) R1b: replacement (old leaves, new joins) in the microtask after the old dial resolved [0.12ms]
+(pass) R1b: join() during the publisher phase shares the PENDING join, not an early true [0.10ms]
+(pass) R1b: a publisher factory failure is a failed join (never true); a later join retries [0.11ms]
+(pass) R1b: reconnect during a pending join shares the join instead of dialing [0.15ms]
+(pass) R1b: Leave closes a PENDING publisher factory's attempt and runs its early-registered retirement before transports close [0.22ms]
+(pass) R1b: a rejected publisher factory has its attempt closed: partial registrations released, no field kept [0.16ms]
+(pass) R1b: Attempt.check throws Cancelled once closed; fence makes a direct callback inert [0.29ms]
+(pass) R1b: a rejected reader factory closes its attempt (a DecryptBridge built before a throwing Player is closed) [0.12ms]
+(pass) R1b: a video Encoder constructor throw after Capture closes the Capture and stops the track [0.19ms]
+(pass) R1b: an audio Encoder constructor throw after Capture closes the Capture and stops the track [0.16ms]
+(pass) R1b: publisher track failure reports publish_failed while live; inert after supersession and leave [0.13ms]
+(pass) R1b: Leave while the self reader factory is pending closes its attempt; the late reader is released [0.10ms]
+(pass) R1b: a remote reader factory pending across a reconnect keeps its attempt and is reconciled on the new stream [0.15ms]
+(pass) R1b: resume while a superseded generation's camera permission is pending: the late track belongs to the closed slot [0.22ms]
+(pass) R1b: a re-entrant Leave from the 'connected' state callback: the publisher factory is never invoked [1.00ms]
+(pass) R1b: a non-compliant factory resolving after Leave leaves no publisher field behind [0.14ms]
+(pass) R1b: a publisher whose failure-listener disposer is ineffective still cannot report after its generation ended [0.24ms]
+(pass) R5: capture ended by the browser's own control after live: video_unavailable capture_ended [0.27ms]
+(pass) R5: no demand (encoder inactive) never starts the bound; demand starts it; losing demand cancels it [0.11ms]
+(pass) R5: an encoder config change is a new attempt: the bound restarts and the new catalog is live [0.13ms]
+(pass) R5: track muted (no frames) cancels starting; unmuted resumes [0.08ms]
+(pass) R5: catalog withdrawn / disabled after success is no longer live; late recovery in the same attempt [0.09ms]
+(pass) R5: a capture-ended event from a REPLACED camera attempt is ignored [0.11ms]
+(pass) R5: microphone capture ended after live: audio_unavailable [0.09ms]
+(pass) R2: failed resume retains explicit retry until a new publisher is ready [0.21ms]
+(pass) R2: reconnect status never erases the independent supersession fact [0.17ms]
+
+ 56 pass
+ 0 fail
+Ran 56 tests across 1 file. [119.00ms]
+
+node openspec/changes/add-call-e2ee/reviews/2026-12-06-c3-r2-abb7376d-probe.mjs
+PASS concurrent resume coalesces; reconnect preserves retry; failed startup retries; stale old observer inert
+PASS Leave during startup retires late publisher; no stale state or restart
+PASS immediate authenticated supersession during startup wins before flag clear; explicit retry remains
