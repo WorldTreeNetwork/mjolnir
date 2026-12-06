@@ -35,7 +35,7 @@ export async function follow(origin: Origin.Producer, path: Path.Valid, limit = 
   }
 }
 
-export async function world(opts: { tracks?: Record<string, number | null>; refreshMs?: number } = {}) {
+export async function world(opts: { tracks?: Record<string, number | null>; refreshMs?: number; maxAge?: Record<string, Duration | null> } = {}) {
   const relay = new Origin.Producer();
   const pubLocal = new Origin.Producer();
   const subLocal = new Origin.Producer();
@@ -48,7 +48,7 @@ export async function world(opts: { tracks?: Record<string, number | null>; refr
   const local: Record<string, any> = {};
   const scales: Record<string, number | null> = { ...(opts.tracks ?? { video: 1000, "catalog.json": 1000 }) };
   for (const [n, ts] of Object.entries(opts.tracks ?? { video: 1000, "catalog.json": 1000 }))
-    local[n] = plain.broadcast.createTrack(n, { timescale: ts as Time.Timescale | null });
+    local[n] = plain.broadcast.createTrack(n, { timescale: ts as Time.Timescale | null, ...(opts.maxAge && n in opts.maxAge ? { maxAge: opts.maxAge[n] } : {}) });
   plain.announce();
   const pubEvents: BridgeEvent[] = [];
   const startPublisher = async (credential = c, refreshMs = opts.refreshMs ?? 50) => {

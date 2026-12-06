@@ -1,0 +1,55 @@
+== M2-media-window-zero : manifest.ts
+   - export const MEDIA_WINDOW_MS = 120n;
+   + export const MEDIA_WINDOW_MS = 0n;
+(fail) O1 replay of REAL older media ciphertext beyond the 120 ms window: too_old, no plaintext, mark kept, not charged; later groups deliver [17.17ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge 0 (freshness control)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [16.98ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge null): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [12.88ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge 30 s (Hang media default)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [15.43ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge 0 (freshness control)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [13.19ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge null): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [15.88ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge 30 s (Hang media default)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [15.21ms]
+(fail) O3 zero reorder for catalog.json on reordered AUTHENTIC groups: one tick below the mark is too_old (the same reorder on media is admitted) [16.41ms]
+ 8 pass
+ 8 fail
+
+== M4-manifest-skips-C1-too_old : bridge.ts
+   - if (r !== "deliver") return this.#emit({ kind: "frame_refused", track: MANIFEST, group: f.group, index: f.index, result: r });
+   + if (r !== "deliver" && r !== "too_old") return this.#emit({ kind: "frame_refused", track: MANIFEST, group: f.group, index: f.index, result: r });
+(fail) O4 replay of a REAL older manifest snapshot: refused (window 0), never applied, track list never rolled back [4042.99ms]
+(fail) O7 malicious relay RETIMESTAMPS a held older MANIFEST snapshot to current: too_old (window 0), the newer track list is never rolled back, not charged; a later genuine snapshot applies [4043.29ms]
+ 14 pass
+ 2 fail
+
+== M5-media-writes-too_old : bridge.ts
+   - if (r === "deliver") this.#write(lg, f, timestamp);
+   + if (r === "deliver" || r === "too_old") this.#write(lg, f, timestamp);
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge 0 (freshness control)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [4064.43ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge null): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [4076.16ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge 30 s (Hang media default)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [4067.00ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge 0 (freshness control)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [4080.94ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge null): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [4071.84ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge 30 s (Hang media default)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [4070.74ms]
+(fail) O3 zero reorder for catalog.json on reordered AUTHENTIC groups: one tick below the mark is too_old (the same reorder on media is admitted) [4078.29ms]
+(fail) O6 malicious relay RETIMESTAMPS a held older media group to current ms(30000+index): authenticates (timestamp not in the AEAD), then too_old; no plaintext, mark kept, not charged; later genuine frame delivers [4048.65ms]
+ 8 pass
+ 8 fail
+
+== M6-mirror-ignores-metadata-maxAge-forces-0 : bridge.ts
+   - m = { out: es.route!.broadcast.createTrack(name, init(meta)),
+   + m = { out: es.route!.broadcast.createTrack(name, { ...init(meta), maxAge: Duration.millis(0) }),
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge null): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [2593.82ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge 30 s (Hang media default)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [2579.89ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge null): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [2584.15ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge 30 s (Hang media default)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [2593.80ms]
+ 12 pass
+ 4 fail
+
+== M7-mirror-overrides-zero-metadata-forces-null : bridge.ts
+   - m = { out: es.route!.broadcast.createTrack(name, init(meta)),
+   + m = { out: es.route!.broadcast.createTrack(name, { ...init(meta), maxAge: null }),
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge 0 (freshness control)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [1274.68ms]
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge 0 (freshness control)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [1275.09ms]
+ 14 pass
+ 2 fail
+
+product tree after mutants (empty = clean): ''

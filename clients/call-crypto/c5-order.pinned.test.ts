@@ -5,19 +5,31 @@
 //   E1/E2 same-secret EPOCH tamper: a relay serves one real epoch's ciphertext under another real
 //         epoch's names (manifest: probe refused; media: accepted instance, track refused), with a
 //         positive control on the identical wiring.
-//   O1    replay of REAL older media ciphertext after the mark advanced past the 120 ms window.
-//   O0    pin property: a conforming publisher cannot emit an older start with a newer timestamp
-//         (moq-net Track admission, TimestampMismatch 57), so "older group, current timestamps" can
-//         only reach a reader as a relabelled start (T3: authentication) or a replay (O1/O4).
-//   O2    the 120 ms media window on the adapter from AUTHENTICATED older starts, at two timescales.
+//   O1    replay of REAL older media ciphertext after the mark advanced past the 120 ms window. The
+//         replayed frames are byte-for-byte unchanged, timestamps included (not current timestamps).
+//   O0    pin property of a CHECKED SOURCE: a conforming publisher's own track refuses an older start
+//         with a newer timestamp (moq-net Track admission, TimestampMismatch 57). It says nothing about
+//         a relay: frame timestamps are not AEAD-authenticated at this pin (AES-GCM with no additional
+//         data; the nonce binds group start and frame index only), so a relay CAN retimestamp (O6, O7).
+//   O2    the 120 ms media window on the adapter from AUTHENTICATED older starts, at two timescales,
+//         under explicit track metadata maxAge: 0 (freshness control: the live mirror reader gets only
+//         the newest group), null and 30 s (the same live reader receives the in-window late groups).
+//   O6    malicious relay: an older media start held back and released after the newest, ciphertext,
+//         start and index preserved, frame timestamps rewritten to "current" ms(30000+index).
+//   O7    the same retimestamping on an older MANIFEST snapshot.
 //   O3    zero reorder for catalog.json: an older start by one tick is refused where media would deliver.
 //   O4    replay of a REAL older manifest snapshot: never applied, track list never rolled back.
 //   O5    a DUPLICATE group (same start, same ciphertext) delivered twice in ONE subscription: refused
 //         at the mirror (`mirror_group`, the plaintext mirror will not reuse a start) before the gate.
-// Every refusal asserts: no plaintext reaches the mirror, the mark does not move, nothing is charged.
+// Refusal rows assert no plaintext reaches the mirror and the mark does not move; each row asserts
+// its own charge (authentication spends crypto open budget, E1 charges retries, O1/O5/O6 assert 0).
+// Review d19a4cd4 corrected an earlier universal claim that live subscriptions only move forward: a
+// late group is suppressed by track freshness (maxAge 0, the moq-net default these fixtures inherit
+// unless they set it), not by the subscription. Fixtures that depend on it now state maxAge.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Path, Time } from "@moq/net";
+import { Duration } from "@moq/clock";
 import { followConnector, type BridgeEvent } from "./bridge.ts";
 import { MARK, dec, enc, follow, js, ms, readFrames, sleep, until, world } from "./pinned-support.ts";
 
@@ -34,14 +46,19 @@ const refused = (events: BridgeEvent[], track: string, result?: string) =>
  *  - records every raw frame as forwarded, per group start;
  *  - `armed.start`: present the NEXT raw group as that recorded group (its start and recorded frames,
  *    byte for byte; the real group is dropped): a replay;
- *  - `hold(starts)` / `release()`: keep those real groups back and deliver them after later groups,
- *    as racing QUIC group streams can. The pinned subscription itself only moves forward, so an
- *    honest in-process relay never presents an older group after a newer one.
+ *  - `hold(starts)` / `holdNext(n)` / `release()`: keep those real groups (or the next n) back and
+ *    deliver them after later groups, as racing QUIC group streams can. An honest in-process relay
+ *    does not reorder: its publisher writes in order, and under maxAge 0 a superseded group is not
+ *    kept fresh for a live subscriber;
+ *  - `retime.set(start, index => timestamp)`: rewrite the frame timestamps of that group as the
+ *    reader sees them (ciphertext, start and index unchanged). `seen` keeps the raw frames.
  */
 function relayModel(physical: () => string) {
   const seen = new Map<bigint, any[]>();
   const armed: { start?: bigint } = {};
   const holding = new Set<bigint>();
+  const retime = new Map<bigint, (index: number) => any>();
+  let holdNext = 0;
   const held: any[] = [];
   let released = false;
   let wake: () => void = () => {};
@@ -54,7 +71,8 @@ function relayModel(physical: () => string) {
         return async (...a: any[]) => {
           const f = await gt.readFrameIndex(...a);
           if (f) seen.get(start)!.push(f);
-          return f;
+          const rt = retime.get(start);
+          return f && rt ? { ...f, timestamp: rt(f.index) } : f;
         };
       },
     });
@@ -85,6 +103,10 @@ function relayModel(physical: () => string) {
                         pending = undefined;
                         const g = r.g;
                         if (!g) return g;
+                        if (holdNext > 0) {
+                          holdNext--;
+                          holding.add(g.start);
+                        }
                         if (holding.has(g.start)) {
                           held.push(g);
                           continue;
@@ -116,7 +138,9 @@ function relayModel(physical: () => string) {
     seen,
     armed,
     held,
+    retime,
     hold: (starts: bigint[]) => starts.forEach((x) => holding.add(x)),
+    holdNext: (n: number) => (holdNext += n),
     release: () => {
       released = true;
       wake();
@@ -278,7 +302,8 @@ test("O1 replay of REAL older media ciphertext beyond the 120 ms window: too_old
     await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
     assert.equal(w.dec.trackWindow("video"), 120n, "I8: 120 ms at timescale 1000");
     const sub = await w.mirrored("video");
-    // One group at a time: the pinned subscription only moves forward (see relayModel).
+    // One group at a time: under the fixture's default maxAge 0 a superseded group is not kept fresh
+    // for a live subscriber (see relayModel), so each group is read before the next is written.
     w.write("video", 10_000, 2).finish();
     await readFrames(sub, 2);
     w.write("video", 20_000, 1).finish();
@@ -305,52 +330,65 @@ test("O1 replay of REAL older media ciphertext beyond the 120 ms window: too_old
   }
 });
 
+const MAX_AGE = [
+  { label: "maxAge 0 (freshness control)", value: Duration.ZERO, delivers: false },
+  { label: "maxAge null", value: null, delivers: true },
+  { label: "maxAge 30 s (Hang media default)", value: Duration.millis(30_000), delivers: true },
+] as const;
+
 for (const scale of [1000, 90_000] as const)
-  test(`O2 media window on reordered AUTHENTIC groups (timescale ${scale}): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest`, { timeout: 20_000 }, async () => {
-    const w = await world({ tracks: { video: scale } });
-    const { b, epoch, generation } = await w.startPublisher();
-    const physical = String(await generation.name("video"));
-    const r = relayModel(() => physical);
-    w.setEdit(r.edit);
-    const win = (120n * BigInt(scale)) / 1000n;
-    const top = 1_000_000n;
-    const [outside, boundary, inside] = [top - win - 1n, top - win, top - 1n];
-    try {
-      w.dec.announce(w.rel(epoch));
-      await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
-      assert.equal(w.dec.trackWindow("video"), win, "I8 120 ms in track ticks");
-      const sub = await w.mirrored("video");
-      // Published in order by an honest publisher; the relay holds the three older groups back.
-      r.hold([outside, boundary, inside]);
-      writeAt(w, "video", outside, 1, 49_000).finish();
-      await until(() => r.held.length === 1, "outside held");
-      writeAt(w, "video", boundary, 1, 49_100).finish();
-      await until(() => r.held.length === 2, "boundary held");
-      writeAt(w, "video", inside, 2, 49_200).finish();
-      await until(() => r.held.length === 3, "inside held");
-      writeAt(w, "video", top, 1, 50_000).finish();
-      await until(() => markOf(w, "video")?.mark?.group === top, "newest group marked first");
-      r.release();
-      await until(() => refused(w.events, "video").length >= 1 && (markOf(w, "video").remembered ?? 0) >= 3, "reordered groups gated");
-      const tooOld = refused(w.events, "video", "too_old");
-      assert.deepEqual(tooOld.map((e) => e.group), [outside], js(w.events.filter((e) => e.kind === "frame_refused")));
-      assert.deepEqual(markOf(w, "video").mark, { group: top, index: 0 }, "older groups never move the mark");
-      const mirror = await drainMirror(sub, () => false, 1200);
-      assert.ok(!mirror.has(outside), `outside the window: never mirrored ${js([...mirror])}`);
-      // C1 admits the in-window groups (no refusal; remembered next to the mark) ...
-      assert.equal(refused(w.events, "video").length, 1, "only the outside group is refused");
-      assert.ok(markOf(w, "video").remembered >= 3, js(markOf(w, "video")));
-      // ... but GAP (recorded, not changed here): the pinned plaintext mirror is a moq-net
-      // Track.Producer whose live subscription only moves forward, so a group created below the
-      // newest is never delivered to the already-subscribed player. On this pin the 120 ms window
-      // admits and spends in-window reordered frames that no live mirror reader receives; nothing
-      // leaks. This assertion flips if the mirror path ever delivers them.
-      assert.deepEqual([...mirror.keys()], [top], `live mirror receives only the newest group: ${js([...mirror])}`);
-    } finally {
-      await w.dec.close();
-      await b.retire();
-    }
-  });
+  for (const age of MAX_AGE)
+    test(`O2 media window on reordered AUTHENTIC groups (timescale ${scale}, ${age.label}): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh`, { timeout: 20_000 }, async () => {
+      const w = await world({ tracks: { video: scale }, maxAge: { video: age.value } });
+      const { b, epoch, generation } = await w.startPublisher();
+      const physical = String(await generation.name("video"));
+      const r = relayModel(() => physical);
+      w.setEdit(r.edit);
+      const win = (120n * BigInt(scale)) / 1000n;
+      const top = 1_000_000n;
+      const [outside, boundary, inside] = [top - win - 1n, top - win, top - 1n];
+      try {
+        w.dec.announce(w.rel(epoch));
+        await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
+        assert.equal(w.dec.trackWindow("video"), win, "I8 120 ms in track ticks");
+        const sub = await w.mirrored("video");
+        // Published in order by an honest publisher; the relay holds the three older groups back.
+        r.hold([outside, boundary, inside]);
+        writeAt(w, "video", outside, 1, 49_000).finish();
+        await until(() => r.held.length === 1, "outside held");
+        writeAt(w, "video", boundary, 1, 49_100).finish();
+        await until(() => r.held.length === 2, "boundary held");
+        writeAt(w, "video", inside, 2, 49_200).finish();
+        await until(() => r.held.length === 3, "inside held");
+        writeAt(w, "video", top, 1, 50_000).finish();
+        await until(() => markOf(w, "video")?.mark?.group === top, "newest group marked first");
+        r.release();
+        await until(() => refused(w.events, "video").length >= 1 && (markOf(w, "video").remembered ?? 0) >= 3, "reordered groups gated");
+        // C1 is identical under every maxAge: freshness is a delivery property, not a gate input.
+        const tooOld = refused(w.events, "video", "too_old");
+        assert.deepEqual(tooOld.map((e) => e.group), [outside], js(w.events.filter((e) => e.kind === "frame_refused")));
+        assert.equal(refused(w.events, "video").length, 1, "only the outside group is refused");
+        assert.ok(markOf(w, "video").remembered >= 3, js(markOf(w, "video")));
+        assert.deepEqual(markOf(w, "video").mark, { group: top, index: 0 }, "older groups never move the mark");
+        const mirror = await drainMirror(sub, (g) => !age.delivers ? false : (g.get(inside)?.length ?? 0) === 2 && (g.get(boundary)?.length ?? 0) === 1 && g.has(top), age.delivers ? 2500 : 1200);
+        // The outside group's mirror slot is allocated before the gate, so a reader may see an EMPTY
+        // group at that start; it never carries a frame (no payload leak).
+        assert.equal(mirror.get(outside)?.length ?? 0, 0, `outside the window: no plaintext ${js([...mirror])}`);
+        if (age.delivers) {
+          assert.equal(mirror.get(boundary)?.length, 1, `boundary delivered to the live reader: ${js([...mirror])}`);
+          assert.equal(mirror.get(inside)?.length, 2, `inside delivered to the live reader: ${js([...mirror])}`);
+          assert.ok(mirror.get(inside)!.every((x) => x.startsWith(`${MARK}:video:${inside}:`)));
+          assert.equal(mirror.get(top)?.length, 1);
+        } else {
+          // Freshness control: the track metadata (maxAge 0) keeps only the newest group fresh, so the
+          // admitted in-window frames are mirrored but not delivered to this live reader.
+          assert.deepEqual([...mirror.keys()].filter((k) => (mirror.get(k)?.length ?? 0) > 0), [top], `maxAge 0: only the newest is delivered ${js([...mirror])}`);
+        }
+      } finally {
+        await w.dec.close();
+        await b.retire();
+      }
+    });
 
 test("O3 zero reorder for catalog.json on reordered AUTHENTIC groups: one tick below the mark is too_old (the same reorder on media is admitted)", { timeout: 20_000 }, async () => {
   const w = await world({ tracks: { video: 1000, "catalog.json": 1000 } });
@@ -415,6 +453,79 @@ test("O4 replay of a REAL older manifest snapshot: refused (window 0), never app
     // The next genuine change still applies.
     w.local.extra = w.plain.broadcast.createTrack("extra", { timescale: 1000 as Time.Timescale });
     await until(() => w.events.some((e) => e.kind === "manifest_applied" && e.names.includes("extra")), "later snapshot applies");
+  } finally {
+    await w.dec.close();
+    await b.retire();
+  }
+});
+
+// ---------------------------------------------------------------- relay retimestamping
+
+test("O6 malicious relay RETIMESTAMPS a held older media group to current ms(30000+index): authenticates (timestamp not in the AEAD), then too_old; no plaintext, mark kept, not charged; later genuine frame delivers", { timeout: 20_000 }, async () => {
+  // maxAge null, explicit: freshness cannot hide a delivery, so only C1 stands between the group and the reader.
+  const w = await world({ tracks: { video: 1000 }, maxAge: { video: null } });
+  const { b, epoch, generation } = await w.startPublisher();
+  const physical = String(await generation.name("video"));
+  const r = relayModel(() => physical);
+  w.setEdit(r.edit);
+  const top = 30_000n;
+  const older = top - 121n; // one tick outside the 120 ms window; never created in the mirror before the gate sees it
+  try {
+    w.dec.announce(w.rel(epoch));
+    await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
+    const sub = await w.mirrored("video");
+    r.hold([older]);
+    r.retime.set(older, (index) => ms(30_000 + index)); // at or after the newest group's own timestamp
+    writeAt(w, "video", older, 2, Number(older)).finish();
+    await until(() => r.held.length === 1, "older held");
+    writeAt(w, "video", top, 1, Number(top)).finish();
+    await until(() => markOf(w, "video")?.mark?.group === top, "newest marked");
+    r.release();
+    await until(() => refused(w.events, "video").length === 2, "both retimestamped frames refused");
+    // Decryption succeeded on altered timestamps (no authentication failure), and C1 refused by start.
+    assert.deepEqual(refused(w.events, "video").map((e) => `${e.group}:${e.index}:${e.result}`), [`${older}:0:too_old`, `${older}:1:too_old`]);
+    assert.ok(!w.events.some((e) => e.kind === "track_failed"), "no authentication failure: the timestamp is not authenticated");
+    assert.equal(markOf(w, "video").resubs, 0, "nothing charged");
+    assert.deepEqual(markOf(w, "video").mark, { group: top, index: 0 }, "mark unchanged");
+    writeAt(w, "video", top + 50n, 1, Number(top) + 50).finish();
+    const mirror = await drainMirror(sub, (g) => g.has(top + 50n) && (g.get(top + 50n)?.length ?? 0) === 1);
+    assert.equal(mirror.get(older)?.length ?? 0, 0, `no plaintext from the retimestamped group: ${js([...mirror])}`);
+    assert.equal(mirror.get(top + 50n)?.length, 1, "later genuine frame delivers");
+    assert.deepEqual(markOf(w, "video").mark, { group: top + 50n, index: 0 });
+  } finally {
+    await w.dec.close();
+    await b.retire();
+  }
+});
+
+test("O7 malicious relay RETIMESTAMPS a held older MANIFEST snapshot to current: too_old (window 0), the newer track list is never rolled back, not charged; a later genuine snapshot applies", { timeout: 20_000 }, async () => {
+  const w = await world({ tracks: { video: 1000 } });
+  const { b, epoch, generation } = await w.startPublisher(undefined, 60_000); // a snapshot only on change
+  const physical = String(await generation.name("bridge.tracks"));
+  const r = relayModel(() => physical);
+  w.setEdit(r.edit);
+  try {
+    w.dec.announce(w.rel(epoch));
+    await until(() => w.events.some((e) => e.kind === "manifest_applied"), "first snapshot");
+    // Hold the next snapshot (adds audio); the one after it (adds data) arrives first.
+    r.holdNext(1);
+    w.local.audio = w.plain.broadcast.createTrack("audio", { timescale: 1000 as Time.Timescale });
+    await until(() => r.held.length === 1, "audio snapshot held");
+    const heldStart: bigint = r.held[0].start;
+    r.retime.set(heldStart, (index) => ms(30_000 + index));
+    w.local.data = w.plain.broadcast.createTrack("data", { timescale: null });
+    await until(() => w.events.some((e) => e.kind === "manifest_applied" && e.names.includes("data")), "newer snapshot (audio + data) applied first");
+    const newer = w.dec.applied(epoch)!;
+    assert.ok(newer > heldStart);
+    const appliedBefore = w.events.filter((e) => e.kind === "manifest_applied").length;
+    r.release();
+    await until(() => refused(w.events, "bridge.tracks", "too_old").length === 1, "retimestamped older snapshot refused");
+    assert.equal(w.dec.applied(epoch), newer, "the applied snapshot never goes back");
+    assert.equal(w.events.filter((e) => e.kind === "manifest_applied").length, appliedBefore, "nothing applied from the held snapshot");
+    assert.ok(w.dec.trackWindow("data") !== undefined, "data stays admitted (no rollback to the audio-only listing)");
+    assert.ok(!w.events.some((e) => e.kind === "track_failed" && e.track === "bridge.tracks"), "not charged");
+    w.local.extra = w.plain.broadcast.createTrack("extra", { timescale: 1000 as Time.Timescale });
+    await until(() => w.events.some((e) => e.kind === "manifest_applied" && e.names.includes("extra")), "later genuine snapshot applies");
   } finally {
     await w.dec.close();
     await b.retire();

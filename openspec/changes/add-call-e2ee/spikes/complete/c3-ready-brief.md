@@ -113,8 +113,10 @@ and Duke's answers (97d8a14, 2026-11-24):
 - **C2 (open as a whole).** C3 consumes the accepted code-stage API: the bridges,
   `followConnector`, `BridgeEvent`, and C1 states and handles.
   - Still open in C2: lite-06 wire, browser and native playback, and the codec policy.
-  - New from C5 (`c5-order-finding.md`): the GAP about the forward-only mirror and the
-    120 ms window. It does not block C3 parsing or storage work.
+  - ~~New from C5 (`c5-order-finding.md`): the GAP about the forward-only mirror and the
+    120 ms window. It does not block C3 parsing or storage work.~~ Withdrawn by review
+    d19a4cd4: the late-group behaviour comes from track freshness metadata, and Hang
+    declares 30 s. C3 has no mirror dependency.
 - **C4** owns what `removedLabels` means (stop rendering, retention). C3 only parses and
   bounds it.
 - **I1** (paste or hashchange delivery proof) gates promising same-session replacement.

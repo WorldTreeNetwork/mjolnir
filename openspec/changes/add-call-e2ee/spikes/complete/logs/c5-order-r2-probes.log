@@ -1,0 +1,38 @@
+2026-12-06T16:30:02Z
+ 8:30  up 5 days,  2:30, 5 users, load averages: 3.68 9.24 23.17
+# bun 1.3.14 c5-order after header-comment edit
+ 16 pass
+ 0 fail
+Ran 16 tests across 1 file. [4.10s]
+# probes
+PROBE-RESULT {"case":"origin hop, delay.max 60 s, older 1..120 ticks behind","received":["1000000"]}
+PROBE-RESULT {"case":"origin hop, default subscription (delay 0)","received":["1000000"]}
+PROBE-RESULT {"case":"direct producer.subscribe, delay.max 60 s","received":["1000000"]}
+PROBE-RESULT {"case":"origin hop, delay.max 60 s, top still open","received":["1000000"]}
+PROBE-RESULT {"case":"origin hop, delay.min 120 ms + max 60 s (jitter buffer)","received":["1000000"]}
+PROBE-RESULT {"case":"control: a FRESH subscriber opened after the older group exists (fresh subscriber)","received":["1000000"]}
+PROBE-RESULT {"case":"control: a FRESH subscriber opened after the older group exists","received":["1000000"]}
+PROBE-RESULT {"case":"PUBLISHER maxAge 500 ms, origin hop, delay.max 60 s","received":["1000000","999880"]}
+PROBE-RESULT {"case":"PUBLISHER maxAge null, origin hop, delay.max 60 s","received":["1000000","999999"]}
+PROBE-RESULT {"case":"PUBLISHER maxAge 500 ms, default subscription (delay 0)","received":["1000000"]}
+PROBE-RESULT {"case":"PUBLISHER maxAge 500 ms, delay.max 120 ms, older 120 ms behind","received":["1000000"]}
+PROBE-RESULT {"case":"PUBLISHER maxAge 500 ms, delay.max 100 ms, older 120 ms behind","received":["1000000"]}
+PROBE-RESULT {"case":"PUBLISHER maxAge 500 ms, only T-1, delay.max 60 s","received":["1000000","999999"]}
+PROBE-RESULT {"case":"PUBLISHER maxAge 500 ms, delay.max 120 ms, older 1 ms behind arriving ~40 ms late","received":["1000000","999999"]}
+PROBE-RESULT {"case":"PUBLISHER maxAge 500 ms, delay.max 120 ms, older 100 ms behind arriving ~40 ms late","received":["1000000","999900"]}
+PROBE-RESULT {"case":"PUBLISHER maxAge 500 ms, delay.max 120 ms, older 1 ms behind arriving ~200 ms late","received":["1000000"]}
+PROBE-RESULT {"case":"TWO late groups, newer-first creation (T-1 then T-120), maxAge 500, delay.max 60 s","received":["1000000","999880"]}
+PROBE-RESULT {"case":"TWO late groups, older-first creation (T-120 then T-1), maxAge 500, delay.max 60 s, ~40 ms late","received":["1000000","999880"]}
+PROBE-RESULT {"case":"origin hop, delay.max 100 ms, older 120 ms behind","received":["1000000"]}
+PROBE-RESULT {"case":"ordered cursor","received":["1000000"]}
+PROBE-RESULT {"variant":"publisher maxAge 0 (moq-net default; the C5 O2 fixture)","older":["999999"],"writtenAfterNewestMs":1202,"mirrorKeysReceived":["1000000"],"refusals":[],"mark":{"group":"1000000","index":0},"remembered":1,"track_failed":0,"pub":[]}
+PROBE-RESULT {"variant":"publisher maxAge 0 (moq-net default; the C5 O2 fixture)","older":["999880"],"writtenAfterNewestMs":1200,"mirrorKeysReceived":["1000000"],"refusals":[],"mark":{"group":"1000000","index":0},"remembered":1,"track_failed":0,"pub":[]}
+PROBE-RESULT {"variant":"publisher maxAge 0 (moq-net default; the C5 O2 fixture)","older":["999879","999880","999999"],"writtenAfterNewestMs":1207,"mirrorKeysReceived":["1000000"],"refusals":[],"mark":{"group":"1000000","index":0},"remembered":1,"track_failed":0,"pub":[]}
+PROBE-RESULT {"variant":"publisher maxAge 30 s (Hang media default)","older":["999999"],"writtenAfterNewestMs":1201,"mirrorKeysReceived":["1000000"],"refusals":[],"mark":{"group":"1000000","index":0},"remembered":1,"track_failed":0,"pub":[]}
+PROBE-RESULT {"variant":"publisher maxAge 30 s (Hang media default)","older":["999880"],"writtenAfterNewestMs":1205,"mirrorKeysReceived":["1000000"],"refusals":[],"mark":{"group":"1000000","index":0},"remembered":1,"track_failed":0,"pub":[]}
+PROBE-RESULT {"variant":"publisher maxAge 30 s (Hang media default)","older":["999879","999880","999999"],"writtenAfterNewestMs":1203,"mirrorKeysReceived":["1000000"],"refusals":[],"mark":{"group":"1000000","index":0},"remembered":1,"track_failed":0,"pub":[]}
+PROBE-RESULT {"part":"B","variant":"publisher maxAge 0 (moq-net default; the C5 O2 fixture)","releasedAfterNewestMs":1214,"mirrorKeysReceived":["1000000"],"refusals":["999879:too_old"],"mark":{"group":"1000000","index":0},"remembered":3}
+PROBE-RESULT {"part":"B","variant":"publisher maxAge 30 s (Hang media default)","releasedAfterNewestMs":1216,"mirrorKeysReceived":["999879","999880","999999","1000000"],"refusals":["999879:too_old"],"mark":{"group":"1000000","index":0},"remembered":3}
+ 27 pass
+ 0 fail
+Ran 27 tests across 2 files. [26.54s]

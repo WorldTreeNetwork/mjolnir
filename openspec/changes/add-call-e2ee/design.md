@@ -196,10 +196,18 @@ New C5 evidence on the group/frame policy (`spikes/complete/c5-order-finding.md`
   timestamp (code 57).
 - **Defence in depth:** with C1's manifest `too_old` check removed, the snapshot gate
   still refuses (`not_newer`), so nothing rolls back.
-- **GAP:** subscriptions at the pin are forward-only. In-window older media groups that C1
+- ~~**GAP:** subscriptions at the pin are forward-only. In-window older media groups that C1
   admits are written to the mirror, but a live mirror reader never receives them. The
   120 ms window therefore spends authenticated frames that no live reader plays. The
-  window value is unchanged; whether to keep it is a parent decision.
+  window value is unchanged; whether to keep it is a parent decision.~~
+- **Corrected (review d19a4cd4):** a late group reaches a live subscriber when the track
+  keeps it fresh (`Info.maxAge` above 0) and the subscriber's `delay.max` covers it. The
+  mirror inherits `maxAge` from the authenticated manifest. Hang media declares 30 s, and
+  Hang Watch subscribes with an adaptive `delay.max` (at most 10 s for "auto"). The 120 ms
+  C1 window, and the rule that authenticated metadata wins, both stand. A zero in the
+  metadata is honoured, never silently overridden (mutants M6/M7). Frame timestamps are
+  not AEAD-authenticated at the pin, so a relay can retimestamp. C1 refuses by group start,
+  whatever the timestamp says (O6/O7).
 
 C3 readiness plan: `spikes/complete/c3-ready-brief.md`.
 
