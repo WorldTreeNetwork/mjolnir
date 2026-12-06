@@ -69,14 +69,16 @@ test("§4/§5: the entry chunk has no static imports; the app is one dynamic imp
   assert.doesNotMatch(boot, /WebTransport|getUserMedia|fetch\(|localStorage|indexedDB/);
 });
 
-test("§4: every chunk, worker and worklet reference resolves to a manifested file", { skip }, () => {
+// Positive spot check of the FINAL bytes only. The closure proof is page/closure.mjs, run by finalize.mjs over
+// the bundler graph with parsed JS/CSS/HTML (review R5); a regex scan is not an exhaustive proof.
+test("§4 spot check: text references in the final bytes resolve to manifested files", { skip }, () => {
   const p = loadPage(dir);
   const refs = new Set();
   for (const [, a] of [...p.assets, ["index.html", { bytes: Buffer.from(p.shell) }]]) {
     const t = a.bytes.toString("utf8");
     for (const m of t.matchAll(new RegExp(`/call/assets/${p.buildId}/([^"'\`\\s)?#]+)`, "g"))) refs.add(m[1]);
     for (const m of t.matchAll(/["'`]\.\/([A-Za-z0-9_.-]+\.(?:js|css))["'`]/g)) refs.add(m[1]);
-    for (const m of t.matchAll(/new URL\(\s*"([A-Za-z0-9_.-]+\.js)"\s*,/g)) refs.add(m[1]);
+    for (const m of t.matchAll(/new URL\(\s*["'`]([A-Za-z0-9_.-]+\.js)["'`]\s*,/g)) refs.add(m[1]);
   }
   for (const r of refs) assert.ok(p.assets.has(r), `unresolved ${r}`);
   for (const w of ["capture-worklet.js", "render-worklet.js", "capture-worker.js"]) assert.ok(p.assets.has(w), `hosted ${w}`);

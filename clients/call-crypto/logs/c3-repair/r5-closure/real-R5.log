@@ -1,0 +1,3 @@
+finalize: graph not closed:
+  bundler graph names a file not emitted: render-worklet.js
+rc=1

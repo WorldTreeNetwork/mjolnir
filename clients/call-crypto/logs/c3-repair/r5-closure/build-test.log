@@ -1,0 +1,22 @@
+✔ §4: the release check accepts the real build (closed, pinned, current sources) (25.66575ms)
+✔ §4: no libav, polyfill, wasm, WebAssembly or blob-worker in any served asset or in the package graph (5.086792ms)
+✔ §4/§5: the entry chunk has no static imports; the app is one dynamic import (nothing runs before bootstrap) (1.685167ms)
+✔ §4 spot check: text references in the final bytes resolve to manifested files (3.349958ms)
+✔ control: an unmanifested extra file fails the release check (29.847625ms)
+✔ control: one tampered byte fails the release check and the loader (30.195625ms)
+✔ control: a symlinked asset fails the release check (27.82875ms)
+✔ control: stale sources fail the release check (28.205625ms)
+✔ control: an unsafe header policy is refused (0.362ms)
+✔ control: finalize refuses a libav/polyfill/wasm graph member and a WebAssembly text (159.772084ms)
+✔ §2/§4: built-asset server: /call and /call/ serve the same shell, no redirect, exact policy headers (58.090708ms)
+✔ §4: built-asset server: every manifested asset is served with its MIME type and immutable caching (67.853208ms)
+✔ §2: built-asset server denies other paths, methods, queries, upgrades and encoded variants (60.215917ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 556.303583
+rc=0

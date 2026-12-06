@@ -1,0 +1,43 @@
+build-page: MOQ_ROOT js equals pin (1028 files)
+[33m[MIXED_EXPORTS] [0mEntry module "vite.config.ts" is using named (including "BASE_PLACEHOLDER", "default") and default exports together. Consumers of your bundle will have to use `chunk.default` to access the default export, which may not be what you want. Use `output.exports: "named"` to disable this warning.
+
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vite.config.ts:11:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+vite v8.3.6 building client environment for production...
+transforming...
+
+new URL("./", import.meta.url) doesn't exist at build time, it will remain unchanged to be resolved at runtime. If this is intended, you can use the /* @vite-ignore */ comment to suppress this warning.
+✓ 550 modules transformed.
+rendering chunks...
+computing gzip size...
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/assets/capture-worklet.js                    0.36 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/index.html                                   0.64 kB │ gzip:   0.36 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/assets/capture-worker.js                     0.64 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/assets/render-worklet.js                    15.54 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/modules.json                                49.53 kB │ gzip:   2.29 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/bundle.json                                 53.34 kB │ gzip:   2.91 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/style.css                                    0.87 kB │ gzip:   0.48 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/_mjolnir-call_no-polyfill-732-UQDg.js        0.09 kB │ gzip:   0.09 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/_mjolnir-call_no-worklet-blob-DXDsD-kE.js    0.10 kB │ gzip:   0.09 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/srt-parser-BI2DpzTF.js                       0.46 kB │ gzip:   0.31 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/errors-BrKpJYaf.js                           1.13 kB │ gzip:   0.35 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/timer-CQWQfBfp.js                            2.44 kB │ gzip:   1.26 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/types-BrnIjK7N.js                            4.12 kB │ gzip:   1.35 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/ssa-parser-CqDo0tWF.js                       4.55 kB │ gzip:   1.99 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/cmaf-Bvv7fikX.js                             5.60 kB │ gzip:   2.35 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/index.js                                     8.44 kB │ gzip:   3.74 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/captions-aYdpCN01.js                        17.71 kB │ gzip:   6.86 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/src-BDk0SN6-.js                             44.86 kB │ gzip:  13.45 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/connection-xvIdzCnV.js                     110.94 kB │ gzip:  33.36 kB
+../../../../../../../..<scratch>/r5/call-page.H8onSz/raw/app-BD_gS9z9.js                            803.34 kB │ gzip: 251.56 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 205ms
+finalize: build 0cf22836cd2b89820a5e, 18 assets, 17 packages -> <scratch>/r5/page
+check-page: OK build 0cf22836cd2b89820a5e, 18 assets, sources a4b4d52c87ab
+rc=0

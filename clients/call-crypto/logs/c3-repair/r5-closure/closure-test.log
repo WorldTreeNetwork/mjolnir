@@ -1,0 +1,42 @@
+✔ positive: every real loading form, closed and reachable (6.989125ms)
+✔ mutant refused: absolute import() (1.5885ms)
+✔ mutant refused: absolute Worker URL (1.10225ms)
+✔ mutant refused: CSS url() (0.78575ms)
+✔ mutant refused: CSS @import (0.993208ms)
+✔ mutant refused: Worker outside the pinned chunk (0.672875ms)
+✔ mutant refused: third addModule (0.639875ms)
+✔ mutant refused: addModule outside the pinned chunks (0.566459ms)
+✔ mutant refused: SharedWorker (0.792333ms)
+✔ mutant refused: importScripts (1.023709ms)
+✔ mutant refused: serviceWorker.register (0.68525ms)
+✔ mutant refused: computed serviceWorker (0.570125ms)
+✔ mutant refused: undeclared hosted URL (0.473458ms)
+✔ mutant refused: hosted URL outside its chunk (0.422167ms)
+✔ mutant refused: createElement script (0.489042ms)
+✔ mutant refused: computed import() (0.415958ms)
+✔ mutant refused: template import() with an expression (0.651292ms)
+✔ mutant refused: bare static import (0.419958ms)
+✔ mutant refused: cross-origin static import (0.461458ms)
+✔ mutant refused: re-export from an unlisted chunk (0.528375ms)
+✔ mutant refused: dynamic import of a static-only edge (0.36625ms)
+✔ mutant refused: module URL literal (0.883625ms)
+✔ mutant refused: versioned-base reference to a missing file (0.492375ms)
+✔ mutant refused: mapDeps names a missing file (0.490625ms)
+✔ mutant refused: unparseable JS (0.575417ms)
+✔ mutant refused: orphan file in graph and tree (0.411917ms)
+✔ mutant refused: served file not in the graph (0.367667ms)
+✔ mutant refused: graph names an unemitted file (0.381166ms)
+✔ mutant refused: undeclared hosted script asset (0.50775ms)
+✔ mutant refused: shell: cross-origin script (0.359334ms)
+✔ mutant refused: shell: unknown tag (0.314041ms)
+✔ mutant refused: shell: inline handler (0.826084ms)
+✔ mutant refused: shell: modulepreload link (0.322875ms)
+ℹ tests 33
+ℹ suites 0
+ℹ pass 33
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 91.219542
+rc=0

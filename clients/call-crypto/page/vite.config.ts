@@ -56,11 +56,32 @@ function moduleList(): Plugin {
   return {
     name: "mjolnir-call-modules",
     apply: "build",
-    generateBundle(_opts, bundle) {
+    // "post": Vite emits the single stylesheet (cssCodeSplit: false) in its own generateBundle; this
+    // must see the complete output or the graph would omit it.
+    generateBundle: { order: "post", handler(_opts, bundle) {
       const ids = new Set<string>();
       for (const out of Object.values(bundle)) if (out.type === "chunk") for (const id of Object.keys(out.modules)) ids.add(id);
       this.emitFile({ type: "asset", fileName: "modules.json", source: JSON.stringify([...ids].sort(), null, 1) });
-    },
+      // The bundler's own graph (review R5): finalize.mjs proves closure from this, not from text.
+      const chunks: Record<string, unknown> = {};
+      const assets: string[] = [];
+      for (const out of Object.values(bundle)) {
+        if (out.type === "asset") {
+          if (!["modules.json", "bundle.json", "index.html"].includes(out.fileName)) assets.push(out.fileName); // the shell is checked on its own
+          continue;
+        }
+        const meta = (out as { viteMetadata?: { importedCss?: Set<string>; importedAssets?: Set<string> } }).viteMetadata;
+        chunks[out.fileName] = {
+          isEntry: out.isEntry,
+          imports: [...out.imports].sort(),
+          dynamicImports: [...out.dynamicImports].sort(),
+          css: [...(meta?.importedCss ?? [])].sort(),
+          assets: [...(meta?.importedAssets ?? [])].sort(),
+          modules: Object.keys(out.modules).sort(),
+        };
+      }
+      this.emitFile({ type: "asset", fileName: "bundle.json", source: JSON.stringify({ chunks, assets: assets.sort() }, null, 1) });
+    } },
   };
 }
 

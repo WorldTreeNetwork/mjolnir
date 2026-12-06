@@ -1,0 +1,3 @@
+finalize: graph not closed:
+  index.js: computed import() refused
+rc=1

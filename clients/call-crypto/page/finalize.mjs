@@ -4,11 +4,15 @@
 //   node finalize.mjs <raw-vite-out> <final-dir> --pin <commit> --lock-sha <sha> --sources-sha <sha> --pin-root <moq root>
 // Fails (non-zero, nothing written to <final-dir>) on: a symlink or non-regular file; a nested or
 // unexpected file; a forbidden graph member (libav, the libavjs polyfill, wasm, the worklet blob
-// fallback); an unresolved reference; any WebAssembly or 'wasm-unsafe-eval' text.
+// fallback); any WebAssembly or 'wasm-unsafe-eval' text; a graph that is not closed (closure.mjs: the
+// bundler's own graph from bundle.json plus the declared hosted files, every JS/CSS/HTML loading form
+// parsed with the pinned acorn/lightningcss and refused unless it is a recognized literal edge).
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { MANIFEST_SCHEMA, NAME, TYPES, loadPage, sha256, validateHeaders } from "./policy.mjs";
+import { checkClosure, flatName, pinnedParsers } from "./closure.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [raw, final, ...rest] = process.argv.slice(2);
@@ -39,6 +43,8 @@ const files = new Map();
 // 2. Module graph (from the build's own module list), then drop the list from the served set.
 const modules = JSON.parse(files.get("modules.json")?.toString("utf8") ?? fail("modules.json missing"));
 files.delete("modules.json");
+const bundle = JSON.parse(files.get("bundle.json")?.toString("utf8") ?? fail("bundle.json missing"));
+files.delete("bundle.json");
 const forbidden = modules.filter((id) => /[\\/]libav[\\/]|@moq[\\/]libav|libavjs-webcodecs-polyfill|\.wasm($|\?)|\?worklet-blob$/.test(id));
 if (forbidden.length) fail(`forbidden graph members: ${forbidden.join(", ")}`);
 if (!modules.includes("\0mjolnir-call:no-polyfill")) console.log("finalize: note: libav boundary module not referenced (no polyfill edge in graph)");
@@ -48,7 +54,7 @@ const shellRaw = files.get("index.html") ?? fail("index.html missing");
 files.delete("index.html");
 const flat = new Map();
 for (const [name, bytes] of files) {
-  const base = name.startsWith("assets/") && name.split("/").length === 2 ? name.slice(7) : name;
+  const base = flatName(name);
   if (base.includes("/") || !NAME.test(base)) fail(`unexpected emitted path: ${name}`);
   if (!TYPES[extname(base)]) fail(`unexpected file type: ${name}`);
   if (flat.has(base)) fail(`name collision: ${base}`);
@@ -71,16 +77,9 @@ for (const [name, b] of [...flat, ["index.html", shellRaw]]) {
     if (why && re.test(t)) fail(`${why} in ${name}`);
 }
 
-// 5. Closure: every base-relative, chunk-relative and worklet reference resolves to an emitted file.
-const refs = new Set();
-for (const [, b] of [...flat, ["index.html", shellRaw]]) {
-  const t = text(b);
-  for (const m of t.matchAll(/\/call\/assets\/__MJOLNIR_BUILD_ID__\/([^"'`\s)?#]+)/g)) refs.add(m[1]);
-  for (const m of t.matchAll(/["'`]\.\/([A-Za-z0-9_.-]+\.(?:js|css))["'`]/g)) refs.add(m[1]);
-  for (const m of t.matchAll(/new URL\(\s*"([A-Za-z0-9_.-]+\.js)"\s*,/g)) refs.add(m[1]);
-}
-const missing = [...refs].filter((r) => !flat.has(r));
-if (missing.length) fail(`unresolved references: ${missing.join(", ")}`);
+// 5. Closure over the bundler graph, parsed (review R5); the parsers come from the verified pin.
+const closure = checkClosure({ bundle, files: flat, shell: text(shellRaw), ...pinnedParsers(createRequire(join(opt("--pin-root"), "package.json"))) });
+if (closure.errors.length) fail(`graph not closed:\n  ${closure.errors.join("\n  ")}`);
 if (!/\/call\/assets\/__MJOLNIR_BUILD_ID__\/index\.js/.test(text(shellRaw))) fail("shell does not load index.js from the versioned base");
 if (!/<link[^>]+href="\/call\/assets\/__MJOLNIR_BUILD_ID__\/style\.css"/.test(text(shellRaw))) fail("shell does not load style.css from the versioned base");
 
