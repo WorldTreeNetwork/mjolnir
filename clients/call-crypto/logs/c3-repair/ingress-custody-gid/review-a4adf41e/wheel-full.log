@@ -1,0 +1,118 @@
+command: TMPDIR=/private/tmp/igr-wheel MIX_ENV=test timeout 45 mix test --no-compile --no-deps-check test/mjolnir/call_ingress_test.exs --seed 0
+Running ExUnit with seed: 0, max_cases: 20
+Excluding tags: [:integration, :e2e, :chaos, :destructive, :requires_ots, :postgres, :recrypt_storage, :needs_getent, :needs_btrfs]
+
+     warning: the variable "len" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     │
+ 137 │         <<body::binary-size(len), tail::binary>> = rest
+     │                             ~
+     │
+     └─ test/mjolnir/call_ingress_test.exs:137:29: Mjolnir.CallIngressTest.parse/2
+
+.....
+12:03:26.929 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+12:03:26.932 [error] ** (Bandit.HTTPError) Header contains invalid port
+...
+12:03:26.946 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:03:26.946 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:03:26.947 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+12:03:26.947 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:03:26.947 [error] ** (Bandit.HTTPError) Header contains invalid host
+............
+12:03:27.042 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:03:27.043 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:03:27.043 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:03:27.043 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:03:27.043 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:03:27.043 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:03:27.055 [error] ** (Bandit.HTTPError) Unsupported request target (RFC9112§3.2)
+
+12:03:27.055 [error] ** (Bandit.HTTPError) Unsupported request target (RFC9112§3.2)
+
+12:03:27.055 [error] ** (Bandit.HTTPError) Unsupported request target (RFC9112§3.2)
+
+12:03:27.056 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:03:27.056 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:03:27.056 [error] ** (Bandit.HTTPError) Request target contains invalid host
+...
+12:03:27.091 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:03:27.091 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:03:27.092 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:03:27.092 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:03:27.092 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:03:27.092 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:03:27.092 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+12:03:27.093 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+12:03:27.093 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+12:03:27.094 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:03:27.094 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:03:27.094 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:03:27.094 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:03:27.094 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:03:27.095 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:03:27.095 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+12:03:27.096 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+12:03:27.096 [error] ** (Bandit.HTTPError) Header contains invalid port
+....
+12:03:27.118 [error] ** (Bandit.HTTPError) Request cannot contain both 'content-length' and 'transfer-encoding' (RFC9112§6.3.3)
+
+12:03:27.118 [error] ** (Bandit.HTTPError) Request cannot contain both 'content-length' and 'transfer-encoding' (RFC9112§6.3.3)
+
+12:03:27.119 [error] ** (Bandit.HTTPError) Request cannot contain both 'content-length' and 'transfer-encoding' (RFC9112§6.3.3)
+
+12:03:27.119 [error] ** (Bandit.HTTPError) Content length unknown error: "invalid content-length header (RFC9112§6.3)"
+
+12:03:27.119 [error] ** (Bandit.HTTPError) Content length unknown error: "invalid content-length header (RFC9112§6.3)"
+
+12:03:27.119 [error] ** (Bandit.HTTPError) Content length unknown error: "invalid content-length header (RFC9112§6.3)"
+..............
+12:03:29.194 [error] GenServer #PID<0.2036.0> terminating
+** (stop) killed
+Process Label: {:thousand_island, :acceptor_pool_supervisor, {0, Bandit.DelegatingHandler}}
+Last message: {:EXIT, #PID<0.2034.0>, :killed}
+
+12:03:29.194 [error] GenServer #PID<0.2049.0> terminating
+** (stop) exited in: GenServer.stop(#PID<0.2035.0>, :normal, :infinity)
+    ** (EXIT) no process: the process is not alive or there's no process currently associated with the given name, possibly because its application isn't started
+    (elixir 1.20.4) lib/gen_server.ex:1144: GenServer.stop/3
+    (stdlib 8.1) gen_server.erl:2482: :gen_server.try_terminate/3
+    (stdlib 8.1) gen_server.erl:2733: :gen_server.terminate/9
+    (stdlib 8.1) proc_lib.erl:333: :proc_lib.init_p_do_apply/3
+Process Label: {:thousand_island, :shutdown_listener, {0, Bandit.DelegatingHandler}}
+Last message: {:EXIT, #PID<0.2034.0>, :killed}
+..
+Finished in 2.9 seconds (0.00s async, 2.9s sync)
+
+Result: 43 passed
+
+exit=0

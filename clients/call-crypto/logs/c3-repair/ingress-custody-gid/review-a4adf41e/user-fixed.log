@@ -1,0 +1,14 @@
+command: TMPDIR=/private/tmp/igr-user MIX_ENV=test REVIEW_MODE=fixed timeout 30 mix run --no-start --no-compile --no-deps-check clients/call-crypto/logs/c3-repair/ingress-custody-gid/review-a4adf41e/focused.exs
+warning: the variable "len" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+└─ review-fixed-ingress.exs:137:29: Mjolnir.CallIngressTest.parse/2
+
+Running ExUnit with seed: 0, max_cases: 20
+Excluding tags: [:test]
+Including tags: [:review_focus]
+
+.
+Finished in 0.4 seconds (0.4s on load, 0.00s async, 0.01s sync)
+
+Result: 1 passed, 42 excluded
+
+exit=0

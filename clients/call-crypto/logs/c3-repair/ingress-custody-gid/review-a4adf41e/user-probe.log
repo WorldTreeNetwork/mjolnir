@@ -1,0 +1,29 @@
+command: TMPDIR=/private/tmp/igr-user MIX_ENV=test REVIEW_MODE=probe timeout 30 mix run --no-start --no-compile --no-deps-check clients/call-crypto/logs/c3-repair/ingress-custody-gid/review-a4adf41e/probe.exs
+identity: {"1.20.4", ~c"29", 501, 20}
+chgrp: {0, 20, {:error, :eperm}, 20}
+chgrp: {1, 20, {:error, :eperm}, 20}
+chgrp: {29, 20, {:error, :eperm}, 20}
+start: {:error,
+ {:shutdown,
+  {:failed_to_start_child, :seal, {:call_ingress_custody, {:chgrp, :eperm}}}}}
+directory mode decimal: 16832
+connect after failed start: {:error, :econnrefused}
+socket after failed start: {:ok,
+ %File.Stat{
+   size: 0,
+   type: :other,
+   access: :read_write,
+   atime: {{2026, 12, 6}, {20, 4, 8}},
+   mtime: {{2026, 12, 6}, {20, 4, 8}},
+   ctime: {{2026, 12, 6}, {20, 4, 8}},
+   mode: 49645,
+   links: 1,
+   major_device: 16777229,
+   minor_device: 0,
+   inode: 914923106,
+   uid: 501,
+   gid: 20
+ }}
+base exists after cleanup: false
+
+exit=0
