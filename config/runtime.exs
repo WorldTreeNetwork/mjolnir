@@ -15,6 +15,20 @@ if prefixes = System.get_env("MJOLNIR_UNIKERNEL_KERNEL_PREFIXES") do
   config :mjolnir, unikernel_kernel_prefixes: list
 end
 
+# Host directories a spawn may share into a guest (`extra_mounts`), comma
+# separated. Unset leaves config.exs in force (empty = extra_mounts disabled).
+# Name each volume exactly, e.g.
+# "/var/lib/mjolnir/btrfs/@volumes/catalog-data,/var/lib/mjolnir/volumes/catalog-state".
+if prefixes = System.get_env("MJOLNIR_ALLOWED_MOUNT_PREFIXES") do
+  list =
+    prefixes
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.filter(&String.starts_with?(&1, "/"))
+
+  config :mjolnir, allowed_mount_prefixes: list
+end
+
 # Published UDP ports. "20000-20099" or one port. A value that does not
 # parse leaves the feature disabled; it never widens the range.
 if range = System.get_env("MJOLNIR_PUBLISHED_PORT_RANGE") do
