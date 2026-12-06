@@ -4,7 +4,7 @@
 
 - [x] Measure H1 and H2 on local KVM. See [guest boot evidence](evidence/guest-boot/results.md).
 - [x] Test the vsock alternative on local KVM under the original 2% budget. See the [security checks and paired boot measurements](evidence/vsock/results.md).
-- [ ] Reconcile the production transport contract with the vsock findings before implementation, including VMM identity across controller restart and bounded multi-key delivery.
+- [x] Reconcile the production transport contract with the vsock findings before implementation, including VMM identity across controller restart and bounded multi-key delivery.
 - [ ] bun-microkernel `/init`: copy `/proc/net/pnp` to a regular `/etc/resolv.conf` when present; ship `/etc/hosts` with `localhost`; validate the vsock frame in the bootstrap child before execing Bun (in that repo, through its loop)
 - [ ] Recipe `scripts/build-bun-microkernel.sh` and `just build-bun-microkernel`: pinned bun-microkernel commit, a hand-edited list of Bun releases with SHA-256 (one pin per version), `/init` and boot agent from source; writes `@base/bun-microkernel-<bun>-<date>` and `guest.json`; moves the alias; never overwrites a pin
 - [ ] Amend ADR 0009: declared name `bun-microkernel`; catalog entries may declare a guest kind in `guest.json`
@@ -29,7 +29,7 @@
 
 - [x] Resolve the catalog exception, build-cache hit behavior, input validation and restart/secrets contracts in the [architecture review](reviews/2026-12-05-advise.md) (mjolnir-yzgm).
 - [x] Fresh advise after preparation (original boot contract).
-- [ ] Fresh advise after preparation (production vsock transport). Open until a new reader accepts the amended contract. `reviews/2026-12-06-vsock-advise.md` is a send-back of `eedebb28`. `reviews/2026-12-06-vsock-readvise.md` is a send-back of `32fcd226`.
+- [x] Fresh advise after preparation (production vsock transport). Accepted at `fb9664e4` in `reviews/2026-12-06-vsock-v4-advise.md`. `reviews/2026-12-06-vsock-advise.md` is a send-back of `eedebb28`. `reviews/2026-12-06-vsock-readvise.md` is a send-back of `32fcd226`.
 - [x] V1 Frame: In the `bun-microkernel-guest` delta, one wire layout. State whether the u16 count is inside the u32 body. Keep magic `MJE1`, body at most 65536, count 0–128, u16 key length, u32 value length, and rejection of a short or trailing body. Keys match `[A-Za-z_][A-Za-z0-9_]*`, are 1–128 bytes, and are distinct. Values are UTF-8 without NUL and may be empty or contain newlines and `=`. Name the reserved keys rejected before exec, including `BUN_APP`, `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, and `LD_AUDIT`.
 - [x] V2 Escrow: Before the listener is bound, persist the exact map for that boot (deploy secrets for the authorized owner and app, merged with target env, or the spawn `--env` map) in owner-scoped escrow outside `spawn_config` and outside the listener directory. Persist only the reference in spawn metadata. A cold retry reads that record. A missing, unreadable, or wrong-owner record fails the boot and does not send an empty frame unless the stored map is empty. Do not use `SecretEscrow`, `inject_secrets`, or `maybe_unlock_secrets/2`.
 - [x] V3 Endpoint: Listen on `<vsock socket>_<port>`, the path Cloud Hypervisor dials for guest CID 2. A retry rebinds that path only after the previous VMM is confirmed dead, and unlinks a leftover socket only then. The new identity is a new pidfd of the API-socket peer (the `cloud-hypervisor` child in this instance's scope), not a free path, a new CID, or the scope MainPID. `VmmScope.wrapper/2` is bash.
