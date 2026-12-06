@@ -1,0 +1,88 @@
+bun test v1.3.14 (0d9b296a)
+
+c5-order.pinned.test.ts:
+373 |         const mirror = await drainMirror(sub, (g) => !age.delivers ? false : (g.get(inside)?.length ?? 0) === 2 && (g.get(boundary)?.length ?? 0) === 1 && g.has(top), age.delivers ? 2500 : 1200);
+374 |         // The outside group's mirror slot is allocated before the gate, so a reader may see an EMPTY
+375 |         // group at that start; it never carries a frame (no payload leak).
+376 |         assert.equal(mirror.get(outside)?.length ?? 0, 0, `outside the window: no plaintext ${js([...mirror])}`);
+377 |         if (age.delivers) {
+378 |           assert.equal(mirror.get(boundary)?.length, 1, `boundary delivered to the live reader: ${js([...mirror])}`);
+                       ^
+AssertionError: boundary delivered to the live reader: [["1000000",["PLAINTEXT-MARKER:video:1000000:0:ts50000"]]]
+
+undefined !== 1
+
+ generatedMessage: false,
+     actual: undefined,
+   expected: 1,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:378:18
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge null): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [2589.20ms]
+373 |         const mirror = await drainMirror(sub, (g) => !age.delivers ? false : (g.get(inside)?.length ?? 0) === 2 && (g.get(boundary)?.length ?? 0) === 1 && g.has(top), age.delivers ? 2500 : 1200);
+374 |         // The outside group's mirror slot is allocated before the gate, so a reader may see an EMPTY
+375 |         // group at that start; it never carries a frame (no payload leak).
+376 |         assert.equal(mirror.get(outside)?.length ?? 0, 0, `outside the window: no plaintext ${js([...mirror])}`);
+377 |         if (age.delivers) {
+378 |           assert.equal(mirror.get(boundary)?.length, 1, `boundary delivered to the live reader: ${js([...mirror])}`);
+                       ^
+AssertionError: boundary delivered to the live reader: [["1000000",["PLAINTEXT-MARKER:video:1000000:0:ts50000"]]]
+
+undefined !== 1
+
+ generatedMessage: false,
+     actual: undefined,
+   expected: 1,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:378:18
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge 30 s (Hang media default)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [2581.22ms]
+373 |         const mirror = await drainMirror(sub, (g) => !age.delivers ? false : (g.get(inside)?.length ?? 0) === 2 && (g.get(boundary)?.length ?? 0) === 1 && g.has(top), age.delivers ? 2500 : 1200);
+374 |         // The outside group's mirror slot is allocated before the gate, so a reader may see an EMPTY
+375 |         // group at that start; it never carries a frame (no payload leak).
+376 |         assert.equal(mirror.get(outside)?.length ?? 0, 0, `outside the window: no plaintext ${js([...mirror])}`);
+377 |         if (age.delivers) {
+378 |           assert.equal(mirror.get(boundary)?.length, 1, `boundary delivered to the live reader: ${js([...mirror])}`);
+                       ^
+AssertionError: boundary delivered to the live reader: [["1000000",["PLAINTEXT-MARKER:video:1000000:0:ts50000"]]]
+
+undefined !== 1
+
+ generatedMessage: false,
+     actual: undefined,
+   expected: 1,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:378:18
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge null): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [2590.00ms]
+373 |         const mirror = await drainMirror(sub, (g) => !age.delivers ? false : (g.get(inside)?.length ?? 0) === 2 && (g.get(boundary)?.length ?? 0) === 1 && g.has(top), age.delivers ? 2500 : 1200);
+374 |         // The outside group's mirror slot is allocated before the gate, so a reader may see an EMPTY
+375 |         // group at that start; it never carries a frame (no payload leak).
+376 |         assert.equal(mirror.get(outside)?.length ?? 0, 0, `outside the window: no plaintext ${js([...mirror])}`);
+377 |         if (age.delivers) {
+378 |           assert.equal(mirror.get(boundary)?.length, 1, `boundary delivered to the live reader: ${js([...mirror])}`);
+                       ^
+AssertionError: boundary delivered to the live reader: [["1000000",["PLAINTEXT-MARKER:video:1000000:0:ts50000"]]]
+
+undefined !== 1
+
+ generatedMessage: false,
+     actual: undefined,
+   expected: 1,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:378:18
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge 30 s (Hang media default)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [2580.83ms]
+
+ 0 pass
+ 12 filtered out
+ 4 fail
+Ran 4 tests across 1 file. [10.40s]

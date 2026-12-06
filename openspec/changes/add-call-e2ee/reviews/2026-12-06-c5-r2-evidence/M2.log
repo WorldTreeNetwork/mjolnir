@@ -1,0 +1,128 @@
+bun test v1.3.14 (0d9b296a)
+
+c5-order.pinned.test.ts:
+348 |       const top = 1_000_000n;
+349 |       const [outside, boundary, inside] = [top - win - 1n, top - win, top - 1n];
+350 |       try {
+351 |         w.dec.announce(w.rel(epoch));
+352 |         await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
+353 |         assert.equal(w.dec.trackWindow("video"), win, "I8 120 ms in track ticks");
+                     ^
+AssertionError: I8 120 ms in track ticks
+
+0n !== 120n
+
+ generatedMessage: false,
+     actual: 0n,
+   expected: 120n,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:353:16
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge 0 (freshness control)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [27.11ms]
+348 |       const top = 1_000_000n;
+349 |       const [outside, boundary, inside] = [top - win - 1n, top - win, top - 1n];
+350 |       try {
+351 |         w.dec.announce(w.rel(epoch));
+352 |         await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
+353 |         assert.equal(w.dec.trackWindow("video"), win, "I8 120 ms in track ticks");
+                     ^
+AssertionError: I8 120 ms in track ticks
+
+0n !== 120n
+
+ generatedMessage: false,
+     actual: 0n,
+   expected: 120n,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:353:16
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge null): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [12.99ms]
+348 |       const top = 1_000_000n;
+349 |       const [outside, boundary, inside] = [top - win - 1n, top - win, top - 1n];
+350 |       try {
+351 |         w.dec.announce(w.rel(epoch));
+352 |         await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
+353 |         assert.equal(w.dec.trackWindow("video"), win, "I8 120 ms in track ticks");
+                     ^
+AssertionError: I8 120 ms in track ticks
+
+0n !== 120n
+
+ generatedMessage: false,
+     actual: 0n,
+   expected: 120n,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:353:16
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge 30 s (Hang media default)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [12.65ms]
+348 |       const top = 1_000_000n;
+349 |       const [outside, boundary, inside] = [top - win - 1n, top - win, top - 1n];
+350 |       try {
+351 |         w.dec.announce(w.rel(epoch));
+352 |         await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
+353 |         assert.equal(w.dec.trackWindow("video"), win, "I8 120 ms in track ticks");
+                     ^
+AssertionError: I8 120 ms in track ticks
+
+0n !== 10800n
+
+ generatedMessage: false,
+     actual: 0n,
+   expected: 10800n,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:353:16
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge 0 (freshness control)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [14.04ms]
+348 |       const top = 1_000_000n;
+349 |       const [outside, boundary, inside] = [top - win - 1n, top - win, top - 1n];
+350 |       try {
+351 |         w.dec.announce(w.rel(epoch));
+352 |         await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
+353 |         assert.equal(w.dec.trackWindow("video"), win, "I8 120 ms in track ticks");
+                     ^
+AssertionError: I8 120 ms in track ticks
+
+0n !== 10800n
+
+ generatedMessage: false,
+     actual: 0n,
+   expected: 10800n,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:353:16
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge null): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [13.93ms]
+348 |       const top = 1_000_000n;
+349 |       const [outside, boundary, inside] = [top - win - 1n, top - win, top - 1n];
+350 |       try {
+351 |         w.dec.announce(w.rel(epoch));
+352 |         await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
+353 |         assert.equal(w.dec.trackWindow("video"), win, "I8 120 ms in track ticks");
+                     ^
+AssertionError: I8 120 ms in track ticks
+
+0n !== 10800n
+
+ generatedMessage: false,
+     actual: 0n,
+   expected: 10800n,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:353:16
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge 30 s (Hang media default)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [12.97ms]
+
+ 0 pass
+ 10 filtered out
+ 6 fail
+Ran 6 tests across 1 file. [144.00ms]

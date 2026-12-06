@@ -1,0 +1,19 @@
+bun test v1.3.14 (0d9b296a)
+
+c5-order.pinned.test.ts:
+16 | export const MARK = "PLAINTEXT-MARKER";
+17 | export const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+18 | export async function until(cond: () => boolean | Promise<boolean>, what: string, limit = 4000) {
+19 |   const end = Date.now() + limit;
+20 |   while (!(await cond())) {
+21 |     if (Date.now() > end) throw new Error(`timeout: ${what}`);
+                                         ^
+error: timeout: both retimestamped frames refused
+      at until (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/pinned-support.ts:21:37)
+      at async <anonymous> (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:484:11)
+(fail) O6 malicious relay RETIMESTAMPS a held older media group to current ms(30000+index): authenticates (timestamp not in the AEAD), then too_old; no plaintext, mark kept, not charged; later genuine frame delivers [4061.93ms]
+
+ 0 pass
+ 15 filtered out
+ 1 fail
+Ran 1 test across 1 file. [4.12s]

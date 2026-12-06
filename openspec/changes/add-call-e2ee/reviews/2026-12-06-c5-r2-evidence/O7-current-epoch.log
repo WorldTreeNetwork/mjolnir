@@ -1,0 +1,9 @@
+bun test v1.3.14 (0d9b296a)
+
+c5-order.pinned.test.ts:
+(pass) O7 malicious relay RETIMESTAMPS a held older MANIFEST snapshot to current: too_old (window 0), the newer track list is never rolled back, not charged; a later genuine snapshot applies [73.92ms]
+
+ 1 pass
+ 15 filtered out
+ 0 fail
+Ran 1 test across 1 file. [125.00ms]

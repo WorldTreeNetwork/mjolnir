@@ -1,0 +1,17 @@
+pinned-deps: verified 1379 files against lock (pin 4a6f522483168ace392718d68b58a402533c897d)
+# shared JS vectors: pin 4a6f522483168ace392718d68b58a402533c897d JSON b3327368cd46a16aa23967b0290963cd6eaafc3715d29c96d7665839e1399f6f
+bun test v1.3.14 (0d9b296a)
+
+js/e2ee/src/vectors.test.ts:
+(pass) constants match the vectors [1.43ms]
+(pass) path vectors [1.00ms]
+(pass) derivation vectors [2.18ms]
+(pass) naming vectors [1.66ms]
+(pass) group vectors [1.38ms]
+(pass) datagram vectors [0.22ms]
+(pass) negative vectors [3.30ms]
+
+ 7 pass
+ 0 fail
+ 182 expect() calls
+Ran 7 tests across 1 file. [60.00ms]

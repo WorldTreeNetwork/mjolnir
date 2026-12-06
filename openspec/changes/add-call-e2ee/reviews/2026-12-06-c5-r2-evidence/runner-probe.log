@@ -1,0 +1,10 @@
+# arbitrary: rc=7
+(fail) arbitrary_non_X9_name
+# pipeline: rc=9
+not ok arbitrary_pipeline_name
+# later: rc=0
+7
+9
+0
+arbitrary(rc=7)
+pipeline(rc=9)

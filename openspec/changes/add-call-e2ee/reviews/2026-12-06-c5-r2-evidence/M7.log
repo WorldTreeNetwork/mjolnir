@@ -1,0 +1,58 @@
+bun test v1.3.14 (0d9b296a)
+
+c5-order.pinned.test.ts:
+380 |           assert.ok(mirror.get(inside)!.every((x) => x.startsWith(`${MARK}:video:${inside}:`)));
+381 |           assert.equal(mirror.get(top)?.length, 1);
+382 |         } else {
+383 |           // Freshness control: the track metadata (maxAge 0) keeps only the newest group fresh, so the
+384 |           // admitted in-window frames are mirrored but not delivered to this live reader.
+385 |           assert.deepEqual([...mirror.keys()].filter((k) => (mirror.get(k)?.length ?? 0) > 0), [top], `maxAge 0: only the newest is delivered ${js([...mirror])}`);
+                       ^
+AssertionError: maxAge 0: only the newest is delivered [["999879",[]],["999880",["PLAINTEXT-MARKER:video:999880:0:ts49100"]],["999999",["PLAINTEXT-MARKER:video:999999:0:ts49200","PLAINTEXT-MARKER:video:999999:1:ts49200"]],["1000000",["PLAINTEXT-MARKER:video:1000000:0:ts50000"]]]
++ actual - expected
+
+  [
++   999880n,
++   999999n,
+    1000000n
+  ]
+
+ generatedMessage: false,
+     actual: [ 999880n, 999999n, 1000000n ],
+   expected: [ 1000000n ],
+   operator: "deepStrictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:385:18
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000, maxAge 0 (freshness control)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [1296.41ms]
+380 |           assert.ok(mirror.get(inside)!.every((x) => x.startsWith(`${MARK}:video:${inside}:`)));
+381 |           assert.equal(mirror.get(top)?.length, 1);
+382 |         } else {
+383 |           // Freshness control: the track metadata (maxAge 0) keeps only the newest group fresh, so the
+384 |           // admitted in-window frames are mirrored but not delivered to this live reader.
+385 |           assert.deepEqual([...mirror.keys()].filter((k) => (mirror.get(k)?.length ?? 0) > 0), [top], `maxAge 0: only the newest is delivered ${js([...mirror])}`);
+                       ^
+AssertionError: maxAge 0: only the newest is delivered [["989199",[]],["989200",["PLAINTEXT-MARKER:video:989200:0:ts49100"]],["999999",["PLAINTEXT-MARKER:video:999999:0:ts49200","PLAINTEXT-MARKER:video:999999:1:ts49200"]],["1000000",["PLAINTEXT-MARKER:video:1000000:0:ts50000"]]]
++ actual - expected
+
+  [
++   989200n,
++   999999n,
+    1000000n
+  ]
+
+ generatedMessage: false,
+     actual: [ 989200n, 999999n, 1000000n ],
+   expected: [ 1000000n ],
+   operator: "deepStrictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-r2-scratch-i4fshdt_/c5-order.pinned.test.ts:385:18
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000, maxAge 0 (freshness control)): mark-window admitted, mark-window-1 too_old; the same live mirror reader receives the in-window late groups iff the track keeps them fresh [1276.53ms]
+
+ 0 pass
+ 14 filtered out
+ 2 fail
+Ran 2 tests across 1 file. [2.63s]
