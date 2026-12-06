@@ -1,0 +1,331 @@
+--- a/rs/moq-net/src/lite/test_transport.rs
++++ b/rs/moq-net/src/lite/test_transport.rs
+@@ -16,6 +16,7 @@
+ 	task::Poll,
+ };
+ 
++use crate::coding::Decode;
+ use crate::transport::poll;
+ 
+ /// A failed transport call. After a session close, it carries that close's code, as a
+@@ -85,6 +86,12 @@
+ 	/// transport cannot tell. Only an advance wakes a stream's delivery waiters, as a QUIC
+ 	/// acknowledgement does: it never wakes `poll_closed`. See [`Self::ack`].
+ 	acked: kio::Shared<Option<u64>>,
++	/// Group key whose header must not be written. See [`Self::hold_before_header`].
++	hold_before: Arc<Mutex<Option<u64>>>,
++	/// Group key whose bytes after the header must not be written. See [`Self::hold_after_header`].
++	hold_after: Arc<Mutex<Option<u64>>>,
++	/// Wire version for [`Self::hold_before`] and [`Self::hold_after`].
++	hold_version: Arc<Mutex<Option<crate::lite::Version>>>,
+ }
+ 
+ /// One thing a send stream did, as recorded in [`Log::trail`].
+@@ -137,6 +144,26 @@
+ 		*self.stop_sends.lock().unwrap() = Some(code);
+ 	}
+ 
++	/// Park the next write of `key`'s group header. Later groups on other streams still write.
++	pub fn hold_before_header(&self, version: crate::lite::Version, key: u64) {
++		*self.hold_version.lock().unwrap() = Some(version);
++		*self.hold_before.lock().unwrap() = Some(key);
++		*self.hold_after.lock().unwrap() = None;
++	}
++
++	/// Let `key`'s header through, then park every later write on that stream.
++	pub fn hold_after_header(&self, version: crate::lite::Version, key: u64) {
++		*self.hold_version.lock().unwrap() = Some(version);
++		*self.hold_before.lock().unwrap() = None;
++		*self.hold_after.lock().unwrap() = Some(key);
++	}
++
++	/// Let a held group's bytes through on the next poll.
++	pub fn release_group_hold(&self) {
++		*self.hold_before.lock().unwrap() = None;
++		*self.hold_after.lock().unwrap() = None;
++	}
++
+ 	/// What every send stream did, in call order, tagged with the stream's id (its
+ 	/// creation order). Unlike [`Self::writes`] and [`Self::resets`], this keeps the
+ 	/// order across streams, so a test can check one stream's message against
+@@ -255,6 +282,8 @@
+ 	stopped: Option<u32>,
+ 	/// The send group the stream joined.
+ 	group: Option<usize>,
++	/// The moq group key of the header this stream already wrote.
++	seen_key: Option<u64>,
+ }
+ 
+ /// A send group of a [`SinkSession::with_groups`], recording its moves in the [`Log`].
+@@ -305,6 +334,7 @@
+ 			unacked_fin: false,
+ 			stopped: None,
+ 			group: None,
++			seen_key: None,
+ 		}
+ 	}
+ 
+@@ -330,10 +360,24 @@
+ 			unacked_fin: false,
+ 			stopped: None,
+ 			group: None,
++			seen_key: None,
+ 		}
+ 	}
+ }
+ 
++/// The group key of a GROUP header in `buf`, when `buf` begins with one.
++fn held_group_key(version: crate::lite::Version, buf: &[u8]) -> Option<u64> {
++	let mut rest = buf;
++	crate::coding::decode_buf(&mut rest, version, |reader, version| {
++		if crate::lite::DataType::decode(reader, version)? != crate::lite::DataType::Group {
++			return Ok(None);
++		}
++		Ok(Some(crate::lite::Group::decode(reader, version)?.key))
++	})
++	.ok()
++	.flatten()
++}
++
+ impl poll::SendStream for SinkSend {
+ 	type Error = SinkError;
+ 	type Group = SinkGroup;
+@@ -357,6 +401,19 @@
+ 	}
+ 
+ 	fn poll_write(&mut self, waiter: &kio::Waiter, buf: &[u8]) -> Poll<Result<usize, Self::Error>> {
++		if let Some(version) = *self.log.hold_version.lock().unwrap() {
++			if self.writes == 0 {
++				if let Some(key) = held_group_key(version, buf)
++					&& *self.log.hold_before.lock().unwrap() == Some(key)
++				{
++					return Poll::Pending;
++				}
++			} else if let Some(key) = self.seen_key
++				&& *self.log.hold_after.lock().unwrap() == Some(key)
++			{
++				return Poll::Pending;
++			}
++		}
+ 		if self.log.writes_fail.load(Ordering::Relaxed) {
+ 			return Poll::Ready(Err(SinkError {
+ 				stream: Some(0),
+@@ -385,6 +442,11 @@
+ 				_ => return Poll::Pending,
+ 			}
+ 		}
++		if self.writes == 0
++			&& let Some(version) = *self.log.hold_version.lock().unwrap()
++		{
++			self.seen_key = held_group_key(version, buf);
++		}
+ 		self.writes += 1;
+ 		let buf = if self.prefix > 0 {
+ 			let take = buf.len().min(self.prefix);
+--- a/rs/moq-net/src/lite/publisher.rs
++++ b/rs/moq-net/src/lite/publisher.rs
+@@ -15712,6 +15712,204 @@
+ 		assert_eq!(*log.writes.lock().unwrap(), [1, 2, 0, 0]);
+ 	}
+ 
++	/// Park `run` and return how many steps that took. A step that never parks is a bug in the probe.
++	fn park(run: &mut TrackRun, writer: &mut Writer<crate::transport::boxed::SendStream, Version>) -> usize {
++		let mut steps = 0;
++		while run.poll_step(writer, &kio::Waiter::noop()).is_ready() {
++			steps += 1;
++			assert!(steps < 64, "the run did not park");
++		}
++		steps
++	}
++
++	/// SUBSCRIBE_END groups carried on the subscribe stream, once flushed.
++	async fn ends(
++		writer: &mut Writer<crate::transport::boxed::SendStream, Version>,
++		log: &Log,
++		version: Version,
++	) -> Vec<u64> {
++		kio::wait(|waiter| writer.poll_flush(waiter)).await.unwrap();
++		let writes = log.writes.lock().unwrap().clone();
++		let mut buf = writes.as_slice();
++		let mut ends = Vec::new();
++		while !buf.is_empty() {
++			let (msg, size) = lite::SubscribeResponse::decode_slice(buf, version).unwrap();
++			buf = &buf[size..];
++			if let lite::SubscribeResponse::End(end) = msg {
++				ends.push(end.group);
++			}
++		}
++		ends
++	}
++
++	/// One publication, 30s max age, wall clock left where the test last put it.
++	fn lite06_budget() -> (
++		track::Producer,
++		TrackRun,
++		Writer<crate::transport::boxed::SendStream, Version>,
++		Log,
++		Log,
++	) {
++		let track = track::Producer::new(
++			Arc::new(broadcast::Info::default()),
++			"test",
++			crate::track::Info::timed(),
++		);
++		let subscriber = track.subscribe(track::Subscription::default().with_max(Duration::from_secs(30)));
++		let session = SinkSession::new(Log::default());
++		let streams = session.log.clone();
++		let (run, writer, subscribe) = lite_run(Version::Lite06, session, subscriber);
++		(track, run, writer, subscribe, streams)
++	}
++
++	/// Payload bytes of each group stream, keyed by the header already written.
++	fn payloads(streams: &Log) -> Vec<(u64, Vec<u8>)> {
++		let mut by_stream = std::collections::BTreeMap::<usize, Vec<u8>>::new();
++		for (id, sent) in streams.trail() {
++			if let Sent::Write(bytes) = sent {
++				by_stream.entry(id).or_default().extend(bytes);
++			}
++		}
++		let mut out = Vec::new();
++		for bytes in by_stream.values() {
++			let mut rest = bytes.as_slice();
++			let key = match crate::coding::decode_buf(&mut rest, Version::Lite06, |reader, version| {
++				if lite::DataType::decode(reader, version)? != lite::DataType::Group {
++					return Ok(None);
++				}
++				Ok(Some(lite::Group::decode(reader, version)?.key))
++			}) {
++				Ok(Some(key)) => key,
++				_ => continue,
++			};
++			out.push((key, rest.to_vec()));
++		}
++		out.sort_by_key(|(key, _)| *key);
++		out
++	}
++
++	/// The older group is inside the 30s budget. Holding its header must not let a later
++	/// group and the end exclude it, and the wall clock stays put.
++	#[kio::test]
++	async fn lite06_gated_before_header_keeps_the_older_group() {
++		let (mut track, mut run, mut writer, subscribe, streams) = lite06_budget();
++		streams.hold_before_header(Version::Lite06, 0);
++		write_group(&mut track, 0, 0);
++		let held = park(&mut run, &mut writer);
++		write_group(&mut track, 1, 24_000);
++		let finished = track.finish().unwrap();
++		let ended = park(&mut run, &mut writer);
++		let headers = group_headers(&streams, Version::Lite06);
++		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
++		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
++		assert!(
++			run.poll_step(&mut writer, &kio::Waiter::noop()).is_pending(),
++			"before header settled: steps {held}/{ended} keys={headers:?} drops={dropped:?} ends={ends:?} machines={}",
++			run.machines()
++		);
++		assert!(
++			headers.contains(&1) && !headers.contains(&0) && dropped.is_empty(),
++			"before header excluded group 0: keys={headers:?} drops={dropped:?} ends={ends:?} machines={}",
++			run.machines()
++		);
++		streams.release_group_hold();
++		let _released = park(&mut run, &mut writer);
++		let headers = group_headers(&streams, Version::Lite06);
++		let bodies = payloads(&streams);
++		assert!(
++			headers.contains(&0) && headers.contains(&1),
++			"release did not deliver group 0 once: keys={headers:?} bodies={bodies:?}"
++		);
++		assert_eq!(
++			bodies.iter().filter(|(key, body)| *key == 0 && body.windows(1).any(|b| b == b"x")).count(),
++			1,
++			"group 0 payload: {bodies:?}"
++		);
++		let _finished = finished;
++	}
++
++	/// Same budget, with the older group's header already on the wire and its body held.
++	#[kio::test]
++	async fn lite06_gated_after_header_keeps_the_older_group() {
++		let (mut track, mut run, mut writer, subscribe, streams) = lite06_budget();
++		streams.hold_after_header(Version::Lite06, 0);
++		write_group(&mut track, 0, 0);
++		let held = park(&mut run, &mut writer);
++		write_group(&mut track, 1, 24_000);
++		let finished = track.finish().unwrap();
++		let ended = park(&mut run, &mut writer);
++		let headers = group_headers(&streams, Version::Lite06);
++		let bodies = payloads(&streams);
++		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
++		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
++		let older_body = bodies.iter().find(|(key, _)| *key == 0).map(|(_, body)| body.len());
++		assert!(
++			run.poll_step(&mut writer, &kio::Waiter::noop()).is_pending(),
++			"after header settled: steps {held}/{ended} keys={headers:?} older_body={older_body:?} drops={dropped:?} ends={ends:?} machines={}",
++			run.machines()
++		);
++		assert!(
++			headers.contains(&0) && headers.contains(&1) && dropped.is_empty() && older_body == Some(0),
++			"after header excluded or finished group 0: keys={headers:?} bodies={bodies:?} drops={dropped:?} ends={ends:?} machines={}",
++			run.machines()
++		);
++		streams.release_group_hold();
++		let _released = park(&mut run, &mut writer);
++		let bodies = payloads(&streams);
++		assert_eq!(
++			bodies.iter().filter(|(key, body)| *key == 0 && body.windows(1).any(|b| b == b"x")).count(),
++			1,
++			"group 0 payload after release: {bodies:?}"
++		);
++		let _finished = finished;
++	}
++
++	/// Negative control: media timestamps more than 30s apart, wall clock not advanced.
++	/// A lawful exclusion is a drop of group 0 and no delivery of its body.
++	#[kio::test]
++	async fn lite06_gated_media_past_30s_excludes_the_older_group() {
++		let (mut track, mut run, mut writer, subscribe, streams) = lite06_budget();
++		write_group(&mut track, 0, 0);
++		let _ = park(&mut run, &mut writer);
++		write_group(&mut track, 1, 31_000);
++		let finished = track.finish().unwrap();
++		let _ = park(&mut run, &mut writer);
++		let headers = group_headers(&streams, Version::Lite06);
++		let bodies = payloads(&streams);
++		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
++		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
++		let older_sent = bodies.iter().any(|(key, body)| *key == 0 && body.windows(1).any(|b| b == b"x"));
++		assert!(
++			dropped.iter().any(|(start, end)| *start == 0 && *end == 0) && !older_sent,
++			"media past 30s did not exclude group 0: keys={headers:?} bodies={bodies:?} drops={dropped:?} ends={ends:?} machines={}",
++			run.machines()
++		);
++		let _finished = finished;
++	}
++
++	/// Negative control: the same groups inside 24s of media time, then 31s of wall age.
++	#[kio::test]
++	async fn lite06_gated_wall_past_30s_excludes_the_older_group() {
++		let (mut track, mut run, mut writer, subscribe, streams) = lite06_budget();
++		write_group(&mut track, 0, 0);
++		let _ = park(&mut run, &mut writer);
++		kio::clock::sim::advance(Duration::from_secs(31)).await;
++		write_group(&mut track, 1, 24_000);
++		let finished = track.finish().unwrap();
++		let _ = park(&mut run, &mut writer);
++		let headers = group_headers(&streams, Version::Lite06);
++		let bodies = payloads(&streams);
++		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
++		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
++		let older_sent = bodies.iter().any(|(key, body)| *key == 0 && body.windows(1).any(|b| b == b"x"));
++		assert!(
++			dropped.iter().any(|(start, end)| *start == 0 && *end == 0) && !older_sent,
++			"wall past 30s did not exclude group 0: keys={headers:?} bodies={bodies:?} drops={dropped:?} ends={ends:?} machines={}",
++			run.machines()
++		);
++		let _finished = finished;
++	}
++
+ 	/// A declared end is sent before stream credit, and a group that expires first is dropped.
+ 	#[kio::test]
+ 	async fn lite07_end_precedes_blocked_streams_and_reports_expiry() {
