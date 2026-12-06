@@ -1,0 +1,424 @@
+## diff
+diff --git a/lib/mjolnir/call_ingress/custody.ex.bak b/lib/mjolnir/call_ingress/custody.ex
+index 31eaa557..b640b9fc 100644
+--- a/lib/mjolnir/call_ingress/custody.ex.bak
++++ b/lib/mjolnir/call_ingress/custody.ex
+@@ -46,9 +46,9 @@ defmodule Mjolnir.CallIngress.Custody do
+          {:ok, st} <- lstat(c.path),
+          true <- (socket?(st) and owned?(st, c, 0o660)) || {:error, :socket_perms},
+          :ok <- chown(c.dir, c.owner, c.group),
+-         :ok <- chmod(c.dir, 0o750),
++         :ok <- chmod(c.dir, 0o755),
+          {:ok, d} <- lstat(c.dir),
+-         true <- (d.type == :directory and owned?(d, c, 0o750)) || {:error, :dir_perms} do
++         true <- (d.type == :directory and owned?(d, c, 0o755)) || {:error, :dir_perms} do
+       {:ok, st.inode}
+     end
+   end
+
+## raw (rc=2)
+Compiling 1 file (.ex)
+Running ExUnit with seed: 833774, max_cases: 20
+Excluding tags: [:integration, :e2e, :chaos, :destructive, :requires_ots, :postgres, :recrypt_storage, :needs_getent, :needs_btrfs]
+
+
+11:11:05.149 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+11:11:05.150 [error] ** (Bandit.HTTPError) Header contains invalid port
+...
+11:11:05.166 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:11:05.166 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:11:05.166 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+11:11:05.167 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+11:11:05.167 [error] ** (Bandit.HTTPError) Header contains invalid host
+......
+
+  1) test sealed: directory 0750 owner:group, socket 0660 owner:group (Mjolnir.CallIngressTest)
+     test/mjolnir/call_ingress_test.exs:475
+     Assertion with == failed
+     code:  assert {d.mode &&& 4095, d.uid, d.gid} == {488, cfg.owner, cfg.group}
+     left:  {493, 501, 20}
+     right: {488, 501, 20}
+     stacktrace:
+       test/mjolnir/call_ingress_test.exs:479: (test)
+
+..
+
+  2) test shutdown removes only the inode it owns: own socket gone, a replacement kept (Mjolnir.CallIngressTest)
+     test/mjolnir/call_ingress_test.exs:593
+     ** (RuntimeError) failed to start child with the spec {Mjolnir.CallIngress, %Mjolnir.CallIngress.Config{path: "<tmp>/mjci-133/d/c.sock", dir: "<tmp>/mjci-133/d", owner: 501, group: 20, host: "call.example.test", port: 443}}.
+     Reason: shutdown: failed to start child: :prepare
+         ** (EXIT) {:call_ingress_custody, :dir_unsafe}
+     code: start!(cfg)
+     stacktrace:
+       (ex_unit 1.20.4) lib/ex_unit/callbacks.ex:598: ExUnit.Callbacks.start_supervised!/2
+       test/mjolnir/call_ingress_test.exs:599: (test)
+
+..
+11:11:05.222 [error] GenServer #PID<0.1150.0> terminating
+** (stop) killed
+Process Label: {:thousand_island, :acceptor_pool_supervisor, {0, Bandit.DelegatingHandler}}
+Last message: {:EXIT, #PID<0.1148.0>, :killed}
+
+11:11:05.222 [error] GenServer #PID<0.1163.0> terminating
+** (stop) exited in: GenServer.stop(#PID<0.1149.0>, :normal, :infinity)
+    ** (EXIT) no process: the process is not alive or there's no process currently associated with the given name, possibly because its application isn't started
+    (elixir 1.20.4) lib/gen_server.ex:1144: GenServer.stop/3
+    (stdlib 8.1) gen_server.erl:2482: :gen_server.try_terminate/3
+    (stdlib 8.1) gen_server.erl:2733: :gen_server.terminate/9
+    (stdlib 8.1) proc_lib.erl:333: :proc_lib.init_p_do_apply/3
+Process Label: {:thousand_island, :shutdown_listener, {0, Bandit.DelegatingHandler}}
+Last message: {:EXIT, #PID<0.1148.0>, :killed}
+
+
+  3) test child restart: the listener comes back sealed on a fresh inode (Mjolnir.CallIngressTest)
+     test/mjolnir/call_ingress_test.exs:572
+     ** (exit) exited in: GenServer.call(#PID<0.1146.0>, :which_children, :infinity)
+         ** (EXIT) no process: the process is not alive or there's no process currently associated with the given name, possibly because its application isn't started
+     code: wait.(wait, 100)
+     stacktrace:
+       (elixir 1.20.4) lib/gen_server.ex:1183: GenServer.call/3
+       test/mjolnir/call_ingress_test.exs:581: anonymous fn/3 in Mjolnir.CallIngressTest."test child restart: the listener comes back sealed on a fresh inode"/1
+       test/mjolnir/call_ingress_test.exs:587: (test)
+
+...............
+Finished in 0.5 seconds (0.00s async, 0.5s sync)
+
+Result: 28/31 passed
+Failed: 3 tests
+    warning: the following clause will never match:
+
+        :absent ->
+
+    because it attempts to match on the result of:
+
+        parse_params(identity)
+
+    which has type:
+
+        dynamic(
+          {:error, term()} or
+            {:ok,
+             %{auth_tag: nil or binary(), env: term(), private_key_nsec: binary(), relay_url: binary()}}
+        )
+
+    type warning found at:
+    │
+ 78 │       :absent ->
+    │       ~~~~~~~~~~
+    │
+    └─ lib/mjolnir/identity.ex:78: Mjolnir.Identity.put/2
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic({:error, :invalid_delegation or :invalid_keypair or :keypair_mismatch or :wrong_edge_xid})
+
+     type warning found at:
+     │
+ 125 │       false -> {:error, :invalid_delegation}
+     │       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     │
+     └─ lib/mjolnir/auth/edge_keys.ex:125: Mjolnir.Auth.EdgeKeys.delegate/4
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic(
+           {:error,
+            :delegation_outside_validity or :invalid_delegation or :invalid_delegation_signature or
+              :invalid_identity_public or :missing_pin or :pin_mismatch or :wrong_edge_xid}
+         )
+
+     type warning found at:
+     │
+ 145 │       false -> {:error, :invalid_delegation}
+     │       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     │
+     └─ lib/mjolnir/auth/edge_keys.ex:145: Mjolnir.Auth.EdgeKeys.verify_delegation/4
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic(
+           ({:error, :bad_permissions} and
+              not {:ok,
+               %{
+                 current_kid: term(),
+                 current_private: binary(),
+                 delegations: term(),
+                 edge_xid: term(),
+                 restore_ids: term(),
+                 stable_public: binary(),
+                 supersessions: term()
+               }} and not {:error, :legacy_edge_pin} and not {:error, :unsafe_auth_path} and
+              not {:ok, term()} and not {:error, :enoent}) or
+             ({:error, :invalid_supersession} and not {:ok, term()} and
+                not {:ok, %{exp_now: integer(), kid: binary(), next_kid: binary(), signature: term()}}) or
+             ({:error, :legacy_edge_pin} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }} and not {:error, :enoent}) or
+             ({:error, :invalid_keypair or :keypair_mismatch} and not {:ok, term()} and
+                not {:ok, %{exp_now: integer(), kid: binary(), next_kid: binary(), signature: term()}}) or
+             ({:error, :invalid_operational_state} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }}) or
+             ({:error, :missing_operational_state} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }}) or
+             ({:error, :stable_private_unavailable} and
+                not {:ok, %{..., ed25519_public: term()} or binary()}) or
+             ({:error, :unsafe_auth_path} and not {:ok, binary()}) or
+             ({:error, :invalid_delegation or :invalid_keypair or :keypair_mismatch or :wrong_edge_xid} and
+                not {:ok,
+                 %{
+                   edge_xid: term(),
+                   exp: term(),
+                   kid: term(),
+                   nbf: float() or integer(),
+                   no_onward: term(),
+                   op_public: term(),
+                   purposes: term(),
+                   signature: term()
+                 }}) or ({:error, term()} and not {:error, :bad_permissions or :enoent}) or
+             {:error, term()}
+         )
+
+     type warning found at:
+     │
+ 320 │       false -> {:error, :rotation_failed}
+     │       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     │
+     └─ lib/mjolnir/auth/edge_keys.ex:320: Mjolnir.Auth.EdgeKeys.rotate/1
+
+    warning: the following clause is redundant:
+
+        {:error, reason} ->
+
+    previous clauses have already matched on the following types:
+
+        {term(), term()}
+
+    where "reason" was given the type:
+
+        # type: dynamic()
+        # from: lib/mjolnir/git_signing.ex
+        {:error, reason}
+
+    type warning found at:
+    │
+ 62 │       {:error, reason} ->
+    │                        ~
+    │
+    └─ lib/mjolnir/git_signing.ex:62:24: Mjolnir.GitSigning.generate/0
+
+      warning: comparison between distinct types found:
+
+          result == {:error, :peer_key_refused}
+
+      given types:
+
+          dynamic(not {:error, :peer_key_refused}) == {:error, :peer_key_refused}
+
+      where "result" was given the types:
+
+          # type: dynamic()
+          # from: lib/mjolnir/vm.ex
+          {result, nil}
+
+          # type: dynamic(not {:error, :peer_key_refused})
+          # from: lib/mjolnir/vm.ex
+          {result, nil}
+
+      While Elixir can compare across all types, you are comparing across types which are always disjoint, and the result is either always true or always false
+
+      type warning found at:
+      │
+ 1729 │         result == {:error, :peer_key_refused}
+      │                ~
+      │
+      └─ lib/mjolnir/vm.ex:1729:16: Mjolnir.VM.handle_call/3
+
+      warning: this clause of defp cid_or_nil/1 is never used (or it will always fail/warn when invoked)
+      │
+ 2601 │   defp cid_or_nil(_), do: nil
+      │        ~
+      │
+      └─ lib/mjolnir/vm.ex:2601:8: Mjolnir.VM.cid_or_nil/1
+
+      warning: the following clause will never match:
+
+          :skipped ->
+
+      because it attempts to match on the result of:
+
+          maybe_configure_identity(state, probe, vsock_path, state.id, api_url, locators)
+
+      which has type:
+
+          dynamic(:ok or {:error, term()})
+
+      type warning found at:
+      │
+ 2891 │         :skipped -> Logger.info("VM identity present, skipped for VM #{state.id}")
+      │         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      │
+      └─ lib/mjolnir/vm.ex:2891: Mjolnir.VM.complete_guest_setup/1
+
+      warning: this clause of defp maybe_unlock_secrets/2 is never used (or it will always fail/warn when invoked)
+      │
+ 3911 │   defp maybe_unlock_secrets(_state, _vsock_path), do: :skipped
+      │        ~
+      │
+      └─ lib/mjolnir/vm.ex:3911:8: Mjolnir.VM.maybe_unlock_secrets/2
+
+     warning: the variable "i" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     │
+ 112 │     <<_::binary-size(i), byte, _::binary>> = bin
+     │                      ~
+     │
+     └─ lib/mjolnir/sites/wrap_shape.ex:112:22: Mjolnir.Sites.WrapShape.header/2
+
+     warning: the variable "n" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     │
+ 129 │     <<arg::unsigned-big-integer-size(n * 8)>> = binary_part(bin, i, n)
+     │                                      ~
+     │
+     └─ lib/mjolnir/sites/wrap_shape.ex:129:38: Mjolnir.Sites.WrapShape.read_be/4
+
+    warning: unused require Logger
+    │
+ 19 │   require Logger
+    │   ~
+    │
+    └─ lib/mjolnir/health/iroh_connection.ex:19:3
+
+    warning: unused require Logger
+    │
+ 11 │   require Logger
+    │   ~
+    │
+    └─ lib/mjolnir/api/adopt.ex:11:3
+
+     warning: the following clause will never match:
+
+         {:error, _} = err ->
+
+     it is expected to match on type:
+
+         dynamic(:error)
+
+     type warning found at:
+     │
+ 668 │       {:error, _} = err -> err
+     │                   ~
+     │
+     └─ lib/mjolnir/secret_store.ex:668:19: Mjolnir.SecretStore.verify_identity_bootstrap/2
+
+    warning: unused require Logger
+    │
+ 14 │   require Logger
+    │   ~
+    │
+    └─ lib/mjolnir/health/vsock_connection.ex:14:3
+
+    warning: unused require Logger
+    │
+ 26 │   require Logger
+    │   ~
+    │
+    └─ lib/mjolnir/entropy/probe.ex:26:3
+
+    warning: unused require Logger
+    │
+ 20 │   require Logger
+    │   ~
+    │
+    └─ lib/mjolnir/secrets/quiesce.ex:20:3
+
+    warning: unused require Logger
+    │
+ 50 │   require Logger
+    │   ~
+    │
+    └─ lib/mjolnir/sites/storage/recrypt.ex:50:3
+
+    warning: this clause of defp validate_ident/1 is never used (or it will always fail/warn when invoked)
+    │
+ 92 │   defp validate_ident(s), do: {:error, {:invalid_ident, s}}
+    │        ~
+    │
+    └─ lib/mjolnir/postgres/tenants.ex:92:8: Mjolnir.Postgres.Tenants.validate_ident/1
+
+    warning: the variable "length" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+    │
+ 53 │     <<payload::binary-size(length), remaining::binary>> = rest
+    │                            ~
+    │
+    └─ lib/mjolnir/vsock/protocol.ex:53:28: Mjolnir.Vsock.Protocol.decode_frame/1
+
+    warning: unused require Logger
+    │
+ 37 │   require Logger
+    │   ~
+    │
+    └─ lib/mjolnir/api/domains.ex:37:3
+
+    warning: unused require Logger
+    │
+ 10 │   require Logger
+    │   ~
+    │
+    └─ lib/mjolnir/runner/config_writer.ex:10:3
+
+     warning: the variable "nbytes" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     │
+ 337 │       <<bytes::binary-size(nbytes), _rest::bitstring>> = bits
+     │                            ~
+     │
+     └─ lib/mjolnir/gateway/classify.ex:337:28: Mjolnir.Gateway.Classify.z32_node?/1
+
+     warning: the variable "len" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     │
+ 121 │         <<body::binary-size(len), tail::binary>> = rest
+     │                             ~
+     │
+     └─ test/mjolnir/call_ingress_test.exs:121:29: Mjolnir.CallIngressTest.parse/2
+

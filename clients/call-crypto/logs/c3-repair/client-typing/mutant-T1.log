@@ -1,0 +1,31 @@
+## mutant T1 diff
+diff --git a<scratch>/typing/ports.ts.bak b/page/ports.ts
+index b592484..a6c1933 100644
+--- a<scratch>/typing/ports.ts.bak
++++ b/page/ports.ts
+@@ -171,7 +171,7 @@ export interface HangDeps<T extends HangTypes> {
+   /** The track as a video / audio capture source, or undefined when its kind differs (refused, never cast). */
+   videoSource(s: T["source"]): T["videoSource"] | undefined;
+   audioSource(s: T["source"]): T["audioSource"] | undefined;
+-  VideoCapture: new (props: { source: T["videoSource"] }) => T["videoCapture"];
++  VideoCapture: new (props: { source: T["source"] }) => T["videoCapture"];
+   VideoEncoder: new (name: string, props: { broadcast: T["broadcast"]; capture: T["videoCapture"]; enabled: boolean; config: { codec: typeof CALL_VIDEO_CODEC } }) => EncoderLike;
+   AudioCapture: new (props: { source: T["audioSource"] }) => T["audioCapture"];
+   AudioEncoder: new (name: string, props: { broadcast: T["broadcast"]; capture: T["audioCapture"]; enabled: boolean }) => EncoderLike;
+## raw output
+typecheck-page: MOQ_ROOT js equals pin (1028 files)
+page/call-session.ts(122,9): error TS2322: Type 'typeof Capture' is not assignable to type 'new (props: { source: MediaStreamTrack; }) => Capture'.
+  Types of construct signatures are incompatible.
+    Type 'new (props?: Inputs<CaptureInput> | undefined) => Capture' is not assignable to type 'new (props: { source: MediaStreamTrack; }) => Capture'.
+      Types of parameters 'props' and 'props' are incompatible.
+        Type '{ source: MediaStreamTrack; }' is not assignable to type 'Inputs<CaptureInput>'.
+          Types of property 'source' are incompatible.
+            Type 'MediaStreamTrack' is not assignable to type 'GetterInit<Source | undefined>'.
+              Type 'MediaStreamTrack' is not assignable to type 'StreamTrack'.
+                Types of property 'kind' are incompatible.
+                  Type 'string' is not assignable to type '"video"'.
+page/ports.ts(355,34): error TS2345: Argument of type '{ source: T["videoSource"]; }' is not assignable to parameter of type '{ source: T["source"]; }'.
+  Types of property 'source' are incompatible.
+    Type 'T["videoSource"]' is not assignable to type 'T["source"]'.
+      Type '"videoSource"' is not assignable to type '"source"'.
+typecheck-page: FAILED; tsconfig kept at <scratch>/typing/call-page-tsc.aum9Gm/tsconfig.json

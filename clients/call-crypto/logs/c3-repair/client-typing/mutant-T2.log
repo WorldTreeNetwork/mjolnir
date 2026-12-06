@@ -1,0 +1,56 @@
+## mutant T2 diff
+diff --git a<scratch>/typing/ports.ts.bak b/page/ports.ts
+index b592484..0410386 100644
+--- a<scratch>/typing/ports.ts.bak
++++ b/page/ports.ts
+@@ -197,7 +197,7 @@ const watchNow = <T>(at: Attempt, s: Getter<T>, fn: (v: T) => void) => {
+ };
+ /** A track of the wrong kind never reaches a Capture: the attempt fails before anything is allocated. */
+ const kinded = <S>(s: S | undefined): S => {
+-  if (s === undefined) throw new Error("track_kind");
++  // mutant T2: guard removed
+   return s;
+ };
+ /** A resolved config's identity: codec, size and frame rate. Bitrate (grants) is never an input. */
+## raw output
+✔ ports: Leave during Credential.path: the late path allocates no Generation, Broadcast or EncryptBridge (3.461959ms)
+✔ ports: Leave during a pending EncryptBridge.start retires (waking start) BEFORE transports close; Broadcast closes after (0.753667ms)
+✔ ports: a rejected start (not Leave) retires the bridge and closes the Broadcast; join is false (0.6615ms)
+✔ ports: track_failed reports go through the core: publish_failed while live, nothing after Leave (1.32075ms)
+✔ ports: Leave during a remote reader's Credential.path: no DecryptBridge, Player, canvas, interval or remoteCanvas (1.170792ms)
+✔ ports: a throwing Player constructor closes the DecryptBridge already built for that reader (0.633ms)
+✔ ports: a remote reader's compound release survives throwing closes; its interval and canvas callbacks stop (0.6605ms)
+✔ ports: the self reader builds a DecryptBridge into the self mirror and no Player or canvas (0.454791ms)
+✔ ports: a video Encoder constructor throw closes the Capture and stops the track (0.5415ms)
+✔ ports: an audio Encoder constructor throw closes the Capture and stops the track (0.560208ms)
+✖ ports: a track of the wrong kind never reaches a Capture: no Capture or Encoder, the track stops (0.807791ms)
+✔ ports: a throwing Encoder.close still closes the Capture and stops the track; H.264 is the only video codec (0.772167ms)
+✔ ports: encoder Signal callbacks are fenced: catalog/error changes after Leave report nothing (0.502042ms)
+✔ ports R5: the browser's stop-sharing control (track 'ended') makes screen video unavailable; listeners removed on release (1.048959ms)
+✔ ports R5: Hang out.active is demand; out.resolved identity changes restart the attempt; bitrate does not (0.431041ms)
+✔ ports R5: a catalog reporting enabled:false after success is withdrawn; re-enabled recovers (0.351625ms)
+✔ ports R5: a track already muted at capture does not start the bound until unmuted (0.38825ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 16
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 103.920208
+
+✖ failing tests:
+
+test at page/ports.test.ts:490:1
+✖ ports: a track of the wrong kind never reaches a Capture: no Capture or Encoder, the track stops (0.807791ms)
+  AssertionError [ERR_ASSERTION]: new VideoCapture|new VideoEncoder(video,avc1)
+      at TestContext.<anonymous> (file://<repo>/page/ports.test.ts:501:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

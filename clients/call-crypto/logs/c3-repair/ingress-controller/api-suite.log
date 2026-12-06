@@ -1,0 +1,397 @@
+    warning: the following clause will never match:
+
+        :absent ->
+
+    because it attempts to match on the result of:
+
+        parse_params(identity)
+
+    which has type:
+
+        dynamic(
+          {:error, term()} or
+            {:ok,
+             %{auth_tag: nil or binary(), env: term(), private_key_nsec: binary(), relay_url: binary()}}
+        )
+
+    type warning found at:
+    \x{2502}
+ 78 \x{2502}       :absent ->
+    \x{2502}       ~~~~~~~~~~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/identity.ex:78: Mjolnir.Identity.put/2
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic({:error, :invalid_delegation or :invalid_keypair or :keypair_mismatch or :wrong_edge_xid})
+
+     type warning found at:
+     \x{2502}
+ 125 \x{2502}       false -> {:error, :invalid_delegation}
+     \x{2502}       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/auth/edge_keys.ex:125: Mjolnir.Auth.EdgeKeys.delegate/4
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic(
+           {:error,
+            :delegation_outside_validity or :invalid_delegation or :invalid_delegation_signature or
+              :invalid_identity_public or :missing_pin or :pin_mismatch or :wrong_edge_xid}
+         )
+
+     type warning found at:
+     \x{2502}
+ 145 \x{2502}       false -> {:error, :invalid_delegation}
+     \x{2502}       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/auth/edge_keys.ex:145: Mjolnir.Auth.EdgeKeys.verify_delegation/4
+
+     warning: the following clause will never match:
+
+         false ->
+
+     it is expected to match on type:
+
+         dynamic(
+           ({:error, :bad_permissions} and
+              not {:ok,
+               %{
+                 current_kid: term(),
+                 current_private: binary(),
+                 delegations: term(),
+                 edge_xid: term(),
+                 restore_ids: term(),
+                 stable_public: binary(),
+                 supersessions: term()
+               }} and not {:error, :legacy_edge_pin} and not {:error, :unsafe_auth_path} and
+              not {:ok, term()} and not {:error, :enoent}) or
+             ({:error, :invalid_supersession} and not {:ok, term()} and
+                not {:ok, %{exp_now: integer(), kid: binary(), next_kid: binary(), signature: term()}}) or
+             ({:error, :legacy_edge_pin} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }} and not {:error, :enoent}) or
+             ({:error, :invalid_keypair or :keypair_mismatch} and not {:ok, term()} and
+                not {:ok, %{exp_now: integer(), kid: binary(), next_kid: binary(), signature: term()}}) or
+             ({:error, :invalid_operational_state} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }}) or
+             ({:error, :missing_operational_state} and
+                not {:ok,
+                 %{
+                   current_kid: term(),
+                   current_private: binary(),
+                   delegations: term(),
+                   edge_xid: term(),
+                   restore_ids: term(),
+                   stable_public: binary(),
+                   supersessions: term()
+                 }}) or
+             ({:error, :stable_private_unavailable} and
+                not {:ok, %{..., ed25519_public: term()} or binary()}) or
+             ({:error, :unsafe_auth_path} and not {:ok, binary()}) or
+             ({:error, :invalid_delegation or :invalid_keypair or :keypair_mismatch or :wrong_edge_xid} and
+                not {:ok,
+                 %{
+                   edge_xid: term(),
+                   exp: term(),
+                   kid: term(),
+                   nbf: float() or integer(),
+                   no_onward: term(),
+                   op_public: term(),
+                   purposes: term(),
+                   signature: term()
+                 }}) or ({:error, term()} and not {:error, :bad_permissions or :enoent}) or
+             {:error, term()}
+         )
+
+     type warning found at:
+     \x{2502}
+ 320 \x{2502}       false -> {:error, :rotation_failed}
+     \x{2502}       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/auth/edge_keys.ex:320: Mjolnir.Auth.EdgeKeys.rotate/1
+
+    warning: the following clause is redundant:
+
+        {:error, reason} ->
+
+    previous clauses have already matched on the following types:
+
+        {term(), term()}
+
+    where "reason" was given the type:
+
+        # type: dynamic()
+        # from: lib/mjolnir/git_signing.ex
+        {:error, reason}
+
+    type warning found at:
+    \x{2502}
+ 62 \x{2502}       {:error, reason} ->
+    \x{2502}                        ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/git_signing.ex:62:24: Mjolnir.GitSigning.generate/0
+
+      warning: comparison between distinct types found:
+
+          result == {:error, :peer_key_refused}
+
+      given types:
+
+          dynamic(not {:error, :peer_key_refused}) == {:error, :peer_key_refused}
+
+      where "result" was given the types:
+
+          # type: dynamic()
+          # from: lib/mjolnir/vm.ex
+          {result, nil}
+
+          # type: dynamic(not {:error, :peer_key_refused})
+          # from: lib/mjolnir/vm.ex
+          {result, nil}
+
+      While Elixir can compare across all types, you are comparing across types which are always disjoint, and the result is either always true or always false
+
+      type warning found at:
+      \x{2502}
+ 1729 \x{2502}         result == {:error, :peer_key_refused}
+      \x{2502}                ~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:1729:16: Mjolnir.VM.handle_call/3
+
+      warning: this clause of defp cid_or_nil/1 is never used (or it will always fail/warn when invoked)
+      \x{2502}
+ 2601 \x{2502}   defp cid_or_nil(_), do: nil
+      \x{2502}        ~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:2601:8: Mjolnir.VM.cid_or_nil/1
+
+      warning: the following clause will never match:
+
+          :skipped ->
+
+      because it attempts to match on the result of:
+
+          maybe_configure_identity(state, probe, vsock_path, state.id, api_url, locators)
+
+      which has type:
+
+          dynamic(:ok or {:error, term()})
+
+      type warning found at:
+      \x{2502}
+ 2891 \x{2502}         :skipped -> Logger.info("VM identity present, skipped for VM #{state.id}")
+      \x{2502}         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:2891: Mjolnir.VM.complete_guest_setup/1
+
+      warning: this clause of defp maybe_unlock_secrets/2 is never used (or it will always fail/warn when invoked)
+      \x{2502}
+ 3911 \x{2502}   defp maybe_unlock_secrets(_state, _vsock_path), do: :skipped
+      \x{2502}        ~
+      \x{2502}
+      \x{2514}\x{2500} lib/mjolnir/vm.ex:3911:8: Mjolnir.VM.maybe_unlock_secrets/2
+
+     warning: the variable "i" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     \x{2502}
+ 112 \x{2502}     <<_::binary-size(i), byte, _::binary>> = bin
+     \x{2502}                      ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/sites/wrap_shape.ex:112:22: Mjolnir.Sites.WrapShape.header/2
+
+     warning: the variable "n" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     \x{2502}
+ 129 \x{2502}     <<arg::unsigned-big-integer-size(n * 8)>> = binary_part(bin, i, n)
+     \x{2502}                                      ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/sites/wrap_shape.ex:129:38: Mjolnir.Sites.WrapShape.read_be/4
+
+    warning: unused require Logger
+    \x{2502}
+ 19 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/health/iroh_connection.ex:19:3
+
+    warning: unused require Logger
+    \x{2502}
+ 11 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/api/adopt.ex:11:3
+
+     warning: the following clause will never match:
+
+         {:error, _} = err ->
+
+     it is expected to match on type:
+
+         dynamic(:error)
+
+     type warning found at:
+     \x{2502}
+ 668 \x{2502}       {:error, _} = err -> err
+     \x{2502}                   ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/secret_store.ex:668:19: Mjolnir.SecretStore.verify_identity_bootstrap/2
+
+    warning: unused require Logger
+    \x{2502}
+ 14 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/health/vsock_connection.ex:14:3
+
+    warning: unused require Logger
+    \x{2502}
+ 26 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/entropy/probe.ex:26:3
+
+    warning: unused require Logger
+    \x{2502}
+ 20 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/secrets/quiesce.ex:20:3
+
+    warning: unused require Logger
+    \x{2502}
+ 50 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/sites/storage/recrypt.ex:50:3
+
+    warning: this clause of defp validate_ident/1 is never used (or it will always fail/warn when invoked)
+    \x{2502}
+ 92 \x{2502}   defp validate_ident(s), do: {:error, {:invalid_ident, s}}
+    \x{2502}        ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/postgres/tenants.ex:92:8: Mjolnir.Postgres.Tenants.validate_ident/1
+
+    warning: the variable "length" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+    \x{2502}
+ 53 \x{2502}     <<payload::binary-size(length), remaining::binary>> = rest
+    \x{2502}                            ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/vsock/protocol.ex:53:28: Mjolnir.Vsock.Protocol.decode_frame/1
+
+    warning: unused require Logger
+    \x{2502}
+ 37 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/api/domains.ex:37:3
+
+    warning: unused require Logger
+    \x{2502}
+ 10 \x{2502}   require Logger
+    \x{2502}   ~
+    \x{2502}
+    \x{2514}\x{2500} lib/mjolnir/runner/config_writer.ex:10:3
+
+     warning: the variable "nbytes" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     \x{2502}
+ 337 \x{2502}       <<bytes::binary-size(nbytes), _rest::bitstring>> = bits
+     \x{2502}                            ~
+     \x{2502}
+     \x{2514}\x{2500} lib/mjolnir/gateway/classify.ex:337:28: Mjolnir.Gateway.Classify.z32_node?/1
+
+Running ExUnit with seed: 951034, max_cases: 20
+Excluding tags: [:integration, :e2e, :chaos, :destructive, :requires_ots, :postgres, :recrypt_storage, :needs_getent, :needs_btrfs]
+
+................
+11:11:26.095 [error] Failed to open PTY for VM not-a-registered-vm: :vm_busy
+
+11:11:26.101 [error] Failed to open PTY for VM not-a-registered-vm: :not_found
+.
+11:11:26.107 [error] Failed to open PTY for VM not-a-registered-vm: :not_found
+.
+11:11:26.110 [error] Failed to open PTY for VM not-a-registered-vm: {:vm_not_running, :booting}
+...................................................
+11:11:26.456 [error] VM 9ks8ZrpeJLfC1WUy9uFfPs failed to thaw: {:snapshot_pin_unknown, "live-source"}
+
+11:11:26.457 [warning] [vm-terminate] 9ks8ZrpeJLfC1WUy9uFfPs start reason=:normal state=failed
+
+11:11:26.457 [warning] [vm-terminate] 9ks8ZrpeJLfC1WUy9uFfPs preserve=true \x{2192} calling cleanup
+
+11:11:26.457 [warning] [vm-terminate] 9ks8ZrpeJLfC1WUy9uFfPs cleanup returned
+
+11:11:26.457 [warning] [vm-terminate] 9ks8ZrpeJLfC1WUy9uFfPs done
+
+11:11:26.458 [error] Thaw failed for 'live-source': {:thaw_failed, {:normal, {GenServer, :call, [#PID<0.1597.0>, :await_boot, 180000]}}}
+....................
+11:11:26.476 [error] cert renew: alias index unreadable for blog.example.com
+.........................
+11:11:26.580 [warning] Sites token ee2222459c752907 (fp=26FTogS9Uac1znkaZU3UdGKq3LX6DVmz5DiueFdChCF8 site=nil) denied for fp=6zoUcNKfLs62asMG7nZtuo4WzTh1sEAZLkYGnDNjHSbk site="blog"
+....
+11:11:26.654 [warning] Sites token 15ce5de5c24b3511 (fp=Fa5dL49ndHWQsQjek9oQ39L2BkP8uB9N1aFp9436Uy93 site=nil) denied for fp=38mexmkPHvWG5eUwEf6iugPF2Phg7fxqC6FJYtf1gJ2u site="blog"
+
+11:11:26.654 [warning] Sites token 15ce5de5c24b3511 (fp=Fa5dL49ndHWQsQjek9oQ39L2BkP8uB9N1aFp9436Uy93 site=nil) denied for fp=38mexmkPHvWG5eUwEf6iugPF2Phg7fxqC6FJYtf1gJ2u site="blog"
+..
+11:11:26.680 [warning] Sites token caebe7fe79b1c85f (fp=CWg2tLpuNRuARoaUjMGNaTEL64feQRE1co1bm2c9WjNC site="blog") denied for fp=CWg2tLpuNRuARoaUjMGNaTEL64feQRE1co1bm2c9WjNC site="secrets"
+.
+11:11:26.693 [warning] Sites token rejected: :bad_secret
+
+11:11:26.693 [warning] Sites token rejected: :expired
+
+11:11:26.694 [warning] Sites token rejected: :unknown
+...
+11:11:26.745 [warning] Sites token rejected: :revoked
+..
+11:11:26.773 [warning] Sites token rejected: :bad_secret
+.
+11:11:26.788 [warning] Sites token 9adb433785d2c9ca (fp=7nLWru7ErNasPrR6ervmBiTpK6VagN3STit3p1Gjje5N site=nil) denied for fp=B5G733uoo3HJYdo7tTDgE8HrriDpjPeaQW2cUZL9d2JA site=nil
+.
+11:11:26.799 [warning] Sites token rejected: :expired
+..
+11:11:26.829 [warning] Sites token 8d9cfe7a1bc75165 (fp=21cAHDZfYTD1mpgWuofP2hcCb7DWepaf4RVrbyFiHxm5 site=nil) denied for fp=92tNLQNArfzYpbqreq24QgdtiCfYh9RRHvUxKwU4d8LR site="blog"
+...........
+11:11:27.005 [warning] Sites: materialization failed for FAJYyaAg6FVnKumExd525TVDp3n5DBAW7Yzg8Zg6DkLx: {:chunk_missing, "blakeishhashabc"}
+
+11:11:27.007 [warning] Sites: materialization failed for FAJYyaAg6FVnKumExd525TVDp3n5DBAW7Yzg8Zg6DkLx: {:chunk_missing, "blakeishhashabc"}
+................
+11:11:27.270 [warning] Sites: materialization failed for FZf7takR5XvPxa8WFtHp9Rhdnv9Q3R6WabFz5zaGLQ9G: :no_manifest
+.........................................
+11:11:27.596 [error] VM spawn failed: :published_ports_disabled
+.....................
+11:11:27.995 [error] Deploy.Orchestrator: 'myapp' failed at detect: :unsupported_app
+....
+11:11:27.997 [error] VM spawn failed: :invalid_space
+
+11:11:27.997 [error] VM spawn failed: :invalid_space
+................................
+11:11:28.140 [error] VM spawn failed: {:host_port_not_permitted, 443, 4000, 20099}
+
+11:11:28.140 [error] VM spawn failed: {:host_port_reserved, 7222}
+......
+Finished in 2.1 seconds (0.4s async, 1.7s sync)
+
+Result: 261 passed
+rc=0
