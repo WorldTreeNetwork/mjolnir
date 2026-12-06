@@ -1,0 +1,9 @@
+raw app-BD_gS9z9.js
+AA capture-worklet.js https://same.example/call/assets/0cf22836cd2b89820a5e/capture-worklet.js
+$M capture-worker.js https://same.example/call/assets/0cf22836cd2b89820a5e/capture-worker.js
+BP render-worklet.js https://same.example/call/assets/0cf22836cd2b89820a5e/render-worklet.js
+producer app-B7-ob-9v.js
+AA capture-worklet.js https://same.example/call/assets/fac33f223f1a29a0e9ba/capture-worklet.js
+$M capture-worker.js https://same.example/call/assets/fac33f223f1a29a0e9ba/capture-worker.js
+BP render-worklet.js https://same.example/call/assets/fac33f223f1a29a0e9ba/render-worklet.js
+all targets in producer manifest

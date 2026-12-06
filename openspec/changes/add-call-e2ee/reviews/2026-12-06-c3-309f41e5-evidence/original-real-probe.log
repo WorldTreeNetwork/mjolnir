@@ -1,0 +1,14 @@
+COMMAND ['python3', 'openspec/changes/add-call-e2ee/reviews/2026-12-06-c3-1577fcdf-evidence/real-base-probe.py']
+control app-BD_gS9z9.js original sha256 2e3fea62a6039c62edaeeddde477a0c06f616be5675b3f272ee35501c865f73b
+finalize: build 0cf22836cd2b89820a5e, 18 assets, 17 packages -> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c3-base-review-joxb5bo_/control-out
+  finalize rc= 0
+ check-page: STALE page: built from sources c3db4fedcb969f1ebcb50f660d38706a41314b7fc705eac8536eb7fd57f90dd1, current a0193bb1c7f8b1a19b2af561490c22f36e2fd80e83ee47feb6ecf2b4fd01433a; rebuild with scripts/build-page.sh
+ check-page rc= 1
+wrong-base app-BD_gS9z9.js original sha256 2e3fea62a6039c62edaeeddde477a0c06f616be5675b3f272ee35501c865f73b
+replace new URL(`./`,``+import.meta.url) => new URL(`/unmanifested/`,``+import.meta.url)
+ finalize: graph not closed:
+  app-BD_gS9z9.js: asset-base setter EA called with an unproven base
+  app-BD_gS9z9.js: asset-base setter UN called with an unproven base
+ finalize rc= 1
+
+rc=0

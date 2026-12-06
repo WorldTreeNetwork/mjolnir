@@ -1,0 +1,29 @@
+COMMAND ['node', '--test', 'clients/call-crypto/page/build.test.mjs', 'clients/call-crypto/page/policy.test.mjs']
+✔ §4: the release check accepts the real build (closed, pinned, current sources) (35.11025ms)
+✔ §4: no libav, polyfill, wasm, WebAssembly or blob-worker in any served asset or in the package graph (5.650625ms)
+✔ §4/§5: the entry chunk has no static imports; the app is one dynamic import (nothing runs before bootstrap) (1.765083ms)
+✔ §4 spot check: text references in the final bytes resolve to manifested files (3.54875ms)
+✔ control: an unmanifested extra file fails the release check (32.0875ms)
+✔ control: one tampered byte fails the release check and the loader (32.332083ms)
+✔ control: a symlinked asset fails the release check (32.100083ms)
+✔ control: stale sources fail the release check (32.114ms)
+✔ control: an unsafe header policy is refused (0.432ms)
+✔ control: finalize refuses a libav/polyfill/wasm graph member and a WebAssembly text (182.923375ms)
+✔ §2/§4: built-asset server: /call and /call/ serve the same shell, no redirect, exact policy headers (62.257917ms)
+✔ §4: built-asset server: every manifested asset is served with its MIME type and immutable caching (70.067208ms)
+✔ §2: built-asset server denies other paths, methods, queries, upgrades and encoded variants (61.267583ms)
+✔ R6: built-asset server checks the request authority, not the listen address (62.980375ms)
+✔ R6: one empty-query rule with the controller: fragment dropped, empty ? collapses, query denied (66.082042ms)
+✔ R6: upgrade and CONNECT get the header-bearing deny and close (55.329333ms)
+✔ shared header-schema vectors (1.449208ms)
+✔ the shipped security-headers.json is valid (0.413042ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 798.090667
+
+rc=0

@@ -1,0 +1,68 @@
+
+CASE control replacement None -> None app sha256 2e3fea62a6039c62edaeeddde477a0c06f616be5675b3f272ee35501c865f73b
+finalize: build 0cf22836cd2b89820a5e, 18 assets, 17 packages -> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/f4-independent-is6kxm7d/control-out
+  finalize rc= 0
+check-page: OK build 0cf22836cd2b89820a5e, 18 assets, sources a0193bb1c7f8
+  check-page rc= 0
+extracted chain runtime URLs: ["https://same.example/call/assets/0cf22836cd2b89820a5e/capture-worker.js","https://same.example/call/assets/0cf22836cd2b89820a5e/capture-worklet.js","https://same.example/call/assets/0cf22836cd2b89820a5e/render-worklet.js"]
+  rc= 0
+
+CASE initializer replacement 'new URL(`./`,``+import.meta.url)' -> 'new URL(`/unmanifested/`,``+import.meta.url)' app sha256 98afa669515affd267df729cacdfda96b12440b5a5fc216f3a903ff6086daf96
+ finalize: graph not closed:
+  app-BD_gS9z9.js: asset-base setter EA called with an unproven base
+  app-BD_gS9z9.js: asset-base setter UN called with an unproven base
+ finalize rc= 1
+
+CASE member replacement 'AA(TA.url)' -> 'AA(o.url)' app sha256 489b17038586eb066f90250d2070eea70683ffcbf2c24ef6e61bc41ea6d9e08a
+ finalize: graph not closed:
+  app-BD_gS9z9.js: addModule factory base is not a proven asset base (initializer, holder .url or their alias)
+  hosted capture-worklet.js: loaded at [], pinned exactly one addModule site
+ finalize rc= 1
+
+CASE setter-shadow replacement 'constructor(e,t){let n=new URL(`./`,``+import.meta.url);' -> 'constructor(e,t){const EA=()=>{};let n=new URL(`./`,``+import.meta.url);' app sha256 9d42375daf79504acd9d9cf8eedbeb508babced93206bb039c1d5e43e051d569
+finalize: build 170dff6b3f6a478ff54b, 18 assets, 17 packages -> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/f4-independent-is6kxm7d/setter-shadow-out
+  finalize rc= 0
+check-page: OK build 170dff6b3f6a478ff54b, 18 assets, sources a0193bb1c7f8
+  check-page rc= 0
+
+CASE setter-reassign replacement 'EA(n),UN(n);' -> 'EA=()=>{};EA(n),UN(n);' app sha256 28273376921d5f81f2cca47b7e5fada327b8b33ac432b495e5876943207591d5
+ finalize: graph not closed:
+  app-BD_gS9z9.js: asset-base binding EA is reassigned
+  app-BD_gS9z9.js: asset-base setter EA used other than as a direct call
+ finalize rc= 1
+
+CASE binding-reassign replacement 'EA(n),UN(n);' -> 'n=new URL(`/unmanifested/`,import.meta.url);EA(n),UN(n);' app sha256 b9bd5a35b24ced20d393b08ffcf240c73020072feb382fb8ba4e747755978751
+ finalize: graph not closed:
+  app-BD_gS9z9.js: asset-base setter EA called with an unproven base
+  app-BD_gS9z9.js: asset-base setter UN called with an unproven base
+ finalize rc= 1
+
+CASE mutable-initializer replacement 'EA(n),UN(n);' -> 'n.pathname=`/unmanifested/`;EA(n),UN(n);' app sha256 c388370f95e578f4773b09bace19bc190bf1d023f23c548dcebc50ea6ee53d94
+finalize: build 432af41e2c39d5211cc9, 18 assets, 17 packages -> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/f4-independent-is6kxm7d/mutable-initializer-out
+  finalize rc= 0
+check-page: OK build 432af41e2c39d5211cc9, 18 assets, sources a0193bb1c7f8
+  check-page rc= 0
+extracted chain runtime URLs: ["https://same.example/unmanifested/capture-worker.js","https://same.example/unmanifested/capture-worklet.js","https://same.example/unmanifested/render-worklet.js"]
+  rc= 0
+
+CASE mutable-holder-read replacement 'EA(n),UN(n);' -> 'EA(n),UN(n);TA.url.pathname=`/unmanifested/`;HN.url.pathname=`/unmanifested/`;' app sha256 e5c52f7bcf9b46e876c1716cfde14cf81d62be56a6a6485f9740606f0dd60aef
+finalize: build 2a5c49c43b9316bd0172, 18 assets, 17 packages -> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/f4-independent-is6kxm7d/mutable-holder-read-out
+  finalize rc= 0
+check-page: OK build 2a5c49c43b9316bd0172, 18 assets, sources a0193bb1c7f8
+  check-page rc= 0
+extracted chain runtime URLs: ["https://same.example/unmanifested/capture-worker.js","https://same.example/unmanifested/capture-worklet.js","https://same.example/unmanifested/render-worklet.js"]
+  rc= 0
+
+CASE guard-side-effect replacement 'if(t.href!==new URL(`.`,t).href)' -> 'if((t.pathname=`/unmanifested/`,false))' app sha256 90f53ee67cfd01eee6dc5ac83cd62259ac02c8afe7dc1896de765ee2ec008a02
+finalize: build d97fe243a0bbb30d5be4, 18 assets, 17 packages -> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/f4-independent-is6kxm7d/guard-side-effect-out
+  finalize rc= 0
+check-page: OK build d97fe243a0bbb30d5be4, 18 assets, sources a0193bb1c7f8
+  check-page rc= 0
+extracted chain runtime URLs: ["https://same.example/unmanifested/capture-worker.js","https://same.example/unmanifested/capture-worklet.js","https://same.example/unmanifested/render-worklet.js"]
+  rc= 0
+
+CASE generator-setter replacement ';set(e){let t=new URL(e,document.baseURI);' -> ';*set(e){let t=new URL(e,document.baseURI);' app sha256 3e62207b8ba6677815e630530f00dcfc03bd5a63b333f5d30c18f6b832cf4dbd
+finalize: build 280472c235b5b3f6b323, 18 assets, 17 packages -> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/f4-independent-is6kxm7d/generator-setter-out
+  finalize rc= 0
+check-page: OK build 280472c235b5b3f6b323, 18 assets, sources a0193bb1c7f8
+  check-page rc= 0

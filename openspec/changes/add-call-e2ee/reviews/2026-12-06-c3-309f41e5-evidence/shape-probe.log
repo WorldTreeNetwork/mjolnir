@@ -1,0 +1,14 @@
+control []
+plain import.meta.url []
+suffix empty concat []
+const initializer []
+alias member mutation []
+shadow setter []
+generator wrapper []
+URL shadow []
+ORIGINAL PROBE WITH ITS ORIGINAL FIXTURE:
+control ["app-2.js: Worker factory base is not a proven asset base (initializer, holder .url or their alias)","hosted capture-worker.js: loaded at [], pinned exactly one Worker site"]
+worker base reference substituted ["app-2.js: Worker factory base is not a proven asset base (initializer, holder .url or their alias)","hosted capture-worker.js: loaded at [], pinned exactly one Worker site"]
+all bases substituted ["app-2.js: Worker factory base is not a proven asset base (initializer, holder .url or their alias)","app-2.js: addModule factory base is not a proven asset base (initializer, holder .url or their alias)","app-2.js: addModule factory base is not a proven asset base (initializer, holder .url or their alias)","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]
+worklet local alias ["app-2.js: Worker factory base is not a proven asset base (initializer, holder .url or their alias)","app-2.js: addModule factory base is not a proven asset base (initializer, holder .url or their alias)","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site"]
+URL resolution https://same.example/unmanifested/capture-worker.js
