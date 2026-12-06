@@ -210,11 +210,15 @@ section, this section is current.
 **Pending:**
 - ~~**Codec setting** (owner-selectable H.264 versus always H.264) waits for Duke. Nothing
   here chooses or implements it.~~ Answered by Duke 2026-12-06: always H.264, no selector
-  (see the Duke decisions section). Contract PROPOSED in `amendment-2026-12-06-h264-c3.md`;
-  no implementation until the parent reviews it.
+  (see the Duke decisions section). Contract PROPOSED in `amendment-2026-12-06-h264-c3.md`
+  round 2 (advise 44788aed A1 applied: explicit-evidence `video_codec_unsupported`, fenced
+  10 s `video_unavailable`, independent audio and data); no implementation until the parent
+  reviews it.
 - **C3** is planned only: `spikes/complete/c3-ready-brief.md`. Parent decision: option (b),
-  the page under `clients/call-crypto/` (AGPL). The serving contract and exact files are
-  PROPOSED in the amendment brief, for fresh advise before any page code.
+  the page under `clients/call-crypto/` (AGPL). Round 2 of the amendment brief applies
+  advise 44788aed A2–A5 (dedicated call origin and early plug, CLI/API paste journey with no
+  in-page mint, WebCodecs-only closed build, scrub-first bootstrap), each with finite
+  acceptance tests. Returned for fresh advise before any page code.
 - ~~**Parent decision:** C5 found that the media window admits in-window late groups which
   a live mirror reader never receives (forward-only delivery at the pin).~~ Withdrawn
   (review d19a4cd4): that was the fixture's zero `maxAge`, not the pin. No mirror decision

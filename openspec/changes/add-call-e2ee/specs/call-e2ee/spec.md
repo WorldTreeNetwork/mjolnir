@@ -176,16 +176,47 @@ Acceptance SHALL use an in-process harness relay built from the same mjolnir-rel
 - AND successful Opus decoder exit alone counts as neither recovered content nor encryption failure
 
 ### Requirement: Publisher video codec is H.264 for this release
-Status: PROPOSED 2026-12-06, pending fresh architecture advise (`amendment-2026-12-06-h264-c3.md`); not implemented. The protected-call publisher SHALL request video only from the RFC 6381 `avc1` family, by passing the codec prefix `avc1` to the pinned Hang encoder, and SHALL keep Hang's own per-candidate capability, quantizer and realtime encoder probes. It SHALL NOT omit the codec requirement, request another codec family, or fall back to VP9, VP8, AV1 or HEVC. The page SHALL NOT offer a codec toggle or selector in this release; selection is deferred until the native path supports more codecs. If no `avc1` candidate is supported, the publisher SHALL publish no video rendition and the adapter SHALL expose `video_codec_unsupported`. Acceptance SHALL establish the codec from the publisher's actual emitted catalog video rendition and native-reader decode, never from the requested codec string alone.
+Status: PROPOSED 2026-12-06 round 2 (advise 44788aed A1 applied), pending fresh architecture advise (`amendment-2026-12-06-h264-c3.md` §1); not implemented. USER decision: H.264 for all browser call video, including camera, screen share and any new rendition, with no toggle or selector until native codecs broaden. The publisher SHALL pass the codec prefix `avc1` (RFC 6381) to the pinned Hang encoder and SHALL keep Hang's per-candidate capability, quantizer and realtime probes. It SHALL NOT omit the codec, request another family, or fall back to VP9, VP8, AV1 or HEVC. PARENT decision: the adapter SHALL expose `video_codec_unsupported` only on explicit evidence: its own typed capability result (`VideoEncoder.isConfigSupported` false for every Hang `avc1` candidate at the attempted configuration) or a typed exhaustion error from the encoder. It SHALL NOT infer it from missing output, a timer, or console text. Other observable failures SHALL map to `video_api_missing`, `video_permission_denied`, `video_no_device`, `video_disabled` or `video_encoder_error`; otherwise `video_unavailable` with reason `startup_timeout` or `unknown`. The 10-second startup bound SHALL start only once capture is ready, video is enabled and there is demand; SHALL restart only on a new capture, a new encoder config or an explicit retry; and SHALL be cancelled and fenced on mute, replacement or leave. A late valid success in the same attempt SHALL recover; a stale attempt SHALL NOT. Audio and data SHALL be captured and reported independently of video (partial availability), with no combined capture requirement. Acceptance SHALL establish the codec from the emitted catalog video rendition and native-reader decode, never from the requested string.
 
 #### Scenario: H.264 available
 - GIVEN a browser whose encoder supports an `avc1` candidate
-- WHEN the publisher starts video
+- WHEN the publisher starts camera or screen video
 - THEN the emitted catalog's video rendition codec starts with `avc1.`
 - AND a native reader decodes the video frames
 
-#### Scenario: H.264 unavailable is explicit, never a silent fallback
-- GIVEN a browser whose encoder supports no `avc1` candidate
+#### Scenario: H.264 explicitly unsupported is never a silent fallback
+- GIVEN `VideoEncoder.isConfigSupported` reports no supported `avc1` candidate
 - WHEN the publisher starts video
 - THEN no video rendition is published and no other codec family appears in the catalog
 - AND the adapter exposes `video_codec_unsupported`
+
+#### Scenario: No output is unavailable, not unsupported
+- GIVEN capture is ready, video is enabled and the track has demand
+- AND the encoder produces no catalog rendition and no error within 10 seconds
+- THEN the adapter exposes `video_unavailable` with reason `startup_timeout`, never `video_codec_unsupported`
+- AND a valid success later in the same attempt clears it, while a success from a replaced attempt does not
+
+#### Scenario: Partial availability
+- GIVEN camera capture is denied and the microphone works
+- THEN the adapter exposes `video_permission_denied` and audio is live
+- AND availability is reported per kind
+
+### Requirement: Call page origin and route boundary
+Status: PROPOSED 2026-12-06 round 2 (advise 44788aed A2, PARENT), pending fresh advise (`amendment-2026-12-06-h264-c3.md` §2); not implemented. The call page SHALL be served static-only by the existing controller only on the canonical origin named by trusted configuration `MJOLNIR_CALL_ORIGIN`, with no fallback to the API origin; when it is unset no call route SHALL be served. A plug placed before body parsing, vanity hosts, AIE and Auth SHALL select the call host from the configured origin (never forwarded headers) and SHALL halt every request on that host, serving only `GET` or `HEAD` with no query and no upgrade on the raw paths `/call`, `/call/` (the same shell, no redirect) and manifested `/call/assets/<build-id>/<name>`. All other paths, methods, encoded, traversal or backslash variants SHALL be denied. Call paths on other hosts SHALL NOT be served. Call responses SHALL set no cookie, and existing terminal cookies SHALL be unchanged.
+
+#### Scenario: Shell without redirect
+- WHEN a client sends `GET` or `HEAD` to `/call` or `/call/` on the configured call origin
+- THEN both return the same shell with the shared security headers and no `Location`
+
+#### Scenario: Everything else denied before Auth
+- WHEN a client sends `/api/relay/...`, `POST /call`, a WebSocket upgrade, `/call?x=1`, `/call/%2e%2e/x`, `/call//x` or `/call\x` to the call origin
+- THEN the response is 404 and the Auth, vanity and AIE plugs are not reached
+
+#### Scenario: Forwarded host does not select the call origin
+- WHEN a request to the API host carries `X-Forwarded-Host` equal to the call host
+- THEN no call route is served
+
+#### Scenario: Scrub before parse
+- WHEN the page loads with any fragment, valid or malformed
+- THEN the URL is synchronously replaced with the canonical `/call` before parsing
+- AND if the scrub fails, nothing connects

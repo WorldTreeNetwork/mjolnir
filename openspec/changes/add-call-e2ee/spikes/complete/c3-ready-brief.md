@@ -16,10 +16,14 @@ and Duke's answers (97d8a14, 2026-11-24):
    Invalid input or overflow is rejected, never truncated. The security note must say the
    browser has already stored the invite in persistent history before any script runs
    (`logs/b3c-history-{chromium,firefox}.log`). Do not promise erasure.
-3. **Hash handoff.** Read the fragment and check the key is 32 bytes. Import it with
-   `importKey("raw", …, "HKDF", false, ["deriveBits"])`, zero the byte buffer, and pass
-   only the handle on. Then `history.replaceState`, which clears the address bar and the
-   current entry only.
+3. **Hash handoff (order corrected by advise 44788aed A5, PARENT).** Capture
+   `location.hash`, then **immediately and synchronously** `history.replaceState` to the
+   canonical `/call`, for every load including malformed ones. A scrub failure means no
+   connect. Only then parse and validate the bounded canonical fields (duplicates and
+   unknown fields rejected), import with
+   `importKey("raw", …, "HKDF", false, ["deriveBits"])`, zero the temporary bytes in
+   `finally`, and only then dynamically import the application. `replaceState` clears the
+   address bar and the current entry only. Full contract: amendment §5.
 4. **Page memory only.**
    - Guest handles, parsed invite material and C1 marks live in page memory.
    - The owner's copy of the raw secret or invite lives in a private closure.
@@ -89,19 +93,38 @@ and Duke's answers (97d8a14, 2026-11-24):
    ~~This is not decided here.~~ **Decided by the parent (2026-12-06): option (b).** No
    relicence, and no AGPL import into the MIT page. MIT pure helpers may be copied from
    `native/mjolnir_room` into the protected page with attribution, not the reverse.
-2. **Who serves the page and its headers** (CSP, Referrer-Policy, HTTPS). There is no
-   server for it today. **Proposed:** a static bundle from the existing controller
-   (`lib/mjolnir/api/call_page.ex`, `GET /call`), with headers from one
-   `security-headers.json` shared with the dev server. Exact files are in
-   `../../amendment-2026-12-06-h264-c3.md` §2; the origin and production build mode are
-   open for advise.
-3. **Codec setting.** ~~Pending Duke's answer: owner-selectable H.264, or always H.264.
-   C3 leaves the publisher's `config.codec` untouched.~~ **Answered (Duke, 2026-12-06):**
-   always H.264, no selector. The proposed contract fixes `config.codec = "avc1"` and adds a
-   `video_codec_unsupported` state (amendment §1). No codec code before the parent reviews
-   it.
+2. **Who serves the page and its headers.** **PARENT direction (A2, A4), proposed
+   contract in amendment §2 and §4:**
+   - a dedicated configured `MJOLNIR_CALL_ORIGIN`, served static-only by the existing
+     controller, with no API-origin fallback;
+   - an early `CallOriginPlug` (host + method + raw path) before vanity, AIE and Auth;
+   - `GET`/`HEAD` `/call` and `/call/` serve the same shell without a redirect, plus
+     manifested `/call/assets/<build-id>/…` only;
+   - a WebCodecs-only build with no libav or WASM, a closed generated manifest, a release
+     hook before `mix compile`, and one header source shared with a built-asset acceptance
+     server.
+
+   No DNS or route activation.
+3. **Codec setting.** **USER (Duke, 2026-12-06):** always H.264 for all video, no
+   selector. **PARENT (A1):**
+   - `video_codec_unsupported` only on explicit capability or typed exhaustion evidence;
+   - no output means `video_unavailable` (`startup_timeout`/`unknown`) after a fenced 10 s
+     UI bound;
+   - audio and data are independent, with partial availability reported.
+
+   Amendment §1.
+4. **Owner mint and journey (PARENT, A3).**
+   - No in-page mint and no CORS bearer flow. The owner pastes `mj relay token … --json`
+     output per label, and the page composes guest invites.
+   - Admission refresh is separate from rekey and never extends a guest's fixed deadline.
+   - Relays come from trusted config only.
+   - Integration gap: CLI/API paste only. Amendment §3.
 
 ## Proposed integration files (after those decisions)
+
+Superseded in detail by amendment round 2 (§2–§5 file and test lists: `bootstrap.ts`,
+`CallOriginPlug`, the build manifest, `serve-built.mjs`). The table below is kept for the
+module split; the boot row now follows §5's order.
 
 | File | Purpose | Test |
 |---|---|---|
