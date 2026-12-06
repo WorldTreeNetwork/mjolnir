@@ -34,3 +34,27 @@ same pinned Bun directory on PATH. No arbitrary timeout increase is involved.
 
 Fresh independent review remains required. The Rust passthrough failure remains
 under separate deterministic lifecycle investigation. U1/U2 and full CI stay open.
+
+## Review 99cf8b47 repairs
+
+The report parser now accepts only an empty passing testcase or one explicit
+failure element containing the guard error. It rejects skipped/error controls,
+system-out impersonation, mixed or duplicate failures and duplicate case names;
+the complete eight-name expectation still applies. A focused parser regression
+exercises those false-pass cases.
+
+The leaked timer's native callback is held behind an explicit gate. The first
+test records its guard owner and restores global setTimeout synchronously after
+arming. The following test records a distinct owner, releases the callback, and
+asserts the callback ran under that owner before and after awaiting its promise.
+The native timer is not replaced by a Manual clock; only callback dispatch is
+gated. Whether the host timer fires before or after the following test starts,
+the original check runs only after release. No elapsed-time guess establishes
+cross-test ownership.
+
+Pinned Bun 1.4.4: both parent tests pass, twelve expectations. Pinned Biome passes.
+A scratch production mutation replacing `owner === guard.test` with
+`owner !== undefined` fails specifically because the following test now reports
+failure; it is restored and the final green passes. Retained outputs:
+clock-guard-evidence/owner-mutant.txt and r2-green.txt. No production file is in
+the patch, and the r6 historical schedule remains unproven. Fresh review owed.

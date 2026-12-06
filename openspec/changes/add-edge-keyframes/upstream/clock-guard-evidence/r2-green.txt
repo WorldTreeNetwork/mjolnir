@@ -1,0 +1,10 @@
+bun test v1.4.4 (38afee6c8)
+
+src/guard.test.ts:
+(pass) guard reports reject skipped/error controls and output that resembles failure [0.40ms]
+(pass) the preload fails exactly the tests whose own timer fires on the host clock [74.54ms]
+
+ 2 pass
+ 0 fail
+ 12 expect() calls
+Ran 2 tests across 1 file. [80.00ms]

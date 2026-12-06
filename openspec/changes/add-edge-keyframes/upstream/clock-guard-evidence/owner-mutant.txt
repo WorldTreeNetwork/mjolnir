@@ -1,0 +1,35 @@
+bun test v1.4.4 (38afee6c8)
+
+src/guard.test.ts:
+(pass) guard reports reject skipped/error controls and output that resembles failure [0.40ms]
+125 | 		});
+126 | 		const report = readFileSync(join(dir, "report.xml"), "utf8");
+127 | 		expect(run.exitCode).toBe(1);
+128 | 		const results = guardResults(report);
+129 | 		expect(Object.keys(results)).toHaveLength(8);
+130 | 		expect(results).toEqual({
+                        ^
+error: expect(received).toEqual(expected)
+
+  {
+    "a positive sleep already due before arming": "pass",
+    "a sleep already due": "pass",
+    "a watchdog on progress that settles first": "pass",
+    "leaks a timer past its end": "pass",
+    "opted out with hostTime": "pass",
+    "races sleep to prove nothing happened": "fail",
+-   "runs while an earlier test's timer fires": "pass",
++   "runs while an earlier test's timer fires": "fail",
+    "waits 50ms on the real clock": "fail",
+  }
+
+- Expected  - 1
++ Received  + 1
+
+      at <anonymous> (/work/js/clock/src/guard.test.ts:130:19)
+(fail) the preload fails exactly the tests whose own timer fires on the host clock [78.13ms]
+
+ 1 pass
+ 1 fail
+ 11 expect() calls
+Ran 2 tests across 1 file. [83.00ms]

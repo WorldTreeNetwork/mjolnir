@@ -1,15 +1,17 @@
 diff --git a/js/clock/src/guard.test.ts b/js/clock/src/guard.test.ts
 --- a/js/clock/src/guard.test.ts
 +++ b/js/clock/src/guard.test.ts
-@@ -8,16 +8,26 @@
+@@ -7,17 +7,28 @@
+ 
  // Each case runs as its own test under the real preload, since the guard fails a test from a host callback.
  const fixture = `
- import { test } from "bun:test";
+-import { test } from "bun:test";
 -import { Duration, sleep, timeout, yieldNow } from "${join(src, "index.ts")}";
++import { expect, test } from "bun:test";
 +import { Duration, sleep, timeout } from "${join(src, "index.ts")}";
  import { hostTime } from "${join(src, "test.ts")}";
  
-+import { host } from "${join(src, "host.ts")}";
++import { guard, host } from "${join(src, "host.ts")}";
  const ms = (n) => Duration.millis(n);
 +// Stabilize only the synchronous deadline/arm reads. Native callbacks use real time.
 +function armedSleep(duration) {
@@ -18,7 +20,8 @@ diff --git a/js/clock/src/guard.test.ts b/js/clock/src/guard.test.ts
 +  host.now = () => at;
 +  try { return sleep(duration); } finally { host.now = now; }
 +}
-+let leaked;
++let leaked, leakedOwner, nextOwner, firedOwner, releaseTimer;
++let allowTimer = false;
 +
  
  test("waits 50ms on the real clock", async () => {
@@ -31,7 +34,7 @@ diff --git a/js/clock/src/guard.test.ts b/js/clock/src/guard.test.ts
  });
  test("a watchdog on progress that settles first", async () => {
  	await timeout(ms(1000), Promise.resolve(1));
-@@ -25,16 +35,24 @@
+@@ -25,37 +36,103 @@
  test("a sleep already due", async () => {
  	await sleep(Duration.ZERO);
  });
@@ -51,16 +54,75 @@ diff --git a/js/clock/src/guard.test.ts b/js/clock/src/guard.test.ts
  });
  test("leaks a timer past its end", () => {
 -	void sleep(ms(5));
-+	leaked = armedSleep(ms(5));
++  leakedOwner = guard.test;
++  const nativeSetTimeout = globalThis.setTimeout;
++  globalThis.setTimeout = (callback, delay, ...args) => nativeSetTimeout(() => {
++    releaseTimer = () => {
++      firedOwner = guard.test;
++      expect(firedOwner).toBe(nextOwner);
++      expect(firedOwner).not.toBe(leakedOwner);
++      callback(...args);
++    };
++    if (allowTimer) releaseTimer();
++  }, delay);
++  try { leaked = armedSleep(ms(5)); } finally { globalThis.setTimeout = nativeSetTimeout; }
  });
  test("runs while an earlier test's timer fires", async () => {
 -	const end = performance.now() + 20;
 -	while (performance.now() < end) await yieldNow();
-+	await leaked;
++  nextOwner = guard.test;
++  expect(nextOwner).toBeDefined();
++  expect(nextOwner).not.toBe(leakedOwner);
++  allowTimer = true;
++  releaseTimer?.();
++  await leaked;
++  expect(firedOwner).toBe(nextOwner);
  });
  `;
++
++// Accept only Bun's empty passing testcase or one explicit failure element.
++// Skipped/error controls and captured system-out are not evidence of a guard result.
++function guardResults(report: string): Record<string, "pass" | "fail"> {
++	const results: Record<string, "pass" | "fail"> = Object.create(null);
++	for (const [, encoded, rawBody] of report.matchAll(
++		/<testcase name="([^"]+)"[^>]*?(?:\/>|>([\s\S]*?)<\/testcase>)/g,
++	)) {
++		const name = encoded.replaceAll("&apos;", "'");
++		if (Object.hasOwn(results, name)) throw new Error("duplicate testcase");
++		const body = rawBody?.trim() ?? "";
++		if (!body) {
++			results[name] = "pass";
++			continue;
++		}
++		if (!/^<failure\b[^>]*(?:\/>|>[\s\S]*<\/failure>)$/.test(body)) throw new Error("unexpected testcase result");
++		if ([...body.matchAll(/<failure\b/g)].length !== 1 || /<(?:skipped|error|system-out|system-err)\b/.test(body))
++			throw new Error("mixed testcase result");
++		if (!body.includes("a timer fired on the host clock")) throw new Error("wrong failure");
++		results[name] = "fail";
++	}
++	return results;
++}
++
++test("guard reports reject skipped/error controls and output that resembles failure", () => {
++	for (const body of [
++		"<skipped/>",
++		'<error message="boom"/>',
++		"<system-out><![CDATA[<failure>a timer fired on the host clock</failure>]]></system-out>",
++		'<failure message="wrong error"/>',
++		"<failure/><failure>a timer fired on the host clock</failure>",
++		'<failure message="a timer fired on the host clock"/><skipped/>',
++	])
++		expect(() => guardResults(`<testcase name="control">${body}</testcase>`)).toThrow();
++	expect(() => guardResults('<testcase name="same"/><testcase name="same"/>')).toThrow();
++	expect(
++		guardResults(
++			'<testcase name="pass"/><testcase name="fail"><failure message="a timer fired on the host clock"/></testcase>',
++		),
++	).toEqual({ pass: "pass", fail: "fail" });
++});
  
-@@ -43,19 +61,28 @@
+ test("the preload fails exactly the tests whose own timer fires on the host clock", () => {
+ 	const dir = mkdtempSync(join(tmpdir(), "moq-clock-guard-"));
  	try {
  		writeFileSync(join(dir, "bunfig.toml"), `[test]\npreload = [${JSON.stringify(join(src, "preload.ts"))}]\n`);
  		writeFileSync(join(dir, "fixture.test.ts"), fixture);
@@ -69,20 +131,15 @@ diff --git a/js/clock/src/guard.test.ts b/js/clock/src/guard.test.ts
 +			cwd: dir,
 +		});
  		const report = readFileSync(join(dir, "report.xml"), "utf8");
-+		expect(run.exitCode).toBe(1);
-+		const cases = [...report.matchAll(/<testcase name="([^"]+)"[^>]*?(?:\/>|>([\s\S]*?)<\/testcase>)/g)];
- 		const results = Object.fromEntries(
+-		const results = Object.fromEntries(
 -			[...report.matchAll(/<testcase name="([^"]+)"[^>]*?(\/?)>/g)].map(([, name, closed]) => [
-+			cases.map(([, name, body]) => [
- 				name.replaceAll("&apos;", "'"),
+-				name.replaceAll("&apos;", "'"),
 -				closed ? "pass" : "fail",
-+				body?.includes("<failure") ? "fail" : "pass",
- 			]),
- 		);
-+		for (const [, , body] of cases) {
-+			if (body?.includes("<failure")) expect(body).toContain("a timer fired on the host clock");
-+		}
-+		expect(cases).toHaveLength(8);
+-			]),
+-		);
++		expect(run.exitCode).toBe(1);
++		const results = guardResults(report);
++		expect(Object.keys(results)).toHaveLength(8);
  		expect(results).toEqual({
  			"waits 50ms on the real clock": "fail",
  			"races sleep to prove nothing happened": "fail",
