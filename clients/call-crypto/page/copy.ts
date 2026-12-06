@@ -33,7 +33,7 @@ export const STATE_TEXT: Record<string, string> = {
   call_ended: "The call has ended.",
   left: "You left the call. Reloading or reopening needs the invite again.",
   owner_setup: "Call key created. Paste your own admission to join.",
-  owner_ready: "Ready. Join, then invite guests.",
+  owner_ready: "Ready. Invite guests now or from inside the call.",
   // Video (amendment §1).
   video_idle: "Camera off.",
   video_starting: "Starting camera…",
@@ -58,6 +58,8 @@ export const STATE_TEXT: Record<string, string> = {
   mint_paste_kind: "That token is for an open room. Protected calls need a protected token.",
   mint_paste_root: "That token's room is not valid.",
   mint_paste_label: "That token is for a different participant label.",
+  mint_paste_label_used: "That participant label already has an invite in this call. Mint a token for a new label.",
+  invite_unavailable: "This call's key is no longer available. Start a new call to invite guests.",
   mint_paste_root_mismatch: "That token is for a different call.",
   mint_paste_expired: "That token has expired. Mint a new one.",
   refresh_wrong_call: "That token is for a different call.",

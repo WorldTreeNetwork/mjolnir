@@ -1,0 +1,10 @@
+--- a/call/owner-invites.ts
++++ b/call/owner-invites.ts
+@@ -47,7 +47,6 @@
+     } catch {
+       return { ok: false, error: "invite_unavailable" };
+     }
+-    this.#issued.add(label);
+     this.#label = this.#next();
+     return { ok: true, fragment, label };
+   }

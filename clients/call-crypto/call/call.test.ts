@@ -7,6 +7,7 @@ import { webcrypto } from "node:crypto";
 import { b58encode } from "./b58.ts";
 import { INVITE_MAX, b64urlEncode, composeInvite, parseInvite } from "./invite.ts";
 import { parseOwnerMint } from "./owner-token.ts";
+import { OwnerInvites } from "./owner-invites.ts";
 import { admitInvite, contextFor, importSecret, sameCallKey, startOwnerCall, type KeyProbe, type Subtle } from "./credential.ts";
 import { Admission } from "./admission.ts";
 import { admissionUrl, parseRelays, redact } from "./relay-config.ts";
@@ -657,4 +658,38 @@ test("§1 R5: a withdrawal before any success is not a failure; capture loss can
   v.failed(a, "capture_ended");
   assert.deepEqual([v.state.code, v.state.reason], ["video_unavailable", "capture_ended"]);
   assert.equal(t.pending.size, 0);
+});
+
+// ---------- R8: in-call owner invitations (same private owner credential; no new mint/bearer) ----------
+async function ownerInvites() {
+  const owner = startOwnerCall(subtle, (b) => b.fill(9));
+  const self = parseOwnerMint(mintJson({ publish: "host1/**" }), { nowSec: 1000 });
+  assert.ok(self.ok);
+  let n = 0;
+  return { owner, invites: new OwnerInvites(owner, self.mint, () => `guest-n${++n}`) };
+}
+
+test("R8: an invite composed during the call admits the guest under the same call key; the suggested label advances", async () => {
+  const { owner, invites } = await ownerInvites();
+  assert.equal(invites.label, "guest-n1");
+  const r = invites.compose(mintJson({ publish: "guest-n1/**" }), 1000);
+  assert.ok(r.ok);
+  assert.equal(r.label, "guest-n1");
+  assert.equal(invites.label, "guest-n2");
+  const g = await admitInvite(r.fragment, subtle);
+  assert.ok(g.ok);
+  assert.equal(g.credential.label, "guest-n1");
+  assert.equal(g.credential.root, ROOT);
+  assert.deepEqual(await sameCallKey(webcrypto.subtle as unknown as KeyProbe, g.credential.secret, await owner.handle()), { ok: true, same: true });
+});
+
+test("R8: the owner's own label, a label already invited, another room and a discarded call are refused", async () => {
+  const { owner, invites } = await ownerInvites();
+  const own = invites.compose(mintJson({ publish: "host1/**" }), 1000);
+  assert.deepEqual(own, { ok: false, error: "mint_paste_label" });
+  assert.ok(invites.compose(mintJson({ publish: "guest-a/**" }), 1000).ok);
+  assert.deepEqual(invites.compose(mintJson({ publish: "guest-a/**" }), 1000), { ok: false, error: "mint_paste_label_used" }, "two people on one label would supersede each other (R2)");
+  assert.deepEqual(invites.compose(mintJson({ root: `t/${OWNER}/room2`, publish: "guest-b/**" }), 1000), { ok: false, error: "mint_paste_root_mismatch" });
+  owner.discard();
+  assert.deepEqual(invites.compose(mintJson({ publish: "guest-c/**" }), 1000), { ok: false, error: "invite_unavailable" });
 });

@@ -1,0 +1,10 @@
+--- a/call/owner-invites.ts
++++ b/call/owner-invites.ts
+@@ -35,7 +35,6 @@
+    * supersede each other), or a discarded owner key.
+    */
+   compose(paste: string, nowSec: number): { ok: true; fragment: string; label: string } | { ok: false; error: OwnerInviteError } {
+-    if (this.#owner.discarded) return { ok: false, error: "invite_unavailable" };
+     const r = parseOwnerMint(paste, { nowSec, root: this.#self.root });
+     if (!r.ok) return r;
+     const label = r.mint.label;

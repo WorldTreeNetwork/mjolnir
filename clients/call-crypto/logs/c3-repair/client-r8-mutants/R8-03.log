@@ -1,0 +1,129 @@
+$ node --test --test-timeout=5000 call/call.test.ts
+# rc=1
+✔ §5: a valid invite parses; owner and room come from the canonical root (1.737625ms)
+✔ §5: malformed invite refused, not truncated: unknown field (0.109084ms)
+✔ §5: malformed invite refused, not truncated: duplicate field (0.0595ms)
+✔ §5: malformed invite refused, not truncated: missing token (0.050834ms)
+✔ §5: malformed invite refused, not truncated: missing exp (0.064542ms)
+✔ §5: malformed invite refused, not truncated: empty part (0.069583ms)
+✔ §5: malformed invite refused, not truncated: bare name (0.051416ms)
+✔ §5: malformed invite refused, not truncated: unsupported version (0.047625ms)
+✔ §5: malformed invite refused, not truncated: unsupported profile (0.06ms)
+✔ §5: malformed invite refused, not truncated: kid leading zero (0.123458ms)
+✔ §5: malformed invite refused, not truncated: kid beyond u53 (0.061ms)
+✔ §5: malformed invite refused, not truncated: key 42 chars (0.130542ms)
+✔ §5: malformed invite refused, not truncated: key 44 chars (0.060084ms)
+✔ §5: malformed invite refused, not truncated: key noncanonical tail bits (0.08525ms)
+✔ §5: malformed invite refused, not truncated: key percent-encoded (0.054834ms)
+✔ §5: malformed invite refused, not truncated: token whitespace (0.057625ms)
+✔ §5: malformed invite refused, not truncated: token not jwt-shaped (0.039291ms)
+✔ §5: malformed invite refused, not truncated: open root (0.036792ms)
+✔ §5: malformed invite refused, not truncated: owner not 32 bytes (0.054584ms)
+✔ §5: malformed invite refused, not truncated: root encoded slash (0.033125ms)
+✔ §5: malformed invite refused, not truncated: label too long (0.030166ms)
+✔ §5: malformed invite refused, not truncated: label dot (0.030166ms)
+✔ §5: malformed invite refused, not truncated: exp zero (0.029542ms)
+✔ §5: malformed invite refused, not truncated: oversize (0.027667ms)
+✔ §5: malformed invite refused, not truncated: removedLabels duplicate (0.163166ms)
+✔ §5: malformed invite refused, not truncated: removedLabels 33 entries (0.077334ms)
+✔ §5: malformed invite refused, not truncated: removedLabels noncanonical label (0.05375ms)
+✔ §5: malformed invite refused, not truncated: removedLabels not array (0.052292ms)
+✔ §5: malformed invite refused, not truncated: removedLabels over 4096 chars (0.053416ms)
+✔ §5: removedLabels within bounds parses (32 unique canonical labels) (0.147875ms)
+✔ §3: a composed invite round-trips through the §5 parser (0.176459ms)
+✔ §5: temporary key bytes are zero after a successful import, and the handle is non-extractable (0.918375ms)
+✔ §5: temporary key bytes are zero after a failed import, and the error carries no input (0.10275ms)
+✔ §5: every error code is a fixed secret-free string (no key, token or root bytes) (0.4025ms)
+✔ §3: the actual mint response shape is accepted; extra fields are ignored and relay_host is not a destination (0.172333ms)
+✔ §3: omitted kind means protected (mint default) (0.062042ms)
+✔ §3: the JWT is never decoded: claims inside the token cannot change routing (0.085208ms)
+✔ §3: owner paste refused: open kind (0.04675ms)
+✔ §3: owner paste refused: open root (0.028042ms)
+✔ §3: owner paste refused: wrong root shape (0.03075ms)
+✔ §3: owner paste refused: label mismatch (0.043375ms)
+✔ §3: owner paste refused: publish not label/** (0.039084ms)
+✔ §3: owner paste refused: publish array (claims schema, not response) (0.037958ms)
+✔ §3: owner paste refused: missing expires (0.030334ms)
+✔ §3: owner paste refused: token with whitespace (0.024875ms)
+✔ §3: owner paste refused: expired (0.045291ms)
+✔ §3: owner paste refused: different call root (0.044084ms)
+✔ §3: non-JSON paste is refused with a code that does not echo it (0.043958ms)
+✔ §3: each start-call makes a fresh secret; the invite carries it; discard zeroes it and blocks reuse (0.444375ms)
+✔ §3: context is label-bound per D1 (0.034ms)
+✔ §3: a refreshed token never moves the guest deadline; it is used for the next admission only (0.10175ms)
+✔ §3: refresh is not rekey: a different credential, call or label is refused (0.046667ms)
+✔ §3 (R7): a SHORTER guest replacement never moves the fixed deadline; its expiry only constrains admission (0.055708ms)
+✔ §3: the owner's own refresh extends the owner session (owner can mint) (0.029542ms)
+✔ §3: relays come only from the trusted list, as explicit https host:port (0.512083ms)
+✔ §3: the admission URL is the selected relay plus jwt only; redaction removes it (0.169125ms)
+✔ §1: the call video codec is the avc1 prefix (camera, screen, renditions share it) (0.029334ms)
+✔ §1 R5: every exact Hang probe answering supported:false → unsupported; exactly those configs are asked (0.196917ms)
+✔ §1 R5: weaker probes (no bitrate / bitrate mode) or an incomplete candidate set are inconclusive, never unsupported (0.081917ms)
+✔ §1: a throw, a missing answer or a missing API is inconclusive, never unsupported (0.109333ms)
+✔ §1: no output → only video_unavailable/startup_timeout at 10 s, never codec_unsupported (0.18ms)
+✔ §1: the bound starts only with capture ready + enabled + demand (0.061792ms)
+✔ §1: a manifest refresh (same conditions again) does not restart the bound (0.041083ms)
+✔ §1: slow success inside and after 10 s (same attempt) both recover to live (0.070208ms)
+✔ §1: a late success from a replaced attempt is ignored; mute/replace/leave cancel the bound (0.095375ms)
+✔ §1: a non-avc1 emitted catalog is never live (no silent VP9) (0.042292ms)
+✔ §1: explicit failures map to distinct codes; disable after live clears live (0.089125ms)
+✔ §1: camera NotAllowedError → video_permission_denied while audio stays live (partial) (0.093167ms)
+✔ §1/§4 (R4): AudioEncoder, AudioDecoder and AudioWorklet each gate BOTH audio paths; video independent (0.122417ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: valid (0.293125ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: empty (0.032209ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: malformed (0.048291ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: oversize (0.053625ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: duplicate (0.037334ms)
+✔ §5: bootstrap scrubs before parse/import/app for every load: unknown (0.0315ms)
+✔ §5: scrub failure (throw) → bootstrap_scrub_failed, no import, no app, no connect (0.062375ms)
+✔ §5: scrub failure (noop) → bootstrap_scrub_failed, no import, no app, no connect (0.025042ms)
+✔ §5: a guest start state carries a handle, not bytes; invite_error carries only a code (0.15025ms)
+✔ R7: identical secrets compare equal; same kid with a different secret does not (real WebCrypto) (11.175ms)
+✔ R7: every derivation output is zeroed (failure: none); failure is a bounded code (0.419625ms)
+✔ R7: every derivation output is zeroed (failure: first); failure is a bounded code (1.024792ms)
+✔ R7: every derivation output is zeroed (failure: second); failure is a bounded code (0.227791ms)
+✔ R7: every derivation output is zeroed (failure: both); failure is a bounded code (0.157709ms)
+✔ R6: invalid invite (malformed) shows recovery without importing the app (0.137417ms)
+✔ R6: invalid invite (oversize) shows recovery without importing the app (0.033959ms)
+✔ R6: invalid invite (duplicate) shows recovery without importing the app (0.034ms)
+✔ R6: invalid invite (unknown) shows recovery without importing the app (0.027792ms)
+✔ R6: from recovery, a valid pasted invite or 'start a call' loads the app; another invalid paste does not (0.646ms)
+✔ R7: the comparison covers every byte (outputs differing only in the last byte are different keys) (0.120417ms)
+✔ §1 R5: catalog withdrawal after live is unavailable (catalog_withdrawn) without restarting the bound; a later catalog recovers (0.102709ms)
+✔ §1 R5: a withdrawal before any success is not a failure; capture loss cancels a running bound (0.055459ms)
+✔ R8: an invite composed during the call admits the guest under the same call key; the suggested label advances (0.652ms)
+✖ R8: the owner's own label, a label already invited, another room and a discarded call are refused (0.869458ms)
+ℹ tests 93
+ℹ suites 0
+ℹ pass 92
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 120.139166
+
+✖ failing tests:
+
+test at call/call.test.ts:686:1
+✖ R8: the owner's own label, a label already invited, another room and a discarded call are refused (0.869458ms)
+  AssertionError [ERR_ASSERTION]: two people on one label would supersede each other (R2)
+  + actual - expected
+  
+    {
+  +   fragment: 'v=1&p=moq-e2ee-01-wip&kid=1&k=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk&t=hdrSENTINEL.C3TOKENSENTINEL.sigSENTINEL&root=t/US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx/room1&label=guest-a&exp=4000000000',
+  +   label: 'guest-a',
+  +   ok: true
+  -   error: 'mint_paste_label_used',
+  -   ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/call/call.test.ts:691:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: { ok: true, fragment: 'v=1&p=moq-e2ee-01-wip&kid=1&k=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk&t=hdrSENTINEL.C3TOKENSENTINEL.sigSENTINEL&root=t/US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx/room1&label=guest-a&exp=4000000000', label: 'guest-a' },
+    expected: { ok: false, error: 'mint_paste_label_used' },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

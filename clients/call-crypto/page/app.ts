@@ -5,6 +5,7 @@
 // cleared as soon as they are read.
 import { admitInvite, sameCallKey, startOwnerCall, type GuestCredential, type KeyProbe, type OwnerCall } from "../call/credential.ts";
 import { parseOwnerMint, type OwnerMint } from "../call/owner-token.ts";
+import { OwnerInvites } from "../call/owner-invites.ts";
 import { Admission } from "../call/admission.ts";
 import { parseRelays } from "../call/relay-config.ts";
 import type { StartState } from "../call/bootstrap.ts";
@@ -33,6 +34,8 @@ interface Ctx {
   relays: string[];
   owner?: OwnerCall;
   ownerMint?: OwnerMint;
+  /** The owner's invitations (issued labels), shared by the ready and in-call views (R8). */
+  invites?: OwnerInvites;
   session?: CallSession;
   admission?: Admission;
   guest?: GuestCredential;
@@ -116,23 +119,40 @@ function renderOwner(ctx: Ctx, room: string, label: string) {
   render(ctx, "owner_setup", el("p", {}, "Run this with your Mjolnir login, then paste the JSON it prints:"), cmd, paste, accept, leave);
 }
 
-function renderOwnerReady(ctx: Ctx) {
-  const mint = ctx.ownerMint!;
-  const guestLabel = `guest-${randomId(6)}`;
-  const cmd = el("code", { id: "guest-mint-cmd" }, MINT_HELP(mint.room, guestLabel));
+/** The owner's guest-invite composer; the same instance and private owner key in both views (R8). */
+function inviteSection(ctx: Ctx, inv: OwnerInvites, room: string): HTMLElement {
+  const cmd = el("code", { id: "guest-mint-cmd" }, MINT_HELP(room, inv.label));
   const paste = el("textarea", { id: "guest-mint-paste", rows: "4", autocomplete: "off", spellcheck: "false", placeholder: "Paste the guest's JSON output" }) as HTMLTextAreaElement;
   const make = el("button", { id: "guest-invite-make", type: "button" }, "Create invite link");
   const out = el("textarea", { id: "guest-invite-out", rows: "3", readonly: "", autocomplete: "off", spellcheck: "false" }) as HTMLTextAreaElement;
   const copy = el("button", { id: "guest-invite-copy", type: "button", disabled: "" }, "Copy link");
   make.addEventListener("click", () => {
-    const r = parseOwnerMint(readAndClear(paste), { nowSec: nowSec(), root: mint.root });
+    if (ctx.invites !== inv) return; // the call ended or was replaced
+    const r = inv.compose(readAndClear(paste), nowSec());
     if (!r.ok) return status(ctx, r.error);
-    if (r.mint.label === mint.label) return status(ctx, "mint_paste_label");
-    out.value = `${location.origin}/call#${ctx.owner!.invite(r.mint)}`;
+    out.value = `${location.origin}/call#${r.fragment}`;
+    out.dataset.label = r.label;
     copy.removeAttribute("disabled");
-    out.dataset.label = r.mint.label;
+    cmd.textContent = MINT_HELP(room, inv.label); // the next guest gets a new label
   });
   copy.addEventListener("click", () => void navigator.clipboard?.writeText(out.value).catch(() => {}));
+  return el(
+    "section",
+    { id: "owner-invites" },
+    el("h2", {}, "Invite a guest"),
+    el("p", {}, "Mint a token for each guest label, paste the JSON, and send the link privately:"),
+    cmd,
+    paste,
+    make,
+    out,
+    copy,
+  );
+}
+
+function renderOwnerReady(ctx: Ctx) {
+  const mint = ctx.ownerMint!;
+  ctx.invites ??= new OwnerInvites(ctx.owner!, mint, () => `guest-${randomId(6)}`);
+  const invites = inviteSection(ctx, ctx.invites, mint.room);
   const join = el("button", { id: "join", type: "button" }, "Join call");
   join.addEventListener("click", async () => {
     const owner = ctx.owner;
@@ -154,13 +174,7 @@ function renderOwnerReady(ctx: Ctx) {
     ctx,
     "owner_ready",
     join,
-    el("h2", {}, "Invite a guest"),
-    el("p", {}, "Mint a token for each guest label, paste the JSON, and send the link privately:"),
-    cmd,
-    paste,
-    make,
-    out,
-    copy,
+    invites,
     refreshBox(ctx),
     leaveButton(ctx),
   );
@@ -199,7 +213,9 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   const reconnect = el("button", { id: "reconnect", type: "button" }, "Reconnect");
   // Shown only after an authenticated newer instance of this label took over (R2); never automatic.
   const resume = el("button", { id: "resume-here", type: "button", hidden: "" }, "Publish from this device again");
-  render(ctx, "connecting", el("p", { id: "deadline" }, ""), videoState, screenState, audioState, receiveState, el("div", { class: "controls" }, cam, mic, scr, retry, reconnect, resume), stage, peers, peerFacts, refreshBox(ctx), leaveButton(ctx));
+  // The owner keeps the invitation action in the call (R8); a guest has none.
+  const invites = ctx.invites ? [inviteSection(ctx, ctx.invites, p.room)] : [];
+  render(ctx, "connecting", el("p", { id: "deadline" }, ""), videoState, screenState, audioState, receiveState, el("div", { class: "controls" }, cam, mic, scr, retry, reconnect, resume), stage, peers, peerFacts, ...invites, refreshBox(ctx), leaveButton(ctx));
   const show = (node: HTMLElement, code: string, reason?: string, codec?: string) => {
     node.dataset.code = code;
     if (codec) node.dataset.codec = codec;
@@ -336,7 +352,7 @@ async function endCall(ctx: Ctx, state: "left" | "call_ended") {
   ctx.countdown = undefined;
   const session = ctx.session;
   ctx.owner?.discard();
-  ctx.session = ctx.owner = ctx.ownerMint = ctx.admission = ctx.guest = undefined;
+  ctx.session = ctx.owner = ctx.ownerMint = ctx.invites = ctx.admission = ctx.guest = undefined;
   for (const t of ctx.root.querySelectorAll<HTMLTextAreaElement>("textarea")) t.value = "";
   try {
     await session?.leave();

@@ -1,0 +1,10 @@
+--- a/call/owner-invites.ts
++++ b/call/owner-invites.ts
+@@ -40,7 +40,6 @@
+     if (!r.ok) return r;
+     const label = r.mint.label;
+     if (label === this.#self.label) return { ok: false, error: "mint_paste_label" };
+-    if (this.#issued.has(label)) return { ok: false, error: "mint_paste_label_used" };
+     let fragment: string;
+     try {
+       fragment = this.#owner.invite(r.mint);

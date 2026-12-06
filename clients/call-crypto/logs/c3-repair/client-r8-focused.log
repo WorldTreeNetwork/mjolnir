@@ -1,0 +1,11 @@
+node rc=0
+ℹ tests 163
+ℹ pass 163
+ℹ fail 0
+bun rc=0
+ 163 pass
+ 0 fail
+Ran 163 tests across 3 files. [175.00ms]
+tsc(root,call,ports) rc=0
+page/app.ts+boot.ts strict tsc: 6 errors before and after R8 (5 Subtle vs SubtleCrypto, 1 import.meta module setting; pre-existing, strict page TS open); none from R8 lines
+full runner not re-run (page-build stale priv/call)

@@ -1,0 +1,10 @@
+--- a/call/owner-invites.ts
++++ b/call/owner-invites.ts
+@@ -39,7 +39,6 @@
+     const r = parseOwnerMint(paste, { nowSec, root: this.#self.root });
+     if (!r.ok) return r;
+     const label = r.mint.label;
+-    if (label === this.#self.label) return { ok: false, error: "mint_paste_label" };
+     if (this.#issued.has(label)) return { ok: false, error: "mint_paste_label_used" };
+     let fragment: string;
+     try {
