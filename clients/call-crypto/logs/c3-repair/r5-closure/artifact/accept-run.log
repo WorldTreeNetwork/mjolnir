@@ -1,0 +1,13 @@
+P0: rc=0 (ok, want ok) produce-artifact: OK build fac33f223f1a29a0e9ba -> <scratch>/r5/artifact-test.CsDOb3/p0 (1218560 bytes)
+P1: rc=0 (ok, want ok) produce-artifact: OK build fac33f223f1a29a0e9ba -> <scratch>/r5/artifact-test.CsDOb3/p1 (1218560 bytes)
+P1: identical
+P2: rc=0 (ok, want ok) produce-artifact: OK build fac33f223f1a29a0e9ba -> <scratch>/r5/artifact-test.CsDOb3/p2 (1218560 bytes)
+P2: identical
+P3: rc=1 (refuse, want refuse) produce-artifact: BUN_ZIP sha256 is not the pinned bun-darwin-aarch64.zip 1.4.4
+P4: rc=1 (refuse, want refuse) produce-artifact: node v0.0.0 != pinned v26.3.0
+P5 tampered: cache/vite@8.3.6@@@1/dist/node/index.js
+P5: rc=1 (refuse, want refuse) produce-artifact: installed tree bfc620adafc000706b9214ab175d27abe214bda469bf86137a9c36bbfb644d0a != pinned 2b5a0cf305ca6152eebde70b88a70a37204ac21060bdc4c55f6bb317065fd8d7 (cache or registry content changed)
+P6: rc=1 (refuse, want refuse) produce-artifact: out dir exists; refusing to overwrite
+S: rc=0 (ok, want ok) OK
+ALL OK
+rc=0

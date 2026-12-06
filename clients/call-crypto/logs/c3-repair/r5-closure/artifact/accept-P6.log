@@ -1,0 +1,2 @@
+# bash <repo>/clients/call-crypto/scripts/produce-artifact.sh <scratch>/r5/artifact-test.CsDOb3/p0
+produce-artifact: out dir exists; refusing to overwrite

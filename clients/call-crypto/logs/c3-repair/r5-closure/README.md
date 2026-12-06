@@ -29,3 +29,18 @@ edges. The spot check is relabelled as such and now matches all quote forms.
 
 Unchanged positive evidence: libav/polyfill/wasm/worklet-blob graph and text refusals (finalize
 steps 2 and 4). Not claimed: a general JS sandbox; URLs assembled at run time by non-loading APIs.
+
+## Artifact path at 595c2ea0 (`artifact/`)
+
+| receipt | what | rc |
+|---|---|---|
+| accept-run.log + accept-P*.{log,rc}, accept-S.* | `scripts/artifact.test.sh` at MJOLNIR_REV=595c2ea0: P0 produce, P1/P2 byte-identical, P3 bun zip / P4 node / P5 tampered cache / P6 existing out refused, S stage OK | 0, ALL OK |
+| produce-a.log, produce-b.log | two independent produces: build fac33f223f1a29a0e9ba, tars byte-identical (SHA256SUMS, provenance.json kept) | 0 |
+| test_artifact.log | `ARTIFACT_DIR=<produce a> python3 -m unittest scripts/test_artifact.py` | 0 (15 run, 0 skipped) |
+
+Finding: `build-page.sh` on the WORKING TREE produced build 0cf22836… from the same sources
+(sources sha a4b4d52c… equal). The chunks hold identical code and line counts but a different
+module order (owner-token code at token-line 10 vs 4198), so identifiers and chunk hashes differ.
+Module order follows how the tree is resolved (repo path + symlinked node_modules vs the
+producer's archived tree + fresh install). The producer is the reproducible path; a working-copy
+build is a development convenience, not a reproducibility claim.
