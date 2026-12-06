@@ -200,7 +200,10 @@ keys, reserved keys (`BUN_APP`, `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUD
 Validate the entire payload before exposing any of it to Bun.
 
 Persist the resolved map in owner-scoped escrow before binding, including
-an explicitly empty map. Every cold retry reads that exact record; a missing,
+an explicitly empty map. Retrying an unfinished handoff reads its exact record.
+Restart after guest poweroff and redeploy each resolve a new snapshot, even for
+the same VM ID. Target env overrides deploy secrets for the authorized owner
+and app. Standalone spawn uses only its validated flag or target env. A missing,
 unreadable or wrong-owner record fails boot. This transport bypasses the Linux
 LUKS SecretEscrow, inject_secrets and maybe_unlock_secrets/2 paths. Values stay in memory through delivery; persistent VM state,
 argv, serial, diagnostics, dry-run output and API responses carry no values.
@@ -255,7 +258,7 @@ version list is edited by hand. Apps choose a version with `runtime`.
 - Spike: H1 guest-readable, read-only environment device within 2% readiness cost — no-go
 - Spike: H2 paired NIC and IP configuration cost within the estimated 18 ms — go
 
-[Guest boot evidence](evidence/guest-boot/results.md) records the transport decision and timings. Every boot must reconstruct the environment from protected host escrow, including after controller restart. The pending transport decision applies to deploy, target and direct spawn.
+[Guest boot evidence](evidence/guest-boot/results.md) records the transport decision and timings. Every boot must reconstruct the environment from protected host escrow, including after controller restart. The vsock transport applies to deploy, target and direct spawn.
 
 ## Unverified hypotheses
 

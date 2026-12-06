@@ -67,7 +67,7 @@ Every managed boot SHALL deliver one bounded, versioned environment frame from a
 - GIVEN delivery may already have occurred when the controller exits
 - WHEN a live VMM is adopted
 - THEN the host never re-arms its listener or replays the environment
-- AND a cold retry uses fresh launch identity and escrow only after confirming the previous VMM is gone.
+- AND an unfinished handoff can retry with a new VMM identity and the same boot snapshot only after confirming the previous VMM is gone.
 
 ### Requirement: Environment frame v1
 
@@ -86,9 +86,23 @@ The frame SHALL start with ASCII `MJE1` and a big-endian u32 body length of 2–
 - THEN it rejects the entire map
 - AND values must be valid UTF-8 without NUL, with empty strings, newlines and equals signs preserved.
 
-### Requirement: Cold boot uses the recorded environment
+### Requirement: Environment snapshots follow the boot lifecycle
 
-Before binding the listener, Mjolnir SHALL durably store the exact validated environment in protected owner-scoped escrow outside the socket directory and persist only its reference in VM metadata. Deploy resolves secrets for the authorized owner and app, applying target env overrides when supplied. Direct spawn records the validated spawn environment. Cold retries SHALL read the original record, even after the app's current secrets change.
+A retry of an unfinished handoff SHALL read the owner-scoped snapshot recorded before the original listener bind. A new boot, including restart after guest poweroff and redeploy of the same VM ID, SHALL resolve the current authorized map into a new snapshot. Before binding, both the snapshot outside the socket directory and its reference in VM metadata SHALL be durable. A persistence failure SHALL abort boot.
+
+#### Scenario: Rotation between attempts
+
+- GIVEN the authorized deploy secret changes from A to B after an unfinished handoff recorded A
+- WHEN that handoff retries after the old VMM exits
+- THEN it delivers the recorded A
+- AND a new boot after guest poweroff or redeploy resolves B, even with the same VM ID.
+
+#### Scenario: Resolve a new boot's map
+
+- GIVEN a deploy for an authorized owner and app
+- WHEN the new boot resolves its map
+- THEN target environment keys override that owner's current app secrets
+- AND standalone spawn uses only validated `--env` or target `env`, without merging deploy secrets.
 
 #### Scenario: Missing escrow fails closed
 
