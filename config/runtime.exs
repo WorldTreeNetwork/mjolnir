@@ -56,6 +56,19 @@ end
 
 # Trusted-proxy mode is UNSUPPORTED (review 7751cdb2 R1b): requests from these peers are denied
 # on the call host; X-Forwarded-Proto is never trusted. docs/runbooks/call-page-ingress.md.
+# TLS-only call ingress listener (C3 P1). Unset socket = no listener. Set = origin, owner and
+# group must all be valid or startup fails (Mjolnir.CallIngress.Config).
+for {env, key} <- [
+      {"MJOLNIR_CALL_TLS_INGRESS_SOCKET", :call_tls_ingress_socket},
+      {"MJOLNIR_CALL_TLS_INGRESS_OWNER", :call_tls_ingress_owner},
+      {"MJOLNIR_CALL_TLS_INGRESS_GROUP", :call_tls_ingress_group}
+    ] do
+  case System.get_env(env) do
+    v when v in [nil, ""] -> :ok
+    v -> config(:mjolnir, [{key, v}])
+  end
+end
+
 if peers = System.get_env("MJOLNIR_CALL_INGRESS_PEERS") do
   if peers != "", do: config(:mjolnir, call_ingress_peers: peers)
 end

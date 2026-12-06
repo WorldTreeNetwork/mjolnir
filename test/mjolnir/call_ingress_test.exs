@@ -1,0 +1,638 @@
+defmodule Mjolnir.CallIngressTest do
+  # add-call-e2ee C3 P1 controller half (advise d29b586e): a REAL Bandit on a temporary protected
+  # Unix socket with the production terminal plug, driven by a raw socket client. Temp paths only;
+  # never a production/run path. Mutates app env (call page dir); not async.
+  use ExUnit.Case, async: false
+  import Bitwise
+
+  alias Mjolnir.CallIngress
+  alias Mjolnir.CallIngress.Config
+  alias Mjolnir.CallPage
+  alias Mjolnir.CallPageFixture, as: Fixture
+
+  @host "call.example.test"
+  @relays "https://relay-a.example.test:443"
+
+  setup do
+    base = Path.join(realpath(System.tmp_dir!()), "mjci-#{System.unique_integer([:positive])}")
+    File.mkdir!(base)
+    File.chmod!(base, 0o700)
+    page = Path.join(base, "page")
+    shell = Fixture.write!(page)
+
+    saved = Map.new([:call_page_dir, :call_relays], &{&1, Application.get_env(:mjolnir, &1)})
+    Application.put_env(:mjolnir, :call_page_dir, page)
+    Application.put_env(:mjolnir, :call_relays, @relays)
+    CallPage.forget(page)
+
+    on_exit(fn ->
+      CallPage.forget(page)
+      File.rm_rf(base)
+
+      Enum.each(saved, fn {k, v} ->
+        if v == nil,
+          do: Application.delete_env(:mjolnir, k),
+          else: Application.put_env(:mjolnir, k, v)
+      end)
+    end)
+
+    st = File.stat!(base)
+    dir = Path.join(base, "d")
+    path = Path.join(dir, "c.sock")
+    cfg = %Config{path: path, dir: dir, owner: st.uid, group: st.gid, host: @host, port: 443}
+    rendered = String.replace(shell, "__MJOLNIR_CALL_RELAYS__", @relays)
+    {:ok, base: base, cfg: cfg, shell: rendered}
+  end
+
+  # ── helpers ─────────────────────────────────────────────────────────────────────────────
+
+  # macOS TMPDIR lives under the /var -> /private/var symlink; custody refuses symlink ancestors.
+  defp realpath(p) do
+    p
+    |> Path.split()
+    |> Enum.reduce("/", fn
+      "/", acc ->
+        acc
+
+      part, acc ->
+        next = Path.join(acc, part)
+
+        case File.read_link(next) do
+          {:ok, target} -> realpath(Path.expand(target, acc))
+          _ -> next
+        end
+    end)
+  end
+
+  defp start(cfg), do: start_supervised({CallIngress, cfg})
+  defp start!(cfg), do: start_supervised!({CallIngress, cfg})
+
+  defp open(path) do
+    {:ok, s} = :gen_tcp.connect({:local, path}, 0, [:binary, active: false, packet: :raw], 1000)
+    s
+  end
+
+  defp req(method, target, host, extra \\ []) do
+    hosts = if host == nil, do: [], else: List.wrap(host) |> Enum.map(&"host: #{&1}\r\n")
+    "#{method} #{target} HTTP/1.1\r\n#{hosts}#{Enum.map(extra, &"#{&1}\r\n")}\r\n"
+  end
+
+  # Send `data`, then read one response per method in `methods` (HEAD has no body).
+  defp exchange(s, data, methods) do
+    :ok = :gen_tcp.send(s, data)
+    read(s, methods)
+  end
+
+  defp read(s, methods), do: read(s, methods, "", [])
+  defp read(_s, [], _buf, acc), do: Enum.reverse(acc)
+
+  defp read(s, [m | ms] = all, buf, acc) do
+    case parse(buf, m) do
+      {:ok, resp, rest} ->
+        assert_safe(resp)
+        read(s, ms, rest, [resp | acc])
+
+      :more ->
+        case :gen_tcp.recv(s, 0, 2000) do
+          {:ok, more} -> read(s, all, buf <> more, acc)
+          {:error, _} -> Enum.reverse([:closed | acc])
+        end
+    end
+  end
+
+  defp parse(buf, method) do
+    with [head, rest] <- :binary.split(buf, "\r\n\r\n") do
+      [status_line | lines] = String.split(head, "\r\n")
+      # Bandit's own parser errors answer as HTTP/1.0 400 (advise §4 parser-level exception).
+      [<<"HTTP/1.", _>>, code | _] = String.split(status_line, " ")
+
+      headers =
+        Enum.map(lines, fn l ->
+          [k, v] = String.split(l, ":", parts: 2)
+          {String.downcase(k), String.trim(v)}
+        end)
+
+      len =
+        if method == "HEAD",
+          do: 0,
+          else:
+            String.to_integer(List.keyfind(headers, "content-length", 0, {nil, "0"}) |> elem(1))
+
+      if byte_size(rest) >= len do
+        <<body::binary-size(len), tail::binary>> = rest
+
+        {:ok, %{status: String.to_integer(code), headers: headers, body: body, method: method},
+         tail}
+      else
+        :more
+      end
+    else
+      _ -> :more
+    end
+  end
+
+  # No response on this listener ever sets a cookie, redirects or challenges.
+  defp assert_safe(%{headers: h}) do
+    for k <- ["set-cookie", "location", "www-authenticate"], do: refute(List.keymember?(h, k, 0))
+  end
+
+  defp header(resp, k), do: resp.headers |> List.keyfind(k, 0, {k, nil}) |> elem(1)
+
+  defp denied?(%{status: 404, body: "not found"} = r) do
+    Enum.all?(Mjolnir.API.CallOriginPlug.deny_headers(), fn {k, v} -> header(r, k) == v end)
+  end
+
+  defp denied?(_), do: false
+
+  defp closed?(s), do: match?({:error, :closed}, :gen_tcp.recv(s, 0, 2000))
+
+  defp statuses(resps),
+    do:
+      Enum.map(resps, fn
+        %{status: c} -> c
+        :closed -> :closed
+      end)
+
+  # The four keep-alive requests of advise §Evidence 1, expected 200/404/404/200.
+  defp four do
+    [
+      req("GET", "/call", @host),
+      req("GET", "/api/vms", @host),
+      req("GET", "/call", "api.example.test"),
+      req("GET", "/call", @host, ["x-forwarded-proto: http"])
+    ]
+  end
+
+  # ── terminal plug over a real Unix-socket Bandit ───────────────────────────────────────
+
+  test "keep-alive: shell 200, call-host /api/vms 404, wrong host 404, spoofed proto 200 — in order",
+       %{cfg: cfg, shell: shell} do
+    start!(cfg)
+    s = open(cfg.path)
+    resps = Enum.flat_map(four(), &exchange(s, &1, ["GET"]))
+    assert statuses(resps) == [200, 404, 404, 200]
+    [ok, api, wrong, spoof] = resps
+    assert ok.body == shell
+    assert header(ok, "content-type") == "text/html; charset=utf-8"
+    assert header(ok, "cache-control") == "no-store"
+    assert header(ok, "content-security-policy") =~ "connect-src #{@relays}"
+    assert denied?(api) and denied?(wrong)
+    assert spoof.body == shell
+  end
+
+  test "the same four requests pipelined in ONE write answer in order", %{cfg: cfg} do
+    start!(cfg)
+    s = open(cfg.path)
+    resps = exchange(s, Enum.join(four()), List.duplicate("GET", 4))
+    assert statuses(resps) == [200, 404, 404, 200]
+    assert denied?(Enum.at(resps, 1)) and denied?(Enum.at(resps, 2))
+  end
+
+  test "split headers across writes, then a pipelined pair split mid-request", %{cfg: cfg} do
+    start!(cfg)
+    s = open(cfg.path)
+    :ok = :gen_tcp.send(s, "GET /call HTTP/1.1\r\nho")
+    Process.sleep(50)
+    assert [%{status: 200}] = exchange(s, "st: #{@host}\r\n\r\n", ["GET"])
+
+    [a, b] = [req("GET", "/call", @host), req("GET", "/api/health", @host)]
+    whole = a <> b
+    {x, y} = String.split_at(whole, byte_size(a) + 9)
+    :ok = :gen_tcp.send(s, x)
+    Process.sleep(50)
+    assert statuses(exchange(s, y, ["GET", "GET"])) == [200, 404]
+  end
+
+  test "HEAD: shell headers and length with no body; the connection stays framed",
+       %{cfg: cfg, shell: shell} do
+    start!(cfg)
+    s = open(cfg.path)
+
+    [head, get] =
+      exchange(s, req("HEAD", "/call/", @host) <> req("GET", "/call", @host), ["HEAD", "GET"])
+
+    assert head.status == 200 and head.body == ""
+    assert header(head, "content-length") == Integer.to_string(byte_size(shell))
+    assert get.status == 200 and get.body == shell
+  end
+
+  test "a manifested asset is served with its type; unlisted names and other builds are denied",
+       %{cfg: cfg} do
+    start!(cfg)
+    s = open(cfg.path)
+    b = Fixture.build()
+
+    resps =
+      exchange(
+        s,
+        req("GET", "/call/assets/#{b}/boot.js", @host) <>
+          req("GET", "/call/assets/#{b}/missing.js", @host) <>
+          req("GET", "/call/assets/ffffffffffffffff/boot.js", @host) <>
+          req("HEAD", "/call/assets/#{b}/boot.js", @host),
+        ["GET", "GET", "GET", "HEAD"]
+      )
+
+    [asset, missing, other, head] = resps
+    assert asset.status == 200 and asset.body == Fixture.boot()
+    assert header(asset, "content-type") == "text/javascript; charset=utf-8"
+    assert header(asset, "cache-control") == "public, max-age=31536000, immutable"
+    assert denied?(missing) and denied?(other)
+    assert head.status == 200 and head.body == ""
+  end
+
+  test "authority, default 443: bare host or :443 only; never the Unix port 0 or plain 80",
+       %{cfg: cfg} do
+    start!(cfg)
+
+    for {host, code} <- [
+          {@host, 200},
+          {"#{@host}:443", 200},
+          {"#{@host}:8443", 404},
+          {"#{@host}:80", 404},
+          {"#{@host}:0", 404},
+          {"#{@host}:0443", 404},
+          {"#{@host}:65536", 404},
+          {"#{@host}.", 404},
+          {"api.example.test", 404},
+          {"x.#{@host}", 404}
+        ] do
+      s = open(cfg.path)
+      assert [r] = exchange(s, req("GET", "/call", host), ["GET"]), host
+
+      # Refused authorities: the plug's fixed deny, or Bandit's parser 400 for zero/overflow ports.
+      if code == 200,
+        do: assert(r.status == 200, host),
+        else: assert(denied?(r) or r.status == 400, host)
+
+      # The same authority as a LATER request on an established connection.
+      s = open(cfg.path)
+
+      [first, later] =
+        exchange(s, req("GET", "/call", @host) <> req("GET", "/call", host), ["GET", "GET"])
+
+      assert first.status == 200
+
+      if code == 200,
+        do: assert(later.status == 200, "later #{host}"),
+        else: assert(denied?(later) or later.status == 400, "later #{host}")
+    end
+  end
+
+  test "authority, nondefault origin port: only Host with that exact port", %{cfg: cfg} do
+    start!(%{cfg | port: 8443})
+
+    for {host, code} <- [{"#{@host}:8443", 200}, {@host, 404}, {"#{@host}:443", 404}] do
+      s = open(cfg.path)
+      assert [%{status: ^code}] = exchange(s, req("GET", "/call", host), ["GET"]), host
+    end
+  end
+
+  test "absolute-form targets cannot override authority by host or by port", %{cfg: cfg} do
+    start!(cfg)
+
+    for target <- [
+          "http://api.example.test/call",
+          "http://#{@host}:443/call",
+          "http://#{@host}:8443/call",
+          "https://#{@host}:9000/call"
+        ] do
+      s = open(cfg.path)
+      assert [r] = exchange(s, req("GET", target, @host), ["GET"]), target
+      assert denied?(r) or r.status == 400, target
+    end
+  end
+
+  test "duplicate, missing or malformed Host never serves bytes", %{cfg: cfg} do
+    start!(cfg)
+
+    for data <- [
+          req("GET", "/call", [@host, @host]),
+          req("GET", "/call", [@host, "api.example.test"]),
+          req("GET", "/call", nil),
+          req("GET", "/call", "call example"),
+          req("GET", "/call", "user@#{@host}")
+        ] do
+      s = open(cfg.path)
+
+      case exchange(s, data, ["GET"]) do
+        [%{status: code}] -> assert code in [400, 404], data
+        [:closed] -> :ok
+      end
+    end
+  end
+
+  test "forwarded headers have no authority on first or later requests", %{cfg: cfg} do
+    start!(cfg)
+    s = open(cfg.path)
+
+    hostile = [
+      "forwarded: for=1.2.3.4;proto=http;host=api.example.test",
+      "x-forwarded-host: api.example.test",
+      "x-forwarded-port: 80",
+      "x-forwarded-proto: http"
+    ]
+
+    resps =
+      exchange(
+        s,
+        req("GET", "/call", @host, hostile) <>
+          req("GET", "/call", "api.example.test", [
+            "x-forwarded-host: #{@host}",
+            "x-forwarded-proto: https"
+          ]) <>
+          req("GET", "/call", @host, hostile),
+        ["GET", "GET", "GET"]
+      )
+
+    assert statuses(resps) == [200, 404, 200]
+  end
+
+  test "only GET/HEAD of the shell and assets: other methods, queries and paths are the fixed deny",
+       %{cfg: cfg} do
+    start!(cfg)
+    s = open(cfg.path)
+
+    reqs = [
+      req("POST", "/call", @host, ["content-length: 0"]),
+      req("OPTIONS", "/call", @host),
+      req("DELETE", "/call", @host),
+      req("GET", "/call?x=1", @host),
+      req("GET", "/call/x", @host),
+      req("GET", "/", @host),
+      req("GET", "/api/auth/login", @host),
+      req("GET", "/call", @host, ["content-length: 0"])
+    ]
+
+    resps = exchange(s, Enum.join(reqs), List.duplicate("GET", length(reqs)))
+    assert statuses(resps) == List.duplicate(404, 7) ++ [200]
+    assert Enum.all?(Enum.take(resps, 7), &denied?/1)
+  end
+
+  # Body-bearing / upgrade requests: fixed 404 + Connection: close, NO body drain, and the
+  # trailing pipelined request is never dispatched.
+  for {name, extra} <- [
+        {"nonzero content-length", ["content-length: 1000000"]},
+        {"transfer-encoding", ["transfer-encoding: chunked"]},
+        {"expect", ["expect: 100-continue", "content-length: 0"]},
+        {"upgrade", ["connection: upgrade", "upgrade: websocket"]},
+        {"h2c upgrade",
+         [
+           "connection: Upgrade, HTTP2-Settings",
+           "upgrade: h2c",
+           "http2-settings: AAMAAABkAAQAAP__"
+         ]}
+      ] do
+    test "#{name}: 404 + connection: close without draining; appended API request not dispatched",
+         %{cfg: cfg} do
+      start!(cfg)
+      s = open(cfg.path)
+      t0 = System.monotonic_time(:millisecond)
+      data = req("GET", "/call", @host, unquote(extra)) <> req("GET", "/api/vms", @host)
+      assert [r] = exchange(s, data, ["GET"])
+      assert denied?(r)
+      assert header(r, "connection") == "close"
+      refute r.status == 100
+      assert closed?(s)
+      # A drain would wait for 1 MB that never comes (bounded by read_timeout); this does not.
+      assert System.monotonic_time(:millisecond) - t0 < 4000
+    end
+  end
+
+  test "CONNECT and an HTTP/2 preface get no page and no API response", %{cfg: cfg} do
+    start!(cfg)
+
+    for data <- [
+          "CONNECT #{@host}:443 HTTP/1.1\r\nhost: #{@host}:443\r\n\r\n",
+          "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+        ] do
+      s = open(cfg.path)
+      :ok = :gen_tcp.send(s, data)
+
+      case :gen_tcp.recv(s, 0, 2000) do
+        {:ok, bytes} -> assert bytes =~ ~r/\AHTTP\/1\.1 (400|404) /, inspect(bytes)
+        {:error, _} -> :ok
+      end
+    end
+  end
+
+  test "a missing or invalid page artifact is the fixed deny, never a fallback", %{
+    cfg: cfg,
+    base: base
+  } do
+    start!(cfg)
+    Application.put_env(:mjolnir, :call_page_dir, Path.join(base, "absent"))
+    s = open(cfg.path)
+    assert [r] = exchange(s, req("GET", "/call", @host), ["GET"])
+    assert denied?(r)
+  end
+
+  # ── configuration ──────────────────────────────────────────────────────────────────────
+
+  describe "Config.load/1" do
+    @good [
+      call_origin: "https://call.example.org",
+      call_tls_ingress_socket: "/run/mjolnir-call/ingress.sock",
+      call_tls_ingress_owner: "0",
+      call_tls_ingress_group: "991"
+    ]
+
+    test "unset or empty socket: disabled, no child" do
+      assert Config.load([]) == :disabled
+      assert Config.load(Keyword.put(@good, :call_tls_ingress_socket, "")) == :disabled
+      assert Config.load(Keyword.delete(@good, :call_tls_ingress_socket)) == :disabled
+    end
+
+    test "valid: external https origin and port, path, explicit owner/group" do
+      assert {:ok,
+              %Config{
+                host: "call.example.org",
+                port: 443,
+                owner: 0,
+                group: 991,
+                dir: "/run/mjolnir-call"
+              }} =
+               Config.load(@good)
+
+      assert {:ok, %Config{port: 8443}} =
+               Config.load(Keyword.put(@good, :call_origin, "https://call.example.org:8443"))
+    end
+
+    test "enabled but invalid fails (never a silent TCP listener)" do
+      bad = [
+        call_origin: nil,
+        call_origin: "http://localhost:4123",
+        call_origin: "http://call.example.org",
+        call_origin: "https://call.example.org/path",
+        call_tls_ingress_socket: "run/x.sock",
+        call_tls_ingress_socket: "/run/../x.sock",
+        call_tls_ingress_socket: "/run/./x.sock",
+        call_tls_ingress_socket: "/run//x.sock",
+        call_tls_ingress_socket: "/x.sock",
+        call_tls_ingress_socket: "/run/x/",
+        call_tls_ingress_socket: "/run/" <> String.duplicate("a", 120) <> ".sock",
+        call_tls_ingress_owner: nil,
+        call_tls_ingress_owner: "root",
+        call_tls_ingress_owner: "-1",
+        call_tls_ingress_group: nil,
+        call_tls_ingress_group: "",
+        call_tls_ingress_group: "01"
+      ]
+
+      for {k, v} <- bad do
+        assert {:error, _} = Config.load(Keyword.put(@good, k, v)), "#{k}=#{inspect(v)}"
+      end
+    end
+
+    test "child_specs: [] when unset, raises when enabled and invalid" do
+      saved = Application.get_env(:mjolnir, :call_tls_ingress_socket)
+
+      try do
+        Application.delete_env(:mjolnir, :call_tls_ingress_socket)
+        assert CallIngress.child_specs() == []
+        Application.put_env(:mjolnir, :call_tls_ingress_socket, "relative.sock")
+        assert_raise ArgumentError, fn -> CallIngress.child_specs() end
+      after
+        if saved,
+          do: Application.put_env(:mjolnir, :call_tls_ingress_socket, saved),
+          else: Application.delete_env(:mjolnir, :call_tls_ingress_socket)
+      end
+    end
+  end
+
+  # ── socket custody ─────────────────────────────────────────────────────────────────────
+
+  defp mode(p), do: File.lstat!(p).mode &&& 0o7777
+
+  test "sealed: directory 0750 owner:group, socket 0660 owner:group", %{cfg: cfg} do
+    start!(cfg)
+    d = File.lstat!(cfg.dir)
+    s = File.lstat!(cfg.path)
+    assert {d.mode &&& 0o7777, d.uid, d.gid} == {0o750, cfg.owner, cfg.group}
+    assert {s.mode &&& 0o777, s.uid, s.gid} == {0o660, cfg.owner, cfg.group}
+  end
+
+  test "a symlink, regular file or directory at the socket path fails closed, untouched",
+       %{cfg: cfg, base: base} do
+    File.mkdir!(cfg.dir)
+    File.chmod!(cfg.dir, 0o700)
+    target = Path.join(base, "elsewhere")
+    File.write!(target, "keep")
+
+    for make <- [
+          fn -> File.ln_s!(target, cfg.path) end,
+          fn -> File.write!(cfg.path, "keep") end,
+          fn -> File.mkdir!(cfg.path) end
+        ] do
+      make.()
+      before = File.lstat!(cfg.path)
+      assert {:error, _} = start(cfg)
+      assert File.lstat!(cfg.path).inode == before.inode
+      File.rm_rf!(cfg.path)
+    end
+
+    assert File.read!(target) == "keep"
+  end
+
+  test "a LIVE listener at the socket path is never unlinked; start fails", %{cfg: cfg} do
+    File.mkdir!(cfg.dir)
+    File.chmod!(cfg.dir, 0o700)
+    {:ok, l} = :gen_tcp.listen(0, [:binary, ifaddr: {:local, cfg.path}, active: false])
+    assert {:error, _} = start(cfg)
+    assert {:ok, c} = :gen_tcp.connect({:local, cfg.path}, 0, [:binary, active: false], 500)
+    :gen_tcp.close(c)
+    :gen_tcp.close(l)
+  end
+
+  test "a stale own socket under the protected directory is reclaimed", %{cfg: cfg} do
+    File.mkdir!(cfg.dir)
+    File.chmod!(cfg.dir, 0o750)
+    {:ok, l} = :gen_tcp.listen(0, [:binary, ifaddr: {:local, cfg.path}, active: false])
+    :gen_tcp.close(l)
+    stale = File.lstat!(cfg.path).inode
+    start!(cfg)
+    refute File.lstat!(cfg.path).inode == stale
+    assert [%{status: 200}] = exchange(open(cfg.path), req("GET", "/call", @host), ["GET"])
+  end
+
+  test "untrusted ancestors fail closed: symlink, group/world-writable (non-sticky)",
+       %{cfg: cfg, base: base} do
+    real = Path.join(base, "real")
+    File.mkdir!(real)
+    File.chmod!(real, 0o755)
+    link = Path.join(base, "link")
+    File.ln_s!(real, link)
+    via = %{cfg | dir: Path.join(link, "d"), path: Path.join([link, "d", "c.sock"])}
+    assert {:error, _} = start(via)
+    refute File.exists?(Path.join(real, "d"))
+
+    for m <- [0o777, 0o775] do
+      File.chmod!(base, m)
+      assert {:error, _} = start(cfg), Integer.to_string(m, 8)
+      refute File.exists?(cfg.path)
+    end
+
+    # A sticky world-writable ancestor (like /tmp) cannot have our entry replaced: allowed.
+    # (File.chmod drops the sticky bit; chmod(1) keeps it.)
+    {_, 0} = System.cmd("chmod", ["1777", base])
+    assert (File.lstat!(base).mode &&& 0o1000) != 0
+    start!(cfg)
+  end
+
+  test "an existing directory writable or open to others fails closed", %{cfg: cfg} do
+    File.mkdir!(cfg.dir)
+
+    for m <- [0o770, 0o757, 0o755] do
+      File.chmod!(cfg.dir, m)
+      assert {:error, _} = start(cfg), Integer.to_string(m, 8)
+      assert mode(cfg.dir) == m
+    end
+  end
+
+  test "permission setup failure stops the ingress: no listener, directory stays 0700",
+       %{cfg: cfg} do
+    {mine, 0} = System.cmd("id", ["-G"])
+    mine = mine |> String.split() |> Enum.map(&String.to_integer/1)
+    foreign = Enum.find(0..400, &(&1 not in mine))
+    assert {:error, _} = start(%{cfg | group: foreign})
+    assert mode(cfg.dir) == 0o700
+
+    assert {:error, _} =
+             :gen_tcp.connect({:local, cfg.path}, 0, [:binary, active: false], 500)
+  end
+
+  test "child restart: the listener comes back sealed on a fresh inode", %{cfg: cfg} do
+    sup = start!(cfg)
+    first = File.lstat!(cfg.path).inode
+    {_, bandit, _, _} = Supervisor.which_children(sup) |> List.keyfind(:bandit, 0)
+    ref = Process.monitor(bandit)
+    Process.exit(bandit, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}
+
+    wait = fn wait, n ->
+      case Supervisor.which_children(sup) |> List.keyfind(:seal, 0) do
+        {_, pid, _, _} when is_pid(pid) -> :ok
+        _ when n > 0 -> Process.sleep(20) && wait.(wait, n - 1)
+      end
+    end
+
+    wait.(wait, 100)
+    refute File.lstat!(cfg.path).inode == first
+    assert {mode(cfg.dir), mode(cfg.path) &&& 0o777} == {0o750, 0o660}
+    assert [%{status: 200}] = exchange(open(cfg.path), req("GET", "/call", @host), ["GET"])
+  end
+
+  test "shutdown removes only the inode it owns: own socket gone, a replacement kept",
+       %{cfg: cfg} do
+    start!(cfg)
+    stop_supervised!(CallIngress)
+    refute File.exists?(cfg.path)
+
+    start!(cfg)
+    File.rm!(cfg.path)
+    {:ok, l} = :gen_tcp.listen(0, [:binary, ifaddr: {:local, cfg.path}, active: false])
+    stop_supervised!(CallIngress)
+    assert {:ok, c} = :gen_tcp.connect({:local, cfg.path}, 0, [:binary, active: false], 500)
+    :gen_tcp.close(c)
+    :gen_tcp.close(l)
+  end
+end

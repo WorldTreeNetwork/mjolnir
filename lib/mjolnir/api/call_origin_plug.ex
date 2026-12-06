@@ -97,7 +97,10 @@ defmodule Mjolnir.API.CallOriginPlug do
     if conn.remote_ip in peers, do: :error, else: {:ok, Atom.to_string(conn.scheme)}
   end
 
-  defp serve(conn) do
+  @doc false
+  # The page surface itself, shared with the terminal ingress plug (Mjolnir.CallIngress.Plug),
+  # which has already established the origin by its own listener-bound rule.
+  def serve(conn) do
     page =
       case CallPage.page() do
         {:ok, page} -> page
@@ -174,8 +177,12 @@ defmodule Mjolnir.API.CallOriginPlug do
   @doc false
   def deny_headers, do: @deny_headers
 
-  defp deny(conn) do
+  @doc false
+  # `close: true` adds `connection: close`: Bandit then skips draining the request body and
+  # dispatches no pipelined tail (used by the ingress plug for body/upgrade requests).
+  def deny(conn, opts \\ []) do
     @deny_headers
+    |> then(&if(opts[:close], do: [{"connection", "close"} | &1], else: &1))
     |> Enum.reduce(conn, fn {k, v}, c -> put_resp_header(c, k, v) end)
     |> put_resp_content_type("text/plain", "utf-8")
     |> send_resp(404, "not found")

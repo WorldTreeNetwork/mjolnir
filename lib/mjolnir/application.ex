@@ -138,7 +138,8 @@ defmodule Mjolnir.Application do
            thousand_island_options: [read_timeout: :infinity]}
         ] ++
         operator_listener() ++
-        aie_admit_listener()
+        aie_admit_listener() ++
+        Mjolnir.CallIngress.child_specs()
 
     opts = [strategy: :one_for_one, name: Mjolnir.Supervisor]
 

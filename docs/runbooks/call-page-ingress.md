@@ -136,6 +136,57 @@ and one route flag.
 - **Direct TLS on the controller.** Valid and supported today (`conn.scheme` is the fact). It needs
   a certificate on the controller and its own listener.
 
+## P1 controller half (implemented, not activated)
+
+Contract: review `2026-12-06-c3-p1-ingress-architecture-advise.md` (accept). Gateway half:
+`openspec/changes/add-call-e2ee/spikes/c3-ingress/GATEWAY-UNIX.md`. Neither is deployed, and
+the warning at the top of this file still applies until the gateway→Bandit integration evidence
+lands.
+
+| Env | Meaning |
+|---|---|
+| `MJOLNIR_CALL_TLS_INGRESS_SOCKET` | Unset or empty: no listener. Set: absolute normalized path in a dedicated directory, e.g. `/run/mjolnir-call/ingress.sock` (≤ 100 bytes) |
+| `MJOLNIR_CALL_TLS_INGRESS_OWNER` | Numeric uid that owns the directory and socket (the controller's, `0` in production) |
+| `MJOLNIR_CALL_TLS_INGRESS_GROUP` | Numeric gid of the gateway user (`getent group mjolnir`) |
+| `MJOLNIR_CALL_ORIGIN` | Must be canonical `https://`. Its host and port (default 443) are the external authority |
+
+If the socket is set and any of these is invalid, startup fails. No TCP fallback.
+
+- **Supervision.** `Mjolnir.CallIngress` runs `Prepare → Bandit → Seal` under `one_for_all`.
+  Bandit runs HTTP/1.1 only (HTTP/2 and WebSocket off), with a 15 s read timeout and a 5 s
+  shutdown. Its only plug is `Mjolnir.CallIngress.Plug`: no API, Auth, operator or AIE.
+- **Custody.**
+  - Every ancestor must be a real directory owned by root or the owner, and not group- or
+    world-writable unless sticky.
+  - The directory is locked to `0700` before the bind. After the bind the socket is set to
+    `owner:group 0660`, then the directory to `owner:group 0750`. The gateway can traverse and
+    connect, but cannot write.
+  - A live listener, a foreign socket, a symlink, a file or a directory at the path fails the
+    start. A stale socket of the owner's is reclaimed only if its inode is unchanged.
+  - Shutdown unlinks only the inode the listener sealed.
+  - Recovery after a refusal: inspect the path, and remove it yourself only if nothing listens.
+- **Per request.**
+  - Exactly one canonical `Host`. It must name the configured host, with its port (omitted =
+    443) equal to the configured port.
+  - The adapter's host and port must agree with it, so an absolute-form target cannot override
+    either.
+  - `Forwarded` and `X-Forwarded-*` are never read.
+  - A request with a nonzero `Content-Length`, any `Transfer-Encoding`, `Expect`, an upgrade or
+    `CONNECT` gets the fixed 404 with `connection: close`. The body is not drained and the
+    pipelined tail is not dispatched.
+  - Everything else is served by `CallOriginPlug.serve/1`, or gets the fixed deny.
+- **Residual.**
+  - An absolute-form target that repeats the `Host` authority with an explicit `:80` cannot be
+    told apart, through the Plug API, from an origin-form request. The `Host` header still
+    decides the external authority, and only the same public shell is reachable.
+  - Bandit parser errors (duplicate `Host`, port 0 or out of range) are Bandit's bounded `400`
+    and close, not the plug's deny headers.
+
+Evidence: `test/mjolnir/call_ingress_test.exs`. It runs a real Bandit on a temporary Unix socket
+with a raw client: keep-alive, pipelined and split requests, HEAD, assets, the authority matrix,
+bodies, upgrades and custody. Mutant receipts are under
+`clients/call-crypto/logs/c3-repair/ingress-controller/`.
+
 ## Not covered
 
 - HTTP/2 to the controller (`:authority` instead of `Host`): refused, because there is no single
