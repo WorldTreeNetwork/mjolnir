@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""build-release.sh call-page staging (C3 server review R2).
+"""build-release.sh call-page staging (C3 server review R2; review 47dd4bcc F1/F2).
+
+CallEnabledWithoutArtifact needs no artifact and never skips: the working-tree build-release.sh
+runs in a minimal root with mise stubbed, and a call-enabled build without MJOLNIR_CALL_ARTIFACT
+must stop before `mix compile` (F1); the off build still compiles.
 
 ARTIFACT_DIR: an artifact produced by clients/call-crypto/scripts/produce-artifact.sh from
 ARTIFACT_REV (a commit). Each case runs the REAL build-release.sh in a fresh release root made by
 `git archive ARTIFACT_REV`, with mise/build helpers stubbed; the stub records whether a staged,
 manifest-bearing priv/call existed when `mix compile` ran.
 """
+import hashlib
 import os
 import shutil
 import subprocess
@@ -24,10 +29,79 @@ args=sys.argv[1:]
 line=' '.join(args)
 if 'compile' in args:
     line+=' [priv/call/manifest.json=%s]' % os.path.exists('priv/call/manifest.json')
+    if os.environ.get('STUB_TOUCH_DURING_COMPILE') and os.path.exists('priv/call/index.html'):
+        os.chmod('priv/call/index.html', 0o644)
 with open(os.environ['BUILD_CALLS'],'a') as f: f.write(line+'\n')
 if 'hex.audit' in args:
     with open('.release-audit.json','w') as f: json.dump({'runs':[{'results':[]}]},f)
 '''
+
+
+SIGNALS = ["MJOLNIR_CALL_ARTIFACT", "MJOLNIR_CALL_ARTIFACT_SHA256", "MJOLNIR_CALL_ORIGIN",
+           "MJOLNIR_CALL_TLS_INGRESS_SOCKET", "MJOLNIR_REQUIRE_CALL_PAGE"]
+
+
+class CallEnabledWithoutArtifact(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.root = self.tmp / "root"
+        (self.root / "priv").mkdir(parents=True)
+        (self.root / "scripts").mkdir()
+        shutil.copy(REPO / "scripts" / "build-release.sh", self.root / "scripts" / "build-release.sh")
+        (self.root / "scripts" / "build-reflect-quic.sh").write_text("exit 0\n")
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        (self.bin / "mise").write_text(STUB)
+        (self.bin / "mise").chmod(0o755)
+        self.calls = self.tmp / "calls"
+        self.calls.touch()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def build(self, **extra):
+        env = dict(os.environ, PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+                   BUILD_CALLS=str(self.calls), MJOLNIR_BUILD_CACHE=str(self.tmp / "cache"))
+        for k in SIGNALS:
+            env.pop(k, None)
+        env.update(extra)
+        return subprocess.run(["bash", str(self.root / "scripts" / "build-release.sh"), str(self.root), "t"],
+                              env=env, capture_output=True, text=True, timeout=60)
+
+    def compiled(self):
+        return [l for l in self.calls.read_text().splitlines() if "mix compile" in l]
+
+    def test_off_still_compiles_without_a_page(self):
+        r = self.build()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("embeds no call page", r.stdout)
+        self.assertEqual(self.compiled(), ["exec -- mix compile --force [priv/call/manifest.json=False]"])
+
+    def test_off_spellings_still_compile(self):
+        for extra in ({"MJOLNIR_CALL_ORIGIN": ""}, {"MJOLNIR_CALL_TLS_INGRESS_SOCKET": ""},
+                      {"MJOLNIR_REQUIRE_CALL_PAGE": ""}, {"MJOLNIR_REQUIRE_CALL_PAGE": "0"}):
+            with self.subTest(extra=extra):
+                self.calls.write_text("")
+                r = self.build(**extra)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(len(self.compiled()), 1)
+
+    def test_enabled_without_artifact_refused_before_compile(self):
+        for k, v in [("MJOLNIR_CALL_ORIGIN", "https://call.example.test"),
+                     ("MJOLNIR_CALL_TLS_INGRESS_SOCKET", "/run/mjolnir-call/page.sock"),
+                     ("MJOLNIR_REQUIRE_CALL_PAGE", "1")]:
+            with self.subTest(signal=k):
+                self.calls.write_text("")
+                r = self.build(**{k: v})
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn(f"{k} is set", r.stderr)
+                self.assertEqual(self.compiled(), [])
+
+    def test_artifact_without_expected_digest_refused_before_compile(self):
+        r = self.build(MJOLNIR_CALL_ARTIFACT=str(self.tmp / "art"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("MJOLNIR_CALL_ARTIFACT_SHA256", r.stderr)
+        self.assertEqual(self.compiled(), [])
 
 
 @unittest.skipUnless(ART and REV, "ARTIFACT_DIR/ARTIFACT_REV not set")
@@ -49,16 +123,21 @@ class BuildReleaseCallPage(unittest.TestCase):
         self.calls.touch()
         self.art = self.tmp / "art"
         shutil.copytree(ART, self.art)
+        # The release caller's expectation, held apart from the copied directory (F2).
+        self.expect = hashlib.sha256((Path(ART) / "provenance.json").read_bytes()).hexdigest()
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
-    def build(self, artifact):
+    def build(self, artifact, expect=None, **extra):
         env = dict(os.environ, PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
                    BUILD_CALLS=str(self.calls), MJOLNIR_BUILD_CACHE=str(self.tmp / "cache"))
-        env.pop("MJOLNIR_CALL_ARTIFACT", None)
+        for k in SIGNALS:
+            env.pop(k, None)
         if artifact:
             env["MJOLNIR_CALL_ARTIFACT"] = str(artifact)
+            env["MJOLNIR_CALL_ARTIFACT_SHA256"] = expect or self.expect
+        env.update(extra)
         return subprocess.run(["bash", str(self.root / "scripts" / "build-release.sh"), str(self.root), "t"],
                               env=env, capture_output=True, text=True)
 
@@ -79,6 +158,35 @@ class BuildReleaseCallPage(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("check-page: OK", r.stdout)
         self.assertEqual(self.compiled(), ["exec -- mix compile --force [priv/call/manifest.json=True]"])
+
+    def test_staged_page_is_private(self):
+        r = self.build(self.art)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for p in [self.root / "priv" / "call", *(self.root / "priv" / "call").rglob("*")]:
+            self.assertEqual(p.stat().st_mode & 0o077, 0, p)
+
+    def test_wrong_expected_digest_refused_before_compile(self):
+        r = self.build(self.art, expect="0" * 64)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("expected", r.stderr)
+        self.assertEqual(self.compiled(), [])
+        self.assertFalse((self.root / "priv" / "call").exists())
+
+    def test_resummed_provenance_refused_against_the_callers_digest(self):
+        p = self.art / "provenance.json"
+        p.write_bytes(p.read_bytes().replace(b'"pinned"', b'"recorded-unpinned"'))
+        sums = self.art / "SHA256SUMS"
+        lines = [l for l in sums.read_text().splitlines() if not l.endswith("  provenance.json")]
+        sums.write_text("\n".join(lines + [hashlib.sha256(p.read_bytes()).hexdigest() + "  provenance.json"]) + "\n")
+        r = self.build(self.art)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.compiled(), [])
+
+    def test_staged_tree_changed_during_compile_refused(self):
+        r = self.build(self.art, STUB_TOUCH_DURING_COMPILE="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("changed during compile", r.stderr)
+        self.assertEqual(len(self.compiled()), 1)
 
     def test_tampered_artifact_refused_before_compile(self):
         tar = next(self.art.glob("call-page-*.tar"))

@@ -16,22 +16,52 @@ mise exec -- elixir --version
 mise exec -- mix local.hex --force --if-missing
 mise exec -- mix local.rebar --force --if-missing
 mise exec -- mix deps.get --check-locked
-# Protected call page (add-call-e2ee §4, C3 server review R2/R3): before compile/release.
-# MJOLNIR_CALL_ARTIFACT names an artifact directory made by
-# clients/call-crypto/scripts/produce-artifact.sh (explicit handoff; no JS tooling on this host).
-# It is verified and staged into a NEW priv/call (artifact.py stage), checked against THIS source
-# tree (check-page --require: closed set, canonical build id, current sources), and then
-# bound into the compiled release by Mjolnir.CallPage.Embedded. Without an artifact, any leftover
-# priv/call is removed so the release embeds no page; the controller then refuses to start with
-# MJOLNIR_CALL_ORIGIN or MJOLNIR_CALL_TLS_INGRESS_SOCKET set (CallPage.require_page!/0).
+# Protected call page (add-call-e2ee §4, C3 server reviews R2/R3 and 47dd4bcc F1/F2): before
+# compile/release. MJOLNIR_CALL_ARTIFACT names an artifact directory made by
+# clients/call-crypto/scripts/produce-artifact.sh (explicit handoff; no JS tooling on this host)
+# and MJOLNIR_CALL_ARTIFACT_SHA256 the sha256 of its provenance.json, which the producer prints
+# and the caller passes SEPARATELY from the directory. artifact.py stage checks that digest, the
+# provenance pins (moq, lock, bun, node, pinned dependency tree; never recorded-unpinned) and this
+# tree's sources, then extracts into a NEW private priv/call (0700/0600); check-page --require
+# checks the closed set, canonical build id and current sources. The staged tree's digest is taken
+# before and after `mix compile`, which binds it into Mjolnir.CallPage.Embedded, and must be equal.
+# Without an artifact: off is allowed (any leftover priv/call is removed, so the release embeds no
+# page), but a call-enabled build is refused HERE, before compile: MJOLNIR_CALL_ORIGIN,
+# MJOLNIR_CALL_TLS_INGRESS_SOCKET or MJOLNIR_REQUIRE_CALL_PAGE set. The controller still refuses
+# to start enabled without a page (CallPage.require_page!/0) for enablement after packaging.
 rm -rf priv/call
+CALL_DIGEST=
 if [ -n "${MJOLNIR_CALL_ARTIFACT:-}" ]; then
-  python3 clients/call-crypto/scripts/artifact.py stage "$MJOLNIR_CALL_ARTIFACT" priv/call
+  [ -n "${MJOLNIR_CALL_ARTIFACT_SHA256:-}" ] || {
+    echo "build-release: MJOLNIR_CALL_ARTIFACT needs MJOLNIR_CALL_ARTIFACT_SHA256 (the provenance.json sha256 the producer printed)" >&2
+    exit 1
+  }
+  # rsync -a keeps the sender's uid on priv/; the builder takes it and drops group/other write so
+  # the staged tree's parent is the builder's alone (artifact.py stage checks both).
+  [ -d priv ] && [ ! -L priv ] || { echo "build-release: priv must be a real directory" >&2; exit 1; }
+  chown "$(id -u):$(id -g)" priv && chmod go-w priv
+  python3 clients/call-crypto/scripts/artifact.py stage "$MJOLNIR_CALL_ARTIFACT" priv/call \
+    --expect-provenance-sha256 "$MJOLNIR_CALL_ARTIFACT_SHA256" --repo .
   python3 clients/call-crypto/scripts/check-page.py priv/call --repo . --require
+  CALL_DIGEST=$(python3 clients/call-crypto/scripts/artifact.py digest priv/call)
 else
+  for v in MJOLNIR_CALL_ORIGIN MJOLNIR_CALL_TLS_INGRESS_SOCKET MJOLNIR_REQUIRE_CALL_PAGE; do
+    case "$v=${!v:-}" in
+      MJOLNIR_REQUIRE_CALL_PAGE= | MJOLNIR_REQUIRE_CALL_PAGE=0 | *=) ;;
+      *)
+        echo "build-release: $v is set (call surface enabled/required) but MJOLNIR_CALL_ARTIFACT is not; refusing before compile" >&2
+        exit 1 ;;
+    esac
+  done
   echo "build-release: no MJOLNIR_CALL_ARTIFACT; this release embeds no call page"
 fi
 mise exec -- mix compile --force
+if [ -n "$CALL_DIGEST" ]; then
+  [ "$(python3 clients/call-crypto/scripts/artifact.py digest priv/call)" = "$CALL_DIGEST" ] || {
+    echo "build-release: priv/call changed during compile; refusing the release" >&2
+    exit 1
+  }
+fi
 mise exec -- mix hex.audit --format sarif --output .release-audit.json
 python3 - <<'PY'
 import json
