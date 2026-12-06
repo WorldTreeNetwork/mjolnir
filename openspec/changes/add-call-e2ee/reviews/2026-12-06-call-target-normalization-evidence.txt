@@ -1,0 +1,470 @@
+Fresh finite amendment review, 2026-12-06
+Command: elixir -pa '_build/test/lib/*/ebin' /tmp/mj-target-review.exs
+Exit: 0. Temporary local Unix listeners only; no TLS/gateway integration.
+
+SCRIPT
+Code.compiler_options(ignore_module_conflict: true)
+for f <- ["lib/mjolnir/call_page/bound.ex", "lib/mjolnir/call_page.ex", "lib/mjolnir/api/call_origin_plug.ex", "lib/mjolnir/call_ingress/plug.ex", "test/support/call_page_fixture.ex"], do: Code.compile_file(f)
+{:ok, _} = Application.ensure_all_started(:bandit)
+Logger.configure(level: :critical)
+IO.inspect({Application.spec(:bandit, :vsn), System.version(), System.otp_release()}, label: "VERSIONS")
+defmodule TargetProbe do
+  def init(opts), do: opts
+  def call(conn, opts) do
+    IO.inspect({conn.host, conn.port, conn.request_path, conn.query_string, Plug.Conn.get_req_header(conn, "host")}, label: "TUPLE")
+    Mjolnir.CallIngress.Plug.call(conn, opts)
+  end
+  def read(s, acc \\ "") do
+    case :gen_tcp.recv(s, 0, 2000) do
+      {:ok, b} -> read(s, acc <> b)
+      {:error, :closed} -> acc
+      other -> raise inspect(other)
+    end
+  end
+end
+base = "/private/tmp/target-#{System.unique_integer([:positive])}"
+File.mkdir!(base)
+File.chmod!(base, 0o700)
+page = Path.join(base, "page")
+Mjolnir.CallPageFixture.write!(page)
+Application.put_env(:mjolnir, :call_page_dir, page)
+Application.put_env(:mjolnir, :call_relays, "https://relay-a.example.test:443")
+for public <- [443, 8443] do
+  path = Path.join(base, "s#{public}.sock")
+  {:ok, pid} = Bandit.start_link(plug: {TargetProbe, %{host: "call.example.test", port: public}}, ip: {:local, path}, port: 0, startup_log: false, http_2_options: [enabled: false])
+  targets = ["/call"] ++ (for scheme <- ["http", "https"], port <- ["", ":80", ":443", ":8443"], do: "#{scheme}://call.example.test#{port}/call")
+  extras = ["http://call.example.test:/call", "https://call.example.test:00080/call", "https://call.example.test:00443/call", "https://CALL.EXAMPLE.TEST/call", "/call#ignored?x=1", "/call?", "/call?x=1", "/call?x=1#ignored", "http://call.example.test/call#ignored", "http://evil.example.test/call", "ftp://call.example.test/call", "HTTPS://call.example.test/call", "http://user@call.example.test/call", "/%63all", "/call/../call", "//call", "/api/vms", "http://call.example.test:4294967376/call", "http://call.example.test:-1/call"]
+  for host <- ["call.example.test", "call.example.test:443", "call.example.test:8443"], target <- targets ++ extras do
+    {:ok, s} = :gen_tcp.connect({:local, path}, 0, [:binary, active: false], 1000)
+    :ok = :gen_tcp.send(s, "GET #{target} HTTP/1.1\r\nHost: #{host}\r\nConnection: close\r\n\r\n")
+    bytes = TargetProbe.read(s)
+    IO.inspect({public, host, target, hd(String.split(bytes, "\r\n"))}, label: "RESULT", limit: :infinity)
+  end
+  Supervisor.stop(pid)
+end
+Mjolnir.CallPage.forget(page)
+File.rm_rf!(base)
+
+RAW OUTPUT
+VERSIONS: {~c"1.14.1", "1.20.4", "29"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "/call", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "http://call.example.test/call", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "http://call.example.test:80/call",
+ "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "http://call.example.test:443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "http://call.example.test:8443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "https://call.example.test/call", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "https://call.example.test:80/call",
+ "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "https://call.example.test:443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "https://call.example.test:8443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "http://call.example.test:/call", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "https://call.example.test:00080/call",
+ "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "https://call.example.test:00443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"CALL.EXAMPLE.TEST", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "https://CALL.EXAMPLE.TEST/call", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "/call#ignored?x=1", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "/call?", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 80, "/call", "x=1", ["call.example.test"]}
+RESULT: {443, "call.example.test", "/call?x=1", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "x=1", ["call.example.test"]}
+RESULT: {443, "call.example.test", "/call?x=1#ignored", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "http://call.example.test/call#ignored",
+ "HTTP/1.1 200 OK"}
+TUPLE: {"evil.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "http://evil.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+RESULT: {443, "call.example.test", "ftp://call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "HTTPS://call.example.test/call", "HTTP/1.1 200 OK"}
+RESULT: {443, "call.example.test", "http://user@call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 80, "/%63all", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "/%63all", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call/../call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "/call/../call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "//call", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "//call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/api/vms", "", ["call.example.test"]}
+RESULT: {443, "call.example.test", "/api/vms", "HTTP/1.1 404 Not Found"}
+RESULT: {443, "call.example.test", "http://call.example.test:4294967376/call",
+ "HTTP/1.0 400 Bad Request"}
+RESULT: {443, "call.example.test", "http://call.example.test:-1/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "/call", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "http://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "http://call.example.test:80/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "http://call.example.test:443/call",
+ "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "http://call.example.test:8443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "https://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "https://call.example.test:80/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "https://call.example.test:443/call",
+ "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "https://call.example.test:8443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "http://call.example.test:/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "https://call.example.test:00080/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "https://call.example.test:00443/call",
+ "HTTP/1.1 200 OK"}
+TUPLE: {"CALL.EXAMPLE.TEST", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "https://CALL.EXAMPLE.TEST/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "/call#ignored?x=1", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "/call?", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 443, "/call", "x=1", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "/call?x=1", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "x=1", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "/call?x=1#ignored", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "http://call.example.test/call#ignored",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"evil.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "http://evil.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+RESULT: {443, "call.example.test:443", "ftp://call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "HTTPS://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+RESULT: {443, "call.example.test:443", "http://user@call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 443, "/%63all", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "/%63all", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call/../call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "/call/../call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "//call", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "//call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/api/vms", "", ["call.example.test:443"]}
+RESULT: {443, "call.example.test:443", "/api/vms", "HTTP/1.1 404 Not Found"}
+RESULT: {443, "call.example.test:443", "http://call.example.test:4294967376/call",
+ "HTTP/1.0 400 Bad Request"}
+RESULT: {443, "call.example.test:443", "http://call.example.test:-1/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "/call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "http://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "http://call.example.test:80/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "http://call.example.test:443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "http://call.example.test:8443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "https://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "https://call.example.test:80/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "https://call.example.test:443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "https://call.example.test:8443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "http://call.example.test:/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "https://call.example.test:00080/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "https://call.example.test:00443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"CALL.EXAMPLE.TEST", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "https://CALL.EXAMPLE.TEST/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "/call#ignored?x=1", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "/call?", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "x=1", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "/call?x=1", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "x=1", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "/call?x=1#ignored", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "http://call.example.test/call#ignored",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"evil.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "http://evil.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+RESULT: {443, "call.example.test:8443", "ftp://call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "HTTPS://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+RESULT: {443, "call.example.test:8443", "http://user@call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 8443, "/%63all", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "/%63all", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call/../call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "/call/../call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "//call", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "//call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/api/vms", "", ["call.example.test:8443"]}
+RESULT: {443, "call.example.test:8443", "/api/vms", "HTTP/1.1 404 Not Found"}
+RESULT: {443, "call.example.test:8443", "http://call.example.test:4294967376/call",
+ "HTTP/1.0 400 Bad Request"}
+RESULT: {443, "call.example.test:8443", "http://call.example.test:-1/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "/call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "http://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "http://call.example.test:80/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "http://call.example.test:443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "http://call.example.test:8443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "https://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "https://call.example.test:80/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "https://call.example.test:443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "https://call.example.test:8443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "http://call.example.test:/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "https://call.example.test:00080/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "https://call.example.test:00443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"CALL.EXAMPLE.TEST", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "https://CALL.EXAMPLE.TEST/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "/call#ignored?x=1", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "/call?", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "x=1", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "/call?x=1", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "x=1", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "/call?x=1#ignored", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "http://call.example.test/call#ignored",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"evil.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "http://evil.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+RESULT: {8443, "call.example.test", "ftp://call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "HTTPS://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+RESULT: {8443, "call.example.test", "http://user@call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 80, "/%63all", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "/%63all", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call/../call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "/call/../call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "//call", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "//call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/api/vms", "", ["call.example.test"]}
+RESULT: {8443, "call.example.test", "/api/vms", "HTTP/1.1 404 Not Found"}
+RESULT: {8443, "call.example.test", "http://call.example.test:4294967376/call",
+ "HTTP/1.0 400 Bad Request"}
+RESULT: {8443, "call.example.test", "http://call.example.test:-1/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "/call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "http://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "http://call.example.test:80/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "http://call.example.test:443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "http://call.example.test:8443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "https://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "https://call.example.test:80/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "https://call.example.test:443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "https://call.example.test:8443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "http://call.example.test:/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "https://call.example.test:00080/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "https://call.example.test:00443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"CALL.EXAMPLE.TEST", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "https://CALL.EXAMPLE.TEST/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "/call#ignored?x=1", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "/call?", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "x=1", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "/call?x=1", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "x=1", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "/call?x=1#ignored", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "http://call.example.test/call#ignored",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"evil.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "http://evil.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+RESULT: {8443, "call.example.test:443", "ftp://call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "HTTPS://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+RESULT: {8443, "call.example.test:443", "http://user@call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 443, "/%63all", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "/%63all", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call/../call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "/call/../call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "//call", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "//call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/api/vms", "", ["call.example.test:443"]}
+RESULT: {8443, "call.example.test:443", "/api/vms", "HTTP/1.1 404 Not Found"}
+RESULT: {8443, "call.example.test:443", "http://call.example.test:4294967376/call",
+ "HTTP/1.0 400 Bad Request"}
+RESULT: {8443, "call.example.test:443", "http://call.example.test:-1/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "/call", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "http://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "http://call.example.test:80/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "http://call.example.test:443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "http://call.example.test:8443/call",
+ "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "https://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "https://call.example.test:80/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "https://call.example.test:443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "https://call.example.test:8443/call",
+ "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "http://call.example.test:/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "https://call.example.test:00080/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 443, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "https://call.example.test:00443/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"CALL.EXAMPLE.TEST", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "https://CALL.EXAMPLE.TEST/call",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "/call#ignored?x=1", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 8443, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "/call?", "HTTP/1.1 200 OK"}
+TUPLE: {"call.example.test", 8443, "/call", "x=1", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "/call?x=1", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call", "x=1", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "/call?x=1#ignored", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "http://call.example.test/call#ignored",
+ "HTTP/1.1 404 Not Found"}
+TUPLE: {"evil.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "http://evil.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+RESULT: {8443, "call.example.test:8443", "ftp://call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 80, "/call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "HTTPS://call.example.test/call",
+ "HTTP/1.1 404 Not Found"}
+RESULT: {8443, "call.example.test:8443", "http://user@call.example.test/call",
+ "HTTP/1.0 400 Bad Request"}
+TUPLE: {"call.example.test", 8443, "/%63all", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "/%63all", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/call/../call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "/call/../call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "//call", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "//call", "HTTP/1.1 404 Not Found"}
+TUPLE: {"call.example.test", 8443, "/api/vms", "", ["call.example.test:8443"]}
+RESULT: {8443, "call.example.test:8443", "/api/vms", "HTTP/1.1 404 Not Found"}
+RESULT: {8443, "call.example.test:8443", "http://call.example.test:4294967376/call",
+ "HTTP/1.0 400 Bad Request"}
+RESULT: {8443, "call.example.test:8443", "http://call.example.test:-1/call",
+ "HTTP/1.0 400 Bad Request"}
