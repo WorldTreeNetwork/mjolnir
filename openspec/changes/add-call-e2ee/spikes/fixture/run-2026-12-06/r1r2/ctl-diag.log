@@ -1,0 +1,26 @@
+== panic P=/tmp/mjC2-ctl-panic.nYMLbD run=2cdfdcd41870a8bede8eee8f164e3563 start 2026-12-06T06:52:14Z
+-- cross rc=101
+cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a24a1f-e71c-710e-88ed-43747ccc0c62
+native publish: listed catalog.json timescale Some(Timescale::MILLI) manifest start 218703123085
+thread 'tokio-rt-worker' (1297090) panicked at tests/../../complete/native.rs:120:17:
+injected publisher panic after listing catalog.json (negative control)
+cross: NATIVE PUBLISHER FAILED {"failures":["task panicked: injected publisher panic after listing catalog.json (negative control)"],"refusedGroups":0,"refused":[],"runId":"2cdfdcd41870a8bede8eee8f164e3563","ok":false,"final":false}
+cross: NATIVE PUBLISHER {"failures":["task panicked: injected publisher panic after listing catalog.json (negative control)"],"refusedGroups":0,"refused":[],"runId":"2cdfdcd41870a8bede8eee8f164e3563","ok":false,"readerFailures":[],"final":true}
+thread 'cross' (1297079) panicked at tests/complete_cross.rs:132:5:
+native fixture task failure: ["task panicked: injected publisher panic after listing catalog.json (negative control)"] []
+test cross ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 17 filtered out; finished in 10.46s
+-- publisher.json
+{"failures":["task panicked: injected publisher panic after listing catalog.json (negative control)"],"refusedGroups":0,"refused":[],"runId":"2cdfdcd41870a8bede8eee8f164e3563","ok":false,"readerFailures":[],"final":true}
+== clean P=/tmp/mjC2-ctl-clean.HZoTwb run=d066756a01b7180860a10a8d4127b6b9 start 2026-12-06T06:52:24Z
+-- cross rc=0
+cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a24a20-0ff3-7616-bd3b-47dd6c8411e8
+native publish: listed catalog.json timescale Some(Timescale::MILLI) manifest start 218703085822
+native publish: listed catalog timescale Some(Timescale::MILLI) manifest start 218703085823
+native publish: listed opus timescale Some(Timescale::MICRO) manifest start 218703085824
+native publish: listed video timescale Some(Timescale::MICRO) manifest start 218703085827
+cross: NATIVE PUBLISHER {"failures":[],"refusedGroups":0,"refused":[],"runId":"d066756a01b7180860a10a8d4127b6b9","ok":true,"readerFailures":[],"final":true}
+test cross ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 10.45s
+-- publisher.json
+{"failures":[],"refusedGroups":0,"refused":[],"runId":"d066756a01b7180860a10a8d4127b6b9","ok":true,"readerFailures":[],"final":true}

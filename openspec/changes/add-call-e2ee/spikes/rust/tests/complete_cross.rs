@@ -31,7 +31,20 @@ async fn cross() {
     let (node, link) = iroh_node(relay_local_addr(&router), &room_token(&r.key, "r1", "nat", 3600)).await;
     // Negative control only: E2EE_INJECT_PUBLISHER_FAULT=panic (mjolnir-rurh.9.10).
     let fault = native::PublisherFault::from_env();
-    let publisher = native::publish_native(&node, "nat", &label_credential([17; 32], 1, "nat"), fault);
+    let mut publisher = native::publish_native(&node, "nat", &label_credential([17; 32], 1, "nat"), fault);
+    // R1 drop guards: if anything below panics before the explicit closes (setup, file writes),
+    // each owner closes itself in Drop (bounded join) and the LAST one to drop (the publisher,
+    // declared first) publishes a final failing publisher.json with every recorded failure.
+    let unclosed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    {
+        let (acc, health, run) = (unclosed.clone(), format!("{dir}/publisher.json"), run_id.clone());
+        publisher.tasks.on_unclosed_drop(move |mut failures| {
+            failures.extend(acc.lock().unwrap_or_else(|p| p.into_inner()).iter().cloned());
+            let h = serde_json::json!({"runId": run, "ok": false, "final": true, "failures": failures, "unclosedDrop": true});
+            eprintln!("cross: NATIVE PUBLISHER (drop guard) {h}");
+            let _ = native::publish_json(std::path::Path::new(&health), &h);
+        });
+    }
     std::fs::write(format!("{dir}/native-path.txt"), &publisher.path).unwrap();
     let admission = format!("{lines}{run_id}\n");
     let partial = format!("{dir}/admission.txt.partial");
@@ -51,23 +64,38 @@ async fn cross() {
     let out = dir.clone();
     let run = run_id.clone();
     // The reader is owned too: aborted and joined within a bound at teardown, never detached.
-    let reader = native::TaskScope::default();
+    let mut reader = native::TaskScope::default();
+    {
+        let acc = unclosed.clone();
+        reader.on_unclosed_drop(move |f| acc.lock().unwrap_or_else(|p| p.into_inner()).extend(f.into_iter().map(|x| format!("reader: {x}"))));
+    }
+    // Every task the read starts lives in this child scope, closed (bounded abort + join) right after
+    // the read returns OR its 60 s timeout drops it; its failures fail the reader task.
+    let read_scope = reader.child();
     reader.spawn("native reader", async move {
         let cred = label_credential([17; 32], 1, "alice");
-        let result = match native::discover(&mut routes, "alice", &cred, Duration::from_secs(900)).await {
+        // Diagnostic progress (stages/counters/first errors, no payloads), kept outside the timeout.
+        let progress = std::sync::Arc::new(native::progress::Progress::default());
+        let mut result = match native::discover(&mut routes, "alice", &cred, Duration::from_secs(900)).await {
             None => serde_json::json!({"runId": run, "error": "no alice announcement"}),
             Some((path, epoch)) => {
                 println!("cross: native reader discovered {path}");
+                progress.stage("announce:found", serde_json::json!({"runId": run, "path": path, "epoch": epoch.to_string()}));
                 let epoch_text = epoch.to_string(); // read_and_play takes the epoch by value
-                match tokio::time::timeout(Duration::from_secs(60), native::read_and_play(&table, &path, &cred, epoch, 20)).await {
+                match tokio::time::timeout(Duration::from_secs(60), native::read_and_play_with(&table, &path, &cred, epoch, 20, progress.clone(), &read_scope.handle())).await {
                     Ok(Ok(p)) => native::playback_json(&p, &path, &epoch_text, &run),
                     Ok(Err(e)) => serde_json::json!({"runId": run, "path": path, "epoch": epoch_text, "error": format!("{e:#}")}),
                     Err(_) => serde_json::json!({"runId": run, "path": path, "epoch": epoch_text, "error": "timeout: no decoded frames in 60 s"}),
                 }
             }
         };
+        let task_failures = read_scope.close(native::READER_JOIN_BOUND).await;
+        result["readerTaskFailures"] = serde_json::json!(task_failures);
+        result["progress"] = progress.json();
         println!("cross: NATIVE READS BROWSER {result}");
-        native::publish_json(std::path::Path::new(&format!("{out}/native-read-browser.json")), &result).map_err(|e| format!("publish result: {e}"))
+        native::publish_json(std::path::Path::new(&format!("{out}/native-read-browser.json")), &result).map_err(|e| format!("publish result: {e}"))?;
+        // A required reader descendant's fault fails this task, hence readerFailures and the run.
+        if task_failures.is_empty() { Ok(()) } else { Err(format!("reader descendants failed: {task_failures:?}")) }
     });
     // Publisher health is published as soon as a failure appears, whether or not a browser ever
     // announces, so the driver's RESULT carries it; the run keeps serving until `stop`.

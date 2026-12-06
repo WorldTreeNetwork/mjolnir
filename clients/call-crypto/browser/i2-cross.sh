@@ -36,17 +36,12 @@ drive=0
 E2EE_RUN_ID="$RUN_ID" TRUST=normal PWFF="$PWFF" PW="${PW:-/tmp/mjolnir-hang-pw}" CODEC="${CODEC:-h264}" \
   node "$here/drive.mjs" "$P" i2native || drive=$?
 touch "$P/stop"
-stop_owned cross stopfile 60
-# mjolnir-rurh.9.10: the native publisher's owned tasks must have ended clean (final file, this run).
-node --input-type=module -e '
-  import fs from "node:fs";
-  import { publisherHealth } from "'"$here"'/events.mjs";
-  const f = process.argv[1], run = process.argv[2];
-  const h = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : undefined;
-  const v = publisherHealth(h, run, { requireFinal: true });
-  console.log("PUBLISHER " + JSON.stringify(v));
-  process.exit(v.ok ? 0 : 1);
-' "$P/publisher.json" "$RUN_ID" || die "native publisher was not clean (see $P/publisher.json)"
+# R2 (mjolnir-rurh.9.10): the driver printed only a PROVISIONAL observation. The final RESULT is
+# computed here, after the owned cross exited (bounded) and wrote its FINAL publisher health.
+stop_owned_rc cross stopfile 60
+cross_rc=$STOP_RC
 stop_owned vite term 15
-echo "driver exit $drive; evidence in $P"
-exit "$drive"
+final=0
+node "$here/final-result.mjs" "$P" "$RUN_ID" "$cross_rc" || final=$?
+echo "driver exit $drive (provisional); cross exit $cross_rc; final exit $final; evidence in $P"
+exit "$final"

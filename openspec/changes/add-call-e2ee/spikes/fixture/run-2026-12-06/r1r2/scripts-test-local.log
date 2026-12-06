@@ -1,0 +1,24 @@
+rc=0
+PASS honest (exit 0) "reasons":[]
+PASS fixture-dies-early (exit 1) FAIL: cross exited before writing admission.txt
+PASS late-fault-after-valid-native (exit 1) "reasons":["cross exit 101","native publisher failed: [\"copy video group 9: task panicked: late\"]
+PASS late-fault-file-only (exit 1) "reasons":["native publisher failed: [\"copy video group 9: task panicked: late\"]
+PASS late-reader-failure (exit 1) "reasons":["native publisher failed: []
+PASS no-final-publisher-file (exit 1) "reasons":["no final publisher.json"]
+PASS early-publisher-file-only (exit 1) "reasons":["publisher.json is not final"]
+PASS honest: one final RESULT after cross exit ("ok":true,"reasons")
+PASS late-fault-after-valid-native: one final RESULT after cross exit ("ok":false,"reasons")
+PASS late fault: the provisional observation was ok, the final RESULT is not
+runner probes: 19 pass, 0 fail
+Ran 4 tests in 5.048s
+
+OK
+ℹ pass 126
+ℹ fail 0
+ 195 pass
+ 0 fail
+ 7 pass
+ 0 fail
+tsc Version 6.0.3 --strict: exit 0
+
+[exited with code 0]

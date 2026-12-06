@@ -6,6 +6,7 @@ const { chromium } = await import(`${process.env.PW || "/tmp/mjolnir-hang-pw"}/n
 import fs from "node:fs";
 import { nativeVerdict, publisherHealth, retiredAfter, trustPlan } from "./events.mjs";
 import crypto from "node:crypto";
+import { DIAG_INIT, collect as collectDiag, pageErrorValue, redact } from "./diag.mjs";
 const [dir, mode = "product", versions = ""] = process.argv.slice(2);
 const relayAddr = fs.readFileSync(dir + "/relay.txt", "utf8").trim();
 const tok = (n) => fs.readFileSync(`${dir}/${n}.tok`, "utf8").trim();
@@ -60,10 +61,19 @@ const readPublisher = () => {
 };
 const requests = [];
 const sleep = (n) => new Promise((r) => setTimeout(r, n));
+// I2 diagnostics (diag.mjs): the i2native publisher page only; observation, never behavior.
+let diagPage;
+let observedPublication; // i2native: the exact path/epoch the Firefox page published
+const pageErrors = [];
 async function open(role, token, extra = {}) {
   // Normal browser trust: no ignoreHTTPSErrors. WebTransport trust comes only from the pinned hash.
   const ctx = role === "pub" && firefoxBrowser ? await firefoxBrowser.newContext() : await browser.newContext();
+  if (mode === "i2native" && role === "pub") await ctx.addInitScript(DIAG_INIT);
   const page = await ctx.newPage();
+  if (mode === "i2native" && role === "pub") {
+    diagPage = page;
+    page.on("pageerror", (e) => pageErrors.length < 50 && pageErrors.push({ role, ...pageErrorValue(e) }));
+  }
   page.on("request", (r) => requests.push({ url: r.url(), headers: r.headers(), body: r.postData() }));
   page.on("console", (m) => console.log(`${role}: ${m.text().replaceAll(token, "[TOKEN]")}`.slice(0, 400)));
   page.on("pageerror", (e) => console.log(`${role}: PAGEERROR ${e}`));
@@ -111,6 +121,7 @@ try {
     const runId = process.env.E2EE_RUN_ID;
     if (!runId) throw new Error("E2EE_RUN_ID (per-run nonce) is required for i2native");
     const info = await pub.evaluate(() => window.info);
+    observedPublication = { path: info.path, epoch: info.epoch };
     const file = dir + "/native-read-browser.json";
     const end = Date.now() + Number(process.env.NATIVE_WAIT_MS || 90000);
     let native;
@@ -229,13 +240,42 @@ try {
   out.network = { requests: requests.length, contentKeyLeaks: reps.filter((r) => serialized.includes(r)).length };
   ok = ok && out.network.contentKeyLeaks === 0;
   if (mode === "i2native") {
-    // Even if the publisher page never opened or never announced: a native fault fails the RESULT.
+    // Diagnostics only (never part of `ok`): structured console/pageerror and WebCodecs calls,
+    // every token and key representation redacted.
+    let diag;
+    try {
+      diag = diagPage ? await collectDiag(diagPage) : { missing: "publisher page not opened" };
+    } catch (e) {
+      diag = { collectError: String(e?.stack ?? e) };
+    }
+    const secrets = [...reps, ...["alice", "bob", "tap"].map((n) => { try { return tok(n); } catch { return ""; } })];
+    out.steps.publisherDiag = redact({ ...diag, pageErrors }, secrets);
+    // Even if the publisher page never opened or never announced: a native fault fails the
+    // observation. Mid-run health is PROVISIONAL (an absent file is not proof of health).
     const health = readPublisher();
-    out.steps.nativePublisher = { file: health ?? null, verdict: publisherHealth(health, process.env.E2EE_RUN_ID) };
+    out.steps.nativePublisher = { file: health ?? null, verdict: publisherHealth(health, process.env.E2EE_RUN_ID), provisional: true };
     ok = ok && out.steps.nativePublisher.verdict.ok;
+    // R2 (mjolnir-rurh.9.10): the driver never prints a final RESULT for I2. It publishes a
+    // provisional observation; i2-cross.sh prints the only final RESULT after the owned cross
+    // exited and its FINAL publisher health exists (events.mjs finalI2Result).
+    const obs = {
+      runId: process.env.E2EE_RUN_ID,
+      provisional: true,
+      finalSuccess: "not claimed here; see the final RESULT from i2-cross.sh",
+      publication: observedPublication ?? null,
+      contentKeyLeaks: out.network.contentKeyLeaks,
+      ...(out.error ? { error: out.error } : {}),
+      observationOk: ok,
+    };
+    fs.writeFileSync(dir + "/driver-observation.json.partial", JSON.stringify(obs));
+    fs.renameSync(dir + "/driver-observation.json.partial", dir + "/driver-observation.json");
+    out.provisional = true;
+    out.observationOk = ok;
+    console.log("DRIVER_OBSERVATION " + JSON.stringify(out));
+  } else {
+    out.ok = ok;
+    console.log("RESULT " + JSON.stringify(out));
   }
-  out.ok = ok;
-  console.log("RESULT " + JSON.stringify(out));
   await browser.close();
   await firefoxBrowser?.close();
 }

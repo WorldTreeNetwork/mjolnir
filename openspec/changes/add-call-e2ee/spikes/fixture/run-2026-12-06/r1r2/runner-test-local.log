@@ -1,0 +1,20 @@
+PASS honest (exit 0) "reasons":[]
+PASS stale-run-result (exit 1) "reasons":["driver observation not ok","runId \"old-run\" is not this run"]
+PASS foreign-publication (exit 1) "reasons":["driver observation not ok","path \"not-alice/x/y\" is not this publication"]
+PASS codec-missing (exit 1) "reasons":["driver observation not ok","no authenticated catalog codec"]
+PASS partial-json (exit 1) "reasons":["driver observation not ok","runId undefined is not this run","path undefined is not this publication","epoch undefined is not this publication","decodedFrames undefined < 10","no authenticated catalog codec"]
+PASS no-result (exit 1) "reasons":["driver observation not ok","result is not a JSON object"]
+PASS fixture-dies-early (exit 1) FAIL: cross exited before writing admission.txt
+PASS fixture-bad-exit (exit 1) "reasons":["cross exit 3"]
+PASS admission-not-this-run (exit 1) FAIL: admission.txt is not bound to this run
+PASS late-fault-after-valid-native (exit 1) "reasons":["cross exit 101","native publisher failed: [\"copy video group 9: task panicked: late\"]
+PASS late-fault-file-only (exit 1) "reasons":["native publisher failed: [\"copy video group 9: task panicked: late\"]
+PASS late-reader-failure (exit 1) "reasons":["native publisher failed: []
+PASS no-final-publisher-file (exit 1) "reasons":["no final publisher.json"]
+PASS early-publisher-file-only (exit 1) "reasons":["publisher.json is not final"]
+PASS wrong-page-server (exit 1) FAIL: vite did not serve the C2 page at http://127.0.0.1:18997/index.html within 60 s
+PASS port-already-used (exit 1) FAIL: port 18997 already in use
+PASS honest: one final RESULT after cross exit ("ok":true,"reasons")
+PASS late-fault-after-valid-native: one final RESULT after cross exit ("ok":false,"reasons")
+PASS late fault: the provisional observation was ok, the final RESULT is not
+runner probes: 19 pass, 0 fail

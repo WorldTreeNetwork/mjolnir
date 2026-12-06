@@ -6,6 +6,12 @@ use super::common::*;
 use iroh_live::media::*;
 use moq_net::broadcast::{Listed, TracksEvent};
 use std::time::Duration;
+#[path = "progress.rs"]
+pub mod progress;
+#[path = "scope.rs"]
+pub mod scope;
+use progress::Progress;
+pub use scope::{ScopeHandle, TaskScope};
 
 pub struct NativePublisher {
     pub path: String,
@@ -73,118 +79,6 @@ fn write_manifest(
     Ok(start)
 }
 
-/// Owned tasks with failure propagation. Each task returns `Result<(), String>`; an `Err` or a
-/// panic is recorded as a failure (never swallowed), cancellation is not. [`Self::close`] stops
-/// spawning, aborts every task still running and joins them within a bound.
-#[derive(Clone, Default)]
-pub struct TaskScope(std::sync::Arc<std::sync::Mutex<ScopeState>>);
-
-#[derive(Default)]
-struct ScopeState {
-    set: tokio::task::JoinSet<Result<(), String>>,
-    failures: Vec<String>,
-    notes: Vec<String>,
-    refused: u64,
-    closed: bool,
-}
-
-const SCOPE_NOTES: usize = 32;
-
-impl ScopeState {
-    fn record(&mut self, joined: Result<Result<(), String>, tokio::task::JoinError>) {
-        match joined {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => self.failures.push(e),
-            Err(j) if j.is_cancelled() => {}
-            Err(j) => {
-                let payload = j.into_panic();
-                let msg = payload
-                    .downcast_ref::<&str>()
-                    .map(|s| s.to_string())
-                    .or_else(|| payload.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "non-string panic payload".into());
-                self.failures.push(format!("task panicked: {msg}"));
-            }
-        }
-    }
-    fn reap(&mut self) {
-        while let Some(joined) = self.set.try_join_next() {
-            self.record(joined);
-        }
-    }
-}
-
-impl TaskScope {
-    fn lock(&self) -> std::sync::MutexGuard<'_, ScopeState> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    /// Spawn an owned task labelled `what`. After [`Self::close`] nothing new is spawned.
-    pub fn spawn<F>(&self, what: impl Into<String>, task: F)
-    where
-        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
-    {
-        let what = what.into();
-        let mut s = self.lock();
-        if s.closed {
-            return;
-        }
-        s.reap();
-        s.set.spawn(async move { task.await.map_err(|e| format!("{what}: {e}")) });
-    }
-
-    /// A refused (not failed) group, reported like the product bridge's `group_refused`.
-    pub fn refused(&self, note: String) {
-        println!("native publish: refused {note}");
-        let mut s = self.lock();
-        s.refused += 1;
-        if s.notes.len() < SCOPE_NOTES {
-            s.notes.push(note);
-        }
-    }
-
-    /// Reap finished tasks and return every failure so far.
-    pub fn failures(&self) -> Vec<String> {
-        let mut s = self.lock();
-        s.reap();
-        s.failures.clone()
-    }
-
-    /// `{"failures": [...], "refusedGroups": n, "refused": [first notes]}`.
-    pub fn report(&self) -> serde_json::Value {
-        let mut s = self.lock();
-        s.reap();
-        serde_json::json!({"failures": s.failures, "refusedGroups": s.refused, "refused": s.notes})
-    }
-
-    /// Stop spawning, abort what is still running, join it within `bound`. Failures recorded
-    /// before the abort are kept; a task that does not stop within the bound is itself a failure.
-    pub async fn close(&self, bound: Duration) -> Vec<String> {
-        let mut set = {
-            let mut s = self.lock();
-            s.closed = true;
-            s.reap();
-            std::mem::take(&mut s.set)
-        };
-        set.abort_all();
-        let mut joined = Vec::new();
-        let drained = tokio::time::timeout(bound, async {
-            while let Some(r) = set.join_next().await {
-                joined.push(r);
-            }
-        })
-        .await;
-        let mut s = self.lock();
-        for r in joined {
-            s.record(r);
-        }
-        if drained.is_err() {
-            s.failures.push(format!("{} owned task(s) did not stop within {bound:?}", set.len()));
-        }
-        s.failures.clone()
-    }
-}
-
 /// Publish a real H.264 + Opus `LocalBroadcast` through `Node::publish_with` (Iroh ingress), encrypted.
 /// Every task is owned by the returned [`NativePublisher::tasks`]; none is detached.
 pub fn publish_native(
@@ -211,7 +105,7 @@ pub fn publish_native(
     let mut manifest = protected.create_track("bridge.tracks", timed()).unwrap();
     let plain = local.consume();
     let tasks = TaskScope::default();
-    let scope = tasks.clone();
+    let scope = tasks.handle(); // tasks hold handles only; `tasks` is the sole owner
     tasks.spawn("native publisher listing", async move {
         let mut listing = plain.tracks().map_err(|e| format!("tracks: {e:?}"))?;
         let mut known = serde_json::Map::new();
@@ -347,25 +241,24 @@ pub fn publish_json(path: &std::path::Path, value: &serde_json::Value) -> std::i
     std::fs::rename(&tmp, path)
 }
 
-/// Aborts the owned task when dropped, so no catalog reader outlives `read_and_play`.
-struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
-impl<T> Drop for AbortOnDrop<T> {
-    fn drop(&mut self) {
-        self.0.abort();
+type CodecResult = Result<Vec<String>, String>;
+
+/// Settle the scope-owned catalog task's answer within `bound`: its codecs, or an explicit error.
+/// The task itself is owned by the reader scope, whose close aborts and joins it (R1).
+async fn settle_codecs(rx: &mut tokio::sync::oneshot::Receiver<CodecResult>, bound: Duration) -> (Vec<String>, Option<String>) {
+    match tokio::time::timeout(bound, rx).await {
+        Ok(Ok(Ok(codecs))) => (codecs, None),
+        Ok(Ok(Err(e))) => (Vec::new(), Some(e)),
+        Ok(Err(_)) => (Vec::new(), Some("catalog task ended without an answer (see reader task failures)".into())),
+        Err(_) => (Vec::new(), Some("catalog codec not read within the bound".into())),
     }
 }
 
-/// Settle the owned catalog task within `bound`: its codecs, or an explicit error.
-async fn settle_codecs(task: &mut AbortOnDrop<Result<Vec<String>, String>>, bound: Duration) -> (Vec<String>, Option<String>) {
-    match tokio::time::timeout(bound, &mut task.0).await {
-        Ok(Ok(Ok(codecs))) => (codecs, None),
-        Ok(Ok(Err(e))) => (Vec::new(), Some(e)),
-        Ok(Err(join)) => (Vec::new(), Some(format!("catalog task failed: {join}"))),
-        Err(_) => {
-            task.0.abort();
-            (Vec::new(), Some("catalog codec not read within the bound".into()))
-        }
-    }
+/// Record a required reader failure in the progress and return it as the task's error.
+fn fail(p: &Progress, key: &str, msg: impl std::fmt::Display) -> String {
+    let msg = msg.to_string();
+    p.error(key, &msg);
+    format!("{key}: {msg}")
 }
 
 /// Decrypt a protected broadcast (manifest-driven) into a local mirror and play it with the
@@ -377,7 +270,34 @@ pub async fn read_and_play(
     epoch: moq_e2ee::Epoch,
     frames: usize,
 ) -> anyhow::Result<Playback> {
+    let tasks = TaskScope::default();
+    let r = read_and_play_with(table, path, cred, epoch, frames, std::sync::Arc::default(), &tasks.handle()).await;
+    let failures = tasks.close(READER_JOIN_BOUND).await;
+    if !failures.is_empty() {
+        anyhow::bail!("reader task failures: {failures:?}");
+    }
+    r
+}
+
+/// The bound within which a reader scope's tasks are aborted and joined.
+pub const READER_JOIN_BOUND: Duration = Duration::from_secs(5);
+
+/// [`read_and_play`] recording diagnostic progress (stages, counters, first errors; no payloads)
+/// into `p`, which the caller keeps so it survives a timeout. Every task it starts (catalog,
+/// manifest/decrypt, per-track, per-group) is spawned into `tasks`; the CALLER owns that scope and
+/// must close it (bounded abort + join) after this returns or is dropped at a timeout (R1).
+pub async fn read_and_play_with(
+    table: &moq_net::origin::Consumer,
+    path: &str,
+    cred: &moq_e2ee::Credential,
+    epoch: moq_e2ee::Epoch,
+    frames: usize,
+    p: std::sync::Arc<Progress>,
+    tasks: &ScopeHandle,
+) -> anyhow::Result<Playback> {
+    p.stage("reader:follow", serde_json::json!({"path": path, "epoch": epoch.to_string()}));
     let remote = table.follow(path, None).unwrap().available().await?.ok_or_else(|| anyhow::anyhow!("no broadcast"))?;
+    p.stage("reader:broadcast-available", None);
     let cg = cred.consume(epoch);
     let metadata = remote.clone();
     let sealed = moq_e2ee::broadcast::Consumer::new(remote, cg.clone());
@@ -389,60 +309,164 @@ pub async fn read_and_play(
     let seen = names.clone();
     // I2: the codec(s) the publisher actually emitted, from the DECRYPTED Hang catalog (a second
     // subscription to catalog.json; the mirror keeps its own). Reported as "codec:<string>".
-    // Owned: aborted on every exit path (AbortOnDrop), awaited with a bound before the result.
-    let mut catalog_task = {
+    // Owned by the caller's reader scope; its answer arrives on a oneshot, settled with a bound.
+    let (codec_tx, mut codec_rx) = tokio::sync::oneshot::channel::<CodecResult>();
+    {
         let catalog_reader = moq_e2ee::broadcast::Consumer::new(metadata.clone(), cg.clone());
-        AbortOnDrop(tokio::spawn(async move {
-            let pending = catalog_reader.subscribe("catalog.json", None).map_err(|e| format!("catalog subscribe: {e}"))?;
-            let mut track = pending.await.map_err(|e| format!("catalog subscribe: {e}"))?;
-            let mut last = String::from("catalog track ended before any group");
-            for _ in 0..CATALOG_CODEC_GROUPS {
-                let mut g = match track.recv_group().await {
-                    Ok(Some(g)) => g,
-                    Ok(None) => return Err(last),
-                    Err(e) => return Err(format!("catalog group: {e}")),
-                };
-                match g.read_frame().await {
-                    Ok(Some(f)) => match catalog_codecs(&f.plaintext) {
-                        Ok(codecs) => return Ok(codecs),
-                        Err(e) => last = e,
-                    },
-                    Ok(None) => last = "catalog group had no frame".into(),
-                    Err(e) => return Err(format!("catalog frame: {e}")),
+        let p = p.clone();
+        tasks.spawn("catalog", async move {
+            let traced = async {
+                let pending = catalog_reader.subscribe("catalog.json", None).map_err(|e| format!("catalog subscribe: {e}"))?;
+                let mut track = pending.await.map_err(|e| format!("catalog subscribe: {e}"))?;
+                p.stage("catalog:subscribed", None);
+                let mut last = String::from("catalog track ended before any group");
+                for _ in 0..CATALOG_CODEC_GROUPS {
+                    let mut g = match track.recv_group().await {
+                        Ok(Some(g)) => g,
+                        Ok(None) => return Err(last),
+                        Err(e) => return Err(format!("catalog group: {e}")),
+                    };
+                    p.inc("catalog:groups", 1);
+                    match g.read_frame().await {
+                        Ok(Some(f)) => {
+                            p.inc("catalog:frames-decrypted", 1);
+                            p.catalog(&f.plaintext);
+                            match catalog_codecs(&f.plaintext) {
+                                Ok(codecs) => {
+                                    p.stage("catalog:codecs", serde_json::json!(codecs));
+                                    return Ok(codecs);
+                                }
+                                Err(e) => {
+                                    p.error("catalog:parse", &e);
+                                    last = e
+                                }
+                            }
+                        }
+                        Ok(None) => last = "catalog group had no frame".into(),
+                        Err(e) => return Err(format!("catalog frame: {e}")),
+                    }
                 }
+                Err(format!("no codec in {CATALOG_CODEC_GROUPS} catalog groups: {last}"))
             }
-            Err(format!("no codec in {CATALOG_CODEC_GROUPS} catalog groups: {last}"))
-        }))
-    };
-    let decrypt = tokio::spawn(async move {
-        let mut manifest = sealed.subscribe("bridge.tracks", None).unwrap().await.unwrap();
+            .await;
+            if let Err(e) = &traced {
+                p.error("catalog:task", e);
+            }
+            let _ = codec_tx.send(traced); // a catalog error is result data (codecError), not a task fault
+            Ok(())
+        });
+    }
+    // Diagnostic note: each former `unwrap` below now records its error and ends the task, which
+    // is what the detached panic did before, silently.
+    let (dp, th) = (p.clone(), tasks.clone());
+    tasks.spawn("decrypt", async move {
+        let (p, tasks) = (dp, th);
+        let mut manifest = match sealed.subscribe("bridge.tracks", None) {
+            Ok(pending) => match pending.await {
+                Ok(m) => m,
+                Err(e) => return Err(fail(&p, "manifest:subscribe", e)),
+            },
+            Err(e) => return Err(fail(&p, "manifest:subscribe", e)),
+        };
+        p.stage("manifest:subscribed", None);
         let mut made = std::collections::HashSet::new();
-        while let Ok(Some(mut g)) = manifest.recv_group().await {
-            let Ok(Some(f)) = g.read_frame().await else { continue };
-            let map: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&f.plaintext).unwrap();
+        loop {
+            let mut g = match manifest.recv_group().await {
+                Ok(Some(g)) => g,
+                Ok(None) => {
+                    p.stage("manifest:ended", None);
+                    return Ok(());
+                }
+                Err(e) => return Err(fail(&p, "manifest:group", e)),
+            };
+            p.inc("manifest:groups", 1);
+            let f = match g.read_frame().await {
+                Ok(Some(f)) => f,
+                Ok(None) => {
+                    p.inc("manifest:empty-groups", 1);
+                    continue;
+                }
+                Err(e) => {
+                    p.error("manifest:frame", format!("{e}"));
+                    continue;
+                }
+            };
+            p.inc("manifest:frames-decrypted", 1);
+            let map: serde_json::Map<String, serde_json::Value> = match serde_json::from_slice(&f.plaintext) {
+                Ok(m) => m,
+                Err(e) => return Err(fail(&p, "manifest:parse", e)),
+            };
             for (name, _meta) in map {
                 if !made.insert(name.clone()) {
                     continue;
                 }
                 seen.lock().unwrap().push(name.clone());
-                let info = metadata.track(cg.name(&name).unwrap().as_str()).unwrap().info().await.unwrap();
-                let dest = mirror.create_track(name.as_str(), info).unwrap();
-                let mut sub = sealed.subscribe(&name, None).unwrap().await.unwrap();
-                tokio::spawn(async move {
+                p.name(&name);
+                let info = match metadata.track(cg.name(&name).unwrap().as_str()).unwrap().info().await {
+                    Ok(i) => i,
+                    Err(e) => return Err(fail(&p, &format!("track:{name}:info"), e)),
+                };
+                let dest = match mirror.create_track(name.as_str(), info) {
+                    Ok(d) => d,
+                    Err(e) => return Err(fail(&p, &format!("track:{name}:mirror"), e)),
+                };
+                let mut sub = match sealed.subscribe(&name, None) {
+                    Ok(pending) => match pending.await {
+                        Ok(s) => s,
+                        Err(e) => return Err(fail(&p, &format!("track:{name}:subscribe"), e)),
+                    },
+                    Err(e) => return Err(fail(&p, &format!("track:{name}:subscribe"), e)),
+                };
+                p.stage(&format!("track:{name}:subscribed"), None);
+                let (tp, gh) = (p.clone(), tasks.clone());
+                tasks.spawn(format!("track {name}"), async move {
+                    let (p, tasks) = (tp, gh);
                     let mut newest: Option<u64> = None;
-                    while let Ok(Some(mut g)) = sub.recv_group().await {
+                    loop {
+                        let mut g = match sub.recv_group().await {
+                            Ok(Some(g)) => g,
+                            Ok(None) => {
+                                p.stage(&format!("track:{name}:ended"), None);
+                                return Ok(());
+                            }
+                            Err(e) => return Err(fail(&p, &format!("track:{name}:group"), e)),
+                        };
+                        p.inc(&format!("track:{name}:groups"), 1);
+                        p.first(&format!("track:{name}:first-encrypted-group"), serde_json::json!({"start": g.start()}));
                         if newest.is_some_and(|n| g.start() <= n) {
+                            p.inc(&format!("track:{name}:groups-older-skipped"), 1);
                             continue;
                         }
                         newest = Some(g.start());
-                        let Ok(mut d) = dest.create_group(moq_net::group::Info { start: g.start() }) else { continue };
-                        tokio::spawn(async move {
-                            while let Ok(Some(f)) = g.read_frame().await {
-                                if d.write_frame(f.timestamp, f.plaintext).is_err() {
-                                    return;
+                        let mut d = match dest.create_group(moq_net::group::Info { start: g.start() }) {
+                            Ok(d) => d,
+                            Err(e) => {
+                                p.error(&format!("track:{name}:mirror-group"), format!("{e}"));
+                                continue;
+                            }
+                        };
+                        let (gp, name) = (p.clone(), name.clone());
+                        let label = format!("copy {name} group {}", g.start());
+                        tasks.spawn(label, async move {
+                            loop {
+                                match g.read_frame().await {
+                                    Ok(Some(f)) => {
+                                        gp.inc(&format!("track:{name}:frames-decrypted"), 1);
+                                        gp.first(&format!("track:{name}:first-decrypted-frame"), serde_json::json!({"bytes": f.plaintext.len()}));
+                                        if d.write_frame(f.timestamp, f.plaintext).is_err() {
+                                            gp.inc(&format!("track:{name}:mirror-write-errors"), 1);
+                                            return Ok(());
+                                        }
+                                    }
+                                    Ok(None) => break,
+                                    Err(e) => {
+                                        gp.error(&format!("track:{name}:frame"), format!("{e}"));
+                                        break;
+                                    }
                                 }
                             }
                             let _ = d.finish();
+                            Ok(())
                         });
                     }
                 });
@@ -450,26 +474,39 @@ pub async fn read_and_play(
         }
     });
     let result = async {
-        let player = RemoteBroadcast::from_consumer(consumer).play(PlayerConfig::default().with_audio(AudioMode::Decode))?;
+        let player = match RemoteBroadcast::from_consumer(consumer).play(PlayerConfig::default().with_audio(AudioMode::Decode)) {
+            Ok(pl) => pl,
+            Err(e) => {
+                p.error("player:create", format!("{e:#}"));
+                return Err(e.into());
+            }
+        };
+        p.stage("player:created", None);
         let mut vf = player.video_frames();
         let mut af = player.audio_frames();
         let mut sums = std::collections::HashSet::new();
         let mut decoded = 0;
         for _ in 0..frames {
-            let Some(f) = vf.next().await else { break };
+            let Some(f) = vf.next().await else {
+                p.stage("player:video-stream-ended", serde_json::json!({"decoded": decoded}));
+                break;
+            };
             decoded += 1;
+            p.inc("player:video-frames-decoded", 1);
+            p.first("player:first-decoded-video-frame", None);
             let pixels = f.surface.to_i420()?;
             sums.insert(pixels.data().iter().enumerate().fold(0u64, |a, (i, b)| a.wrapping_add((i as u64 + 1) * u64::from(*b))));
         }
         let (mut samples, mut peak) = (0, 0f32);
         for _ in 0..20 {
             let Some(f) = af.next().await else { break };
+            p.inc("player:audio-frames-decoded", 1);
             samples += f.samples.len();
             for x in f.samples.iter() {
                 peak = peak.max(x.abs());
             }
         }
-        let (codecs, codec_error) = settle_codecs(&mut catalog_task, CATALOG_CODEC_TIMEOUT).await;
+        let (codecs, codec_error) = settle_codecs(&mut codec_rx, CATALOG_CODEC_TIMEOUT).await;
         anyhow::Ok(Playback {
             decoded_frames: decoded,
             distinct_pixels: sums.len(),
@@ -481,8 +518,7 @@ pub async fn read_and_play(
         })
     }
     .await;
-    decrypt.abort();
-    drop(catalog_task); // aborts the catalog reader if playback failed before it settled
+    // Every reader task stays in the caller's scope; the caller closes it (bounded abort + join).
     // Only the manifest names are filled in here; the codec fields are preserved.
     result.map(|mut p| {
         p.manifest = names.lock().unwrap().clone();
@@ -527,18 +563,29 @@ mod codec_tests {
         assert_eq!(json["runId"], "run-1");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn catalog_task_settles_with_an_error_or_aborts_within_the_bound() {
-        let mut failed = AbortOnDrop(tokio::spawn(async { Err::<Vec<String>, String>("catalog subscribe: refused".into()) }));
+        let scope = TaskScope::default();
+        let (tx, mut failed) = tokio::sync::oneshot::channel::<CodecResult>();
+        scope.spawn("catalog", async move {
+            let _ = tx.send(Err("catalog subscribe: refused".into()));
+            Ok(())
+        });
         assert_eq!(
             settle_codecs(&mut failed, CATALOG_CODEC_TIMEOUT).await,
             (Vec::new(), Some("catalog subscribe: refused".into()))
         );
-        let mut hung = AbortOnDrop(tokio::spawn(std::future::pending::<Result<Vec<String>, String>>()));
+        let (tx, mut hung) = tokio::sync::oneshot::channel::<CodecResult>();
+        scope.spawn("catalog hung", async move {
+            let _tx = tx;
+            std::future::pending::<()>().await;
+            Ok(())
+        });
         let (codecs, err) = settle_codecs(&mut hung, Duration::from_millis(50)).await;
         assert!(codecs.is_empty() && err.unwrap().contains("bound"));
-        let joined = (&mut hung.0).await;
-        assert!(joined.unwrap_err().is_cancelled(), "timed-out catalog task is aborted, not left running");
+        assert!(scope.close(Duration::from_secs(1)).await.is_empty(), "cancellation is not a fault");
+        assert_eq!(scope.live_tasks(), 0, "timed-out catalog task is aborted and joined, not left running");
+        assert!(hung.try_recv().is_err(), "its sender is gone with it");
     }
 }
 
@@ -598,7 +645,7 @@ mod publisher_tests {
     #[tokio::test]
     async fn nested_task_error_and_panic_propagate() {
         let scope = TaskScope::default();
-        let inner = scope.clone();
+        let inner = scope.handle();
         scope.spawn("forward video", async move {
             inner.spawn("copy video group 7", async { Err("write_frame: Closed".to_string()) });
             inner.spawn("copy audio group 8", async { panic!("nested") });

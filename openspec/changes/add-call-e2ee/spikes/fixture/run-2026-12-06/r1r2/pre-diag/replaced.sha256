@@ -1,0 +1,9 @@
+3b16c5f63e214d982d69c22ddd0d5690da464d3e0dbfa4931e0e264b224b084d  openspec/changes/add-call-e2ee/spikes/complete/native.rs
+a31696f1ebae486a28c027bc81b84eefce9e5adb0694c5a99b585a9f645c5830  openspec/changes/add-call-e2ee/spikes/rust/tests/complete_cross.rs
+b1927f045d31af5b72f57f38dd1811b75ff4c65d6812d1d7170bd483823e22e7  openspec/changes/add-call-e2ee/spikes/rust/tests/complete_native.rs
+ba22186b2507b0186a60c0b508d0c8f6f44d9f1ee11ff36096ce63be4799ea58  clients/call-crypto/browser/drive.mjs
+635d48df8cf1de704d2ed24ec0a6344699bc1534b91db9328fc56b1cf194f284  clients/call-crypto/browser/events.mjs
+207b4afe4f760d3eeaa287e60f12c27422cd86a19a9a0a46ed79741a35d6f1dd  clients/call-crypto/browser/events.test.mjs
+827e0f1e3f572741bbf769e3fa5e722b501790a23013d28276d3f03b05a50c69  clients/call-crypto/browser/i2-cross.sh
+39aae8576b5cd5e45794ed6863f4b1699e71b149f85612a578b5cc6f0bd1bc54  clients/call-crypto/browser/lib.sh
+d078eb32e94cc9ac4e298a73a84aedf68dd038b1f251b725907f897a8b5cb1b1  clients/call-crypto/browser/runner.test.sh

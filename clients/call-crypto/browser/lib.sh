@@ -70,8 +70,16 @@ stop_owned() { # name mode seconds
   done
   OWNED=("${kept[@]:-}")
   echo "$1 exit $status"
+  STOP_RC=$status
+  [ -z "${STOP_RC_ONLY:-}" ] || return 0
   case "$2:$status" in stopfile:0 | term:0 | term:143) return 0 ;; esac
   die "$1 exited with status $status"
+}
+
+# stop_owned_rc: as stop_owned, but a non-zero exit is RETURNED in STOP_RC (for the I2 aggregate,
+# which must report it); a process that outlives the bound still dies.
+stop_owned_rc() { # name mode seconds
+  STOP_RC_ONLY=1 stop_owned "$@"
 }
 
 # EXIT trap: one shared TERM grace, then KILL only owned survivors. Never wait on

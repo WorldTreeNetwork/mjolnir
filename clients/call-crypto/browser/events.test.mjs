@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { retiredAfter } from "./events.mjs";
-import { publisherHealth } from "./events.mjs";
+import { publisherHealth, finalI2Result } from "./events.mjs";
 
 test("retire requires a new end for the active epoch, not reconnect history", () => {
   const events = [{ kind: "instance_ended", epoch: "current" }, { kind: "accepted", epoch: "current" }];
@@ -93,4 +93,39 @@ test("publisherHealth: absent mid-run is not-yet-failed (not proof); a clean fin
   assert.equal(mid.ok, true);
   assert.match(mid.note, /no publisher failure reported/);
   assert.equal(publisherHealth({ runId: "r1", ok: true, final: true, failures: [], refusedGroups: 0 }, "r1", { requireFinal: true }).ok, true);
+});
+
+const RUN = "r9";
+const PUB = { path: "alice/OPAQUE/01a2", epoch: "01a2" };
+const goodNative = { runId: RUN, path: PUB.path, epoch: PUB.epoch, decodedFrames: 20, codecs: ["codec:avc1.42e01e"], readerTaskFailures: [] };
+const goodObs = { runId: RUN, provisional: true, publication: PUB, contentKeyLeaks: 0, observationOk: true };
+const goodPub = { runId: RUN, ok: true, final: true, failures: [], readerFailures: [] };
+const fin = (o) => finalI2Result({ runId: RUN, crossExit: 0, publisher: goodPub, observation: goodObs, native: goodNative, ...o });
+
+test("finalI2Result: everything bound and clean is the only final success", () => {
+  assert.deepEqual(fin({}), { ok: true, reasons: [], codecs: ["codec:avc1.42e01e"] });
+});
+
+test("finalI2Result: a LATE fault after a valid native result never yields final ok", () => {
+  // The driver saw a valid native result and no publisher file yet; teardown then records a fault.
+  assert.equal(publisherHealth(undefined, RUN).ok, true, "mid-run absence is only provisional");
+  const late = { ...goodPub, ok: false, failures: ["copy video group 9: task panicked: x"] };
+  assert.equal(fin({ publisher: late }).ok, false);
+  assert.equal(fin({ publisher: { ...goodPub, ok: false, readerFailures: ["reader: track video: group: reset"] } }).ok, false);
+  assert.equal(fin({ crossExit: 101 }).ok, false, "cross exit");
+  assert.equal(fin({ publisher: undefined }).ok, false, "no final file");
+  assert.equal(fin({ publisher: { ...goodPub, final: false } }).ok, false, "early file only");
+  assert.equal(fin({ native: { ...goodNative, readerTaskFailures: ["track video: subscribe: x"] } }).ok, false);
+});
+
+test("finalI2Result: binding, observation and decode/codec predicates are not weakened", () => {
+  assert.equal(fin({ observation: { ...goodObs, runId: "old" } }).ok, false);
+  assert.equal(fin({ observation: { ...goodObs, provisional: undefined } }).ok, false);
+  assert.equal(fin({ observation: { ...goodObs, contentKeyLeaks: 1 } }).ok, false);
+  assert.equal(fin({ observation: { ...goodObs, error: "pub: x" } }).ok, false);
+  assert.equal(fin({ observation: { ...goodObs, observationOk: false } }).ok, false);
+  assert.equal(fin({ native: { ...goodNative, epoch: "other" } }).ok, false);
+  assert.equal(fin({ native: { ...goodNative, decodedFrames: 9 } }).ok, false);
+  assert.equal(fin({ native: { ...goodNative, codecs: [] } }).ok, false);
+  assert.equal(fin({ native: { ...goodNative, error: "timeout" } }).ok, false);
 });

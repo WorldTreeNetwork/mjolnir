@@ -66,3 +66,34 @@ export function publisherHealth(health, runId, { requireFinal = false } = {}) {
   if (requireFinal && health.final !== true) reasons.push("publisher.json is not final");
   return { ok: reasons.length === 0, reasons };
 }
+
+/**
+ * The ONLY final I2 verdict (mjolnir-rurh.9.10 R2), computed after teardown. The driver's output is
+ * a provisional DRIVER_OBSERVATION and never claims success. Final ok requires ALL of:
+ *  - the owned cross fixture exited 0;
+ *  - the FINAL publisher.json for this run is clean, including no reader failures;
+ *  - the provisional observation is this run's, carries the exact publication path/epoch, and
+ *    observed no error and no content-key leak;
+ *  - the native result is bound to that run/path/epoch with >= minFrames decoded frames and an
+ *    authenticated catalog codec (nativeVerdict), and no reader task failures.
+ */
+export function finalI2Result({ runId, crossExit, publisher, observation, native, minFrames = 10 }) {
+  const reasons = [];
+  if (crossExit !== 0) reasons.push(`cross exit ${crossExit}`);
+  const health = publisherHealth(publisher, runId, { requireFinal: true });
+  reasons.push(...health.reasons);
+  if (publisher && Array.isArray(publisher.readerFailures) && publisher.readerFailures.length) reasons.push(`reader failures: ${JSON.stringify(publisher.readerFailures)}`);
+  const pub = observation?.publication;
+  if (!observation || observation.runId !== runId) reasons.push("driver observation missing or not this run");
+  else {
+    if (observation.provisional !== true) reasons.push("driver observation is not marked provisional");
+    if (observation.observationOk !== true) reasons.push("driver observation not ok");
+    if (observation.error) reasons.push(`driver error: ${observation.error}`);
+    if (observation.contentKeyLeaks !== 0) reasons.push(`content key leaks ${observation.contentKeyLeaks}`);
+    if (!pub?.path || !pub?.epoch) reasons.push("observation has no exact publication path/epoch");
+  }
+  const verdict = nativeVerdict(native, { runId, path: pub?.path, epoch: pub?.epoch }, minFrames);
+  reasons.push(...verdict.reasons);
+  if (native && Array.isArray(native.readerTaskFailures) && native.readerTaskFailures.length) reasons.push(`reader task failures: ${JSON.stringify(native.readerTaskFailures)}`);
+  return { ok: reasons.length === 0, reasons, codecs: verdict.codecs ?? [] };
+}

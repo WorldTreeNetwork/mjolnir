@@ -17,7 +17,7 @@ const page = { on() {}, async goto() {}, async waitForFunction() {},
     if (t.includes("window.info")) return { path: "$PATHV", epoch: "$EPOCH" };
     if (t.includes("window.logs")) return [];
     throw new Error("unexpected evaluate " + t); } };
-const browser = { version: () => "MOCK", async close() {}, async newContext() { return { async newPage() { return page; } }; } };
+const browser = { version: () => "MOCK", async close() {}, async newContext() { return { async addInitScript() {}, async newPage() { return page; } }; } };
 export const chromium = { async launch() { return browser; } };
 export const firefox = { async launch() { return browser; } };
 JS
@@ -40,6 +40,16 @@ elif [ "$MODE" != silent ]; then
   printf '{"runId":"%s","path":"%s","epoch":"%s","decodedFrames":20,"codecs":%s,"manifest":["video"]}' "$rid" "$path" "$ep" "$codecs" > "$P/n.partial" && mv "$P/n.partial" "$P/native-read-browser.json"
 fi
 while [ ! -e "$P/stop" ]; do sleep 0.1; done
+# Final publisher health (R2): written at teardown, AFTER the driver's provisional observation.
+fin() { printf '{"runId":"%s","ok":%s,"final":%s,"failures":%s,"readerFailures":%s}' "$E2EE_RUN_ID" "$1" "$2" "$3" "$4" > "$P/p.partial" && mv "$P/p.partial" "$P/publisher.json"; }
+case "$MODE" in
+  latefault) fin false true '["copy video group 9: task panicked: late"]' '[]'; exit 101 ;;
+  latefaultfile) fin false true '["copy video group 9: task panicked: late"]' '[]' ;;
+  latereader) fin false true '[]' '["reader: track video: group: reset"]' ;;
+  nofinal) ;;
+  earlyonly) fin true false '[]' '[]' ;;
+  *) fin true true '[]' '[]' ;;
+esac
 [ "$MODE" = badexit ] && exit 3
 exit 0
 SH
@@ -52,7 +62,7 @@ probe() { # name expect(0|nonzero) MODE vite-dir [setup]
     VITE_CMD="python3 -m http.server $PAGE_PORT --bind 127.0.0.1 --directory $dir" \
     timeout 90 bash "$here/i2-cross.sh" > "$T/$name.out" 2>&1; rc=$?
   [ "${5:-}" = occupy ] && { kill "$occ"; wait "$occ" 2>/dev/null; }
-  local why; why=$( { grep -m1 "^FAIL:" "$T/$name.out" || grep -m1 -oE "\"reasons\":\[[^]]*\]" "$T/$name.out" || true; } | head -1)
+  local why; why=$( { grep -m1 "^FAIL:" "$T/$name.out" || grep -E '^RESULT ' "$T/$name.out" | grep -oE "\"reasons\":\[[^]]*\]" | tail -1 || true; } | head -1)
   if { [ "$want" = 0 ] && [ $rc = 0 ]; } || { [ "$want" != 0 ] && [ $rc != 0 ]; }; then pass=$((pass+1)); echo "PASS $name (exit $rc) ${why}"; else fail=$((fail+1)); echo "FAIL $name (exit $rc)"; tail -5 "$T/$name.out"; fi
 }
 export PATHV EPOCH
@@ -65,7 +75,20 @@ probe no-result nonzero silent "$T/ours"
 probe fixture-dies-early nonzero die "$T/ours"
 probe fixture-bad-exit nonzero badexit "$T/ours"
 probe admission-not-this-run nonzero wrongadmission "$T/ours"
+probe late-fault-after-valid-native nonzero latefault "$T/ours"
+probe late-fault-file-only nonzero latefaultfile "$T/ours"
+probe late-reader-failure nonzero latereader "$T/ours"
+probe no-final-publisher-file nonzero nofinal "$T/ours"
+probe early-publisher-file-only nonzero earlyonly "$T/ours"
 probe wrong-page-server nonzero good "$T/other"
 probe port-already-used nonzero good "$T/ours" occupy
+# R2: the driver never prints a final RESULT; exactly one RESULT, after the cross exit, from final-result.
+for name in honest late-fault-after-valid-native; do
+  n=$(grep -c '^RESULT ' "$T/$name.out"); first=$(grep -n -m1 '^RESULT ' "$T/$name.out" | cut -d: -f1); cx=$(grep -n -m1 '^cross exit' "$T/$name.out" | cut -d: -f1)
+  if [ "$n" = 1 ] && [ -n "$cx" ] && [ "$first" -gt "$cx" ] && grep -q '^RESULT {"mode":"i2native-final"' "$T/$name.out" && grep -q '^DRIVER_OBSERVATION ' "$T/$name.out"; then
+    pass=$((pass+1)); echo "PASS $name: one final RESULT after cross exit ($(grep -o '"ok":[a-z]*,"reasons"' "$T/$name.out" | tail -1))"
+  else fail=$((fail+1)); echo "FAIL $name: RESULT count $n line $first, cross exit line $cx"; fi
+done
+grep -q '"observationOk":true' "$T/late-fault-after-valid-native.out" && { pass=$((pass+1)); echo "PASS late fault: the provisional observation was ok, the final RESULT is not"; } || { fail=$((fail+1)); echo "FAIL late fault observation"; }
 echo "runner probes: $pass pass, $fail fail"
 [ "$fail" = 0 ]

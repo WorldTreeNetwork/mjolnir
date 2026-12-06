@@ -17,7 +17,7 @@ async fn run() {
     let r = start().await;
     let (router, id) = iroh_relay(&r).await;
     let (node, link) = iroh_node(id, &room_token(&r.key, "r1", "alice", 60)).await;
-    let publisher = native::publish_native(&node, "alice", &label_credential([17; 32], 1, "alice"));
+    let publisher = native::publish_native(&node, "alice", &label_credential([17; 32], 1, "alice"), None);
     let origin = moq_tokio::origin::spawn();
     let table = origin.consume();
     let mut routes = table.routes();
