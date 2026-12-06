@@ -1,0 +1,8 @@
+# python3 <repo>/clients/call-crypto/logs/c3-repair/f1-f2/probe-report.py (cwd <repo>, HEAD 6a2c7d0d + working-tree tests)
+missing artifact OFF rc 0 compile reached True
+missing artifact MJOLNIR_CALL_ORIGIN rc 1 compile reached False
+missing artifact MJOLNIR_CALL_TLS_INGRESS_SOCKET rc 1 compile reached False
+missing artifact MJOLNIR_REQUIRE_CALL_PAGE rc 1 compile reached False
+fabricated source/tool/install provenance stage rc 1 artifact: provenance.tools keys invalid
+fabricated provenance subsequent check rc 1 check-page: <tmp>/c3-independent-9o6rvd9f/staged missing and a call page is required
+rc=0

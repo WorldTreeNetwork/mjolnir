@@ -1,0 +1,20 @@
+# ARTIFACT_DIR=<scratch>/f3/art ARTIFACT_REV=6a2c7d0d python3 -m unittest -v scripts/test_build_release_call_page.py (working-tree test file; stale assertion updated)
+test_good_artifact_is_staged_before_compile (scripts.test_build_release_call_page.BuildReleaseCallPage.test_good_artifact_is_staged_before_compile) ... ok
+test_missing_artifact_dir_refused_before_compile (scripts.test_build_release_call_page.BuildReleaseCallPage.test_missing_artifact_dir_refused_before_compile) ... ok
+test_no_artifact_removes_leftover_page_and_embeds_nothing (scripts.test_build_release_call_page.BuildReleaseCallPage.test_no_artifact_removes_leftover_page_and_embeds_nothing) ... ok
+test_resummed_provenance_refused_against_the_callers_digest (scripts.test_build_release_call_page.BuildReleaseCallPage.test_resummed_provenance_refused_against_the_callers_digest) ... ok
+test_staged_page_is_private (scripts.test_build_release_call_page.BuildReleaseCallPage.test_staged_page_is_private) ... ok
+test_staged_tree_changed_during_compile_refused (scripts.test_build_release_call_page.BuildReleaseCallPage.test_staged_tree_changed_during_compile_refused) ... ok
+test_stale_artifact_refused_before_compile (scripts.test_build_release_call_page.BuildReleaseCallPage.test_stale_artifact_refused_before_compile) ... ok
+test_tampered_artifact_refused_before_compile (scripts.test_build_release_call_page.BuildReleaseCallPage.test_tampered_artifact_refused_before_compile) ... ok
+test_wrong_expected_digest_refused_before_compile (scripts.test_build_release_call_page.BuildReleaseCallPage.test_wrong_expected_digest_refused_before_compile) ... ok
+test_artifact_without_expected_digest_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_artifact_without_expected_digest_refused_before_compile) ... ok
+test_enabled_without_artifact_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_enabled_without_artifact_refused_before_compile) ... ok
+test_off_spellings_still_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_off_spellings_still_compile) ... ok
+test_off_still_compiles_without_a_page (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_off_still_compiles_without_a_page) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 11.917s
+
+OK
+rc=0

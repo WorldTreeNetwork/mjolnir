@@ -1,0 +1,6 @@
+produce-artifact: sources: mjolnir 6a2c7d0de0385df9f65f4c39cabae2bdb6e407d2, moq 4a6f522483168ace392718d68b58a402533c897d
+produce-artifact: frozen install (isolated HOME/cache/TMPDIR, --ignore-scripts)
+produce-artifact: build
+produce-artifact: OK build fac33f223f1a29a0e9ba -> <scratch>/f3/art (1218560 bytes)
+produce-artifact: provenance sha256 9255bb427906bea652f3932ced07e406be9c94d777653784b07f574908f397fe (MJOLNIR_CALL_ARTIFACT_SHA256 for build-release.sh)
+rc=0

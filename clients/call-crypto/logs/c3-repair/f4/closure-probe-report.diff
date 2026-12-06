@@ -1,0 +1,11 @@
+--- review/closure-probe.mjs
++++ receipt/closure-probe-report.mjs
+@@ -18,7 +18,7 @@
+  if (!old.includes(from)) throw new Error('probe replacement missed '+label);
+  f.files.set('app-2.js',Buffer.from(old.replace(from,to)));
+  const result=run(f); console.log(label,JSON.stringify(result.errors));
+- if (result.errors.length) throw new Error('expected observed acceptance for '+label);
++ // (receipt copy: report every case, do not stop at the first refusal)
+ }
+ `;
+ await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));

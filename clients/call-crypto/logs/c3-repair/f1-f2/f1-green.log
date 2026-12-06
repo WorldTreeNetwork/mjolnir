@@ -1,0 +1,11 @@
+# GREEN: working-tree build-release.sh
+test_artifact_without_expected_digest_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_artifact_without_expected_digest_refused_before_compile) ... ok
+test_enabled_without_artifact_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_enabled_without_artifact_refused_before_compile) ... ok
+test_off_spellings_still_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_off_spellings_still_compile) ... ok
+test_off_still_compiles_without_a_page (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_off_still_compiles_without_a_page) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 1.718s
+
+OK
+rc=0

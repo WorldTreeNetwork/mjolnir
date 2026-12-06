@@ -1,0 +1,8 @@
+# old closure.mjs (HEAD 3dd984ed), HEAD fixture; MOQ_ROOT=<scratch>/moqws/moq node <repo>/clients/call-crypto/logs/c3-repair/f4/closure-probe-report.mjs
+control []
+computed worker []
+absolute extensionless worker []
+computed worklet []
+absolute extensionless worklet []
+wrong hosted base []
+rc=0

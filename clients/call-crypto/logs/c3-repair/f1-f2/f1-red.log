@@ -1,0 +1,49 @@
+# RED: HEAD 3dd984ed scripts/build-release.sh, new tests: python3 -m unittest -v scripts/test_build_release_call_page.CallEnabledWithoutArtifact
+test_artifact_without_expected_digest_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_artifact_without_expected_digest_refused_before_compile) ... FAIL
+test_enabled_without_artifact_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_enabled_without_artifact_refused_before_compile) ... 
+  test_enabled_without_artifact_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_enabled_without_artifact_refused_before_compile) (signal='MJOLNIR_CALL_ORIGIN') ... FAIL
+  test_enabled_without_artifact_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_enabled_without_artifact_refused_before_compile) (signal='MJOLNIR_CALL_TLS_INGRESS_SOCKET') ... FAIL
+  test_enabled_without_artifact_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_enabled_without_artifact_refused_before_compile) (signal='MJOLNIR_REQUIRE_CALL_PAGE') ... FAIL
+test_off_spellings_still_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_off_spellings_still_compile) ... ok
+test_off_still_compiles_without_a_page (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_off_still_compiles_without_a_page) ... ok
+
+======================================================================
+FAIL: test_artifact_without_expected_digest_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_artifact_without_expected_digest_refused_before_compile)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/scripts/test_build_release_call_page.py", line 103, in test_artifact_without_expected_digest_refused_before_compile
+    self.assertIn("MJOLNIR_CALL_ARTIFACT_SHA256", r.stderr)
+AssertionError: 'MJOLNIR_CALL_ARTIFACT_SHA256' not found in "python3: can't open file '/private<tmp>/tmp7neijyi_/root/clients/call-crypto/scripts/artifact.py': [Errno 2] No such file or directory\n"
+
+======================================================================
+FAIL: test_enabled_without_artifact_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_enabled_without_artifact_refused_before_compile) (signal='MJOLNIR_CALL_ORIGIN')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/scripts/test_build_release_call_page.py", line 96, in test_enabled_without_artifact_refused_before_compile
+    self.assertNotEqual(r.returncode, 0, r.stdout)
+AssertionError: 0 == 0 : build-release: no MJOLNIR_CALL_ARTIFACT; this release embeds no call page
+
+
+======================================================================
+FAIL: test_enabled_without_artifact_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_enabled_without_artifact_refused_before_compile) (signal='MJOLNIR_CALL_TLS_INGRESS_SOCKET')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/scripts/test_build_release_call_page.py", line 96, in test_enabled_without_artifact_refused_before_compile
+    self.assertNotEqual(r.returncode, 0, r.stdout)
+AssertionError: 0 == 0 : build-release: no MJOLNIR_CALL_ARTIFACT; this release embeds no call page
+
+
+======================================================================
+FAIL: test_enabled_without_artifact_refused_before_compile (scripts.test_build_release_call_page.CallEnabledWithoutArtifact.test_enabled_without_artifact_refused_before_compile) (signal='MJOLNIR_REQUIRE_CALL_PAGE')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>/scripts/test_build_release_call_page.py", line 96, in test_enabled_without_artifact_refused_before_compile
+    self.assertNotEqual(r.returncode, 0, r.stdout)
+AssertionError: 0 == 0 : build-release: no MJOLNIR_CALL_ARTIFACT; this release embeds no call page
+
+
+----------------------------------------------------------------------
+Ran 4 tests in 2.325s
+
+FAILED (failures=4)
+rc=1

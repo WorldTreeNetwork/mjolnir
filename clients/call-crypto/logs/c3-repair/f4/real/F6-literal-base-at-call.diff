@@ -1,0 +1,11 @@
+--- a/app-BD_gS9z9.js
++++ b/app-BD_gS9z9.js
+@@ -9069,7 +9069,7 @@
+ case`done`:t.close(),e.close()
+ return
+ default:throw t.close(),Error(n.type===`error`?n.message:`unexpected message: ${n.type}`)}},cancel(){i=!0,t.close()}},{highWaterMark:0})}async function iN(){let e=TA.url,t
+-try{t=aN(new Worker(await $M(e)))}catch(e){console.warn(`moq-publish: failed to start the capture worker`,e)
++try{t=aN(new Worker(await $M("https://elsewhere.example/")))}catch(e){console.warn(`moq-publish: failed to start the capture worker`,e)
+ return}let n=await t.next()
+ if(n.type===`error`&&e)throw t.close(),Error(`moq-publish: failed to load the hosted capture worker from ${e}: ${n.message}`)
+ if(n.type!==`ready`||!n.supported)t.close()

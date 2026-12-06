@@ -1,0 +1,23 @@
+--- review/probe.py
++++ receipt/probe-report.py
+@@ -20,7 +20,7 @@
+   if key!='OFF': env[key]=val
+   p=subprocess.run(['bash',str(root/'scripts/build-release.sh'),str(root),'review'],env=env,capture_output=True,text=True,timeout=20)
+   print('missing artifact',key,'rc',p.returncode,'compile reached', 'mix compile' in calls.read_text())
+-  assert p.returncode==0 and 'mix compile' in calls.read_text()
++  # receipt copy: report, do not assert acceptance
+  # Explicitly synthetic provenance: use existing bytes, assert current source identity without rebuilding.
+  page=t/'page'; shutil.copytree(R/'priv/call',page)
+  m=json.loads((page/'manifest.json').read_text()); m['graph']['sources_sha256']=check.sources_sha(str(R))
+@@ -31,7 +31,8 @@
+  prov={'schema':'mjolnir-call-artifact/1','mjolnir':{'rev':'0'*40,'tree':'0'*40,'sources_sha256':'not-the-source'},'moq':{'pin':'wrong','bun_lock_sha256':'wrong'},'tools':{'node':{'version':'wrong','binary_sha256':'wrong'}},'install':{'tree':'recorded-unpinned'},'page':{'build_id':m['build_id'],'manifest_sha256':sha(page/'manifest.json')},'archive':{'name':tar.name,'sha256':sha(tar),'size':tar.stat().st_size}}
+  (art/'provenance.json').write_text(json.dumps(prov)); (art/'SHA256SUMS').write_text(sha(tar)+'  '+tar.name+'\n'+sha(art/'provenance.json')+'  provenance.json\n')
+  dest=t/'staged'
+- p=subprocess.run(['python3',str(R/'clients/call-crypto/scripts/artifact.py'),'stage',str(art),str(dest)],capture_output=True,text=True,timeout=20)
+- print('fabricated source/tool/install provenance stage rc',p.returncode,p.stdout.strip()); assert p.returncode==0
++ # receipt copy: the repaired CLI; strongest case, the caller is handed the FABRICATED provenance's own digest
++ p=subprocess.run(['python3',str(R/'clients/call-crypto/scripts/artifact.py'),'stage',str(art),str(dest),'--expect-provenance-sha256',sha(art/'provenance.json'),'--repo',str(R)],capture_output=True,text=True,timeout=20)
++ print('fabricated source/tool/install provenance stage rc',p.returncode,(p.stdout+p.stderr).strip())  # receipt copy: report
+  p=subprocess.run(['python3',str(R/'clients/call-crypto/scripts/check-page.py'),str(dest),'--repo',str(R),'--require'],capture_output=True,text=True,timeout=20)
+- print('fabricated provenance subsequent check rc',p.returncode,(p.stdout+p.stderr).strip()); assert p.returncode==0
++ print('fabricated provenance subsequent check rc',p.returncode,(p.stdout+p.stderr).strip())  # receipt copy: report

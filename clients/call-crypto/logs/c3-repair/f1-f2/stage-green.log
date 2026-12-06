@@ -1,0 +1,221 @@
+# ARTIFACT_DIR=<scratch>/f3/art REPO=<repo> python3 -m unittest -v clients/call-crypto/scripts/test_artifact.py
+test_deterministic_and_link_refusing (clients.call-crypto.scripts.test_artifact.Pack.test_deterministic_and_link_refusing) ... <repo>/clients/call-crypto/scripts/test_artifact.py:299: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmpgj1j5le9/p/index.html' mode='w' encoding='utf-8'>
+  open(os.path.join(d, "index.html"), "w").write("x")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:300: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmpgj1j5le9/p/assets/b/a.js' mode='w' encoding='utf-8'>
+  open(os.path.join(d, "assets", "b", "a.js"), "w").write("y")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:305: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmpgj1j5le9/a.tar'>
+  self.assertEqual(open(a, "rb").read(), open(b, "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:305: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmpgj1j5le9/b.tar'>
+  self.assertEqual(open(a, "rb").read(), open(b, "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_absolute_member (clients.call-crypto.scripts.test_artifact.Stage.test_absolute_member) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmpmh7t3nxm/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:45: ResourceWarning: unclosed file <_io.BufferedReader name='<scratch>/f3/art/provenance.json'>
+  self.expect = sha(open(os.path.join(SRC, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmpmh7t3nxm/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmpmh7t3nxm/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_device_member (clients.call-crypto.scripts.test_artifact.Stage.test_device_member) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmpeasmsd60/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmpeasmsd60/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmpeasmsd60/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_duplicate_member (clients.call-crypto.scripts.test_artifact.Stage.test_duplicate_member) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmputsir6nu/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmputsir6nu/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmputsir6nu/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_each_pin_refused (clients.call-crypto.scripts.test_artifact.Stage.test_each_pin_refused) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmptp4c2hg9/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:235: ResourceWarning: unclosed file <_io.TextIOWrapper name='<scratch>/f3/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(SRC, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmptp4c2hg9/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmptp4c2hg9/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:53: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmptp4c2hg9/art/provenance.json'>
+  return sha(open(os.path.join(self.art, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_existing_destination_refused (clients.call-crypto.scripts.test_artifact.Stage.test_existing_destination_refused) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmp90d9z8mv/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_good_artifact_stages_and_passes_the_release_check (clients.call-crypto.scripts.test_artifact.Stage.test_good_artifact_stages_and_passes_the_release_check) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmps9ytnd7h/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_hardlink_member (clients.call-crypto.scripts.test_artifact.Stage.test_hardlink_member) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmptu93v4e6/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmptu93v4e6/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmptu93v4e6/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_missing_expectation_refused (clients.call-crypto.scripts.test_artifact.Stage.test_missing_expectation_refused) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmp6_nd4f11/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_missing_sums_entry (clients.call-crypto.scripts.test_artifact.Stage.test_missing_sums_entry) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmp_et2d3hg/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:121: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmp_et2d3hg/art/SHA256SUMS' mode='w' encoding='utf-8'>
+  open(os.path.join(self.art, "SHA256SUMS"), "w").write("")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_provenance_symlink_refused (clients.call-crypto.scripts.test_artifact.Stage.test_provenance_symlink_refused) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmp6verv7m1/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_r3_probe_changed_asset_with_matching_manifest_entry_and_provenance (clients.call-crypto.scripts.test_artifact.Stage.test_r3_probe_changed_asset_with_matching_manifest_entry_and_provenance)
+Review R3 probe: change index.js, recompute its manifest size/sha256, keep build id and ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmpnl2wqtal/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmpnl2wqtal/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmpnl2wqtal/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:53: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmpnl2wqtal/art/provenance.json'>
+  return sha(open(os.path.join(self.art, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_recorded_unpinned_refused (clients.call-crypto.scripts.test_artifact.Stage.test_recorded_unpinned_refused) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmp1gwsr9r3/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmp1gwsr9r3/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmp1gwsr9r3/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:53: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmp1gwsr9r3/art/provenance.json'>
+  return sha(open(os.path.join(self.art, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_resummed_valid_looking_provenance_refused_against_the_original_digest (clients.call-crypto.scripts.test_artifact.Stage.test_resummed_valid_looking_provenance_refused_against_the_original_digest) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmp_ijdgkb6/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmp_ijdgkb6/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmp_ijdgkb6/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_review_probe_relabelled_old_page_refused (clients.call-crypto.scripts.test_artifact.Stage.test_review_probe_relabelled_old_page_refused)
+Review 47dd4bcc probe.py, synthetic: zero rev/tree, wrong moq/lock/node and ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmp37gdtm49/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmp37gdtm49/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmp37gdtm49/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:53: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmp37gdtm49/art/provenance.json'>
+  return sha(open(os.path.join(self.art, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_substituted_asset_with_resummed_archive (clients.call-crypto.scripts.test_artifact.Stage.test_substituted_asset_with_resummed_archive) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmpoxl7fvt5/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmpoxl7fvt5/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmpoxl7fvt5/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:53: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmpoxl7fvt5/art/provenance.json'>
+  return sha(open(os.path.join(self.art, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_substituted_manifest_with_resummed_archive (clients.call-crypto.scripts.test_artifact.Stage.test_substituted_manifest_with_resummed_archive) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmpki7xmw31/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmpki7xmw31/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmpki7xmw31/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_symlink_member (clients.call-crypto.scripts.test_artifact.Stage.test_symlink_member) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmpp5to_pc1/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmpp5to_pc1/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmpp5to_pc1/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_symlinked_destination_parent_refused (clients.call-crypto.scripts.test_artifact.Stage.test_symlinked_destination_parent_refused) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmppdm3yn78/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_tampered_archive_byte (clients.call-crypto.scripts.test_artifact.Stage.test_tampered_archive_byte) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmp4orcsumc/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:110: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmp4orcsumc/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  b = bytearray(open(self.tar, "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:112: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmp4orcsumc/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  open(self.tar, "wb").write(b)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_tampered_provenance (clients.call-crypto.scripts.test_artifact.Stage.test_tampered_provenance) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmp848tc1hw/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:117: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmp848tc1hw/art/provenance.json' mode='a' encoding='utf-8'>
+  open(p, "a").write(" ")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_traversal_member (clients.call-crypto.scripts.test_artifact.Stage.test_traversal_member) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmpa9tu1m6m/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='<tmp>/tmpa9tu1m6m/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<repo>/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='<tmp>/tmpa9tu1m6m/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_wrong_expectation_refused (clients.call-crypto.scripts.test_artifact.Stage.test_wrong_expectation_refused) ... <repo>/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='<tmp>/tmpa7sgpeb3/art/provenance.json' mode='r' encoding='utf-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+
+----------------------------------------------------------------------
+Ran 23 tests in 1.335s
+
+OK
+rc=0

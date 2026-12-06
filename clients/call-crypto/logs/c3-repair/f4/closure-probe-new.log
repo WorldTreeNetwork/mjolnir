@@ -1,0 +1,8 @@
+# new closure.mjs (working tree), HEAD fixture; MOQ_ROOT=<scratch>/moqws/moq node <repo>/clients/call-crypto/logs/c3-repair/f4/closure-probe-report.mjs
+control []
+computed worker ["app-2.js: Worker argument refused (literal, computed or unbound URL)","hosted capture-worker.js: loaded at [], pinned exactly one Worker site"]
+absolute extensionless worker ["app-2.js: Worker argument refused (literal, computed or unbound URL)","hosted capture-worker.js: loaded at [], pinned exactly one Worker site"]
+computed worklet ["app-2.js: addModule argument refused (literal, computed or unbound URL)","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site"]
+absolute extensionless worklet ["app-2.js: addModule argument refused (literal, computed or unbound URL)","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site"]
+wrong hosted base ["app-2.js: hosted capture-worker.js new URL is not inside its factory with the factory's own base","app-2.js: Worker argument calls W, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","not reachable from the shell: capture-worker.js"]
+rc=0

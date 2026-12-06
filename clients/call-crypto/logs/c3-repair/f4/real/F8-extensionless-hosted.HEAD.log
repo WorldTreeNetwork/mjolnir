@@ -1,0 +1,4 @@
+# F8-extensionless-hosted through HEAD 3dd984ed closure.mjs (same mutated raw dir)
+finalize: graph not closed:
+  not reachable from the shell: render-worklet.js
+rc=1

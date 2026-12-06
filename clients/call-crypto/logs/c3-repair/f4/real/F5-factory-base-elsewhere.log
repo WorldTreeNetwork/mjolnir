@@ -1,0 +1,7 @@
+# F5-factory-base-elsewhere: node page/finalize.mjs <raw:F5-factory-base-elsewhere> <out> --pin 4a6f5224… --lock-sha 57106f14… --sources-sha c3db4fedcb969f1ebcb50f660d38706a41314b7fc705eac8536eb7fd57f90dd1 --pin-root <scratch>/moqws/moq
+finalize: graph not closed:
+  app-BD_gS9z9.js: hosted capture-worker.js new URL is not inside its factory with the factory's own base
+  app-BD_gS9z9.js: Worker argument calls $M, not a hosted factory of this chunk
+  hosted capture-worker.js: loaded at [], pinned exactly one Worker site
+  not reachable from the shell: capture-worker.js
+rc=1

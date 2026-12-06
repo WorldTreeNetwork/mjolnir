@@ -1,0 +1,5 @@
+# F7-swapped-worklet-factory: node page/finalize.mjs <raw:F7-swapped-worklet-factory> <out> --pin 4a6f5224… --lock-sha 57106f14… --sources-sha c3db4fedcb969f1ebcb50f660d38706a41314b7fc705eac8536eb7fd57f90dd1 --pin-root <scratch>/moqws/moq
+finalize: graph not closed:
+  hosted capture-worklet.js: loaded at [addModule@app-BD_gS9z9.js, addModule@app-BD_gS9z9.js], pinned exactly one addModule site
+  hosted render-worklet.js: loaded at [], pinned exactly one addModule site
+rc=1

@@ -1,0 +1,3 @@
+# F0-control: node page/finalize.mjs <raw:F0-control> <out> --pin 4a6f5224… --lock-sha 57106f14… --sources-sha c3db4fedcb969f1ebcb50f660d38706a41314b7fc705eac8536eb7fd57f90dd1 --pin-root <scratch>/moqws/moq
+finalize: build 0cf22836cd2b89820a5e, 18 assets, 17 packages -> <scratch>/f4/m/F0-control.out
+rc=0

@@ -1,0 +1,10 @@
+# bash red-pre-repair-producer.sh <repo> <scratch>/f3/red  (MOQ_GIT/BUN_ZIP/PRODUCER_CACHE as for the producer)
+# PATH=<wrapper>:$PATH NODE_OPTIONS='--require <inject.cjs>' bash <clone@3dd984ed>/clients/call-crypto/scripts/produce-artifact.sh <out>
+produce-artifact: frozen install (isolated HOME/cache/TMPDIR, --ignore-scripts)
+produce-artifact: build
+produce-artifact: OK build fac33f223f1a29a0e9ba -> <scratch>/f3/red/out (1218560 bytes)
+produce rc=0
+same-version wrapper executed: yes, 9 invocations
+NODE_OPTIONS injection reached node: yes (8 processes)
+working-copy helpers executed: tree-receipt tree-receipt artifact.py 
+rc=0

@@ -1,0 +1,5 @@
+# F6-literal-base-at-call: node page/finalize.mjs <raw:F6-literal-base-at-call> <out> --pin 4a6f5224… --lock-sha 57106f14… --sources-sha c3db4fedcb969f1ebcb50f660d38706a41314b7fc705eac8536eb7fd57f90dd1 --pin-root <scratch>/moqws/moq
+finalize: graph not closed:
+  app-BD_gS9z9.js: Worker factory base is not a reference (literal or computed base refused)
+  hosted capture-worker.js: loaded at [], pinned exactly one Worker site
+rc=1
