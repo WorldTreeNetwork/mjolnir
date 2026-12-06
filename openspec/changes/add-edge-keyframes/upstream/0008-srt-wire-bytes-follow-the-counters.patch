@@ -29,7 +29,7 @@ diff --git a/rs/moq-srt/src/server.rs b/rs/moq-srt/src/server.rs
  		}
  
  		// Wait for a report that has seen every data packet. A tracker holds it, or a later one,
-@@ -892,9 +897,12 @@
+@@ -892,9 +897,15 @@
  		})
  		.await
  		.expect("the sender never reported its data");
@@ -41,11 +41,14 @@ diff --git a/rs/moq-srt/src/server.rs b/rs/moq-srt/src/server.rs
 +		// data packet is the payload plus the 16 byte SRT header.
 +		assert_eq!(report.tx_unique_data, MESSAGES);
 +		assert_eq!(report.tx_data, report.tx_unique_data + report.tx_retransmit_data);
-+		assert_eq!(srt_bytes(report.tx_bytes, report.tx_data), report.tx_data * (PAYLOAD + 16));
++		assert_eq!(
++			srt_bytes(report.tx_bytes, report.tx_data),
++			report.tx_data * (PAYLOAD + 16)
++		);
  		// The receiver counts the same packets on its own.
  		let report = kio::clock::timeout(Duration::from_secs(10), async {
  			loop {
-@@ -906,7 +914,25 @@
+@@ -906,7 +917,25 @@
  		})
  		.await
  		.expect("the receiver never reported its data");
@@ -58,24 +61,25 @@ diff --git a/rs/moq-srt/src/server.rs b/rs/moq-srt/src/server.rs
 +		// payloads were delivered. Those payloads are the reads above. Each counted
 +		// DATA packet is the payload plus the 16 byte SRT header.
 +		assert_eq!(report.rx_decrypt_errors, 0);
-+		assert_eq!(srt_bytes(report.rx_bytes, report.rx_data), report.rx_data * (PAYLOAD + 16));
++		assert_eq!(
++			srt_bytes(report.rx_bytes, report.rx_data),
++			report.rx_data * (PAYLOAD + 16)
++		);
 +
 +		// Sink::close finishes the sender. Dropping the socket is not that finish.
 +		sender.close().await.expect("the sender did not finish");
 +		let extra = kio::clock::timeout(Duration::from_secs(3), receiver.next())
 +			.await
 +			.expect("the receiver did not end within the deadline");
-+		assert!(
-+			extra.is_none(),
-+			"a finished sender delivered another payload"
-+		);
++		assert!(extra.is_none(), "a finished sender delivered another payload");
  
  		drop((sender, receiver));
  		for task in tracking {
-@@ -922,6 +948,71 @@
+@@ -920,6 +949,70 @@
+ 		assert!(received.received_bytes() >= MESSAGES * (PAYLOAD + 16));
+ 		// The receiver answers with control packets alone.
  		assert!(sent.received_bytes() < sent.sent_bytes());
- 	}
- 
++	}
 +
 +	/// Fixed-size payload whose first eight bytes are the sequence and whose tail
 +	/// depends on that sequence, so a prefix match cannot hide a later-byte change.
@@ -139,8 +143,6 @@ diff --git a/rs/moq-srt/src/server.rs b/rs/moq-srt/src/server.rs
 +		let last = payloads[20].len() - 1;
 +		payloads[20][last] ^= 0xff;
 +		assert!(expect_sequence(&payloads).is_err());
-+	}
-+
+ 	}
+ 
  	/// One muxer frame of `payload` bytes at `micros` of media time.
- 	fn frame(micros: u64, payload: &[u8]) -> Frame {
- 		Frame {

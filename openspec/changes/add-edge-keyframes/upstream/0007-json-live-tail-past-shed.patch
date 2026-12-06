@@ -1,11 +1,13 @@
 diff --git a/js/net/src/group.ts b/js/net/src/group.ts
 --- a/js/net/src/group.ts
 +++ b/js/net/src/group.ts
-@@ -27,7 +27,9 @@
+@@ -25,9 +25,11 @@
+ } from "./frame.ts";
+ import { timestampObjectId } from "./ietf/object.ts";
  import {
++	checkTailBytes,
  	type Expiry,
  	type GroupRecover,
-+	checkTailBytes,
  	hooks,
 +	PRODUCTION_TAIL_BYTES,
  	type ReadGroupFrame,
@@ -104,32 +106,38 @@ diff --git a/js/net/src/internal.ts b/js/net/src/internal.ts
  	/** Read a payload chunk, releasing its wait when the output stream closes. */
  	readFrameChunk: (frame: FrameConsumer, closed: Promise<void>) => Promise<Uint8Array | undefined>;
  	/**
-@@ -2066,6 +2091,12 @@
+@@ -2065,6 +2090,12 @@
+ 	},
  	succeedGroup: () => {
  		throw new Error("group.ts not loaded");
- 	},
++	},
 +	stampGroupTail: () => {
 +		throw new Error("group.ts not loaded");
 +	},
 +	bindTrackTail: () => {
 +		throw new Error("track.ts not loaded");
-+	},
+ 	},
  	holdGroup: () => {
  		throw new Error("group.ts not loaded");
- 	},
 diff --git a/js/net/src/track.ts b/js/net/src/track.ts
 --- a/js/net/src/track.ts
 +++ b/js/net/src/track.ts
-@@ -35,7 +35,9 @@
- 	groupBounds,
- 	type Held,
- 	type Hole,
+@@ -25,6 +25,7 @@
+ import {
+ 	type Ask,
+ 	type Coverage,
 +	checkTailBytes,
- 	hooks,
+ 	cutRun,
+ 	type Dispositions,
+ 	type DropRun,
+@@ -42,6 +43,7 @@
+ 	type Land,
+ 	NO_MAX_DELAY,
+ 	type Opening,
 +	PRODUCTION_TAIL_BYTES,
- 	insertDrop,
- 	insertDrops,
- 	insertRun,
+ 	type Recv,
+ 	type ResumeSource,
+ 	type Run,
 @@ -1574,6 +1576,8 @@
  	// A metadata copy, whose groups hold each frame's header alone: a broadcast entry apart from
  	// the payload copy, which no payload reader is ever handed. Fixed before any group.
@@ -161,16 +169,15 @@ diff --git a/js/net/src/track.ts b/js/net/src/track.ts
 diff --git a/js/json/src/stream/stream.test.ts b/js/json/src/stream/stream.test.ts
 --- a/js/json/src/stream/stream.test.ts
 +++ b/js/json/src/stream/stream.test.ts
-@@ -1,7 +1,8 @@
+@@ -1,6 +1,7 @@
  import { beforeEach, expect, spyOn, test } from "bun:test";
 -import { StreamCode, Time, Track } from "@moq/net";
 +import { Group, StreamCode, Time, Track } from "@moq/net";
  import * as z from "zod/mini";
- import { key, resetKeys } from "../key.test-util.ts";
 +import { bindTrackTail, hooks } from "../../../net/src/internal.ts";
+ import { key, resetKeys } from "../key.test-util.ts";
  import { Consumer, Producer, Rolled } from "./index.ts";
  
- beforeEach(resetKeys);
 @@ -238,15 +239,25 @@
  		expect(records.at(-1)).toBe(8999);
  	});
@@ -200,7 +207,7 @@ diff --git a/js/json/src/stream/stream.test.ts b/js/json/src/stream/stream.test.
  		}
  		await expect(slow.next()).rejects.toMatchObject({ code: StreamCode.Evicted });
  		const late = new Consumer<Rec>({ track: track.subscribe() });
-@@ -256,6 +267,131 @@
+@@ -256,6 +267,130 @@
  	});
  }
  
@@ -311,7 +318,7 @@ diff --git a/js/json/src/stream/stream.test.ts b/js/json/src/stream/stream.test.
 +	const wide = held();
 +	const wideNext = new Group.Producer(0n);
 +	hooks.succeedGroup(wideNext, wide.failed);
-+	expect((await wide.reader.readFrame()).payload.byteLength).toBe(800);
++	expect((await wide.reader.readFrame())?.payload.byteLength).toBe(800);
 +	wide.release();
 +
 +	const narrow = held();
@@ -324,10 +331,9 @@ diff --git a/js/json/src/stream/stream.test.ts b/js/json/src/stream/stream.test.
 +	const again = held();
 +	const againNext = new Group.Producer(0n);
 +	hooks.succeedGroup(againNext, again.failed);
-+	expect((await again.reader.readFrame()).payload.byteLength).toBe(800);
++	expect((await again.reader.readFrame())?.payload.byteLength).toBe(800);
 +	again.release();
 +});
-+
 +
  // Mirrors the Rust `stream::Finished` doctest: the log `finish` returns takes no record, at
  // compile time and at run time.
