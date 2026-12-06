@@ -1,0 +1,157 @@
+Review target: 6c2c5b80; baseline review: 14668f1f
+Existing native/target; each test/compile/probe subprocess bounded to 60 seconds.
+
+REPRODUCIBLE PROBE GENERATOR (run from repo root after focused tests)
+from pathlib import Path
+import subprocess,json
+old=Path('openspec/changes/add-call-e2ee/reviews/2026-12-06-c3-gateway-41f27f46-evidence.txt').read_text().split('SOURCE\n')[1].split('\nOUTPUT')[0]
+cases=[]
+for shape in ['[route]','[[route]]']:
+ for tls in ['', 'require_tls = false', 'require_tls = true', 'require_tls = "true"']:
+  for prefix in ['', ' ', '\t', '\n', '\r', '\u00a0', '\u2003']:
+   text=shape+'\napex = "example.org"\nsubdomain = "call"\nbackend = '+json.dumps(prefix+'unix:/tmp/call.sock')+'\n'+tls+'\n'
+   cases.append((text,shape=='[[route]]' and tls=='require_tls = true' and prefix==''))
+extra='\n let cases = [\n'+''.join('(r###"'+s+'"###,'+str(ok).lower()+'),\n' for s,ok in cases)+'];\n'
+extra+='''
+ let mut checks=0;
+ for (contents, expected) in cases {
+  std::fs::write(&base,BASE).unwrap();
+  std::fs::write(dir.join("gateway.d/test.toml"),contents).unwrap();
+  assert_eq!(load(&base).is_ok(),expected,"dropin {contents}"); checks+=1;
+  std::fs::remove_file(dir.join("gateway.d/test.toml")).unwrap();
+  std::fs::write(&base,format!("{BASE}{contents}")).unwrap();
+  assert_eq!(load(&base).is_ok(),expected,"base {contents}"); checks+=1;
+ }
+ println!("Matrix: {checks} production load assertions passed (base and dropin; table/array; TLS missing/false/true/string; canonical/space/tab/LF/CR/NBSP/EM SPACE)");
+ std::fs::write(&base,BASE).unwrap();
+ for contents in [
+  "# backend = \\"unix:/tmp/call.sock\\"\\n# require_tls = true\\n[[route]]\\nbackend = 12\\n",
+  "[unrelated]\\nbackend = \\"unix:/tmp/call.sock\\"\\nrequire_tls = true\\n[[route]]\\nbackend = 12\\n",
+  "[route]\\nbackend = 12\\nnote = \\"unix: require_tls\\"\\n",
+ ] {
+  std::fs::write(dir.join("gateway.d/test.toml"),contents).unwrap();
+  assert_eq!(load(&base).unwrap().routes.len(),0,"false intent: {contents}");
+ }
+ println!("Comments, unrelated table and unrelated route string: 3 passed");
+'''
+# Fix Python literal escapes for Rust string quoting.
+extra=extra.replace('\\\\"','\\"')
+source=old.replace(' std::fs::remove_dir_all(dir).unwrap();',extra+' std::fs::remove_dir_all(dir).unwrap();')
+Path('/tmp/gateway-review6.rs').write_text(source)
+rlib=next(Path('native/target/debug/deps').glob('libmjolnir_gateway*.rlib'))
+p=subprocess.run(['rustc','--edition=2021','/tmp/gateway-review6.rs','--extern','mjolnir_gateway='+str(rlib),'-L','dependency=native/target/debug/deps','-o','/tmp/gateway-review6'],capture_output=True,text=True,timeout=60)
+print(p.stderr)
+p.check_returncode()
+p=subprocess.run(['/tmp/gateway-review6'],capture_output=True,text=True,timeout=60)
+Path('/tmp/gateway-review6-output.txt').write_text(p.stdout+p.stderr)
+print(p.stdout+p.stderr)
+p.check_returncode()
+
+PROBE OUTPUT
+old dot: accepted=false
+old root: accepted=false
+old overlong: accepted=false
+100 bytes: accepted=true
+101 bytes: accepted=false
+UTF8 100: accepted=true
+UTF8 101: accepted=false
+old bad TCP reverse=false: accepted=false
+old bad TCP reverse=true: accepted=false
+old bad alias reverse=false: accepted=false
+old bad alias reverse=true: accepted=false
+old wrong-type dropin: Err(Invalid("gateway drop-in /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/gateway-recheck41-86266/gateway.d/test.toml declares a unix or require_tls route that failed schema checks: invalid type: string \"true\", expected a boolean\nin `route.require_tls`\n"))
+old wrong-type base: Err(TomlParse("TOML parse error at line 8, column 15\n  |\n8 | require_tls = \"true\"\n  |               ^^^^^^\ninvalid type: string \"true\", expected a boolean\n"))
+missing fields dropin: Err(Invalid("gateway drop-in /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/gateway-recheck41-86266/gateway.d/test.toml declares a unix or require_tls route that failed schema checks: missing field `apex`\nin `route`\n"))
+missing fields base: Err(TomlParse("TOML parse error at line 4, column 1\n  |\n4 | [[route]]\n  | ^^^^^^^^^\nmissing field `apex`\n"))
+numeric backend TLS dropin: Err(Invalid("gateway drop-in /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/gateway-recheck41-86266/gateway.d/test.toml declares a unix or require_tls route that failed schema checks: invalid type: integer `12`, expected a string\nin `route.backend`\n"))
+numeric backend TLS base: Err(TomlParse("TOML parse error at line 5, column 11\n  |\n5 | backend = 12\n  |           ^^\ninvalid type: integer `12`, expected a string\n"))
+single route table dropin: Err(Invalid("gateway drop-in /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/gateway-recheck41-86266/gateway.d/test.toml declares a unix or require_tls route that failed schema checks: invalid type: map, expected a sequence\nin `route`\n"))
+single route table base: Err(TomlParse("TOML parse error at line 4, column 1\n  |\n4 | [route]\n  | ^^^^^^^\ninvalid type: map, expected a sequence\n"))
+leading whitespace omitted TLS dropin: Err(Invalid("unix route example.org/call: unix backend must not have surrounding whitespace"))
+leading whitespace omitted TLS base: Err(Invalid("unix route example.org/call: unix backend must not have surrounding whitespace"))
+leading whitespace false TLS dropin: Err(Invalid("unix route example.org/call: unix backend must not have surrounding whitespace"))
+leading whitespace false TLS base: Err(Invalid("unix route example.org/call: unix backend must not have surrounding whitespace"))
+ordinary TCP missing fields dropin: Ok(0)
+ordinary TCP missing fields base: Err(TomlParse("TOML parse error at line 5, column 11\n  |\n5 | backend = 12\n  |           ^^\ninvalid type: integer `12`, expected a string\n"))
+Matrix: 112 production load assertions passed (base and dropin; table/array; TLS missing/false/true/string; canonical/space/tab/LF/CR/NBSP/EM SPACE)
+Comments, unrelated table and unrelated route string: 3 passed
+
+CONFIG TEST RECEIPT
+
+running 56 tests
+test config::tests::alias_prewarm_targets_include_aliases_and_route_fallbacks ... ok
+test config::tests::cert_host_covers_exact_and_single_label_wildcard ... ok
+test config::tests::dropin_cannot_inject_apex_cert_or_server_settings ... ok
+test config::tests::dropin_generated_route_shadows_base_alias ... ok
+test config::tests::dropin_malformed_is_skipped_not_fatal ... ok
+test config::tests::dropin_merges_routes_and_aliases ... ok
+test config::tests::dropin_missing_directory_is_noop ... ok
+test config::tests::dropin_non_toml_files_ignored ... ok
+test config::tests::dropin_sorted_deterministic_order ... ok
+test config::tests::env_fallback_default_apex_is_vm_worldtree_network ... ok
+test config::tests::failed_unix_reload_does_not_replace_a_good_table ... ok
+test config::tests::ipv6_backend_parses ... ok
+test config::tests::malformed_table_and_whitespace_cannot_hide_protected_dropin_intent ... ok
+test config::tests::ordinary_tcp_dropin_schema_and_comments_still_skip ... ok
+test config::tests::quic_only_listener_requires_credentials_and_protects_metrics ... ok
+test config::tests::require_tls_on_tcp_backend_is_rejected ... ok
+test config::tests::san_derivation_drops_names_covered_by_byo_cert ... ok
+test config::tests::san_derivation_includes_alias_under_none_apex ... ok
+test config::tests::san_derivation_iroh_mode_wildcard_plus_apex ... ok
+test config::tests::san_derivation_mixed_apexes ... ok
+test config::tests::san_derivation_none_mode_apex_plus_routes_no_wildcard ... ok
+test config::tests::san_derivation_parked_mode_wildcard_plus_apex ... ok
+test config::tests::sites_root_defaults_to_the_elixir_side_location ... ok
+test config::tests::sites_root_is_overridable ... ok
+test config::tests::tcp_routes_stay_optional_and_skippable ... ok
+test config::tests::toml_acme_enabled_without_email_fatal ... ok
+test config::tests::toml_alias_bad_node_skipped ... ok
+test config::tests::toml_alias_orphan_apex_skipped ... ok
+test config::tests::toml_alias_parsed_and_normalized ... ok
+test config::tests::toml_alias_shadowed_by_route_retained_as_fallback ... ok
+test config::tests::toml_apex_route_empty_subdomain_accepted ... ok
+test config::tests::toml_bad_backend_warn ... ok
+test config::tests::toml_bad_fallthrough_fatal ... ok
+test config::tests::toml_case_normalized_on_load ... ok
+test config::tests::toml_cert_bad_host_skipped ... ok
+test config::tests::toml_cert_duplicate_host_skipped ... ok
+test config::tests::toml_cert_empty_paths_skipped ... ok
+test config::tests::toml_cert_parsed_and_host_lowercased ... ok
+test config::tests::toml_duplicate_apex_warn ... ok
+test config::tests::toml_duplicate_route_warn ... ok
+test config::tests::toml_empty_apex_list_fatal ... ok
+test config::tests::toml_full_valid ... ok
+test config::tests::toml_minimal_valid ... ok
+test config::tests::toml_non_ascii_apex_fatal ... ok
+test config::tests::toml_orphan_apex_warn ... ok
+test config::tests::toml_parked_fallthrough_parses ... ok
+test config::tests::toml_parse_error_fatal ... ok
+test config::tests::toml_route_non_empty_invalid_subdomain_skipped ... ok
+test config::tests::toml_tls_listener_without_cert_source_fatal ... ok
+test config::tests::toml_unshadowed_route_has_no_fallback ... ok
+test config::tests::toml_wildcard_apex_fatal ... ok
+test config::tests::unix_dropin_schema_error_cannot_install_a_replacement ... ok
+test config::tests::unix_key_conflict_is_fatal_before_legacy_skips ... ok
+test config::tests::unix_orphan_duplicate_and_alias_are_fatal ... ok
+test config::tests::unix_path_rejects_noncanonical_spelling_and_limits_bytes ... ok
+test config::tests::unix_route_requires_explicit_tls_and_absolute_path ... ok
+
+test result: ok. 56 passed; 0 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.04s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.66s
+     Running unittests src/lib.rs (target/debug/deps/mjolnir_gateway-9fdb16699bc0e889)
+
+INGRESS TEST RECEIPT
+
+running 6 tests
+test gateway_ingress_tests::acme_on_call_host_does_not_dial_or_redirect ... ok
+test gateway_ingress_tests::plain_unix_route_never_dials_even_with_pipelined_bytes ... ok
+test gateway_ingress_tests::tls_match_copies_pipelined_bytes_on_one_unix_connection ... ok
+test gateway_ingress_tests::tls_sni_mismatch_and_missing_sni_do_not_dial ... ok
+test gateway_ingress_tests::unix_connect_timeout_is_the_configured_bound ... ok
+test gateway_ingress_tests::unix_dial_failures_are_fixed_502_without_fallback ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 56 filtered out; finished in 1.71s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+     Running unittests src/main.rs (target/debug/deps/mjolnir_gateway-3672cd041b823e58)
