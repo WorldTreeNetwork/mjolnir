@@ -1,0 +1,4 @@
+produce-artifact: sources: mjolnir decfe4769b4e38f4f2f3e0ed23ce91938f2c1c60, moq 4a6f522483168ace392718d68b58a402533c897d
+produce-artifact: frozen install (isolated HOME/cache/TMPDIR, --ignore-scripts)
+produce-artifact: build
+produce-artifact: OK build 17324fb05023bb932012 -> <scratch>/art/a2 (1218560 bytes)

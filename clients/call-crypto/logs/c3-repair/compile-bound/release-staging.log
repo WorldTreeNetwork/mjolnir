@@ -1,0 +1,10 @@
+test_good_artifact_is_staged_before_compile (scripts.test_build_release_call_page.BuildReleaseCallPage.test_good_artifact_is_staged_before_compile) ... ok
+test_missing_artifact_dir_refused_before_compile (scripts.test_build_release_call_page.BuildReleaseCallPage.test_missing_artifact_dir_refused_before_compile) ... ok
+test_no_artifact_removes_leftover_page_and_embeds_nothing (scripts.test_build_release_call_page.BuildReleaseCallPage.test_no_artifact_removes_leftover_page_and_embeds_nothing) ... ok
+test_stale_artifact_refused_before_compile (scripts.test_build_release_call_page.BuildReleaseCallPage.test_stale_artifact_refused_before_compile) ... ok
+test_tampered_artifact_refused_before_compile (scripts.test_build_release_call_page.BuildReleaseCallPage.test_tampered_artifact_refused_before_compile) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 5.451s
+
+OK
