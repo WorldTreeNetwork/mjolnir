@@ -43,8 +43,28 @@ defmodule Mjolnir.API.CallOriginPlug do
 
     cond do
       origin != nil and request_origin(conn) == origin -> serve(conn)
+      configured_call_host?(conn) -> deny(conn)
       call_path?(conn.request_path) -> deny(conn)
       true -> conn
+    end
+  end
+
+  # An invalid request origin must not turn the call host into an API host.
+  # Parse configuration independently of ingress validity so a bad ingress setting
+  # cannot make requests for an otherwise valid configured call host fall through.
+  defp configured_call_host?(conn) do
+    case CallPage.parse_origin(Application.get_env(:mjolnir, :call_origin)) do
+      {_, host, _} ->
+        String.downcase(conn.host || "") == host or
+          Enum.any?(get_req_header(conn, "host"), fn raw ->
+            case CallPage.parse_authority(raw) do
+              {:ok, ^host, _} -> true
+              _ -> false
+            end
+          end)
+
+      _ ->
+        false
     end
   end
 

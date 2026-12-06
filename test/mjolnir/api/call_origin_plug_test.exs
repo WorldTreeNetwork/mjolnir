@@ -315,6 +315,18 @@ defmodule Mjolnir.API.CallOriginPlugTest do
     assert denied?(req(:get, "/call", @call_host))
   end
 
+  test "call-host origin mismatches never fall through to control-plane routes" do
+    for path <- ["/api/vms", "/auth", "/term", "/unrelated"] do
+      assert denied?(req(:get, path, @call_host, [], proto: "http"))
+      assert denied?(req(:get, path, "#{@call_host}:4443"))
+      assert denied?(req(:get, path, @call_host, [], proto: nil))
+      assert denied?(req(:get, path, @call_host, [{"x-forwarded-proto", "https"}]))
+    end
+
+    Application.put_env(:mjolnir, :call_ingress_peers, "not-an-ip")
+    assert denied?(req(:get, "/api/vms", @call_host))
+  end
+
   test "scheme comes only from a configured ingress peer's single X-Forwarded-Proto" do
     # Untrusted peer (e.g. a guest on 10.200.0.x) claiming https is still plain http.
     assert denied?(req(:get, "/call", @call_host, [], peer: {10, 200, 0, 7}))

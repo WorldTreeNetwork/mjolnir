@@ -1,3 +1,11 @@
+> **Not ready for gateway-backed activation (review 7751cdb2).** The current
+> gateway rewrites X-Forwarded-Proto only on the first HTTP request, then tunnels
+> subsequent bytes. The trusted-ingress assumption below is not established for
+> keep-alive or pipelined requests. Do not enable this arrangement until a
+> request-complete transport boundary is implemented and reviewed. The dedicated
+> call-host routing fence is independent and now denies mismatched origins before
+> normal API/Auth dispatch. No production route has been enabled by this work.
+
 # Call page ingress contract (add-call-e2ee C3, review R1)
 
 **Status: contract and controller enforcement only.** No gateway route, DNS record, certificate or
