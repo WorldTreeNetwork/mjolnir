@@ -1,0 +1,121 @@
+Independent local review, 2026-12-06. bun 1.3.14; verified 1379 pinned dependency files.
+Strict tsc 6.0.3: --noEmit --strict --target ES2024 --lib ES2024,DOM --module nodenext --allowImportingTsExtensions --skipLibCheck --typeRoots node_modules/@types --types node ./*.ts; exit 0.
+
+=== focused ===
+bun test v1.3.14 (0d9b296a)
+
+c5-order.pinned.test.ts:
+(pass) E1 POSITIVE CONTROL: media of one real epoch served under another real epoch's name [42.11ms]
+(pass) E1 same-secret EPOCH tamper: media of one real epoch served under another real epoch's name [636.37ms]
+(pass) E2 same-secret EPOCH tamper on the MANIFEST: the newer epoch's probe fails on the older epoch's snapshot and is barred [235.27ms]
+(pass) O0 pin property: an older group start carrying a NEWER timestamp is refused at the source track (TimestampMismatch 57) [3.13ms]
+(pass) O1 replay of REAL older media ciphertext beyond the 120 ms window: too_old, no plaintext, mark kept, not charged; later groups deliver [33.96ms]
+(pass) O2 media window on reordered AUTHENTIC groups (timescale 1000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [1288.27ms]
+(pass) O2 media window on reordered AUTHENTIC groups (timescale 90000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [1287.91ms]
+(pass) O3 zero reorder for catalog.json on reordered AUTHENTIC groups: one tick below the mark is too_old (the same reorder on media is admitted) [86.31ms]
+(pass) O4 replay of a REAL older manifest snapshot: refused (window 0), never applied, track list never rolled back [49.62ms]
+(pass) O5 DUPLICATE group (same start, same ciphertext) twice in one subscription: refused at the mirror, plaintext once, not charged [26.39ms]
+
+ 10 pass
+ 0 fail
+Ran 10 tests across 1 file. [3.88s]
+
+
+=== boundary ===
+bun test v1.3.14 (0d9b296a)
+
+boundary.test.ts:
+maxAge=default-zero, late=undefined
+(pass) late delivery maxAge=default-zero [111.27ms]
+maxAge=null, late=19999
+(pass) late delivery maxAge=null [0.70ms]
+maxAge=60000, late=19999
+(pass) late delivery maxAge=60000 [0.44ms]
+
+ 3 pass
+ 0 fail
+Ran 3 tests across 1 file. [162.00ms]
+
+
+=== timestamp ===
+bun test v1.3.14 (0d9b296a)
+
+current-timestamp.test.ts:
+(pass) O1 replay of REAL older media ciphertext beyond the 120 ms window: too_old, no plaintext, mark kept, not charged; later groups deliver [42.66ms]
+(pass) O4 replay of a REAL older manifest snapshot: refused (window 0), never applied, track list never rolled back [51.24ms]
+
+ 2 pass
+ 8 filtered out
+ 0 fail
+Ran 2 tests across 1 file. [146.00ms]
+
+
+=== retention ===
+bun test v1.3.14 (0d9b296a)
+
+retention.test.ts:
+334 |       await until(() => refused(w.events, "video").length >= 1 && (markOf(w, "video").remembered ?? 0) >= 3, "reordered groups gated");
+335 |       const tooOld = refused(w.events, "video", "too_old");
+336 |       assert.deepEqual(tooOld.map((e) => e.group), [outside], js(w.events.filter((e) => e.kind === "frame_refused")));
+337 |       assert.deepEqual(markOf(w, "video").mark, { group: top, index: 0 }, "older groups never move the mark");
+338 |       const mirror = await drainMirror(sub, () => false, 1200);
+339 |       assert.ok(!mirror.has(outside), `outside the window: never mirrored ${js([...mirror])}`);
+                   ^
+AssertionError: outside the window: never mirrored [["999879",[]],["999880",["PLAINTEXT-MARKER:video:999880:0:ts49100"]],["999999",["PLAINTEXT-MARKER:video:999999:0:ts49200","PLAINTEXT-MARKER:video:999999:1:ts49200"]],["1000000",["PLAINTEXT-MARKER:video:1000000:0:ts50000"]]]
+ generatedMessage: false,
+     actual: false,
+   expected: true,
+   operator: "==",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-review-2q7zfn1a/retention.test.ts:339:14
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [1296.34ms]
+334 |       await until(() => refused(w.events, "video").length >= 1 && (markOf(w, "video").remembered ?? 0) >= 3, "reordered groups gated");
+335 |       const tooOld = refused(w.events, "video", "too_old");
+336 |       assert.deepEqual(tooOld.map((e) => e.group), [outside], js(w.events.filter((e) => e.kind === "frame_refused")));
+337 |       assert.deepEqual(markOf(w, "video").mark, { group: top, index: 0 }, "older groups never move the mark");
+338 |       const mirror = await drainMirror(sub, () => false, 1200);
+339 |       assert.ok(!mirror.has(outside), `outside the window: never mirrored ${js([...mirror])}`);
+                   ^
+AssertionError: outside the window: never mirrored [["989199",[]],["989200",["PLAINTEXT-MARKER:video:989200:0:ts49100"]],["999999",["PLAINTEXT-MARKER:video:999999:0:ts49200","PLAINTEXT-MARKER:video:999999:1:ts49200"]],["1000000",["PLAINTEXT-MARKER:video:1000000:0:ts50000"]]]
+ generatedMessage: false,
+     actual: false,
+   expected: true,
+   operator: "==",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-review-2q7zfn1a/retention.test.ts:339:14
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [1277.62ms]
+
+ 0 pass
+ 8 filtered out
+ 2 fail
+Ran 2 tests across 1 file. [2.62s]
+
+
+=== retention-corrected ===
+bun test v1.3.14 (0d9b296a)
+
+retention.test.ts:
+(pass) O2 media window on reordered AUTHENTIC groups (timescale 1000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [1286.34ms]
+(pass) O2 media window on reordered AUTHENTIC groups (timescale 90000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [1281.83ms]
+
+ 2 pass
+ 8 filtered out
+ 0 fail
+Ran 2 tests across 1 file. [2.62s]
+
+
+=== retention-live ===
+bun test v1.3.14 (0d9b296a)
+
+retention.test.ts:
+(pass) O2 media window on reordered AUTHENTIC groups (timescale 1000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [1293.41ms]
+(pass) O2 media window on reordered AUTHENTIC groups (timescale 90000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [1286.07ms]
+
+ 2 pass
+ 8 filtered out
+ 0 fail
+Ran 2 tests across 1 file. [2.64s]

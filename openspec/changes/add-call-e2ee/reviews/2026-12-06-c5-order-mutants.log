@@ -1,0 +1,231 @@
+bun test v1.3.14 (0d9b296a)
+
+boundary.test.ts:
+maxAge=default-zero, late=undefined
+(pass) late delivery maxAge=default-zero [109.60ms]
+maxAge=null, late=19999
+(pass) late delivery maxAge=null [0.77ms]
+maxAge=60000, late=19999
+(pass) late delivery maxAge=60000 [0.61ms]
+
+ 3 pass
+ 0 fail
+Ran 3 tests across 1 file. [159.00ms]
+
+exit: 0
+bun test v1.3.14 (0d9b296a)
+
+current-timestamp.test.ts:
+(pass) O1 replay of REAL older media ciphertext beyond the 120 ms window: too_old, no plaintext, mark kept, not charged; later groups deliver [45.94ms]
+(pass) O4 replay of a REAL older manifest snapshot: refused (window 0), never applied, track list never rolled back [50.79ms]
+
+ 2 pass
+ 8 filtered out
+ 0 fail
+Ran 2 tests across 1 file. [148.00ms]
+
+exit: 0
+bun test v1.3.14 (0d9b296a)
+
+retention.test.ts:
+(pass) O2 media window on reordered AUTHENTIC groups (timescale 1000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [1299.32ms]
+(pass) O2 media window on reordered AUTHENTIC groups (timescale 90000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [1281.64ms]
+
+ 2 pass
+ 8 filtered out
+ 0 fail
+Ran 2 tests across 1 file. [2.63s]
+
+exit: 0
+M1
+bun test v1.3.14 (0d9b296a)
+
+c5-order.pinned.test.ts:
+361 |   const physVid = String(await generation.name("video"));
+362 |   w.setEdit((remote: any) => rv.edit(rc.edit(remote)));
+363 |   try {
+364 |     w.dec.announce(w.rel(epoch));
+365 |     await until(() => w.dec.trackWindow("catalog.json") !== undefined && w.dec.trackWindow("video") !== undefined, "admitted");
+366 |     assert.equal(w.dec.trackWindow("catalog.json"), 0n);
+                 ^
+AssertionError: Expected values to be strictly equal:
+
+120n !== 0n
+
+ generatedMessage: true,
+     actual: 120n,
+   expected: 0n,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/c5-order.pinned.test.ts:366:12
+      at processTicksAndRejections (native:7:39)
+(fail) O3 zero reorder for catalog.json on reordered AUTHENTIC groups: one tick below the mark is too_old (the same reorder on media is admitted) [31.93ms]
+
+ 0 pass
+ 9 filtered out
+ 1 fail
+Ran 1 test across 1 file. [88.00ms]
+
+exit: 1
+M2
+bun test v1.3.14 (0d9b296a)
+
+c5-order.pinned.test.ts:
+316 |     const top = 1_000_000n;
+317 |     const [outside, boundary, inside] = [top - win - 1n, top - win, top - 1n];
+318 |     try {
+319 |       w.dec.announce(w.rel(epoch));
+320 |       await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
+321 |       assert.equal(w.dec.trackWindow("video"), win, "I8 120 ms in track ticks");
+                   ^
+AssertionError: I8 120 ms in track ticks
+
+0n !== 120n
+
+ generatedMessage: false,
+     actual: 0n,
+   expected: 120n,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/c5-order.pinned.test.ts:321:14
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [30.84ms]
+316 |     const top = 1_000_000n;
+317 |     const [outside, boundary, inside] = [top - win - 1n, top - win, top - 1n];
+318 |     try {
+319 |       w.dec.announce(w.rel(epoch));
+320 |       await until(() => w.dec.trackWindow("video") !== undefined, "admitted");
+321 |       assert.equal(w.dec.trackWindow("video"), win, "I8 120 ms in track ticks");
+                   ^
+AssertionError: I8 120 ms in track ticks
+
+0n !== 10800n
+
+ generatedMessage: false,
+     actual: 0n,
+   expected: 10800n,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/c5-order.pinned.test.ts:321:14
+      at processTicksAndRejections (native:7:39)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [14.24ms]
+362 |   w.setEdit((remote: any) => rv.edit(rc.edit(remote)));
+363 |   try {
+364 |     w.dec.announce(w.rel(epoch));
+365 |     await until(() => w.dec.trackWindow("catalog.json") !== undefined && w.dec.trackWindow("video") !== undefined, "admitted");
+366 |     assert.equal(w.dec.trackWindow("catalog.json"), 0n);
+367 |     assert.equal(w.dec.trackWindow("video"), 120n);
+                 ^
+AssertionError: Expected values to be strictly equal:
+
+0n !== 120n
+
+ generatedMessage: true,
+     actual: 0n,
+   expected: 120n,
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+      at /private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/c5-order.pinned.test.ts:367:12
+      at processTicksAndRejections (native:7:39)
+(fail) O3 zero reorder for catalog.json on reordered AUTHENTIC groups: one tick below the mark is too_old (the same reorder on media is admitted) [15.20ms]
+
+ 0 pass
+ 7 filtered out
+ 3 fail
+Ran 3 tests across 1 file. [112.00ms]
+
+exit: 1
+M3
+bun test v1.3.14 (0d9b296a)
+
+c5-order.pinned.test.ts:
+16 | export const MARK = "PLAINTEXT-MARKER";
+17 | export const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+18 | export async function until(cond: () => boolean | Promise<boolean>, what: string, limit = 4000) {
+19 |   const end = Date.now() + limit;
+20 |   while (!(await cond())) {
+21 |     if (Date.now() > end) throw new Error(`timeout: ${what}`);
+                                         ^
+error: timeout: reordered groups gated
+      at until (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/pinned-support.ts:21:37)
+      at async <anonymous> (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/c5-order.pinned.test.ts:334:13)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [4088.32ms]
+16 | export const MARK = "PLAINTEXT-MARKER";
+17 | export const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+18 | export async function until(cond: () => boolean | Promise<boolean>, what: string, limit = 4000) {
+19 |   const end = Date.now() + limit;
+20 |   while (!(await cond())) {
+21 |     if (Date.now() > end) throw new Error(`timeout: ${what}`);
+                                         ^
+error: timeout: reordered groups gated
+      at until (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/pinned-support.ts:21:37)
+      at async <anonymous> (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/c5-order.pinned.test.ts:334:13)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [4077.33ms]
+
+ 0 pass
+ 8 filtered out
+ 2 fail
+Ran 2 tests across 1 file. [8.22s]
+
+exit: 1
+M4
+bun test v1.3.14 (0d9b296a)
+
+c5-order.pinned.test.ts:
+16 | export const MARK = "PLAINTEXT-MARKER";
+17 | export const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+18 | export async function until(cond: () => boolean | Promise<boolean>, what: string, limit = 4000) {
+19 |   const end = Date.now() + limit;
+20 |   while (!(await cond())) {
+21 |     if (Date.now() > end) throw new Error(`timeout: ${what}`);
+                                         ^
+error: timeout: older snapshot refused
+      at until (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/pinned-support.ts:21:37)
+      at async <anonymous> (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/c5-order.pinned.test.ts:409:11)
+(fail) O4 replay of a REAL older manifest snapshot: refused (window 0), never applied, track list never rolled back [4049.26ms]
+
+ 0 pass
+ 9 filtered out
+ 1 fail
+Ran 1 test across 1 file. [4.11s]
+
+exit: 1
+M5
+bun test v1.3.14 (0d9b296a)
+
+c5-order.pinned.test.ts:
+(pass) O1 replay of REAL older media ciphertext beyond the 120 ms window: too_old, no plaintext, mark kept, not charged; later groups deliver [41.66ms]
+16 | export const MARK = "PLAINTEXT-MARKER";
+17 | export const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+18 | export async function until(cond: () => boolean | Promise<boolean>, what: string, limit = 4000) {
+19 |   const end = Date.now() + limit;
+20 |   while (!(await cond())) {
+21 |     if (Date.now() > end) throw new Error(`timeout: ${what}`);
+                                         ^
+error: timeout: reordered groups gated
+      at until (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/pinned-support.ts:21:37)
+      at async <anonymous> (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/c5-order.pinned.test.ts:334:13)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 1000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [4070.60ms]
+16 | export const MARK = "PLAINTEXT-MARKER";
+17 | export const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+18 | export async function until(cond: () => boolean | Promise<boolean>, what: string, limit = 4000) {
+19 |   const end = Date.now() + limit;
+20 |   while (!(await cond())) {
+21 |     if (Date.now() > end) throw new Error(`timeout: ${what}`);
+                                         ^
+error: timeout: reordered groups gated
+      at until (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/pinned-support.ts:21:37)
+      at async <anonymous> (/private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9/c5-order.pinned.test.ts:334:13)
+(fail) O2 media window on reordered AUTHENTIC groups (timescale 90000): mark-window admitted, mark-window-1 too_old; GAP: a live mirror reader gets only the newest [4071.50ms]
+
+ 1 pass
+ 7 filtered out
+ 2 fail
+Ran 3 tests across 1 file. [8.24s]
+
+exit: 1
+Scratch: /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c5-independent-2jgxj1x9
