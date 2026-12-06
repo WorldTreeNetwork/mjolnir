@@ -11,11 +11,11 @@ defmodule Mjolnir.API.CallOriginPlug do
       wildcard). The request origin is built from connection facts only:
         - authority: the single raw `Host` header, canonical, and equal to the
           adapter's `conn.host` (so an absolute-form target cannot disagree);
-        - scheme: the single `X-Forwarded-Proto` header (`https` or `http`) when
-          the TCP peer is a configured ingress peer (`MJOLNIR_CALL_INGRESS_PEERS`,
-          the TLS-terminating gateway, which overwrites that header); otherwise
-          the connection's own scheme.
-      `Forwarded`, `X-Forwarded-Host` and `X-Forwarded-Port` are never read.
+        - scheme: the connection's own scheme (direct TLS, or explicit local
+          http). `X-Forwarded-Proto` is never trusted: a request from a configured
+          ingress peer (`MJOLNIR_CALL_INGRESS_PEERS`) is denied on the call host
+          (trusted-proxy mode unsupported, review 7751cdb2 R1b).
+      `Forwarded`, `X-Forwarded-*` are never read.
       See `docs/runbooks/call-page-ingress.md`.
     * On the call host EVERY request halts here. Only `GET`/`HEAD` with an empty
       query and no upgrade, on the raw (undecoded) paths `/call`, `/call/`
@@ -87,17 +87,14 @@ defmodule Mjolnir.API.CallOriginPlug do
     end
   end
 
+  # Trusted-proxy mode is UNSUPPORTED (review 7751cdb2 R1b): the gateway rewrites
+  # X-Forwarded-Proto only on a connection's first request and raw-copies later ones, so the
+  # header is never a scheme fact. A request from a configured ingress peer therefore has no
+  # usable scheme and is denied on the call host. Supported: direct TLS (the connection's own
+  # scheme) and explicit local http testing. Proposal: docs/runbooks/call-page-ingress.md.
   defp request_scheme(conn) do
     {:ok, peers} = CallPage.ingress_peers()
-
-    if conn.remote_ip in peers do
-      case get_req_header(conn, "x-forwarded-proto") do
-        [p] when p in ["https", "http"] -> {:ok, p}
-        _ -> :error
-      end
-    else
-      {:ok, Atom.to_string(conn.scheme)}
-    end
+    if conn.remote_ip in peers, do: :error, else: {:ok, Atom.to_string(conn.scheme)}
   end
 
   defp serve(conn) do

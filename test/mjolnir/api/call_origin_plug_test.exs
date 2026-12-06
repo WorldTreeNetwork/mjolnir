@@ -20,9 +20,9 @@ defmodule Mjolnir.API.CallOriginPlugTest do
     Application.put_env(:mjolnir, :call_origin, "https://#{@call_host}")
     Application.put_env(:mjolnir, :call_relays, @relays)
     Application.put_env(:mjolnir, :call_page_dir, dir)
-    # The trusted-ingress arrangement under test: the gateway terminates TLS, dials the controller
-    # from loopback and overwrites X-Forwarded-Proto (native/mjolnir_gateway set_or_replace_header).
-    Application.put_env(:mjolnir, :call_ingress_peers, "127.0.0.1")
+    # Direct TLS is the supported arrangement under test; trusted-proxy mode is unsupported
+    # (review 7751cdb2 R1b), so no ingress peer is configured by default.
+    Application.delete_env(:mjolnir, :call_ingress_peers)
     # Auth would answer 401 to a non-local caller; that is how we see a request
     # reached (or did not reach) Auth.
     Application.put_env(:mjolnir, :auth, bypass_localhost: false)
@@ -103,14 +103,14 @@ defmodule Mjolnir.API.CallOriginPlugTest do
       conn(method, path)
       |> Map.merge(%{
         host: Keyword.get(opts, :conn_host, host),
-        remote_ip: Keyword.get(opts, :peer, {127, 0, 0, 1}),
-        scheme: Keyword.get(opts, :scheme, :http),
-        port: Keyword.get(opts, :port, 80)
+        remote_ip: Keyword.get(opts, :peer, {203, 0, 113, 9}),
+        scheme: Keyword.get(opts, :scheme, :https),
+        port: Keyword.get(opts, :port, 443)
       })
       |> raw_header("host", authority)
 
     base =
-      case Keyword.get(opts, :proto, "https") do
+      case Keyword.get(opts, :proto, nil) do
         nil -> base
         p -> raw_header(base, "x-forwarded-proto", p)
       end
@@ -234,14 +234,14 @@ defmodule Mjolnir.API.CallOriginPlugTest do
   test "an explicit localhost test origin is honoured with its exact port (direct, no ingress)" do
     Application.put_env(:mjolnir, :call_origin, "http://localhost:4123")
     Application.delete_env(:mjolnir, :call_ingress_peers)
-    assert req(:get, "/call", "localhost:4123", [], proto: nil).status == 200
-    assert denied?(req(:get, "/call", "localhost:4124", [], proto: nil))
+    assert req(:get, "/call", "localhost:4123", [], scheme: :http).status == 200
+    assert denied?(req(:get, "/call", "localhost:4124", [], scheme: :http))
     # Omitted port means the scheme default (80), not "any port".
-    assert denied?(req(:get, "/call", "localhost", [], proto: nil))
+    assert denied?(req(:get, "/call", "localhost", [], scheme: :http))
     Application.put_env(:mjolnir, :call_origin, "http://localhost")
-    assert req(:get, "/call", "localhost", [], proto: nil).status == 200
-    assert req(:get, "/call", "localhost:80", [], proto: nil).status == 200
-    assert denied?(req(:get, "/call", "localhost:4123", [], proto: nil))
+    assert req(:get, "/call", "localhost", [], scheme: :http).status == 200
+    assert req(:get, "/call", "localhost:80", [], scheme: :http).status == 200
+    assert denied?(req(:get, "/call", "localhost:4123", [], scheme: :http))
   end
 
   test "origins that are not canonical https (or explicit localhost http) are ignored" do
@@ -291,9 +291,9 @@ defmodule Mjolnir.API.CallOriginPlugTest do
 
   test "the request origin must equal the configured origin exactly: scheme, host and port" do
     # Same host over plain HTTP (the gateway's :80 listener stamps proto=http): refused.
-    assert denied?(req(:get, "/call", @call_host, [], proto: "http"))
+    assert denied?(req(:get, "/call", @call_host, [], scheme: :http))
     # Same host AND port, wrong scheme: only the scheme differs, and it must still be refused.
-    assert denied?(req(:get, "/call", "#{@call_host}:443", [], proto: "http"))
+    assert denied?(req(:get, "/call", "#{@call_host}:443", [], scheme: :http))
     # Default https port is 443: explicit :443 is the same origin, any other port is not.
     assert req(:get, "/call", "#{@call_host}:443").status == 200
 
@@ -317,45 +317,62 @@ defmodule Mjolnir.API.CallOriginPlugTest do
 
   test "call-host origin mismatches never fall through to control-plane routes" do
     for path <- ["/api/vms", "/auth", "/term", "/unrelated"] do
-      assert denied?(req(:get, path, @call_host, [], proto: "http"))
+      assert denied?(req(:get, path, @call_host, [], scheme: :http))
       assert denied?(req(:get, path, "#{@call_host}:4443"))
-      assert denied?(req(:get, path, @call_host, [], proto: nil))
-      assert denied?(req(:get, path, @call_host, [{"x-forwarded-proto", "https"}]))
+      assert denied?(req(:get, path, @call_host, [], scheme: :http, proto: "https"))
+      assert denied?(req(:get, path, @call_host, [{"x-forwarded-proto", "https"}], scheme: :http))
+      # Even a matching-origin request never reaches the API on the call host.
+      assert denied?(req(:get, path, @call_host))
     end
 
     Application.put_env(:mjolnir, :call_ingress_peers, "not-an-ip")
     assert denied?(req(:get, "/api/vms", @call_host))
   end
 
-  test "scheme comes only from a configured ingress peer's single X-Forwarded-Proto" do
-    # Untrusted peer (e.g. a guest on 10.200.0.x) claiming https is still plain http.
-    assert denied?(req(:get, "/call", @call_host, [], peer: {10, 200, 0, 7}))
-    assert denied?(req(:get, "/call", @call_host, [], peer: {203, 0, 113, 9}))
-    # Loopback is not trusted when no ingress peer is configured.
-    Application.delete_env(:mjolnir, :call_ingress_peers)
-    assert denied?(req(:get, "/call", @call_host))
-    Application.put_env(:mjolnir, :call_ingress_peers, "127.0.0.1")
-    # Trusted peer, but the proto fact is missing, duplicated or not exactly one token.
-    assert denied?(req(:get, "/call", @call_host, [], proto: nil))
-    assert denied?(req(:get, "/call", @call_host, [{"x-forwarded-proto", "https"}]))
-
-    for p <- ["https,http", "HTTPS", "https ", "wss", ""] do
-      assert denied?(req(:get, "/call", @call_host, [], proto: p)), p
+  test "X-Forwarded-Proto and Forwarded never supply the scheme or authority, from anyone" do
+    # A plain-http connection claiming https (a guest on 10.200.0.x, loopback, anyone): refused.
+    for peer <- [{10, 200, 0, 7}, {127, 0, 0, 1}, {203, 0, 113, 9}] do
+      assert denied?(
+               req(:get, "/call", @call_host, [], peer: peer, scheme: :http, proto: "https")
+             )
     end
 
-    # Forwarded / X-Forwarded-Host / X-Forwarded-Port never change the authority.
     for hdr <- [
           {"forwarded", "proto=https;host=#{@call_host}"},
           {"x-forwarded-host", @call_host},
           {"x-forwarded-port", "443"}
         ] do
       assert denied?(req(:get, "/call", "api.example.test", [hdr]))
-      assert denied?(req(:get, "/call", @call_host, [hdr], peer: {203, 0, 113, 9}))
+      assert denied?(req(:get, "/call", @call_host, [hdr], scheme: :http))
     end
 
     # An invalid ingress configuration fails closed: no call route at all.
     Application.put_env(:mjolnir, :call_ingress_peers, "127.0.0.1, not-an-ip")
     assert denied?(req(:get, "/call", @call_host))
+  end
+
+  # Review 7751cdb2 R1b: the gateway rewrites X-Forwarded-Proto only on a connection's FIRST request
+  # and raw-copies the rest, so a later keep-alive/pipelined request can carry a client-written
+  # value. Trusted-proxy mode is unsupported until a connection-level contract exists: a listed
+  # ingress peer's X-Forwarded-Proto is never trusted, and its call-host requests are all denied.
+  test "proxy mode is unsupported: a configured ingress peer's X-Forwarded-Proto is never trusted" do
+    Application.put_env(:mjolnir, :call_ingress_peers, "127.0.0.1")
+
+    for path <- ["/call", "/call/", "/call/assets/#{@build}/boot.js", "/api/vms"],
+        proto <- ["https", "http", nil] do
+      c = req(:get, path, @call_host, [], peer: {127, 0, 0, 1}, scheme: :http, proto: proto)
+      assert denied?(c), "#{path} proto=#{inspect(proto)} -> #{c.status}"
+    end
+
+    # A second, client-written proto on a later keep-alive request looks exactly like this.
+    c =
+      req(:get, "/call", "#{@call_host}:443", [],
+        peer: {127, 0, 0, 1},
+        scheme: :http,
+        proto: "https"
+      )
+
+    assert denied?(c)
   end
 
   test "the Host header and the adapter's host must agree (absolute-form target spoof)" do

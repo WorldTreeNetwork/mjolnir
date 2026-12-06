@@ -54,8 +54,8 @@ if relays = System.get_env("MJOLNIR_CALL_RELAYS") do
   if relays != "", do: config(:mjolnir, call_relays: relays)
 end
 
-# IP literals of the TLS-terminating ingress (the gateway, from loopback) whose single
-# X-Forwarded-Proto states the call request's scheme. docs/runbooks/call-page-ingress.md.
+# Trusted-proxy mode is UNSUPPORTED (review 7751cdb2 R1b): requests from these peers are denied
+# on the call host; X-Forwarded-Proto is never trusted. docs/runbooks/call-page-ingress.md.
 if peers = System.get_env("MJOLNIR_CALL_INGRESS_PEERS") do
   if peers != "", do: config(:mjolnir, call_ingress_peers: peers)
 end

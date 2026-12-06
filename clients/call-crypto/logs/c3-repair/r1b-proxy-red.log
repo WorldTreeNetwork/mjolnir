@@ -1,0 +1,3 @@
+  1) test proxy mode is unsupported: a configured ingress peer's X-Forwarded-Proto is never trusted (Mjolnir.API.CallOriginPlugTest)
+       test/mjolnir/api/call_origin_plug_test.exs:371: anonymous fn/3 in Mjolnir.API.CallOriginPlugTest."test proxy mode is unsupported: a configured ingress peer's X-Forwarded-Proto is never trusted"/1
+Result: 19/20 passed
