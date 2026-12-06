@@ -20,7 +20,7 @@ ExUnit.configure(
       :recrypt_storage
     ] ++
       for(
-        {tag, tool} <- [needs_getent: "getent", needs_btrfs: "btrfs"],
+        {tag, tool} <- [needs_getent: "getent", needs_btrfs: "btrfs", needs_node: "node"],
         System.find_executable(tool) == nil,
         do: tag
       )

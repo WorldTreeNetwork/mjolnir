@@ -300,24 +300,99 @@ defmodule Mjolnir.CallPage do
     end
   end
 
+  # One policy schema, identical to clients/call-crypto/page/policy.mjs `validateHeaders` and checked
+  # by both suites against page/headers-vectors.json (C3 server/build review R6): exact header names
+  # (shell/asset set only Cache-Control, never override common), fixed non-CSP values, and a parsed
+  # CSP whose directives and sources come from fixed sets.
+  @common_names ~w(Content-Security-Policy Cross-Origin-Opener-Policy Cross-Origin-Resource-Policy
+                   Permissions-Policy Referrer-Policy X-Content-Type-Options)
+  @fixed %{
+    "Referrer-Policy" => "no-referrer",
+    "X-Content-Type-Options" => "nosniff",
+    "Cross-Origin-Opener-Policy" => "same-origin",
+    "Cross-Origin-Resource-Policy" => "same-origin"
+  }
+  @cache %{shell: "no-store", asset: "public, max-age=31536000, immutable"}
+  @permission_features ~w(camera display-capture microphone)
+  # directive => {allowed sources, exact?}
+  @csp_directives %{
+    "default-src" => {["'none'"], true},
+    "script-src" => {["'self'"], true},
+    "worker-src" => {["'self'"], true},
+    "style-src" => {["'self'"], true},
+    "img-src" => {["'self'"], false},
+    "media-src" => {["'self'", "blob:", "mediastream:"], false},
+    "connect-src" => {["{relays}"], true},
+    "frame-ancestors" => {["'none'"], true},
+    "base-uri" => {["'none'"], true},
+    "form-action" => {["'none'"], true}
+  }
+
   @doc false
   def headers(%{"schema" => @header_schema, "common" => c, "shell" => s, "asset" => a} = spec)
       when map_size(spec) == 4 and is_map(c) and is_map(s) and is_map(a) do
-    if Enum.all?([c, s, a], &string_map?/1) and Map.has_key?(c, "Content-Security-Policy") and
-         Map.has_key?(c, "Referrer-Policy") do
-      {:ok, %{common: c, shell: s, asset: a}}
-    else
-      {:error, :headers_invalid}
+    cond do
+      Enum.sort(Map.keys(c)) != Enum.sort(@common_names) or Map.keys(s) != ["Cache-Control"] or
+          Map.keys(a) != ["Cache-Control"] ->
+        {:error, :headers_invalid}
+
+      not Enum.all?([c, s, a], &printable_values?/1) ->
+        {:error, :headers_invalid}
+
+      Enum.any?(@fixed, fn {k, v} -> c[k] != v end) or s["Cache-Control"] != @cache.shell or
+        a["Cache-Control"] != @cache.asset or not permissions_ok?(c["Permissions-Policy"]) ->
+        {:error, :headers_invalid}
+
+      not csp_ok?(c["Content-Security-Policy"]) ->
+        {:error, :headers_unsafe}
+
+      true ->
+        {:ok, %{common: c, shell: s, asset: a}}
     end
   end
 
   def headers(_), do: {:error, :headers_invalid}
 
-  defp string_map?(m),
-    do:
-      Enum.all?(m, fn {k, v} ->
-        is_binary(k) and is_binary(v) and Regex.match?(~r/\A[A-Za-z-]+\z/, k)
+  defp printable_values?(m),
+    do: Enum.all?(m, fn {_, v} -> is_binary(v) and Regex.match?(~r/\A[\x20-\x7e]+\z/, v) end)
+
+  defp permissions_ok?(v) do
+    feats =
+      v
+      |> String.split(",")
+      |> Enum.map(&String.trim/1)
+      |> Enum.map(fn item ->
+        case Regex.run(~r/\A([a-z-]+)=\((self)?\)\z/, item) do
+          [_, f | _] -> f
+          _ -> nil
+        end
       end)
+
+    nil not in feats and Enum.sort(feats) == @permission_features
+  end
+
+  @doc false
+  def csp_ok?(csp) do
+    csp
+    |> String.split(";")
+    |> Enum.map(&String.split(String.trim(&1), " ", trim: true))
+    |> Enum.reject(&(&1 == []))
+    |> Enum.reduce_while(MapSet.new(), fn [name | srcs], seen ->
+      with {allowed, exact} <- Map.get(@csp_directives, name),
+           false <- MapSet.member?(seen, name),
+           true <- srcs != [] and length(Enum.uniq(srcs)) == length(srcs),
+           true <- Enum.all?(srcs, &(&1 in allowed)),
+           true <- not exact or length(srcs) == length(allowed) do
+        {:cont, MapSet.put(seen, name)}
+      else
+        _ -> {:halt, :bad}
+      end
+    end)
+    |> case do
+      %MapSet{} = seen -> MapSet.size(seen) == map_size(@csp_directives)
+      :bad -> false
+    end
+  end
 
   @doc "Header list for a response kind (`:shell`, `:asset` or `:deny`), with `{relays}` rendered."
   def response_headers(%{headers: h}, kind, relays) do

@@ -5,6 +5,11 @@ defmodule Mjolnir.CallPageFixture do
 
   @build "0123456789abcdef0123"
   def build, do: @build
+
+  @doc "The shipped header policy (strict schema, C3 review R6)."
+  def policy_path,
+    do: Path.expand("../../clients/call-crypto/page/security-headers.json", __DIR__)
+
   def boot, do: "export const SENTINEL_BOOT = 1;\n"
 
   def write!(dir) do
@@ -16,18 +21,7 @@ defmodule Mjolnir.CallPageFixture do
 
     worklet = "registerProcessor('x', class {});\n"
 
-    hjson =
-      Jason.encode!(%{
-        "schema" => "mjolnir-call-headers/1",
-        "common" => %{
-          "Content-Security-Policy" =>
-            "default-src 'none'; script-src 'self'; connect-src {relays}; frame-ancestors 'none'",
-          "Referrer-Policy" => "no-referrer",
-          "X-Content-Type-Options" => "nosniff"
-        },
-        "shell" => %{"Cache-Control" => "no-store"},
-        "asset" => %{"Cache-Control" => "public, max-age=31536000, immutable"}
-      })
+    hjson = File.read!(policy_path())
 
     File.write!(Path.join(dir, "index.html"), shell)
     File.write!(Path.join(dir, "security-headers.json"), hjson)

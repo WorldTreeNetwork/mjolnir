@@ -45,19 +45,8 @@ defmodule Mjolnir.API.CallOriginPlugTest do
   defp sha(b), do: Base.encode16(:crypto.hash(:sha256, b), case: :lower)
   defp entry(b), do: %{"sha256" => sha(b), "size" => byte_size(b)}
 
-  defp headers_json do
-    Jason.encode!(%{
-      "schema" => "mjolnir-call-headers/1",
-      "common" => %{
-        "Content-Security-Policy" =>
-          "default-src 'none'; script-src 'self'; connect-src {relays}; frame-ancestors 'none'",
-        "Referrer-Policy" => "no-referrer",
-        "X-Content-Type-Options" => "nosniff"
-      },
-      "shell" => %{"Cache-Control" => "no-store"},
-      "asset" => %{"Cache-Control" => "public, max-age=31536000, immutable"}
-    })
-  end
+  # The SHIPPED policy (strict schema, review R6): fixtures exercise what production loads.
+  defp headers_json, do: File.read!(Mjolnir.CallPageFixture.policy_path())
 
   defp write_fixture(dir, opts \\ []) do
     adir = Path.join([dir, "assets", @build])
