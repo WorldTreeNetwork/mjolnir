@@ -1,0 +1,23 @@
+import json, pathlib, tempfile, shutil, subprocess, hashlib, os
+repo=pathlib.Path.cwd()
+with tempfile.TemporaryDirectory(prefix='c3-boundary-') as tmp:
+ d=pathlib.Path(tmp)/'call'; shutil.copytree(repo/'priv/call',d)
+ m=json.loads((d/'manifest.json').read_text()); bid=m['build_id']; a=next(a for a in m['assets'] if a['name']=='index.js')
+ p=d/'assets'/bid/'index.js'; p.write_text(p.read_text()+'\nimport("/unmanifested.js");\n')
+ a.update(size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest()); (d/'manifest.json').write_text(json.dumps(m))
+ r=subprocess.run(['python3','clients/call-crypto/scripts/check-page.py',str(d),'--repo',str(repo),'--require'],capture_output=True,text=True)
+ print('Rehashed changed index.js, unchanged build ID and source hash:',r.returncode,r.stdout.strip())
+ raw=pathlib.Path(tmp)/'raw'; raw.mkdir()
+ (raw/'modules.json').write_text('[]')
+ (raw/'index.html').write_text('<script type="module" src="/call/assets/__MJOLNIR_BUILD_ID__/index.js"></script><link rel="stylesheet" href="/call/assets/__MJOLNIR_BUILD_ID__/style.css">')
+ (raw/'index.js').write_text('import("/unmanifested.js"); new Worker("/missing-worker.js");')
+ (raw/'style.css').write_text('body {background: url("/missing.png")}')
+ r=subprocess.run(['node','clients/call-crypto/page/finalize.mjs',str(raw),str(pathlib.Path(tmp)/'out'),'--pin',m['graph']['moq_pin'],'--lock-sha',m['graph']['bun_lock_sha256'],'--sources-sha',m['graph']['sources_sha256'],'--pin-root',tmp],capture_output=True,text=True)
+ print('Finalize missing absolute dynamic import/worker/CSS URLs:',r.returncode,r.stdout.strip(),r.stderr.strip())
+ # Final-component lstat does not refuse a symlinked parent directory.
+ assets=d/'assets'; assets.rename(d/'real-assets'); assets.symlink_to(d/'real-assets',target_is_directory=True)
+ r=subprocess.run(['node','--input-type=module','-e',f'import {{loadPage}} from "./clients/call-crypto/page/policy.mjs"; console.log(loadPage({json.dumps(str(d))}).assets.size)'],capture_output=True,text=True)
+ print('Runtime JS loader with symlinked assets parent:',r.returncode,r.stdout.strip())
+ missing=str(pathlib.Path(tmp)/'absent')
+ r=subprocess.run(['python3','clients/call-crypto/scripts/check-page.py',missing,'--repo',str(repo)],env={**os.environ,'MJOLNIR_CALL_ORIGIN':'https://call.example.test','MJOLNIR_REQUIRE_CALL_PAGE':'0'},capture_output=True,text=True)
+ print('Missing artifact with enabled origin:',r.returncode,r.stdout.strip())
