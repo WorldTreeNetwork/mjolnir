@@ -107,6 +107,16 @@ class FakeTrack implements CaptureTrack {
   stop() {
     this.stops += 1;
   }
+  ended: (() => void) | undefined;
+  onEnded(fn: () => void) {
+    this.ended = fn;
+    return () => (this.ended = undefined);
+  }
+  muted: ((m: boolean) => void) | undefined;
+  onMuted(fn: (m: boolean) => void) {
+    this.muted = fn;
+    return () => (this.muted = undefined);
+  }
 }
 
 class FakeRendition implements Rendition {
@@ -120,6 +130,17 @@ class FakeRendition implements Rendition {
   onError(fn: () => void) {
     this.error = fn;
     return () => (this.error = undefined);
+  }
+  active: ((a: boolean) => void) | undefined;
+  onActive(fn: (a: boolean) => void) {
+    this.active = fn;
+    fn(true); // the adapter delivers the current value first (Signal.subscribe fires only on change)
+    return () => (this.active = undefined);
+  }
+  config: ((k: string | undefined) => void) | undefined;
+  onConfig(fn: (k: string | undefined) => void) {
+    this.config = fn;
+    return () => (this.config = undefined);
   }
   close() {
     this.closes += 1;
@@ -153,6 +174,7 @@ function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabil
   const readers: { label: string; d: Deferred<FakeReader>; input: () => number | undefined; audio: boolean; ownEpoch?: string; at: Attempt }[] = [];
   const peers: { label: string; facts: ReaderFacts }[] = [];
   const audioStates: string[] = [];
+  const videoStates: string[] = [];
   const receive: string[] = [];
   const publishers: Deferred<FakePub>[] = [];
   const publisherAts: Attempt[] = [];
@@ -226,11 +248,11 @@ function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabil
   };
   const session = new CallSession<number>(
     { label: "me", removedLabels: ["gone"], relays: opts.relays ?? ["https://relay.example.test:443"], token: opts.token ?? (() => "TOKEN_SENTINEL_1") },
-    { state: (c) => (states.push(c), opts.onState?.(c, session)), video: () => {}, audio: (a) => void audioStates.push(a.code), receive: (c) => void receive.push(c), peer: (label, facts) => void peers.push({ label, facts }) },
+    { state: (c) => (states.push(c), opts.onState?.(c, session)), video: (k, v) => void videoStates.push(`${k}:${v.code}${v.reason ? `:${v.reason}` : ""}`), audio: (a) => void audioStates.push(a.code), receive: (c) => void receive.push(c), peer: (label, facts) => void peers.push({ label, facts }) },
     ports,
   );
   const publisher = (epoch = "e5") => fakePub(epoch, () => (order.push("retire"), Promise.resolve(true)));
-  return { session, dials, streams, readers, publishers, publisherAts, hooks, acquires, renditions, logs, states, inputsClosed, order, publisher, audioStates, receive, peers };
+  return { session, dials, streams, readers, publishers, publisherAts, hooks, videoStates, acquires, renditions, logs, states, inputsClosed, order, publisher, audioStates, receive, peers };
 }
 
 /** The first reader built for a REMOTE label (the self reader has `ownEpoch`). */
@@ -1096,4 +1118,99 @@ test("R1b: a publisher whose failure-listener disposer is ineffective still cann
   pub.fail();
   assert.equal(h.states.length, n);
   assert.equal(h.session.publishing, false);
+});
+
+// ---- R5: observable capture / demand / config / catalog inputs reach availability ----
+
+/** Joined, with the camera rendition and its track. */
+async function joinedCamera(h: ReturnType<typeof harness>) {
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  h.publishers[0].resolve(h.publisher());
+  await tick();
+  const track = new FakeTrack();
+  h.acquires.find((a) => a.kind === "camera")!.d.resolve(track);
+  const mic = new FakeTrack();
+  h.acquires.find((a) => a.kind === "microphone")!.d.resolve(mic);
+  assert.equal(await join, true);
+  const r = h.renditions.find((x) => x.kind === "camera")!.r;
+  return { track, mic, r };
+}
+
+test("R5: capture ended by the browser's own control after live: video_unavailable capture_ended", async () => {
+  const h = harness();
+  const { track, r } = await joinedCamera(h);
+  r.catalog!("avc1.640028");
+  assert.equal(h.videoStates.at(-1), "camera:video_live");
+  track.ended!();
+  assert.equal(h.videoStates.at(-1), "camera:video_unavailable:capture_ended");
+});
+
+test("R5: no demand (encoder inactive) never starts the bound; demand starts it; losing demand cancels it", async () => {
+  const h = harness();
+  const { r } = await joinedCamera(h);
+  assert.equal(h.videoStates.at(-1), "camera:video_starting");
+  r.active!(false);
+  assert.equal(h.videoStates.at(-1), "camera:video_idle");
+  r.active!(true);
+  assert.equal(h.videoStates.at(-1), "camera:video_starting");
+});
+
+test("R5: an encoder config change is a new attempt: the bound restarts and the new catalog is live", async () => {
+  const h = harness();
+  const { r } = await joinedCamera(h);
+  r.config!("avc1.640028/1280x720@30");
+  r.catalog!("avc1.640028");
+  assert.equal(h.videoStates.at(-1), "camera:video_live");
+  const n = h.videoStates.length;
+  r.config!("avc1.640028/1280x720@30"); // same config (a bitrate grant): not an input
+  assert.equal(h.videoStates.length, n);
+  r.config!("avc1.4D401F/640x352@30");
+  assert.deepEqual(h.videoStates.slice(n), ["camera:video_idle", "camera:video_starting"]);
+  r.catalog!("avc1.4D401F");
+  assert.equal(h.videoStates.at(-1), "camera:video_live");
+});
+
+test("R5: track muted (no frames) cancels starting; unmuted resumes", async () => {
+  const h = harness();
+  const { track } = await joinedCamera(h);
+  track.muted!(true);
+  assert.equal(h.videoStates.at(-1), "camera:video_idle");
+  track.muted!(false);
+  assert.equal(h.videoStates.at(-1), "camera:video_starting");
+});
+
+test("R5: catalog withdrawn / disabled after success is no longer live; late recovery in the same attempt", async () => {
+  const h = harness();
+  const { r } = await joinedCamera(h);
+  r.catalog!("avc1.640028");
+  r.catalog!(undefined);
+  assert.equal(h.videoStates.at(-1), "camera:video_unavailable:catalog_withdrawn");
+  r.catalog!("avc1.640028");
+  assert.equal(h.videoStates.at(-1), "camera:video_live");
+});
+
+test("R5: a capture-ended event from a REPLACED camera attempt is ignored", async () => {
+  const h = harness();
+  const { track } = await joinedCamera(h);
+  void h.session.camera(true);
+  await tick();
+  const next = new FakeTrack();
+  h.acquires.filter((a) => a.kind === "camera").at(-1)!.d.resolve(next);
+  await tick();
+  const n = h.videoStates.length;
+  track.ended?.(); // disposer ran on replacement: listener gone; and the attempt is fenced
+  assert.equal(h.videoStates.length, n);
+  assert.equal(track.stops, 1);
+});
+
+test("R5: microphone capture ended after live: audio_unavailable", async () => {
+  const h = harness();
+  const { mic } = await joinedCamera(h);
+  h.renditions.find((x) => x.kind === "audio")!.r.catalog!("opus");
+  assert.equal(h.audioStates.at(-1), "audio_live");
+  mic.ended!();
+  assert.equal(h.audioStates.at(-1), "audio_unavailable");
 });

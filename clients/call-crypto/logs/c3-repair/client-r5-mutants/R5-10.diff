@@ -1,0 +1,11 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -664,7 +664,7 @@
+         if (life.closed || key === undefined) return;
+         const changed = config !== undefined && key !== config;
+         config = key;
+-        if (!changed) return;
++        return;
+         attempt = avail.newAttempt(); // restarts the bound for the new config
+         avail.conditions(attempt, { enabled: true, captureReady: !muted, demand });
+       }),

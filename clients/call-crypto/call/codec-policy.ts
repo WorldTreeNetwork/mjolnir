@@ -4,49 +4,69 @@
 //
 // Every browser call video publisher — camera, screen share, any new rendition — passes this exact
 // codec prefix to the pinned Hang encoder, which keeps its own isConfigSupported, quantizer and
-// realtime probes over full RFC 6381 avc1 strings. There is no selector and no fallback.
+// realtime probes over full RFC 6381 avc1 strings. There is no selector and no fallback. Hang's
+// `required` prefix filter means only its avc1 candidates are ever tried for this prefix.
 export const CALL_VIDEO_CODEC = "avc1" as const;
 
 /** The avc1 strings Hang 4a6f522 tries (js/publish/src/video/encoder.ts #bestCodec), all profiles. */
 export const HANG_AVC1_CANDIDATES = ["avc1.640028", "avc1.4D401F", "avc1.42E01E"] as const;
 export const HARDWARE_PREFERENCES = ["prefer-hardware", "prefer-software"] as const;
 
-export interface ProbeTarget {
+/**
+ * One probe exactly as Hang 4a6f522 `#bestCodec` sends it for an avc1 candidate: its coded size,
+ * target frame rate, `bitrate` = its `ceiling(codec, dimensions, target)`, constant bitrate mode,
+ * realtime latency, the pass's hardware preference and Annex B output.
+ */
+export interface HangProbe {
+  codec: string;
   width: number;
   height: number;
   framerate: number;
+  bitrate: number;
+  bitrateMode: "constant";
+  latencyMode: "realtime";
+  hardwareAcceleration: "prefer-hardware" | "prefer-software";
+  avc: { format: "annexb" };
 }
 
 type IsConfigSupported = (config: Record<string, unknown>) => Promise<{ supported?: boolean }>;
 
+const exact = (p: HangProbe): boolean =>
+  (HANG_AVC1_CANDIDATES as readonly string[]).includes(p.codec) &&
+  (HARDWARE_PREFERENCES as readonly string[]).includes(p.hardwareAcceleration) &&
+  Number.isInteger(p.width) && p.width > 0 && Number.isInteger(p.height) && p.height > 0 &&
+  typeof p.framerate === "number" && p.framerate > 0 &&
+  Number.isInteger(p.bitrate) && p.bitrate > 0 &&
+  p.bitrateMode === "constant" && p.latencyMode === "realtime" && p.avc?.format === "annexb";
+
 /**
- * Classify H.264 availability with a typed capability result.
+ * Classify H.264 availability from explicit answers to the configurations Hang itself would attempt
+ * (review R5: no weaker-probe or monotonicity assumption).
  *
- * Each probe is WEAKER than Hang's own (same codec string, size, framerate, realtime mode, Annex B and
- * hardware preference, but no bitrate or bitrate mode). Adding constraints cannot make an unsupported
- * config supported, so "every weaker probe returned supported:false" implies Hang's stricter probes
- * fail too: that, and only that, is `unsupported`. Any throw, cancellation or non-boolean answer is
- * `inconclusive` (the caller keeps waiting / reports `video_unavailable`), never `unsupported`.
+ * `unsupported` only when `probes` is a set of exact Hang probes covering at least every avc1
+ * candidate of Hang's software pass (which it always runs; the hardware pass is browser-dependent),
+ * and every one answered `supported: false`. Anything else — no probes (the page cannot derive
+ * Hang's coded size, which depends on its internal capture scale and slot ceilings), a weaker or
+ * malformed probe, a missing candidate, a throw or a non-boolean answer — is `inconclusive`: the
+ * caller keeps waiting and may report `video_unavailable`, never `video_codec_unsupported`.
  * `supported` means only that a candidate may work; liveness still needs an emitted avc1 catalog.
  */
-export async function classifyH264(isConfigSupported: IsConfigSupported | undefined, target: ProbeTarget): Promise<"supported" | "unsupported" | "inconclusive"> {
-  if (typeof isConfigSupported !== "function") return "inconclusive"; // api_missing is decided elsewhere
-  let falses = 0;
-  let total = 0;
-  for (const codec of HANG_AVC1_CANDIDATES)
-    for (const hardwareAcceleration of HARDWARE_PREFERENCES) {
-      total += 1;
-      let r: { supported?: boolean };
-      try {
-        r = await isConfigSupported({ codec, width: target.width, height: target.height, framerate: target.framerate, latencyMode: "realtime", hardwareAcceleration, avc: { format: "annexb" } });
-      } catch {
-        return "inconclusive";
-      }
-      if (r?.supported === true) return "supported";
-      if (r?.supported === false) falses += 1;
-      else return "inconclusive";
+export async function classifyH264(isConfigSupported: IsConfigSupported | undefined, probes: readonly HangProbe[] | undefined): Promise<"supported" | "unsupported" | "inconclusive"> {
+  if (typeof isConfigSupported !== "function" || !probes?.length) return "inconclusive";
+  if (!probes.every(exact)) return "inconclusive";
+  const software = new Set(probes.filter((p) => p.hardwareAcceleration === "prefer-software").map((p) => p.codec));
+  if (!HANG_AVC1_CANDIDATES.every((c) => software.has(c))) return "inconclusive";
+  for (const p of probes) {
+    let r: { supported?: boolean };
+    try {
+      r = await isConfigSupported({ ...p, avc: { ...p.avc } });
+    } catch {
+      return "inconclusive";
     }
-  return falses === total ? "unsupported" : "inconclusive";
+    if (r?.supported === true) return "supported";
+    if (r?.supported !== false) return "inconclusive";
+  }
+  return "unsupported";
 }
 
 export interface CapabilityGlobals {

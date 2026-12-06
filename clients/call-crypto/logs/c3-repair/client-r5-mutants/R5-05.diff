@@ -1,0 +1,11 @@
+--- a/call/media-state.ts
++++ b/call/media-state.ts
+@@ -134,7 +134,7 @@
+    * longer live; it does not restart the bound. A later `emitted` in the same attempt recovers.
+    */
+   withdrawn(attempt: number) {
+-    if (attempt !== this.#attempt || this.#state.code !== "video_live") return;
++    if (attempt !== this.#attempt) return;
+     this.#emit({ code: "video_unavailable", reason: "catalog_withdrawn" });
+   }
+ 

@@ -1,0 +1,11 @@
+--- a/call/media-state.ts
++++ b/call/media-state.ts
+@@ -110,7 +110,7 @@
+     }
+     if (this.#state.code === "video_disabled") this.#emit({ code: "video_idle" });
+     // The bound runs only while capture is ready AND there is demand: losing either cancels it.
+-    if ((!this.#demand || !this.#captureReady) && this.#state.code === "video_starting") {
++    if (!this.#demand && this.#state.code === "video_starting") {
+       this.#cancelTimer();
+       this.#emit({ code: "video_idle" });
+       return;

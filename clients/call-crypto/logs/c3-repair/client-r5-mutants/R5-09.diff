@@ -1,0 +1,10 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -647,7 +647,6 @@
+       r.onCatalog((codec) => {
+         if (life.closed) return;
+         if (codec) avail.emitted(attempt, codec);
+-        else avail.withdrawn(attempt);
+       }),
+     );
+     life.adopt(r.onError(() => !life.closed && avail.failed(attempt, "encoder_error")));

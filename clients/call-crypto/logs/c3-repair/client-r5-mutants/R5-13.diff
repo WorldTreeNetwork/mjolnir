@@ -1,0 +1,11 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -166,7 +166,7 @@
+ };
+ /** A resolved config's identity: codec, size and frame rate. Bitrate (grants) is never an input. */
+ const configKey = (c: { codec: string; width?: number; height?: number; framerate?: number } | undefined) =>
+-  c ? `${c.codec}/${c.width ?? 0}x${c.height ?? 0}@${c.framerate ?? 0}` : undefined;
++  c ? JSON.stringify(c) : undefined;
+ 
+ export function hangFactories<O, P, G, In>(d: HangDeps<O, P, G, In>, ev: FactoryEvents): Factories<In> {
+   /** The live generation's Broadcast, cleared by the generation's own release. */

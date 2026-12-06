@@ -1,0 +1,10 @@
+--- a/call/codec-policy.ts
++++ b/call/codec-policy.ts
+@@ -64,7 +64,6 @@
+       return "inconclusive";
+     }
+     if (r?.supported === true) return "supported";
+-    if (r?.supported !== false) return "inconclusive";
+   }
+   return "unsupported";
+ }

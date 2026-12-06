@@ -1,0 +1,12 @@
+--- a/call/codec-policy.ts
++++ b/call/codec-policy.ts
+@@ -52,7 +52,8 @@
+  * `supported` means only that a candidate may work; liveness still needs an emitted avc1 catalog.
+  */
+ export async function classifyH264(isConfigSupported: IsConfigSupported | undefined, probes: readonly HangProbe[] | undefined): Promise<"supported" | "unsupported" | "inconclusive"> {
+-  if (typeof isConfigSupported !== "function" || !probes?.length) return "inconclusive";
++  if (typeof isConfigSupported !== "function") return "inconclusive";
++  if (!probes?.length) return "unsupported";
+   if (!probes.every(exact)) return "inconclusive";
+   const software = new Set(probes.filter((p) => p.hardwareAcceleration === "prefer-software").map((p) => p.codec));
+   if (!HANG_AVC1_CANDIDATES.every((c) => software.has(c))) return "inconclusive";

@@ -37,7 +37,15 @@ export interface Getter<T> {
 }
 
 export interface EncoderLike extends Disposable {
-  out: { catalog: Getter<{ codec?: string } | undefined>; error: Getter<unknown> };
+  out: {
+    /** `enabled: false` while disabled, undefined until resolved (pinned EncoderOutput.catalog). */
+    catalog: Getter<{ codec?: string; enabled?: boolean } | undefined>;
+    error: Getter<unknown>;
+    /** True while encoding: enabled, a track handed over (a subscriber), no error. Video encoder only. */
+    active?: Getter<boolean>;
+    /** The resolved WebCodecs config. Video encoder only. */
+    resolved?: Getter<{ codec: string; width?: number; height?: number; framerate?: number } | undefined>;
+  };
 }
 
 export interface PlayerLike extends Disposable {
@@ -73,6 +81,41 @@ export interface CredentialLike<G> {
 /** A captured track as the adapter sees it: the core's CaptureTrack plus the platform track. */
 export interface MediaTrack extends CaptureTrack {
   readonly media: unknown;
+}
+
+/** The MediaStreamTrack subset PlatformTrack uses. */
+export interface TrackSource {
+  readonly muted: boolean;
+  stop(): void;
+  addEventListener(type: "ended" | "mute" | "unmute", fn: () => void): void;
+  removeEventListener(type: "ended" | "mute" | "unmute", fn: () => void): void;
+}
+
+/** A browser capture track: `ended` (incl. the browser's own stop-sharing control) and mute/unmute. */
+export class PlatformTrack<T extends TrackSource> implements MediaTrack {
+  readonly media: T;
+  constructor(media: T) {
+    this.media = media;
+  }
+  stop() {
+    this.media.stop();
+  }
+  onEnded(fn: () => void) {
+    const h = () => fn();
+    this.media.addEventListener("ended", h);
+    return () => this.media.removeEventListener("ended", h);
+  }
+  onMuted(fn: (muted: boolean) => void) {
+    const on = () => fn(true);
+    const off = () => fn(false);
+    this.media.addEventListener("mute", on);
+    this.media.addEventListener("unmute", off);
+    if (this.media.muted) fn(true);
+    return () => {
+      this.media.removeEventListener("mute", on);
+      this.media.removeEventListener("unmute", off);
+    };
+  }
 }
 
 export interface HangDeps<O, P, G, In> {
@@ -115,6 +158,15 @@ type Factories<In> = Pick<SessionPorts<In>, "reader" | "publisher" | "video" | "
 
 /** Subscribe to a Signal through the attempt's fence. */
 const watch = <T>(at: Attempt, s: Getter<T>, fn: (v: T) => void) => s.subscribe(at.fence(fn));
+/** The same, delivering the current value first (a Signal's subscribe fires only on change). */
+const watchNow = <T>(at: Attempt, s: Getter<T>, fn: (v: T) => void) => {
+  const f = at.fence(fn);
+  f(s.peek());
+  return s.subscribe(f);
+};
+/** A resolved config's identity: codec, size and frame rate. Bitrate (grants) is never an input. */
+const configKey = (c: { codec: string; width?: number; height?: number; framerate?: number } | undefined) =>
+  c ? `${c.codec}/${c.width ?? 0}x${c.height ?? 0}@${c.framerate ?? 0}` : undefined;
 
 export function hangFactories<O, P, G, In>(d: HangDeps<O, P, G, In>, ev: FactoryEvents): Factories<In> {
   /** The live generation's Broadcast, cleared by the generation's own release. */
@@ -239,16 +291,21 @@ export function hangFactories<O, P, G, In>(d: HangDeps<O, P, G, In>, ev: Factory
   };
 
   /** Capture, then Encoder: each owned as soon as it exists, so an Encoder throw closes the Capture. */
-  const rendition = (at: Attempt, makeCapture: () => Disposable, makeEncoder: (b: Disposable, c: Disposable) => EncoderLike, codecOf: (cat: { codec?: string } | undefined) => string | undefined): Rendition => {
+  const rendition = (at: Attempt, makeCapture: () => Disposable, makeEncoder: (b: Disposable, c: Disposable) => EncoderLike, codecOf: (cat: { codec?: string; enabled?: boolean } | undefined) => string | undefined): Rendition => {
     const b = broadcast;
     if (!b) throw new Error("no broadcast");
     const capture = makeCapture();
     at.own(() => capture.close());
     const encoder = makeEncoder(b, capture);
     at.own(() => encoder.close());
+    const { active, resolved } = encoder.out;
     return {
-      onCatalog: (fn) => watch(at, encoder.out.catalog, (cat) => fn(codecOf(cat))),
+      // A catalog reporting the rendition disabled counts as withdrawn.
+      onCatalog: (fn) => watch(at, encoder.out.catalog, (cat) => fn(cat?.enabled === false ? undefined : codecOf(cat))),
       onError: (fn) => watch(at, encoder.out.error, (err) => (err ? fn() : undefined)),
+      // Audio encoders expose neither: demand is then always on and no config input exists.
+      onActive: (fn) => (active ? watchNow(at, active, fn) : (fn(true), () => {})),
+      onConfig: (fn) => (resolved ? watchNow(at, resolved, (c) => fn(configKey(c))) : () => {}),
     };
   };
 

@@ -10,13 +10,13 @@ import { Credential } from "@moq/e2ee";
 import * as Publish from "@moq/publish";
 import * as Watch from "@moq/watch";
 import { DecryptBridge, EncryptBridge, followConnector } from "../bridge.ts";
-import { hangFactories } from "./ports.ts";
+import { hangFactories, PlatformTrack } from "./ports.ts";
 import { InstancePolicy } from "../reader-policy.ts";
 import type { Admission } from "../call/admission.ts";
 import { contextFor } from "../call/credential.ts";
 import { capabilities, classifyH264 } from "../call/codec-policy.ts";
 import type { AudioState, VideoState } from "../call/media-state.ts";
-import { CallSession as Core, type CaptureTrack, type LogCode, type ReaderFacts, type SessionPorts, type SessionState } from "../call/session.ts";
+import { CallSession as Core, type LogCode, type ReaderFacts, type SessionPorts, type SessionState } from "../call/session.ts";
 
 const PROFILE = "moq-e2ee-01-wip";
 const enc = new TextEncoder();
@@ -56,17 +56,6 @@ const caps = () =>
     getUserMedia: navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices),
     getDisplayMedia: navigator.mediaDevices?.getDisplayMedia?.bind(navigator.mediaDevices),
   });
-
-/** A captured MediaStreamTrack as the core sees it. */
-class Track implements CaptureTrack {
-  readonly media: MediaStreamTrack;
-  constructor(media: MediaStreamTrack) {
-    this.media = media;
-  }
-  stop() {
-    this.media.stop();
-  }
-}
 
 const LOG_TEXT: Record<LogCode, string> = {
   relay_connect_failed: "call: relay connect failed",
@@ -153,16 +142,12 @@ export class CallSession {
         const tracks = kind === "microphone" ? stream.getAudioTracks() : stream.getVideoTracks();
         for (const extra of tracks.slice(1)) extra.stop();
         if (!tracks[0]) throw Object.assign(new Error("no track"), { name: "NotFoundError" });
-        return new Track(tracks[0]);
+        return new PlatformTrack(tracks[0]);
       },
-      classify: (track) => {
-        const s = (track as Track).media.getSettings();
-        return classifyH264(g.VideoEncoder ? (cfg) => (g.VideoEncoder as typeof VideoEncoder).isConfigSupported(cfg as never) : undefined, {
-          width: 16 * Math.max(1, Math.floor((s.width ?? 640) / 16)),
-          height: 16 * Math.max(1, Math.floor((s.height ?? 480) / 16)),
-          framerate: s.frameRate ?? 30,
-        });
-      },
+      // R5: Hang's coded size depends on its internal capture scale and slot ceilings, which this page
+      // cannot observe, so it cannot reproduce Hang's exact probes: always inconclusive (never
+      // `video_codec_unsupported`). Hang's own exhaustion reaches the page as an encoder error.
+      classify: () => classifyH264(g.VideoEncoder ? (cfg) => (g.VideoEncoder as typeof VideoEncoder).isConfigSupported(cfg as never) : undefined, undefined),
       log: (code) => console.warn(LOG_TEXT[code]),
     };
 

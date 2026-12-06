@@ -1,0 +1,10 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -715,7 +715,6 @@
+       return;
+     }
+     if (!life.adopt(() => track.stop())) return;
+-    life.adopt(track.onEnded(() => !life.closed && this.#audio.failed(attempt, "unknown")));
+     let r: Rendition;
+     try {
+       r = this.#ports.audio(track, this.#attempt(life));

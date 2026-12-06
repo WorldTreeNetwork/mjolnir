@@ -1,0 +1,10 @@
+--- a/call/codec-policy.ts
++++ b/call/codec-policy.ts
+@@ -55,7 +55,6 @@
+   if (typeof isConfigSupported !== "function" || !probes?.length) return "inconclusive";
+   if (!probes.every(exact)) return "inconclusive";
+   const software = new Set(probes.filter((p) => p.hardwareAcceleration === "prefer-software").map((p) => p.codec));
+-  if (!HANG_AVC1_CANDIDATES.every((c) => software.has(c))) return "inconclusive";
+   for (const p of probes) {
+     let r: { supported?: boolean };
+     try {

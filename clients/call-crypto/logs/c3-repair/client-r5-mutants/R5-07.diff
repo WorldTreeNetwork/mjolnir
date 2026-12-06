@@ -1,0 +1,10 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -624,7 +624,6 @@
+     if (!life.adopt(() => track.stop())) return;
+     let muted = false;
+     let demand = false;
+-    life.adopt(track.onEnded(() => !life.closed && avail.failed(attempt, "capture_ended")));
+     life.adopt(
+       track.onMuted((m) => {
+         if (life.closed) return;

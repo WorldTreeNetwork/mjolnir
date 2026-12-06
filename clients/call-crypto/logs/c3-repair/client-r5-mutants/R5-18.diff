@@ -1,0 +1,11 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -304,7 +304,7 @@
+       onCatalog: (fn) => watch(at, encoder.out.catalog, (cat) => fn(cat?.enabled === false ? undefined : codecOf(cat))),
+       onError: (fn) => watch(at, encoder.out.error, (err) => (err ? fn() : undefined)),
+       // Audio encoders expose neither: demand is then always on and no config input exists.
+-      onActive: (fn) => (active ? watchNow(at, active, fn) : (fn(true), () => {})),
++      onActive: (fn) => (fn(true), () => {}),
+       onConfig: (fn) => (resolved ? watchNow(at, resolved, (c) => fn(configKey(c))) : () => {}),
+     };
+   };

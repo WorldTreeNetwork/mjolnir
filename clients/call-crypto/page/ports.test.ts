@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CallSession, type Announcement, type AnnouncementStream, type CaptureTrack, type SessionPorts } from "../call/session.ts";
 import type { Capabilities } from "../call/codec-policy.ts";
-import { hangFactories, type BridgeReport, type Getter, type HangDeps, type ReaderStatus } from "./ports.ts";
+import { hangFactories, PlatformTrack, type BridgeReport, type Getter, type HangDeps, type ReaderStatus, type TrackSource } from "./ports.ts";
 
 type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
 function deferred<T>(): Deferred<T> {
@@ -70,6 +70,38 @@ class Stream implements AnnouncementStream {
   }
 }
 
+/** A MediaStreamTrack stand-in: EventTarget-style listeners, `muted`, `stop`. */
+class FakeSource implements TrackSource {
+  muted = false;
+  stops = 0;
+  #l = new Map<string, Set<() => void>>();
+  readonly name: string;
+  readonly #log: string[];
+  constructor(name: string, log: string[]) {
+    this.name = name;
+    this.#log = log;
+  }
+  stop() {
+    this.stops += 1;
+    this.#log.push(`stop ${this.name}`);
+  }
+  addEventListener(type: string, fn: () => void) {
+    if (!this.#l.has(type)) this.#l.set(type, new Set());
+    this.#l.get(type)!.add(fn);
+  }
+  removeEventListener(type: string, fn: () => void) {
+    this.#l.get(type)?.delete(fn);
+  }
+  fire(type: "ended" | "mute" | "unmute") {
+    if (type === "mute") this.muted = true;
+    if (type === "unmute") this.muted = false;
+    for (const f of [...(this.#l.get(type) ?? [])]) f();
+  }
+  listeners() {
+    return [...this.#l.values()].reduce((n, s) => n + s.size, 0);
+  }
+}
+
 /** Stub knobs a test may set before the constructor runs. */
 interface Knobs {
   playerThrows?: boolean;
@@ -86,7 +118,7 @@ function rig() {
   const paths: { label: string; d: Deferred<string> }[] = [];
   const starts: Deferred<void>[] = [];
   const reports: { kind: string; fn: (e: BridgeReport) => void }[] = [];
-  const encoders: { kind: string; catalog: Sig<{ codec?: string } | undefined>; error: Sig<unknown> }[] = [];
+  const encoders: { kind: string; catalog: Sig<{ codec?: string; enabled?: boolean } | undefined>; error: Sig<unknown>; active?: Sig<boolean>; resolved?: Sig<{ codec: string; width?: number; height?: number; framerate?: number } | undefined> }[] = [];
   const intervals: { fn: () => void; cleared: boolean }[] = [];
   const canvases: { label: string; canvas: unknown }[] = [];
   const peers: unknown[] = [];
@@ -176,7 +208,12 @@ function rig() {
       }
     },
     VideoEncoder: class {
-      out = { catalog: new Sig<{ codec?: string } | undefined>(undefined), error: new Sig<unknown>(undefined) };
+      out = {
+        catalog: new Sig<{ codec?: string; enabled?: boolean } | undefined>(undefined),
+        error: new Sig<unknown>(undefined),
+        active: new Sig<boolean>(true),
+        resolved: new Sig<{ codec: string; width?: number; height?: number; framerate?: number } | undefined>(undefined),
+      };
       constructor(name: string, props: { config: { codec: string } }) {
         if (knobs.videoEncoderThrows) throw new Error("Encoder constructor threw");
         log.push(`new VideoEncoder(${name},${props.config.codec})`);
@@ -256,10 +293,12 @@ function rig() {
     { state: (c) => void states.push(c), video: (k, s) => void videos.push(`${k}:${s.code}`), audio: () => {}, receive: () => {}, peer: () => {} },
     ports,
   );
-  const track = (name: string) => ({ media: { name }, stops: 0, stop() {
-    this.stops += 1;
-    log.push(`stop ${name}`);
-  } });
+  const track = (name: string) => {
+    const src = new FakeSource(name, log);
+    const t = new PlatformTrack(src);
+    // defineProperty, not Object.assign: assign would copy the getter's current value, not the getter.
+    return Object.defineProperties(t, { src: { value: src }, stops: { get: () => src.stops } }) as typeof t & { src: FakeSource; stops: number };
+  };
   return { session, log, knobs, videos, paths, starts, reports, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status };
 }
 type Rig = ReturnType<typeof rig>;
@@ -447,4 +486,65 @@ test("ports: encoder Signal callbacks are fenced: catalog/error changes after Le
   enc.catalog.set({ codec: "avc1.4D401F" });
   enc.error.set(new Error("late"));
   assert.equal(r.videos.length, n);
+});
+
+// ---- R5 at the adapter boundary: the page supplies the observable inputs ----
+
+test("ports R5: the browser's stop-sharing control (track 'ended') makes screen video unavailable; listeners removed on release", async () => {
+  const r = rig();
+  await joinedRig(r);
+  void r.session.screen(true);
+  await tick();
+  const t = r.track("screen");
+  r.acquires.find((a) => a.kind === "screen")!.d.resolve(t);
+  await tick();
+  r.encoders.find((e) => e.kind === "screen")!.catalog.set({ codec: "avc1.640028" });
+  assert.equal(r.videos.at(-1), "screen:video_live");
+  t.src.fire("ended");
+  assert.equal(r.videos.at(-1), "screen:video_unavailable");
+  await r.session.leave();
+  assert.equal(t.src.listeners(), 0);
+});
+
+test("ports R5: Hang out.active is demand; out.resolved identity changes restart the attempt; bitrate does not", async () => {
+  const r = rig();
+  await joinedRig(r);
+  const enc = r.encoders.find((e) => e.kind === "video")!;
+  assert.equal(r.videos.at(-1), "camera:video_starting");
+  enc.active!.set(false);
+  assert.equal(r.videos.at(-1), "camera:video_idle");
+  enc.active!.set(true);
+  enc.resolved!.set({ codec: "avc1.640028", width: 1280, height: 720, framerate: 30 });
+  enc.catalog.set({ codec: "avc1.640028" });
+  assert.equal(r.videos.at(-1), "camera:video_live");
+  const n = r.videos.length;
+  enc.resolved!.set({ codec: "avc1.640028", width: 1280, height: 720, framerate: 30, bitrate: 900_000 } as never);
+  assert.equal(r.videos.length, n, "a bitrate-only change is not a new config");
+  enc.resolved!.set({ codec: "avc1.640028", width: 640, height: 352, framerate: 30 });
+  assert.deepEqual(r.videos.slice(n), ["camera:video_idle", "camera:video_starting"]);
+});
+
+test("ports R5: a catalog reporting enabled:false after success is withdrawn; re-enabled recovers", async () => {
+  const r = rig();
+  await joinedRig(r);
+  const enc = r.encoders.find((e) => e.kind === "video")!;
+  enc.catalog.set({ codec: "avc1.640028" });
+  enc.catalog.set({ codec: "avc1.640028", enabled: false });
+  assert.equal(r.videos.at(-1), "camera:video_unavailable");
+  enc.catalog.set({ codec: "avc1.640028", enabled: true });
+  assert.equal(r.videos.at(-1), "camera:video_live");
+});
+
+test("ports R5: a track already muted at capture does not start the bound until unmuted", async () => {
+  const r = rig();
+  await joinedRig(r);
+  void r.session.camera(true);
+  await tick();
+  const t = r.track("camera3");
+  t.src.muted = true;
+  r.acquires.filter((a) => a.kind === "camera").at(-1)!.d.resolve(t);
+  await tick();
+  assert.equal(r.videos.at(-1), "camera:video_idle");
+  t.src.fire("unmute");
+  assert.equal(r.videos.at(-1), "camera:video_starting");
 });

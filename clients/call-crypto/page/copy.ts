@@ -75,6 +75,8 @@ export const REASON_TEXT: Record<string, string> = {
   startup_timeout: "It did not start within 10 seconds.",
   unknown: "The reason is unknown.",
   non_avc1_catalog: "The encoder produced a codec other than H.264.",
+  capture_ended: "The capture was stopped.",
+  catalog_withdrawn: "The video stopped being published.",
 };
 
 export const text = (code: string) => STATE_TEXT[code] ?? code;

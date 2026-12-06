@@ -259,20 +259,43 @@ function probe(answer: (c: Record<string, unknown>) => unknown) {
   const configs: Record<string, unknown>[] = [];
   return { configs, fn: async (c: Record<string, unknown>) => { configs.push(c); const a = answer(c); if (a instanceof Error) throw a; return a as { supported?: boolean }; } };
 }
-const TARGET = { width: 640, height: 480, framerate: 30 };
+/** The exact config shape Hang 4a6f522 #bestCodec probes (bitrate = its ceiling, constant mode). */
+const hangProbe = (codec: string, hardwareAcceleration: "prefer-hardware" | "prefer-software") => ({
+  codec,
+  width: 640,
+  height: 480,
+  framerate: 30,
+  bitrate: 1_456_000,
+  bitrateMode: "constant" as const,
+  latencyMode: "realtime" as const,
+  hardwareAcceleration,
+  avc: { format: "annexb" as const },
+});
+const SOFTWARE = ["avc1.640028", "avc1.4D401F", "avc1.42E01E"].map((c) => hangProbe(c, "prefer-software"));
+const HARDWARE = ["avc1.640028", "avc1.4D401F", "avc1.42E01E"].map((c) => hangProbe(c, "prefer-hardware"));
 
-test("§1: every avc1 candidate supported:false → unsupported; only avc1 strings are ever probed", async () => {
+test("§1 R5: every exact Hang probe answering supported:false → unsupported; exactly those configs are asked", async () => {
   const p = probe(() => ({ supported: false }));
-  assert.equal(await classifyH264(p.fn, TARGET), "unsupported");
-  assert.equal(p.configs.length, 6);
-  assert.ok(p.configs.every((c) => String(c.codec).startsWith("avc1.")));
+  assert.equal(await classifyH264(p.fn, [...HARDWARE, ...SOFTWARE]), "unsupported");
+  assert.deepEqual(p.configs, [...HARDWARE, ...SOFTWARE]);
+  assert.equal(await classifyH264(probe(() => ({ supported: false })).fn, SOFTWARE), "unsupported", "Safari/old Firefox: software pass only");
+});
+
+test("§1 R5: weaker probes (no bitrate / bitrate mode) or an incomplete candidate set are inconclusive, never unsupported", async () => {
+  const no = () => ({ supported: false });
+  const weak = SOFTWARE.map(({ bitrate: _b, bitrateMode: _m, ...rest }) => rest);
+  assert.equal(await classifyH264(probe(no).fn, weak as never), "inconclusive");
+  assert.equal(await classifyH264(probe(no).fn, SOFTWARE.slice(1)), "inconclusive", "a software candidate missing");
+  assert.equal(await classifyH264(probe(no).fn, [{ ...SOFTWARE[0], bitrateMode: "variable" as never }, ...SOFTWARE.slice(1)]), "inconclusive");
+  assert.equal(await classifyH264(probe(no).fn, [{ ...SOFTWARE[0], codec: "vp09.00.10.08" }, ...SOFTWARE.slice(1)]), "inconclusive", "non-avc1 never probed");
+  assert.equal(await classifyH264(probe(no).fn, undefined), "inconclusive", "the page cannot derive Hang's coded size");
 });
 
 test("§1: a throw, a missing answer or a missing API is inconclusive, never unsupported", async () => {
-  assert.equal(await classifyH264(probe(() => new Error("x")).fn, TARGET), "inconclusive");
-  assert.equal(await classifyH264(probe(() => ({})).fn, TARGET), "inconclusive");
-  assert.equal(await classifyH264(undefined, TARGET), "inconclusive");
-  assert.equal(await classifyH264(probe((c) => ({ supported: c.codec === "avc1.42E01E" })).fn, TARGET), "supported");
+  assert.equal(await classifyH264(probe(() => new Error("x")).fn, SOFTWARE), "inconclusive");
+  assert.equal(await classifyH264(probe(() => ({})).fn, SOFTWARE), "inconclusive");
+  assert.equal(await classifyH264(undefined, SOFTWARE), "inconclusive");
+  assert.equal(await classifyH264(probe((c) => ({ supported: c.codec === "avc1.42E01E" })).fn, SOFTWARE), "supported");
 });
 
 function fakeTimers() {
@@ -603,4 +626,35 @@ test("R7: the comparison covers every byte (outputs differing only in the last b
     },
   };
   assert.deepEqual(await sameCallKey(probe, {} as CryptoKey, {} as CryptoKey), { ok: true, same: false });
+});
+
+test("§1 R5: catalog withdrawal after live is unavailable (catalog_withdrawn) without restarting the bound; a later catalog recovers", () => {
+  const t = fakeTimers();
+  const v = new VideoAvailability(t);
+  const a = v.newAttempt();
+  v.conditions(a, { enabled: true, demand: true, captureReady: true });
+  v.emitted(a, "avc1.640028");
+  v.withdrawn(a);
+  assert.deepEqual([v.state.code, v.state.reason], ["video_unavailable", "catalog_withdrawn"]);
+  assert.equal(t.pending.size, 0, "no new bound from a withdrawal");
+  v.withdrawn(a - 1); // stale: ignored
+  v.emitted(a, "avc1.4D401F");
+  assert.deepEqual([v.state.code, v.state.codec], ["video_live", "avc1.4D401F"]);
+});
+
+test("§1 R5: a withdrawal before any success is not a failure; capture loss cancels a running bound", () => {
+  const t = fakeTimers();
+  const v = new VideoAvailability(t);
+  const a = v.newAttempt();
+  v.conditions(a, { enabled: true, demand: true, captureReady: true });
+  v.withdrawn(a);
+  assert.equal(v.state.code, "video_starting");
+  v.conditions(a, { captureReady: false }); // track muted: no frames to encode
+  assert.equal(v.state.code, "video_idle");
+  assert.equal(t.pending.size, 0);
+  v.conditions(a, { captureReady: true });
+  assert.equal(v.state.code, "video_starting");
+  v.failed(a, "capture_ended");
+  assert.deepEqual([v.state.code, v.state.reason], ["video_unavailable", "capture_ended"]);
+  assert.equal(t.pending.size, 0);
 });

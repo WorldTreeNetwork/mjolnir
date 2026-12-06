@@ -1,0 +1,73 @@
+✖ R5: capture ended by the browser's own control after live: video_unavailable capture_ended (3.279042ms)
+✖ R5: no demand (encoder inactive) never starts the bound; demand starts it; losing demand cancels it (1.394042ms)
+✖ R5: an encoder config change is a new attempt: the bound restarts and the new catalog is live (0.731958ms)
+✖ R5: track muted (no frames) cancels starting; unmuted resumes (0.605292ms)
+✖ R5: catalog withdrawn / disabled after success is no longer live; late recovery in the same attempt (0.960292ms)
+✔ R5: a capture-ended event from a REPLACED camera attempt is ignored (0.610667ms)
+✖ R5: microphone capture ended after live: audio_unavailable (0.381292ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 1
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 105.881375
+
+✖ failing tests:
+
+test at call/session.test.ts:1142:1
+✖ R5: capture ended by the browser's own control after live: video_unavailable capture_ended (3.279042ms)
+  TypeError: track.ended is not a function
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/call/session.test.ts:1147:9)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+
+test at call/session.test.ts:1151:1
+✖ R5: no demand (encoder inactive) never starts the bound; demand starts it; losing demand cancels it (1.394042ms)
+  TypeError: r.active is not a function
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/call/session.test.ts:1155:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at call/session.test.ts:1161:1
+✖ R5: an encoder config change is a new attempt: the bound restarts and the new catalog is live (0.731958ms)
+  TypeError: r.config is not a function
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/call/session.test.ts:1164:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at call/session.test.ts:1176:1
+✖ R5: track muted (no frames) cancels starting; unmuted resumes (0.605292ms)
+  TypeError: track.muted is not a function
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/call/session.test.ts:1179:9)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at call/session.test.ts:1185:1
+✖ R5: catalog withdrawn / disabled after success is no longer live; late recovery in the same attempt (0.960292ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'camera:video_live'
+  - 'camera:video_unavailable:catalog_withdrawn'
+                  ^
+  
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/call/session.test.ts:1190:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'camera:video_live',
+    expected: 'camera:video_unavailable:catalog_withdrawn',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at call/session.test.ts:1209:1
+✖ R5: microphone capture ended after live: audio_unavailable (0.381292ms)
+  TypeError: mic.ended is not a function
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/call/session.test.ts:1214:7)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+# rc=1

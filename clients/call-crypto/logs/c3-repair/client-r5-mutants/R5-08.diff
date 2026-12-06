@@ -1,0 +1,10 @@
+--- a/call/session.ts
++++ b/call/session.ts
+@@ -629,7 +629,6 @@
+       track.onMuted((m) => {
+         if (life.closed) return;
+         muted = m;
+-        avail.conditions(attempt, { captureReady: !m });
+       }),
+     );
+     let r: Rendition;

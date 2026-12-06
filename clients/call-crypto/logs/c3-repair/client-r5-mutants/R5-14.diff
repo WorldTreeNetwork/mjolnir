@@ -1,0 +1,11 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -301,7 +301,7 @@
+     const { active, resolved } = encoder.out;
+     return {
+       // A catalog reporting the rendition disabled counts as withdrawn.
+-      onCatalog: (fn) => watch(at, encoder.out.catalog, (cat) => fn(cat?.enabled === false ? undefined : codecOf(cat))),
++      onCatalog: (fn) => watch(at, encoder.out.catalog, (cat) => fn(codecOf(cat))),
+       onError: (fn) => watch(at, encoder.out.error, (err) => (err ? fn() : undefined)),
+       // Audio encoders expose neither: demand is then always on and no config input exists.
+       onActive: (fn) => (active ? watchNow(at, active, fn) : (fn(true), () => {})),

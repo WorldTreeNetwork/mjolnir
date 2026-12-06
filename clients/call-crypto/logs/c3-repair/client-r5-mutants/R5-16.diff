@@ -1,0 +1,10 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -110,7 +110,6 @@
+     const off = () => fn(false);
+     this.media.addEventListener("mute", on);
+     this.media.addEventListener("unmute", off);
+-    if (this.media.muted) fn(true);
+     return () => {
+       this.media.removeEventListener("mute", on);
+       this.media.removeEventListener("unmute", off);

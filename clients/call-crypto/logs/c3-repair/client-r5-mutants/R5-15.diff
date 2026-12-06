@@ -1,0 +1,10 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -161,7 +161,6 @@
+ /** The same, delivering the current value first (a Signal's subscribe fires only on change). */
+ const watchNow = <T>(at: Attempt, s: Getter<T>, fn: (v: T) => void) => {
+   const f = at.fence(fn);
+-  f(s.peek());
+   return s.subscribe(f);
+ };
+ /** A resolved config's identity: codec, size and frame rate. Bitrate (grants) is never an input. */

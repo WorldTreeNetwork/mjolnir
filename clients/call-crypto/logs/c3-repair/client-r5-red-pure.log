@@ -1,0 +1,179 @@
+✖ §1 R5: every exact Hang probe answering supported:false → unsupported; exactly those configs are asked (2.525708ms)
+✖ §1 R5: weaker probes (no bitrate / bitrate mode) or an incomplete candidate set are inconclusive, never unsupported (0.258625ms)
+✖ §1 R5: catalog withdrawal after live is unavailable (catalog_withdrawn) without restarting the bound; a later catalog recovers (0.363292ms)
+✖ §1 R5: a withdrawal before any success is not a failure; capture loss cancels a running bound (0.159375ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 0
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 101.737583
+
+✖ failing tests:
+
+test at call/call.test.ts:277:1
+✖ §1 R5: every exact Hang probe answering supported:false → unsupported; exactly those configs are asked (2.525708ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+      {
+        avc: {
+          format: 'annexb'
+        },
+  -     bitrate: 1456000,
+  -     bitrateMode: 'constant',
+        codec: 'avc1.640028',
+  +     framerate: undefined,
+  -     framerate: 30,
+        hardwareAcceleration: 'prefer-hardware',
+  +     height: undefined,
+  -     height: 480,
+        latencyMode: 'realtime',
+  +     width: undefined
+  -     width: 640
+      },
+      {
+        avc: {
+          format: 'annexb'
+        },
+  +     codec: 'avc1.640028',
+  +     framerate: undefined,
+  +     hardwareAcceleration: 'prefer-software',
+  +     height: undefined,
+  -     bitrate: 1456000,
+  -     bitrateMode: 'constant',
+  -     codec: 'avc1.4D401F',
+  -     framerate: 30,
+  -     hardwareAcceleration: 'prefer-hardware',
+  -     height: 480,
+        latencyMode: 'realtime',
+  +     width: undefined
+  -     width: 640
+      },
+      {
+        avc: {
+          format: 'annexb'
+        },
+  +     codec: 'avc1.4D401F',
+  +     framerate: undefined,
+  -     bitrate: 1456000,
+  -     bitrateMode: 'constant',
+  -     codec: 'avc1.42E01E',
+  -     framerate: 30,
+        hardwareAcceleration: 'prefer-hardware',
+  +     height: undefined,
+  -     height: 480,
+        latencyMode: 'realtime',
+  +     width: undefined
+  -     width: 640
+      },
+      {
+        avc: {
+          format: 'annexb'
+        },
+  +     codec: 'avc1.4D401F',
+  +     framerate: undefined,
+  -     bitrate: 1456000,
+  -     bitrateMode: 'constant',
+  -     codec: 'avc1.640028',
+  -     framerate: 30,
+        hardwareAcceleration: 'prefer-software',
+  +     height: undefined,
+  -     height: 480,
+        latencyMode: 'realtime',
+  +     width: undefined
+  -     width: 640
+      },
+      {
+        avc: {
+          format: 'annexb'
+        },
+  +     codec: 'avc1.42E01E',
+  +     framerate: undefined,
+  +     hardwareAcceleration: 'prefer-hardware',
+  +     height: undefined,
+  -     bitrate: 1456000,
+  -     bitrateMode: 'constant',
+  -     codec: 'avc1.4D401F',
+  -     framerate: 30,
+  -     hardwareAcceleration: 'prefer-software',
+  -     height: 480,
+        latencyMode: 'realtime',
+  +     width: undefined
+  -     width: 640
+      },
+      {
+        avc: {
+          format: 'annexb'
+        },
+  -     bitrate: 1456000,
+  -     bitrateMode: 'constant',
+        codec: 'avc1.42E01E',
+  +     framerate: undefined,
+  -     framerate: 30,
+        hardwareAcceleration: 'prefer-software',
+  +     height: undefined,
+  -     height: 480,
+        latencyMode: 'realtime',
+  +     width: undefined
+  -     width: 640
+      }
+    ]
+  
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/call/call.test.ts:280:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ { codec: 'avc1.640028', width: undefined, height: undefined, framerate: undefined, latencyMode: 'realtime', hardwareAcceleration: 'prefer-hardware', avc: [Object] }, { codec: 'avc1.640028', width: undefined, height: undefined, framerate: undefined, latencyMode: 'realtime', hardwareAcceleration: 'prefer-software', avc: [Object] }, { codec: 'avc1.4D401F', width: undefined, height: undefined, framerate: undefined, latencyMode: 'realtime', hardwareAcceleration: 'prefer-hardware', avc: [Object] }, { codec: 'avc1.4D401F', width: undefined, height: undefined, framerate: undefined, latencyMode: 'realtime', hardwareAcceleration: 'prefer-software', avc: [Object] }, { codec: 'avc1.42E01E', width: undefined, height: undefined, framerate: undefined, latencyMode: 'realtime', hardwareAcceleration: 'prefer-hardware', avc: [Object] }, { codec: 'avc1.42E01E', width: undefined, height: undefined, framerate: undefined, latencyMode: 'realtime', hardwareAcceleration: 'prefer-software', avc: [Object] } ],
+    expected: [ { codec: 'avc1.640028', width: 640, height: 480, framerate: 30, bitrate: 1456000, bitrateMode: 'constant', latencyMode: 'realtime', hardwareAcceleration: 'prefer-hardware', avc: [Object] }, { codec: 'avc1.4D401F', width: 640, height: 480, framerate: 30, bitrate: 1456000, bitrateMode: 'constant', latencyMode: 'realtime', hardwareAcceleration: 'prefer-hardware', avc: [Object] }, { codec: 'avc1.42E01E', width: 640, height: 480, framerate: 30, bitrate: 1456000, bitrateMode: 'constant', latencyMode: 'realtime', hardwareAcceleration: 'prefer-hardware', avc: [Object] }, { codec: 'avc1.640028', width: 640, height: 480, framerate: 30, bitrate: 1456000, bitrateMode: 'constant', latencyMode: 'realtime', hardwareAcceleration: 'prefer-software', avc: [Object] }, { codec: 'avc1.4D401F', width: 640, height: 480, framerate: 30, bitrate: 1456000, bitrateMode: 'constant', latencyMode: 'realtime', hardwareAcceleration: 'prefer-software', avc: [Object] }, { codec: 'avc1.42E01E', width: 640, height: 480, framerate: 30, bitrate: 1456000, bitrateMode: 'constant', latencyMode: 'realtime', hardwareAcceleration: 'prefer-software', avc: [Object] } ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at call/call.test.ts:284:1
+✖ §1 R5: weaker probes (no bitrate / bitrate mode) or an incomplete candidate set are inconclusive, never unsupported (0.258625ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'unsupported'
+  - 'inconclusive'
+  
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/call/call.test.ts:287:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'unsupported',
+    expected: 'inconclusive',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at call/call.test.ts:631:1
+✖ §1 R5: catalog withdrawal after live is unavailable (catalog_withdrawn) without restarting the bound; a later catalog recovers (0.363292ms)
+  TypeError: v.withdrawn is not a function
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/call/call.test.ts:637:5)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at node:internal/test_runner/test:1285:31
+      at node:internal/process/task_queues:151:7
+      at AsyncResource.runInAsyncScope (node:async_hooks:226:14)
+      at AsyncResource.runMicrotask (node:internal/process/task_queues:148:8)
+
+test at call/call.test.ts:645:1
+✖ §1 R5: a withdrawal before any success is not a failure; capture loss cancels a running bound (0.159375ms)
+  TypeError: v.withdrawn is not a function
+      at TestContext.<anonymous> (file://<repo>/clients/call-crypto/call/call.test.ts:650:5)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+# rc=1

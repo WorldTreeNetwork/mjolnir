@@ -1,0 +1,11 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -103,7 +103,7 @@
+   onEnded(fn: () => void) {
+     const h = () => fn();
+     this.media.addEventListener("ended", h);
+-    return () => this.media.removeEventListener("ended", h);
++    return () => {};
+   }
+   onMuted(fn: (muted: boolean) => void) {
+     const on = () => fn(true);

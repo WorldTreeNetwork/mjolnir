@@ -140,13 +140,21 @@ export interface Publisher {
 
 export interface CaptureTrack {
   stop(): void;
+  /** The source ended (device unplugged, or the browser's own stop-sharing control). Returns a disposer. */
+  onEnded(fn: () => void): () => void;
+  /** The source stopped (true) or resumed (false) providing frames. Returns a disposer. */
+  onMuted(fn: (muted: boolean) => void): () => void;
 }
 
 /** An encoder over a capture. Its Capture and Encoder are released via the slot's Attempt. */
 export interface Rendition {
-  /** The emitted catalog codec (undefined when withdrawn). Returns a disposer. */
+  /** The emitted catalog codec; undefined when withdrawn or reported disabled. Returns a disposer. */
   onCatalog(fn: (codec: string | undefined) => void): () => void;
   onError(fn: () => void): () => void;
+  /** Demand: the encoder is actually encoding (Hang `out.active`). Current value first. Returns a disposer. */
+  onActive(fn: (active: boolean) => void): () => void;
+  /** The resolved encoder config's identity (codec, size, frame rate; never bitrate). Returns a disposer. */
+  onConfig(fn: (key: string | undefined) => void): () => void;
 }
 
 export interface SessionPorts<I> {
@@ -600,42 +608,74 @@ export class CallSession<I> {
   async #startVideo(slot: VideoSlot, kind: "camera" | "screen") {
     if (!this.#publisher || this.#root.closed) return;
     const life = (slot.life = new Lifetime(this.#pubLife ?? this.#root));
-    const attempt = slot.avail.newAttempt();
-    slot.avail.conditions(attempt, { enabled: true });
+    const avail = slot.avail;
+    // Mutable: a new encoder config starts a new attempt (R5); every input reads the current one.
+    let attempt = avail.newAttempt();
+    avail.conditions(attempt, { enabled: true });
     const c = this.#ports.caps();
-    if (!(kind === "screen" ? c.screen : c.videoPublish)) return slot.avail.failed(attempt, "api_missing");
+    if (!(kind === "screen" ? c.screen : c.videoPublish)) return avail.failed(attempt, "api_missing");
     let track: CaptureTrack;
     try {
       track = await this.#ports.acquire(kind);
     } catch (e) {
-      if (!life.closed) slot.avail.failed(attempt, captureFailure(e));
+      if (!life.closed) avail.failed(attempt, captureFailure(e));
       return;
     }
     if (!life.adopt(() => track.stop())) return;
+    let muted = false;
+    let demand = false;
+    life.adopt(track.onEnded(() => !life.closed && avail.failed(attempt, "capture_ended")));
+    life.adopt(
+      track.onMuted((m) => {
+        if (life.closed) return;
+        muted = m;
+        avail.conditions(attempt, { captureReady: !m });
+      }),
+    );
     let r: Rendition;
     try {
       r = this.#ports.video(kind, track, this.#attempt(life));
     } catch {
       this.#ports.log("rendition_failed");
-      slot.avail.failed(attempt, "encoder_error");
+      avail.failed(attempt, "encoder_error");
       // Releases the track and any Capture the factory registered before its Encoder threw.
       life.close();
       return;
     }
+    avail.conditions(attempt, { captureReady: !muted });
     life.adopt(
       r.onCatalog((codec) => {
-        if (codec) slot.avail.emitted(attempt, codec);
+        if (life.closed) return;
+        if (codec) avail.emitted(attempt, codec);
+        else avail.withdrawn(attempt);
       }),
     );
-    life.adopt(r.onError(() => slot.avail.failed(attempt, "encoder_error")));
-    slot.avail.conditions(attempt, { captureReady: true, demand: true });
+    life.adopt(r.onError(() => !life.closed && avail.failed(attempt, "encoder_error")));
+    life.adopt(
+      r.onActive((a) => {
+        if (life.closed) return;
+        demand = a;
+        avail.conditions(attempt, { demand: a });
+      }),
+    );
+    let config: string | undefined;
+    life.adopt(
+      r.onConfig((key) => {
+        if (life.closed || key === undefined) return;
+        const changed = config !== undefined && key !== config;
+        config = key;
+        if (!changed) return;
+        attempt = avail.newAttempt(); // restarts the bound for the new config
+        avail.conditions(attempt, { enabled: true, captureReady: !muted, demand });
+      }),
+    );
     let verdict: Awaited<ReturnType<SessionPorts<I>["classify"]>>;
     try {
       verdict = await this.#ports.classify(track);
     } catch {
       verdict = "inconclusive";
     }
-    if (!life.closed && verdict === "unsupported") slot.avail.failed(attempt, "codec_unsupported");
+    if (!life.closed && verdict === "unsupported") avail.failed(attempt, "codec_unsupported");
   }
 
   #stopVideo(slot: VideoSlot, why: "mute" | "replace" | "leave") {
@@ -675,6 +715,7 @@ export class CallSession<I> {
       return;
     }
     if (!life.adopt(() => track.stop())) return;
+    life.adopt(track.onEnded(() => !life.closed && this.#audio.failed(attempt, "unknown")));
     let r: Rendition;
     try {
       r = this.#ports.audio(track, this.#attempt(life));

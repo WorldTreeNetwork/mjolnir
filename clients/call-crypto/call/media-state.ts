@@ -23,12 +23,12 @@ export type VideoCode =
   | "video_codec_unsupported"
   | "video_encoder_error"
   | "video_unavailable";
-export type VideoReason = "startup_timeout" | "unknown" | "non_avc1_catalog" | undefined;
+export type VideoReason = "startup_timeout" | "unknown" | "non_avc1_catalog" | "capture_ended" | "catalog_withdrawn" | undefined;
 export type AudioCode = "audio_idle" | "audio_live" | "audio_disabled" | "audio_api_missing" | "audio_permission_denied" | "audio_no_device" | "audio_unavailable";
 export type DataCode = "data_idle" | "data_live" | "data_unavailable";
 
 /** Explicit, observable video failures. Note: no "timeout" here — that is the bound's job alone. */
-export type VideoFailure = "api_missing" | "permission_denied" | "no_device" | "encoder_error" | "codec_unsupported" | "unknown";
+export type VideoFailure = "api_missing" | "permission_denied" | "no_device" | "encoder_error" | "codec_unsupported" | "capture_ended" | "unknown";
 
 export interface Timers {
   set(fn: () => void, ms: number): unknown;
@@ -109,7 +109,8 @@ export class VideoAvailability {
       return;
     }
     if (this.#state.code === "video_disabled") this.#emit({ code: "video_idle" });
-    if (!this.#demand && this.#state.code === "video_starting") {
+    // The bound runs only while capture is ready AND there is demand: losing either cancels it.
+    if ((!this.#demand || !this.#captureReady) && this.#state.code === "video_starting") {
       this.#cancelTimer();
       this.#emit({ code: "video_idle" });
       return;
@@ -128,6 +129,15 @@ export class VideoAvailability {
     this.#emit({ code: "video_live", codec: catalogCodec });
   }
 
+  /**
+   * The emitted catalog disappeared (or reports the rendition disabled). After success that is no
+   * longer live; it does not restart the bound. A later `emitted` in the same attempt recovers.
+   */
+  withdrawn(attempt: number) {
+    if (attempt !== this.#attempt || this.#state.code !== "video_live") return;
+    this.#emit({ code: "video_unavailable", reason: "catalog_withdrawn" });
+  }
+
   failed(attempt: number, failure: VideoFailure) {
     if (attempt !== this.#attempt) return;
     this.#cancelTimer();
@@ -137,6 +147,7 @@ export class VideoAvailability {
       no_device: { code: "video_no_device" },
       encoder_error: { code: "video_encoder_error" },
       codec_unsupported: { code: "video_codec_unsupported" },
+      capture_ended: { code: "video_unavailable", reason: "capture_ended" },
       unknown: { code: "video_unavailable", reason: "unknown" },
     };
     this.#emit(code[failure]);
