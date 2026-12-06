@@ -208,7 +208,8 @@ class BuildReleaseCallPage(unittest.TestCase):
         app.write_text(app.read_text() + "\n// changed after the artifact was built\n")
         r = self.build(self.art)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("STALE", r.stdout + r.stderr)
+        # Refused at stage (provenance sources != release tree, 47dd4bcc F2) before check-page's STALE.
+        self.assertRegex(r.stdout + r.stderr, r"STALE|provenance sources \w+ are not the release tree's sources")
         self.assertEqual(self.compiled(), [])
 
 
