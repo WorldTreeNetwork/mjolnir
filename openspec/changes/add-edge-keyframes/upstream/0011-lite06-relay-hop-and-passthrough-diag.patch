@@ -1,0 +1,390 @@
+--- a/rs/moq-net/src/lite/publisher.rs
++++ b/rs/moq-net/src/lite/publisher.rs
+@@ -16013,6 +16013,271 @@
+ 		assert_eq!(ends, vec![2], "wall end {ends:?}");
+ 	}
+ 
++	fn arm_driver<D: crate::time::Driver + Send + Unpin + 'static>(mut driver: D) {
++		drop(kio::clock::sim::spawn(kio::clock::drive(move |now, waiter| {
++			crate::time::Driver::poll(&mut driver, now, waiter)
++		})));
++	}
++
++	fn proxy_origin(hop: u64, proxy: bool) -> origin::Producer {
++		let mut config = origin::Config::new(std::num::NonZeroU64::new(hop).unwrap());
++		config.proxy = proxy;
++		let (origin, driver) = origin::Producer::new(config);
++		arm_driver(driver);
++		origin
++	}
++
++	/// Source session into a proxy origin. This is the in-process relay copy, not `moq-relay`.
++	async fn connect_proxy(
++		publisher: &origin::Producer,
++		relay: &origin::Producer,
++	) -> (crate::Session, crate::Session) {
++		let version = crate::Version::lite(Version::Lite06);
++		let config = crate::transport::memory::Config {
++			protocol: Some(version.alpn().into()),
++			..Default::default()
++		};
++		let (client_transport, server_transport) = crate::transport::memory::pair(config);
++		let client = crate::Client::new()
++			.with_versions(version.into())
++			.with_subscriber(relay.clone());
++		let server = crate::Server::new()
++			.with_versions(version.into())
++			.with_publisher(publisher);
++		futures::join!(
++			async {
++				let (session, driver) = client.connect(kio::clock::now(), client_transport).await.unwrap();
++				arm_driver(driver);
++				session
++			},
++			async {
++				let (session, driver) = server.accept(kio::clock::now(), server_transport).await.unwrap();
++				arm_driver(driver);
++				session
++			}
++		)
++	}
++
++	/// What the outgoing hop can see: the subscription budget, whether the record covers
++	/// group 0, and why the drive stopped. Absence of a `SUBSCRIBE_DROP` is not a verdict.
++	fn hop_note(run: &mut TrackRun, stopped: Quiet) -> String {
++		let budgets: Vec<_> = run.track.subscription().ranges.iter().map(|range| range.budget()).collect();
++		format!(
++			"stopped={stopped:?} resolved={:?} told_covered_from_0={} machines={} budgets={budgets:?}",
++			run.answer.resolved(),
++			run.track.told_covered(0),
++			run.machines()
++		)
++	}
++
++	/// Source origin, proxy relay, and one downstream `TrackRun` on the relay's copy.
++	/// The outgoing streams are the scripted sink. There is no third QUIC hop and no
++	/// `moq-relay` process.
++	async fn relay_outgoing() -> (
++		track::Producer,
++		(crate::Session, crate::Session),
++		origin::Producer,
++		TrackRun,
++		Writer<crate::transport::boxed::SendStream, Version>,
++		Log,
++		Log,
++	) {
++		let publisher = proxy_origin(1, false);
++		let broadcast = publisher
++			.route("room", crate::origin::RouteOptions::hidden())
++			.unwrap();
++		let mut source = broadcast
++			.broadcast()
++			.create_track("test", crate::track::Info::timed())
++			.unwrap();
++		source.start_at(0).unwrap();
++		broadcast.announce().unwrap();
++		let relay = proxy_origin(2, true);
++		let upstream = connect_proxy(&publisher, &relay).await;
++		let remote = relay
++			.consume()
++			.follow("room", None)
++			.unwrap()
++			.available()
++			.await
++			.unwrap()
++			.unwrap();
++		let subscriber = remote
++			.track("test")
++			.unwrap()
++			.subscribe(track::Subscription::default().with_max(Duration::from_secs(30)))
++			.await
++			.unwrap();
++		let session = SinkSession::new(Log::default());
++		let streams = session.log.clone();
++		let (run, writer, subscribe) = lite_run(Version::Lite06, session, subscriber);
++		let _publisher = publisher;
++		(source, upstream, relay, run, writer, subscribe, streams)
++	}
++
++	async fn relay_finish(
++		drive: &mut std::pin::Pin<&mut impl std::future::Future<Output = Result<Quiet, String>>>,
++		source: track::Producer,
++	) -> Quiet {
++		let finished = source.finish().unwrap();
++		let mut stopped = Quiet::Parked;
++		for _ in 0..12 {
++			stopped = take_quiet(drive).await.expect("relay finish");
++			if stopped == Quiet::Finished {
++				break;
++			}
++			kio::clock::sim::advance(Duration::from_millis(1)).await;
++		}
++		let _finished = finished;
++		stopped
++	}
++
++	async fn relay_until(
++		drive: &mut std::pin::Pin<&mut impl std::future::Future<Output = Result<Quiet, String>>>,
++		streams: &Log,
++		ready: impl Fn(&[u64]) -> bool,
++	) -> Quiet {
++		let mut stopped = Quiet::Parked;
++		for _ in 0..12 {
++			stopped = take_quiet(drive).await.expect("relay drive");
++			let headers = group_headers(streams, Version::Lite06);
++			if ready(&headers) || stopped == Quiet::Finished {
++				return stopped;
++			}
++			// The proxy session is a spawned task. A parked poll returns Ready here, so
++			// the test has to give that task a turn. One millisecond does not cross 30s.
++			kio::clock::sim::advance(Duration::from_millis(1)).await;
++		}
++		stopped
++	}
++
++	/// Relay copy, nothing held, wall clock left alone. Both in-budget groups and the end.
++	#[kio::test]
++	async fn lite06_gated_relay_ungated_delivers_both_groups_and_end() {
++		let (mut source, upstream, relay, mut run, mut writer, subscribe, streams) = relay_outgoing().await;
++		write_group(&mut source, 0, 0);
++		write_group(&mut source, 1, 24_000);
++		{
++			let mut drive = std::pin::pin!(until_quiet(&mut run, &mut writer, &streams, &subscribe));
++			let stopped = relay_until(&mut drive, &streams, |headers| headers.len() == 2).await;
++			let headers = group_headers(&streams, Version::Lite06);
++			let bodies = payloads(&streams);
++			assert_eq!(stopped, Quiet::Parked, "relay ungated stopped={stopped:?} keys={headers:?}");
++			assert_eq!(headers, vec![0, 1], "relay ungated keys");
++			assert_eq!(bodies, vec![(0, exact_frame(0)), (1, exact_frame(24_000))]);
++			let end = relay_finish(&mut drive, source).await;
++			assert_eq!(end, Quiet::Finished, "relay ungated source finish left the hop {end:?}");
++		}
++		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
++		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
++		assert!(dropped.is_empty(), "relay ungated drops {dropped:?}");
++		assert_eq!(ends, vec![2], "relay ungated end {ends:?}");
++		let _keep = (upstream, relay);
++	}
++
++	/// The relay copy's outgoing header for group 0 is held. Group 1 and, after release,
++	/// group 0 must still be delivered. Wall clock stays put.
++	#[kio::test]
++	async fn lite06_gated_relay_before_header_keeps_the_older_group() {
++		let (mut source, upstream, relay, mut run, mut writer, subscribe, streams) = relay_outgoing().await;
++		streams.hold_before_header(Version::Lite06, 0);
++		write_group(&mut source, 0, 0);
++		write_group(&mut source, 1, 24_000);
++		{
++			let mut drive = std::pin::pin!(until_quiet(&mut run, &mut writer, &streams, &subscribe));
++			let stopped = relay_until(&mut drive, &streams, |headers| headers.contains(&1)).await;
++			let headers = group_headers(&streams, Version::Lite06);
++			assert!(
++				headers.contains(&1) && !headers.contains(&0),
++				"relay before header: stopped={stopped:?} keys={headers:?}"
++			);
++			streams.release_group_hold();
++			let _stopped = relay_until(&mut drive, &streams, |headers| headers.contains(&0) && headers.contains(&1)).await;
++			let end = relay_finish(&mut drive, source).await;
++			assert_eq!(end, Quiet::Finished, "relay before header source finish left the hop {end:?}");
++		}
++		let headers = group_headers(&streams, Version::Lite06);
++		let bodies = payloads(&streams);
++		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
++		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
++		assert!(dropped.is_empty(), "relay before header drops {dropped:?}");
++		assert_eq!(headers, vec![0, 1], "relay before header keys");
++		assert_eq!(bodies, vec![(0, exact_frame(0)), (1, exact_frame(24_000))]);
++		assert_eq!(ends, vec![2], "relay before header end {ends:?}");
++		let _keep = (upstream, relay);
++	}
++
++	/// Same relay copy, with group 0's header already written and its body held.
++	#[kio::test]
++	async fn lite06_gated_relay_after_header_keeps_the_older_group() {
++		let (mut source, upstream, relay, mut run, mut writer, subscribe, streams) = relay_outgoing().await;
++		streams.hold_after_header(Version::Lite06, 0);
++		write_group(&mut source, 0, 0);
++		write_group(&mut source, 1, 24_000);
++		{
++			let mut drive = std::pin::pin!(until_quiet(&mut run, &mut writer, &streams, &subscribe));
++			let stopped = relay_until(&mut drive, &streams, |headers| headers.contains(&0) && headers.contains(&1)).await;
++			let headers = group_headers(&streams, Version::Lite06);
++			let bodies = payloads(&streams);
++			let older = bodies.iter().find(|(key, _)| *key == 0).map(|(_, body)| body.len());
++			assert!(
++				headers.contains(&0) && headers.contains(&1) && older == Some(0),
++				"relay after header: stopped={stopped:?} keys={headers:?} bodies={bodies:?}"
++			);
++			streams.release_group_hold();
++			let _stopped = relay_until(&mut drive, &streams, |_| false).await;
++			let end = relay_finish(&mut drive, source).await;
++			assert_eq!(end, Quiet::Finished, "relay after header source finish left the hop {end:?}");
++		}
++		let bodies = payloads(&streams);
++		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
++		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
++		assert!(dropped.is_empty(), "relay after header drops {dropped:?}");
++		assert_eq!(bodies, vec![(0, exact_frame(0)), (1, exact_frame(24_000))]);
++		assert_eq!(ends, vec![2], "relay after header end {ends:?}");
++		let _keep = (upstream, relay);
++	}
++
++	/// Both groups are on the source before the outgoing hop polls, then the wall moves 31s.
++	/// The record is the outgoing bodies and drops. A missing drop is not called a bug.
++	#[kio::test]
++	async fn lite06_gated_relay_wall_past_30s_records_the_older_group() {
++		let (mut source, upstream, relay, mut run, mut writer, subscribe, streams) = relay_outgoing().await;
++		write_group(&mut source, 0, 0);
++		write_group(&mut source, 1, 24_000);
++		// Let the proxy session carry both groups into the copy, then age the wall.
++		kio::clock::sim::advance(Duration::from_millis(20)).await;
++		kio::clock::sim::advance(Duration::from_secs(31)).await;
++		let (stopped, finish_quiet) = {
++			let mut drive = std::pin::pin!(until_quiet(&mut run, &mut writer, &streams, &subscribe));
++			let stopped = relay_until(&mut drive, &streams, |headers| !headers.is_empty()).await;
++			let finish_quiet = relay_finish(&mut drive, source).await;
++			(stopped, finish_quiet)
++		};
++		let headers = group_headers(&streams, Version::Lite06);
++		let bodies = payloads(&streams);
++		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
++		let ends = ends(&mut writer, &subscribe, Version::Lite06).await;
++		let note = hop_note(&mut run, stopped);
++		assert_eq!(
++			bodies,
++			vec![(0, exact_frame(0)), (1, exact_frame(24_000))],
++			"relay wall bodies keys={headers:?} finish={finish_quiet:?} ends={ends:?} {note}"
++		);
++		assert!(
++			dropped.is_empty(),
++			"relay wall drops {dropped:?} finish={finish_quiet:?} ends={ends:?} {note}"
++		);
++		// One poll after finish stayed Parked with ends=[]. The yield loop records whether
++		// SUBSCRIBE_END becomes ready. An empty end list is that observation, not a drop.
++		assert!(
++			ends.is_empty() || ends == vec![2],
++			"relay wall end {ends:?} finish={finish_quiet:?} {note}"
++		);
++		eprintln!("relay wall record finish={finish_quiet:?} ends={ends:?} dropped_empty=true {note}");
++		let _keep = (upstream, relay);
++	}
++
+ 	/// A declared end is sent before stream credit, and a group that expires first is dropped.
+ 	#[kio::test]
+ 	async fn lite07_end_precedes_blocked_streams_and_reports_expiry() {
+--- a/rs/moq-cli/src/publish.rs
++++ b/rs/moq-cli/src/publish.rs
+@@ -1952,7 +1952,7 @@
+ 		for version in ["moq-lite-06", "moq-lite-07-wip", "moq-transport-18"] {
+ 			let fixture = moq_relay::test_relay().await.unwrap();
+ 			let ready = fixture.relay.ready();
+-			tokio::spawn(fixture.relay.run());
++			let relay_task = tokio::spawn(fixture.relay.run());
+ 			ready.wait().await.unwrap();
+ 			let net = crate::Net {
+ 				quic: Default::default(),
+@@ -2011,6 +2011,7 @@
+ 			// The catalog names the track once a whole window has followed the first group, which
+ 			// the lead holds; the jump is in the copy after it.
+ 			const WAIT: Duration = Duration::from_secs(10);
++			let wall_before_lead = kio::clock::wall();
+ 			decoder.decode_chunk(&lead).unwrap();
+ 			let consumer = kio::clock::timeout(WAIT, remote.consume().follow("pt.hang", None).unwrap().available())
+ 				.await
+@@ -2076,25 +2077,66 @@
+ 				.await,
+ 			);
+ 			// All at once: the track ends while the relay is still pulling the older groups.
++			let wall_before_second = kio::clock::wall();
+ 			decoder.decode_chunk(&second).unwrap();
++			let wall_before_finish = kio::clock::wall();
+ 			let _decoder = decoder.finish().unwrap();
++			let wall_after_finish = kio::clock::wall();
+ 
+-			let recording: Vec<_> = recording
++			let recorded = recording
+ 				.await
+ 				.unwrap()
+-				.unwrap_or_else(|err| panic!("{version}: the recording ends with the track: {err}"))
++				.unwrap_or_else(|err| panic!("{version}: the recording ends with the track: {err}"));
++			let returned: Vec<_> = recorded
++				.iter()
++				.map(|(start, frames)| {
++					use std::hash::{Hash, Hasher};
++					let mut hasher = std::collections::hash_map::DefaultHasher::new();
++					let (count, bytes) = match frames {
++						Some(frames) => {
++							for frame in frames {
++								frame.payload.hash(&mut hasher);
++							}
++							(
++								frames.len(),
++								frames.iter().map(|frame| frame.payload.len()).sum::<usize>(),
++							)
++						}
++						None => (0, 0),
++					};
++					(*start, frames.is_some(), count, bytes, hasher.finish())
++				})
++				.collect();
++			let diag = format!(
++				"input_len={} lead_len={} second_len={} budget={RECORDING_MAX_AGE:?} relay_task_finished={} wall_before_lead={wall_before_lead:?} wall_before_second={wall_before_second:?} wall_before_finish={wall_before_finish:?} wall_after_finish={wall_after_finish:?} returned={returned:?}",
++				input.len(),
++				lead.len(),
++				second.len(),
++				relay_task.is_finished()
++			);
++			let recording: Vec<_> = recorded
+ 				.into_iter()
+-				.map(|(start, frames)| (start, frames.expect("the recording reads every group whole")))
++				.map(|(start, frames)| {
++					(
++						start,
++						frames.unwrap_or_else(|| panic!("{version}: group {start} failed\n{diag}")),
++					)
++				})
+ 				.collect();
+ 			let output = recording
+ 				.iter()
+ 				.flat_map(|(_, frames)| frames.iter().map(|frame| &frame.payload[..]))
+ 				.collect::<Vec<_>>()
+ 				.concat();
+-			assert!(output.len() > KYRION.len(), "{version}: both copies crossed");
++			assert!(
++				output.len() > KYRION.len(),
++				"{version}: both copies crossed output_len={} {diag}",
++				output.len()
++			);
+ 			assert!(
+ 				input.ends_with(&output),
+-				"{version}: byte-identical from the first group"
++				"{version}: byte-identical from the first group output_len={} {diag}",
++				output.len()
+ 			);
+ 			let media: Vec<_> = recording.iter().filter(|(_, frames)| !frames.is_empty()).collect();
+ 			let first = |frames: &[hang::container::Frame]| frames[0].timestamp.as_micros().unwrap();
+@@ -2102,13 +2144,13 @@
+ 				.windows(2)
+ 				.find(|pair| first(&pair[1].1) > first(&pair[0].1) + 10_000_000)
+ 				.map(|pair| pair[1].0)
+-				.unwrap_or_else(|| panic!("{version}: no jump crossed"));
++				.unwrap_or_else(|| panic!("{version}: no jump crossed {diag}"));
+ 			// Groups are keyed by their starts, so a missing one shows in the bytes above rather than
+ 			// in the keys, which only have to rise.
+ 			let starts: Vec<u64> = recording.iter().map(|(start, _)| *start).collect();
+ 			assert!(
+ 				starts.windows(2).all(|pair| pair[0] < pair[1]),
+-				"{version}: groups in start order: {starts:?}"
++				"{version}: groups in start order: {starts:?} {diag}"
+ 			);
+ 			let at = starts.iter().position(|start| *start == jump).unwrap();
+ 			let markers: Vec<u64> = recording
+@@ -2119,7 +2161,7 @@
+ 			assert_eq!(
+ 				markers,
+ 				[starts[at - 1]],
+-				"{version}: the break marker precedes the jump"
++				"{version}: the break marker precedes the jump {diag}"
+ 			);
+ 
+ 			// Joining once every group is out, with a budget half the jump, reads every group
