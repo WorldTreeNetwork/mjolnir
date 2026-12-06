@@ -29,7 +29,9 @@ async fn cross() {
     // Dial the in-process relay at its loopback address (no public discovery for a same-process hop).
     let _ = id;
     let (node, link) = iroh_node(relay_local_addr(&router), &room_token(&r.key, "r1", "nat", 3600)).await;
-    let publisher = native::publish_native(&node, "nat", &label_credential([17; 32], 1, "nat"));
+    // Negative control only: E2EE_INJECT_PUBLISHER_FAULT=panic (mjolnir-rurh.9.10).
+    let fault = native::PublisherFault::from_env();
+    let publisher = native::publish_native(&node, "nat", &label_credential([17; 32], 1, "nat"), fault);
     std::fs::write(format!("{dir}/native-path.txt"), &publisher.path).unwrap();
     let admission = format!("{lines}{run_id}\n");
     let partial = format!("{dir}/admission.txt.partial");
@@ -48,7 +50,9 @@ async fn cross() {
         .unwrap();
     let out = dir.clone();
     let run = run_id.clone();
-    tokio::spawn(async move {
+    // The reader is owned too: aborted and joined within a bound at teardown, never detached.
+    let reader = native::TaskScope::default();
+    reader.spawn("native reader", async move {
         let cred = label_credential([17; 32], 1, "alice");
         let result = match native::discover(&mut routes, "alice", &cred, Duration::from_secs(900)).await {
             None => serde_json::json!({"runId": run, "error": "no alice announcement"}),
@@ -63,14 +67,39 @@ async fn cross() {
             }
         };
         println!("cross: NATIVE READS BROWSER {result}");
-        native::publish_json(std::path::Path::new(&format!("{out}/native-read-browser.json")), &result).unwrap();
+        native::publish_json(std::path::Path::new(&format!("{out}/native-read-browser.json")), &result).map_err(|e| format!("publish result: {e}"))
     });
+    // Publisher health is published as soon as a failure appears, whether or not a browser ever
+    // announces, so the driver's RESULT carries it; the run keeps serving until `stop`.
+    let health = std::path::PathBuf::from(format!("{dir}/publisher.json"));
+    let mut reported = false;
     while !std::path::Path::new(&format!("{dir}/stop")).exists() {
+        if !reported && !publisher.tasks.failures().is_empty() {
+            let mut h = publisher.tasks.report();
+            h["runId"] = run_id.clone().into();
+            h["ok"] = false.into();
+            h["final"] = false.into();
+            eprintln!("cross: NATIVE PUBLISHER FAILED {h}");
+            native::publish_json(&health, &h).unwrap();
+            reported = true;
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    // Owned tasks stop (bounded) BEFORE the broadcast closes, so a teardown error is never
+    // mistaken for, or hides, a publisher fault.
+    let failures = publisher.tasks.close(Duration::from_secs(5)).await;
+    let reader_failures = reader.close(Duration::from_secs(5)).await;
+    let mut h = publisher.tasks.report();
+    h["runId"] = run_id.clone().into();
+    h["ok"] = (failures.is_empty() && reader_failures.is_empty()).into();
+    h["readerFailures"] = serde_json::json!(reader_failures);
+    h["final"] = true.into();
+    println!("cross: NATIVE PUBLISHER {h}");
+    native::publish_json(&health, &h).unwrap();
     publisher.local.close();
     link.detach().await;
     node.shutdown().await;
     router.shutdown().await.unwrap();
     r.trigger.start();
+    assert!(failures.is_empty() && reader_failures.is_empty(), "native fixture task failure: {failures:?} {reader_failures:?}");
 }

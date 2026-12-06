@@ -4,7 +4,7 @@
 // disposable relay, which binds QUIC/UDP on the Framework's loopback (ssh forwards TCP only).
 const { chromium } = await import(`${process.env.PW || "/tmp/mjolnir-hang-pw"}/node_modules/playwright/index.mjs`);
 import fs from "node:fs";
-import { nativeVerdict, retiredAfter, trustPlan } from "./events.mjs";
+import { nativeVerdict, publisherHealth, retiredAfter, trustPlan } from "./events.mjs";
 import crypto from "node:crypto";
 const [dir, mode = "product", versions = ""] = process.argv.slice(2);
 const relayAddr = fs.readFileSync(dir + "/relay.txt", "utf8").trim();
@@ -28,12 +28,14 @@ const browser = await chromium.launch({
   // The old cert names only DNS:localhost, so dial localhost and pin the resolution to the relay.
   args: ["--autoplay-policy=no-user-gesture-required", "--host-resolver-rules=MAP localhost 127.0.0.1", ...plan.args],
 });
-// I2: the publisher runs in Firefox (Playwright build matched to the installed firefox-1511).
+// I2: the publisher runs in Firefox. The pinned @moq/net refuses WebTransport below Firefox 153
+// (connection/browser.ts isWebTransportUserAgentSupported), so PWFF must drive >= 153 (2026-12-06:
+// the pinned Playwright 1.64.1 with firefox-1555 = 157.0 in a disposable PLAYWRIGHT_BROWSERS_PATH).
 let firefoxBrowser;
 if (mode === "i2" || mode === "i2native") {
   const { firefox } = await import(`${process.env.PWFF}/node_modules/playwright/index.mjs`);
-  // WebTransport is enabled explicitly: the Playwright Firefox build reports it unavailable
-  // otherwise. This enables the API only; trust remains the pinned certificate hash.
+  // WebTransport prefs are set explicitly (the API was present without them in 148 and 157 alike;
+  // they are harmless). This enables the API only; trust remains the pinned certificate hash.
   firefoxBrowser = await firefox.launch({
     firefoxUserPrefs: {
       "media.autoplay.default": 0,
@@ -44,6 +46,18 @@ if (mode === "i2" || mode === "i2native") {
   });
 }
 const out = { mode, versions: versions || "default", browser: browser.version(), trust: plan.label, steps: {} };
+// The publisher browser is known at launch: recorded before any page opens, so a failed open is
+// never labelled with the reader's (Chromium) version.
+if (firefoxBrowser) out.publisherBrowser = `firefox ${firefoxBrowser.version()}`;
+const publisherFile = dir + "/publisher.json";
+const readPublisher = () => {
+  if (!fs.existsSync(publisherFile)) return undefined;
+  try {
+    return JSON.parse(fs.readFileSync(publisherFile, "utf8"));
+  } catch (e) {
+    return { unparsable: String(e) };
+  }
+};
 const requests = [];
 const sleep = (n) => new Promise((r) => setTimeout(r, n));
 async function open(role, token, extra = {}) {
@@ -90,7 +104,6 @@ function scan(tapData) {
 let ok = false;
 try {
   const pub = await open("pub", tok("alice"), mode === "control" ? { control: "plaintext" } : mode.startsWith("i2") ? { codec: process.env.CODEC || "h264" } : {});
-  if (mode.startsWith("i2")) out.publisherBrowser = `firefox ${firefoxBrowser.version()}`;
   if (mode === "i2native") {
     // I2 proof: the NATIVE reader (spike complete_cross, iroh-live H.264-only player) must decode the
     // Firefox publication and report a codec from the decrypted catalog. The result counts only if
@@ -103,6 +116,7 @@ try {
     let native;
     let parseError;
     while (Date.now() < end) {
+      if (publisherHealth(readPublisher(), runId).ok === false) break; // a native publisher fault ends the wait
       if (fs.existsSync(file)) {
         try {
           native = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -207,12 +221,19 @@ try {
       out.steps.retire.instanceEnded &&
       out.steps.retire.framesAfter === 0;
   }
-  const serialized = JSON.stringify(requests);
-  out.network = { requests: requests.length, contentKeyLeaks: reps.filter((r) => serialized.includes(r)).length };
-  ok = ok && out.network.contentKeyLeaks === 0;
 } catch (e) {
   if (!e?.done) out.error = String(e?.stack ?? e);
 } finally {
+  // Every mode, including the i2 early exits: no content key in any page request.
+  const serialized = JSON.stringify(requests);
+  out.network = { requests: requests.length, contentKeyLeaks: reps.filter((r) => serialized.includes(r)).length };
+  ok = ok && out.network.contentKeyLeaks === 0;
+  if (mode === "i2native") {
+    // Even if the publisher page never opened or never announced: a native fault fails the RESULT.
+    const health = readPublisher();
+    out.steps.nativePublisher = { file: health ?? null, verdict: publisherHealth(health, process.env.E2EE_RUN_ID) };
+    ok = ok && out.steps.nativePublisher.verdict.ok;
+  }
   out.ok = ok;
   console.log("RESULT " + JSON.stringify(out));
   await browser.close();

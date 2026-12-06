@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { retiredAfter } from "./events.mjs";
+import { publisherHealth } from "./events.mjs";
 
 test("retire requires a new end for the active epoch, not reconnect history", () => {
   const events = [{ kind: "instance_ended", epoch: "current" }, { kind: "accepted", epoch: "current" }];
@@ -74,4 +75,22 @@ test("nativeVerdict refuses stale, foreign, errored, undecoded and codec-less re
   assert.equal(nativeVerdict(null, expect_).ok, false);
   assert.equal(nativeVerdict([good], expect_).ok, false);
   assert.equal(nativeVerdict(good, { ...expect_, runId: "" }).ok, false);
+});
+
+test("publisherHealth: an injected/real publisher failure fails the run even without any announcement", () => {
+  const failed = { runId: "r1", ok: false, final: false, failures: ["task panicked: injected publisher panic after listing catalog.json (negative control)"] };
+  const v = publisherHealth(failed, "r1");
+  assert.equal(v.ok, false);
+  assert.match(v.reasons.join(" "), /injected publisher panic/);
+  assert.equal(publisherHealth({ runId: "other", ok: true, final: true, failures: [] }, "r1").ok, false, "foreign run");
+  assert.equal(publisherHealth({ runId: "r1", ok: true, final: false, failures: [] }, "r1", { requireFinal: true }).ok, false, "not final");
+  assert.equal(publisherHealth(undefined, "r1", { requireFinal: true }).ok, false, "missing final file");
+  assert.equal(publisherHealth("x", "r1").ok, false);
+});
+
+test("publisherHealth: absent mid-run is not-yet-failed (not proof); a clean final file passes", () => {
+  const mid = publisherHealth(undefined, "r1");
+  assert.equal(mid.ok, true);
+  assert.match(mid.note, /no publisher failure reported/);
+  assert.equal(publisherHealth({ runId: "r1", ok: true, final: true, failures: [], refusedGroups: 0 }, "r1", { requireFinal: true }).ok, true);
 });

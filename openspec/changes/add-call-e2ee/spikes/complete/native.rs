@@ -10,11 +10,189 @@ use std::time::Duration;
 pub struct NativePublisher {
     pub path: String,
     pub local: LocalBroadcast,
+    /// Every task the publisher owns. A panic or error in any of them is a fixture failure
+    /// (mjolnir-rurh.9.10): poll [`TaskScope::failures`], and [`TaskScope::close`] before teardown.
+    pub tasks: TaskScope,
     _keep: Vec<Box<dyn std::any::Any + Send>>,
 }
 
+/// A fault injected into the native publisher, for the negative control only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PublisherFault {
+    /// Panic in the listing task right after the first listed track's manifest write.
+    Panic,
+}
+
+impl PublisherFault {
+    /// `E2EE_INJECT_PUBLISHER_FAULT`: unset means none; `panic` is the only fault; anything else is
+    /// a setup error.
+    pub fn from_env() -> Option<Self> {
+        match std::env::var("E2EE_INJECT_PUBLISHER_FAULT").as_deref() {
+            Err(_) => None,
+            Ok("panic") => Some(Self::Panic),
+            Ok(other) => panic!("E2EE_INJECT_PUBLISHER_FAULT={other:?}: only \"panic\" is defined"),
+        }
+    }
+}
+
+/// Strictly increasing manifest group starts in milliseconds: `max(now, last + 1)`, the product
+/// bridge's rule (clients/call-crypto/bridge.ts `#publish`). The manifest is a timed MILLI track and
+/// its group start is the nonce input, so two listings inside one millisecond must not ask for the
+/// same start: moq-e2ee refuses that with `Error::Reuse` (the I2 attempt 2-4 panic). Every start is
+/// fresh; nothing is rebound or reset.
+#[derive(Debug, Default)]
+pub struct ManifestClock {
+    last: Option<u64>,
+}
+
+impl ManifestClock {
+    pub fn next(&mut self, now_ms: u64) -> u64 {
+        let start = match self.last {
+            Some(last) if now_ms <= last => last + 1,
+            _ => now_ms,
+        };
+        self.last = Some(start);
+        start
+    }
+}
+
+/// Write one complete snapshot of `known` in a new manifest group at the clock's next start.
+fn write_manifest(
+    manifest: &mut moq_e2ee::track::Producer,
+    clock: &mut ManifestClock,
+    known: &serde_json::Map<String, serde_json::Value>,
+) -> Result<u64, String> {
+    let now = moq_net::Timestamp::from(moq_net::time::Instant::now());
+    let now_ms = u64::try_from(now.as_millis().map_err(|e| format!("clock: {e:?}"))?).map_err(|e| format!("clock: {e}"))?;
+    let start = clock.next(now_ms);
+    let stamp = moq_net::Timestamp::from_millis(start).map_err(|e| format!("clock: {e:?}"))?;
+    let body = serde_json::to_vec(known).map_err(|e| format!("manifest json: {e}"))?;
+    let mut g = manifest.append_group(stamp).map_err(|e| format!("append_group({start}): {e:?}"))?;
+    g.write_frame(stamp, &body).map_err(|e| format!("write manifest {start}: {e:?}"))?;
+    g.finish().map_err(|e| format!("finish manifest {start}: {e:?}"))?;
+    Ok(start)
+}
+
+/// Owned tasks with failure propagation. Each task returns `Result<(), String>`; an `Err` or a
+/// panic is recorded as a failure (never swallowed), cancellation is not. [`Self::close`] stops
+/// spawning, aborts every task still running and joins them within a bound.
+#[derive(Clone, Default)]
+pub struct TaskScope(std::sync::Arc<std::sync::Mutex<ScopeState>>);
+
+#[derive(Default)]
+struct ScopeState {
+    set: tokio::task::JoinSet<Result<(), String>>,
+    failures: Vec<String>,
+    notes: Vec<String>,
+    refused: u64,
+    closed: bool,
+}
+
+const SCOPE_NOTES: usize = 32;
+
+impl ScopeState {
+    fn record(&mut self, joined: Result<Result<(), String>, tokio::task::JoinError>) {
+        match joined {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => self.failures.push(e),
+            Err(j) if j.is_cancelled() => {}
+            Err(j) => {
+                let payload = j.into_panic();
+                let msg = payload
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "non-string panic payload".into());
+                self.failures.push(format!("task panicked: {msg}"));
+            }
+        }
+    }
+    fn reap(&mut self) {
+        while let Some(joined) = self.set.try_join_next() {
+            self.record(joined);
+        }
+    }
+}
+
+impl TaskScope {
+    fn lock(&self) -> std::sync::MutexGuard<'_, ScopeState> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Spawn an owned task labelled `what`. After [`Self::close`] nothing new is spawned.
+    pub fn spawn<F>(&self, what: impl Into<String>, task: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let what = what.into();
+        let mut s = self.lock();
+        if s.closed {
+            return;
+        }
+        s.reap();
+        s.set.spawn(async move { task.await.map_err(|e| format!("{what}: {e}")) });
+    }
+
+    /// A refused (not failed) group, reported like the product bridge's `group_refused`.
+    pub fn refused(&self, note: String) {
+        println!("native publish: refused {note}");
+        let mut s = self.lock();
+        s.refused += 1;
+        if s.notes.len() < SCOPE_NOTES {
+            s.notes.push(note);
+        }
+    }
+
+    /// Reap finished tasks and return every failure so far.
+    pub fn failures(&self) -> Vec<String> {
+        let mut s = self.lock();
+        s.reap();
+        s.failures.clone()
+    }
+
+    /// `{"failures": [...], "refusedGroups": n, "refused": [first notes]}`.
+    pub fn report(&self) -> serde_json::Value {
+        let mut s = self.lock();
+        s.reap();
+        serde_json::json!({"failures": s.failures, "refusedGroups": s.refused, "refused": s.notes})
+    }
+
+    /// Stop spawning, abort what is still running, join it within `bound`. Failures recorded
+    /// before the abort are kept; a task that does not stop within the bound is itself a failure.
+    pub async fn close(&self, bound: Duration) -> Vec<String> {
+        let mut set = {
+            let mut s = self.lock();
+            s.closed = true;
+            s.reap();
+            std::mem::take(&mut s.set)
+        };
+        set.abort_all();
+        let mut joined = Vec::new();
+        let drained = tokio::time::timeout(bound, async {
+            while let Some(r) = set.join_next().await {
+                joined.push(r);
+            }
+        })
+        .await;
+        let mut s = self.lock();
+        for r in joined {
+            s.record(r);
+        }
+        if drained.is_err() {
+            s.failures.push(format!("{} owned task(s) did not stop within {bound:?}", set.len()));
+        }
+        s.failures.clone()
+    }
+}
+
 /// Publish a real H.264 + Opus `LocalBroadcast` through `Node::publish_with` (Iroh ingress), encrypted.
-pub fn publish_native(node: &iroh_live::Node, label: &str, cred: &moq_e2ee::Credential) -> NativePublisher {
+/// Every task is owned by the returned [`NativePublisher::tasks`]; none is detached.
+pub fn publish_native(
+    node: &iroh_live::Node,
+    label: &str,
+    cred: &moq_e2ee::Credential,
+    fault: Option<PublisherFault>,
+) -> NativePublisher {
     let source = VideoSource::test_pattern(video::Size::new(320, 180), video::FrameRate::new(30, 1).unwrap()).unwrap();
     let local = LocalBroadcast::new();
     let mut encoding = VideoEncoding::single(VideoRendition::new("video").with_size(video::Size::new(320, 180)));
@@ -32,37 +210,63 @@ pub fn publish_native(node: &iroh_live::Node, label: &str, cred: &moq_e2ee::Cred
         .unwrap();
     let mut manifest = protected.create_track("bridge.tracks", timed()).unwrap();
     let plain = local.consume();
-    let bridge = tokio::spawn(async move {
-        let mut listing = plain.tracks().unwrap();
+    let tasks = TaskScope::default();
+    let scope = tasks.clone();
+    tasks.spawn("native publisher listing", async move {
+        let mut listing = plain.tracks().map_err(|e| format!("tracks: {e:?}"))?;
         let mut known = serde_json::Map::new();
-        while let Some(ev) = listing.next().await.unwrap() {
-            if let TracksEvent::Added { name, info: Listed::Track(info) } = ev {
-                println!("native publish: listed {name} timescale {:?}", info.timescale);
-                let mut out = protected.create_track(&name, info.clone()).unwrap();
-                known.insert(name.to_string(), manifest_entry(&info));
-                let stamp = moq_net::Timestamp::from(moq_net::time::Instant::now());
-                let mut g = manifest.append_group(stamp).unwrap();
-                g.write_frame(stamp, &serde_json::to_vec(&known).unwrap()).unwrap();
-                g.finish().unwrap();
-                let src = plain.clone();
-                tokio::spawn(async move {
-                    let mut sub = src.track(&name).unwrap().subscribe(None).await.unwrap();
-                    while let Ok(Some(mut g)) = sub.recv_group().await {
-                        let Ok(mut dest) = out.create_group(g.start) else { continue };
-                        tokio::spawn(async move {
-                            while let Ok(Some(f)) = g.read_frame().await {
-                                if dest.write_frame(f.timestamp, &f.payload).is_err() {
-                                    return;
-                                }
-                            }
-                            let _ = dest.finish();
-                        });
-                    }
-                });
+        let mut clock = ManifestClock::default();
+        while let Some(ev) = listing.next().await.map_err(|e| format!("listing: {e:?}"))? {
+            let TracksEvent::Added { name, info: Listed::Track(info) } = ev else { continue };
+            let out = protected.create_track(&name, info.clone()).map_err(|e| format!("create_track {name}: {e:?}"))?;
+            known.insert(name.to_string(), manifest_entry(&info));
+            let start = write_manifest(&mut manifest, &mut clock, &known).map_err(|e| format!("manifest after {name}: {e}"))?;
+            println!("native publish: listed {name} timescale {:?} manifest start {start}", info.timescale);
+            if fault == Some(PublisherFault::Panic) {
+                panic!("injected publisher panic after listing {name} (negative control)");
             }
+            let (src, groups, name) = (plain.clone(), scope.clone(), name.to_string());
+            scope.spawn(format!("forward {name}"), async move {
+                let mut out = out;
+                let mut sub = src.track(&name).map_err(|e| format!("track: {e:?}"))?.subscribe(None).await.map_err(|e| format!("subscribe: {e:?}"))?;
+                loop {
+                    let mut g = match sub.recv_group().await {
+                        Ok(Some(g)) => g,
+                        Ok(None) => return Ok(()),
+                        Err(e) => return Err(format!("recv_group: {e:?}")),
+                    };
+                    let start = g.start;
+                    // A start at or below one already sealed cannot be sealed again: refused and
+                    // reported (as the product bridge's group_refused), never rebound.
+                    let mut dest = match out.create_group(start) {
+                        Ok(d) => d,
+                        Err(moq_e2ee::Error::Reuse) => {
+                            groups.refused(format!("{name} group {start}: Reuse"));
+                            continue;
+                        }
+                        Err(e) => return Err(format!("create_group {start}: {e:?}")),
+                    };
+                    groups.spawn(format!("copy {name} group {start}"), async move {
+                        loop {
+                            match g.read_frame().await {
+                                Ok(Some(f)) => {
+                                    dest.write_frame(f.timestamp, &f.payload).map_err(|e| format!("write_frame: {e:?}"))?;
+                                }
+                                Ok(None) => {
+                                    dest.finish().map_err(|e| format!("finish: {e:?}"))?;
+                                    return Ok(());
+                                }
+                                // The source group ended early (superseded/expired locally); not a publisher fault.
+                                Err(_) => return Ok(()),
+                            }
+                        }
+                    });
+                }
+            });
         }
+        Ok(())
     });
-    NativePublisher { path, local, _keep: vec![Box::new(publication), Box::new(bridge)] }
+    NativePublisher { path, local, tasks, _keep: vec![Box::new(publication)] }
 }
 
 /// Wait for an announcement under `label` whose opaque matches `cred.path("call")`; return the
@@ -335,5 +539,95 @@ mod codec_tests {
         assert!(codecs.is_empty() && err.unwrap().contains("bound"));
         let joined = (&mut hung.0).await;
         assert!(joined.unwrap_err().is_cancelled(), "timed-out catalog task is aborted, not left running");
+    }
+}
+
+#[cfg(test)]
+mod publisher_tests {
+    //! mjolnir-rurh.9.10: the manifest start rule and owned-task failure propagation.
+    use super::*;
+
+    fn protected_manifest() -> moq_e2ee::track::Producer {
+        let generation = label_credential([17; 32], 1, "nat").produce();
+        let broadcast = moq_e2ee::broadcast::Producer::new(moq_net::broadcast::Info::new().produce(), generation);
+        broadcast.create_track("bridge.tracks", timed()).unwrap()
+    }
+
+    #[test]
+    fn clock_is_strictly_increasing_within_one_millisecond_and_across_a_backward_clock() {
+        let mut c = ManifestClock::default();
+        assert_eq!([c.next(1000), c.next(1000), c.next(1000), c.next(999), c.next(1500)], [1000, 1001, 1002, 1003, 1500]);
+    }
+
+    #[tokio::test]
+    async fn root_cause_two_appends_in_one_millisecond_are_refused_as_reuse() {
+        // The I2 attempt 2-4 panic, reproduced on real moq-e2ee: same millisecond, same start.
+        let mut manifest = protected_manifest();
+        let stamp = moq_net::Timestamp::from_millis(1_800_000_000_000).unwrap();
+        manifest.append_group(stamp).unwrap().finish().unwrap();
+        assert!(matches!(manifest.append_group(stamp), Err(moq_e2ee::Error::Reuse)));
+    }
+
+    #[tokio::test]
+    async fn fixed_back_to_back_manifest_writes_get_fresh_starts() {
+        let mut manifest = protected_manifest();
+        let mut clock = ManifestClock::default();
+        let mut known = serde_json::Map::new();
+        let mut starts = Vec::new();
+        for name in ["catalog.json", "catalog", "opus", "video", "audio"] {
+            known.insert(name.into(), serde_json::json!({}));
+            starts.push(write_manifest(&mut manifest, &mut clock, &known).unwrap());
+        }
+        assert!(starts.windows(2).all(|w| w[1] > w[0]), "strictly increasing: {starts:?}");
+        // Spent starts stay spent: re-asking for the first one is still refused (no reset).
+        let first = moq_net::Timestamp::from_millis(starts[0]).unwrap();
+        assert!(matches!(manifest.append_group(first), Err(moq_e2ee::Error::Reuse)));
+    }
+
+    #[tokio::test]
+    async fn negative_control_injected_panic_is_a_failure_not_swallowed() {
+        let scope = TaskScope::default();
+        scope.spawn("listing", async { panic!("injected publisher panic (negative control)") });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let f = scope.failures();
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].contains("task panicked") && f[0].contains("injected"), "{f:?}");
+        assert_eq!(scope.close(Duration::from_secs(1)).await, f, "close keeps the failure");
+    }
+
+    #[tokio::test]
+    async fn nested_task_error_and_panic_propagate() {
+        let scope = TaskScope::default();
+        let inner = scope.clone();
+        scope.spawn("forward video", async move {
+            inner.spawn("copy video group 7", async { Err("write_frame: Closed".to_string()) });
+            inner.spawn("copy audio group 8", async { panic!("nested") });
+            Ok(())
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let mut f = scope.close(Duration::from_secs(1)).await;
+        f.sort();
+        assert_eq!(f, vec!["copy video group 7: write_frame: Closed".to_string(), "task panicked: nested".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn close_aborts_hung_tasks_within_the_bound_and_refuses_new_spawns() {
+        let scope = TaskScope::default();
+        scope.spawn("hung", std::future::pending());
+        let t = std::time::Instant::now();
+        assert!(scope.close(Duration::from_secs(1)).await.is_empty(), "cancellation is not a failure");
+        assert!(t.elapsed() < Duration::from_secs(1));
+        scope.spawn("late", async { Err("must not run".to_string()) });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(scope.failures().is_empty(), "nothing spawns after close");
+    }
+
+    #[test]
+    fn refused_groups_are_counted_and_reported() {
+        let scope = TaskScope::default();
+        scope.refused("video group 3: Reuse".into());
+        let r = scope.report();
+        assert_eq!(r["refusedGroups"], 1);
+        assert_eq!(r["failures"], serde_json::json!([]));
     }
 }
