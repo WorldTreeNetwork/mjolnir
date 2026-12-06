@@ -1,0 +1,291 @@
+Fresh bb05ea75 wire recheck against 7436a0ee
+
+COMMAND
+elixir -pa '_build/test/lib/*/ebin' /tmp/mj-wire-recheck.exs
+
+SCRIPT
+Application.put_env(:mjolnir, :call_page_runtime_dir_allowed, true)
+Code.compiler_options(ignore_module_conflict: true)
+for f <- ["lib/mjolnir/call_page.ex", "lib/mjolnir/api/call_origin_plug.ex", "lib/mjolnir/call_ingress/config.ex", "lib/mjolnir/call_ingress/custody.ex", "lib/mjolnir/call_ingress/plug.ex", "lib/mjolnir/call_ingress.ex", "test/support/call_page_fixture.ex"], do: Code.compile_file(f)
+{:ok, _} = Application.ensure_all_started(:bandit)
+ExUnit.start(seed: 9112)
+Code.require_file("test/mjolnir/call_ingress_test.exs")
+
+
+RAW OUTPUT
+     warning: the variable "len" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     │
+ 137 │         <<body::binary-size(len), tail::binary>> = rest
+     │                             ~
+     │
+     └─ test/mjolnir/call_ingress_test.exs:137:29: Mjolnir.CallIngressTest.parse/2
+
+Running ExUnit with seed: 9112, max_cases: 20
+
+...
+11:58:19.166 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:58:19.169 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:58:19.170 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:58:19.174 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:58:19.175 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:58:19.175 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:58:19.176 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+11:58:19.176 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+11:58:19.177 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+11:58:19.178 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+11:58:19.179 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+11:58:19.179 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+11:58:19.180 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+11:58:19.180 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+11:58:19.181 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+11:58:19.183 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+11:58:19.183 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+11:58:19.184 [error] ** (Bandit.HTTPError) Header contains invalid port
+.
+11:58:19.191 [error] ** (Bandit.HTTPError) Request cannot contain both 'content-length' and 'transfer-encoding' (RFC9112§6.3.3)
+
+11:58:19.192 [error] ** (Bandit.HTTPError) Request cannot contain both 'content-length' and 'transfer-encoding' (RFC9112§6.3.3)
+
+11:58:19.192 [error] ** (Bandit.HTTPError) Request cannot contain both 'content-length' and 'transfer-encoding' (RFC9112§6.3.3)
+
+11:58:19.193 [error] ** (Bandit.HTTPError) Content length unknown error: "invalid content-length header (RFC9112§6.3)"
+
+11:58:19.193 [error] ** (Bandit.HTTPError) Content length unknown error: "invalid content-length header (RFC9112§6.3)"
+
+11:58:19.194 [error] ** (Bandit.HTTPError) Content length unknown error: "invalid content-length header (RFC9112§6.3)"
+..................
+11:58:21.299 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+11:58:21.300 [error] ** (Bandit.HTTPError) Header contains invalid port
+........
+11:58:21.339 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+11:58:21.340 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+11:58:21.341 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+11:58:21.341 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+11:58:21.342 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+11:58:21.342 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+11:58:21.355 [error] ** (Bandit.HTTPError) Unsupported request target (RFC9112§3.2)
+
+11:58:21.356 [error] ** (Bandit.HTTPError) Unsupported request target (RFC9112§3.2)
+
+11:58:21.356 [error] ** (Bandit.HTTPError) Unsupported request target (RFC9112§3.2)
+
+11:58:21.357 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+11:58:21.358 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+11:58:21.358 [error] ** (Bandit.HTTPError) Request target contains invalid host
+.........
+11:58:21.552 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:58:21.553 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+11:58:21.554 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+11:58:21.554 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+11:58:21.555 [error] ** (Bandit.HTTPError) Header contains invalid host
+...
+11:58:21.567 [error] GenServer #PID<0.1651.0> terminating
+** (stop) exited in: GenServer.stop(#PID<0.1637.0>, :normal, :infinity)
+    ** (EXIT) no process: the process is not alive or there's no process currently associated with the given name, possibly because its application isn't started
+    (elixir 1.20.4) lib/gen_server.ex:1144: GenServer.stop/3
+    (stdlib 8.1) gen_server.erl:2482: :gen_server.try_terminate/3
+    (stdlib 8.1) gen_server.erl:2733: :gen_server.terminate/9
+    (stdlib 8.1) proc_lib.erl:333: :proc_lib.init_p_do_apply/3
+Process Label: {:thousand_island, :shutdown_listener, {0, Bandit.DelegatingHandler}}
+Last message: {:EXIT, #PID<0.1636.0>, :killed}
+State: #PID<0.1637.0>
+.
+Finished in 2.9 seconds (0.4s on load, 0.00s async, 2.4s sync)
+
+Result: 43 passed
+
+HELPER PROBES COMMAND
+elixir -pa '_build/test/lib/*/ebin' /tmp/mj-wire-edge-probes.exs
+
+SCRIPT (helpers extracted verbatim except private -> public visibility)
+ExUnit.start(autorun: false)
+defmodule WireProbe do
+import ExUnit.Assertions
+  def read(s, methods), do: read(s, methods, Process.delete({:wire_tail, s}) || "", [])
+
+  def read(s, [], buf, acc) do
+    Process.put({:wire_tail, s}, buf)
+    Enum.reverse(acc)
+  end
+
+  def read(s, [m | ms] = all, buf, acc) do
+    case parse(buf, m) do
+      {:ok, resp, rest} ->
+        assert_safe(resp)
+        read(s, ms, rest, [resp | acc])
+
+      :more ->
+        case :gen_tcp.recv(s, 0, 2000) do
+          {:ok, more} ->
+            read(s, all, buf <> more, acc)
+
+          {:error, :closed} ->
+            Process.put({:wire_closed, s}, true)
+            Process.put({:wire_tail, s}, buf)
+            Enum.reverse([:closed | acc])
+
+          {:error, :timeout} ->
+            flunk("wire reader timed out; the socket did not close")
+
+          {:error, reason} ->
+            flunk("wire reader failed: #{inspect(reason)}")
+        end
+    end
+  end
+
+  def parse(buf, method) do
+    with [head, rest] <- :binary.split(buf, "\r\n\r\n") do
+      [status_line | lines] = String.split(head, "\r\n")
+      # Bandit's own parser errors answer as HTTP/1.0 400 (advise §4 parser-level exception).
+      [<<"HTTP/1.", _>>, code | _] = String.split(status_line, " ")
+
+      headers =
+        Enum.map(lines, fn l ->
+          [k, v] = String.split(l, ":", parts: 2)
+          {String.downcase(k), String.trim(v)}
+        end)
+
+      len =
+        if method == "HEAD",
+          do: 0,
+          else:
+            String.to_integer(List.keyfind(headers, "content-length", 0, {nil, "0"}) |> elem(1))
+
+      if byte_size(rest) >= len do
+        <<body::binary-size(len), tail::binary>> = rest
+
+        {:ok, %{status: String.to_integer(code), headers: headers, body: body, method: method},
+         tail}
+      else
+        :more
+      end
+    else
+      _ -> :more
+    end
+  end
+
+  # No response on this listener ever sets a cookie, redirects or challenges.
+  def assert_safe(%{headers: h}) do
+    for k <- ["set-cookie", "location", "www-authenticate"], do: refute(List.keymember?(h, k, 0))
+  end
+
+  def header(resp, k), do: resp.headers |> List.keyfind(k, 0, {k, nil}) |> elem(1)
+
+  def denied?(%{status: 404, body: "not found"} = r) do
+    Enum.all?(Mjolnir.API.CallOriginPlug.deny_headers(), fn {k, v} -> header(r, k) == v end)
+  end
+
+  def denied?(_), do: false
+
+  def closed?(s) do
+    # A close cannot erase data already consumed from the socket but not parsed.
+    (Process.get({:wire_tail, s}) || "") == "" and
+      (Process.get({:wire_closed, s}, false) or
+         case :gen_tcp.recv(s, 0, 2000) do
+           {:error, :closed} ->
+             Process.put({:wire_closed, s}, true)
+             true
+
+           _ ->
+             false
+         end)
+  end
+
+  def tcp_pair() do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, {_, port}} = :inet.sockname(listener)
+    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 1000)
+    {:ok, server} = :gen_tcp.accept(listener, 1000)
+    :gen_tcp.close(listener)
+    {client, server}
+  end
+
+end
+import ExUnit.Assertions
+r = "HTTP/1.1 404 Not Found\r\ncontent-length: 9\r\nconnection: close\r\n\r\nnot found"
+# Partial trailing response must invalidate an otherwise real EOF.
+{c,s} = WireProbe.tcp_pair()
+:gen_tcp.close(s)
+assert [%{status: 404}, :closed] = WireProbe.read(c, ["GET", "GET"], r <> "HTTP/1.1 200", [])
+assert Process.get({:wire_closed,c}) == true
+refute WireProbe.closed?(c)
+IO.puts("PASS partial trailing response + actual EOF rejected")
+:gen_tcp.close(c)
+# A partial expected body must not become a completed response.
+{c,s} = WireProbe.tcp_pair()
+:gen_tcp.close(s)
+assert [:closed] = WireProbe.read(c, ["GET"], "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nX", [])
+refute WireProbe.closed?(c)
+IO.puts("PASS partial expected body + EOF rejected")
+:gen_tcp.close(c)
+# Data still on socket after expected response fails the immediate assertion.
+{c,s} = WireProbe.tcp_pair()
+assert [%{status: 404}] = WireProbe.read(c, ["GET"], r, [])
+:ok = :gen_tcp.send(s, "EXTRA")
+refute WireProbe.closed?(c)
+:gen_tcp.close(s)
+# Document destructive boolean: a second call can succeed, but all scoped callers assert first.
+assert WireProbe.closed?(c)
+IO.puts("PASS unread socket data rejects first close check; second call consumes EOF (caller must assert first)")
+:gen_tcp.close(c)
+# Remembered close is accepted only after actual EOF; new sockets inherit no state.
+{c,s} = WireProbe.tcp_pair()
+assert Process.get({:wire_closed,c}) == nil
+assert Process.get({:wire_tail,c}) == nil
+:gen_tcp.close(s)
+assert [:closed] = WireProbe.read(c, ["GET"])
+assert WireProbe.closed?(c)
+assert WireProbe.closed?(c)
+:gen_tcp.close(c)
+IO.puts("PASS actual EOF retained; fresh socket has no inherited state")
+# A second recv after EOF is not fresh closure proof.
+{c,s} = WireProbe.tcp_pair()
+:gen_tcp.close(s)
+assert [:closed] = WireProbe.read(c, ["GET"])
+assert_raise ExUnit.AssertionError, ~r/wire reader failed/, fn -> WireProbe.read(c, ["GET"]) end
+:gen_tcp.close(s)
+IO.puts("PASS non-EOF recv error raises")
+
+RAW OUTPUT
+    warning: the variable "len" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+    │
+ 55 │         <<body::binary-size(len), tail::binary>> = rest
+    │                             ~
+    │
+    └─ /tmp/mj-wire-edge-probes.exs:55:29: WireProbe.parse/2
+
+PASS partial trailing response + actual EOF rejected
+PASS partial expected body + EOF rejected
+PASS unread socket data rejects first close check; second call consumes EOF (caller must assert first)
+PASS actual EOF retained; fresh socket has no inherited state
+PASS non-EOF recv error raises

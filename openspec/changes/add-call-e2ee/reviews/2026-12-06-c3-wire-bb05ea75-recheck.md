@@ -1,0 +1,21 @@
+# Fresh wire-evidence recheck
+
+Verdict: **wire findings R1/R2 resolved for the finite local scope** at `bb05ea75`, against review `7436a0ee`. No issue closure or whole-ingress acceptance. User-appointed review sub-agent, 2026-12-06.
+
+The only implementation delta reviewed is `test/mjolnir/call_ingress_test.exs`; production code is unchanged. The intervening R4/Opus artifact and controller/client work were preserved.
+
+- `read/2` restores per-socket residual bytes and `read/4` stores them after the expected responses. Actual EOF stores both the residual buffer and a separate observed-close flag. `closed?/1` requires an empty tail and actual EOF, including an EOF already consumed while awaiting a pipelined response. A later `:enotconn` is not new evidence; timeout and other read errors raise.
+- Parser 400 checks now assert closure for first, later, and pipelined exchanges. The pipeline requires exactly `[:closed]` after the complete preceding shell and error response. CL+TE and conflicting repeated CL exercise all three positions with a trailing good request and no trailing response.
+- Both negative controls are meaningful: coalesced extra response is retained and can be read subsequently; the live idle TCP control raises on timeout and still receives bytes afterward. Reviewed old-helper receipts fail exactly those assertions, 0/2, while current controls pass. Those old-helper receipts were inspected, not rerun.
+- Fresh helper probes reject both a partial trailing response and a partial expected body at actual EOF. Unread socket data after the expected response makes the immediate close check false. Actual EOF is remembered, fresh socket terms inherit no state, and a second read producing a non-EOF error raises.
+- State is process-local, keyed by the socket term; entries persist within one test and disappear with the ExUnit test process. Owned sockets close when that process exits; TCP controls also close explicitly. No cross-test reuse or closure-state transfer was found. `closed?/1` is a destructive boolean check: it consumes an unread chunk when returning false, so a second call can then see EOF. Every scoped acceptance caller immediately **asserts the first result** (lines 422, 485, 713, 719); there is no retry/ignored-false path that turns this into a false pass. The negative control deliberately consumes retained bytes before its second check. This helper should not be reused as a polling predicate.
+
+## Evidence and exact remaining scope
+
+Fresh isolated invocation using existing dependency BEAMs and in-memory compilation of the small reviewed modules: **43/43 passed**, seed 9112, including the wire controls and parser/framing/tail cases. This runner starts Bandit only, enables the existing test fixture runtime-directory flag, and does not start the full Mjolnir application or load its full test helper. Script and raw output are in the adjacent evidence file. Five additional helper probes passed. An initial extra probe incorrectly assumed locally closing a socket necessarily yields a non-EOF error; OTP returned EOF, so that probe premise was discarded and replaced by a second recv after observed EOF. No repository source was edited.
+
+The parent's recorded full invocation is still **42/43, NOT green**. Its existing permission-setup test got successful startup where failure was expected, also reproduced from its unmodified HEAD test copy. This isolated green result does not resolve that differing invocation/identity behavior. **`.9.11.3` remains open and unwaived:** make the permission-failure control deterministic for the executing identity and verify the full invocation. No claim that this wire repair fixes custody.
+
+**`.9.11` still owes Linux distinct-identity socket custody and real gateway TLS → Bandit integration.** Neither ran here. Fixture-response evidence does not accept production artifact/header parity, client/media behavior, or deployment. `.9.11.2` and `.9.11` remain open as requested; finite wire reconciliation can be credited independently.
+
+Read root/OpenSpec AGENTS, full bd prime context, prior review, current test helpers/callers, and wire-reader-repair README/current/old-helper/permission receipts. No production/source edits, heavy build, Framework, browser, subagents, deployment, or closure.
