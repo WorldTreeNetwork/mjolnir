@@ -1,0 +1,191 @@
+bun test v1.4.4 (38afee6c8)
+
+video-player.pinned.test.ts:
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+effect error 66 | 			const root = effect.get(this.source.out.root);
+67 | 			if (!root) return;
+68 | 
+69 | 			// Seed the level without subscribing: rebuilding the node on a volume change would jump
+70 | 			// straight to the new level and skip the fade below.
+71 | 			const gain = new GainNode(root.context, { gain: this.in.muted.peek() ? 0 : this.in.volume.peek() });
+                         ^
+ReferenceError: GainNode is not defined
+      at <anonymous> (<scratch>/moqws/moq/js/watch/src/audio/emitter.ts:71:21)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+      at <anonymous> (<scratch>/moqws/moq/js/signals/src/index.ts:731:9)
+ Error: created here:
+    at new Effect (<scratch>/moqws/moq/js/signals/src/index.ts:713:13)
+    at run (<scratch>/moqws/moq/js/signals/src/index.ts:964:22)
+    at new Emitter (<scratch>/moqws/moq/js/watch/src/audio/emitter.ts:65:17)
+    at new Player (<scratch>/moqws/moq/js/watch/src/player.ts:183:28)
+    at <anonymous> (<scratch>/r4/watch-pinned.RbXDjA/video-player.pinned.test.ts:157:22)
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+
+ 5 pass
+ 0 fail
+ 21 expect() calls
+Ran 5 tests across 1 file. [283.00ms]
+rc=0

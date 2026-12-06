@@ -1,0 +1,11 @@
+--- a/page/ports.ts
++++ b/page/ports.ts
+@@ -268,7 +268,7 @@
+     // R4: muting Watch.Player does not stop its audio graph, so without the audio receive gate
+     // the reader is the video-only composition and no audio object exists at all.
+     const video = { canvas, backend: "2d" as const };
+-    const player = opts.audio
++    const player = true
+       ? new d.Player({ origin: d.origins.mirror, name: mirrorPath, video, audio: { muted: false, volume: 1 } })
+       : new d.VideoPlayer({ origin: d.origins.mirror, name: mirrorPath, video });
+     at.own(() => player.close());

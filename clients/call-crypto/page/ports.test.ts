@@ -125,6 +125,8 @@ type StubTrack = MediaTrack<FakeSource>;
 
 /** Stub knobs a test may set before the constructor runs. */
 interface Knobs {
+  /** Close the audio receive gate (caps.audioWatch false). */
+  noAudioWatch?: boolean;
   playerThrows?: boolean;
   playerCloseThrows?: boolean;
   videoEncoderThrows?: boolean;
@@ -211,13 +213,22 @@ function rig() {
     connector: () => () => Promise.resolve(undefined),
     Player: class {
       video = { out: { stats: new Sig<{ frameCount?: number } | undefined>({ frameCount: 3 }) } };
-      constructor() {
+      constructor(props: { audio: { muted: boolean } }) {
         if (knobs.playerThrows) throw new Error("Player constructor threw");
-        log.push("new Player");
+        log.push(`new Player(muted=${props.audio.muted})`);
       }
       close() {
         log.push("close Player");
         if (knobs.playerCloseThrows) throw new Error("close threw");
+      }
+    },
+    VideoPlayer: class {
+      video = { out: { stats: new Sig<{ frameCount?: number } | undefined>({ frameCount: 2 }) } };
+      constructor(props: object) {
+        log.push(`new VideoPlayer(${"audio" in props ? "audio prop" : "video only"})`);
+      }
+      close() {
+        log.push("close VideoPlayer");
       }
     },
     videoSource: (s) => (s.kind === "audio" ? undefined : s),
@@ -285,7 +296,7 @@ function rig() {
   });
   let inputs = 0;
   const ports: SessionPorts<number, StubTrack> = {
-    caps: () => ALL,
+    caps: () => (knobs.noAudioWatch ? { ...ALL, audioWatch: false } : ALL),
     timers: { set: () => 0, clear: () => {} },
     newInput: () => ++inputs,
     closeInput: () => {},
@@ -450,6 +461,33 @@ test("ports: a remote reader's compound release survives throwing closes; its in
   r.intervals[0].fn(); // a timer already queued fires after Leave: fenced
   assert.equal(r.peers.length, 1);
   assert.deepEqual(r.canvases.at(-1), { label: "alice", canvas: undefined });
+});
+
+test("ports R4: without the audio receive gate a remote reader is video-only: no Player, no audio prop; released on Leave", async () => {
+  const r = rig();
+  r.knobs.noAudioWatch = true;
+  await joinedRig(r);
+  r.streams[0].push("present", "alice/opq/1");
+  await tick();
+  r.paths.find((p) => p.label === "alice")!.d.resolve("OPQ_ALICE");
+  await tick();
+  assert.ok(r.log.includes("new VideoPlayer(video only)"), r.log.join("|"));
+  assert.ok(!r.log.some((l) => l.startsWith("new Player")), "the full Watch.Player (audio graph) is never constructed");
+  r.intervals[0].fn();
+  assert.match(JSON.stringify(r.peers.at(-1)), /"label":"alice","frames":2/); // video stats still reported
+  await r.session.leave();
+  assert.ok(r.log.includes("close VideoPlayer"));
+});
+
+test("ports R4: with the audio receive gate the full Player plays audio unmuted", async () => {
+  const r = rig();
+  await joinedRig(r);
+  r.streams[0].push("present", "alice/opq/1");
+  await tick();
+  r.paths.find((p) => p.label === "alice")!.d.resolve("OPQ_ALICE");
+  await tick();
+  assert.ok(r.log.includes("new Player(muted=false)"), r.log.join("|"));
+  assert.ok(!r.log.some((l) => l.startsWith("new VideoPlayer")));
 });
 
 test("ports: the self reader builds a DecryptBridge into the self mirror and no Player or canvas", async () => {

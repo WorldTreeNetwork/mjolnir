@@ -1,0 +1,253 @@
+bun test v1.4.4 (38afee6c8)
+
+video-player.pinned.test.ts:
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+effect error 66 | 			const root = effect.get(this.source.out.root);
+67 | 			if (!root) return;
+68 | 
+69 | 			// Seed the level without subscribing: rebuilding the node on a volume change would jump
+70 | 			// straight to the new level and skip the fade below.
+71 | 			const gain = new GainNode(root.context, { gain: this.in.muted.peek() ? 0 : this.in.volume.peek() });
+                         ^
+ReferenceError: GainNode is not defined
+      at <anonymous> (<scratch>/moqws/moq/js/watch/src/audio/emitter.ts:71:21)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+      at <anonymous> (<scratch>/moqws/moq/js/signals/src/index.ts:731:9)
+ Error: created here:
+    at new Effect (<scratch>/moqws/moq/js/signals/src/index.ts:713:13)
+    at run (<scratch>/moqws/moq/js/signals/src/index.ts:964:22)
+    at new Emitter (<scratch>/moqws/moq/js/watch/src/audio/emitter.ts:65:17)
+    at new Player (<scratch>/moqws/moq/js/watch/src/player.ts:183:28)
+    at <anonymous> (<scratch>/r4/watch-pinned.M0eIMu/video-player.pinned.test.ts:157:22)
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+174 |       expect(player.video.source.out.track.peek()).toBe("camera");
+175 |       expect(player.broadcast.out.catalog.peek()?.audio?.renditions?.audio?.codec).toBe("opus"); // the audio catalog DID arrive
+176 |       expect(player.video.in.enabled.peek()).toBe(true);
+177 |       // Give any audio effect every chance to run.
+178 |       for (let i = 0; i < 20; i++) await new Promise((res) => setTimeout(res, 2));
+179 |       expect(counts).toEqual({ AudioContext: 0, AudioWorkletNode: 0, AudioDecoder: 0, AudioEncoder: 0, addModule: 0 });
+                           ^
+error: expect(received).toEqual(expected)
+
+  {
+-   "AudioContext": 0,
++   "AudioContext": 1,
+    "AudioDecoder": 0,
+    "AudioEncoder": 0,
+-   "AudioWorkletNode": 0,
+-   "addModule": 0,
++   "AudioWorkletNode": 1,
++   "addModule": 1,
+  }
+
+- Expected  - 3
++ Received  + 3
+
+      at <anonymous> (<scratch>/r4/watch-pinned.M0eIMu/video-player.pinned.test.ts:179:22)
+(fail) video-only player: remote audio catalog, all audio APIs present missing → no audio object, video selected [51.93ms]
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+using libav WebCodecs polyfill; performance may be degraded
+[Source] audio rendition audio (opus) support probe failed; treating as unsupported error: Cannot find module '@moq/libav' from '<scratch>/moqws/moq/js/hang/src/util/libav.ts'
+[Source] no supported audio renditions found: {
+  audio: {
+    codec: "opus",
+    container: {
+      kind: "legacy",
+    },
+    sampleRate: 48000,
+    numberOfChannels: 1,
+    bitrate: 32000,
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+[Source] audio rendition audio (opus) support probe failed; treating as unsupported error: Cannot find module '@moq/libav' from '<scratch>/moqws/moq/js/hang/src/util/libav.ts'
+[Source] no supported audio renditions found: {
+  audio: {
+    codec: "opus",
+    container: {
+      kind: "legacy",
+    },
+    sampleRate: 48000,
+    numberOfChannels: 1,
+    bitrate: 32000,
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+received catalog hang t/owner/room/alice {
+  video: {
+    renditions: {
+      camera: [Object ...],
+    },
+  },
+  audio: {
+    renditions: {
+      audio: [Object ...],
+    },
+  },
+}
+[Source] audio rendition audio (opus) support probe failed; treating as unsupported error: Cannot find module '@moq/libav' from '<scratch>/moqws/moq/js/hang/src/util/libav.ts'
+[Source] no supported audio renditions found: {
+  audio: {
+    codec: "opus",
+    container: {
+      kind: "legacy",
+    },
+    sampleRate: 48000,
+    numberOfChannels: 1,
+    bitrate: 32000,
+  },
+}
+media subscription ended 232 | 
+233 | 	const producer = createProducer(state, name);
+234 | 	if (!state.served) {
+235 | 		// Answer through the track rather than throwing, so a peer's subscribe is refused with
+236 | 		// the code instead of an unhandled error.
+237 | 		producer.abort(new NotFound(`track ${name}`));
+                       ^
+NotFound: not found: track camera
+ code: 51,
+
+      at logical (<scratch>/moqws/moq/js/net/src/broadcast.ts:237:18)
+      at subscribe (<scratch>/moqws/moq/js/net/src/broadcast.ts:256:9)
+      at subscribe (<scratch>/moqws/moq/js/net/src/resume.ts:367:28)
+      at sync (<scratch>/moqws/moq/js/net/src/resume.ts:531:9)
+      at new Reader (<scratch>/moqws/moq/js/net/src/resume.ts:475:8)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/resume.ts:2173:15)
+      at <anonymous> (<scratch>/moqws/moq/js/net/src/track.ts:4033:25)
+      at subscribeMedia (<scratch>/moqws/moq/js/watch/src/media.ts:22:56)
+      at #run (<scratch>/moqws/moq/js/watch/src/video/decoder.ts:701:15)
+      at #run (<scratch>/moqws/moq/js/signals/src/index.ts:804:9)
+
+
+ 4 pass
+ 1 fail
+ 20 expect() calls
+Ran 5 tests across 1 file. [282.00ms]
+rc=1

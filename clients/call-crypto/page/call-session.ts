@@ -12,6 +12,7 @@ import * as Watch from "@moq/watch";
 import { DecryptBridge, EncryptBridge, followConnector } from "../bridge.ts";
 import { hangFactories, PlatformTrack, type HangTypes } from "./ports.ts";
 import { InstancePolicy } from "../reader-policy.ts";
+import { VideoOnlyPlayer } from "./video-player.ts";
 import type { Admission } from "../call/admission.ts";
 import { contextFor } from "../call/credential.ts";
 import { capabilities, classifyH264 } from "../call/codec-policy.ts";
@@ -117,6 +118,7 @@ export class CallSession {
         InstancePolicy: InstancePolicy,
         connector: (input: Origin.Producer, pathFor: (e: string) => Path.Valid) => followConnector(input, pathFor),
         Player: Watch.Player,
+        VideoPlayer: VideoOnlyPlayer,
         videoSource: (t) => (isVideo(t) ? t : undefined),
         audioSource: (t) => (isAudio(t) ? t : undefined),
         VideoCapture: Publish.Video.Capture,

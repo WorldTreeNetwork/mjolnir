@@ -1,0 +1,44 @@
+✔ ports: Leave during Credential.path: the late path allocates no Generation, Broadcast or EncryptBridge (3.666584ms)
+✔ ports: Leave during a pending EncryptBridge.start retires (waking start) BEFORE transports close; Broadcast closes after (0.753833ms)
+✔ ports: a rejected start (not Leave) retires the bridge and closes the Broadcast; join is false (0.485167ms)
+✔ ports: track_failed reports go through the core: publish_failed while live, nothing after Leave (1.714542ms)
+✔ ports: Leave during a remote reader's Credential.path: no DecryptBridge, Player, canvas, interval or remoteCanvas (0.736042ms)
+✔ ports: a throwing Player constructor closes the DecryptBridge already built for that reader (0.56075ms)
+✔ ports: a remote reader's compound release survives throwing closes; its interval and canvas callbacks stop (0.682917ms)
+✖ ports R4: without the audio receive gate a remote reader is video-only: no Player, no audio prop; released on Leave (0.840584ms)
+✔ ports R4: with the audio receive gate the full Player plays audio unmuted (0.875375ms)
+✔ ports: the self reader builds a DecryptBridge into the self mirror and no Player or canvas (0.732167ms)
+✔ ports: a video Encoder constructor throw closes the Capture and stops the track (0.627125ms)
+✔ ports: an audio Encoder constructor throw closes the Capture and stops the track (0.991417ms)
+✔ ports: a track of the wrong kind never reaches a Capture: no Capture or Encoder, the track stops (0.46975ms)
+✔ ports: a throwing Encoder.close still closes the Capture and stops the track; H.264 is the only video codec (0.4365ms)
+✔ ports: encoder Signal callbacks are fenced: catalog/error changes after Leave report nothing (0.429833ms)
+✔ ports R5: the browser's stop-sharing control (track 'ended') makes screen video unavailable; listeners removed on release (0.425083ms)
+✔ ports R5: Hang out.active is demand; out.resolved identity changes restart the attempt; bitrate does not (0.347333ms)
+✔ ports R5: a catalog reporting enabled:false after success is withdrawn; re-enabled recovers (0.31225ms)
+✔ ports R5: a track already muted at capture does not start the bound until unmuted (0.395541ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 18
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 110.662833
+
+✖ failing tests:
+
+test at page/ports.test.ts:466:1
+✖ ports R4: without the audio receive gate a remote reader is video-only: no Player, no audio prop; released on Leave (0.840584ms)
+  AssertionError [ERR_ASSERTION]: new Generation|new Broadcast|new EncryptBridge|start|new VideoCapture|new VideoEncoder(video,avc1)|new AudioCapture|new AudioEncoder|new DecryptBridge(mirror)|canvas(alice)|new Player(muted=false)|setInterval
+      at TestContext.<anonymous> (file://~/work/IdentiKey/mjolnir/clients/call-crypto/page/ports.test.ts:474:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+rc=1

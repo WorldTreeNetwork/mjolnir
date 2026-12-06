@@ -168,6 +168,11 @@ export interface HangDeps<T extends HangTypes> {
   /** followConnector(input, pathFor) from bridge.ts. */
   connector(input: T["input"], pathFor: (epoch: string) => T["path"]): (epoch: string, signal: AbortSignal) => Promise<T["consumer"] | undefined>;
   Player: new (props: { origin: T["origin"]; name: T["path"]; video: { canvas: T["canvas"]; backend: "2d" }; audio: { muted: boolean; volume: number } }) => PlayerLike;
+  /**
+   * Video-only remote playback (R4, ./video-player.ts): used whenever the audio receive gate is
+   * closed, so no Audio.Source/Decoder/Emitter, AudioContext or worklet is ever constructed.
+   */
+  VideoPlayer: new (props: { origin: T["origin"]; name: T["path"]; video: { canvas: T["canvas"]; backend: "2d" } }) => PlayerLike;
   /** The track as a video / audio capture source, or undefined when its kind differs (refused, never cast). */
   videoSource(s: T["source"]): T["videoSource"] | undefined;
   audioSource(s: T["source"]): T["audioSource"] | undefined;
@@ -260,7 +265,12 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
 
     const canvas = d.canvas(label);
     // A throwing constructor leaves the DecryptBridge above owned: the core closes the attempt.
-    const player = new d.Player({ origin: d.origins.mirror, name: mirrorPath, video: { canvas, backend: "2d" }, audio: { muted: !opts.audio, volume: 1 } });
+    // R4: muting Watch.Player does not stop its audio graph, so without the audio receive gate
+    // the reader is the video-only composition and no audio object exists at all.
+    const video = { canvas, backend: "2d" as const };
+    const player = opts.audio
+      ? new d.Player({ origin: d.origins.mirror, name: mirrorPath, video, audio: { muted: false, volume: 1 } })
+      : new d.VideoPlayer({ origin: d.origins.mirror, name: mirrorPath, video });
     at.own(() => player.close());
     const r = { label, frames: 0, codec: undefined as string | undefined };
     remotes.set(label, r);

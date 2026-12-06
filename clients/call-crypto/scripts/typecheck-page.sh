@@ -79,7 +79,7 @@ fs.writeFileSync(out, JSON.stringify({
     skipLibCheck: true, isolatedModules: true, types: [], typeRoots: [path.join(nm, "@types")], paths,
   },
   files: [
-    ...["app.ts", "boot.ts", "call-session.ts", "ports.ts"].map((f) => path.join(here, "page", f)),
+    ...["app.ts", "boot.ts", "call-session.ts", "ports.ts", "video-player.ts"].map((f) => path.join(here, "page", f)),
     path.join(js, "common", "worklet.d.ts"),          // `?worklet` imports inside Hang
     path.join(nm, "vite", "client.d.ts"),             // `?raw` / `?inline` and import.meta.env
     path.join(nm, "@types", "audioworklet", "index.d.ts"),

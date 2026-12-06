@@ -1,0 +1,23 @@
+diff --git a/page/video-player.ts b/page/video-player.ts
+index fa48046..085bd2c 100644
+--- a/page/video-player.ts
++++ b/page/video-player.ts
+@@ -15,7 +15,7 @@
+ //   * no viewer claim (the page passes none to Player either), so the selection rate is unset.
+ // Nothing here reads the catalog's audio section or constructs an audio class.
+ import { Effect, Signal } from "@moq/signals";
+-import { Broadcast, Sync, Video } from "@moq/watch";
++import { Audio, Broadcast, Sync, Video } from "@moq/watch";
+ import type { Origin, Path } from "@moq/net";
+ 
+ export interface VideoPlayerProps {
+@@ -47,6 +47,9 @@ export class VideoOnlyPlayer {
+ 
+     this.video = new Video.Decoder({ source, sync: this.sync, enabled: this.#enabled });
+     this.#signals.cleanup(() => this.video.close());
++    const audioSource = new Audio.Source({ broadcast: this.broadcast });
++    const audio = new Audio.Decoder({ source: audioSource, sync: this.sync, enabled: new Signal(false) });
++    this.#signals.cleanup(() => (audio.close(), audioSource.close()));
+ 
+     this.renderer = new Video.Renderer({ decoder: this.video, canvas: props.video.canvas, visible: props.video.visible ?? "20%", backend: props.video.backend });
+     this.#signals.cleanup(() => this.renderer.close());
