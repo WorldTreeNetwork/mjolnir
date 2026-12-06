@@ -1,0 +1,33 @@
+bun test v1.4.4 (38afee6c8)
+
+src/guard.test.ts:
+56 | 			[...report.matchAll(/<testcase name="([^"]+)"[^>]*?(\/?)>/g)].map(([, name, closed]) => [
+57 | 				name.replaceAll("&apos;", "'"),
+58 | 				closed ? "pass" : "fail",
+59 | 			]),
+60 | 		);
+61 | 		expect(results).toEqual({
+                       ^
+error: expect(received).toEqual(expected)
+
+  {
+    "a sleep already due": "pass",
+    "a watchdog on progress that settles first": "pass",
+    "leaks a timer past its end": "pass",
+    "opted out with hostTime": "pass",
+-   "races sleep to prove nothing happened": "fail",
++   "races sleep to prove nothing happened": "pass",
+    "runs while an earlier test's timer fires": "pass",
+    "waits 50ms on the real clock": "fail",
+  }
+
+- Expected  - 1
++ Received  + 1
+
+      at <anonymous> (/work/clock/src/guard.test.ts:61:19)
+(fail) the preload fails exactly the tests whose own timer fires on the host clock [60.61ms]
+
+ 0 pass
+ 1 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [65.00ms]

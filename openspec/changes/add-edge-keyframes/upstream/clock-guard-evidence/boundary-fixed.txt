@@ -1,0 +1,9 @@
+bun test v1.4.4 (38afee6c8)
+
+src/guard.test.ts:
+(pass) the preload fails exactly the tests whose own timer fires on the host clock [78.10ms]
+
+ 1 pass
+ 0 fail
+ 6 expect() calls
+Ran 1 test across 1 file. [82.00ms]
