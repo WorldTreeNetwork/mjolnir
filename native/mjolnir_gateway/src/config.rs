@@ -9,7 +9,7 @@
 //! of the gateway's runtime configuration.
 
 use std::net::SocketAddr;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -414,35 +414,64 @@ fn is_ascii_fqdn(s: &str) -> bool {
     true
 }
 
+/// Shared pathname cap for the gateway and the controller Unix listener.
+/// Counted in bytes, not characters, and excluding the NUL. 100 is inside both
+/// `sockaddr_un.sun_path` sizes (macOS 104, Linux 108, each including NUL).
+pub const UNIX_SOCKET_PATH_MAX_BYTES: usize = 100;
+
 /// `unix:<absolute path>` or a hard error if the value claims to be unix.
 /// `None` means this is not a unix backend (TCP parsing applies).
+///
+/// The path is checked as raw text. `Path::components` is not used: it drops
+/// interior `.` segments and would accept `/tmp/./call.sock`.
 fn unix_backend_path(backend: &str) -> Option<Result<PathBuf, String>> {
-    let backend = backend.trim();
-    let Some(rest) = backend.get(..5).filter(|p| p.eq_ignore_ascii_case("unix:")) else {
+    let Some(prefix) = backend.get(..5).filter(|p| p.eq_ignore_ascii_case("unix:")) else {
         return None;
     };
-    if !backend.starts_with("unix:") {
+    if prefix != "unix:" {
         return Some(Err("backend prefix must be lowercase 'unix:'".to_owned()));
     }
-    let rest = &backend[rest.len()..];
-    if rest.is_empty() || rest.chars().any(|c| c.is_control() || c == '\0') {
-        return Some(Err(
-            "path must be an absolute path with no control characters".to_owned(),
-        ));
+    Some(validate_unix_socket_path(&backend[5..]))
+}
+
+fn validate_unix_socket_path(raw: &str) -> Result<PathBuf, String> {
+    if raw.is_empty() {
+        return Err("path must be an absolute path with a filename".into());
     }
-    let path = PathBuf::from(rest);
-    if !path.is_absolute() {
-        return Some(Err("path must be absolute".to_owned()));
-    }
-    if path
-        .components()
-        .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
+    if raw.bytes().any(|b| b == 0 || b.is_ascii_control())
+        || raw.starts_with(char::is_whitespace)
+        || raw.ends_with(char::is_whitespace)
     {
-        return Some(Err(
-            "path must not contain '.' or '..' components".to_owned()
+        return Err(
+            "path must not include leading or trailing whitespace, NUL, or control bytes".into(),
+        );
+    }
+    if !raw.starts_with('/') {
+        return Err("path must be absolute".into());
+    }
+    if raw.len() > UNIX_SOCKET_PATH_MAX_BYTES {
+        return Err(format!(
+            "path is {} bytes; the shared unix pathname cap is {UNIX_SOCKET_PATH_MAX_BYTES} bytes plus a NUL",
+            raw.len()
         ));
     }
-    Some(Ok(path))
+    let mut parts = raw.split('/');
+    let lead = parts.next();
+    if lead != Some("") {
+        return Err("path must be absolute".into());
+    }
+    let segments: Vec<&str> = parts.collect();
+    if segments.iter().any(|s| s.is_empty()) {
+        return Err("path must not contain a repeated or trailing '/'".into());
+    }
+    if segments.iter().any(|s| *s == "." || *s == "..") {
+        return Err("path must not contain '.' or '..' segments".into());
+    }
+    match segments.last() {
+        Some(name) if !name.is_empty() => {}
+        _ => return Err("path must name a socket file".into()),
+    }
+    Ok(PathBuf::from(raw))
 }
 
 fn is_ascii_label(s: &str) -> bool {
@@ -613,7 +642,7 @@ pub fn load(path: &Path) -> Result<LoadedConfig, ConfigError> {
         })?;
         let mut file: FileConfig =
             toml::from_str(text).map_err(|e| ConfigError::TomlParse(e.to_string()))?;
-        merge_dropins(&mut file, &config_d_dir(path));
+        merge_dropins(&mut file, &config_d_dir(path))?;
         validate_and_normalize(file, ConfigSource::Toml)
     } else {
         load_from_env()
@@ -634,15 +663,16 @@ fn config_d_dir(base: &Path) -> PathBuf {
 }
 
 /// Merge `[[route]]`/`[[alias]]` entries from every `*.toml` in `dir` into
-/// `base`, in sorted filename order for determinism. Resilient (mirrors the
-/// `[[cert]]` posture): a missing directory is a no-op, and a drop-in that fails
-/// to read/parse is WARN-logged and skipped — never fatal. Any non-route/alias
-/// content in a drop-in (apex, cert, server/ACME/TLS settings) is rejected with
-/// a warning and ignored; only routes and aliases ever merge.
-fn merge_dropins(base: &mut FileConfig, dir: &Path) {
+/// `base`, in sorted filename order for determinism. A missing directory is a
+/// no-op. A drop-in that is not TOML, or whose schema error is an ordinary TCP
+/// route, is warned and skipped. A structurally recognizable `unix:` route, or
+/// any route that sets `require_tls`, with a schema error fails the whole load
+/// so reload cannot install an empty table. Non-route/alias content is warned
+/// and ignored; only routes and aliases merge.
+fn merge_dropins(base: &mut FileConfig, dir: &Path) -> Result<(), ConfigError> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
-        Err(_) => return, // missing directory = no-op
+        Err(_) => return Ok(()), // missing directory = no-op
     };
     let mut files: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -663,9 +693,27 @@ fn merge_dropins(base: &mut FileConfig, dir: &Path) {
                 continue;
             }
         };
-        let dropin: FileConfig = match toml::from_str(&text) {
+        let parsed: toml::Value = match toml::from_str(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                warn!(
+                    event = "config.dropin_parse_error",
+                    path = %path.display(),
+                    error = %e,
+                    "malformed gateway drop-in — skipping"
+                );
+                continue;
+            }
+        };
+        let dropin: FileConfig = match FileConfig::deserialize(parsed.clone()) {
             Ok(f) => f,
             Err(e) => {
+                if dropin_route_schema_is_unix_or_tls(&parsed) {
+                    return Err(ConfigError::Invalid(format!(
+                        "gateway drop-in {} declares a unix or require_tls route that failed schema checks: {e}",
+                        path.display()
+                    )));
+                }
                 warn!(
                     event = "config.dropin_parse_error",
                     path = %path.display(),
@@ -696,6 +744,35 @@ fn merge_dropins(base: &mut FileConfig, dir: &Path) {
             "merged gateway drop-in"
         );
     }
+    Ok(())
+}
+
+/// True when a parsed drop-in has a route table that is trying to be the
+/// TLS-only unix backend, or that sets `require_tls`, even if serde cannot
+/// turn the table into [`RouteDecl`]. Comments and non-route text are ignored
+/// because this walks the TOML value, not the source.
+fn dropin_route_schema_is_unix_or_tls(doc: &toml::Value) -> bool {
+    let Some(routes) = doc.get("route").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    routes.iter().any(|route| {
+        let Some(table) = route.as_table() else {
+            return false;
+        };
+        if table.contains_key("require_tls") {
+            return true;
+        }
+        match table.get("backend") {
+            Some(toml::Value::String(backend)) => backend_claims_unix(backend),
+            _ => false,
+        }
+    })
+}
+
+fn backend_claims_unix(backend: &str) -> bool {
+    backend
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("unix:"))
 }
 
 /// Parse and validate a TOML document string. Surfaces Decision-6 warnings via
@@ -866,48 +943,67 @@ fn validate_and_normalize(
     }
 
     // ── Routes ────────────────────────────────────────────────────────────────
-    // Unix backends are validated before the TCP skip path. An unsafe unix
-    // declaration must fail the load, not disappear into wildcard/sites/Iroh.
+    // Every unix key is known before TCP parsing. A later or earlier TCP
+    // declaration on that key is a conflict even when its address is invalid,
+    // so the skip path cannot drop it.
     let mut routes: Vec<Route> = Vec::new();
+    let mut unix_keys: Vec<(String, String)> = Vec::new();
     for r in &file.routes {
+        if unix_backend_path(&r.backend).is_none() {
+            continue;
+        }
         let apex_lower = r.apex.to_ascii_lowercase();
         let sub_lower = r.subdomain.to_ascii_lowercase();
         let where_ = format!("{apex_lower}/{sub_lower}");
-
-        if let Some(unix_path) = unix_backend_path(&r.backend) {
-            let path = unix_path
-                .map_err(|detail| ConfigError::Invalid(format!("unix route {where_}: {detail}")))?;
-            if r.require_tls != Some(true) {
-                return Err(ConfigError::Invalid(format!(
-                    "unix route {where_} requires require_tls = true"
-                )));
-            }
-            if !apexes.iter().any(|a| a.suffix == apex_lower) {
-                return Err(ConfigError::Invalid(format!(
-                    "unix route {where_} apex does not match any [[domain]]"
-                )));
-            }
-            if !sub_lower.is_empty() && !is_ascii_label(&sub_lower) {
-                return Err(ConfigError::Invalid(format!(
-                    "unix route {where_} subdomain is not a valid ASCII hostname label"
-                )));
-            }
-            if routes
-                .iter()
-                .any(|existing| existing.apex == apex_lower && existing.subdomain == sub_lower)
-            {
-                return Err(ConfigError::Invalid(format!(
-                    "duplicate unix route {where_}"
-                )));
-            }
-            routes.push(Route {
-                apex: apex_lower,
-                subdomain: sub_lower,
-                backend: LocalBackend::Unix(path),
-                fallback_node: None,
-                fallback_port: None,
-            });
+        let path = unix_backend_path(&r.backend)
+            .expect("prefix checked above")
+            .map_err(|detail| ConfigError::Invalid(format!("unix route {where_}: {detail}")))?;
+        if r.require_tls != Some(true) {
+            return Err(ConfigError::Invalid(format!(
+                "unix route {where_} requires require_tls = true"
+            )));
+        }
+        if !apexes.iter().any(|a| a.suffix == apex_lower) {
+            return Err(ConfigError::Invalid(format!(
+                "unix route {where_} apex does not match any [[domain]]"
+            )));
+        }
+        if !sub_lower.is_empty() && !is_ascii_label(&sub_lower) {
+            return Err(ConfigError::Invalid(format!(
+                "unix route {where_} subdomain is not a valid ASCII hostname label"
+            )));
+        }
+        if unix_keys
+            .iter()
+            .any(|(apex, sub)| apex == &apex_lower && sub == &sub_lower)
+        {
+            return Err(ConfigError::Invalid(format!(
+                "duplicate unix route {where_}"
+            )));
+        }
+        unix_keys.push((apex_lower.clone(), sub_lower.clone()));
+        routes.push(Route {
+            apex: apex_lower,
+            subdomain: sub_lower,
+            backend: LocalBackend::Unix(path),
+            fallback_node: None,
+            fallback_port: None,
+        });
+    }
+    for r in &file.routes {
+        if unix_backend_path(&r.backend).is_some() {
             continue;
+        }
+        let apex_lower = r.apex.to_ascii_lowercase();
+        let sub_lower = r.subdomain.to_ascii_lowercase();
+        let where_ = format!("{apex_lower}/{sub_lower}");
+        if unix_keys
+            .iter()
+            .any(|(apex, sub)| apex == &apex_lower && sub == &sub_lower)
+        {
+            return Err(ConfigError::Invalid(format!(
+                "route {where_} conflicts with a unix route"
+            )));
         }
 
         if r.require_tls == Some(true) {
@@ -953,15 +1049,10 @@ fn validate_and_normalize(
                 continue;
             }
         };
-        if let Some(existing) = routes
+        if routes
             .iter()
-            .find(|existing| existing.apex == apex_lower && existing.subdomain == sub_lower)
+            .any(|existing| existing.apex == apex_lower && existing.subdomain == sub_lower)
         {
-            if matches!(existing.backend, LocalBackend::Unix(_)) {
-                return Err(ConfigError::Invalid(format!(
-                    "duplicate unix route {where_}"
-                )));
-            }
             warn!(
                 event = "config.duplicate_route",
                 apex = %apex_lower,
@@ -984,6 +1075,14 @@ fn validate_and_normalize(
     for a in &file.aliases {
         let apex_lower = a.apex.to_ascii_lowercase();
         let sub_lower = a.subdomain.to_ascii_lowercase();
+        if unix_keys
+            .iter()
+            .any(|(apex, sub)| apex == &apex_lower && sub == &sub_lower)
+        {
+            return Err(ConfigError::Invalid(format!(
+                "unix route {apex_lower}/{sub_lower} conflicts with [[alias]] (no Iroh fallback)"
+            )));
+        }
 
         if !apexes.iter().any(|ap| ap.suffix == apex_lower) {
             warn!(
@@ -1022,11 +1121,6 @@ fn validate_and_normalize(
             .iter_mut()
             .find(|r| r.apex == apex_lower && r.subdomain == sub_lower)
         {
-            if matches!(route.backend, LocalBackend::Unix(_)) {
-                return Err(ConfigError::Invalid(format!(
-                    "unix route {apex_lower}/{sub_lower} conflicts with [[alias]] (no Iroh fallback)"
-                )));
-            }
             route.fallback_node = Some(a.node.clone());
             route.fallback_port = a.port;
             warn!(
@@ -2486,6 +2580,254 @@ mod tests {
         assert_eq!(kept.routes.len(), 1);
         assert_eq!(
             kept.routes[0].backend.tcp_addr(),
+            Some("127.0.0.1:3000".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn unix_dropin_schema_error_cannot_install_a_replacement() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base_path = dir.path().join("gateway.toml");
+        std::fs::write(
+            &base_path,
+            r#"
+            [[domain]]
+            suffix = "example.org"
+            fallthrough = "none"
+
+            [[route]]
+            apex = "example.org"
+            subdomain = "call"
+            backend = "unix:/tmp/call.sock"
+            require_tls = true
+            "#,
+        )
+        .unwrap();
+        let previous = load(&base_path).expect("good unix route");
+        assert!(matches!(previous.routes[0].backend, LocalBackend::Unix(_)));
+
+        let dropin_dir = dir.path().join("gateway.d");
+        std::fs::create_dir(&dropin_dir).unwrap();
+        std::fs::write(
+            dropin_dir.join("10-bad.toml"),
+            r#"
+            [[route]]
+            apex = "example.org"
+            subdomain = "other"
+            backend = "unix:/tmp/other.sock"
+            require_tls = "true"
+            "#,
+        )
+        .unwrap();
+        // load() returns Err, so there is no LoadedConfig to swap in.
+        // This does not signal a running gateway.
+        let attempt = load(&base_path);
+        assert!(
+            attempt.is_err(),
+            "wrong-typed require_tls must fail the load"
+        );
+        assert!(matches!(previous.routes[0].backend, LocalBackend::Unix(_)));
+
+        std::fs::write(
+            &base_path,
+            r#"
+            [[domain]]
+            suffix = "example.org"
+            fallthrough = "none"
+            "#,
+        )
+        .unwrap();
+        std::fs::write(
+            dropin_dir.join("10-bad.toml"),
+            r#"
+            [[route]]
+            backend = "unix:/tmp/call.sock"
+            require_tls = true
+            "#,
+        )
+        .unwrap();
+        assert!(
+            load(&base_path).is_err(),
+            "a unix route missing required fields must not load as zero routes"
+        );
+    }
+
+    #[test]
+    fn ordinary_tcp_dropin_schema_and_comments_still_skip() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base_path = dir.path().join("gateway.toml");
+        std::fs::write(
+            &base_path,
+            r#"
+            [[domain]]
+            suffix = "example.org"
+            fallthrough = "none"
+            [[route]]
+            apex = "example.org"
+            subdomain = "git"
+            backend = "127.0.0.1:3000"
+            "#,
+        )
+        .unwrap();
+        let dropin_dir = dir.path().join("gateway.d");
+        std::fs::create_dir(&dropin_dir).unwrap();
+        std::fs::write(dropin_dir.join("00-syntax.toml"), "this is = not : toml").unwrap();
+        std::fs::write(
+            dropin_dir.join("10-number.toml"),
+            r#"
+            [[route]]
+            apex = "example.org"
+            subdomain = "num"
+            backend = 12
+            "#,
+        )
+        .unwrap();
+        std::fs::write(
+            dropin_dir.join("20-comment.toml"),
+            r#"
+            # backend = "unix:/tmp/call.sock"
+            # require_tls = true
+            [[route]]
+            apex = "example.org"
+            subdomain = "gone"
+            backend = "not-an-addr"
+            "#,
+        )
+        .unwrap();
+        let cfg = load(&base_path).expect("tcp drop-in problems stay non-fatal");
+        assert_eq!(cfg.routes.len(), 1);
+        assert_eq!(cfg.routes[0].subdomain, "git");
+    }
+
+    #[test]
+    fn unix_path_rejects_noncanonical_spelling_and_limits_bytes() {
+        fn route(path: &str) -> String {
+            format!(
+                r#"
+                [[domain]]
+                suffix = "example.org"
+                fallthrough = "none"
+                [[route]]
+                apex = "example.org"
+                subdomain = "call"
+                backend = "unix:{path}"
+                require_tls = true
+                "#
+            )
+        }
+        assert!(load_from_toml_str(&route("/tmp/call.sock")).is_ok());
+        assert!(load_from_toml_str(&route("/no/such/call.sock")).is_ok());
+        for bad in [
+            "/tmp/./call.sock",
+            "/tmp/../call.sock",
+            "/tmp//call.sock",
+            "/tmp/call.sock/",
+            "/",
+            "relative.sock",
+            "/tmp/call.sock ",
+            " /tmp/call.sock",
+        ] {
+            assert!(
+                load_from_toml_str(&route(bad)).is_err(),
+                "accepted noncanonical path {bad}"
+            );
+        }
+        let ok_103 = format!("/{}", "a".repeat(UNIX_SOCKET_PATH_MAX_BYTES - 1));
+        assert_eq!(ok_103.len(), UNIX_SOCKET_PATH_MAX_BYTES);
+        assert!(load_from_toml_str(&route(&ok_103)).is_ok());
+        let bad_104 = format!("/{}", "a".repeat(UNIX_SOCKET_PATH_MAX_BYTES));
+        assert_eq!(bad_104.len(), UNIX_SOCKET_PATH_MAX_BYTES + 1);
+        assert!(load_from_toml_str(&route(&bad_104)).is_err());
+        let multi_ok = format!("/{}", "a".repeat(UNIX_SOCKET_PATH_MAX_BYTES - 1 - 2) + "é");
+        assert_eq!(multi_ok.len(), UNIX_SOCKET_PATH_MAX_BYTES);
+        assert!(load_from_toml_str(&route(&multi_ok)).is_ok(), "{multi_ok}");
+        let multi_bad = format!("/{}", "a".repeat(UNIX_SOCKET_PATH_MAX_BYTES - 2) + "é");
+        assert_eq!(multi_bad.len(), UNIX_SOCKET_PATH_MAX_BYTES + 1);
+        assert!(load_from_toml_str(&route(&multi_bad)).is_err());
+
+        let upper = r#"
+            [[domain]]
+            suffix = "example.org"
+            [[route]]
+            apex = "example.org"
+            subdomain = "call"
+            backend = "UNIX:/tmp/call.sock"
+            require_tls = true
+        "#;
+        assert!(load_from_toml_str(upper).is_err());
+    }
+
+    #[test]
+    fn unix_key_conflict_is_fatal_before_legacy_skips() {
+        let domain = r#"
+            [[domain]]
+            suffix = "example.org"
+            fallthrough = "none"
+        "#;
+        let unix = r#"
+            [[route]]
+            apex = "example.org"
+            subdomain = "call"
+            backend = "unix:/tmp/call.sock"
+            require_tls = true
+        "#;
+        let bad_tcp = r#"
+            [[route]]
+            apex = "example.org"
+            subdomain = "call"
+            backend = "not-an-addr"
+        "#;
+        assert!(load_from_toml_str(&format!("{domain}{unix}{bad_tcp}")).is_err());
+        assert!(load_from_toml_str(&format!("{domain}{bad_tcp}{unix}")).is_err());
+
+        let bad_alias = r#"
+            [[alias]]
+            apex = "example.org"
+            subdomain = "call"
+            node = "not-a-node"
+        "#;
+        assert!(load_from_toml_str(&format!("{domain}{unix}{bad_alias}")).is_err());
+        assert!(load_from_toml_str(&format!("{domain}{bad_alias}{unix}")).is_err());
+
+        let empty = r#"
+            [[route]]
+            apex = "example.org"
+            subdomain = ""
+            backend = "unix:/tmp/apex.sock"
+            require_tls = true
+            [[alias]]
+            apex = "example.org"
+            subdomain = ""
+            node = "not-a-node"
+        "#;
+        assert!(load_from_toml_str(&format!("{domain}{empty}")).is_err());
+
+        let legacy = r#"
+            [[domain]]
+            suffix = "example.org"
+            fallthrough = "none"
+            [[route]]
+            apex = "example.org"
+            subdomain = "git"
+            backend = "127.0.0.1:3000"
+            [[route]]
+            apex = "example.org"
+            subdomain = "git"
+            backend = "not-an-addr"
+            [[alias]]
+            apex = "example.org"
+            subdomain = "git"
+            node = "not-a-node"
+            [[alias]]
+            apex = "example.org"
+            subdomain = ""
+            node = "not-a-node"
+        "#;
+        let cfg = load_from_toml_str(legacy).expect("non-unix keys keep skip semantics");
+        assert_eq!(cfg.routes.len(), 1);
+        assert!(cfg.aliases.is_empty());
+        assert_eq!(
+            cfg.routes[0].backend.tcp_addr(),
             Some("127.0.0.1:3000".parse().unwrap())
         );
     }
