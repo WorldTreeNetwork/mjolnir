@@ -178,3 +178,28 @@ I8 decision (2026-11-24): media window **120 ms** in authenticated group-start u
 The adapter directory was unspecified. C1 now proposes `clients/call-crypto/reader-policy.ts` with only `reader-policy.test.ts` beside it: transport-free instance selection and group/frame state, no new crypto/transport/storage/timer or browser app. Regression table and test-first logs: `spikes/complete/c1-finding.md` (46 pass). `withdraw` retracts an announcement, `endInstance` reports a genuinely unavailable accepted broadcast; old-track callbacks carry their epoch. Bounded state is 256 candidate records per label and 128 remembered group starts/track with an irreversible eviction floor. Code review should ratify those operational bounds; they do not promise availability. C2 must supply a real authenticated frame index and mirror handle; the pinned public Frame drops the index. I6/C4 remains unresolved independently of these pure rules.
 
 I6 Morphie follow-up: `spikes/complete/logs/i6-morphie.log` and `i6-finding.md` now establish a successful idle-host run (12 CPUs, before/after vmstat; both scenarios pass, close36ms, exit0). Earlier “idle run unestablished” notes above are superseded. Timer leak is fixed, but C4 issue mjolnir-rurh.9.2 remains: A sampled gap9501ms, buffered tail1958ms; B recovery280ms. These are observations, not timing guarantees.
+
+### Current gate note (2026-12-06)
+
+The earlier paragraphs are history. Accepted:
+- C1;
+- C2 at the code stage;
+- the narrow real-wire and Chromium C2 subrun;
+- the scoped I2 H.264 compatibility result (Firefox 157, `avc1.42E01E`, software; not a
+  default-codec claim);
+- the C5 browser vectors.
+
+C2 as a whole, C5, C3/C4 and H1/H2 remain open (see the tasks.md "Current gate").
+
+New C5 evidence on the group/frame policy (`spikes/complete/c5-order-finding.md`):
+- **Pin property:** the source track refuses an older group start that carries a newer
+  timestamp (code 57).
+- **Defence in depth:** with C1's manifest `too_old` check removed, the snapshot gate
+  still refuses (`not_newer`), so nothing rolls back.
+- **GAP:** subscriptions at the pin are forward-only. In-window older media groups that C1
+  admits are written to the mirror, but a live mirror reader never receives them. The
+  120 ms window therefore spends authenticated frames that no live reader plays. The
+  window value is unchanged; whether to keep it is a parent decision.
+
+C3 readiness plan: `spikes/complete/c3-ready-brief.md`.
+
