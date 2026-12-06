@@ -37,3 +37,7 @@ Fresh execution of the unchanged maintained script: dependency verification 1,37
 ## Remaining gates
 
 The full-runner evidence gap is now satisfied for this exact client source. The maintained current/newer-manifest-timestamp O7 case remains a small coverage send-back despite the passing independent corrected probe. Product browser/native through-relay interoperability with exact source/pin/direction receipts remains whole-C5 work. Accepted Rust/browser shared-vector and narrow I2 evidence is not reopened. Physical impairment/playback, normal native TLS trust, C3/C4 and whole C2/media acceptance remain separately scoped. No closure, publication or deployment follows.
+
+## Repository receipt
+
+A concurrent reviewer committed the shared staged C5 review/evidence files in 44788aed (whose title describes its separate C3 review) before this reviewer’s commit command ran. The C5 files and hashes were verified in that commit; no history was rewritten. This follow-up records their provenance. The C3 amendment was neither edited nor reviewed by this C5 pass. Existing unrelated untracked files and other sessions’ stashes were preserved.
