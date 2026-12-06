@@ -1,0 +1,17 @@
+ 8:43  up 5 days,  2:43, 5 users, load averages: 3.89 4.27 11.10
+== M4 manifest skips C1 too_old, O7 only:
+(fail) O7 malicious relay RETIMESTAMPS a held older MANIFEST snapshot to CURRENT wall-clock ms (at or after the newer applied snapshot's own timestamp): too_old (window 0), the newer track list is never rolled back, not charged; a later genuine snapshot applies [4082.00ms]
+ 0 pass
+ 1 fail
+product tree clean: True
+== c5-order full file
+ 16 pass
+ 0 fail
+Ran 16 tests across 1 file. [4.12s]
+== strict tsc 6.0.3 (runner flags)
+tsc rc=0
+2026-12-06T16:44:02Z
+== restore check 2026-12-06T16:44:24Z
+bridge.ts sha256 worktree: 60324284884520d58f099e1825cebd210624db015a445a8027eab429113deebb
+bridge.ts sha256 HEAD:     60324284884520d58f099e1825cebd210624db015a445a8027eab429113deebb
+*.mutbak present: 0

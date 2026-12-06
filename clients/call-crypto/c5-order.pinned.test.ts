@@ -498,7 +498,7 @@ test("O6 malicious relay RETIMESTAMPS a held older media group to current ms(300
   }
 });
 
-test("O7 malicious relay RETIMESTAMPS a held older MANIFEST snapshot to current: too_old (window 0), the newer track list is never rolled back, not charged; a later genuine snapshot applies", { timeout: 20_000 }, async () => {
+test("O7 malicious relay RETIMESTAMPS a held older MANIFEST snapshot to CURRENT wall-clock ms (at or after the newer applied snapshot's own timestamp): too_old (window 0), the newer track list is never rolled back, not charged; a later genuine snapshot applies", { timeout: 20_000 }, async () => {
   const w = await world({ tracks: { video: 1000 } });
   const { b, epoch, generation } = await w.startPublisher(undefined, 60_000); // a snapshot only on change
   const physical = String(await generation.name("bridge.tracks"));
@@ -512,14 +512,24 @@ test("O7 malicious relay RETIMESTAMPS a held older MANIFEST snapshot to current:
     w.local.audio = w.plain.broadcast.createTrack("audio", { timescale: 1000 as Time.Timescale });
     await until(() => r.held.length === 1, "audio snapshot held");
     const heldStart: bigint = r.held[0].start;
-    r.retime.set(heldStart, (index) => ms(30_000 + index));
     w.local.data = w.plain.broadcast.createTrack("data", { timescale: null });
     await until(() => w.events.some((e) => e.kind === "manifest_applied" && e.names.includes("data")), "newer snapshot (audio + data) applied first");
     const newer = w.dec.applied(epoch)!;
     assert.ok(newer > heldStart);
     const appliedBefore = w.events.filter((e) => e.kind === "manifest_applied").length;
+    // Manifest starts and timestamps are epoch milliseconds (bridge.ts publishes Date.now()), so
+    // "current" means now: at or after the newer applied snapshot's own (raw, relay-seen) timestamp.
+    const newerTs = Number(r.seen.get(newer)![0].timestamp.asMillis());
+    const nowMs = Date.now();
+    assert.ok(nowMs >= newerTs, `rewritten timestamp ${nowMs} is at or after the newer snapshot's ${newerTs}`);
+    const rewritten: number[] = [];
+    r.retime.set(heldStart, (index) => {
+      rewritten.push(nowMs + index);
+      return ms(nowMs + index);
+    });
     r.release();
     await until(() => refused(w.events, "bridge.tracks", "too_old").length === 1, "retimestamped older snapshot refused");
+    assert.ok(rewritten.length >= 1 && rewritten.every((t) => t >= newerTs), `the relay presented current timestamps: ${js(rewritten)} vs ${newerTs}`);
     assert.equal(w.dec.applied(epoch), newer, "the applied snapshot never goes back");
     assert.equal(w.events.filter((e) => e.kind === "manifest_applied").length, appliedBefore, "nothing applied from the held snapshot");
     assert.ok(w.dec.trackWindow("data") !== undefined, "data stays admitted (no rollback to the audio-only listing)");

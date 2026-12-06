@@ -1,0 +1,157 @@
+bun test v1.3.14 (0d9b296a)
+
+c2-review.pinned.test.ts:
+W5 max copies 32, max tasks 35
+
+session-close.pinned.test.ts:
+https://localhost:443 negotiated ALPN: moq-lite-06
+announced: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772
+announce: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772
+announce: broadcast= active=true instance=01a24c30-30cc-71b1-b9ec-55ad1d60a772
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 active=true instance=3fd35d7f264f5c135f181438873e4d22
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=G3YGcrfCEZx01DqvDZvjk_nly6T7Em0AzYUAKOAdoRxCDB8v73_nqk9YMAA
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=G3YGcrfCEZx01DqvDZvjk_nly6T7Em0AzYUAKOAdoRxCDB8v73_nqk9YMAA
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=G3YGcrfCEZx01DqvDZvjk_nly6T7Em0AzYUAKOAdoRxCDB8v73_nqk9YMAA
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=G3YGcrfCEZx01DqvDZvjk_nly6T7Em0AzYUAKOAdoRxCDB8v73_nqk9YMAA
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=6fPbI1n0nn12IPzLvJR8-orUZx9lOEK7PtTefq1WOVrDxSZlgw6eMKGHnyk
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=6fPbI1n0nn12IPzLvJR8-orUZx9lOEK7PtTefq1WOVrDxSZlgw6eMKGHnyk
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=6fPbI1n0nn12IPzLvJR8-orUZx9lOEK7PtTefq1WOVrDxSZlgw6eMKGHnyk
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=6fPbI1n0nn12IPzLvJR8-orUZx9lOEK7PtTefq1WOVrDxSZlgw6eMKGHnyk
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=7bCbzaPELLK_XsPV6ShRwxrNepDcj97NP-CotqloRhzd6DfVYRJc3D7GOM4
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=7bCbzaPELLK_XsPV6ShRwxrNepDcj97NP-CotqloRhzd6DfVYRJc3D7GOM4
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=7bCbzaPELLK_XsPV6ShRwxrNepDcj97NP-CotqloRhzd6DfVYRJc3D7GOM4
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=7bCbzaPELLK_XsPV6ShRwxrNepDcj97NP-CotqloRhzd6DfVYRJc3D7GOM4
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=G3YGcrfCEZx01DqvDZvjk_nly6T7Em0AzYUAKOAdoRxCDB8v73_nqk9YMAA error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=6fPbI1n0nn12IPzLvJR8-orUZx9lOEK7PtTefq1WOVrDxSZlgw6eMKGHnyk error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=7bCbzaPELLK_XsPV6ShRwxrNepDcj97NP-CotqloRhzd6DfVYRJc3D7GOM4 error=session closed
+subscribe error: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=G3YGcrfCEZx01DqvDZvjk_nly6T7Em0AzYUAKOAdoRxCDB8v73_nqk9YMAA error=remote error: 0
+subscribe error: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=6fPbI1n0nn12IPzLvJR8-orUZx9lOEK7PtTefq1WOVrDxSZlgw6eMKGHnyk error=remote error: 0
+subscribe error: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-30cc-71b1-b9ec-55ad1d60a772 track=7bCbzaPELLK_XsPV6ShRwxrNepDcj97NP-CotqloRhzd6DfVYRJc3D7GOM4 error=remote error: 0
+https://localhost:443 negotiated ALPN: moq-lite-06
+announced: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776
+announce: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776
+announce: broadcast= active=true instance=01a24c30-31d9-71f6-a12d-e6381aa48776
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 active=true instance=e292c9f4b8ddcf7424b57e4cec6d869c
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=wdjR-qKch3jk1CdSNrkYULURDar7mdmRWjaJS5cgWW8yOkNJYzra8cd1TA4
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=wdjR-qKch3jk1CdSNrkYULURDar7mdmRWjaJS5cgWW8yOkNJYzra8cd1TA4
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=wdjR-qKch3jk1CdSNrkYULURDar7mdmRWjaJS5cgWW8yOkNJYzra8cd1TA4
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=wdjR-qKch3jk1CdSNrkYULURDar7mdmRWjaJS5cgWW8yOkNJYzra8cd1TA4
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=HIATiVinrjAwM2Al6FZLAQ0CKqAJrpyI4Sw6FjxEFfzeO1woWrCFmXQo2Cs
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=HIATiVinrjAwM2Al6FZLAQ0CKqAJrpyI4Sw6FjxEFfzeO1woWrCFmXQo2Cs
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=HIATiVinrjAwM2Al6FZLAQ0CKqAJrpyI4Sw6FjxEFfzeO1woWrCFmXQo2Cs
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=HIATiVinrjAwM2Al6FZLAQ0CKqAJrpyI4Sw6FjxEFfzeO1woWrCFmXQo2Cs
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=tVPhFUWd1oaAoZnHwZ14eRSJ_OS5oQo8YO6bsL3z2LKLeuHOosa4shuqe9I
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=tVPhFUWd1oaAoZnHwZ14eRSJ_OS5oQo8YO6bsL3z2LKLeuHOosa4shuqe9I
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=tVPhFUWd1oaAoZnHwZ14eRSJ_OS5oQo8YO6bsL3z2LKLeuHOosa4shuqe9I
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=tVPhFUWd1oaAoZnHwZ14eRSJ_OS5oQo8YO6bsL3z2LKLeuHOosa4shuqe9I
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=wdjR-qKch3jk1CdSNrkYULURDar7mdmRWjaJS5cgWW8yOkNJYzra8cd1TA4 error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=HIATiVinrjAwM2Al6FZLAQ0CKqAJrpyI4Sw6FjxEFfzeO1woWrCFmXQo2Cs error=session closed
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=tVPhFUWd1oaAoZnHwZ14eRSJ_OS5oQo8YO6bsL3z2LKLeuHOosa4shuqe9I error=session closed
+subscribe error: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=wdjR-qKch3jk1CdSNrkYULURDar7mdmRWjaJS5cgWW8yOkNJYzra8cd1TA4 error=remote error: 0
+subscribe error: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=HIATiVinrjAwM2Al6FZLAQ0CKqAJrpyI4Sw6FjxEFfzeO1woWrCFmXQo2Cs error=remote error: 0
+subscribe error: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-31d9-71f6-a12d-e6381aa48776 track=tVPhFUWd1oaAoZnHwZ14eRSJ_OS5oQo8YO6bsL3z2LKLeuHOosa4shuqe9I error=remote error: 0
+
+lite06.pinned.test.ts:
+https://localhost:443 negotiated ALPN: moq-lite-06
+announced: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740
+announce: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740
+announce: broadcast= active=true instance=01a24c30-33ac-72a3-8b9d-b269907ab740
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 active=true instance=bab6e5d99bce9b88b6b69eb4f26aa1c0
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ErPgTsWJjTykY_1mOzvFHWFWwkA78yTxS_BIuvRel3WMSev8eYG7HcfYITA
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ErPgTsWJjTykY_1mOzvFHWFWwkA78yTxS_BIuvRel3WMSev8eYG7HcfYITA
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ErPgTsWJjTykY_1mOzvFHWFWwkA78yTxS_BIuvRel3WMSev8eYG7HcfYITA
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ErPgTsWJjTykY_1mOzvFHWFWwkA78yTxS_BIuvRel3WMSev8eYG7HcfYITA
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ufiCedoZ5PCmCz-dt9qM6wT4gF7mX4p2vE-JS2wksWQpNhLh2zwJk6y6v08
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ufiCedoZ5PCmCz-dt9qM6wT4gF7mX4p2vE-JS2wksWQpNhLh2zwJk6y6v08
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ufiCedoZ5PCmCz-dt9qM6wT4gF7mX4p2vE-JS2wksWQpNhLh2zwJk6y6v08
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ufiCedoZ5PCmCz-dt9qM6wT4gF7mX4p2vE-JS2wksWQpNhLh2zwJk6y6v08
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=SjOB4zG3rmRacujoYcACECl4jN42TiX2I5VdDocknHKV1P8Wa0EXNBw8r8I
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=SjOB4zG3rmRacujoYcACECl4jN42TiX2I5VdDocknHKV1P8Wa0EXNBw8r8I
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=SjOB4zG3rmRacujoYcACECl4jN42TiX2I5VdDocknHKV1P8Wa0EXNBw8r8I
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=SjOB4zG3rmRacujoYcACECl4jN42TiX2I5VdDocknHKV1P8Wa0EXNBw8r8I
+subscribe close: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ErPgTsWJjTykY_1mOzvFHWFWwkA78yTxS_BIuvRel3WMSev8eYG7HcfYITA
+subscribe close: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=SjOB4zG3rmRacujoYcACECl4jN42TiX2I5VdDocknHKV1P8Wa0EXNBw8r8I
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ErPgTsWJjTykY_1mOzvFHWFWwkA78yTxS_BIuvRel3WMSev8eYG7HcfYITA error=remote error: 1
+announce: broadcast= active=false
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=SjOB4zG3rmRacujoYcACECl4jN42TiX2I5VdDocknHKV1P8Wa0EXNBw8r8I error=remote error: 1
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ufiCedoZ5PCmCz-dt9qM6wT4gF7mX4p2vE-JS2wksWQpNhLh2zwJk6y6v08 error=publisher generation retired
+subscribe error: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33ac-72a3-8b9d-b269907ab740 track=ufiCedoZ5PCmCz-dt9qM6wT4gF7mX4p2vE-JS2wksWQpNhLh2zwJk6y6v08 error=remote error: 0
+https://localhost:443 negotiated ALPN: moq-lite-06
+announced: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050
+announce: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050
+announce: broadcast= active=true instance=01a24c30-33f7-779f-8452-873f7a253050
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 active=true instance=7894d3a3b1bba68ad119a108f6a2b419
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=mpaNGYPRDwbrBUVHlAm6kS5ElqgBF2kKB9okqdTBCVuuZYoG9fSik4VmPWI
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=mpaNGYPRDwbrBUVHlAm6kS5ElqgBF2kKB9okqdTBCVuuZYoG9fSik4VmPWI
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=mpaNGYPRDwbrBUVHlAm6kS5ElqgBF2kKB9okqdTBCVuuZYoG9fSik4VmPWI
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=mpaNGYPRDwbrBUVHlAm6kS5ElqgBF2kKB9okqdTBCVuuZYoG9fSik4VmPWI
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=4MBmUjil2kETVInzDO5YYZLM9mmn4CLqF9f7MqEfp8gcMG-wDbnbqTHlhUU
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=4MBmUjil2kETVInzDO5YYZLM9mmn4CLqF9f7MqEfp8gcMG-wDbnbqTHlhUU
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=4MBmUjil2kETVInzDO5YYZLM9mmn4CLqF9f7MqEfp8gcMG-wDbnbqTHlhUU
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=4MBmUjil2kETVInzDO5YYZLM9mmn4CLqF9f7MqEfp8gcMG-wDbnbqTHlhUU
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=vFUUoY7WeboSvOss79WlS8uc345DagD5ph5g9oNEIQ8PdbhN9yTI8m9_flE
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=vFUUoY7WeboSvOss79WlS8uc345DagD5ph5g9oNEIQ8PdbhN9yTI8m9_flE
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=vFUUoY7WeboSvOss79WlS8uc345DagD5ph5g9oNEIQ8PdbhN9yTI8m9_flE
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=vFUUoY7WeboSvOss79WlS8uc345DagD5ph5g9oNEIQ8PdbhN9yTI8m9_flE
+subscribe close: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=mpaNGYPRDwbrBUVHlAm6kS5ElqgBF2kKB9okqdTBCVuuZYoG9fSik4VmPWI
+subscribe close: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=4MBmUjil2kETVInzDO5YYZLM9mmn4CLqF9f7MqEfp8gcMG-wDbnbqTHlhUU
+subscribe close: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=vFUUoY7WeboSvOss79WlS8uc345DagD5ph5g9oNEIQ8PdbhN9yTI8m9_flE
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=mpaNGYPRDwbrBUVHlAm6kS5ElqgBF2kKB9okqdTBCVuuZYoG9fSik4VmPWI error=remote error: 1
+announce: broadcast= active=false
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=4MBmUjil2kETVInzDO5YYZLM9mmn4CLqF9f7MqEfp8gcMG-wDbnbqTHlhUU error=remote error: 1
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-33f7-779f-8452-873f7a253050 track=vFUUoY7WeboSvOss79WlS8uc345DagD5ph5g9oNEIQ8PdbhN9yTI8m9_flE error=remote error: 1
+https://localhost:443 negotiated ALPN: moq-lite-06
+announced: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38
+announce: prefix=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38
+announce: broadcast= active=true instance=01a24c30-343d-72f8-9ec9-365646dcfd38
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 active=true instance=39fa42f311609608067e103630e03340
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=tLPXEwQLrWuzjf3IQ7TTNJIh3q1Axj7d-jonurX9IRNlYmOFgVFF9hBG4DU
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=tLPXEwQLrWuzjf3IQ7TTNJIh3q1Axj7d-jonurX9IRNlYmOFgVFF9hBG4DU
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=tLPXEwQLrWuzjf3IQ7TTNJIh3q1Axj7d-jonurX9IRNlYmOFgVFF9hBG4DU
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=tLPXEwQLrWuzjf3IQ7TTNJIh3q1Axj7d-jonurX9IRNlYmOFgVFF9hBG4DU
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=o1Qic9qvSEHyYBq276hTznTuA0CC2WO_M_SvrlUtWly5KCbgk0h9S5N_--U
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=o1Qic9qvSEHyYBq276hTznTuA0CC2WO_M_SvrlUtWly5KCbgk0h9S5N_--U
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=o1Qic9qvSEHyYBq276hTznTuA0CC2WO_M_SvrlUtWly5KCbgk0h9S5N_--U
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=o1Qic9qvSEHyYBq276hTznTuA0CC2WO_M_SvrlUtWly5KCbgk0h9S5N_--U
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=bgs7QWXPBY_fFz8IhgVQjlAsfKov-cMkOSjRNVUw4j4H7aq5WImnW9am9rk
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=bgs7QWXPBY_fFz8IhgVQjlAsfKov-cMkOSjRNVUw4j4H7aq5WImnW9am9rk
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=bgs7QWXPBY_fFz8IhgVQjlAsfKov-cMkOSjRNVUw4j4H7aq5WImnW9am9rk
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=bgs7QWXPBY_fFz8IhgVQjlAsfKov-cMkOSjRNVUw4j4H7aq5WImnW9am9rk
+L2b {"cause":"old","error":"remote error: 52"}
+subscribe close: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=tLPXEwQLrWuzjf3IQ7TTNJIh3q1Axj7d-jonurX9IRNlYmOFgVFF9hBG4DU
+subscribe close: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=o1Qic9qvSEHyYBq276hTznTuA0CC2WO_M_SvrlUtWly5KCbgk0h9S5N_--U
+subscribe close: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=bgs7QWXPBY_fFz8IhgVQjlAsfKov-cMkOSjRNVUw4j4H7aq5WImnW9am9rk
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=tLPXEwQLrWuzjf3IQ7TTNJIh3q1Axj7d-jonurX9IRNlYmOFgVFF9hBG4DU error=remote error: 1
+announce: broadcast= active=false
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=o1Qic9qvSEHyYBq276hTznTuA0CC2WO_M_SvrlUtWly5KCbgk0h9S5N_--U error=remote error: 1
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-343d-72f8-9ec9-365646dcfd38 track=bgs7QWXPBY_fFz8IhgVQjlAsfKov-cMkOSjRNVUw4j4H7aq5WImnW9am9rk error=remote error: 1
+https://localhost:443 negotiated ALPN: moq-lite-07-wip
+announced: remove= add=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709
+announce: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 active=true instance=01a24c30-3490-75c4-b2b5-9ab90efba709
+announced: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 start instance=01a24c30-3490-75c4-b2b5-9ab90efba709
+subscribe start: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=GHpty1ipakA9QsW8jw6NFXbRd-8lUBoBwGMQcanaCHP_3LMXYAAn6uyckX4
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=GHpty1ipakA9QsW8jw6NFXbRd-8lUBoBwGMQcanaCHP_3LMXYAAn6uyckX4
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=GHpty1ipakA9QsW8jw6NFXbRd-8lUBoBwGMQcanaCHP_3LMXYAAn6uyckX4
+subscribe ok: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=GHpty1ipakA9QsW8jw6NFXbRd-8lUBoBwGMQcanaCHP_3LMXYAAn6uyckX4
+subscribe start: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=AlI3Z5iPiqFyaa69J1jkR0F6jLMqcUj3AJAe-vki_18HONnb33XD_DfWxYw
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=AlI3Z5iPiqFyaa69J1jkR0F6jLMqcUj3AJAe-vki_18HONnb33XD_DfWxYw
+subscribe ok: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=AlI3Z5iPiqFyaa69J1jkR0F6jLMqcUj3AJAe-vki_18HONnb33XD_DfWxYw
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=AlI3Z5iPiqFyaa69J1jkR0F6jLMqcUj3AJAe-vki_18HONnb33XD_DfWxYw
+subscribe start: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=mWK1qVNhkRODGWq6GR8e4t_IqHvU1-Vxe30q7DJlnWZaJDtPygVt-3j1boI
+publish ok: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=mWK1qVNhkRODGWq6GR8e4t_IqHvU1-Vxe30q7DJlnWZaJDtPygVt-3j1boI
+track info: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=mWK1qVNhkRODGWq6GR8e4t_IqHvU1-Vxe30q7DJlnWZaJDtPygVt-3j1boI
+subscribe ok: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=mWK1qVNhkRODGWq6GR8e4t_IqHvU1-Vxe30q7DJlnWZaJDtPygVt-3j1boI
+subscribe close: id=0 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=GHpty1ipakA9QsW8jw6NFXbRd-8lUBoBwGMQcanaCHP_3LMXYAAn6uyckX4
+subscribe close: id=1 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=AlI3Z5iPiqFyaa69J1jkR0F6jLMqcUj3AJAe-vki_18HONnb33XD_DfWxYw
+subscribe close: id=2 broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=mWK1qVNhkRODGWq6GR8e4t_IqHvU1-Vxe30q7DJlnWZaJDtPygVt-3j1boI
+announce: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 active=false lost=false
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=GHpty1ipakA9QsW8jw6NFXbRd-8lUBoBwGMQcanaCHP_3LMXYAAn6uyckX4 error=remote error: 1
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=AlI3Z5iPiqFyaa69J1jkR0F6jLMqcUj3AJAe-vki_18HONnb33XD_DfWxYw error=remote error: 1
+publish error: broadcast=t/owner/room/alice/J3W88x2xNd_vZKZG5iRCuQ/01a24c30-3490-75c4-b2b5-9ab90efba709 track=mWK1qVNhkRODGWq6GR8e4t_IqHvU1-Vxe30q7DJlnWZaJDtPygVt-3j1boI error=remote error: 1
+
+reader-policy.random.test.ts:
+reach over 200 seeds x 2000 steps: {"probesIssued":24233,"firstAcceptance":200,"sameEpochReaccept":3366,"rotation":9468,"deliveries":36812,"replayRefused":10665,"trackStarts":77978,"replacementStarts":55770,"trackExhaustion":6032,"retryStarts":3727,"overflowFull":47665,"reconcileComplete":13682,"lateReportsFenced":19593,"staleRefused":61278,"junkRefused":5351}
+
+ 211 pass
+ 0 fail
+Ran 211 tests across 12 files. [49.45s]
