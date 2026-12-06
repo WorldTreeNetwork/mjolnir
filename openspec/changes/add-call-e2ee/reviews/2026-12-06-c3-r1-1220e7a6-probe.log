@@ -1,0 +1,471 @@
+    warning: redefining module Mjolnir.CallPage (current version loaded from _build/test/lib/mjolnir/ebin/Elixir.Mjolnir.CallPage.beam)
+    │
+  1 │ defmodule Mjolnir.CallPage do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ /tmp/mj-c3-review-1220e7a6/lib/mjolnir/call_page.ex:1: Mjolnir.CallPage (module)
+
+    warning: redefining module Mjolnir.API.CallOriginPlug (current version loaded from _build/test/lib/mjolnir/ebin/Elixir.Mjolnir.API.CallOriginPlug.beam)
+    │
+  1 │ defmodule Mjolnir.API.CallOriginPlug do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ /tmp/mj-c3-review-1220e7a6/lib/mjolnir/api/call_origin_plug.ex:1: Mjolnir.API.CallOriginPlug (module)
+
+
+10:08:40.487 [info] GET /api/vms
+
+10:08:40.489 [info] Sent 404 in 86µs
+API boundary: {"correct origin", true, 404, 404,
+ ["default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"]}
+
+10:08:40.493 [info] GET /api/vms
+
+10:08:40.501 [info] Sent 401 in 7ms
+API boundary: {"wrong scheme", false, nil, 401, []}
+
+10:08:40.501 [info] GET /api/vms
+API boundary: {"wrong port", false, nil, 401, []}
+
+10:08:40.501 [info] Sent 401 in 44µs
+
+10:08:40.501 [info] GET /api/vms
+
+10:08:40.502 [info] Sent 401 in 26µs
+API boundary: {"missing proto", false, nil, 401, []}
+
+10:08:40.502 [info] GET /api/vms
+API boundary: {"comma proto", false, nil, 401, []}
+
+10:08:40.502 [info] Sent 401 in 40µs
+invalid peer denies call: {true, 404, []}
+Running ExUnit with seed: 647814, max_cases: 20
+
+
+10:08:40.661 [info] GET /call
+
+10:08:40.664 [info] Sent 200 in 2ms
+
+10:08:40.664 [info] HEAD /call
+
+10:08:40.664 [info] Sent 200 in 51µs
+
+10:08:40.664 [info] GET /call/
+
+10:08:40.664 [info] Sent 200 in 67µs
+
+10:08:40.664 [info] HEAD /call/
+
+10:08:40.664 [info] Sent 200 in 68µs
+.
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 65µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 37µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 37µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 44µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 50µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 38µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 37µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 40µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 47µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 37µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 36µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 39µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 44µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.668 [info] Sent 404 in 38µs
+
+10:08:40.668 [info] GET /call
+
+10:08:40.669 [info] Sent 404 in 38µs
+
+10:08:40.669 [info] GET /call
+
+10:08:40.669 [info] Sent 404 in 36µs
+
+10:08:40.669 [info] GET /call
+
+10:08:40.669 [info] Sent 404 in 30µs
+..
+10:08:40.673 [info] GET /call
+
+10:08:40.674 [info] Sent 200 in 517µs
+
+10:08:40.674 [info] GET /call
+
+10:08:40.674 [info] Sent 404 in 31µs
+
+10:08:40.674 [info] GET /call
+
+10:08:40.674 [info] Sent 404 in 31µs
+
+10:08:40.674 [info] GET /call
+
+10:08:40.674 [info] Sent 200 in 50µs
+
+10:08:40.674 [info] GET /call
+
+10:08:40.674 [info] Sent 200 in 37µs
+
+10:08:40.674 [info] GET /call
+
+10:08:40.674 [info] Sent 404 in 30µs
+.
+10:08:40.677 [info] GET /api/vms
+
+10:08:40.678 [info] Sent 404 in 446µs
+
+10:08:40.678 [info] GET /api/health
+
+10:08:40.678 [info] Sent 404 in 42µs
+
+10:08:40.678 [info] GET /auth/login
+
+10:08:40.678 [info] Sent 404 in 59µs
+
+10:08:40.678 [info] GET /term/x
+
+10:08:40.678 [info] Sent 404 in 45µs
+
+10:08:40.678 [info] GET /
+
+10:08:40.678 [info] Sent 404 in 41µs
+
+10:08:40.678 [info] POST /call
+
+10:08:40.678 [info] Sent 404 in 43µs
+
+10:08:40.678 [info] PUT /call
+
+10:08:40.678 [info] Sent 404 in 40µs
+
+10:08:40.678 [info] OPTIONS /call
+
+10:08:40.678 [info] Sent 404 in 41µs
+
+10:08:40.678 [info] DELETE /call/
+
+10:08:40.678 [info] Sent 404 in 35µs
+
+10:08:40.678 [info] GET /call
+
+10:08:40.678 [info] Sent 404 in 52µs
+
+10:08:40.678 [info] GET /call
+
+10:08:40.678 [info] Sent 404 in 34µs
+
+10:08:40.678 [info] GET /call
+
+10:08:40.678 [info] Sent 404 in 52µs
+
+10:08:40.678 [info] GET /call/%2e%2e/api/vms
+
+10:08:40.678 [info] Sent 404 in 44µs
+
+10:08:40.678 [info] GET /call//x
+
+10:08:40.679 [info] Sent 404 in 45µs
+
+10:08:40.679 [info] GET /call/..%2Fapi
+
+10:08:40.679 [info] Sent 404 in 42µs
+
+10:08:40.679 [info] GET /call\x
+
+10:08:40.679 [info] Sent 404 in 42µs
+
+10:08:40.679 [info] GET /call;x
+
+10:08:40.679 [info] Sent 404 in 38µs
+
+10:08:40.679 [info] GET /%63all
+
+10:08:40.679 [info] Sent 404 in 42µs
+
+10:08:40.679 [info] GET /call/assets/0123456789abcdef0123/%62oot.js
+
+10:08:40.679 [info] Sent 404 in 40µs
+
+10:08:40.679 [info] GET /call/assets/0123456789abcdef0123//boot.js
+
+10:08:40.679 [info] Sent 404 in 42µs
+..
+10:08:40.684 [info] GET /call
+
+10:08:40.684 [info] Sent 404 in 25µs
+
+10:08:40.684 [info] GET /call
+
+10:08:40.684 [info] Sent 404 in 23µs
+
+10:08:40.684 [info] GET /call
+
+10:08:40.684 [info] Sent 404 in 20µs
+.
+10:08:40.687 [info] GET /call/assets/0123456789abcdef0123/boot.js
+
+10:08:40.687 [info] Sent 200 in 474µs
+
+10:08:40.687 [info] GET /call/assets/0123456789abcdef0123/missing.js
+
+10:08:40.687 [info] Sent 404 in 39µs
+
+10:08:40.687 [info] GET /call/assets/ffffffffffffffff0000/boot.js
+
+10:08:40.687 [info] Sent 404 in 43µs
+
+10:08:40.687 [info] GET /call/assets/0123456789abcdef0123/../outside.js
+
+10:08:40.688 [info] Sent 404 in 45µs
+
+10:08:40.688 [info] GET /call/assets/0123456789abcdef0123/manifest.json
+
+10:08:40.688 [info] Sent 404 in 45µs
+
+10:08:40.688 [info] GET /call/index.html
+
+10:08:40.688 [info] Sent 404 in 43µs
+
+10:08:40.688 [info] GET /call/manifest.json
+
+10:08:40.688 [info] Sent 404 in 37µs
+
+10:08:40.688 [info] GET /call/security-headers.json
+
+10:08:40.688 [info] Sent 404 in 48µs
+.
+10:08:40.690 [info] GET /call
+
+10:08:40.690 [info] Sent 404 in 54µs
+
+10:08:40.690 [info] GET /call
+
+10:08:40.691 [info] Sent 404 in 42µs
+
+10:08:40.691 [info] GET /call
+
+10:08:40.691 [info] Sent 404 in 34µs
+.
+10:08:40.693 [info] GET /call
+
+10:08:40.693 [info] Sent 404 in 51µs
+
+10:08:40.693 [info] POST /call
+
+10:08:40.694 [info] Sent 404 in 495µs
+
+10:08:40.694 [info] GET /call
+
+10:08:40.694 [info] Sent 404 in 27µs
+
+10:08:40.694 [info] GET /call
+
+10:08:40.694 [info] Sent 404 in 92µs
+.
+10:08:40.697 [info] GET /call
+
+10:08:40.697 [info] Sent 200 in 438µs
+.
+10:08:40.700 [info] GET /call
+
+10:08:40.700 [info] Sent 200 in 509µs
+
+10:08:40.700 [info] GET /call
+
+10:08:40.700 [info] Sent 200 in 43µs
+.
+10:08:40.709 [info] GET /call/
+
+10:08:40.711 [info] Sent 200 in 2ms
+
+10:08:40.712 [info] GET /call/assets/09ef58f85b71cecb17d4/NOTICES.txt
+
+10:08:40.712 [info] Sent 200 in 59µs
+
+10:08:40.712 [info] GET /call/assets/09ef58f85b71cecb17d4/_mjolnir-call_no-polyfill-732-UQDg.js
+
+10:08:40.712 [info] Sent 200 in 84µs
+
+10:08:40.712 [info] GET /call/assets/09ef58f85b71cecb17d4/_mjolnir-call_no-worklet-blob-DXDsD-kE.js
+
+10:08:40.712 [info] Sent 200 in 44µs
+
+10:08:40.712 [info] GET /call/assets/09ef58f85b71cecb17d4/app-B1CUXvzw.js
+
+10:08:40.712 [info] Sent 200 in 43µs
+
+10:08:40.712 [info] GET /call/assets/09ef58f85b71cecb17d4/captions-aYdpCN01.js
+
+10:08:40.713 [info] Sent 200 in 49µs
+
+10:08:40.713 [info] GET /call/assets/09ef58f85b71cecb17d4/capture-worker.js
+
+10:08:40.713 [info] Sent 200 in 54µs
+
+10:08:40.713 [info] GET /call/assets/09ef58f85b71cecb17d4/capture-worklet.js
+
+10:08:40.713 [info] Sent 200 in 59µs
+
+10:08:40.713 [info] GET /call/assets/09ef58f85b71cecb17d4/cmaf-Bvv7fikX.js
+
+10:08:40.713 [info] Sent 200 in 42µs
+
+10:08:40.713 [info] GET /call/assets/09ef58f85b71cecb17d4/connection-BFs_Ov_A.js
+
+10:08:40.713 [info] Sent 200 in 55µs
+
+10:08:40.713 [info] GET /call/assets/09ef58f85b71cecb17d4/errors-BrKpJYaf.js
+
+10:08:40.713 [info] Sent 200 in 45µs
+
+10:08:40.713 [info] GET /call/assets/09ef58f85b71cecb17d4/index.js
+
+10:08:40.713 [info] Sent 200 in 54µs
+
+10:08:40.713 [info] GET /call/assets/09ef58f85b71cecb17d4/render-worklet.js
+
+10:08:40.713 [info] Sent 200 in 41µs
+
+10:08:40.713 [info] GET /call/assets/09ef58f85b71cecb17d4/src-BDk0SN6-.js
+
+10:08:40.713 [info] Sent 200 in 53µs
+
+10:08:40.713 [info] GET /call/assets/09ef58f85b71cecb17d4/srt-parser-BI2DpzTF.js
+
+10:08:40.713 [info] Sent 200 in 80µs
+
+10:08:40.713 [info] GET /call/assets/09ef58f85b71cecb17d4/ssa-parser-CqDo0tWF.js
+
+10:08:40.713 [info] Sent 200 in 65µs
+
+10:08:40.714 [info] GET /call/assets/09ef58f85b71cecb17d4/style.css
+
+10:08:40.714 [info] Sent 200 in 63µs
+
+10:08:40.714 [info] GET /call/assets/09ef58f85b71cecb17d4/timer-CQWQfBfp.js
+
+10:08:40.714 [info] Sent 200 in 66µs
+
+10:08:40.714 [info] GET /call/assets/09ef58f85b71cecb17d4/types-BrnIjK7N.js
+
+10:08:40.714 [info] Sent 200 in 70µs
+.
+10:08:40.717 [info] GET /call
+
+10:08:40.717 [info] Sent 404 in 67µs
+
+10:08:40.717 [info] GET /call/assets/0123456789abcdef0123/boot.js
+
+10:08:40.717 [info] Sent 404 in 46µs
+
+10:08:40.717 [info] GET /api/vms
+
+10:08:40.717 [info] Sent 401 in 27µs
+..
+10:08:40.724 [info] GET /call
+
+10:08:40.724 [info] Sent 404 in 337µs
+.
+10:08:40.726 [info] GET /call
+
+10:08:40.727 [info] Sent 404 in 55µs
+
+10:08:40.727 [info] GET /call
+
+10:08:40.727 [info] Sent 404 in 39µs
+
+10:08:40.727 [info] GET /call
+
+10:08:40.727 [info] Sent 200 in 532µs
+
+10:08:40.727 [info] GET /call
+
+10:08:40.727 [info] Sent 404 in 45µs
+
+10:08:40.727 [info] GET /call
+
+10:08:40.727 [info] Sent 404 in 34µs
+
+10:08:40.727 [info] GET /call
+
+10:08:40.727 [info] Sent 404 in 40µs
+
+10:08:40.727 [info] GET /call
+
+10:08:40.727 [info] Sent 404 in 29µs
+
+10:08:40.727 [info] GET /call
+
+10:08:40.727 [info] Sent 404 in 28µs
+
+10:08:40.727 [info] GET /call
+
+10:08:40.727 [info] Sent 404 in 33µs
+
+10:08:40.727 [info] GET /call
+
+10:08:40.728 [info] Sent 404 in 31µs
+
+10:08:40.728 [info] GET /call
+
+10:08:40.728 [info] Sent 404 in 41µs
+
+10:08:40.728 [info] GET /call
+
+10:08:40.728 [info] Sent 200 in 62µs
+
+10:08:40.728 [info] GET /call
+
+10:08:40.728 [info] Sent 404 in 41µs
+.
+10:08:40.731 [info] GET /call
+
+10:08:40.731 [info] Sent 404 in 53µs
+
+10:08:40.731 [info] GET /call
+
+10:08:40.731 [info] Sent 404 in 43µs
+.
+Finished in 0.2 seconds (0.1s on load, 0.00s async, 0.07s sync)
+
+Result: 18 passed
