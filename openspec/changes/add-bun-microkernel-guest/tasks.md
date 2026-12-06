@@ -26,4 +26,4 @@
 ## Architecture review before implementation
 
 - [x] Resolve the catalog exception, build-cache hit behavior, input validation and restart/secrets contracts in the [architecture review](reviews/2026-12-05-advise.md) (mjolnir-yzgm).
-- [ ] Fresh advise after preparation.
+- [x] Fresh advise after preparation.
