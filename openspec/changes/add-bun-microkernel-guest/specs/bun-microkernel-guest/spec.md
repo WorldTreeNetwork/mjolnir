@@ -69,6 +69,45 @@ Every managed boot SHALL deliver one bounded, versioned environment frame from a
 - THEN the host never re-arms its listener or replays the environment
 - AND a cold retry uses fresh launch identity and escrow only after confirming the previous VMM is gone.
 
+### Requirement: Environment frame v1
+
+The frame SHALL start with ASCII `MJE1` and a big-endian u32 body length of 2–65536 bytes. The body starts with a big-endian u16 pair count (0–128), **included** in that length. Each pair consists of big-endian u16 key length, big-endian u32 value length, key bytes and value bytes in that order. The sender SHALL finish the stream after this frame. The guest SHALL reject short and trailing data before exec.
+
+#### Scenario: Empty map
+
+- GIVEN the owner-scoped escrow contains an explicitly empty map
+- WHEN the host sends the environment
+- THEN the complete frame in hex is `4d 4a 45 31 00 00 00 02 00 00`.
+
+#### Scenario: Validate keys and values before exec
+
+- GIVEN a key outside `[A-Za-z_][A-Za-z0-9_]*`, a key longer than 128 bytes, a duplicate, or a key equal to `BUN_APP`, `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH` or `LD_AUDIT`
+- WHEN the host or guest validates the map
+- THEN it rejects the entire map
+- AND values must be valid UTF-8 without NUL, with empty strings, newlines and equals signs preserved.
+
+### Requirement: Cold boot uses the recorded environment
+
+Before binding the listener, Mjolnir SHALL durably store the exact validated environment in protected owner-scoped escrow outside the socket directory and persist only its reference in VM metadata. Deploy resolves secrets for the authorized owner and app, applying target env overrides when supplied. Direct spawn records the validated spawn environment. Cold retries SHALL read the original record, even after the app's current secrets change.
+
+#### Scenario: Missing escrow fails closed
+
+- GIVEN a missing, unreadable or wrong-owner record
+- WHEN a cold boot resolves its reference
+- THEN boot fails before the listener opens and the host sends no frame
+- AND only a successfully read empty record authorizes the empty frame.
+
+### Requirement: A retry authenticates the new VMM
+
+The listener SHALL bind `<vsock socket>_5100`, which Cloud Hypervisor connects to when the guest dials host CID 2 port 5100. A retry SHALL confirm the previous VMM is dead before unlinking a stale endpoint or rebinding. Each cold boot SHALL obtain a fresh pidfd identifying the Cloud Hypervisor API socket peer, verify its executable, UID and membership in the expected scope and slice, and bind delivery to that live identity.
+
+#### Scenario: Scope wrapper and stale endpoint
+
+- GIVEN the scope wrapper is alive or the socket pathname is free
+- WHEN the host lacks proof of the previous VMM's death or cannot identify the new API peer
+- THEN it refuses to re-arm delivery
+- AND the wrapper PID, scope MainPID and guest CID cannot authorize a claim.
+
 ### Requirement: A microkernel service that exits is restarted
 
 When a microkernel guest powers itself off because Bun exited, the system SHALL record

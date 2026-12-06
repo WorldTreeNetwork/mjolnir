@@ -183,8 +183,7 @@ empty environment. The kernel command line carries only the transport selector
 and other non-secret boot settings. The trusted entry path is fixed before
 applying the environment. A supplied key cannot override guest bootstrap controls.
 
-Before vm.boot, the controller creates a launch-specific listener beside the
-guest vsock path in a host-owned 0700 directory, mode 0600. It identifies the
+Before vm.boot, the controller binds `<vsock socket>_5100` in a host-owned 0700 directory, mode 0600. It identifies the
 VMM through the peer of the Cloud Hypervisor API Unix connection, verifies the
 configured executable and exact systemd scope/control group in the instance's
 slice, and retains a live process handle (pidfd) for that boot. The handoff
@@ -193,15 +192,17 @@ accepted connection. The guest CID, caller-supplied PID and unit name alone
 are insufficient. Reject a foreign peer without consuming the one shot.
 
 Use network byte order: four magic bytes `MJE1`, a u32 body length (at most
-65536), then a u16 count (0–128) and exactly that many pairs. A pair has u16
+65536). The u16 count (0–128) and exactly that many pairs together form the body. A pair has u16
 key length and u32 value length followed by their bytes. Keys are distinct
 ASCII environment identifiers, 1–128 bytes. Values are UTF-8 without NUL;
 empty values, newlines and equals signs round trip verbatim. Reject duplicate
-keys, reserved bootstrap keys, malformed lengths, excess or missing data.
+keys, reserved keys (`BUN_APP`, `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`), malformed lengths, excess or missing data.
 Validate the entire payload before exposing any of it to Bun.
 
-Resolve protected escrow using the authorized VM owner and release/VM reference
-on each cold boot. Values stay in memory through delivery; persistent VM state,
+Persist the resolved map in owner-scoped escrow before binding, including
+an explicitly empty map. Every cold retry reads that exact record; a missing,
+unreadable or wrong-owner record fails boot. This transport bypasses the Linux
+LUKS SecretEscrow, inject_secrets and maybe_unlock_secrets/2 paths. Values stay in memory through delivery; persistent VM state,
 argv, serial, diagnostics, dry-run output and API responses carry no values.
 Close and unlink the listener before sending the authorized frame. Use one
 absolute monotonic deadline for accept, read and write, bounded by the boot
@@ -209,7 +210,7 @@ deadline. On failure, cancellation, guest exit or controller death, discard
 the pending delivery. Fail boot before Bun on partial delivery or timeout.
 Live adoption must never reopen delivery, including after an ambiguous send.
 A failed pre-ready boot may retry as a new boot only after the old VMM is
-confirmed dead, with a new endpoint and verified process identity.
+confirmed dead. Only then unlink the stale endpoint, rebind and pin the new API peer with a fresh pidfd. The bash scope wrapper and scope MainPID are never the identity.
 
 The production gate includes guest parsing, live-scope identity, concurrent VMs,
 wrong peers, duplicate claims, cancellation, controller restart before and after
