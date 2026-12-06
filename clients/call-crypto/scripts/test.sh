@@ -4,18 +4,50 @@
 #   bun test     (all files, including pinned-adapter suites)
 #   tsc 6.0.3 --strict over every .ts here, types from the verified node_modules/@types
 # TSC may point at a local tsc 6.0.3 binary; default is `npx -p typescript@6.0.3 tsc`.
-set -euo pipefail
+#
+# Capture: every step's complete raw output is kept in $RAW_DIR/<step>.log (default: a fresh
+# directory under $TMPDIR, printed at start and end) with its exit status in
+# $RAW_DIR/<step>.rc. The console shows a short summary plus EVERY failing test line
+# (any `(fail)` / `not ok` / `✖` line, whatever its name looks like), so a failure is always
+# named. All steps run; the script exits non-zero if any step failed.
+set -uo pipefail
 cd "$(dirname "$0")/.."
-scripts/pinned-deps.sh verify
-node --test browser/events.test.mjs
-python3 browser/lifecycle.test.py
+RAW_DIR=${RAW_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/call-crypto-test.XXXXXX")}
+mkdir -p "$RAW_DIR"
+echo "# raw logs: $RAW_DIR ($(date -u +%FT%TZ))"
+failed=()
+
+# step NAME SUMMARY_REGEX CMD...   — run CMD, keep raw output and rc, print summary + failures.
+step() {
+  local name=$1 summary=$2; shift 2
+  local log="$RAW_DIR/$name.log"
+  "$@" >"$log" 2>&1
+  local rc=$?
+  echo "$rc" >"$RAW_DIR/$name.rc"
+  echo "# $name: rc=$rc"
+  [ -n "$summary" ] && grep -E "$summary" "$log" || true
+  grep -E '^\(fail\)|^not ok|^✖|^error:|Error:' "$log" | head -200 || true
+  [ "$rc" -eq 0 ] || failed+=("$name(rc=$rc)")
+  return 0
+}
+
+step pinned-deps '' scripts/pinned-deps.sh verify
+[ "$(cat "$RAW_DIR/pinned-deps.rc")" = 0 ] || { echo "pinned inputs unverified; stopping" >&2; exit 1; }
+step events '^ℹ (tests|pass|fail)' node --test browser/events.test.mjs
+step lifecycle '^Ran|^OK|^FAILED' python3 browser/lifecycle.test.py
 echo "# node $(node -v)"
-node --test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts writable-signal.test.ts 2>&1 | grep -E '^ℹ (tests|pass|fail)'
+step node '^ℹ (tests|pass|fail)' node --test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts writable-signal.test.ts
 echo "# bun $(bun -v)"
-bun test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts owned-reader.pinned.test.ts bridge.pinned.test.ts c2-review.pinned.test.ts lite06.pinned.test.ts c2-errors.pinned.test.ts session-close.pinned.test.ts c5-tamper.pinned.test.ts c5-order.pinned.test.ts writable-signal.test.ts 2>&1 | grep -E '^\((pass|fail)\) [A-Z][0-9]|^ *[0-9]+ (pass|fail)$|^Ran'
-scripts/test-vectors.sh
+step bun '^ *[0-9]+ (pass|fail)$|^Ran' bun test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts owned-reader.pinned.test.ts bridge.pinned.test.ts c2-review.pinned.test.ts lite06.pinned.test.ts c2-errors.pinned.test.ts session-close.pinned.test.ts c5-tamper.pinned.test.ts c5-order.pinned.test.ts writable-signal.test.ts
+step vectors '^ *[0-9]+ (pass|fail)$|^Ran|^# shared' scripts/test-vectors.sh
 TSC=${TSC:-npx -p typescript@6.0.3 tsc}
 v=$($TSC --version)
-[ "$v" = "Version 6.0.3" ] || { echo "need tsc 6.0.3, got $v" >&2; exit 1; }
-$TSC --noEmit --strict --target ES2024 --lib ES2024,DOM --module nodenext --allowImportingTsExtensions --skipLibCheck --typeRoots node_modules/@types --types node ./*.ts
-echo "tsc $v --strict: exit 0"
+if [ "$v" = "Version 6.0.3" ]; then
+  step tsc '' $TSC --noEmit --strict --target ES2024 --lib ES2024,DOM --module nodenext --allowImportingTsExtensions --skipLibCheck --typeRoots node_modules/@types --types node ./*.ts
+  grep -E 'error TS' "$RAW_DIR/tsc.log" | head -50 || true
+else
+  echo "need tsc 6.0.3, got $v" >&2; failed+=("tsc-version")
+fi
+echo "# raw logs: $RAW_DIR ($(date -u +%FT%TZ))"
+if [ ${#failed[@]} -gt 0 ]; then echo "FAILED: ${failed[*]}"; exit 1; fi
+echo "ALL OK"
