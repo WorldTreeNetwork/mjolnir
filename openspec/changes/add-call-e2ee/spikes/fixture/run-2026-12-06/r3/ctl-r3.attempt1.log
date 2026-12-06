@@ -1,0 +1,28 @@
+2026-12-06T07:20:18Z
+== panic P=/tmp/mjC2-ctl-panic.7YHlJf run=16fa4b9ba0f21119c612b6ac2c20e589 start 2026-12-06T07:20:18Z
+-- cross rc=101
+cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a24a39-9b39-7059-9bd8-e29a0419c728
+native publish: listed catalog.json timescale Some(Timescale::MILLI) manifest start 218704803035
+thread 'tokio-rt-worker' (1331160) panicked at tests/../../complete/native.rs:120:17:
+injected publisher panic after listing catalog.json (negative control)
+cross: NATIVE PUBLISHER FAILED {"failures":["task panicked: injected publisher panic after listing catalog.json (negative control)"],"refusedGroups":0,"refused":[],"runId":"16fa4b9ba0f21119c612b6ac2c20e589","ok":false,"final":false}
+cross: NATIVE PUBLISHER {"failures":["task panicked: injected publisher panic after listing catalog.json (negative control)"],"refusedGroups":0,"refused":[],"runId":"16fa4b9ba0f21119c612b6ac2c20e589","ok":false,"readerFailures":["owner dropped while its close was still draining"],"final":true}
+thread 'cross' (1331148) panicked at tests/complete_cross.rs:132:5:
+native fixture task failure: ["task panicked: injected publisher panic after listing catalog.json (negative control)"] ["owner dropped while its close was still draining"]
+test cross ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 10.47s
+-- publisher.json
+{"failures":["task panicked: injected publisher panic after listing catalog.json (negative control)"],"refusedGroups":0,"refused":[],"runId":"16fa4b9ba0f21119c612b6ac2c20e589","ok":false,"readerFailures":["owner dropped while its close was still draining"],"final":true}
+== clean P=/tmp/mjC2-ctl-clean.c2YKzS run=27600a508df0c7a354dc8810a505c30d start 2026-12-06T07:20:29Z
+-- cross rc=101
+cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a24a39-c429-714c-a305-5fe0da8bdd4e
+native publish: listed catalog.json timescale Some(Timescale::MILLI) manifest start 218704791961
+native publish: listed catalog timescale Some(Timescale::MILLI) manifest start 218704791962
+native publish: listed opus timescale Some(Timescale::MICRO) manifest start 218704791963
+native publish: listed video timescale Some(Timescale::MICRO) manifest start 218704791965
+cross: NATIVE PUBLISHER {"failures":[],"refusedGroups":0,"refused":[],"runId":"27600a508df0c7a354dc8810a505c30d","ok":false,"readerFailures":["owner dropped while its close was still draining"],"final":true}
+thread 'cross' (1331379) panicked at tests/complete_cross.rs:132:5:
+test cross ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 10.47s
+-- publisher.json
+{"failures":[],"refusedGroups":0,"refused":[],"runId":"27600a508df0c7a354dc8810a505c30d","ok":false,"readerFailures":["owner dropped while its close was still draining"],"final":true}

@@ -1,0 +1,9 @@
+2026-12-06T07:19:22Z
+488bd75720a148f84e54436c0132be308b54da37bc77304aa5234e8280e4fac9  openspec/changes/add-call-e2ee/spikes/complete/scope.rs
+88b95331ee28d352dd318659c9ec894cd8e1bceed948dbd59ca5e5b5ead7e5db  openspec/changes/add-call-e2ee/spikes/complete/native.rs
+a40e7f45d121511e1be2cede54d95dd90d2559466432680147d04897827e0b95  openspec/changes/add-call-e2ee/spikes/complete/progress.rs
+bebad680a99de333a8418e85a18f116320d947295a7dc8bd8ff98445166fa861  openspec/changes/add-call-e2ee/spikes/complete/common.rs
+7c36e569c7a8d05de7b284de3bd5608a287feb7090df8e6282422f528b96c6b2  openspec/changes/add-call-e2ee/spikes/rust/tests/complete_cross.rs
+29aef98515691aca76e7634d4d78812f1adabf5506dccdab8bf1d29c1bf15e14  openspec/changes/add-call-e2ee/spikes/rust/tests/complete_native.rs
+f27ebfebe4d5fa92570fe5d59f7fda0035202955f6d626bf47b8861992ea670b  openspec/changes/add-call-e2ee/spikes/rust/Cargo.toml
+5670baa589a720a17971596cca10e85b8d1cd7021497ed93e1363adf3fe16714  openspec/changes/add-call-e2ee/spikes/rust/Cargo.lock

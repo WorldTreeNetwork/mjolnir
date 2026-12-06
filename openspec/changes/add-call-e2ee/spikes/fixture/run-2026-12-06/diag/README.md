@@ -7,8 +7,11 @@ I2 decode and codec remain unproven. Attempt 5 (`../README.md` §5) also remains
 - **Slot.** Claimed 2026-12-06T06:41:12Z after a live free check, released 06:56:54Z. Jobs in the
   slot: `diag-smoke` and this single attempt. Nothing was retried.
 - **Binary.** `~/c2-gate2/bin-diag/complete_cross`, sha256 `2aecfac6…` (`../r1r2/bin-diag/SHA256`),
-  built from 1dd7e54e (the R1/R2 fix and proof commit). Carry 205fc771 and locks are unchanged. The
-  source hashes match the commit.
+  built from 1dd7e54e (the R1/R2 fix and proof commit). Carry 205fc771 and locks are unchanged.
+  ~~The source hashes match the commit.~~ **Corrected (review f62f189a):** 13 of the 14 entries in
+  `../r1r2/pre-diag/synced.sha256` match 1dd7e54e. Its `scope.rs` entry (`9879223b…`) is the version
+  before the callback-`Mutex` fix. The `scope.rs` the host consumed for this binary is `61383fa5…`;
+  see `../r3/README.md` § Provenance.
 - **Browser.** Firefox 157.0 (firefox-1555, the same disposable install as attempt 5), Playwright 1.64.1.
 - **Trust.** `TRUST=normal`: pinned `serverCertificateHashes`, no `ignoreHTTPSErrors`. This covers the
   browser hop only. The fixture's **native** client uses `tls.insecure=true` (`complete/common.rs`

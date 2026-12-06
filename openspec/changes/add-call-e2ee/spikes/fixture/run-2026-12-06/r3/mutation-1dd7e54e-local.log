@@ -1,0 +1,13 @@
+# 1dd7e54e scope.rs implementation (sha256 61383fa5…) + name-only shim, run against the repaired tests (2026-12-06T07:21:34Z, macOS, tokio 1.54.1)
+scope::tests::parent_close_aborting_a_reader_mid_child_close_still_joins_and_keeps_outcomes --- FAILED
+scope::tests::failure_callback_runs_after_the_resumed_drain_with_complete_health --- FAILED
+scope::tests::an_interrupted_drain_that_cannot_join_in_drop_is_an_explicit_failure --- FAILED
+scope::tests::a_drain_that_cannot_finish_in_the_bound_is_an_explicit_failure --- FAILED
+thread 'scope::tests::parent_close_aborting_a_reader_mid_child_close_still_joins_and_keeps_outcomes' (10553820) panicked at src/scope_old.rs:479:9:
+  left: 2
+ right: 0
+thread 'scope::tests::failure_callback_runs_after_the_resumed_drain_with_complete_health' (10553816) panicked at src/scope_old.rs:575:9:
+thread 'scope::tests::an_interrupted_drain_that_cannot_join_in_drop_is_an_explicit_failure' (10553813) panicked at src/scope_old.rs:606:42:
+thread 'scope::tests::a_drain_that_cannot_finish_in_the_bound_is_an_explicit_failure' (10553812) panicked at src/scope_old.rs:512:9:
+test result: FAILED. 6 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.51s
+error: test failed, to rerun pass `--lib`

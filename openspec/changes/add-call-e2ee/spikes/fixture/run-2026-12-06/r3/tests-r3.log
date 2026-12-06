@@ -1,0 +1,30 @@
+2026-12-06T07:25:37Z
+cmd: bin-r3/complete_cross native:: --test-threads=1
+
+running 22 tests
+test native::codec_tests::catalog_task_settles_with_an_error_or_aborts_within_the_bound ... ok
+test native::codec_tests::reads_every_video_rendition_codec_from_the_decrypted_catalog ... ok
+test native::codec_tests::refuses_non_json_and_codec_less_catalogs_explicitly ... ok
+test native::codec_tests::serialized_playback_keeps_names_and_codecs ... ok
+test native::progress::tests::bounded_and_metadata_only ... ok
+test native::publisher_tests::clock_is_strictly_increasing_within_one_millisecond_and_across_a_backward_clock ... ok
+test native::publisher_tests::close_aborts_hung_tasks_within_the_bound_and_refuses_new_spawns ... ok
+test native::publisher_tests::fixed_back_to_back_manifest_writes_get_fresh_starts ... ok
+test native::publisher_tests::negative_control_injected_panic_is_a_failure_not_swallowed ... ok
+test native::publisher_tests::nested_task_error_and_panic_propagate ... ok
+test native::publisher_tests::refused_groups_are_counted_and_reported ... ok
+test native::publisher_tests::root_cause_two_appends_in_one_millisecond_are_refused_as_reuse ... ok
+test native::scope::tests::a_drain_that_cannot_finish_in_the_bound_is_an_explicit_failure ... ok
+test native::scope::tests::an_interrupted_drain_that_cannot_join_in_drop_is_an_explicit_failure ... ok
+test native::scope::tests::close_is_bounded_and_spawns_after_close_are_refused ... ok
+test native::scope::tests::concurrent_closes_are_idempotent ... ok
+test native::scope::tests::failure_callback_runs_after_the_resumed_drain_with_complete_health ... ok
+test native::scope::tests::handles_never_keep_the_owner_alive ... ok
+test native::scope::tests::nested_reader_fault_in_a_grandchild_reaches_the_root_and_nothing_is_left ... ok
+test native::scope::tests::outer_timeout_then_close_cancels_and_joins_descendants_and_keeps_their_fault ... ok
+test native::scope::tests::parent_close_aborting_a_reader_mid_child_close_still_joins_and_keeps_outcomes ... ok
+test native::scope::tests::setup_panic_after_creation_closes_joins_and_records_the_fault ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3.36s
+
+rc=0

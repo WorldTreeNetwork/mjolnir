@@ -1,0 +1,6 @@
+ℹ tests 11
+ℹ pass 11
+ℹ fail 0
+PASS late-fault-after-valid-native: one final RESULT after cross exit ("ok":false,"reasons")
+PASS late fault: the provisional observation was ok, the final RESULT is not
+runner probes: 19 pass, 0 fail
