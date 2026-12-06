@@ -126,14 +126,14 @@ BP=async()=>`/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js`
   `addModule()` resolve a relative URL against the document base. On the served page
   (`/call`, same origin) that gives the URL today's base does: `<origin>/call/assets/<id>/<name>.js`.
 
-### 5. Closure check (replaces 542f9060's holder recognizer; about 30 lines)
+### 5. Closure check (replaces 542f9060's holder recognizer)
 
 **Delete** from `closure.mjs`:
 - the factory shape `p ? new URL(<hosted>, p).href : <fallback>`;
 - `isBaseInit`, `isHolderClass`, `declarationOf`/`declIn`, `provenBinding`/`provenBase`;
 - the holder, setter and class reference rules.
 
-**Keep** the accepted site binding (0654bf5f):
+**Retain and tighten** the site binding (0654bf5f), as required by review 188d2e33:
 - `new Worker(await F(x))`, `X.audioWorklet.addModule(await F(x))`, and
   `F(x).then(async u => … addModule(u) …)`;
 - `F` is a top-level, unshadowed, never-reassigned declarator;
@@ -153,8 +153,18 @@ The call argument `x` is not inspected, because a parameterless constant functio
   `new URL("capture-worker.js", …)`, or a second loader);
 - any module id `\0mjolnir-call:no-worklet-blob` or `?worklet-blob` in `bundle.json`.
 
-Each check is a local AST shape test on one declarator plus the existing site test. There is no
-binding, holder or object analysis.
+The promise delivery rule is an exact emitted-form grammar, not a write blacklist. Accept only
+an ordinary, non-generator async arrow with one plain identifier parameter and the pinned
+expression body: an awaited matching `audioWorklet.addModule(parameter)` followed by the pinned
+boolean result. The fulfillment parameter is delivered unchanged exactly once. Reject blocks,
+parameter defaults/destructuring, redeclarations, loops, nested callbacks, extra handlers, wrong
+callback position, optional/computed calls, extra API options and any unrecognized await/result
+shape. Retain lexical factory scope, shadowing and reassignment checks. Constrain the direct-await
+path to its exact supported call/API shape and options too. If the real frozen output differs,
+stop and amend the finite grammar rather than broadening it implicitly.
+
+Each check is a local AST shape test plus lexical site binding. There is no holder/object analysis
+or general dataflow engine. Reject unknown forms rather than trying to prove their behavior.
 
 ## Why the current mutations stop mattering
 
@@ -175,7 +185,7 @@ For each case it applies them to both the normalized and the current real app ch
 - every anchor applied exactly once (`mutations-probe.log`).
 
 The remaining ways to change a load target are edits to the loader declarator or to the site
-itself. The constant-loader rule and the accepted site binding refuse those.
+itself. The constant-loader rule and tightened exact delivery grammar must refuse those.
 
 **The holder after normalization:** `call-session.ts` still calls `Publish.assets(base)` /
 `Watch.assets(base)`, and `TA.url` is still read by `CA(TA.url)`, the libav WebCodecs polyfill.
@@ -228,6 +238,18 @@ as today; removing them is optional follow-up.
 - **Review mutations:** the ten real-probe cases will finalize *green* under the new check, and
   that is the intended result: none of them changes any load target. The receipt must show this
   with the parsed constant targets (as the prototype does), not merely an `rc=0`.
+- **Callback delivery controls:** the review's parameter `var` initializer, `for...of` parameter
+  write and async generator callback must fail. Also reject nested/shadowed callback parameters,
+  wrong callback position, extra handlers, optional/computed calls and unsupported direct-await
+  forms. Execute the actual extracted site-bound callback with a recording API for the positive
+  and negative controls; finding a similarly named constant declaration is insufficient.
+- **Build lifecycle controls:** reset the seen set per build; preserve an earlier build error;
+  reject unknown query variants rather than canonicalizing them into the three-ID table.
+- **Target-independence qualification:** ignored call arguments still evaluate and can throw or
+  have side effects. Claim constant targets when the unchanged loading path executes, not
+  arbitrary-mutant behavioral equivalence. Root-relative targets rely on the shell excluding a
+  base element and the enforced `base-uri 'none'` policy. Validate hosted JS dependencies and
+  retain final inventory, reachability and unknown-edge checks.
 - **Not covered here:** browser execution of the worker and worklets. That stays in the separate
   media/browser compatibility gate.
 
@@ -247,3 +269,9 @@ The literal reuses the placeholder mechanism the manifest already proves.
 - No change to F1–F3 (artifact custody and trust limits as accepted), F5, ingress, or client
   acceptances.
 - Implementation waits for architecture review of this proposal.
+
+## Amendment after 188d2e33 (orchestrator)
+
+The fixed-loader direction is retained. The inherited callback recognizer is not accepted
+unchanged: the exact ordinary async-arrow delivery grammar above replaces its incomplete write
+analysis. This amendment is documentation only and awaits a fresh narrow architecture recheck.
