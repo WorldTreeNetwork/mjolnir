@@ -1,0 +1,496 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// C3 phase 1 acceptance (amendment-2026-12-06-h264-c3.md §1, §3, §5). Transport-free; node --test and bun.
+// Fixed test sentinels only — no real tokens or keys.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+import { b58encode } from "./b58.ts";
+import { INVITE_MAX, b64urlEncode, composeInvite, parseInvite } from "./invite.ts";
+import { parseOwnerMint } from "./owner-token.ts";
+import { admitInvite, contextFor, startOwnerCall, type Subtle } from "./credential.ts";
+import { Admission } from "./admission.ts";
+import { admissionUrl, parseRelays, redact } from "./relay-config.ts";
+import { STARTUP_BOUND_MS, AudioAvailability, VideoAvailability, captureFailure, summarize, type Timers } from "./media-state.ts";
+import { CALL_VIDEO_CODEC, capabilities, classifyH264 } from "./codec-policy.ts";
+import { bootstrap, type BootWindow } from "./bootstrap.ts";
+
+const subtle = webcrypto.subtle as unknown as Subtle;
+const OWNER = b58encode(new Uint8Array(32).fill(7));
+const ROOT = `t/${OWNER}/room1`;
+const KEY = new Uint8Array(32).map((_, i) => i + 1);
+const K = b64urlEncode(KEY);
+const TOKEN = "hdrSENTINEL.C3TOKENSENTINEL.sigSENTINEL";
+const valid = () => `v=1&p=moq-e2ee-01-wip&kid=1&k=${K}&t=${TOKEN}&root=${ROOT}&label=guest1&exp=4000000000`;
+const removed = (labels: unknown) => b64urlEncode(new TextEncoder().encode(JSON.stringify(labels)));
+const CODES = new Set(["invite_invalid", "invite_unsupported", "invite_import_failed"]);
+
+// ---------- §5 invite parser ----------
+test("§5: a valid invite parses; owner and room come from the canonical root", () => {
+  const r = parseInvite(valid());
+  assert.ok(r.ok);
+  assert.deepEqual([r.invite.owner, r.invite.room, r.invite.label, r.invite.kid, r.invite.exp], [OWNER, "room1", "guest1", 1, 4000000000]);
+  assert.deepEqual([...r.invite.key], [...KEY]);
+  assert.deepEqual(r.invite.removedLabels, []);
+});
+
+const malformed: [string, string, string?][] = [
+  ["unknown field", valid() + "&x=1"],
+  ["duplicate field", valid() + "&label=guest2"],
+  ["missing token", valid().replace(`&t=${TOKEN}`, "")],
+  ["missing exp", valid().replace("&exp=4000000000", "")],
+  ["empty part", valid() + "&"],
+  ["bare name", valid() + "&kid"],
+  ["unsupported version", valid().replace("v=1", "v=2"), "invite_unsupported"],
+  ["unsupported profile", valid().replace("moq-e2ee-01-wip", "moq-e2ee-01"), "invite_unsupported"],
+  ["kid leading zero", valid().replace("kid=1", "kid=01")],
+  ["kid beyond u53", valid().replace("kid=1", "kid=9007199254740993")],
+  ["key 42 chars", valid().replace(K, K.slice(1))],
+  ["key 44 chars", valid().replace(K, K + "A")],
+  ["key noncanonical tail bits", valid().replace(K, K.slice(0, 42) + (K[42] === "B" ? "C" : "B"))],
+  ["key percent-encoded", valid().replace(K, "%41" + K.slice(3))],
+  ["token whitespace", valid().replace(TOKEN, "a.b c.d")],
+  ["token not jwt-shaped", valid().replace(TOKEN, "abc")],
+  ["open root", valid().replace(ROOT, `t/${OWNER}/~open/room1`)],
+  ["owner not 32 bytes", valid().replace(ROOT, `t/${b58encode(new Uint8Array(31).fill(7))}/room1`)],
+  ["root encoded slash", valid().replace(ROOT, `t%2F${OWNER}/room1`)],
+  ["label too long", valid().replace("label=guest1", `label=${"a".repeat(65)}`)],
+  ["label dot", valid().replace("label=guest1", "label=..")],
+  ["exp zero", valid().replace("exp=4000000000", "exp=0")],
+  ["oversize", valid() + "&removedLabels=" + "A".repeat(INVITE_MAX)],
+  ["removedLabels duplicate", valid() + `&removedLabels=${removed(["a", "a"])}`],
+  ["removedLabels 33 entries", valid() + `&removedLabels=${removed(Array.from({ length: 33 }, (_, i) => `l${i}`))}`],
+  ["removedLabels noncanonical label", valid() + `&removedLabels=${removed(["a/b"])}`],
+  ["removedLabels not array", valid() + `&removedLabels=${removed({ a: 1 })}`],
+  ["removedLabels over 4096 chars", valid() + `&removedLabels=${"A".repeat(4100)}`],
+];
+for (const [name, frag, code = "invite_invalid"] of malformed)
+  test(`§5: malformed invite refused, not truncated: ${name}`, () => {
+    const r = parseInvite(frag);
+    assert.equal(r.ok, false);
+    assert.equal((r as { error: string }).error, code);
+  });
+
+test("§5: removedLabels within bounds parses (32 unique canonical labels)", () => {
+  const labels = Array.from({ length: 32 }, (_, i) => `l${i}`);
+  const r = parseInvite(valid() + `&removedLabels=${removed(labels)}`);
+  assert.ok(r.ok);
+  assert.deepEqual(r.invite.removedLabels, labels);
+});
+
+test("§3: a composed invite round-trips through the §5 parser", () => {
+  const frag = composeInvite({ kid: 3, key: KEY, removedLabels: ["gone"], token: TOKEN, root: ROOT, label: "guest9", exp: 4000000001 });
+  const r = parseInvite(frag);
+  assert.ok(r.ok);
+  assert.deepEqual([r.invite.kid, r.invite.label, r.invite.removedLabels, [...r.invite.key]], [3, "guest9", ["gone"], [...KEY]]);
+});
+
+// ---------- §5 key import, zeroing, secret-free errors ----------
+function spySubtle(fail = false) {
+  const seen: Uint8Array[] = [];
+  const s: Subtle = {
+    async importKey(f, key, alg, ext, use) {
+      seen.push(key);
+      assert.equal(key.some((b) => b !== 0), true, "bytes are intact while importing");
+      if (fail) throw new Error("import refused " + Array.from(key).join(","));
+      return subtle.importKey(f, Uint8Array.from(key), alg, ext, use);
+    },
+  };
+  return { s, seen };
+}
+
+test("§5: temporary key bytes are zero after a successful import, and the handle is non-extractable", async () => {
+  const { s, seen } = spySubtle();
+  const r = await admitInvite(valid(), s);
+  assert.ok(r.ok);
+  assert.equal(seen.length, 1);
+  assert.ok(seen[0].every((b) => b === 0));
+  assert.equal(r.credential.secret.extractable, false);
+  await assert.rejects(webcrypto.subtle.exportKey("raw", r.credential.secret as any));
+});
+
+test("§5: temporary key bytes are zero after a failed import, and the error carries no input", async () => {
+  const { s, seen } = spySubtle(true);
+  const r = await admitInvite(valid(), s);
+  assert.equal(r.ok, false);
+  assert.ok(seen[0].every((b) => b === 0));
+  assert.ok(CODES.has((r as { error: string }).error));
+});
+
+test("§5: every error code is a fixed secret-free string (no key, token or root bytes)", async () => {
+  for (const [, frag] of malformed) {
+    const r = await admitInvite(frag, subtle);
+    assert.equal(r.ok, false);
+    const e = (r as { error: string }).error;
+    assert.ok(CODES.has(e), e);
+    for (const secret of [K, TOKEN, OWNER, "SENTINEL"]) assert.ok(!e.includes(secret));
+  }
+});
+
+// ---------- §3 owner mint paste ----------
+const mintJson = (over: Record<string, unknown> = {}) =>
+  JSON.stringify({ token: TOKEN, expires: 4000000000, root: ROOT, publish: "guest1/**", subscribe: "**", relay_host: "evil.example:443", kind: "protected", ...over });
+
+test("§3: the actual mint response shape is accepted; extra fields are ignored and relay_host is not a destination", () => {
+  const r = parseOwnerMint(mintJson(), { nowSec: 1000 });
+  assert.ok(r.ok);
+  assert.deepEqual(r.mint, { token: TOKEN, expires: 4000000000, root: ROOT, owner: OWNER, room: "room1", label: "guest1" });
+  assert.ok(!JSON.stringify(r.mint).includes("evil.example"));
+});
+
+test("§3: omitted kind means protected (mint default)", () => {
+  const { kind, ...rest } = JSON.parse(mintJson());
+  assert.ok(parseOwnerMint(JSON.stringify(rest), { nowSec: 1000 }).ok);
+  void kind;
+});
+
+test("§3: the JWT is never decoded: claims inside the token cannot change routing", () => {
+  const forged = `${b64urlEncode(new TextEncoder().encode('{"alg":"none"}'))}.${b64urlEncode(new TextEncoder().encode(`{"root":"t/${OWNER}/other","publish":["admin/**"]}`))}.sig`;
+  const r = parseOwnerMint(mintJson({ token: forged }), { nowSec: 1000 });
+  assert.ok(r.ok);
+  assert.deepEqual([r.mint.root, r.mint.label], [ROOT, "guest1"]);
+});
+
+for (const [name, over, expect, code] of [
+  ["open kind", { kind: "open" }, {}, "mint_paste_kind"],
+  ["open root", { root: `t/${OWNER}/~open/room1`, kind: undefined }, {}, "mint_paste_kind"],
+  ["wrong root shape", { root: "t/x/room1" }, {}, "mint_paste_root"],
+  ["label mismatch", {}, { label: "guest2" }, "mint_paste_label"],
+  ["publish not label/**", { publish: "**" }, {}, "mint_paste_label"],
+  ["publish array (claims schema, not response)", { publish: ["guest1/**"] }, {}, "mint_paste_label"],
+  ["missing expires", { expires: undefined }, {}, "mint_paste_invalid"],
+  ["token with whitespace", { token: "a.b c.d" }, {}, "mint_paste_invalid"],
+  ["expired", { expires: 999 }, {}, "mint_paste_expired"],
+  ["different call root", { root: `t/${OWNER}/room2` }, { root: ROOT }, "mint_paste_root_mismatch"],
+] as const)
+  test(`§3: owner paste refused: ${name}`, () => {
+    const r = parseOwnerMint(mintJson(over as Record<string, unknown>), { nowSec: 1000, ...(expect as object) });
+    assert.equal(r.ok, false);
+    assert.equal((r as { error: string }).error, code);
+  });
+
+test("§3: non-JSON paste is refused with a code that does not echo it", () => {
+  const r = parseOwnerMint(`not json ${TOKEN}`, { nowSec: 1 });
+  assert.equal(r.ok, false);
+  assert.ok(!(r as { error: string }).error.includes("SENTINEL"));
+});
+
+// ---------- §3 owner call custody ----------
+test("§3: each start-call makes a fresh secret; the invite carries it; discard zeroes it and blocks reuse", async () => {
+  const buffers: Uint8Array[] = [];
+  let n = 0;
+  const random = (b: Uint8Array) => {
+    b.fill(++n);
+    buffers.push(b);
+    return b;
+  };
+  const a = startOwnerCall(subtle, random);
+  const b = startOwnerCall(subtle, random);
+  const mint = (parseOwnerMint(mintJson(), { nowSec: 1 }) as any).mint;
+  const ka = (parseInvite(a.invite(mint)) as any).invite.key;
+  const kb = (parseInvite(b.invite(mint)) as any).invite.key;
+  assert.notDeepEqual([...ka], [...kb]);
+  const h = await a.handle();
+  assert.equal(h.extractable, false);
+  a.discard();
+  assert.ok(a.discarded && buffers[0].every((x) => x === 0));
+  assert.throws(() => a.invite(mint), /call_discarded/);
+  await assert.rejects(a.handle(), /call_discarded/);
+});
+
+test("§3: context is label-bound per D1", () => {
+  assert.equal(contextFor(OWNER, "room1", "guest1"), `mjolnir-call/v1/${OWNER}/room1/guest1`);
+});
+
+// ---------- §3 refresh vs rekey; fixed guest deadline ----------
+test("§3: a refreshed token never moves the guest deadline; it is used for the next admission only", () => {
+  const g = new Admission("guest", { token: "a.b.c", exp: 2000, root: ROOT, label: "guest1" });
+  assert.deepEqual(g.refresh({ token: "d.e.f", exp: 9000, root: ROOT, label: "guest1" }, 1000, true), { ok: true });
+  assert.equal(g.token, "d.e.f");
+  assert.equal(g.deadline, 2000);
+  assert.equal(g.ended(2000), true);
+});
+
+test("§3: refresh is not rekey: a different credential, call or label is refused", () => {
+  const g = new Admission("guest", { token: "a.b.c", exp: 2000, root: ROOT, label: "guest1" });
+  assert.deepEqual(g.refresh({ token: "x.y.z", exp: 3000, root: ROOT, label: "guest1" }, 1000, false), { ok: false, error: "refresh_wrong_key" });
+  assert.deepEqual(g.refresh({ token: "x.y.z", exp: 3000, root: `t/${OWNER}/room2`, label: "guest1" }, 1000, true), { ok: false, error: "refresh_wrong_call" });
+  assert.deepEqual(g.refresh({ token: "x.y.z", exp: 3000, root: ROOT, label: "guest2" }, 1000, true), { ok: false, error: "refresh_wrong_label" });
+  assert.equal(g.token, "a.b.c");
+});
+
+test("§3: the owner's own refresh extends the owner session (owner can mint)", () => {
+  const o = new Admission("owner", { token: "a.b.c", exp: 2000, root: ROOT, label: "host" });
+  o.refresh({ token: "d.e.f", exp: 5000, root: ROOT, label: "host" }, 1000, true);
+  assert.equal(o.deadline, 5000);
+});
+
+// ---------- §3 relays and redaction ----------
+test("§3: relays come only from the trusted list, as explicit https host:port", () => {
+  assert.deepEqual(parseRelays("https://relay.example:443 https://b.example:4443/"), { ok: true, relays: ["https://relay.example:443", "https://b.example:4443"] });
+  for (const bad of ["", "http://r.example:443", "https://r.example", "wss://r.example:443", "https://r.example:443/path", "https://r.example:443/?x=1", "https://u:p@r.example:443", "https://r.example:0", "https://a:1 https://b:2 https://c:3 https://d:4 https://e:5"])
+    assert.equal(parseRelays(bad).ok, false, bad);
+});
+
+test("§3: the admission URL is the selected relay plus jwt only; redaction removes it", () => {
+  const href = admissionUrl("https://relay.example:443", TOKEN);
+  assert.equal(href, `https://relay.example:443/?jwt=${TOKEN}`);
+  const msg = redact(`WebTransport failed for ${href} eyJhbGc.eyJzdWIi.sig#v=1&k=${K}`);
+  for (const s of [TOKEN, K, "SENTINEL", "eyJzdWIi"]) assert.ok(!msg.includes(s), msg);
+});
+
+// ---------- §1 codec policy and media states ----------
+test("§1: the call video codec is the avc1 prefix (camera, screen, renditions share it)", () => {
+  assert.equal(CALL_VIDEO_CODEC, "avc1");
+});
+
+function probe(answer: (c: Record<string, unknown>) => unknown) {
+  const configs: Record<string, unknown>[] = [];
+  return { configs, fn: async (c: Record<string, unknown>) => { configs.push(c); const a = answer(c); if (a instanceof Error) throw a; return a as { supported?: boolean }; } };
+}
+const TARGET = { width: 640, height: 480, framerate: 30 };
+
+test("§1: every avc1 candidate supported:false → unsupported; only avc1 strings are ever probed", async () => {
+  const p = probe(() => ({ supported: false }));
+  assert.equal(await classifyH264(p.fn, TARGET), "unsupported");
+  assert.equal(p.configs.length, 6);
+  assert.ok(p.configs.every((c) => String(c.codec).startsWith("avc1.")));
+});
+
+test("§1: a throw, a missing answer or a missing API is inconclusive, never unsupported", async () => {
+  assert.equal(await classifyH264(probe(() => new Error("x")).fn, TARGET), "inconclusive");
+  assert.equal(await classifyH264(probe(() => ({})).fn, TARGET), "inconclusive");
+  assert.equal(await classifyH264(undefined, TARGET), "inconclusive");
+  assert.equal(await classifyH264(probe((c) => ({ supported: c.codec === "avc1.42E01E" })).fn, TARGET), "supported");
+});
+
+function fakeTimers() {
+  let id = 0;
+  const pending = new Map<number, { fn: () => void; at: number }>();
+  let now = 0;
+  const t: Timers & { advance(ms: number): void; pending: Map<number, unknown> } = {
+    set(fn, ms) {
+      pending.set(++id, { fn, at: now + ms });
+      return id;
+    },
+    clear(h) {
+      pending.delete(h as number);
+    },
+    advance(ms) {
+      now += ms;
+      for (const [k, v] of [...pending]) if (v.at <= now) {
+        pending.delete(k);
+        v.fn();
+      }
+    },
+    pending,
+  };
+  return t;
+}
+
+test("§1: no output → only video_unavailable/startup_timeout at 10 s, never codec_unsupported", () => {
+  const t = fakeTimers();
+  const v = new VideoAvailability(t);
+  const a = v.newAttempt();
+  v.conditions(a, { enabled: true, demand: true, captureReady: true });
+  t.advance(STARTUP_BOUND_MS - 1);
+  assert.equal(v.state.code, "video_starting");
+  t.advance(1);
+  assert.deepEqual([v.state.code, v.state.reason], ["video_unavailable", "startup_timeout"]);
+});
+
+test("§1: the bound starts only with capture ready + enabled + demand", () => {
+  const t = fakeTimers();
+  const v = new VideoAvailability(t);
+  const a = v.newAttempt();
+  v.conditions(a, { enabled: true, captureReady: true });
+  v.conditions(a, { demand: false });
+  t.advance(60_000);
+  assert.equal(t.pending.size, 0);
+  assert.notEqual(v.state.code, "video_unavailable");
+  v.conditions(a, { enabled: false, demand: true });
+  t.advance(60_000);
+  assert.equal(v.state.code, "video_disabled");
+});
+
+test("§1: a manifest refresh (same conditions again) does not restart the bound", () => {
+  const t = fakeTimers();
+  const v = new VideoAvailability(t);
+  const a = v.newAttempt();
+  v.conditions(a, { enabled: true, demand: true, captureReady: true });
+  t.advance(6000);
+  v.conditions(a, { enabled: true, demand: true, captureReady: true });
+  t.advance(4000);
+  assert.equal(v.state.reason, "startup_timeout");
+});
+
+test("§1: slow success inside and after 10 s (same attempt) both recover to live", () => {
+  for (const at of [9000, 15000]) {
+    const t = fakeTimers();
+    const v = new VideoAvailability(t);
+    const a = v.newAttempt();
+    v.conditions(a, { enabled: true, demand: true, captureReady: true });
+    t.advance(at);
+    v.emitted(a, "avc1.42E01E");
+    assert.deepEqual([v.state.code, v.state.codec], ["video_live", "avc1.42E01E"]);
+  }
+});
+
+test("§1: a late success from a replaced attempt is ignored; mute/replace/leave cancel the bound", () => {
+  for (const why of ["mute", "replace", "leave"] as const) {
+    const t = fakeTimers();
+    const v = new VideoAvailability(t);
+    const a = v.newAttempt();
+    v.conditions(a, { enabled: true, demand: true, captureReady: true });
+    v.fence(why);
+    assert.equal(t.pending.size, 0, why);
+    v.emitted(a, "avc1.42E01E");
+    v.failed(a, "codec_unsupported");
+    t.advance(20_000);
+    assert.notEqual(v.state.code, "video_live", why);
+    assert.notEqual(v.state.code, "video_codec_unsupported", why);
+    assert.notEqual(v.state.code, "video_unavailable", why);
+  }
+});
+
+test("§1: a non-avc1 emitted catalog is never live (no silent VP9)", () => {
+  const v = new VideoAvailability(fakeTimers());
+  const a = v.newAttempt();
+  v.conditions(a, { enabled: true, demand: true, captureReady: true });
+  v.emitted(a, "vp09.00.10.08");
+  assert.deepEqual([v.state.code, v.state.reason], ["video_encoder_error", "non_avc1_catalog"]);
+});
+
+test("§1: explicit failures map to distinct codes; disable after live clears live", () => {
+  const map = { api_missing: "video_api_missing", permission_denied: "video_permission_denied", no_device: "video_no_device", encoder_error: "video_encoder_error", codec_unsupported: "video_codec_unsupported", unknown: "video_unavailable" } as const;
+  for (const [f, code] of Object.entries(map)) {
+    const v = new VideoAvailability(fakeTimers());
+    const a = v.newAttempt();
+    v.failed(a, f as keyof typeof map);
+    assert.equal(v.state.code, code);
+  }
+  const v = new VideoAvailability(fakeTimers());
+  const a = v.newAttempt();
+  v.conditions(a, { enabled: true, demand: true, captureReady: true });
+  v.emitted(a, "avc1.640028");
+  v.conditions(a, { enabled: false });
+  assert.equal(v.state.code, "video_disabled");
+});
+
+test("§1: camera NotAllowedError → video_permission_denied while audio stays live (partial)", () => {
+  const v = new VideoAvailability(fakeTimers());
+  const au = new AudioAvailability();
+  const va = v.newAttempt();
+  const aa = au.newAttempt();
+  au.live(aa);
+  v.failed(va, captureFailure({ name: "NotAllowedError" }) as "permission_denied");
+  assert.equal(v.state.code, "video_permission_denied");
+  assert.equal(au.state.code, "audio_live");
+  assert.deepEqual(summarize(v.state.code, au.state.code, "data_live"), { video: "video_permission_denied", audio: "audio_live", data: "data_live", partial: true });
+});
+
+test("§1/§4: missing AudioEncoder gates audio only; insecure context gates everything", () => {
+  const fn = () => {};
+  const all = { isSecureContext: true, VideoEncoder: fn, VideoDecoder: fn, AudioEncoder: fn, AudioDecoder: fn, AudioWorkletNode: fn, WebTransport: fn, getUserMedia: fn, getDisplayMedia: fn };
+  const noAudio = capabilities({ ...all, AudioEncoder: undefined });
+  assert.deepEqual([noAudio.audioPublish, noAudio.videoPublish, noAudio.audioWatch, noAudio.screen], [false, true, true, true]);
+  const au = new AudioAvailability();
+  au.failed(au.newAttempt(), "api_missing");
+  assert.equal(au.state.code, "audio_api_missing");
+  assert.ok(Object.values(capabilities({ ...all, isSecureContext: false })).every((x) => x === false));
+});
+
+// ---------- §5 bootstrap ordering ----------
+function fakeWindow(initialHash: string, opts: { scrub?: "ok" | "throw" | "noop" } = {}) {
+  const order: string[] = [];
+  let hash = initialHash;
+  let pathname = "/call/";
+  let search = "";
+  const win: BootWindow = {
+    location: {
+      get hash() {
+        order.push("read-hash");
+        return hash;
+      },
+      get search() {
+        return search;
+      },
+      get pathname() {
+        return pathname;
+      },
+    },
+    history: {
+      replaceState(_d, _u, url) {
+        order.push("scrub");
+        if (opts.scrub === "throw") throw new Error("SecurityError");
+        if (opts.scrub === "noop") return;
+        hash = "";
+        search = "";
+        pathname = url;
+      },
+    },
+  };
+  return { win, order };
+}
+
+const bootCases: [string, string, string][] = [
+  ["valid", "#" + valid(), "guest"],
+  ["empty", "", "invite_needed"],
+  ["malformed", "#v=1&p=moq-e2ee-01-wip&kid=1", "invite_error"],
+  ["oversize", "#" + "a".repeat(INVITE_MAX + 10), "invite_error"],
+  ["duplicate", "#" + valid() + "&k=" + K, "invite_error"],
+  ["unknown", "#" + valid() + "&relay=https://evil.example:443", "invite_error"],
+];
+for (const [name, hash, kind] of bootCases)
+  test(`§5: bootstrap scrubs before parse/import/app for every load: ${name}`, async () => {
+    const { win, order } = fakeWindow(hash);
+    const saw: string[] = [];
+    const s: Subtle = {
+      async importKey(...a) {
+        order.push("import");
+        return subtle.importKey(...a);
+      },
+    };
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (() => {
+      throw new Error("network before validation");
+    }) as typeof fetch;
+    try {
+      const out = await bootstrap(win, {
+        subtle: s,
+        loadApp: (st) => {
+          assert.equal(win.location.hash, "", "the URL is clean before the app loads");
+          order.push("app");
+          saw.push(st.kind);
+        },
+        scrubFailed: () => order.push("scrub-failed"),
+      });
+      assert.equal(out.kind, kind);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+    assert.deepEqual(order.slice(0, 2), ["read-hash", "scrub"]);
+    assert.equal(order.at(-1), "app");
+    if (kind !== "guest") assert.ok(!order.includes("import"));
+    assert.deepEqual(saw, [kind]);
+  });
+
+for (const mode of ["throw", "noop"] as const)
+  test(`§5: scrub failure (${mode}) → bootstrap_scrub_failed, no import, no app, no connect`, async () => {
+    const { win, order } = fakeWindow("#" + valid(), { scrub: mode });
+    let app = false;
+    const out = await bootstrap(win, { subtle, loadApp: () => void (app = true), scrubFailed: () => order.push("scrub-failed") });
+    assert.equal(out.kind, "bootstrap_scrub_failed");
+    assert.equal(app, false);
+    assert.ok(!order.includes("import"));
+    assert.equal(order.at(-1), "scrub-failed");
+  });
+
+test("§5: a guest start state carries a handle, not bytes; invite_error carries only a code", async () => {
+  const { win } = fakeWindow("#" + valid());
+  const out = await bootstrap(win, { subtle, loadApp: () => {}, scrubFailed: () => {} });
+  assert.equal(out.kind, "guest");
+  const flat = JSON.stringify(out, (_k, v) => (v instanceof Uint8Array ? "BYTES" : v));
+  assert.ok(!flat.includes("BYTES") && !flat.includes(K));
+  const bad = await bootstrap(fakeWindow("#v=1&k=" + K).win, { subtle, loadApp: () => {}, scrubFailed: () => {} });
+  assert.ok(!JSON.stringify(bad).includes(K));
+});

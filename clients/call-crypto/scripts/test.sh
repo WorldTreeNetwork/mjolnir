@@ -36,14 +36,14 @@ step pinned-deps '' scripts/pinned-deps.sh verify
 step events '^ℹ (tests|pass|fail)' node --test browser/events.test.mjs
 step lifecycle '^Ran|^OK|^FAILED' python3 browser/lifecycle.test.py
 echo "# node $(node -v)"
-step node '^ℹ (tests|pass|fail)' node --test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts writable-signal.test.ts
+step node '^ℹ (tests|pass|fail)' node --test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts writable-signal.test.ts call/call.test.ts
 echo "# bun $(bun -v)"
-step bun '^ *[0-9]+ (pass|fail)$|^Ran' bun test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts owned-reader.pinned.test.ts bridge.pinned.test.ts c2-review.pinned.test.ts lite06.pinned.test.ts c2-errors.pinned.test.ts session-close.pinned.test.ts c5-tamper.pinned.test.ts c5-order.pinned.test.ts writable-signal.test.ts
+step bun '^ *[0-9]+ (pass|fail)$|^Ran' bun test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts owned-reader.pinned.test.ts bridge.pinned.test.ts c2-review.pinned.test.ts lite06.pinned.test.ts c2-errors.pinned.test.ts session-close.pinned.test.ts c5-tamper.pinned.test.ts c5-order.pinned.test.ts writable-signal.test.ts call/call.test.ts
 step vectors '^ *[0-9]+ (pass|fail)$|^Ran|^# shared' scripts/test-vectors.sh
 TSC=${TSC:-npx -p typescript@6.0.3 tsc}
 v=$($TSC --version)
 if [ "$v" = "Version 6.0.3" ]; then
-  step tsc '' $TSC --noEmit --strict --target ES2024 --lib ES2024,DOM --module nodenext --allowImportingTsExtensions --skipLibCheck --typeRoots node_modules/@types --types node ./*.ts
+  step tsc '' $TSC --noEmit --strict --target ES2024 --lib ES2024,DOM --module nodenext --allowImportingTsExtensions --skipLibCheck --typeRoots node_modules/@types --types node ./*.ts ./call/*.ts
   grep -E 'error TS' "$RAW_DIR/tsc.log" | head -50 || true
 else
   echo "need tsc 6.0.3, got $v" >&2; failed+=("tsc-version")
