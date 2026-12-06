@@ -1,0 +1,16 @@
+diff --git a/rs/moq-net/src/lite/test_transport.rs b/rs/moq-net/src/lite/test_transport.rs
+--- a/rs/moq-net/src/lite/test_transport.rs
++++ b/rs/moq-net/src/lite/test_transport.rs
+@@ -444,10 +444,10 @@
+-		while self.hold_blocks(buf) {
++		if self.hold_blocks(buf) {
+ 			match self
+ 				.log
+ 				.hold_waiter()
+ 				.poll(waiter, |open| if **open { Poll::Ready(()) } else { Poll::Pending })
+ 			{
+-				Poll::Ready(Ok(())) if !self.hold_blocks(buf) => break,
++				Poll::Ready(Ok(())) if !self.hold_blocks(buf) => {}
+ 				Poll::Pending | Poll::Ready(_) => return Poll::Pending,
+ 			}
+ 		}
