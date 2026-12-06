@@ -110,6 +110,42 @@ class Stage(unittest.TestCase):
         c = subprocess.run([sys.executable, CHECK, self.dest, "--repo", os.environ["REPO"], "--require"], capture_output=True, text=True)
         self.assertNotEqual(c.returncode, 0)
 
+    def test_r3_probe_changed_asset_with_matching_manifest_entry_and_provenance(self):
+        """Review R3 probe: change index.js, recompute its manifest size/sha256, keep build id and
+        sources; the attacker also rewrites provenance and sums. Staging accepts it; the release
+        check refuses because the build id is no longer the canonical id of the bytes."""
+        new_manifest = {}
+
+        def mut(ms):
+            files = {m.name: b for m, b in ms if m.isfile()}
+            man = json.loads(files["manifest.json"])
+            out = []
+            for m, b in ms:
+                if m.isfile() and m.name.endswith("/index.js"):
+                    b = b + b"\n//probe"
+                    m.size = len(b)
+                    for a in man["assets"]:
+                        if a["name"] == "index.js":
+                            a["sha256"], a["size"] = sha(b), len(b)
+                out.append((m, b))
+            mb = (json.dumps(man, indent=1) + "\n").encode()
+            new_manifest["bytes"] = mb
+            res = []
+            for m, b in out:
+                if m.name == "manifest.json":
+                    b, m.size = mb, len(mb)
+                res.append((m, b))
+            return res
+
+        self.rebuild(mut)
+        self.prov["page"]["manifest_sha256"] = sha(new_manifest["bytes"])
+        self.resum()
+        r = run("stage", self.art, self.dest)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        c = subprocess.run([sys.executable, CHECK, self.dest, "--repo", os.environ["REPO"], "--require"], capture_output=True, text=True)
+        self.assertNotEqual(c.returncode, 0)
+        self.assertIn("canonical", c.stdout + c.stderr)
+
     def test_substituted_manifest_with_resummed_archive(self):
         def mut(ms):
             out = []

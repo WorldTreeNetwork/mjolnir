@@ -67,6 +67,21 @@ def verify(d, entry, label):
     return b
 
 
+TEXT = (".js", ".css", ".html", ".json")
+
+
+def canonical_build_id(d, bid, names):
+    base, placeholder = f"/call/assets/{bid}/".encode(), b"/call/assets/__MJOLNIR_BUILD_ID__/"
+
+    def unsub(b, name):
+        return b.replace(base, placeholder) if name.endswith(TEXT) else b
+
+    line = lambda n, b: f"{n}\0{sha(b)}\n"
+    parts = [line(n, unsub(regular(os.path.join(d, "assets", bid, n)), n)) for n in names]
+    parts.append(line("index.html", unsub(regular(os.path.join(d, "index.html")), "index.html")))
+    return sha("".join(parts).encode())[:20]
+
+
 def check(d, repo):
     m = json.loads(regular(os.path.join(d, "manifest.json")))
     if m.get("schema") != "mjolnir-call-manifest/1" or not BUILD_ID.match(m.get("build_id", "")):
@@ -94,6 +109,12 @@ def check(d, repo):
         verify(os.path.join(d, "assets", bid, n), a, n)
     if "index.js" not in names:
         raise SystemExit("check-page: no index.js entry")
+    # Canonical build id (review R3): finalize hashes the PLACEHOLDER form of every emitted file
+    # (sorted by name) plus the shell, takes 20 hex digits, then substitutes the versioned base.
+    # Reverse the substitution and re-derive it: a set changed together with its manifest
+    # entries no longer matches its own id. (Integrity of the set, not a signature.)
+    if canonical_build_id(d, bid, sorted(names)) != bid:
+        raise SystemExit(f"check-page: build id {bid} is not the canonical id of these bytes")
     # Closed: nothing on disk beyond the manifest.
     expected = {"manifest.json", "index.html", "security-headers.json"} | {f"assets/{bid}/{n}" for n in names}
     found = set()
