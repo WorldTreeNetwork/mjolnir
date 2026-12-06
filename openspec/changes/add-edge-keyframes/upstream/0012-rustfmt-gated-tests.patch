@@ -1,0 +1,132 @@
+diff --git a/rs/moq-net/src/lite/publisher.rs b/rs/moq-net/src/lite/publisher.rs
+index 96dfafe..a226b4b 100644
+--- a/rs/moq-net/src/lite/publisher.rs
++++ b/rs/moq-net/src/lite/publisher.rs
+@@ -16028,10 +16028,7 @@ mod serve_group_test {
+ 	}
+ 
+ 	/// Source session into a proxy origin. This is the in-process relay copy, not `moq-relay`.
+-	async fn connect_proxy(
+-		publisher: &origin::Producer,
+-		relay: &origin::Producer,
+-	) -> (crate::Session, crate::Session) {
++	async fn connect_proxy(publisher: &origin::Producer, relay: &origin::Producer) -> (crate::Session, crate::Session) {
+ 		let version = crate::Version::lite(Version::Lite06);
+ 		let config = crate::transport::memory::Config {
+ 			protocol: Some(version.alpn().into()),
+@@ -16061,7 +16058,13 @@ mod serve_group_test {
+ 	/// What the outgoing hop can see: the subscription budget, whether the record covers
+ 	/// group 0, and why the drive stopped. Absence of a `SUBSCRIBE_DROP` is not a verdict.
+ 	fn hop_note(run: &mut TrackRun, stopped: Quiet) -> String {
+-		let budgets: Vec<_> = run.track.subscription().ranges.iter().map(|range| range.budget()).collect();
++		let budgets: Vec<_> = run
++			.track
++			.subscription()
++			.ranges
++			.iter()
++			.map(|range| range.budget())
++			.collect();
+ 		format!(
+ 			"stopped={stopped:?} resolved={:?} told_covered_from_0={} machines={} budgets={budgets:?}",
+ 			run.answer.resolved(),
+@@ -16083,9 +16086,7 @@ mod serve_group_test {
+ 		Log,
+ 	) {
+ 		let publisher = proxy_origin(1, false);
+-		let broadcast = publisher
+-			.route("room", crate::origin::RouteOptions::hidden())
+-			.unwrap();
++		let broadcast = publisher.route("room", crate::origin::RouteOptions::hidden()).unwrap();
+ 		let mut source = broadcast
+ 			.broadcast()
+ 			.create_track("test", crate::track::Info::timed())
+@@ -16162,7 +16163,11 @@ mod serve_group_test {
+ 			let stopped = relay_until(&mut drive, &streams, |headers| headers.len() == 2).await;
+ 			let headers = group_headers(&streams, Version::Lite06);
+ 			let bodies = payloads(&streams);
+-			assert_eq!(stopped, Quiet::Parked, "relay ungated stopped={stopped:?} keys={headers:?}");
++			assert_eq!(
++				stopped,
++				Quiet::Parked,
++				"relay ungated stopped={stopped:?} keys={headers:?}"
++			);
+ 			assert_eq!(headers, vec![0, 1], "relay ungated keys");
+ 			assert_eq!(bodies, vec![(0, exact_frame(0)), (1, exact_frame(24_000))]);
+ 			let end = relay_finish(&mut drive, source).await;
+@@ -16192,9 +16197,16 @@ mod serve_group_test {
+ 				"relay before header: stopped={stopped:?} keys={headers:?}"
+ 			);
+ 			streams.release_group_hold();
+-			let _stopped = relay_until(&mut drive, &streams, |headers| headers.contains(&0) && headers.contains(&1)).await;
++			let _stopped = relay_until(&mut drive, &streams, |headers| {
++				headers.contains(&0) && headers.contains(&1)
++			})
++			.await;
+ 			let end = relay_finish(&mut drive, source).await;
+-			assert_eq!(end, Quiet::Finished, "relay before header source finish left the hop {end:?}");
++			assert_eq!(
++				end,
++				Quiet::Finished,
++				"relay before header source finish left the hop {end:?}"
++			);
+ 		}
+ 		let headers = group_headers(&streams, Version::Lite06);
+ 		let bodies = payloads(&streams);
+@@ -16216,7 +16228,10 @@ mod serve_group_test {
+ 		write_group(&mut source, 1, 24_000);
+ 		{
+ 			let mut drive = std::pin::pin!(until_quiet(&mut run, &mut writer, &streams, &subscribe));
+-			let stopped = relay_until(&mut drive, &streams, |headers| headers.contains(&0) && headers.contains(&1)).await;
++			let stopped = relay_until(&mut drive, &streams, |headers| {
++				headers.contains(&0) && headers.contains(&1)
++			})
++			.await;
+ 			let headers = group_headers(&streams, Version::Lite06);
+ 			let bodies = payloads(&streams);
+ 			let older = bodies.iter().find(|(key, _)| *key == 0).map(|(_, body)| body.len());
+@@ -16227,7 +16242,11 @@ mod serve_group_test {
+ 			streams.release_group_hold();
+ 			let _stopped = relay_until(&mut drive, &streams, |_| false).await;
+ 			let end = relay_finish(&mut drive, source).await;
+-			assert_eq!(end, Quiet::Finished, "relay after header source finish left the hop {end:?}");
++			assert_eq!(
++				end,
++				Quiet::Finished,
++				"relay after header source finish left the hop {end:?}"
++			);
+ 		}
+ 		let bodies = payloads(&streams);
+ 		let dropped = drops(&mut writer, &subscribe, Version::Lite06).await;
+diff --git a/rs/moq-net/src/lite/test_transport.rs b/rs/moq-net/src/lite/test_transport.rs
+index 0696d37..5a2d121 100644
+--- a/rs/moq-net/src/lite/test_transport.rs
++++ b/rs/moq-net/src/lite/test_transport.rs
+@@ -378,7 +378,8 @@ impl SinkSend {
+ 		if self.writes == 0 {
+ 			held_group_key(version, buf).is_some_and(|key| *self.log.hold_before.lock().unwrap() == Some(key))
+ 		} else {
+-			self.seen_key.is_some_and(|key| *self.log.hold_after.lock().unwrap() == Some(key))
++			self.seen_key
++				.is_some_and(|key| *self.log.hold_after.lock().unwrap() == Some(key))
+ 		}
+ 	}
+ 
+@@ -441,13 +442,11 @@ impl poll::SendStream for SinkSend {
+ 		// first check and registration is visible on that second look, because the consumer
+ 		// registers the waker before it samples the value again.
+ 		while self.hold_blocks(buf) {
+-			match self.log.hold_waiter().poll(waiter, |open| {
+-				if **open {
+-					Poll::Ready(())
+-				} else {
+-					Poll::Pending
+-				}
+-			}) {
++			match self
++				.log
++				.hold_waiter()
++				.poll(waiter, |open| if **open { Poll::Ready(()) } else { Poll::Pending })
++			{
+ 				Poll::Ready(Ok(())) if !self.hold_blocks(buf) => break,
+ 				Poll::Pending | Poll::Ready(_) => return Poll::Pending,
+ 			}
