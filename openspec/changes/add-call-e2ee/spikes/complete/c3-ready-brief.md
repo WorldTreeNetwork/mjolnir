@@ -86,11 +86,20 @@ and Duke's answers (97d8a14, 2026-11-24):
      only the pure root and admission helpers;
    - (c) make a new MIT package.
 
-   This is not decided here.
+   ~~This is not decided here.~~ **Decided by the parent (2026-12-06): option (b).** No
+   relicence, and no AGPL import into the MIT page. MIT pure helpers may be copied from
+   `native/mjolnir_room` into the protected page with attribution, not the reverse.
 2. **Who serves the page and its headers** (CSP, Referrer-Policy, HTTPS). There is no
-   server for it today.
-3. **Codec setting.** Pending Duke's answer: owner-selectable H.264, or always H.264.
-   C3 leaves the publisher's `config.codec` untouched.
+   server for it today. **Proposed:** a static bundle from the existing controller
+   (`lib/mjolnir/api/call_page.ex`, `GET /call`), with headers from one
+   `security-headers.json` shared with the dev server. Exact files are in
+   `../../amendment-2026-12-06-h264-c3.md` §2; the origin and production build mode are
+   open for advise.
+3. **Codec setting.** ~~Pending Duke's answer: owner-selectable H.264, or always H.264.
+   C3 leaves the publisher's `config.codec` untouched.~~ **Answered (Duke, 2026-12-06):**
+   always H.264, no selector. The proposed contract fixes `config.codec = "avc1"` and adds a
+   `video_codec_unsupported` state (amendment §1). No codec code before the parent reviews
+   it.
 
 ## Proposed integration files (after those decisions)
 

@@ -65,3 +65,26 @@ I6 follow-up: `openspec/changes/add-call-e2ee/spikes/complete/i6-finding.md` rec
 I8 decision (2026-11-24): media window **120 ms** in authenticated group-start units (authenticated manifest timescale), remembering opened starts/frame indices; manifest/catalog remain zero. `spikes/complete/logs/i8-shaper.log` totals 9000 opens: zero window delivered7194/refused1806, 60 ms delivered8895/refused105, 120 ms delivered9000/refused0 (max7 remembered starts). Seeded userspace delivery model (~2% reliable retransmission delay80ms, jitter0–50ms), not physical packet-loss/playback proof. Equal video/catalog groups resume above the saved frame index with mark/mirror retained. `spikes/complete/i8-finding.md` records scope and the pinned public Frame index-access gap for C2. Earlier undecided I8 notes above are superseded by this result.
 
 I6 completed on Morphie/archbox: both scenarios pass with clean driver exit0 and browser.close36ms; `spikes/complete/logs/i6-morphie.log` includes before/after load/idle samples. Supersedes the earlier unestablished-idle status only. C4 retirement/backfill issue mjolnir-rurh.9.2 stays open, with idle-host A gap9501ms/tail1958ms and B recovery280ms; no guarantee follows.
+
+## Proposed amendment (2026-12-06, pending fresh advise)
+
+See [the amendment brief](../../openspec/changes/add-call-e2ee/amendment-2026-12-06-h264-c3.md).
+Nothing in it is implemented.
+
+1. **Codec, a user decision.** Duke, verbatim: "We'll add selectability as we add more codecs
+   in the native path, H.264 for now, full compatibility pls".
+   - The publisher requests the RFC 6381 `avc1` family only, keeping Hang's own probes. There
+     is no VP9 or other fallback and no selector in this release.
+   - With no H.264 available, the adapter exposes `video_codec_unsupported`.
+   - The emitted catalog codec and native decode are the evidence, never the requested string.
+2. **Page boundary, a parent decision.** The protected page lives under `clients/call-crypto/`,
+   inside the AGPL boundary. The MIT `native/mjolnir_room` page imports nothing from it. MIT
+   pure helpers may be copied into the protected page with attribution.
+3. **Serving, a proposal.** A static bundle from the existing controller (`GET /call`), with
+   CSP, `Referrer-Policy: no-referrer` and no third-party scripts, from one header source shared
+   with the dev server. No separate service. Open for advise: a distinct hostname versus `/call`,
+   and a WebCodecs-only versus wasm production build.
+4. **Mirror late groups:** no change. Review d19a4cd4 withdrew the forward-only claim. Late
+   groups follow the track `maxAge` metadata (Hang media declares 30 s) and the subscriber's
+   `delay.max`. The 120 ms C1 window stands.
+

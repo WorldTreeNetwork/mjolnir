@@ -174,3 +174,18 @@ Acceptance SHALL use an in-process harness relay built from the same mjolnir-rel
 - THEN plaintext recovers recognizable content and passive encrypted traffic does not
 - AND token-only semantic probes may appear in transport plaintext without exposing publisher semantic names
 - AND successful Opus decoder exit alone counts as neither recovered content nor encryption failure
+
+### Requirement: Publisher video codec is H.264 for this release
+Status: PROPOSED 2026-12-06, pending fresh architecture advise (`amendment-2026-12-06-h264-c3.md`); not implemented. The protected-call publisher SHALL request video only from the RFC 6381 `avc1` family, by passing the codec prefix `avc1` to the pinned Hang encoder, and SHALL keep Hang's own per-candidate capability, quantizer and realtime encoder probes. It SHALL NOT omit the codec requirement, request another codec family, or fall back to VP9, VP8, AV1 or HEVC. The page SHALL NOT offer a codec toggle or selector in this release; selection is deferred until the native path supports more codecs. If no `avc1` candidate is supported, the publisher SHALL publish no video rendition and the adapter SHALL expose `video_codec_unsupported`. Acceptance SHALL establish the codec from the publisher's actual emitted catalog video rendition and native-reader decode, never from the requested codec string alone.
+
+#### Scenario: H.264 available
+- GIVEN a browser whose encoder supports an `avc1` candidate
+- WHEN the publisher starts video
+- THEN the emitted catalog's video rendition codec starts with `avc1.`
+- AND a native reader decodes the video frames
+
+#### Scenario: H.264 unavailable is explicit, never a silent fallback
+- GIVEN a browser whose encoder supports no `avc1` candidate
+- WHEN the publisher starts video
+- THEN no video rendition is published and no other codec family appears in the catalog
+- AND the adapter exposes `video_codec_unsupported`
