@@ -53,7 +53,7 @@ echo "// dirty edit, not committed" >> "$T/clone/clients/call-crypto/page/app.ts
 cp "$HERE/scripts/produce-artifact.sh" "$T/clone/clients/call-crypto/scripts/"
 MARK="$T/helper-ran"
 CS="$T/clone/clients/call-crypto/scripts"
-printf '\nimport fs from "node:fs"; fs.writeFileSync(%s, "tree-receipt");\n' "'$MARK'" >> "$CS/tree-receipt.mjs"
+printf '\nimport __mark from "node:fs"; __mark.appendFileSync(%s, "tree-receipt ");\n' "'$MARK'" >> "$CS/tree-receipt.mjs"
 printf '\nopen(%s, "a").write("artifact.py")\n' "'$MARK'" >> "$CS/artifact.py"
 printf '\nopen(%s, "a").write("check-page.py")\n' "'$MARK'" >> "$CS/check-page.py"
 case_ P2 ok bash "$CS/produce-artifact.sh" "$T/p2"
