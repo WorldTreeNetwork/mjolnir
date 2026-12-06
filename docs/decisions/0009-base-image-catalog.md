@@ -13,7 +13,7 @@ Full argument:
 
 1. **No toolchain-as-base.** `@base/` is OS roots. Node/bun/python
    are `mise` layers or golden snapshots, not extra debootstraps.
-   `deploy-node-bun` is retired. Do not grow a replacement.
+   `deploy-node-bun` is retired. Do not grow a replacement. The activated `bun-microkernel` design adds an opt-in OS root with its own static init, boot agent and pinned service runtime. Its recipe validates those executables. Moving its pin alias preserves Linux build layers.
 2. **Catalog v1 (closed list):** `ubuntu-24.04` (spawn **and**
    deploy default), `ci-ubuntu-24.04` (Forgejo runner; `@base/dev`
    later), `buzz-agent` (bodies), `arch` (optional, not default).

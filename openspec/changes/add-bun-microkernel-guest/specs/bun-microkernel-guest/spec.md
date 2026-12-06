@@ -52,6 +52,8 @@ read-only device, and remove the file once the guest is ready, on every boot fai
 and when the guest stops. No secret value SHALL appear in the kernel command line, the
 serial log, `spawn_config`, any API response or any log line.
 
+Every boot SHALL materialize the read-only device from protected host escrow. Target environment and standalone spawn environment SHALL use the same channel and a VM-scoped escrow reference. Only the reference may be persisted in spawn metadata. Dry-run output SHALL omit values.
+
 #### Scenario: Secret visible to the app only
 
 - GIVEN `mj secrets set deploy-hello APP_SECRET=<value>` and a microkernel deploy
@@ -66,6 +68,8 @@ When a microkernel guest powers itself off because Bun exited, the system SHALL 
 the exit code from the serial line `bun-microkernel: exit <code>` and SHALL restart
 the service under the existing restart policy and backoff. This differs from the
 unikernel kind, whose guest exit is final.
+
+After controller restart, reconciliation SHALL boot a restart-eligible guest from its recorded immutable image and recreate its environment device. Absence of a Linux rootfs is expected. A missing image SHALL surface as a missing release artifact. Exec, connect, snapshot, freeze, thaw and clone SHALL return `unsupported_guest_kind` before invoking Linux-specific machinery.
 
 #### Scenario: Crash and restart
 

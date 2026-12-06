@@ -67,3 +67,91 @@ The system SHALL NOT delete unmanaged subvolumes automatically.
 - THEN `bun-microkernel` points at the 2027-01-10 pin
 - AND the 2026-12-05 pin still exists, unchanged, and is declared (archived)
 - AND both are listed as kind `bun-microkernel`
+
+### Requirement: Toolchains are not OS roots
+<!-- base: 57a3ec37962bfaae274567d43eeb85e09d3745c9 openspec/specs/base-images/spec.md -->
+
+A language runtime (Node, bun, Python, Rust, …) SHALL NOT be a
+declared `@base/` image. Humans MAY snapshot a golden toolchain
+into `@snapshots/`. A change that adds `scripts/build-deploy-<lang>.sh`
+or a `@base/deploy-<lang>` image SHALL be rejected against this
+requirement.
+
+`@base/deploy-node-bun` SHALL NOT be a catalog name.
+
+The declared `bun-microkernel` OS root contains a static init, a boot agent and a pinned Bun runtime for service execution. It SHALL remain opt-in and SHALL NOT serve as a Linux build toolchain.
+
+#### Scenario: New toolchain image proposed
+
+- GIVEN a change that adds `@base/deploy-python` or rebuilds
+  `@base/deploy-node-bun` as the deploy default
+- WHEN it is reviewed
+- THEN it is rejected against this requirement
+
+### Requirement: Catalog image boots without inject
+<!-- base: 57a3ec37962bfaae274567d43eeb85e09d3745c9 openspec/specs/base-images/spec.md -->
+
+A declared Linux image's recipe SHALL install `/usr/local/bin/mjolnir-agent`,
+`/etc/systemd/system/mjolnir-agent.service`, and a
+`basic.target.wants` symlink, then fail the build if any are
+missing (unless `ALLOW_NO_AGENT=1`). `inject_guest_agent` SHALL be
+a refresh of the binary in a clone when `:guest_agent_bin` names an
+existing path. A clone of a declared Linux image SHALL answer the vsock
+ping when inject is a no-op.
+
+For `bun-microkernel`, the recipe SHALL require executable `/init`, `/bin/bun` and `/bin/mjolnir-boot-agent`. Its packed guest SHALL answer the vsock ping without injection.
+
+#### Scenario: Fresh image, inject path missing
+
+- GIVEN a newly built `@base/ubuntu-24.04` from the current recipe
+- AND `:guest_agent_bin` is unset or the path does not exist
+- WHEN a VM is spawned from that image
+- THEN `/usr/local/bin/mjolnir-agent` exists in the clone
+- AND the guest agent answers vsock within the boot timeout
+
+#### Scenario: Recipe omits the unit
+
+- GIVEN a Linux recipe run that writes the binary but not
+  `mjolnir-agent.service`
+- WHEN the recipe finishes
+- THEN it exits non-zero
+- AND the subvolume is not a successful catalog image
+
+### Requirement: Declared live images match current recipes
+<!-- base: 57a3ec37962bfaae274567d43eeb85e09d3745c9 openspec/specs/base-images/spec.md -->
+
+A declared alias on a host SHALL point at the output of that
+name's current recipe, including a current guest agent. **v0**
+(single tenant): the alias subvolume MAY be replaced in place
+after snapshotting the previous tree to
+`@snapshots/<name>-pre-rebuild-<date>`. After an in-place alias
+rebuild the operator SHALL delete every `@snapshots/deploy-*`
+layer via `mj snapshot rm` / `DELETE /api/snapshots/:name`
+(sidecar `.json` included). Layer metadata records no parent, so
+the chain under the rebuilt alias is not separable; a surviving
+name fails the next re-snapshot with `{:snapshot_exists, _}`.
+Raw `btrfs subvolume delete` SHALL NOT be the path (it leaves
+the sidecar the planner lists from). D6 (`add-base-image-pins`)
+removes this step. `deploy-node-bun` SHALL NOT be rebuilt.
+Unmanaged names SHALL NOT be rebuilt by this requirement. Running
+`@vms/<uuid>` clones SHALL NOT be destroyed by a base rebuild.
+
+The `bun-microkernel` alias SHALL move between immutable pins. Moving it SHALL preserve Linux deploy snapshots and every pin referenced by an existing release.
+
+#### Scenario: Stale ubuntu is rebuilt
+
+- GIVEN `@base/ubuntu-24.04` last built on 2026-06-23
+- AND the current recipe and `mjolnir-agent` are newer
+- WHEN the operator rebuilds `ubuntu-24.04`
+- THEN `@snapshots/ubuntu-24.04-pre-rebuild-<date>` exists
+- AND `@base/ubuntu-24.04` contains the current agent
+- AND a spawn from that image answers vsock without inject
+- AND every `@snapshots/deploy-*` layer is deleted via
+  `mj snapshot rm` / `DELETE /api/snapshots/:name`
+
+#### Scenario: Retired image is not rebuilt
+
+- GIVEN `@base/deploy-node-bun` exists
+- WHEN declared images are rebuilt
+- THEN `deploy-node-bun` is not passed to a recipe
+- AND it remains until `remove-deploy-node-bun` deletes it

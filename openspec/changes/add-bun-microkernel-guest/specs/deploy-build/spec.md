@@ -7,7 +7,7 @@ or pin) and `files` (globs relative to `/app`). `[targets.<name>]` SHALL accept 
 `base` and `files` keys. The guest kind SHALL be the kind the catalog records for that
 base; no table means `linux`, as before this change. A `base` that is not in the host's
 catalog SHALL fail the deploy before any build VM starts, naming the base, and SHALL NOT
-fall back to `linux`. Other keys in `[guest]` that the host does not know SHALL be
+fall back to `linux`. A present guest table SHALL require a nonblank string base. Entry and file patterns SHALL be relative to the source root and reject absolute paths and parent traversal before build or upload. Packing SHALL refuse symlink escapes, including on snapshot-cache hits. Unknown keys in `[guest]` that the host does not know SHALL be
 ignored. Top-level `base_image` SHALL keep meaning the build VM's base.
 
 For a base of kind `bun-microkernel`, `start_command` SHALL be `bun <file>` or
@@ -92,3 +92,33 @@ extra files.
 - WHEN the operator redeploys with `[guest] base = "bun-microkernel"`
 - THEN the new release records the newer pin
 - AND an app whose `[guest] base` names `bun-microkernel-1.4.5-20261205` keeps that pin
+
+## MODIFIED Requirements
+
+### Requirement: Build steps are content-addressed layers
+<!-- base: c82f5cb0e285a86b1ccef75c78024198ca77e412 openspec/specs/deploy-build/spec.md -->
+
+The deploy builder SHALL run each build step in order on one ephemeral
+build VM and snapshot the result to `deploy-<key>`, where `key` is
+SHA-256 over the parent layer key, the step command, and the step's
+input hash. The first step's parent is the base image. When every layer
+key already exists, the builder SHALL boot no VM and SHALL reuse the
+final Linux build snapshot. When some exist, it SHALL resume from the
+deepest cached layer and run only the remaining steps.
+
+For a microkernel service the builder SHALL associate the image digest with the final layer key, resolved guest pin, entry and file selection. On a full hit it SHALL reuse the matching image, or repack from the final snapshot on the host if the mapping or image is missing. Packing failure SHALL fail the deploy before cutover.
+
+#### Scenario: Full hit boots nothing
+
+- GIVEN every layer key for the app's steps exists under `@snapshots/`
+- WHEN the operator deploys
+- THEN no build VM boots
+- AND a Linux service starts from the existing release snapshot
+- AND a microkernel service starts from its packed ext4 image
+
+#### Scenario: Resume from the deepest hit
+
+- GIVEN layers 1 and 2 exist and layer 3's key does not
+- WHEN the operator deploys
+- THEN the build VM boots from layer 2
+- AND only steps 3 and later run
