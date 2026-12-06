@@ -1214,3 +1214,47 @@ test("R5: microphone capture ended after live: audio_unavailable", async () => {
   mic.ended!();
   assert.equal(h.audioStates.at(-1), "audio_unavailable");
 });
+
+
+test("R2: failed resume retains explicit retry until a new publisher is ready", async () => {
+  const h = harness();
+  const { self } = await joinedWithSelf(h);
+  self.emit({ playback: true, superseded: true });
+  await tick();
+  const failed = h.session.resume();
+  assert.equal(h.session.superseded, true, "still superseded while startup is pending");
+  await tick();
+  h.publishers[1].reject(new Error("startup failed"));
+  assert.equal(await failed, false);
+  assert.equal(h.session.superseded, true);
+  assert.equal(h.session.publishing, false);
+  const retry = h.session.resume();
+  await tick();
+  assert.equal(h.publishers.length, 3);
+  h.publishers[2].resolve(h.publisher("e8"));
+  await tick();
+  for (const a of h.acquires.slice(-2)) a.d.resolve(new FakeTrack());
+  assert.equal(await retry, true);
+  assert.equal(h.session.superseded, false);
+  await h.session.leave();
+});
+
+test("R2: reconnect status never erases the independent supersession fact", async () => {
+  const observed: [string, boolean][] = [];
+  const h = harness({ onState: (code, session) => observed.push([code, session.superseded]) });
+  const { self } = await joinedWithSelf(h);
+  self.emit({ playback: true, superseded: true });
+  await tick();
+  const reconnect = h.session.reconnect();
+  await tick();
+  h.dials[1].d.resolve(new FakeTransport());
+  assert.equal(await reconnect, true);
+  assert.deepEqual(observed.at(-1), ["connected", true]);
+  assert.equal(h.session.publishing, false);
+  const resume = h.session.resume();
+  await tick();
+  assert.equal(h.publishers.length, 2, "resume remains available after reconnect");
+  h.publishers[1].reject(new Error("end test"));
+  assert.equal(await resume, false);
+  await h.session.leave();
+});

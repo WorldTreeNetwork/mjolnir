@@ -567,7 +567,7 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
 
   /** An authenticated greater instance of this label exists: retire this generation; never fight. */
   #supersede(life: Lifetime) {
-    if (life.closed || this.#root.closed || this.#superseded) return;
+    if (life.closed || this.#root.closed) return;
     this.#superseded = true;
     this.#camera.avail.fence("replace");
     this.#screen.avail.fence("replace");
@@ -581,9 +581,11 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     if (this.#resuming) return this.#resuming;
     if (this.#root.closed || !this.#superseded || !this.#conn) return Promise.resolve(false);
     this.#resuming = (async () => {
-      this.#superseded = false;
       this.#emit("resuming");
-      if (!(await this.#startPublishing())) return false;
+      if (!(await this.#startPublishing()) || this.#root.closed || !this.#publisher) return false;
+      // Keep explicit retry eligibility until a new publisher actually exists.
+      // Its own authenticated observer may already have retired it during startup.
+      this.#superseded = false;
       await Promise.all([this.camera(true), this.microphone(true)]);
       const ok = !this.#root.closed && this.#publisher !== undefined;
       if (ok) this.#emit("connected");
@@ -594,7 +596,7 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     return this.#resuming;
   }
 
-  /** Diagnostics for tests. */
+  /** Publication fact independent of transport status and reconnect progress. */
   get superseded(): boolean {
     return this.#superseded;
   }

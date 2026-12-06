@@ -186,6 +186,9 @@ export class CallSession {
     );
   }
 
+  get superseded() {
+    return this.#core.superseded;
+  }
   get closed() {
     return this.#core.closed;
   }

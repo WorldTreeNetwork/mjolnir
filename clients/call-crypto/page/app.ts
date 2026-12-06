@@ -236,7 +236,8 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
       state: ui((code) => {
         ctx.root.dataset.state = code;
         status(ctx, code);
-        resume.hidden = code !== "superseded_by_another_instance";
+        resume.hidden = !session.superseded;
+        resume.disabled = code === "resuming";
       }),
       peer: ui((label, f) => {
         const states = [f.playback ? "ready" : f.olderStreamOnly ? "older_stream_only" : "unavailable_retryable"];

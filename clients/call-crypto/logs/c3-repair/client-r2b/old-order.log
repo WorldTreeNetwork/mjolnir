@@ -1,0 +1,28 @@
+✖ R2: failed resume retains explicit retry until a new publisher is ready (3.512042ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 98.105834
+
+✖ failing tests:
+
+test at session.test.ts:1219:1
+✖ R2: failed resume retains explicit retry until a new publisher is ready (3.512042ms)
+  AssertionError [ERR_ASSERTION]: still superseded while startup is pending
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///private/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c3-resume-red-twqucs83/session.test.ts:1225:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
