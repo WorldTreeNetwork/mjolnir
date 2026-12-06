@@ -34,7 +34,15 @@ PSNR and SSIM for one capture of each policy, after dropping duplicate source in
 
 ### CI
 
-Prescribed `just ci --all` on the regenerated tree `7bdae500` / `7e3712ec` exited 1 (`ci-log.md`, `/tmp/moq-nix-store/ci-r4.log`, 3899 s). `check cargo_nix` passed. The worklet failure also fails on unpatched `d49d055e` with the same bun and the same lock. `laced_opus_frames` passed in isolation on both trees and failed only inside the full nextest run. The flake `modules.cer` failure is the same dry-run derivation on both trees (`qy7jbf61…-linux-6.18.64-modules`); that dry-run is not a completed base build. U1 stays open because the command is not a pass. The earlier lib-test counts remain in `ci-log.md`. This package is not full-CI ready. Do not push.
+The prescribed strict local Linux CI gate is accepted by [review-bb1f009a.md](review-bb1f009a.md) (review commit `f63d333d`, run record `bb1f009a`). The tested artifact is **the assembled series**, not runtime patch 0001 alone: start from `7bdae500f1eb97c392d0e56d9cc895c59fc0b6c5` (0001 plus 0002), then apply **0003, 0005, 0006, 0007, 0008, 0009, 0010, 0011, 0012, 0013** in that order. Diagnostic-only 0004 is not part of that tree. The resulting tree is `ca18549c80582889badf07088c727ff33d353f30`; flake.lock remains `e70a738891cf3e5c3ddd4a44cee5abba8552ec14391aab8dc5dd826b14e012a9`. Exact patch hashes, intermediate trees and consumed-file hashes are in [the reconstruction receipt](evidence/2026-12-06-r8-review/reconstruction.txt).
+
+The supporting changes are distinct from the ingest policy: 0003 fixes kernel-module certificate packaging; 0005 adapts the pinned local VM launcher to descriptor-based inode access; 0006 fixes the worklet test's loopback bind; 0007 preserves JSON-tail test coverage with instance-scoped test budgets; 0008 verifies SRT payload delivery and retransmission-aware counters; 0009 makes the clock-guard fixture deterministic; 0010/0011 add gated lifecycle probes and passthrough diagnostics; 0012/0013 format and lint those diagnostic additions. These changes are retained separately for submission review. Removing or rearranging them does not inherit the assembled tree's CI acceptance.
+
+Actual invocation: `nix develop --accept-flake-config --command bash /opt/ci-allshare-full-r8-preflight.sh`, whose final command is `exec env CHECK_JOBS=1 CI_STRICT=1 just ci --all`. Result: exit 0, all 38 registered check categories completed; nextest profile `ci` passed all 14,157 selected tests across 82 binaries, with 171 existing skips. Independent inventory comparison retained all 14,147 prior names and added exactly ten gated tests. The raw log SHA-256 is `81b9217b4f003dbf2026827a67c0cb8a0e6d103100047995a768ef390819f30c`. Sanitized durable evidence is [here](evidence/2026-12-06-r8-review/).
+
+Environment: Nix 2.31.2, rustc 1.98.1, Bun 1.4.4, pinned Ubuntu container, two CPUs and 8 GiB, no added capabilities, KVM, and the reviewed disposable seccomp profile `4b871d98dae1297d008141b2fd07e777e29122bd9e3fc022be587dbf5e89df93`. CHECK_JOBS=1 limits CI lane concurrency; test assertions and timeouts were not waived. The profile includes the reviewed exact-argument user-namespace allowance. This is a local Linux gate, not cross-platform certification: existing Swift no-toolchain, absent Go cross-platform libraries, and other upstream recipe skips are enumerated in the review.
+
+Earlier failed runs remain preserved. The Rust passthrough failure was not causally explained or proven fixed; the current pass establishes neither a flake rate nor universal timing reliability. The unpatched kernel base derivation was not executed. U1 is satisfied at this exact artifact; publication remains unauthorized.
 
 ## Alternatives
 
@@ -42,6 +50,7 @@ Keep the behaviour only in the Mjolnir vendor fork at the pin. That is what ship
 
 ## Follow-ups
 
-- U1 is blocked on upstream baseline failures (worklet on `d49d055e`, and the shared nixpkgs modules derivation). A dedicated child owns that resolution. Do not rerun unchanged `just ci` for this package.
-- Quality numbers are one capture each and are not a ranking. Bitrate is the earlier raw-frame table, not this capture. `.12.3` stays open. The draft is not an upstream publication.
-- Viewer-driven refresh is a separate change. It is not part of this patch and not part of the vendor drop.
+- U1's local CI gate is accepted, and U2's local draft is reconciled here. Duke or his named submitter must separately approve upstream publication and decide how to submit the distinct supporting repairs. No fork push or PR has been made.
+- Retain the historical intermittent Rust failures and environment limitations above. A changed series, pin or submission tree needs appropriate requalification; it cannot cite r8 as a test of different bytes.
+- Quality numbers are one capture each, not a ranking; bitrate is the earlier raw-frame table. The accepted local quality evidence is separate from this upstream revision.
+- Viewer-driven refresh remains a separate change. It is not part of the ingest policy or vendor drop. Vendor retirement remains tracked by `mjolnir-rurh.17`, including ingest retesting at any future pin move.

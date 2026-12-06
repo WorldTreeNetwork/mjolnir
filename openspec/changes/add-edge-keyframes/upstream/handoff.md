@@ -1,3 +1,10 @@
+> Current local handoff (2026-12-06 UTC): U1 accepted by `f63d333d`; U2 draft
+> reconciled in [pr-draft.md](pr-draft.md). The tested assembled r8 tree is
+> `ca18549c80582889badf07088c727ff33d353f30`; see the independent review and
+> reconstruction receipt for all supporting patches. The original export notes
+> below remain history and must not be read as testing 0001/0002 alone to r8.
+> Publication still belongs to Duke or his named submitter.
+
 # Package handoff (2026-11-29)
 
 Local export only. Not pushed. Not a PR. Framework has no job from this lane.

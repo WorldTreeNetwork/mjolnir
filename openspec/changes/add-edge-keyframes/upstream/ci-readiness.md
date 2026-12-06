@@ -1,3 +1,10 @@
+> Current disposition (2026-12-06 UTC): **U1 strict local CI accepted** at r8
+> tree `ca18549c80582889badf07088c727ff33d353f30`, independent review
+> `f63d333d`. See [review-bb1f009a.md](review-bb1f009a.md) and
+> [pr-draft.md](pr-draft.md) for the exact assembled series, limits and U2 draft.
+> Everything below is preserved historical evidence, not current readiness.
+> Nothing is published upstream.
+
 > Historical checkpoint. Current classification is in `handoff.md` and the
 > latest `ci-log.md` entries. User steer 2026-12-02 authorizes local repairs under
 > `ci-repair-plan.md`; it does not turn any failed run below into a pass.
