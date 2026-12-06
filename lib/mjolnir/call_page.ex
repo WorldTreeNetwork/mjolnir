@@ -149,8 +149,48 @@ defmodule Mjolnir.CallPage do
     Application.get_env(:mjolnir, :call_page_dir) || Application.app_dir(:mjolnir, "priv/call")
   end
 
-  @doc "The verified page for the configured dir, cached; `{:error, reason}` when absent or invalid."
+  # Test builds only (config/test.exs): a runtime directory loader so suites can swap fixtures.
+  # Every other build serves the compile-bound bytes and never reads a page file at runtime.
+  @runtime_dir_allowed Application.compile_env(:mjolnir, :call_page_runtime_dir_allowed, false)
+
+  @doc """
+  The page this controller serves: the bytes bound into the release at compile time
+  (`Mjolnir.CallPage.Embedded`), or `{:error, :not_embedded}`. Immutable for the life of the
+  release; a new page means a new release. (Test builds may point `:call_page_dir` at a
+  fixture instead.)
+  """
   def page do
+    if @runtime_dir_allowed and Application.get_env(:mjolnir, :call_page_dir) != nil,
+      do: dir_page(),
+      else: Mjolnir.CallPage.Embedded.page()
+  end
+
+  @doc """
+  Startup check (review R2): a configured call origin or call ingress socket requires a valid
+  embedded page. Raises with an actionable, secret-free message; `:ok` when the call surface is
+  off or the page is present.
+  """
+  def require_page! do
+    enabled =
+      Application.get_env(:mjolnir, :call_origin) not in [nil, ""] or
+        Application.get_env(:mjolnir, :call_tls_ingress_socket) not in [nil, ""]
+
+    case {enabled, page()} do
+      {false, _} ->
+        :ok
+
+      {true, {:ok, _}} ->
+        :ok
+
+      {true, {:error, reason}} ->
+        raise "call page: MJOLNIR_CALL_ORIGIN or MJOLNIR_CALL_TLS_INGRESS_SOCKET is set, but this " <>
+                "release has no valid call page (#{reason}). Build the release with " <>
+                "MJOLNIR_CALL_ARTIFACT=<artifact dir from clients/call-crypto/scripts/produce-artifact.sh>, " <>
+                "or unset both."
+    end
+  end
+
+  defp dir_page do
     d = dir()
     key = {__MODULE__, d}
 

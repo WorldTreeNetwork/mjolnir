@@ -122,8 +122,14 @@ What it covers:
    should go into the security note or design limits.
 3. **Runtime allowlist instead of compile-time.** `Mjolnir.CallPage` builds its allowlist from the
    verified manifest at first request, holding the bytes in memory, rather than at compile time.
-   The strength is the same, and it is testable without a build. The release hook still runs
-   before `mix compile`.
+   ~~The strength is the same, and it is testable without a build.~~ **Retracted (server review
+   R3):** a first-request load of an editable manifest is not equivalent to a compile-bound
+   allowlist, because a file substituted together with its manifest entry before first load was
+   accepted. Replaced: `Mjolnir.CallPage.Bound`/`Embedded` verify `priv/call` at compile time
+   and embed the bytes in the release, so nothing is read at runtime. `check-page.py`
+   re-derives the canonical build id at ingestion. Only test builds keep a runtime fixture
+   loader (`:call_page_runtime_dir_allowed`). The release hook still runs before
+   `mix compile`.
 4. **Guest refresh "same key".** This is decided by comparing a domain-separated HKDF derivation
    (`mjolnir-call/v1/same-key-probe`, zero salt) from each non-extractable handle, locally only.
    Please review; the alternative is kid-only equality.

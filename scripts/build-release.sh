@@ -16,14 +16,21 @@ mise exec -- elixir --version
 mise exec -- mix local.hex --force --if-missing
 mise exec -- mix local.rebar --force --if-missing
 mise exec -- mix deps.get --check-locked
-# Protected call page (add-call-e2ee §4): before compile/release. Builds only where a verified
-# pinned moq workspace is provided; always verifies. A present page that is stale (sources changed),
-# unclosed or wrongly pinned refuses the release. An absent page ships no call route unless
-# MJOLNIR_REQUIRE_CALL_PAGE=1.
-if [ "${MJOLNIR_CALL_PAGE_BUILD:-0}" = 1 ]; then
-  bash clients/call-crypto/scripts/build-page.sh priv/call
+# Protected call page (add-call-e2ee §4, C3 server review R2/R3): before compile/release.
+# MJOLNIR_CALL_ARTIFACT names an artifact directory made by
+# clients/call-crypto/scripts/produce-artifact.sh (explicit handoff; no JS tooling on this host).
+# It is verified and staged into a NEW priv/call (artifact.py stage), checked against THIS source
+# tree (check-page --require: closed set, canonical build id, current sources), and then
+# bound into the compiled release by Mjolnir.CallPage.Embedded. Without an artifact, any leftover
+# priv/call is removed so the release embeds no page; the controller then refuses to start with
+# MJOLNIR_CALL_ORIGIN or MJOLNIR_CALL_TLS_INGRESS_SOCKET set (CallPage.require_page!/0).
+rm -rf priv/call
+if [ -n "${MJOLNIR_CALL_ARTIFACT:-}" ]; then
+  python3 clients/call-crypto/scripts/artifact.py stage "$MJOLNIR_CALL_ARTIFACT" priv/call
+  python3 clients/call-crypto/scripts/check-page.py priv/call --repo . --require
+else
+  echo "build-release: no MJOLNIR_CALL_ARTIFACT; this release embeds no call page"
 fi
-python3 clients/call-crypto/scripts/check-page.py priv/call --repo .
 mise exec -- mix compile --force
 mise exec -- mix hex.audit --format sarif --output .release-audit.json
 python3 - <<'PY'

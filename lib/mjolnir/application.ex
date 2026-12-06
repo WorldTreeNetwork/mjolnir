@@ -16,6 +16,7 @@ defmodule Mjolnir.Application do
     Mjolnir.Biscuit.authority()
 
     api_port = Application.get_env(:mjolnir, :api_port, 4000)
+    Mjolnir.CallPage.require_page!()
 
     children =
       [
