@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { request } from "node:http";
-import { loadPage, responseHeaders, sha256, validateHeaders } from "./policy.mjs";
+import { connect } from "node:net";
+import { DENY_HEADERS, loadPage, responseHeaders, sha256, validateHeaders } from "./policy.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..");
@@ -156,7 +157,7 @@ function mkdirp(p) {
 // ---------- real responses from the built-asset acceptance server ----------
 async function withServer(fn) {
   const port = 18900 + Math.floor(Math.random() * 90);
-  const srv = spawn("node", [join(here, "serve-built.mjs"), dir, "--port", String(port), "--relays", RELAYS], { stdio: ["ignore", "pipe", "pipe"] });
+  const srv = spawn("node", [join(here, "serve-built.mjs"), dir, "--port", String(port), "--relays", RELAYS, "--origin", `http://127.0.0.1:${port}`], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise((res, rej) => {
     srv.stdout.on("data", (d) => String(d).includes("listening") && res());
     srv.on("exit", (c) => rej(new Error(`server exited ${c}`)));
@@ -229,8 +230,97 @@ test("§2: built-asset server denies other paths, methods, queries, upgrades and
       ["GET", "/call/assets/0000000000000000aaaa/index.js", {}],
       ["GET", "/call\\x", {}],
     ]) {
-      const r = await get(port, m, path, h).catch((e) => ({ status: "closed:" + e.code }));
-      assert.ok(r.status === 404 || String(r.status).startsWith("closed"), `${m} ${path} -> ${r.status}`);
+      const r = await get(port, m, path, h);
+      assertDenied(r, `${m} ${path}`);
     }
   });
 });
+
+// ---------- review R6: authority, adapter target normalization, header-bearing upgrade deny ----------
+function assertDenied(r, label) {
+  assert.equal(r.status, 404, label);
+  assert.equal(r.body, "not found", label);
+  for (const [k, v] of Object.entries(DENY_HEADERS)) assert.equal(r.headers[k], v, `${label}: ${k}`);
+  assert.equal(r.headers["content-type"], "text/plain; charset=utf-8", label);
+}
+
+/** One raw request on a fresh socket; the parsed response (status, lowercased headers, body). */
+function raw(port, data) {
+  return new Promise((res, rej) => {
+    const s = connect(port, "127.0.0.1", () => s.write(data));
+    let buf = Buffer.alloc(0);
+    const done = () => {
+      const i = buf.indexOf("\r\n\r\n");
+      if (i < 0) return res({ status: "closed", headers: {}, body: "" });
+      const [line, ...hs] = buf.subarray(0, i).toString("latin1").split("\r\n");
+      const headers = Object.fromEntries(hs.map((l) => [l.slice(0, l.indexOf(":")).toLowerCase(), l.slice(l.indexOf(":") + 1).trim()]));
+      const len = Number(headers["content-length"] ?? 0);
+      res({ status: Number(line.split(" ")[1]), headers, body: buf.subarray(i + 4, i + 4 + len).toString("utf8") });
+    };
+    s.on("data", (d) => {
+      buf = Buffer.concat([buf, d]);
+      const i = buf.indexOf("\r\n\r\n");
+      if (i >= 0) {
+        const len = Number(/content-length: *(\d+)/i.exec(buf.subarray(0, i).toString("latin1"))?.[1] ?? 0);
+        if (buf.length >= i + 4 + len) (s.destroy(), done());
+      }
+    });
+    s.on("end", done);
+    s.on("error", rej);
+    s.setTimeout(3000, () => (s.destroy(), done()));
+  });
+}
+const R = (target, hostLines, extra = "") => `GET ${target} HTTP/1.1\r\n${hostLines.map((h) => `Host: ${h}\r\n`).join("")}${extra}\r\n`;
+
+test("R6: built-asset server checks the request authority, not the listen address", { skip }, async () => {
+  await withServer(async (port) => {
+    const me = `127.0.0.1:${port}`;
+    assert.equal((await raw(port, R("/call", [me]))).status, 200);
+    for (const [label, data] of [
+      ["unknown host", R("/call", [`evil.example:${port}`])],
+      ["right host, wrong port", R("/call", ["127.0.0.1:1"])],
+      ["port omitted (default 80 is not the origin port)", R("/call", ["127.0.0.1"])],
+      ["two Host headers", R("/call", [me, me])],
+      ["no Host header", "GET /call HTTP/1.1\r\nconnection: close\r\n\r\n"],
+      ["zero-padded Host port", R("/call", [`127.0.0.1:0${port}`])],
+      ["absolute-form target naming another host", R(`http://evil.example:${port}/call`, [me])],
+    ]) {
+      const r = await raw(port, data);
+      if (r.status === 400) continue; // Node's own parser refusal (no Host on HTTP/1.1), not served
+      assertDenied(r, label);
+    }
+    assert.equal((await raw(port, R(`http://127.0.0.1:${port}/call`, [me]))).status, 200, "absolute-form agreeing with Host");
+  });
+});
+
+test("R6: one empty-query rule with the controller: fragment dropped, empty ? collapses, query denied", { skip }, async () => {
+  const p = loadPage(dir);
+  await withServer(async (port) => {
+    const me = `127.0.0.1:${port}`;
+    const shell = await raw(port, R("/call", [me]));
+    for (const t of ["/call?", "/call#frag", "/call#x?y=1", "/call/?"]) {
+      const r = await raw(port, R(t, [me]));
+      assert.equal(r.status, 200, t);
+      assert.equal(r.body, shell.body, t);
+    }
+    const asset = [...p.assets.keys()][0];
+    assert.equal((await raw(port, R(`/call/assets/${p.buildId}/${asset}?`, [me]))).status, 200, "asset with empty ?");
+    for (const t of ["/call?x=1", "/call?x=1#y", "/call?="]) assertDenied(await raw(port, R(t, [me])), t);
+  });
+});
+
+test("R6: upgrade and CONNECT get the header-bearing deny and close", { skip }, async () => {
+  await withServer(async (port) => {
+    const me = `127.0.0.1:${port}`;
+    for (const [label, data] of [
+      ["websocket upgrade", R("/call", [me], "connection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n")],
+      ["h2c upgrade", R("/call", [me], "connection: Upgrade, HTTP2-Settings\r\nupgrade: h2c\r\nhttp2-settings: AAMAAABkAAQAAP__\r\n")],
+      ["upgrade header alone", R("/call", [me], "upgrade: websocket\r\n")],
+      ["CONNECT", `CONNECT ${me} HTTP/1.1\r\nHost: ${me}\r\n\r\n`],
+    ]) {
+      const r = await raw(port, data);
+      assertDenied(r, label);
+    }
+  });
+});
+

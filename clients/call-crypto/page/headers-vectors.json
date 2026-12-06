@@ -1,0 +1,752 @@
+[
+ {
+  "name": "the shipped policy",
+  "want": "ok",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "schema missing",
+  "want": "headers_invalid",
+  "spec": {
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "wrong schema",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/2",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "extra top-level key",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   },
+   "deny": {}
+  }
+ },
+ {
+  "name": "common missing Cross-Origin-Opener-Policy",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "common missing Content-Security-Policy",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "unknown header in common",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)",
+    "X-Frame-Options": "DENY"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "shell overrides the CSP",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src *"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "asset overrides Referrer-Policy",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable",
+    "Referrer-Policy": "unsafe-url"
+   }
+  }
+ },
+ {
+  "name": "shell Cache-Control not no-store",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "public, max-age=60"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "asset Cache-Control weakened",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "no-cache"
+   }
+  }
+ },
+ {
+  "name": "header name in another case",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)",
+    "content-security-policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "Referrer-Policy leaks",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "origin",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "X-Content-Type-Options off",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "none",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "COOP unsafe-none",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "unsafe-none",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "CORP cross-origin",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "cross-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "header value with CRLF",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store\r\nSet-Cookie: a=b"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "Permissions-Policy wildcard",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=*, microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "Permissions-Policy unknown feature",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self), geolocation=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "Permissions-Policy foreign origin",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self \"https://evil.example\"), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "non-string value",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": 1,
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "common not an object",
+  "want": "headers_invalid",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": [],
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "script-src unsafe-inline",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "script-src wasm-unsafe-eval",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "script-src a foreign host",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self' https://cdn.example; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "connect-src wildcard",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src *; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "connect-src a fixed host",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src https://evil.example; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "connect-src relays plus self",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays} 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "default-src self",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "img-src data:",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "media-src https:",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' https:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "frame-ancestors missing",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "unknown directive",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; report-uri /x",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "duplicate directive",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; script-src 'self'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "relays outside connect-src",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self' {relays}; worker-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ },
+ {
+  "name": "empty directive source list",
+  "want": "headers_unsafe",
+  "spec": {
+   "schema": "mjolnir-call-headers/1",
+   "common": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src; media-src 'self' blob: mediastream:; connect-src {relays}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), display-capture=(self)"
+   },
+   "shell": {
+    "Cache-Control": "no-store"
+   },
+   "asset": {
+    "Cache-Control": "public, max-age=31536000, immutable"
+   }
+  }
+ }
+]
