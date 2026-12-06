@@ -5,6 +5,8 @@
 #   PWFF  = a Playwright whose firefox revision is installed, Firefox >= 153 (the pinned @moq/net
 #           WebTransport gate). 2026-12-06: PWFF=~/c2-proof/moq (1.64.1) with
 #           PLAYWRIGHT_BROWSERS_PATH=/tmp/mjC2-pwff/browsers (firefox-1555, 157.0; disposable)
+# CODEC uses Hang RFC 6381 prefixes: avc1 requests H.264; h264 matches no candidate.
+# This fixture request does not select the product mixed-room codec policy.
 # Browser trust is normal (pinned serverCertificateHashes; TRUST=normal enforced, no
 # ignoreHTTPSErrors). Separately, the fixture's NATIVE client hop uses tls.insecure=true
 # (complete/common.rs client()): the browser label does not extend to that hop.
@@ -33,7 +35,7 @@ ln -sfn "$MOQ_PIN_JS/../node_modules" "$here/node_modules"
 (cd "$here" && exec $VITE_CMD) > "$P/vite.log" 2>&1 & own vite $!
 wait_page vite "http://127.0.0.1:$PAGE_PORT/index.html" 60
 drive=0
-E2EE_RUN_ID="$RUN_ID" TRUST=normal PWFF="$PWFF" PW="${PW:-/tmp/mjolnir-hang-pw}" CODEC="${CODEC:-h264}" \
+E2EE_RUN_ID="$RUN_ID" TRUST=normal PWFF="$PWFF" PW="${PW:-/tmp/mjolnir-hang-pw}" CODEC="${CODEC:-avc1}" \
   node "$here/drive.mjs" "$P" i2native || drive=$?
 touch "$P/stop"
 # R2 (mjolnir-rurh.9.10): the driver printed only a PROVISIONAL observation. The final RESULT is

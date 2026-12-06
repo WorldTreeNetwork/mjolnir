@@ -113,7 +113,7 @@ function scan(tapData) {
 }
 let ok = false;
 try {
-  const pub = await open("pub", tok("alice"), mode === "control" ? { control: "plaintext" } : mode.startsWith("i2") ? { codec: process.env.CODEC || "h264" } : {});
+  const pub = await open("pub", tok("alice"), mode === "control" ? { control: "plaintext" } : mode.startsWith("i2") ? { codec: process.env.CODEC || "avc1" } : {});
   if (mode === "i2native") {
     // I2 proof: the NATIVE reader (spike complete_cross, iroh-live H.264-only player) must decode the
     // Firefox publication and report a codec from the decrypted catalog. The result counts only if
