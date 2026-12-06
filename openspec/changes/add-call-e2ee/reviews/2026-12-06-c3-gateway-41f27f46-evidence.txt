@@ -1,0 +1,63 @@
+Probe against 41f27f46 cached gateway rlib after focused tests.
+
+SOURCE
+use mjolnir_gateway::config::{load,load_from_toml_str};
+use std::path::Path;
+const BASE: &str = "[[domain]]\nsuffix = \"example.org\"\nfallthrough = \"iroh\"\n";
+fn route(backend: &str, extra: &str) -> String {format!("[[route]]\napex = \"example.org\"\nsubdomain = \"call\"\nbackend = {backend:?}\n{extra}\n")}
+fn main() {
+ let dir=std::env::temp_dir().join(format!("gateway-recheck41-{}",std::process::id()));
+ std::fs::create_dir_all(dir.join("gateway.d")).unwrap();
+ let base=dir.join("gateway.toml"); std::fs::write(&base,BASE).unwrap();
+ let good=route("unix:/tmp/call.sock","require_tls = true");
+ for (name,path) in [("old dot","/tmp/./call.sock".to_owned()),("old root","/".to_owned()),("old overlong",format!("/tmp/{}","x".repeat(200))),("100 bytes",format!("/{}","a".repeat(99))),("101 bytes",format!("/{}","a".repeat(100))),("UTF8 100",format!("/{}é","a".repeat(97))),("UTF8 101",format!("/{}é","a".repeat(98)))] {
+ println!("{name}: accepted={}",load_from_toml_str(&format!("{BASE}{}",route(&format!("unix:{path}"),"require_tls = true"))).is_ok());
+ }
+ let tcp=route("bad-address","");
+ let alias="[[alias]]\napex = \"example.org\"\nsubdomain = \"call\"\nnode = \"bad-node\"\n";
+ for (name,other) in [("old bad TCP",tcp.as_str()),("old bad alias",alias)] {for reverse in [false,true] {
+ let pair=if reverse {format!("{other}{good}")}else{format!("{good}{other}")};
+ println!("{name} reverse={reverse}: accepted={}",load_from_toml_str(&format!("{BASE}{pair}")).is_ok());
+ }}
+ for (name,contents) in [
+ ("old wrong-type",route("unix:/tmp/call.sock","require_tls = \"true\"")),
+ ("missing fields","[[route]]\nbackend = \"unix:/tmp/call.sock\"\n".into()),
+ ("numeric backend TLS", "[[route]]\nbackend = 12\nrequire_tls = true\n".into()),
+ ("single route table","[route]\napex = \"example.org\"\nsubdomain = \"call\"\nbackend = \"unix:/tmp/call.sock\"\nrequire_tls = true\n".into()),
+ ("leading whitespace omitted TLS",route(" unix:/tmp/call.sock","")),
+ ("leading whitespace false TLS",route(" unix:/tmp/call.sock","require_tls = false")),
+ ("ordinary TCP missing fields","[[route]]\nbackend = 12\n# unix: require_tls = true\n".into())
+ ] {
+ std::fs::write(dir.join("gateway.d/test.toml"),&contents).unwrap();
+ println!("{name} dropin: {:?}",load(Path::new(&base)).map(|c|c.routes.len()));
+ println!("{name} base: {:?}",load_from_toml_str(&format!("{BASE}{contents}")).map(|c|c.routes.len()));
+ }
+ std::fs::remove_dir_all(dir).unwrap();
+}
+
+OUTPUT
+old dot: accepted=false
+old root: accepted=false
+old overlong: accepted=false
+100 bytes: accepted=true
+101 bytes: accepted=false
+UTF8 100: accepted=true
+UTF8 101: accepted=false
+old bad TCP reverse=false: accepted=false
+old bad TCP reverse=true: accepted=false
+old bad alias reverse=false: accepted=false
+old bad alias reverse=true: accepted=false
+old wrong-type dropin: Err(Invalid("gateway drop-in /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/gateway-recheck41-76407/gateway.d/test.toml declares a unix or require_tls route that failed schema checks: invalid type: string \"true\", expected a boolean\nin `route.require_tls`\n"))
+old wrong-type base: Err(TomlParse("TOML parse error at line 8, column 15\n  |\n8 | require_tls = \"true\"\n  |               ^^^^^^\ninvalid type: string \"true\", expected a boolean\n"))
+missing fields dropin: Err(Invalid("gateway drop-in /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/gateway-recheck41-76407/gateway.d/test.toml declares a unix or require_tls route that failed schema checks: missing field `apex`\nin `route`\n"))
+missing fields base: Err(TomlParse("TOML parse error at line 4, column 1\n  |\n4 | [[route]]\n  | ^^^^^^^^^\nmissing field `apex`\n"))
+numeric backend TLS dropin: Err(Invalid("gateway drop-in /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/gateway-recheck41-76407/gateway.d/test.toml declares a unix or require_tls route that failed schema checks: invalid type: integer `12`, expected a string\nin `route.backend`\n"))
+numeric backend TLS base: Err(TomlParse("TOML parse error at line 5, column 11\n  |\n5 | backend = 12\n  |           ^^\ninvalid type: integer `12`, expected a string\n"))
+single route table dropin: Ok(0)
+single route table base: Err(TomlParse("TOML parse error at line 4, column 1\n  |\n4 | [route]\n  | ^^^^^^^\ninvalid type: map, expected a sequence\n"))
+leading whitespace omitted TLS dropin: Ok(0)
+leading whitespace omitted TLS base: Ok(0)
+leading whitespace false TLS dropin: Ok(0)
+leading whitespace false TLS base: Ok(0)
+ordinary TCP missing fields dropin: Ok(0)
+ordinary TCP missing fields base: Err(TomlParse("TOML parse error at line 5, column 11\n  |\n5 | backend = 12\n  |           ^^\ninvalid type: integer `12`, expected a string\n"))
