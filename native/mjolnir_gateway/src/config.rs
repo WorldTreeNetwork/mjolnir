@@ -425,10 +425,15 @@ pub const UNIX_SOCKET_PATH_MAX_BYTES: usize = 100;
 /// The path is checked as raw text. `Path::components` is not used: it drops
 /// interior `.` segments and would accept `/tmp/./call.sock`.
 fn unix_backend_path(backend: &str) -> Option<Result<PathBuf, String>> {
-    let Some(prefix) = backend.get(..5).filter(|p| p.eq_ignore_ascii_case("unix:")) else {
+    if !backend_claims_unix(backend) {
         return None;
-    };
-    if prefix != "unix:" {
+    }
+    if backend != backend.trim() {
+        return Some(Err(
+            "unix backend must not have surrounding whitespace".to_owned()
+        ));
+    }
+    if !backend.starts_with("unix:") {
         return Some(Err("backend prefix must be lowercase 'unix:'".to_owned()));
     }
     Some(validate_unix_socket_path(&backend[5..]))
@@ -752,10 +757,10 @@ fn merge_dropins(base: &mut FileConfig, dir: &Path) -> Result<(), ConfigError> {
 /// turn the table into [`RouteDecl`]. Comments and non-route text are ignored
 /// because this walks the TOML value, not the source.
 fn dropin_route_schema_is_unix_or_tls(doc: &toml::Value) -> bool {
-    let Some(routes) = doc.get("route").and_then(|v| v.as_array()) else {
+    let Some(routes) = doc.get("route") else {
         return false;
     };
-    routes.iter().any(|route| {
+    let claims_protected_route = |route: &toml::Value| {
         let Some(table) = route.as_table() else {
             return false;
         };
@@ -766,11 +771,19 @@ fn dropin_route_schema_is_unix_or_tls(doc: &toml::Value) -> bool {
             Some(toml::Value::String(backend)) => backend_claims_unix(backend),
             _ => false,
         }
-    })
+    };
+    match routes {
+        toml::Value::Array(routes) => routes.iter().any(claims_protected_route),
+        // A mistaken [route] still declares security-sensitive intent. Its schema
+        // error must not turn a protected route into a successful empty reload.
+        toml::Value::Table(_) => claims_protected_route(routes),
+        _ => false,
+    }
 }
 
 fn backend_claims_unix(backend: &str) -> bool {
     backend
+        .trim_start()
         .get(..5)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("unix:"))
 }
@@ -2581,6 +2594,41 @@ mod tests {
         assert_eq!(
             kept.routes[0].backend.tcp_addr(),
             Some("127.0.0.1:3000".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn malformed_table_and_whitespace_cannot_hide_protected_dropin_intent() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("gateway.toml");
+        std::fs::write(&base, BASE_TOML).unwrap();
+        let drops = dir.path().join("gateway.d");
+        std::fs::create_dir(&drops).unwrap();
+        for shape in ["[route]", "[[route]]"] {
+            for tls in [
+                "",
+                "require_tls = false",
+                "require_tls = true",
+                "require_tls = \"true\"",
+            ] {
+                for backend in [
+                    "unix:/tmp/call.sock",
+                    " unix:/tmp/call.sock",
+                    "\tunix:/tmp/call.sock",
+                ] {
+                    let text = format!("{shape}\napex = \"identikey.io\"\nsubdomain = \"call\"\nbackend = {backend:?}\n{tls}\n");
+                    std::fs::write(drops.join("call.toml"), &text).unwrap();
+                    let valid = shape == "[[route]]"
+                        && tls == "require_tls = true"
+                        && backend == "unix:/tmp/call.sock";
+                    assert_eq!(load(&base).is_ok(), valid, "{text}");
+                }
+            }
+        }
+        std::fs::write(drops.join("call.toml"), "[route]\nrequire_tls = false\n").unwrap();
+        assert!(
+            load(&base).is_err(),
+            "TLS intent remains recognizable without a backend"
         );
     }
 

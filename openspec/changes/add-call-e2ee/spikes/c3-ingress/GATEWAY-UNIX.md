@@ -39,3 +39,12 @@ Default remains off: no unix route is implied.
 ## Still open
 
 The controller unix listener, socket custody, and the raw Bandit sequential/pipelined integration are Opus's half. This gateway is not activated and not deployed.
+
+Parent follow-up to review 14668f1f: intent detection also examines a malformed
+single `[route]` table, not just a `[[route]]` array. A route table containing
+Unix backend or require_tls intent cannot silently disappear on schema failure.
+Leading whitespace is recognized as Unix intent, then rejected as noncanonical;
+it cannot fall through to legacy TCP skipping with omitted/false TLS. The actual
+base-plus-drop-in loader regression covers both table forms and TLS states.
+Focused checks: 56 config tests and 6 ingress tests pass locally; no SIGHUP or
+Linux/integrated Bandit acceptance is claimed by these checks.
