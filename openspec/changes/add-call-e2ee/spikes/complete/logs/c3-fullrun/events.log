@@ -1,0 +1,19 @@
+✔ retire requires a new end for the active epoch, not reconnect history (0.4765ms)
+✔ trustPlan pins a current <=14-day localhost/IP cert with no bypass flags (1.5385ms)
+✔ trustPlan refuses, under requireNormal, every non-pinnable cert (never a silent bypass) (0.30825ms)
+✔ trustPlan without requireNormal labels the bypass as a bypass, not pinning (0.121333ms)
+✔ nativeVerdict accepts only a result bound to this run and publication with decode and codec (0.134ms)
+✔ nativeVerdict refuses stale, foreign, errored, undecoded and codec-less results (0.245917ms)
+✔ publisherHealth: an injected/real publisher failure fails the run even without any announcement (0.100208ms)
+✔ publisherHealth: absent mid-run is not-yet-failed (not proof); a clean final file passes (0.058167ms)
+✔ finalI2Result: everything bound and clean is the only final success (0.131083ms)
+✔ finalI2Result: a LATE fault after a valid native result never yields final ok (0.163792ms)
+✔ finalI2Result: binding, observation and decode/codec predicates are not weakened (0.107292ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 51.062625

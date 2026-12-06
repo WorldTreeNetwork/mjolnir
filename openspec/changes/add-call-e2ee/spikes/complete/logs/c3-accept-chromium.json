@@ -1,0 +1,163 @@
+{
+ "browser": "158.0.8127.107",
+ "trust": "BYPASS (not certificate validation): webtransport-developer-mode + spki-flag for the disposable relay key only; the product page pins nothing",
+ "media": "synthetic (Chromium fake devices)",
+ "relay": "127.0.0.1:39302",
+ "page": "http://127.0.0.1:18131",
+ "results": [
+  {
+   "name": "owner page loads to invite_needed",
+   "ok": true
+  },
+  {
+   "name": "owner start-call shows the CLI handoff",
+   "ok": true,
+   "ownerCmd": "mj relay token <room> host-ObIkRMh4 --json"
+  },
+  {
+   "name": "owner bad paste → secret-free mint_paste_invalid; input cleared",
+   "ok": true
+  },
+  {
+   "name": "owner admission accepted → owner_ready",
+   "ok": true
+  },
+  {
+   "name": "guest invite composed on the call origin with the guest label",
+   "ok": true
+  },
+  {
+   "name": "owner connects through the configured relay",
+   "ok": true,
+   "state": "connected"
+  },
+  {
+   "name": "owner camera live with an emitted avc1 catalog codec",
+   "ok": true,
+   "code": "video_live",
+   "codec": "avc1.640028"
+  },
+  {
+   "name": "owner microphone live (independent capture)",
+   "ok": true,
+   "code": "audio_live"
+  },
+  {
+   "name": "guest URL scrubbed to the canonical /call (no fragment, no query)",
+   "ok": true,
+   "url": "http://127.0.0.1:18131/call"
+  },
+  {
+   "name": "guest invite accepted → guest_ready with a countdown",
+   "ok": true
+  },
+  {
+   "name": "guest connects",
+   "ok": true
+  },
+  {
+   "name": "guest decodes the owner's E2EE H.264 video",
+   "ok": true,
+   "frames": "21",
+   "codec": "avc1.640028"
+  },
+  {
+   "name": "owner decodes the guest's E2EE H.264 video",
+   "ok": true,
+   "frames": "18",
+   "codec": "avc1.640028"
+  },
+  {
+   "name": "screen share: H.264 live, or an explicit non-codec capture state (synthetic, headless)",
+   "ok": true,
+   "code": "video_live",
+   "codec": "avc1.640028"
+  },
+  {
+   "name": "host: no application storage after join",
+   "ok": true,
+   "ls": 0,
+   "ss": 0,
+   "idb": 0,
+   "caches": 0,
+   "sw": 0
+  },
+  {
+   "name": "guest: no application storage after join",
+   "ok": true,
+   "ls": 0,
+   "ss": 0,
+   "idb": 0,
+   "caches": 0,
+   "sw": 0
+  },
+  {
+   "name": "no request (page origin) carries a key or token; WebTransport admission is outside this log",
+   "ok": true,
+   "requests": 12,
+   "offenders": []
+  },
+  {
+   "name": "no WebSocket was opened",
+   "ok": true
+  },
+  {
+   "name": "observation: CSP connect-src blocks a same-origin fetch leak",
+   "ok": true
+  },
+  {
+   "name": "positive control: a deliberate key leak (img request) is detected by the scan",
+   "ok": true
+  },
+  {
+   "name": "guest leave → left, back to invite entry",
+   "ok": true
+  },
+  {
+   "name": "guest reload → invite_needed (nothing persisted)",
+   "ok": true
+  },
+  {
+   "name": "malformed invite → URL scrubbed, invite_invalid, no join",
+   "ok": true,
+   "state": "invite_invalid"
+  },
+  {
+   "name": "unknown field invite → URL scrubbed, invite_invalid, no join",
+   "ok": true,
+   "state": "invite_invalid"
+  },
+  {
+   "name": "no avc1 support → video_codec_unsupported (explicit evidence), audio still live, no VP9 fallback",
+   "ok": true,
+   "video": "video_codec_unsupported",
+   "audio": "audio_live"
+  },
+  {
+   "name": "no output → video_unavailable after the 10 s bound, never codec_unsupported",
+   "ok": true,
+   "video": "video_unavailable",
+   "waitedMs": 10127
+  },
+  {
+   "name": "no AudioEncoder → audio_api_missing while H.264 video is live",
+   "ok": true,
+   "video": "video_live",
+   "audio": "audio_api_missing"
+  },
+  {
+   "name": "camera NotAllowedError → video_permission_denied while audio is live",
+   "ok": true,
+   "video": "video_permission_denied",
+   "audio": "audio_live"
+  },
+  {
+   "name": "owner leave → left",
+   "ok": true
+  }
+ ],
+ "summary": {
+  "pass": 29,
+  "fail": 0
+ }
+}

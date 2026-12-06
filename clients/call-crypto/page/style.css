@@ -1,0 +1,11 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+:root { color-scheme: light dark; --fg: #1b1b1f; --bg: #fafafa; --muted: #5b5b66; --line: #d6d6de; }
+@media (prefers-color-scheme: dark) { :root { --fg: #ececf1; --bg: #16161a; --muted: #a0a0ad; --line: #34343c; } }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 52rem; margin: 0 auto; padding: 1rem; }
+.note { color: var(--muted); font-size: 0.9rem; border-left: 3px solid var(--line); padding-left: 0.75rem; }
+textarea { width: 100%; box-sizing: border-box; font: 0.85rem ui-monospace, monospace; }
+button { margin: 0.25rem 0.5rem 0.25rem 0; padding: 0.4rem 0.8rem; }
+code { display: block; padding: 0.4rem; border: 1px solid var(--line); overflow-x: auto; }
+#stage { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.5rem; }
+#stage canvas { width: 100%; background: #000; }

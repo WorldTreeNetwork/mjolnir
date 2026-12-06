@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Protected call page UI (amendment §1, §3, §5). Loaded by boot.ts only after the URL is scrubbed.
+// State is surfaced in the DOM (`data-state`, `data-code`) for people and for acceptance drivers;
+// there are no window diagnostics. Text comes from copy.ts. Inputs holding pasted credentials are
+// cleared as soon as they are read.
+import { admitInvite, startOwnerCall, type GuestCredential, type OwnerCall } from "../call/credential.ts";
+import { parseOwnerMint, type OwnerMint } from "../call/owner-token.ts";
+import { Admission } from "../call/admission.ts";
+import { parseRelays } from "../call/relay-config.ts";
+import type { StartState } from "../call/bootstrap.ts";
+import { REASON_TEXT, SECURITY_NOTE, MINT_HELP, text } from "./copy.ts";
+import { CallSession } from "./call-session.ts";
+
+const nowSec = () => Math.floor(Date.now() / 1000);
+const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+const randomId = (n: number) => b64url(crypto.getRandomValues(new Uint8Array(n))).replace(/[^A-Za-z0-9_-]/g, "").slice(0, n + 4);
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...kids: (Node | string)[]) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+}
+
+function readAndClear(input: HTMLTextAreaElement | HTMLInputElement): string {
+  const v = input.value.trim();
+  input.value = "";
+  return v;
+}
+
+interface Ctx {
+  root: HTMLElement;
+  relays: string[];
+  owner?: OwnerCall;
+  ownerMint?: OwnerMint;
+  session?: CallSession;
+  admission?: Admission;
+  guest?: GuestCredential;
+  countdown?: number;
+}
+
+export async function start(root: HTMLElement, startState: StartState) {
+  const meta = document.querySelector('meta[name="mjolnir-call-relays"]')?.getAttribute("content");
+  const relays = parseRelays(meta);
+  const ctx: Ctx = { root, relays: relays.ok ? relays.relays : [] };
+  root.replaceChildren();
+  if (!relays.ok) return render(ctx, "relay_config_invalid");
+  if (startState.kind === "guest") {
+    ctx.guest = startState.credential;
+    return renderGuest(ctx);
+  }
+  return renderHome(ctx, startState.kind === "invite_error" ? startState.error : "invite_needed");
+}
+
+function render(ctx: Ctx, state: string, ...body: Node[]) {
+  ctx.root.dataset.state = state;
+  ctx.root.replaceChildren(el("p", { class: "note", id: "security-note" }, SECURITY_NOTE), el("p", { id: "status", "data-code": state }, text(state)), ...body);
+}
+
+function status(ctx: Ctx, code: string) {
+  const s = ctx.root.querySelector<HTMLElement>("#status");
+  if (s) {
+    s.dataset.code = code;
+    s.textContent = text(code);
+  }
+}
+
+// ---- no credential: owner start, or guest paste ----
+function renderHome(ctx: Ctx, state: string) {
+  const startBtn = el("button", { id: "start-call", type: "button" }, "Start a protected call");
+  const paste = el("textarea", { id: "invite-paste", rows: "3", autocomplete: "off", spellcheck: "false", placeholder: "Paste an invite" }) as HTMLTextAreaElement;
+  const join = el("button", { id: "invite-join", type: "button" }, "Use invite");
+  startBtn.addEventListener("click", () => {
+    ctx.owner = startOwnerCall(crypto.subtle, (b) => crypto.getRandomValues(b));
+    renderOwner(ctx, randomId(12), `host-${randomId(6)}`);
+  });
+  join.addEventListener("click", async () => {
+    let frag = readAndClear(paste);
+    const hash = frag.indexOf("#");
+    if (hash >= 0) frag = frag.slice(hash + 1);
+    const r = await admitInvite(frag, crypto.subtle);
+    frag = "";
+    if (!r.ok) return status(ctx, r.error);
+    ctx.guest = r.credential;
+    renderGuest(ctx);
+  });
+  render(ctx, state, el("section", {}, startBtn), el("section", {}, paste, join));
+}
+
+// ---- owner: self admission, then guest invites ----
+function renderOwner(ctx: Ctx, room: string, label: string) {
+  const cmd = el("code", { id: "owner-mint-cmd" }, MINT_HELP(room, label));
+  const paste = el("textarea", { id: "owner-mint-paste", rows: "4", autocomplete: "off", spellcheck: "false", placeholder: "Paste the JSON output" }) as HTMLTextAreaElement;
+  const accept = el("button", { id: "owner-mint-accept", type: "button" }, "Use my admission");
+  accept.addEventListener("click", () => {
+    const r = parseOwnerMint(readAndClear(paste), { nowSec: nowSec(), label, ...(ctx.ownerMint ? { root: ctx.ownerMint.root } : {}) });
+    if (!r.ok) return status(ctx, r.error);
+    ctx.ownerMint = r.mint;
+    ctx.admission = new Admission("owner", { token: r.mint.token, exp: r.mint.expires, root: r.mint.root, label: r.mint.label });
+    renderOwnerReady(ctx);
+  });
+  const leave = leaveButton(ctx);
+  render(ctx, "owner_setup", el("p", {}, "Run this with your Mjolnir login, then paste the JSON it prints:"), cmd, paste, accept, leave);
+}
+
+function renderOwnerReady(ctx: Ctx) {
+  const mint = ctx.ownerMint!;
+  const guestLabel = `guest-${randomId(6)}`;
+  const cmd = el("code", { id: "guest-mint-cmd" }, MINT_HELP(mint.room, guestLabel));
+  const paste = el("textarea", { id: "guest-mint-paste", rows: "4", autocomplete: "off", spellcheck: "false", placeholder: "Paste the guest's JSON output" }) as HTMLTextAreaElement;
+  const make = el("button", { id: "guest-invite-make", type: "button" }, "Create invite link");
+  const out = el("textarea", { id: "guest-invite-out", rows: "3", readonly: "", autocomplete: "off", spellcheck: "false" }) as HTMLTextAreaElement;
+  const copy = el("button", { id: "guest-invite-copy", type: "button", disabled: "" }, "Copy link");
+  make.addEventListener("click", () => {
+    const r = parseOwnerMint(readAndClear(paste), { nowSec: nowSec(), root: mint.root });
+    if (!r.ok) return status(ctx, r.error);
+    if (r.mint.label === mint.label) return status(ctx, "mint_paste_label");
+    out.value = `${location.origin}/call#${ctx.owner!.invite(r.mint)}`;
+    copy.removeAttribute("disabled");
+    out.dataset.label = r.mint.label;
+  });
+  copy.addEventListener("click", () => void navigator.clipboard?.writeText(out.value).catch(() => {}));
+  const join = el("button", { id: "join", type: "button" }, "Join call");
+  join.addEventListener("click", async () => {
+    const secret = await ctx.owner!.handle();
+    void enterCall(ctx, { secret, kid: ctx.owner!.kid, owner: mint.owner, room: mint.room, label: mint.label, removedLabels: [] });
+  });
+  render(
+    ctx,
+    "owner_ready",
+    join,
+    el("h2", {}, "Invite a guest"),
+    el("p", {}, "Mint a token for each guest label, paste the JSON, and send the link privately:"),
+    cmd,
+    paste,
+    make,
+    out,
+    copy,
+    refreshBox(ctx),
+    leaveButton(ctx),
+  );
+}
+
+// ---- guest ----
+function renderGuest(ctx: Ctx) {
+  const g = ctx.guest!;
+  ctx.admission = new Admission("guest", { token: g.token, exp: g.exp, root: g.root, label: g.label });
+  if (ctx.admission.ended(nowSec())) return render(ctx, "call_ended", leaveButton(ctx));
+  const join = el("button", { id: "join", type: "button" }, "Join call");
+  join.addEventListener("click", () => void enterCall(ctx, { secret: g.secret, kid: g.kid, owner: g.owner, room: g.room, label: g.label, removedLabels: g.removedLabels }));
+  render(ctx, "guest_ready", el("p", { id: "deadline" }, ""), join, refreshBox(ctx), leaveButton(ctx));
+  tickDeadline(ctx);
+}
+
+// ---- in call ----
+async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: string; room: string; label: string; removedLabels: string[] }) {
+  const videoState = el("p", { id: "video-state", "data-code": "video_idle" }, text("video_idle"));
+  const screenState = el("p", { id: "screen-state", "data-code": "video_idle" }, "");
+  const audioState = el("p", { id: "audio-state", "data-code": "audio_idle" }, text("audio_idle"));
+  const peers = el("ul", { id: "peers" });
+  const stage = el("div", { id: "stage" });
+  const cam = el("button", { id: "toggle-camera", type: "button", "aria-pressed": "true" }, "Camera");
+  const mic = el("button", { id: "toggle-mic", type: "button", "aria-pressed": "true" }, "Microphone");
+  const scr = el("button", { id: "toggle-screen", type: "button", "aria-pressed": "false" }, "Share screen");
+  const retry = el("button", { id: "retry-video", type: "button" }, "Retry video");
+  const reconnect = el("button", { id: "reconnect", type: "button" }, "Reconnect");
+  render(ctx, "connecting", el("p", { id: "deadline" }, ""), videoState, screenState, audioState, el("div", { class: "controls" }, cam, mic, scr, retry, reconnect), stage, peers, refreshBox(ctx), leaveButton(ctx));
+  const show = (node: HTMLElement, code: string, reason?: string, codec?: string) => {
+    node.dataset.code = code;
+    if (codec) node.dataset.codec = codec;
+    else delete node.dataset.codec;
+    node.textContent = `${text(code)}${reason ? ` ${REASON_TEXT[reason] ?? ""}` : ""}`;
+  };
+  const session = new CallSession(
+    { ...p, admission: ctx.admission!, relays: ctx.relays },
+    {
+      state: (code) => {
+        ctx.root.dataset.state = code;
+        status(ctx, code);
+      },
+      video: (kind, s) => show(kind === "camera" ? videoState : screenState, s.code, s.reason, s.codec),
+      audio: (s) => show(audioState, s.code),
+      peers: (list) =>
+        peers.replaceChildren(...list.map((x) => el("li", { "data-label": x.label, "data-codec": x.codec ?? "", "data-frames": String(x.frames) }, `${x.label}: ${x.frames} frames ${x.codec ?? ""}`))),
+      remoteCanvas: (label, canvas) => {
+        stage.querySelector(`[data-label="${CSS.escape(label)}"]`)?.remove();
+        if (canvas) stage.append(canvas);
+      },
+    },
+  );
+  ctx.session = session;
+  cam.addEventListener("click", () => {
+    const on = cam.getAttribute("aria-pressed") !== "true";
+    cam.setAttribute("aria-pressed", String(on));
+    void session.camera(on);
+  });
+  mic.addEventListener("click", () => {
+    const on = mic.getAttribute("aria-pressed") !== "true";
+    mic.setAttribute("aria-pressed", String(on));
+    void session.microphone(on);
+  });
+  scr.addEventListener("click", () => {
+    const on = scr.getAttribute("aria-pressed") !== "true";
+    scr.setAttribute("aria-pressed", String(on));
+    void session.screen(on);
+  });
+  retry.addEventListener("click", () => void session.camera(true));
+  reconnect.addEventListener("click", () => void session.reconnect());
+  tickDeadline(ctx);
+  if (await session.connect()) await session.startPublishing();
+}
+
+function tickDeadline(ctx: Ctx) {
+  if (ctx.countdown) clearInterval(ctx.countdown);
+  const update = () => {
+    const d = ctx.root.querySelector<HTMLElement>("#deadline");
+    const a = ctx.admission;
+    if (!d || !a) return;
+    const left = a.secondsLeft(nowSec());
+    d.dataset.deadline = String(a.deadline);
+    d.textContent = `Call ends in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    if (left <= 0) void endCall(ctx, "call_ended");
+  };
+  update();
+  ctx.countdown = window.setInterval(update, 1000);
+}
+
+function refreshBox(ctx: Ctx) {
+  const paste = el("textarea", { id: "refresh-paste", rows: "2", autocomplete: "off", spellcheck: "false", placeholder: "Paste a refreshed admission" }) as HTMLTextAreaElement;
+  const btn = el("button", { id: "refresh-apply", type: "button" }, "Refresh admission");
+  btn.addEventListener("click", async () => {
+    const a = ctx.admission;
+    if (!a) return;
+    const raw = readAndClear(paste);
+    let next: { token: string; exp: number; root: string; label: string } | undefined;
+    let sameKey = false;
+    if (raw.startsWith("{")) {
+      if (a.role !== "owner") return status(ctx, "refresh_wrong_key");
+      const r = parseOwnerMint(raw, { nowSec: nowSec(), root: a.root, label: a.label });
+      if (!r.ok) return status(ctx, r.error);
+      next = { token: r.mint.token, exp: r.mint.expires, root: r.mint.root, label: r.mint.label };
+      sameKey = true;
+    } else {
+      const frag = raw.includes("#") ? raw.slice(raw.indexOf("#") + 1) : raw;
+      const r = await admitInvite(frag, crypto.subtle);
+      if (!r.ok) return status(ctx, r.error);
+      // Same call key only if same kid and the derived label context matches; a new kid is a replacement (C4/I1).
+      sameKey = ctx.guest !== undefined && r.credential.kid === ctx.guest.kid && (await sameSecret(r.credential.secret, ctx.guest.secret));
+      next = { token: r.credential.token, exp: r.credential.exp, root: r.credential.root, label: r.credential.label };
+    }
+    const res = a.refresh(next, nowSec(), sameKey);
+    status(ctx, res.ok ? "refresh_ok" : res.error);
+    tickDeadline(ctx);
+  });
+  return el("section", { class: "refresh" }, paste, btn);
+}
+
+/** Compare two non-extractable HKDF handles by deriving a fixed, non-secret probe from each. */
+async function sameSecret(a: CryptoKey, b: CryptoKey) {
+  const probe = async (k: CryptoKey) =>
+    new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: new TextEncoder().encode("mjolnir-call/v1/same-key-probe") }, k, 256));
+  const [x, y] = await Promise.all([probe(a), probe(b)]);
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+}
+
+function leaveButton(ctx: Ctx) {
+  const b = el("button", { id: "leave", type: "button" }, "Leave");
+  b.addEventListener("click", () => void endCall(ctx, "left"));
+  return b;
+}
+
+async function endCall(ctx: Ctx, state: "left" | "call_ended") {
+  if (ctx.countdown) clearInterval(ctx.countdown);
+  ctx.countdown = undefined;
+  await ctx.session?.leave();
+  ctx.owner?.discard();
+  ctx.session = ctx.owner = ctx.ownerMint = ctx.admission = ctx.guest = undefined;
+  for (const t of ctx.root.querySelectorAll<HTMLTextAreaElement>("textarea")) t.value = "";
+  renderHome(ctx, state);
+}
