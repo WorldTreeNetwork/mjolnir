@@ -37,12 +37,21 @@ interface Ctx {
   admission?: Admission;
   guest?: GuestCredential;
   countdown?: number;
+  /** UI attempt authority: bumped on leave/end/replacement; a continuation from an older epoch stops. */
+  epoch: number;
+  ending?: boolean;
+}
+
+/** Capture the context epoch before an await; the returned check is false once the context moved on. */
+function fence(ctx: Ctx): () => boolean {
+  const e = ctx.epoch;
+  return () => ctx.epoch === e && !ctx.ending;
 }
 
 export async function start(root: HTMLElement, startState: StartState) {
   const meta = document.querySelector('meta[name="mjolnir-call-relays"]')?.getAttribute("content");
   const relays = parseRelays(meta);
-  const ctx: Ctx = { root, relays: relays.ok ? relays.relays : [] };
+  const ctx: Ctx = { root, relays: relays.ok ? relays.relays : [], epoch: 0 };
   root.replaceChildren();
   if (!relays.ok) return render(ctx, "relay_config_invalid");
   if (startState.kind === "guest") {
@@ -75,11 +84,13 @@ function renderHome(ctx: Ctx, state: string) {
     renderOwner(ctx, randomId(12), `host-${randomId(6)}`);
   });
   join.addEventListener("click", async () => {
+    const live = fence(ctx);
     let frag = readAndClear(paste);
     const hash = frag.indexOf("#");
     if (hash >= 0) frag = frag.slice(hash + 1);
     const r = await admitInvite(frag, crypto.subtle);
     frag = "";
+    if (!live() || ctx.guest || ctx.owner) return; // context moved on (or a credential is already active)
     if (!r.ok) return status(ctx, r.error);
     ctx.guest = r.credential;
     renderGuest(ctx);
@@ -93,6 +104,7 @@ function renderOwner(ctx: Ctx, room: string, label: string) {
   const paste = el("textarea", { id: "owner-mint-paste", rows: "4", autocomplete: "off", spellcheck: "false", placeholder: "Paste the JSON output" }) as HTMLTextAreaElement;
   const accept = el("button", { id: "owner-mint-accept", type: "button" }, "Use my admission");
   accept.addEventListener("click", () => {
+    if (!ctx.owner) return;
     const r = parseOwnerMint(readAndClear(paste), { nowSec: nowSec(), label, ...(ctx.ownerMint ? { root: ctx.ownerMint.root } : {}) });
     if (!r.ok) return status(ctx, r.error);
     ctx.ownerMint = r.mint;
@@ -122,8 +134,20 @@ function renderOwnerReady(ctx: Ctx) {
   copy.addEventListener("click", () => void navigator.clipboard?.writeText(out.value).catch(() => {}));
   const join = el("button", { id: "join", type: "button" }, "Join call");
   join.addEventListener("click", async () => {
-    const secret = await ctx.owner!.handle();
-    void enterCall(ctx, { secret, kid: ctx.owner!.kid, owner: mint.owner, room: mint.room, label: mint.label, removedLabels: [] });
+    const owner = ctx.owner;
+    if (!owner || ctx.session || join.hasAttribute("disabled")) return;
+    join.setAttribute("disabled", "");
+    const live = fence(ctx);
+    let secret: CryptoKey;
+    try {
+      secret = await owner.handle();
+    } catch {
+      if (live()) status(ctx, "invite_import_failed");
+      join.removeAttribute("disabled");
+      return;
+    }
+    if (!live() || ctx.owner !== owner || ctx.session) return;
+    void enterCall(ctx, { secret, kid: owner.kid, owner: mint.owner, room: mint.room, label: mint.label, removedLabels: [] });
   });
   render(
     ctx,
@@ -147,13 +171,14 @@ function renderGuest(ctx: Ctx) {
   ctx.admission = new Admission("guest", { token: g.token, exp: g.exp, root: g.root, label: g.label });
   if (ctx.admission.ended(nowSec())) return render(ctx, "call_ended", leaveButton(ctx));
   const join = el("button", { id: "join", type: "button" }, "Join call");
-  join.addEventListener("click", () => void enterCall(ctx, { secret: g.secret, kid: g.kid, owner: g.owner, room: g.room, label: g.label, removedLabels: g.removedLabels }));
+  join.addEventListener("click", () => ctx.session || ctx.guest !== g ? undefined : void enterCall(ctx, { secret: g.secret, kid: g.kid, owner: g.owner, room: g.room, label: g.label, removedLabels: g.removedLabels }));
   render(ctx, "guest_ready", el("p", { id: "deadline" }, ""), join, refreshBox(ctx), leaveButton(ctx));
   tickDeadline(ctx);
 }
 
 // ---- in call ----
 async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: string; room: string; label: string; removedLabels: string[] }) {
+  if (ctx.session || ctx.ending || !ctx.admission) return; // one session per context
   const videoState = el("p", { id: "video-state", "data-code": "video_idle" }, text("video_idle"));
   const screenState = el("p", { id: "screen-state", "data-code": "video_idle" }, "");
   const audioState = el("p", { id: "audio-state", "data-code": "audio_idle" }, text("audio_idle"));
@@ -207,7 +232,8 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   retry.addEventListener("click", () => void session.camera(true));
   reconnect.addEventListener("click", () => void session.reconnect());
   tickDeadline(ctx);
-  if (await session.connect()) await session.startPublishing();
+  // The session fences every await itself: a leave or expiry during join releases late results.
+  await session.join();
 }
 
 function tickDeadline(ctx: Ctx) {
@@ -231,6 +257,7 @@ function refreshBox(ctx: Ctx) {
   btn.addEventListener("click", async () => {
     const a = ctx.admission;
     if (!a) return;
+    const live = fence(ctx);
     const raw = readAndClear(paste);
     let next: { token: string; exp: number; root: string; label: string } | undefined;
     let sameKey = false;
@@ -243,11 +270,13 @@ function refreshBox(ctx: Ctx) {
     } else {
       const frag = raw.includes("#") ? raw.slice(raw.indexOf("#") + 1) : raw;
       const r = await admitInvite(frag, crypto.subtle);
+      if (!live() || ctx.admission !== a) return;
       if (!r.ok) return status(ctx, r.error);
       // Same call key only if same kid and the derived label context matches; a new kid is a replacement (C4/I1).
       sameKey = ctx.guest !== undefined && r.credential.kid === ctx.guest.kid && (await sameSecret(r.credential.secret, ctx.guest.secret));
       next = { token: r.credential.token, exp: r.credential.exp, root: r.credential.root, label: r.credential.label };
     }
+    if (!live() || ctx.admission !== a) return;
     const res = a.refresh(next, nowSec(), sameKey);
     status(ctx, res.ok ? "refresh_ok" : res.error);
     tickDeadline(ctx);
@@ -270,11 +299,19 @@ function leaveButton(ctx: Ctx) {
 }
 
 async function endCall(ctx: Ctx, state: "left" | "call_ended") {
+  if (ctx.ending) return; // leave + expiry together end once
+  ctx.ending = true;
+  ctx.epoch += 1; // every pending UI continuation (paste, refresh, owner key import) now stops
   if (ctx.countdown) clearInterval(ctx.countdown);
   ctx.countdown = undefined;
-  await ctx.session?.leave();
+  const session = ctx.session;
   ctx.owner?.discard();
   ctx.session = ctx.owner = ctx.ownerMint = ctx.admission = ctx.guest = undefined;
   for (const t of ctx.root.querySelectorAll<HTMLTextAreaElement>("textarea")) t.value = "";
-  renderHome(ctx, state);
+  try {
+    await session?.leave();
+  } finally {
+    ctx.ending = false;
+    renderHome(ctx, state);
+  }
 }

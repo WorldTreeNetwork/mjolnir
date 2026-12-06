@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The protected call session: relay connection, H.264 publisher behind EncryptBridge, and one
-// DecryptBridge + Watch.Player per remote label (design D1/D2/D4, amendment §1, §3).
-// Loaded only after bootstrap (dynamic import from boot.ts). Reports state through callbacks; it
-// never logs, stores or reports a secret, token or URL.
+// Hang/@moq adapter for the protected call session (design D1/D2/D4, amendment §1, §3).
+//
+// Ordering, attempt authority, reconnect handoff and teardown live in ../call/session.ts (tested
+// in node against these ports). This file only binds those ports to the pinned Hang publish/watch,
+// @moq/net transport and browser media APIs. It never logs, stores or reports a secret, token or URL;
+// logs are the finite codes the core passes to `log`.
 import { Connection, Origin, Path } from "@moq/net";
 import { Credential } from "@moq/e2ee";
 import * as Publish from "@moq/publish";
 import * as Watch from "@moq/watch";
 import { DecryptBridge, EncryptBridge, followConnector, type BridgeEvent } from "../bridge.ts";
 import { InstancePolicy } from "../reader-policy.ts";
-import { Admission } from "../call/admission.ts";
+import type { Admission } from "../call/admission.ts";
 import { contextFor } from "../call/credential.ts";
 import { CALL_VIDEO_CODEC, capabilities, classifyH264 } from "../call/codec-policy.ts";
-import { AudioAvailability, VideoAvailability, captureFailure, type AudioState, type VideoState } from "../call/media-state.ts";
-import { admissionUrl, redact } from "../call/relay-config.ts";
+import type { AudioState, VideoState } from "../call/media-state.ts";
+import { CallSession as Core, type CaptureTrack, type LogCode, type Reader, type Rendition, type SessionPorts, type SessionState } from "../call/session.ts";
 
 const PROFILE = "moq-e2ee-01-wip";
 const enc = new TextEncoder();
+const LOCAL = Path.from("local");
 
 export interface SessionParams {
   secret: CryptoKey;
@@ -30,7 +33,7 @@ export interface SessionParams {
 }
 
 export interface SessionEvents {
-  state(code: string): void;
+  state(code: SessionState): void;
   video(kind: "camera" | "screen", s: VideoState): void;
   audio(s: AudioState): void;
   peers(labels: { label: string; codec?: string; frames: number }[]): void;
@@ -56,267 +59,212 @@ const caps = () =>
     getDisplayMedia: navigator.mediaDevices?.getDisplayMedia?.bind(navigator.mediaDevices),
   });
 
-interface VideoSlot {
-  avail: VideoAvailability;
-  encoder?: Publish.Video.Encoder;
-  capture?: Publish.Video.Capture;
-  track?: MediaStreamTrack;
-  dispose: (() => void)[];
+/** A captured MediaStreamTrack as the core sees it. */
+class Track implements CaptureTrack {
+  readonly media: MediaStreamTrack;
+  constructor(media: MediaStreamTrack) {
+    this.media = media;
+  }
+  stop() {
+    this.media.stop();
+  }
 }
 
-interface Remote {
-  label: string;
-  dec: DecryptBridge;
-  player: Watch.Player;
-  canvas: HTMLCanvasElement;
-  frames: number;
-  codec?: string;
-}
+const LOG_TEXT: Record<LogCode, string> = {
+  relay_connect_failed: "call: relay connect failed",
+  reader_failed: "call: remote reader failed",
+  publish_failed: "call: publish setup failed",
+  rendition_failed: "call: media encoder setup failed",
+};
 
 export class CallSession {
-  readonly #p: SessionParams;
-  readonly #ev: SessionEvents;
-  #session: { close(): void; closed: PromiseLike<unknown> } | undefined;
-  #relayOut = new Origin.Producer(); // what we publish (EncryptBridge writes here only)
-  #relayIn = new Origin.Producer(); // what we consume (announcements + remote media)
-  #local = new Origin.Producer(); // plaintext, never attached to a session
-  #mirror = new Origin.Producer(); // decrypted remote media, never attached to a session
-  #broadcast?: Publish.Broadcast;
-  #bridge?: EncryptBridge;
-  #camera: VideoSlot;
-  #screen: VideoSlot;
-  #audio = new AudioAvailability((s) => this.#ev.audio(s));
-  #audioAttempt = 0;
-  #audioTrack?: MediaStreamTrack;
-  #audioEncoder?: Publish.Audio.Encoder;
-  #remotes = new Map<string, Remote>();
-  #closed = false;
-  #timers: number[] = [];
+  readonly #core: Core<Origin.Producer>;
 
   constructor(p: SessionParams, ev: SessionEvents) {
-    this.#p = p;
-    this.#ev = ev;
-    const timers = { set: (fn: () => void, ms: number) => setTimeout(fn, ms), clear: (h: unknown) => clearTimeout(h as number) };
-    this.#camera = { avail: new VideoAvailability(timers, (s) => ev.video("camera", s)), dispose: [] };
-    this.#screen = { avail: new VideoAvailability(timers, (s) => ev.video("screen", s)), dispose: [] };
     // Hosted, same-origin worklets/workers from the versioned directory this chunk was loaded from.
     const base = new URL("./", import.meta.url);
     Publish.assets(base);
     Watch.assets(base);
-  }
 
-  #credential(label: string) {
-    return new Credential({ context: enc.encode(contextFor(this.#p.owner, this.#p.room, label)), kid: this.#p.kid, secret: this.#p.secret });
-  }
+    const credential = (label: string) => new Credential({ context: enc.encode(contextFor(p.owner, p.room, label)), kid: p.kid, secret: p.secret });
+    const relayOut = new Origin.Producer(); // what we publish (EncryptBridge writes here only)
+    const local = new Origin.Producer(); // plaintext, never attached to a session
+    const mirror = new Origin.Producer(); // decrypted remote media, never attached to a session
+    let broadcast: Publish.Broadcast | undefined;
+    const remotes = new Map<string, { label: string; frames: number; codec?: string }>();
+    const reportPeers = () => ev.peers([...remotes.values()].map((x) => ({ label: x.label, codec: x.codec, frames: x.frames })));
 
-  async connect(): Promise<boolean> {
-    const c = caps();
-    if (!c.transport) {
-      this.#ev.state("transport_api_missing");
-      return false;
-    }
-    this.#ev.state("connecting");
-    for (const relay of this.#p.relays) {
-      try {
-        const s = await Connection.connect({
-          url: new URL(admissionUrl(relay, this.#p.admission.token)),
+    const ports: SessionPorts<Origin.Producer> = {
+      caps,
+      timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as number) },
+      newInput: () => new Origin.Producer(),
+      closeInput: (input) => input.close(),
+      dial: async (url, input) =>
+        (await Connection.connect({
+          url: new URL(url),
           websocket: { enabled: false },
-          publish: this.#relayOut.consume(),
-          consume: this.#relayIn,
-        } as never);
-        this.#session = s as never;
-        void (s as unknown as { closed: PromiseLike<unknown> }).closed.then(() => {
-          if (!this.#closed) this.#ev.state("reconnect_failed");
-        });
-        this.#ev.state("connected");
-        void this.#feed(this.#relayIn);
-        return true;
-      } catch (e) {
-        // Bounded, redacted: never the URL (it carries the admission token) or the error object.
-        console.warn(`call: relay connect failed: ${redact(String((e as Error)?.name ?? "error"))}`);
-      }
-    }
-    this.#ev.state("reconnect_failed");
-    return false;
-  }
-
-  /** Reconnect with the CURRENT admission token (a refresh paste only changes that token). */
-  async reconnect(): Promise<boolean> {
-    const old = this.#session;
-    const next = new Origin.Producer();
-    this.#relayIn = next;
-    const ok = await this.connect();
-    old?.close();
-    return ok;
-  }
-
-  async startPublishing() {
-    const opaque = String(await this.#credential(this.#p.label).path("call"));
-    const generation = this.#credential(this.#p.label).produce();
-    const LOCAL = Path.from("local");
-    this.#broadcast = new Publish.Broadcast({ origin: this.#local, enabled: true, name: LOCAL, stats: false, echoPath: undefined } as never);
-    this.#bridge = new EncryptBridge({
-      local: this.#local,
-      localPath: LOCAL,
-      relay: this.#relayOut,
-      path: Path.from(`${this.#p.label}/${opaque}/${generation.epoch}`),
-      generation,
-      report: (e: BridgeEvent) => {
-        if (e.kind === "track_failed") this.#ev.state("publish_track_failed");
+          publish: relayOut.consume(),
+          consume: input,
+        } as never)) as never,
+      announcements: (input) => {
+        const ann = input.announced();
+        return {
+          next: () => ann.next(),
+          synced: () => ann.synced.peek(),
+          onSynced: (fn) => ann.synced.subscribe(() => fn()),
+          close: () => (ann as unknown as { close?: () => void }).close?.(),
+        };
       },
-    });
-    await this.#bridge.start();
-    await Promise.all([this.camera(true), this.microphone(true)]);
-  }
+      reader: async (label, input): Promise<Reader> => {
+        const cred = credential(label);
+        const opaque = String(await cred.path("call"));
+        const mirrorPath = Path.from(`mirror/${label}`);
+        const dec = new DecryptBridge({
+          policy: new InstancePolicy({ profile: PROFILE, kid: p.kid, label, opaque }),
+          credential: cred,
+          // Follows the CURRENT connection's input, so a reconnect resubscribes on the new one.
+          connect: (epoch, signal) => {
+            const i = input();
+            return i ? followConnector(i, (e) => Path.from(`${label}/${opaque}/${e}`))(epoch, signal) : Promise.resolve(undefined);
+          },
+          local: mirror,
+          localPath: mirrorPath,
+          report: (_e: BridgeEvent) => {},
+        });
+        const canvas = document.createElement("canvas");
+        canvas.dataset.label = label;
+        const player = new Watch.Player({ origin: mirror, name: mirrorPath, video: { canvas, backend: "2d" }, audio: { muted: false, volume: 1 } } as never);
+        const r = { label, frames: 0, codec: undefined as string | undefined };
+        remotes.set(label, r);
+        ev.remoteCanvas(label, canvas);
+        const tick = window.setInterval(() => {
+          r.frames = (player as never as { video: { out: { stats: { peek(): { frameCount?: number } | undefined } } } }).video.out.stats.peek()?.frameCount ?? 0;
+          const cat = (player as never as { broadcast?: { out?: { catalog?: { peek(): unknown } } } }).broadcast?.out?.catalog?.peek?.() as
+            | { video?: { renditions?: Record<string, { codec?: string }> } }
+            | undefined;
+          r.codec = Object.values(cat?.video?.renditions ?? {})[0]?.codec;
+          reportPeers();
+        }, 500);
+        return {
+          announce: (path) => void dec.announce(path),
+          withdraw: (path) => dec.withdraw(path),
+          reconcile: (active) => void dec.reconcile(active),
+          close: async () => {
+            clearInterval(tick);
+            remotes.delete(label);
+            (player as unknown as { close?: () => void }).close?.();
+            ev.remoteCanvas(label, undefined);
+            return dec.close();
+          },
+        };
+      },
+      publisher: async () => {
+        const own = credential(p.label);
+        const opaque = String(await own.path("call"));
+        const generation = credential(p.label).produce();
+        const b = new Publish.Broadcast({ origin: local, enabled: true, name: LOCAL, stats: false, echoPath: undefined } as never);
+        const bridge = new EncryptBridge({
+          local,
+          localPath: LOCAL,
+          relay: relayOut,
+          path: Path.from(`${p.label}/${opaque}/${generation.epoch}`),
+          generation,
+          report: (e: BridgeEvent) => {
+            if (e.kind === "track_failed") ev.state("publish_failed");
+          },
+        });
+        try {
+          await bridge.start();
+        } catch (e) {
+          (b as unknown as { close?: () => void }).close?.();
+          throw e;
+        }
+        broadcast = b;
+        return {
+          retire: async () => {
+            broadcast = undefined;
+            const ok = await bridge.retire().catch(() => false);
+            (b as unknown as { close?: () => void }).close?.();
+            return ok;
+          },
+        };
+      },
+      acquire: async (kind) => {
+        const md = navigator.mediaDevices;
+        const stream =
+          kind === "camera"
+            ? await md.getUserMedia({ video: true, audio: false })
+            : kind === "screen"
+              ? await md.getDisplayMedia({ video: true, audio: false })
+              : await md.getUserMedia({ audio: true, video: false });
+        const tracks = kind === "microphone" ? stream.getAudioTracks() : stream.getVideoTracks();
+        for (const extra of tracks.slice(1)) extra.stop();
+        if (!tracks[0]) throw Object.assign(new Error("no track"), { name: "NotFoundError" });
+        return new Track(tracks[0]);
+      },
+      video: (kind, track): Rendition => {
+        if (!broadcast) throw new Error("no broadcast");
+        const capture = new Publish.Video.Capture({ source: (track as Track).media } as never);
+        const encoder = h264Encoder(kind === "camera" ? "video" : "screen", broadcast, capture, true);
+        return {
+          onCatalog: (fn) => encoder.out.catalog.subscribe((cat) => fn((cat as { codec?: string } | undefined)?.codec)),
+          onError: (fn) => encoder.out.error.subscribe((err) => (err ? fn() : undefined)),
+          close: () => {
+            encoder.close?.();
+            capture.close?.();
+          },
+        };
+      },
+      audio: (track): Rendition => {
+        if (!broadcast) throw new Error("no broadcast");
+        const capture = new Publish.Audio.Capture({ source: (track as Track).media } as never);
+        const encoder = new Publish.Audio.Encoder("audio", { broadcast, capture, enabled: true } as never);
+        return {
+          onCatalog: (fn) => encoder.out?.catalog?.subscribe?.((cat: unknown) => fn(cat ? "audio" : undefined)) ?? (() => {}),
+          onError: () => () => {},
+          close: () => {
+            encoder.close?.();
+            capture.close?.();
+          },
+        };
+      },
+      classify: (track) => {
+        const s = (track as Track).media.getSettings();
+        return classifyH264(g.VideoEncoder ? (cfg) => (g.VideoEncoder as typeof VideoEncoder).isConfigSupported(cfg as never) : undefined, {
+          width: 16 * Math.max(1, Math.floor((s.width ?? 640) / 16)),
+          height: 16 * Math.max(1, Math.floor((s.height ?? 480) / 16)),
+          framerate: s.frameRate ?? 30,
+        });
+      },
+      log: (code) => console.warn(LOG_TEXT[code]),
+    };
 
-  // ---- video (camera / screen): independent capture, explicit-evidence states ----
-  async #startVideo(slot: VideoSlot, name: string, acquire: () => Promise<MediaStream>) {
-    // No rendition without the encrypted broadcast: a catalog with nowhere to publish is not "live".
-    if (!this.#broadcast || this.#closed) return;
-    const attempt = slot.avail.newAttempt();
-    slot.avail.conditions(attempt, { enabled: true });
-    const c = caps();
-    if (!c.videoPublish) return slot.avail.failed(attempt, "api_missing");
-    let track: MediaStreamTrack;
-    try {
-      track = (await acquire()).getVideoTracks()[0];
-      if (!track) throw Object.assign(new Error("no track"), { name: "NotFoundError" });
-    } catch (e) {
-      const f = captureFailure(e);
-      return slot.avail.failed(attempt, f === "api_missing" ? "api_missing" : f);
-    }
-    if (attempt !== slot.avail.attempt) return track.stop();
-    slot.track = track;
-    slot.capture = new Publish.Video.Capture({ source: track } as never);
-    slot.encoder = h264Encoder(name, this.#broadcast!, slot.capture, true);
-    const enc = slot.encoder;
-    slot.dispose.push(
-      enc.out.catalog.subscribe((cat) => {
-        const codec = (cat as { codec?: string } | undefined)?.codec;
-        if (codec) slot.avail.emitted(attempt, codec);
-      }),
-      enc.out.error.subscribe((err) => {
-        if (err) slot.avail.failed(attempt, "encoder_error");
-      }),
+    this.#core = new Core(
+      { label: p.label, removedLabels: p.removedLabels, relays: p.relays, token: () => p.admission.token },
+      { state: ev.state, video: ev.video, audio: ev.audio },
+      ports,
     );
-    // Demand: the EncryptBridge is this rendition's consumer once started; capture is ready now.
-    slot.avail.conditions(attempt, { captureReady: true, demand: this.#bridge !== undefined });
-    // Explicit capability evidence, in parallel with Hang's own probes (never from a timer).
-    const s = track.getSettings();
-    const verdict = await classifyH264(g.VideoEncoder ? (cfg) => (g.VideoEncoder as typeof VideoEncoder).isConfigSupported(cfg as never) : undefined, {
-      width: 16 * Math.max(1, Math.floor((s.width ?? 640) / 16)),
-      height: 16 * Math.max(1, Math.floor((s.height ?? 480) / 16)),
-      framerate: s.frameRate ?? 30,
-    });
-    if (verdict === "unsupported") slot.avail.failed(attempt, "codec_unsupported");
   }
 
-  #stopVideo(slot: VideoSlot, why: "mute" | "replace" | "leave") {
-    slot.avail.fence(why);
-    for (const d of slot.dispose.splice(0)) d();
-    slot.encoder?.close?.();
-    slot.capture?.close?.();
-    slot.track?.stop();
-    slot.encoder = slot.capture = slot.track = undefined;
+  get closed() {
+    return this.#core.closed;
   }
-
-  async camera(on: boolean) {
-    this.#stopVideo(this.#camera, on ? "replace" : "mute");
-    if (on) await this.#startVideo(this.#camera, "video", () => navigator.mediaDevices.getUserMedia({ video: true, audio: false }));
+  join() {
+    return this.#core.join();
   }
-
-  async screen(on: boolean) {
-    this.#stopVideo(this.#screen, on ? "replace" : "mute");
-    if (on) await this.#startVideo(this.#screen, "screen", () => navigator.mediaDevices.getDisplayMedia({ video: true, audio: false }));
+  reconnect() {
+    return this.#core.reconnect();
   }
-
-  // ---- audio: its own capture and capability gate, before any audio path is constructed ----
-  async microphone(on: boolean) {
-    this.#audioEncoder?.close?.();
-    this.#audioTrack?.stop();
-    this.#audioEncoder = this.#audioTrack = undefined;
-    if (!on) return this.#audio.fence("mute");
-    if (!this.#broadcast || this.#closed) return;
-    const attempt = (this.#audioAttempt = this.#audio.newAttempt());
-    if (!caps().audioPublish) return this.#audio.failed(attempt, "api_missing");
-    try {
-      this.#audioTrack = (await navigator.mediaDevices.getUserMedia({ audio: true, video: false })).getAudioTracks()[0];
-      if (!this.#audioTrack) throw Object.assign(new Error("no track"), { name: "NotFoundError" });
-    } catch (e) {
-      return this.#audio.failed(attempt, captureFailure(e));
-    }
-    const capture = new Publish.Audio.Capture({ source: this.#audioTrack } as never);
-    this.#audioEncoder = new Publish.Audio.Encoder("audio", { broadcast: this.#broadcast, capture, enabled: true } as never);
-    this.#audioEncoder.out?.catalog?.subscribe?.((cat: unknown) => {
-      if (cat) this.#audio.live(attempt);
-    });
+  camera(on: boolean) {
+    return this.#core.camera(on);
   }
-
-  // ---- remote labels ----
-  async #feed(origin: Origin.Producer) {
-    const ann = origin.announced();
-    for (let ev = await ann.next(); ev && !this.#closed; ev = await ann.next()) {
-      const parts = String(ev.prefix).split("/");
-      if (parts.length !== 3) continue;
-      const [label] = parts;
-      if (label === this.#p.label || this.#p.removedLabels.includes(label)) continue;
-      const remote = await this.#remote(label);
-      if (ev.kind === "present" || ev.kind === "available") remote.dec.announce(String(ev.prefix));
-      else remote.dec.withdraw(String(ev.prefix));
-    }
+  screen(on: boolean) {
+    return this.#core.screen(on);
   }
-
-  async #remote(label: string): Promise<Remote> {
-    const have = this.#remotes.get(label);
-    if (have) return have;
-    const credential = this.#credential(label);
-    const opaque = String(await credential.path("call"));
-    const mirror = Path.from(`mirror/${label}`);
-    const dec = new DecryptBridge({
-      policy: new InstancePolicy({ profile: PROFILE, kid: this.#p.kid, label, opaque }),
-      credential,
-      connect: (epoch, signal) => followConnector(this.#relayIn, (e) => Path.from(`${label}/${opaque}/${e}`))(epoch, signal),
-      local: this.#mirror,
-      localPath: mirror,
-      report: () => {},
-    });
-    const canvas = document.createElement("canvas");
-    canvas.dataset.label = label;
-    const player = new Watch.Player({ origin: this.#mirror, name: mirror, video: { canvas, backend: "2d" }, audio: { muted: false, volume: 1 } } as never);
-    const r: Remote = { label, dec, player, canvas, frames: 0 };
-    this.#remotes.set(label, r);
-    this.#ev.remoteCanvas(label, canvas);
-    const tick = window.setInterval(() => {
-      r.frames = (player as never as { video: { out: { stats: { peek(): { frameCount?: number } | undefined } } } }).video.out.stats.peek()?.frameCount ?? 0;
-      const cat = (player as never as { broadcast?: { out?: { catalog?: { peek(): unknown } } } }).broadcast?.out?.catalog?.peek?.() as
-        | { video?: { renditions?: Record<string, { codec?: string }> } }
-        | undefined;
-      r.codec = Object.values(cat?.video?.renditions ?? {})[0]?.codec;
-      this.#ev.peers([...this.#remotes.values()].map((x) => ({ label: x.label, codec: x.codec, frames: x.frames })));
-    }, 500);
-    this.#timers.push(tick);
-    return r;
+  microphone(on: boolean) {
+    return this.#core.microphone(on);
   }
-
-  /** Leave: stop media, close bridges and session, drop references. Never reused after. */
-  async leave() {
-    if (this.#closed) return;
-    this.#closed = true;
-    for (const t of this.#timers.splice(0)) clearInterval(t);
-    this.#stopVideo(this.#camera, "leave");
-    this.#stopVideo(this.#screen, "leave");
-    this.#audioEncoder?.close?.();
-    this.#audioTrack?.stop();
-    this.#audio.fence("leave");
-    for (const r of this.#remotes.values()) {
-      r.player.close?.();
-      await r.dec.close().catch(() => false);
-      this.#ev.remoteCanvas(r.label, undefined);
-    }
-    this.#remotes.clear();
-    await this.#bridge?.retire().catch(() => false);
-    this.#broadcast?.close?.();
-    this.#session?.close();
-    this.#session = undefined;
+  leave() {
+    return this.#core.leave();
   }
 }

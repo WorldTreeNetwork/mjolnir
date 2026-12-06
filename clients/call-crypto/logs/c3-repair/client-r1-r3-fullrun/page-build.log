@@ -1,0 +1,43 @@
+✖ §4: the release check accepts the real build (closed, pinned, current sources) (57.054666ms)
+✔ §4: no libav, polyfill, wasm, WebAssembly or blob-worker in any served asset or in the package graph (7.72175ms)
+✔ §4/§5: the entry chunk has no static imports; the app is one dynamic import (nothing runs before bootstrap) (1.5695ms)
+✔ §4: every chunk, worker and worklet reference resolves to a manifested file (3.187792ms)
+✔ control: an unmanifested extra file fails the release check (28.715125ms)
+✔ control: one tampered byte fails the release check and the loader (27.917584ms)
+✔ control: a symlinked asset fails the release check (27.303292ms)
+✔ control: stale sources fail the release check (27.263ms)
+✔ control: an unsafe header policy is refused (0.345083ms)
+✔ control: finalize refuses a libav/polyfill/wasm graph member and a WebAssembly text (154.733167ms)
+✔ §2/§4: built-asset server: /call and /call/ serve the same shell, no redirect, exact policy headers (59.656917ms)
+✔ §4: built-asset server: every manifested asset is served with its MIME type and immutable caching (69.775958ms)
+✔ §2: built-asset server denies other paths, methods, queries, upgrades and encoded variants (59.173125ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 12
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 582.953666
+
+✖ failing tests:
+
+test at page/build.test.mjs:43:1
+✖ §4: the release check accepts the real build (closed, pinned, current sources) (57.054666ms)
+  AssertionError [ERR_ASSERTION]: check-page: STALE page: built from sources 93acb460f0b3924264ea16ff86183314e239c19af14d11813b3cb02318e5c2a5, current 37900b6c4609e84fb3c1484bfbaa10d3ddf4204a0d36f342076518b08c1d1e68; rebuild with scripts/build-page.sh
+  
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/page/build.test.mjs:45:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.start (node:internal/test_runner/test:1242:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

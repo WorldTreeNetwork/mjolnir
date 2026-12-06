@@ -1,0 +1,6 @@
+REPRO late connection after leave: connected emitted, late transport close count=0
+(node:99053) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+REPRO microphone capture after leave: audio encoder constructed, late track stop count=0
+REPRO successful reconnect: closing old transport emits reconnect_failed while replacement remains open
+REPRO missing AudioDecoder: audioPublish gate=true (required all-audio capability gate absent)
