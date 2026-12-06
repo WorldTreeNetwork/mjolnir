@@ -1,5 +1,7 @@
 # Tasks
 
+- [ ] ASK: spike H3 inconclusive — re-steer the 250 ms readiness target (median or tail percentile) before act. See [cold-boot measurements](evidence/h3/results.md).
+
 - [x] Host TAP checkout, fallback and refill: shipped in `ed251339`; host-only timings in [evidence/host-tap.md](evidence/host-tap.md).
 
 - [x] Measure H1 and H2 on local KVM. See [guest boot evidence](evidence/guest-boot/results.md).

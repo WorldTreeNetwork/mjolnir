@@ -260,9 +260,10 @@ version list is edited by hand. Apps choose a version with `runtime`.
 
 [Guest boot evidence](evidence/guest-boot/results.md) records the transport decision and timings. Every boot must reconstruct the environment from protected host escrow, including after controller restart. The vsock transport applies to deploy, target and direct spawn.
 
-## Unverified hypotheses
+## H3 readiness decision
 
-- **H3, end-to-end.** A Mjolnir deploy of `examples/deploy-hello` on this guest is
-  ready (TCP connect succeeds) in under 250 ms from the hypervisor's start.
-  Confidence: medium. Verification: timestamps in deploy progress on the acceptance
-  run.
+- Spike: H3 integrated deploy readiness below 250 ms — inconclusive
+
+The [reference service hardware run](evidence/h3/results.md) reached the target
+on 24 of 30 cold-TAP launches. The integrated deploy acceptance remains open.
+Specify the required percentile and whether slower boots block integration.
