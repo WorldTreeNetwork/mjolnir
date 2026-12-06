@@ -1,0 +1,132 @@
+FIXTURE c2-gate
+archive files 238 mismatches [] manifest ff99f43c5445cc36548c45de96f81ce108e9b5655124744652f3460354465ed6
+materialized source deltas [["./openspec/changes/add-call-e2ee/spikes/rust/Cargo.toml", "f27ebfebe4d5fa92570fe5d59f7fda0035202955f6d626bf47b8861992ea670b"]]
+LOG carry.log ea9b56150e288d1ab66d89050d2780603fb3d46de128b3eccf2ab74b38eb5088
+LOG check-harness.log 85774cc93af36a9eb4960e88375a8feef0b53751bce78485a39ac826ad4804d6
+LOG check-spike.attempt1-cargo-panic.log 7f425f933d8e1ebb6feb9390e2535e3556a5c99698475db386d38c449bc7e727
+LOG check-spike.log 2d2f140f5cead835c1af85d113584f3041d6a180fea2a2583a3f95010caa24e7
+LOG spike-fetch.log 3ae8a800b24fac597d482c1eaea8cd850324e6030f104f8df6395c4416f1ae86
+carry consumed blobs/modes 5094 mismatches []
+carry untracked 
+vector JSON b3327368cd46a16aa23967b0290963cd6eaafc3715d29c96d7665839e1399f6f carry lock be7123248a307771e42b31bb5f2eab2d5171c1083ceae3747eb192440b4b2a05
+FIXTURE c2-gate2
+archive files 284 mismatches [] manifest 7a82a95a4473323c4343d95a8eb8a7ea37744f698f669f1f776b0978877007f7
+materialized source deltas [["./clients/call-crypto/browser/drive.mjs", "a35b69cb2845a949b48df4b55fc687eef931735019f3d2fc31bcc110de391329"], ["./clients/call-crypto/browser/main.ts", "ac2b7a1828b996e16c7627352f10b040ca9a983ebcdd7f8414813cf7736ebb54"], ["./openspec/changes/add-call-e2ee/spikes/complete/common.rs", "bebad680a99de333a8418e85a18f116320d947295a7dc8bd8ff98445166fa861"], ["./openspec/changes/add-call-e2ee/spikes/rust/tests/complete_cross.rs", "3038ed1edfed1107500013f9b55c612b9023559ead612b8a912cb27275367f57"]]
+LOG build-cross.log b4415e323652b915eb5f27ccbf62f86e170a44165af337c8341dd4938cb7fc03
+LOG build-cross2.log 92a406c2f726894861f31ed8758cb6f963b037f14e21260c384bb3b42b47dd85
+LOG build-harness.log 64c4c3abca3efaf5280cc0ae0f469db996957d9dcfe44a6042c30b388b58b193
+LOG carry.log ea9b56150e288d1ab66d89050d2780603fb3d46de128b3eccf2ab74b38eb5088
+LOG chromium.attempt1-vite-shim-hang.log c5b365b78926bd8d1228605241ebacd4db0251b3c8f7bbda7a51be37c1d7dba4
+LOG chromium.log cc076f315dffa9e878b46cbb3fa6580845197d995539adde3fe11695264569e6
+LOG i2.attempt1-cross.log eb366883d19f0a8500f7a1c37ee4bdd0d9dcf4173c13569124f692fa95bbfccd
+LOG i2.attempt1-iroh-discovery.log f5a4d8ad61c0df8cdec00715082d681565926f6f3da6e7e842a5bb3f67a2f77c
+LOG i2.attempt2-firefox-dial.log c06c83f568d6eaf7461e28ae404f517ebbe2b30b42232bae457c39d84d636ea3
+LOG i2.attempt3-firefox-no-webtransport.log eda6d050bbf8423945b3abd2600c4c18097b80ddd8eea230c045aa47886f6491
+LOG i2.attempt4-firefox-no-webtransport-prefs.log 029b14bbec7ff7185b03647eb88cc1bf5ebfb1ca40d885a41be7ee0e4b063afa
+LOG vectors-rust.attempt1-not-member.log a0bc1477707434c95929f74f758ce6bc796b078d0447678980b3785611ad103c
+LOG vectors-rust.log 5efedd93638a73719f70212814950f84c72a24110eeead6f101bb5baa1bf8c57
+carry consumed blobs/modes 5094 mismatches []
+carry untracked 
+vector JSON b3327368cd46a16aa23967b0290963cd6eaafc3715d29c96d7665839e1399f6f carry lock be7123248a307771e42b31bb5f2eab2d5171c1083ceae3747eb192440b4b2a05
+BINARY harness a13cb7141a36a4e9d710bf34bb39a7b131fd958702225bf812fb36de937c9d15
+BINARY complete_cross dc648192d6a14bcf504a74a055496ddcba97a6e966287e1c8a6b45b19a07a01a
+CERT notBefore=Dec  1 00:00:00 2026 GMT
+notAfter=Dec 14 00:00:00 2026 GMT
+X509v3 Subject Alternative Name: 
+    DNS:localhost, IP Address:127.0.0.1
+sha256 Fingerprint=95:DC:FC:07:44:97:63:37:12:B5:FA:38:20:3C:AB:31:2F:4E:3E:FA:01:82:24:68:12:13:80:EA:80:23:AE:F3
+
+CERT DER SHA256 95dcfc074497633712b5fa38203cab312f4e3efa01822468121380ea8023aef3
+CERT KEY Public Key Algorithm: id-ecPublicKey
+ASN1 OID: prime256v1
+I2 native result wapVXX {"runId":"451089a5ea3b4e8333c8dd4c98b74bfe","error":"no alice announcement"}
+CROSS LOG wapVXX 
+running 1 test
+native publish: listed catalog.json timescale Some(Timescale::MILLI)
+cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a2385c-dcfe-75ec-923a-c5eaa766b04d
+native publish: listed catalog timescale Some(Timescale::MILLI)
+
+thread 'tokio-rt-worker' (1116824) panicked at tests/../../complete/native.rs:44:58:
+called `Result::unwrap()` on an `Err` value: Reuse
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+cross: NATIVE READS BROWSER {"runId":"451089a5ea3b4e8333c8dd4c98b74bfe","error":"no alice announcement"}
+test cross ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 2.58s
+
+
+I2 native result mVTzQx absent
+CROSS LOG mVTzQx 
+running 1 test
+cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a2385e-13f6-7363-a74f-1009ef1d823b
+native publish: listed catalog.json timescale Some(Timescale::MILLI)
+native publish: listed catalog timescale Some(Timescale::MILLI)
+
+thread 'tokio-rt-worker' (1118986) panicked at tests/../../complete/native.rs:44:58:
+called `Result::unwrap()` on an `Err` value: Reuse
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test cross ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 4.12s
+
+
+I2 native result vSy7yk {"runId":"2a20dc7aedd96e5873d9cd1a80a32da4","error":"no alice announcement"}
+CROSS LOG vSy7yk 
+running 1 test
+native publish: listed catalog.json timescale Some(Timescale::MILLI)
+cross: native publishing at nat/XOmhHxYKfmIzYEf5tc-oEw/01a2385e-c7fa-752f-a3da-241a42ce0d64
+native publish: listed catalog timescale Some(Timescale::MILLI)
+native publish: listed opus timescale Some(Timescale::MICRO)
+
+thread 'tokio-rt-worker' (1120467) panicked at tests/../../complete/native.rs:44:58:
+called `Result::unwrap()` on an `Err` value: Reuse
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+cross: NATIVE READS BROWSER {"runId":"2a20dc7aedd96e5873d9cd1a80a32da4","error":"no alice announcement"}
+test cross ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 2.37s
+
+
+FIREFOX ; This file is not used. If you modify it and want the application to use
+; your modifications, move it under the browser/ subdirectory and start with
+; the "-app /path/to/browser/application.ini" argument.
+[App]
+Vendor=Mozilla
+Name=Firefox
+RemotingName=firefox-default
+CodeName=Nightly
+Version=148.0.2
+BuildID=20260313152639
+ID={ec8030f7-c20a-464f-9b0e-13a3a9e97384}
+
+
+PLAYWRIGHT /home/dorje/work/WorldTree/Dreamball/node_modules/playwright/package.json 1.59.1
+PLAYWRIGHT /tmp/mjolnir-hang-pw/node_modules/playwright/package.json 1.49.1
+
+LOCAL/GIT AUDIT: gate 238/238 against 90f046d0; run 284/284 against cea7541d; four patches against 544e0382; closure lock/manifest hashes against cea7541d; 18 local/host log hashes agree.
+PIN/JS AUDIT: upstream 4a6f522 draft JSON and JS archive JSON both b3327368cd46a16aa23967b0290963cd6eaafc3715d29c96d7665839e1399f6f; 1028 JS archive blobs match pin.
+FIREFOX registry: Playwright 1.59.1 playwright-core/browsers.json: firefox revision 1511, browserVersion 148.0.2.
+RESULT {"mode":"control","versions":"default","browser":"158.0.8127.107","trust":"serverCertificateHashes (normal pinned trust)","steps":{"published":{"path":"alice/plain","physicalNamesContainSemantic":true},"controlScan":{"frames":480,"hits":{"E2EE-TEST-DISPLAY-ALICE-57":1,"timescale":1,"\"video\"":1,"\"audio\"":1,"displayName":1,"DATA-MARKER":31}},"controlInfo":{"data:info":{"timescale":1000},"audio:info":{"timescale":1000000},"video:info":{"timescale":1000000},"catalog.json:info":{"timescale":1000}}},"network":{"requests":607,"contentKeyLeaks":0},"ok":true}
+RESULT {"mode":"product","versions":"default","browser":"158.0.8127.107","trust":"serverCertificateHashes (normal pinned trust)","steps":{"published":{"path":"alice/<opaque>/01a23859-6e6d-7250-b4bb-ef0094bed80a","physicalNamesContainSemantic":false},"session":["connected webtransport moq-lite-06"],"join":{"ok":true,"uniqueFrames":42,"samples":122880,"rms":0.6205227550934017,"peak":1.0246975421905518,"peakHz":439.453125,"decodedVideo":135,"videoError":""},"lateAudio":{"manifestWithoutAudioFirst":true,"laterWithAudio":true},"metadata":{"differences":[{"kind":"metadata_difference","track":"data","fields":["timescale"]}],"dataWindow":"0"},"refresh":{"appliedIn3s":3},"reconnect":{"ok":true,"uniqueFrames":74,"samples":385024,"rms":0.6740064379193211,"peak":1.0246975421905518,"peakHz":439.453125,"decodedVideo":225,"videoError":"","acceptedEpochs":2,"sameEpoch":true,"eventsSinceJoin":["accepted","metadata_difference:data","instance_ended","accepted"],"sessions":["connected webtransport moq-lite-06","connected webtransport moq-lite-06"],"trackFailures":0,"additionalCharges":0},"tap":{"frames":303,"hits":{},"info":{"data:info":{"timescale":1000},"audio:info":{"timescale":1000000},"video:info":{"timescale":1000000},"catalog.json:info":{"timescale":1000},"bridge.tracks:info":{"timescale":1000}},"errors":{"audio":"Stream: remote error: 52"},"announced":["present alice/<opaque>/01a23859-6e6d-7250-b4bb-ef0094bed80a"]},"retire":{"settled":true,"instanceEnded":true,"framesAfter":0,"pubEvents":[]},"readerEventKinds":["accepted","manifest_applied","metadata_difference","frame_refused","instance_ended"]},"network":{"requests":911,"contentKeyLeaks":0},"ok":true}
+relay exit 0
+vite exit 143
+runs exit 0; evidence in /tmp/mjC2-run.0QOVjG
+
+check-harness
+rc=0
+2026-12-02T11:45:55Z
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 33.10s
+
+check-spike
+rc=0
+2026-12-02T11:47:37Z
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 33.11s
+
+Rust result: test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+Prior JS receipt:
+ (staged: verified node_modules + git show 4a6f522:drafts/moq-e2ee-01-wip.json sha256 b3327368...)
+ 7 pass
+ 0 fail
+ 182 expect() calls
+tsc 6.0.3 strict clients/call-crypto/*.ts: 0
