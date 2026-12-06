@@ -1,16 +1,14 @@
 # WorldTree Edge and the public Iroh relay
 
 The public gateway is `edge.worldtree.network`. It serves the Iroh relay on
-TCP 443 and Iroh QUIC address discovery on UDP 7842. The published relay hostname
-`iroh-relay.worldtree.network` reaches the same services and uses the same
-admission and traffic limits.
+TCP 443 and Iroh QUIC address discovery on UDP 7842.
 
 ## Public client contract
 
 | Service | Endpoint |
 |---|---|
-| Rendezvous and encrypted packet forwarding | `https://edge.worldtree.network` or `https://iroh-relay.worldtree.network`, TCP 443 |
-| QUIC address discovery (QAD) | Either hostname, UDP **7842**, with a publicly trusted certificate for the selected name |
+| Rendezvous and encrypted packet forwarding | `https://edge.worldtree.network`, TCP 443 |
+| QUIC address discovery (QAD) | `edge.worldtree.network`, UDP **7842**, with a publicly trusted certificate for that name |
 | Admission | Any Ed25519 endpoint key that completes the native iroh challenge. No enrollment, shared token or allowlist. |
 
 Treat the hostname, discovery port and admission rule as public API. Announce
@@ -42,7 +40,7 @@ clients can use the WebSocket path from arbitrary web origins. The
 gateway forwards the upgrade and relay subprotocol. An unrelated Origin
 was tested through public TLS and received the signed-challenge frame.
 
-Iroh 1.0.0 and 1.5.0 each discovered a public IPv4 mapping and transferred six 1 MiB messages through each hostname. Migration to a direct path between independent NATs is tracked in `mjolnir-kp7m`. A successful HTTPS ping checks only the TCP path.
+Iroh 1.0.0 and 1.5.0 each discovered a public IPv4 mapping and transferred six 1 MiB messages through this hostname. Migration to a direct path between independent NATs is tracked in `mjolnir-kp7m`. A successful HTTPS ping checks only the TCP path.
 
 ## Traffic and connection limits
 
@@ -91,9 +89,7 @@ with SSH access can read them from a workstation:
 ssh mjolnir 'curl -fsS http://127.0.0.1:9091/metrics'  # WebSocket relay
 ssh mjolnir 'curl -fsS http://127.0.0.1:9092/metrics'  # QAD
 ssh mjolnir 'nft list chain inet iroh_relay backend'
-for host in edge.worldtree.network iroh-relay.worldtree.network; do
-  curl -fsS "https://$host/ping" -o /dev/null -w "$host %{http_code}\n"
-done
+curl -fsS "https://edge.worldtree.network/ping" -o /dev/null -w "edge.worldtree.network %{http_code}\n"
 ```
 
 | Question | What to read |
@@ -131,8 +127,7 @@ metrics = "127.0.0.1:9092"
 ```
 
 On a fresh host, install a QUIC-capable gateway, point DNS at it, install the gateway route, and
-issue both named certificates using
-`Mjolnir.API.Certs.issue("iroh-relay.worldtree.network", domain: false)` and
+issue the named certificate using
 `Mjolnir.API.Certs.issue("edge.worldtree.network", domain: false)`.
 Ensure the public network permits TCP 443 and UDP 7842. From a checkout as
 root on x86-64 Linux:

@@ -5,7 +5,7 @@
 ### Requirement: Mjolnir home relay
 
 The gateway, Iroh-enabled guest agent, and the CLI's Iroh shell and TCP proxy
-SHALL try `https://iroh-relay.worldtree.network` as their home relay, using
+SHALL try `https://edge.worldtree.network` as their home relay, using
 native Ed25519 authentication. They SHALL preserve direct transports, peer
 address lookup, caller-supplied relay hints and endpoint identity.
 
@@ -29,7 +29,7 @@ address lookup, caller-supplied relay hints and endpoint identity.
 
 ### Requirement: Public relay and address discovery
 
-WorldTree SHALL maintain HTTPS relay service at both the public gateway name `edge.worldtree.network` and the published relay name `iroh-relay.worldtree.network` with native Ed25519 challenge admission and QUIC address discovery on UDP 7842 using a publicly trusted certificate. Operators SHALL notify client maintainers before changing the URL, discovery port or admission rule.
+WorldTree SHALL maintain HTTPS relay service at `edge.worldtree.network` with native Ed25519 challenge admission and QUIC address discovery on UDP 7842 using a publicly trusted certificate. Operators SHALL notify client maintainers before changing the URL, discovery port or admission rule.
 
 #### Scenario: New public client
 

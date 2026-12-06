@@ -8,7 +8,7 @@ use iroh::{
 use tokio::time::timeout;
 use tokio_util::task::AbortOnDropHandle;
 
-const WORLD_TREE: &str = "https://iroh-relay.worldtree.network";
+const WORLD_TREE: &str = "https://edge.worldtree.network";
 
 /// Keep the returned monitor in scope for the lifetime of the endpoint.
 pub async fn bind(builder: Builder) -> Result<(Endpoint, AbortOnDropHandle<()>), BindError> {

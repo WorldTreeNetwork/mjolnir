@@ -42,7 +42,7 @@ The goal: lightweight micro-VMs that spin up fast, have snapshotted filesystems,
 
 ## WorldTree Edge
 
-`mjolnir-gateway` handles HTTPS WebSocket upgrades for `edge.worldtree.network` and `iroh-relay.worldtree.network` and routes them to `iroh-relay` on loopback. The gateway itself terminates QUIC on UDP 7842 so it can report the public IP and port it observes. Both transports share the gateway’s live certificate resolver. The media service at `media-relay.worldtree.network` uses its own process on UDP 443. [WorldTree Edge runbook](runbooks/iroh-relay.md)
+`mjolnir-gateway` handles HTTPS WebSocket upgrades for `edge.worldtree.network` and routes them to `iroh-relay` on loopback. The gateway itself terminates QUIC on UDP 7842 so it can report the public IP and port it observes. Both transports share the gateway’s live certificate resolver. The media service at `media-relay.worldtree.network` uses its own process on UDP 443. [WorldTree Edge runbook](runbooks/iroh-relay.md)
 
 ## Component Overview
 

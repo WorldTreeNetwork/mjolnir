@@ -385,7 +385,7 @@ Mjolnir.VM.exec(vm.id, "journalctl -u mjolnir-agent -n 50")
 
 - **ALPN:** `mjolnir-shell/1`
 - **Key location:** `/etc/mjolnir/iroh.key` (generated if missing)
-- **Relay:** Prefers `https://iroh-relay.worldtree.network`. After three seconds offline, the endpoint switches to n0 for its lifetime.
+- **Relay:** Prefers `https://edge.worldtree.network`. After three seconds offline, the endpoint switches to n0 for its lifetime.
 - **Protocol:** QUIC with TLS encryption
 
 ### Verifying Iroh Connectivity
@@ -396,7 +396,7 @@ Mjolnir.VM.exec(vm.id, "journalctl -u mjolnir-agent -n 50")
 Mjolnir.VM.exec(vm.id, "ss -unp | grep mjolnir")
 
 # Check DNS/relay reachability
-Mjolnir.VM.exec(vm.id, "curl -fsS -o /dev/null -w %{http_code} https://iroh-relay.worldtree.network/ping")
+Mjolnir.VM.exec(vm.id, "curl -fsS -o /dev/null -w %{http_code} https://edge.worldtree.network/ping")
 ```
 
 **Packet capture (on host):**

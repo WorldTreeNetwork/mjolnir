@@ -9,7 +9,7 @@ running VM, and where every piece of that mapping is stored. Reference for the
 
 ## WorldTree Edge
 
-The `iroh-relay.toml` route drop-in maps `edge.worldtree.network` and `iroh-relay.worldtree.network` to `127.0.0.1:3340` for HTTPS upgrades. QUIC discovery uses the `[quic]` listener in the base configuration and the gateway’s SNI certificates. On UDP 7842 the gateway negotiates `/iroh-qad/0` and reports the client’s observed address. SIGHUP reloads named certificates for both transports. Changing a listener address requires a gateway restart. [Configuration and verification](runbooks/iroh-relay.md)
+The `iroh-relay.toml` route drop-in maps `edge.worldtree.network` to `127.0.0.1:3340` for HTTPS upgrades. QUIC discovery uses the `[quic]` listener in the base configuration and the gateway’s SNI certificates. On UDP 7842 the gateway negotiates `/iroh-qad/0` and reports the client’s observed address. SIGHUP reloads named certificates for both transports. Changing a listener address requires a gateway restart. [Configuration and verification](runbooks/iroh-relay.md)
 
 ## HTTP request path
 

@@ -84,9 +84,9 @@ Use `preserve_iroh_key: true` if you want downstream VMs to have the same Iroh i
 
 ### Relay Configuration
 
-The gateway, Iroh-enabled guests and CLI shell and TCP proxy share a home-relay policy in `native/mjolnir_protocol/src/relay.rs`. They first register at `https://iroh-relay.worldtree.network`. If registration or reconnection takes more than three seconds, that endpoint switches to n0's relays for the rest of its lifetime.
+The gateway, Iroh-enabled guests and CLI shell and TCP proxy share a home-relay policy in `native/mjolnir_protocol/src/relay.rs`. They first register at `https://edge.worldtree.network`. If registration or reconnection takes more than three seconds, that endpoint switches to n0's relays for the rest of its lifetime.
 
-WorldTree Edge also serves the relay at `https://edge.worldtree.network`. Both names accept any endpoint key that completes Iroh's native Ed25519 challenge. Native clients can discover their public UDP mapping on port 7842. Mjolnir's built-in policy skips that probe against WorldTree. For an application that uses only WorldTree, see the client configuration in the [WorldTree Edge runbook](../runbooks/iroh-relay.md).
+That name accepts any endpoint key that completes Iroh's native Ed25519 challenge. Native clients can discover their public UDP mapping on port 7842. Mjolnir's built-in policy skips that probe against WorldTree. For an application that uses only WorldTree, see the client configuration in the [WorldTree Edge runbook](../runbooks/iroh-relay.md).
 
 ## Threat Model
 
