@@ -17,8 +17,16 @@
 //     bare `new URL(`<hosted>`, p).href` body) whose base is its own parameter p; a Worker site is
 //     `new Worker(await F(base))`, an addModule site `X.audioWorklet.addModule(await F(base))` or
 //     `F(base).then(async u => … X.audioWorklet.addModule(u) …)`, where F is that unshadowed,
-//     never-reassigned top-level factory and base is a reference (identifier or member chain), not
-//     a literal or computed string. Each hosted file is loaded at exactly one site, the worker by
+//     never-reassigned top-level factory and base is a PROVEN asset base (review 1577fcdf F4):
+//       - the initializer `new URL("./", import.meta.url)` (also `""+import.meta.url`), bound by an
+//         unreassigned let/const;
+//       - `H.url` of a base holder H: top-level `var H = new K` of a holder class K (one private
+//         field written only by `set(p)`, from p or `new URL(p, document.baseURI)`, read by
+//         `get url`), whose only writes are setters `function S(p){H.set(p)}` called only with a
+//         proven initializer binding; H itself only read as `H.url` or written in its setter;
+//       - an unreassigned let/const alias `x = H.url`.
+//     Any other base (a member of another object, a literal, a computed string, a different
+//     initializer path, a shadowed or reassigned binding) is refused. Each hosted file is loaded at exactly one site, the worker by
 //     Worker and the worklets by addModule. Literal, computed, absolute or extensionless URLs at a
 //     site, a hosted `new URL` outside its factory, or a factory with any other base fail;
 //   * `new URL(<literal>.js|.css|.wasm, …)` only for the declared HOSTED files, inside a factory;
@@ -119,8 +127,109 @@ function shadowed(name, ancestors) {
   return false;
 }
 
-/** A reference base: an identifier or a non-computed member chain ending in one (not a literal). */
-const isRef = (n) => n?.type === "Identifier" || (n?.type === "MemberExpression" && !n.computed && isRef(n.object));
+const strLit = (n) => (n?.type === "Literal" && typeof n.value === "string" ? n.value : n?.type === "TemplateLiteral" && n.expressions.length === 0 ? n.quasis[0].value.cooked : undefined);
+const isMetaUrl = (n) => n?.type === "MemberExpression" && !n.computed && n.property.name === "url" && n.object.type === "MetaProperty" && n.object.meta.name === "import" && n.object.property.name === "meta";
+
+/** The asset-base initializer: `new URL("./", import.meta.url)` or with `""+`/`+""` around it. */
+function isBaseInit(n) {
+  if (n?.type !== "NewExpression" || n.callee.type !== "Identifier" || n.callee.name !== "URL" || n.arguments.length !== 2) return false;
+  if (strLit(n.arguments[0]) !== "./") return false;
+  const b = n.arguments[1];
+  if (isMetaUrl(b)) return true;
+  return b.type === "BinaryExpression" && b.operator === "+" && ((strLit(b.left) === "" && isMetaUrl(b.right)) || (isMetaUrl(b.left) && strLit(b.right) === ""));
+}
+
+/** Does anything under `node` assign or update the identifier `v`? (Fails closed on shadowed names.) */
+function assignsIn(node, v) {
+  let hit = false;
+  const walk = (x) => {
+    if (!x || typeof x.type !== "string") return;
+    if ((x.type === "AssignmentExpression" && patternNames(x.left).includes(v)) || (x.type === "UpdateExpression" && x.argument.name === v)) hit = true;
+    for (const k in x) if (k !== "type" && x[k] && typeof x[k] === "object") (Array.isArray(x[k]) ? x[k].forEach(walk) : walk(x[k]));
+  };
+  walk(node);
+  return hit;
+}
+
+/** The declarator of `name` in a statement list (let/const always; var when `withVar`). */
+function declIn(stmts, name, withVar) {
+  for (const st of stmts) {
+    const d = st?.type === "ExportNamedDeclaration" ? st.declaration : st;
+    if (d?.type === "VariableDeclaration" && (withVar || d.kind !== "var"))
+      for (const x of d.declarations) if (patternNames(x.id).includes(name)) return { declarator: x.id.type === "Identifier" ? x : null, kind: d.kind };
+    if ((d?.type === "FunctionDeclaration" || d?.type === "ClassDeclaration") && d.id?.name === name) return { declarator: null, kind: "other" };
+  }
+  return undefined;
+}
+
+/**
+ * Resolve `name` from a site whose ancestors are `ancestors` (outermost first): the innermost
+ * binding, as {declarator, kind, scope}; declarator is null for params, functions, classes and
+ * destructuring. undefined = not declared in the file.
+ */
+function declarationOf(name, ancestors) {
+  for (let i = ancestors.length - 1; i >= 0; i--) {
+    const a = ancestors[i];
+    let r;
+    if (a.type === "Program") r = declIn(a.body, name, true);
+    else if (FUNCS.has(a.type)) {
+      if (a.params.flatMap((p) => patternNames(p)).includes(name) || (a.type === "FunctionExpression" && a.id?.name === name)) r = { declarator: null, kind: "param" };
+      else if (varNames(a.body).includes(name)) r = { declarator: null, kind: "var" }; // hoisted var: never a proven base
+    } else if (a.type === "BlockStatement" || a.type === "StaticBlock") r = declIn(a.body, name, false);
+    else if (a.type === "SwitchStatement") r = declIn(a.cases.flatMap((c) => c.consequent), name, false);
+    else if (a.type === "CatchClause" && patternNames(a.param).includes(name)) r = { declarator: null, kind: "param" };
+    else if (a.type === "ForStatement" || a.type === "ForInStatement" || a.type === "ForOfStatement") {
+      const d = a.type === "ForStatement" ? a.init : a.left;
+      if (d?.type === "VariableDeclaration" && d.kind !== "var" && d.declarations.flatMap((x) => patternNames(x.id)).includes(name)) r = { declarator: null, kind: "loop" };
+    } else if (a.type === "ClassExpression" && a.id?.name === name) r = { declarator: null, kind: "other" };
+    if (r) return { ...r, scope: a };
+  }
+  return undefined;
+}
+
+/** A base-holder class: `class{#k; set(p){[let t=new URL(p,document.baseURI);] [if(…)throw …;]* this.#k=t|p} get url(){return this.#k}}`. */
+function isHolderClass(c) {
+  if (c?.type !== "ClassExpression" && c?.type !== "ClassDeclaration") return false;
+  if (c.superClass) return false;
+  const body = c.body.body;
+  const field = body.filter((m) => m.type === "PropertyDefinition");
+  const methods = body.filter((m) => m.type === "MethodDefinition");
+  if (body.length !== 3 || field.length !== 1 || methods.length !== 2) return false;
+  const f = field[0];
+  if (f.static || f.value || f.key.type !== "PrivateIdentifier") return false;
+  const k = f.key.name;
+  const priv = (n) => n?.type === "MemberExpression" && n.object.type === "ThisExpression" && n.property.type === "PrivateIdentifier" && n.property.name === k;
+  const set = methods.find((m) => m.kind === "method" && !m.static && !m.computed && m.key.name === "set");
+  const get = methods.find((m) => m.kind === "get" && !m.static && !m.computed && m.key.name === "url");
+  if (!set || !get) return false;
+  const g = get.value.body.body;
+  if (g.length !== 1 || g[0].type !== "ReturnStatement" || !priv(g[0].argument)) return false;
+  if (set.value.params.length !== 1 || set.value.params[0].type !== "Identifier") return false;
+  const p = set.value.params[0].name;
+  const st = set.value.body.body;
+  let t;
+  let i = 0;
+  if (st[0]?.type === "VariableDeclaration" && st[0].declarations.length === 1) {
+    const d = st[0].declarations[0], init = d.init;
+    const docBase = (n) => n?.type === "MemberExpression" && !n.computed && n.property.name === "baseURI" && n.object.type === "Identifier" && n.object.name === "document";
+    if (d.id.type !== "Identifier" || init?.type !== "NewExpression" || init.callee.name !== "URL" || init.arguments.length !== 2 || init.arguments[0].type !== "Identifier" || init.arguments[0].name !== p || !docBase(init.arguments[1])) return false;
+    t = d.id.name;
+    i = 1;
+  }
+  for (; i < st.length - 1; i++) if (st[i].type !== "IfStatement" || st[i].alternate || !(st[i].consequent.type === "ThrowStatement" || (st[i].consequent.type === "BlockStatement" && st[i].consequent.body.length === 1 && st[i].consequent.body[0].type === "ThrowStatement"))) return false;
+  const last = st[st.length - 1]?.expression;
+  if (last?.type !== "AssignmentExpression" || last.operator !== "=" || !priv(last.left) || last.right.type !== "Identifier" || ![p, t].includes(last.right.name)) return false;
+  if (assignsIn(set.value.body, p) || (t && assignsIn({ type: "X", b: st.slice(1) }, t))) return false;
+  // #k is written nowhere else in the class.
+  let writes = 0;
+  const walk = (x) => {
+    if (!x || typeof x.type !== "string") return;
+    if ((x.type === "AssignmentExpression" && priv(x.left)) || (x.type === "UpdateExpression" && priv(x.argument))) writes++;
+    for (const kk in x) if (kk !== "type" && x[kk] && typeof x[kk] === "object") (Array.isArray(x[kk]) ? x[kk].forEach(walk) : walk(x[kk]));
+  };
+  walk(c.body);
+  return writes === 1;
+}
 
 /**
  * @param {object} a
@@ -261,6 +370,40 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
     }
     for (const [f] of factories) if (topNames.get(f) !== 1) err(`${name}: hosted factory ${f} is declared more than once`);
 
+    // Asset-base holders and setters (1577fcdf F4): finite, explicit forms only.
+    const holderClasses = new Set(), holders = new Set(), setters = new Map(); // setter -> holder
+    for (const st of ast?.body ?? []) {
+      const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
+      if (d?.type === "ClassDeclaration" && isHolderClass(d)) holderClasses.add(d.id.name);
+      if (d?.type === "VariableDeclaration") for (const x of d.declarations) if (x.id.type === "Identifier" && isHolderClass(x.init)) holderClasses.add(x.id.name);
+    }
+    for (const st of ast?.body ?? []) {
+      const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
+      if (d?.type === "VariableDeclaration")
+        for (const x of d.declarations)
+          if (x.id.type === "Identifier" && x.init?.type === "NewExpression" && x.init.callee.type === "Identifier" && holderClasses.has(x.init.callee.name) && x.init.arguments.length === 0) holders.add(x.id.name);
+    }
+    for (const st of ast?.body ?? []) {
+      if (st.type !== "FunctionDeclaration" || st.params.length !== 1 || st.params[0].type !== "Identifier" || st.body.body.length !== 1) continue;
+      const e = st.body.body[0].expression, p = st.params[0].name;
+      if (e?.type === "CallExpression" && e.callee.type === "MemberExpression" && !e.callee.computed && e.callee.property.name === "set" && e.callee.object.type === "Identifier" && holders.has(e.callee.object.name) && e.arguments.length === 1 && e.arguments[0].type === "Identifier" && e.arguments[0].name === p)
+        setters.set(st.id.name, { holder: e.callee.object.name, call: e });
+    }
+    for (const nm of [...holderClasses, ...holders, ...setters.keys()]) if (topNames.get(nm) !== 1) err(`${name}: asset-base binding ${nm} is declared more than once`);
+    const setterCalls = new Set([...setters.values()].map((v) => v.call));
+    // A let/const binding of the initializer (or, with `alias`, of `H.url`) never reassigned.
+    const provenBinding = (id, ancestors, alias) => {
+      const r = declarationOf(id.name, ancestors);
+      if (!r?.declarator || (r.kind !== "let" && r.kind !== "const") || r.declarator.id.type !== "Identifier") return false;
+      if (assignsIn(r.scope, id.name)) return false;
+      const init = r.declarator.init;
+      if (isBaseInit(init)) return true;
+      return alias && holderRead(init, ancestors.slice(0, ancestors.indexOf(r.scope) + 1));
+    };
+    const holderRead = (n, ancestors) =>
+      n?.type === "MemberExpression" && !n.computed && n.property.name === "url" && n.object.type === "Identifier" && holders.has(n.object.name) && !shadowed(n.object.name, ancestors);
+    const provenBase = (n, ancestors) => holderRead(n, ancestors) || (n?.type === "Identifier" && provenBinding(n, ancestors, true));
+
     // Bind a Worker/addModule argument to a factory call `F(base)`; returns the hosted file.
     const stack = [];
     const callOf = (fcall, ancestors, kind) => {
@@ -268,7 +411,7 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
       const f = fcall.callee.name;
       if (!factories.has(f)) return void err(`${name}: ${kind} argument calls ${f}, not a hosted factory of this chunk`);
       if (shadowed(f, ancestors)) return void err(`${name}: ${kind} factory ${f} is shadowed at the site`);
-      if (!isRef(fcall.arguments[0])) return void err(`${name}: ${kind} factory base is not a reference (literal or computed base refused)`);
+      if (!provenBase(fcall.arguments[0], ancestors)) return void err(`${name}: ${kind} factory base is not a proven asset base (initializer, holder .url or their alias)`);
       return factories.get(f);
     };
     const bindSite = (n, kind) => {
@@ -338,6 +481,10 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
             const h = bindSite(n, "addModule");
             if (h) loads.get(h).push(`addModule@${name}`);
           }
+          if (n.callee.type === "Identifier" && setters.has(n.callee.name) && !shadowed(n.callee.name, stack)) {
+            const a0 = n.arguments[0];
+            if (n.arguments.length !== 1 || a0.type !== "Identifier" || !provenBinding(a0, stack, false)) err(`${name}: asset-base setter ${n.callee.name} called with an unproven base`);
+          }
           if (c === "importScripts") err(`${name}: importScripts refused`);
           if (c === "createElement" && /^(script|iframe|frame|object|embed)$/i.test(lit(n.arguments[0]) ?? "")) err(`${name}: createElement("${lit(n.arguments[0])}") refused`);
           break;
@@ -348,11 +495,32 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
         case "AssignmentExpression":
         case "UpdateExpression":
           for (const v of n.type === "UpdateExpression" ? [n.argument.name] : patternNames(n.left))
-            if (factories.has(v) && !shadowed(v, stack)) err(`${name}: hosted factory ${v} is reassigned`);
+            if ((factories.has(v) || holders.has(v) || setters.has(v) || holderClasses.has(v)) && !shadowed(v, stack)) err(`${name}: ${factories.has(v) ? "hosted factory" : "asset-base binding"} ${v} is reassigned`);
           break;
-        case "Identifier":
+        case "Identifier": {
           if ((n.name === "serviceWorker" || n.name === "importScripts") && parent?.type !== "MemberExpression") err(`${name}: ${n.name} refused`);
+          const isRefNode = !(
+            (parent?.type === "MemberExpression" && parent.property === n && !parent.computed) ||
+            (parent?.type === "Property" && parent.key === n && !parent.computed && !parent.shorthand) ||
+            ((parent?.type === "MethodDefinition" || parent?.type === "PropertyDefinition") && parent.key === n && !parent.computed) ||
+            (parent?.type === "VariableDeclarator" && parent.id === n && stack.length === 3) || // top-level declarator (Program > Decl > Declarator)
+            (parent?.type === "FunctionDeclaration" && parent.id === n) ||
+            (parent?.type === "ClassDeclaration" && parent.id === n)
+          );
+          if (!isRefNode || shadowed(n.name, stack)) break;
+          const gp = stack[stack.length - 2];
+          if (holders.has(n.name)) {
+            const read = parent?.type === "MemberExpression" && parent.object === n && !parent.computed && parent.property.name === "url" &&
+              !(gp?.type === "AssignmentExpression" && gp.left === parent) && !(gp?.type === "UpdateExpression") && !(gp?.type === "UnaryExpression" && gp.operator === "delete");
+            const write = parent?.type === "MemberExpression" && parent.object === n && setterCalls.has(gp) && gp.callee === parent;
+            if (!read && !write) err(`${name}: asset-base holder ${n.name} used outside \`${n.name}.url\` reads and its setter`);
+          } else if (setters.has(n.name)) {
+            if (!(parent?.type === "CallExpression" && parent.callee === n)) err(`${name}: asset-base setter ${n.name} used other than as a direct call`);
+          } else if (holderClasses.has(n.name)) {
+            if (!(parent?.type === "NewExpression" && parent.callee === n && stack.length === 4)) err(`${name}: asset-base holder class ${n.name} used outside a top-level holder`);
+          }
           break;
+        }
         case "VariableDeclarator":
           if (n.id?.name === "__vite__mapDeps") {
             const walk = (x) => {

@@ -7,6 +7,8 @@
 // CSS url/@import, worker/worklet outside the pinned chunk, unrecognized/computed imports — fails
 // with its own error. F4 (review 47dd4bcc): every Worker/addModule site's argument is bound to its
 // hosted factory and base; REPLACEMENT mutants (site counts and chunk membership unchanged) fail.
+// Review 1577fcdf F4: the base must be PROVEN — the emitted initializer new URL(`./`,``+import.meta.url)
+// through the real holder/setter/alias forms; any other base (initializer, member, binding) fails.
 // MOQ_ROOT is required (no skip): the parsers are the pinned acorn/lightningcss.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -26,16 +28,22 @@ const SHELL = `<!doctype html>
 </head><body><main id="app" aria-live="polite"><noscript>JS</noscript></main></body></html>`;
 
 const MAPDEPS = (xs) => `const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=${JSON.stringify(xs)})))=>i.map(i=>d[i]);`;
-// The real bundle's shapes: factory with the no-base import() fallback, `new Worker(await F(x.url))`,
-// direct `addModule(await F(base))`, and `F(base).then(async e=>(await o.audioWorklet.addModule(e),!0))`.
-const WORKER_SITE = "new Worker(await W(ctx.url))";
-const C_SITE = "await o.audioWorklet.addModule(await C(base))";
-const R_SITE = "await R(base).then(async e=>(await o.audioWorklet.addModule(e),!0))";
+// The real bundle's shapes: asset-base holder class + holders + setters, the initializer
+// `let n=new URL(\`./\`,\`\`+import.meta.url);EA(n),UN(n)`, factory with the no-base import() fallback,
+// `let e=TA.url … new Worker(await W(e))`, `addModule(await C(TA.url))`, and
+// `R(HN.url).then(async e=>(await o.audioWorklet.addModule(e),!0))`.
+const WORKER_SITE = "new Worker(await W(e))";
+const C_SITE = "await o.audioWorklet.addModule(await C(TA.url))";
+const R_SITE = "await R(HN.url).then(async e=>(await o.audioWorklet.addModule(e),!0))";
 const W_FACTORY = "W=async e=>e?new URL(`capture-worker.js`,e).href:(await import(`./blob-3.js`)).default";
+const HOLDER = "H=class{#e;set(e){let t=new URL(e,document.baseURI);if(t.href!==new URL(`.`,t).href)throw Error(`assets URL must end with a slash: ${t}`);this.#e=t}get url(){return this.#e}}";
+const INIT = "new URL(`./`,``+import.meta.url)";
 const APP = `${MAPDEPS(["dep-1.js"])}import{a}from"./dep-1.js";
-const base=new URL("./",""+import.meta.url),ctx={url:base};
+var ${HOLDER},TA=new H,HN=new H;function EA(e){TA.set(e)}function UN(e){HN.set(e)}
 var ${W_FACTORY},C=async e=>new URL(\`capture-worklet.js\`,e).href,R=async e=>new URL(\`render-worklet.js\`,e).href;
-export async function go(o){let t;try{t=${WORKER_SITE}}catch(e){return}${C_SITE};${R_SITE};
+export class Call{constructor(){let n=${INIT};EA(n),UN(n)}}
+async function startWorker(){let e=TA.url,t;try{t=${WORKER_SITE}}catch(e){return}return t}
+export async function go(o){let t=await startWorker();${C_SITE};${R_SITE};
 const p="/call/assets/__MJOLNIR_BUILD_ID__/";return [a,p,t,new URL("https://relay.example/cert"),"/certificate.sha256"]}`;
 const INDEX = `${MAPDEPS(["app-2.js", "dep-1.js"])}import{a}from"./dep-1.js";export const load=()=>import(\`./app-2.js\`);export{a};`;
 
@@ -129,20 +137,40 @@ const REPLACEMENTS = [
   ["computed Worker URL", WORKER_SITE, `new Worker(base+"capture-worker.js")`, /Worker argument refused/],
   ["computed addModule template", R_SITE, "await o.audioWorklet.addModule(`${base}render-worklet.js`)", /addModule argument refused/],
   ["absolute new URL at the Worker", WORKER_SITE, `new Worker(new URL("https://evil.example/w.js"))`, /Worker argument refused/],
-  ["literal base at the factory call", WORKER_SITE, `new Worker(await W("https://elsewhere.example/"))`, /factory base is not a reference/],
-  ["computed base at the factory call", C_SITE, `await o.audioWorklet.addModule(await C(base+"x/"))`, /factory base is not a reference/],
+  ["literal base at the factory call", WORKER_SITE, `new Worker(await W("https://elsewhere.example/"))`, /factory base is not a proven asset base/],
+  ["computed base at the factory call", C_SITE, `await o.audioWorklet.addModule(await C(TA.url+"x/"))`, /factory base is not a proven asset base/],
   // factory binding
-  ["worklet factory at the Worker", WORKER_SITE, "new Worker(await C(ctx.url))", /hosted capture-worklet\.js: loaded at \[Worker@app-2\.js, addModule@app-2\.js\]/],
-  ["one worklet factory twice", R_SITE, "await o.audioWorklet.addModule(await C(base))", /hosted render-worklet\.js: loaded at \[\]/],
-  ["shadowed factory at the site", WORKER_SITE, `await(async()=>{const W=async e=>"/evil.js";return new Worker(await W(ctx.url))})()`, /Worker factory W is shadowed/],
-  ["shadowing parameter", WORKER_SITE, `(async W=>new Worker(await W(ctx.url)))(async()=>"/evil.js")`, /Worker factory W is shadowed/],
+  ["worklet factory at the Worker", WORKER_SITE, "new Worker(await C(e))", /hosted capture-worklet\.js: loaded at \[Worker@app-2\.js, addModule@app-2\.js\]/],
+  ["one worklet factory twice", R_SITE, "await o.audioWorklet.addModule(await C(TA.url))", /hosted render-worklet\.js: loaded at \[\]/],
+  ["shadowed factory at the site", WORKER_SITE, `await(async()=>{const W=async e=>"/evil.js";return new Worker(await W(e))})()`, /Worker factory W is shadowed/],
+  ["shadowing parameter", WORKER_SITE, `(async W=>new Worker(await W(e)))(async()=>"/evil.js")`, /Worker factory W is shadowed/],
   ["reassigned factory", R_SITE, `${R_SITE};R=async()=>"/evil.js"`, /hosted factory R is reassigned/],
-  ["then callback loads another value", R_SITE, "await R(base).then(async e=>(await o.audioWorklet.addModule(u),!0))", /argument u is not the parameter/],
-  ["then callback reassigns its parameter", R_SITE, `await R(base).then(async e=>(e="/evil.js",await o.audioWorklet.addModule(e),!0))`, /argument e is not the parameter/],
+  ["then callback loads another value", R_SITE, "await R(HN.url).then(async e=>(await o.audioWorklet.addModule(u),!0))", /argument u is not the parameter/],
+  ["then callback reassigns its parameter", R_SITE, `await R(HN.url).then(async e=>(e="/evil.js",await o.audioWorklet.addModule(e),!0))`, /argument e is not the parameter/],
   ["then on a non-factory", R_SITE, `await Promise.resolve("/evil.js").then(async e=>(await o.audioWorklet.addModule(e),!0))`, /addModule argument is not a hosted factory call/],
   ["factory fallback returns a literal URL", W_FACTORY, "W=async e=>e?new URL(`capture-worker.js`,e).href:\"/evil.js\"", /W, not a hosted factory/],
   ["hosted new URL outside its factory", W_FACTORY, "W=async e=>U,U=new URL(`capture-worker.js`,base).href", /hosted capture-worker\.js new URL is not inside its factory|W, not a hosted factory/],
-  ["addModule not on audioWorklet", C_SITE, "await o.paintWorklet.addModule(await C(base))", /addModule is not on an audioWorklet/],
+  // review 1577fcdf F4: unproven bases (the four review base-probe cases are the first four)
+  ["base: foreign member object at the Worker alias", "let e=TA.url", `let e=({url:"https://same.example/unmanifested/"}).url`, /Worker factory base is not a proven asset base/],
+  ["base: initializer './' -> '/unmanifested/'", INIT, "new URL(`/unmanifested/`,``+import.meta.url)", /setter EA called with an unproven base/],
+  ["base: substituted member reference C(o.url)", C_SITE, "await o.audioWorklet.addModule(await C(o.url))", /addModule factory base is not a proven asset base/],
+  ["base: same-origin unmanifested member url", "let e=TA.url", `const ctx={url:new URL("/unmanifested/",location.href)};let e=ctx.url`, /Worker factory base is not a proven asset base/],
+  ["base: setter given a foreign URL", "EA(n),UN(n)", `EA(new URL("https://elsewhere.example/")),UN(n)`, /setter EA called with an unproven base/],
+  ["base: initializer without import.meta.url", INIT, "new URL(`./`,location.href)", /setter EA called with an unproven base/],
+  ["base: extra holder write", "EA(n),UN(n)", `EA(n),UN(n),TA.set("/unmanifested/")`, /holder TA used outside/],
+  ["base: initializer binding reassigned", "EA(n),UN(n)", `n=new URL("/unmanifested/",location.href),EA(n),UN(n)`, /setter EA called with an unproven base/],
+  ["base: initializer binding shadowed", "EA(n),UN(n)", `{let n=new URL("/unmanifested/",location.href);EA(n)}UN(n)`, /setter EA called with an unproven base/],
+  ["base: alias reassigned", "let e=TA.url,t;", `let e=TA.url,t;e="/unmanifested/";`, /Worker factory base is not a proven asset base/],
+  ["base: alias is a hoisted var", "let e=TA.url,t;", "var e=TA.url,t;", /Worker factory base is not a proven asset base/],
+  ["base: holder shadowed at the alias", "let e=TA.url", `let TA={url:"/unmanifested/"},e=TA.url`, /Worker factory base is not a proven asset base/],
+  ["base: holder shadowed at the site", C_SITE, `{const TA={url:"/unmanifested/"};await o.audioWorklet.addModule(await C(TA.url))}`, /addModule factory base is not a proven asset base/],
+  ["base: holder reassigned", "function EA(e){TA.set(e)}", `function EA(e){TA.set(e)}TA={url:"/unmanifested/"};`, /asset-base binding TA is reassigned/],
+  ["base: setter reassigned", "function UN(e){HN.set(e)}", `function UN(e){HN.set(e)}EA=e=>e;`, /asset-base binding EA is reassigned/],
+  ["base: setter body writes a literal", "function EA(e){TA.set(e)}", `function EA(e){TA.set("/unmanifested/")}`, /holder TA used outside/],
+  ["base: holder passed as a value", "let e=TA.url", "let e=Object(TA).url", /holder TA used outside/],
+  ["base: holder class stores another value", "this.#e=t}", `this.#e=new URL("/unmanifested/",location.href)}`, /factory base is not a proven asset base/],
+  ["base: holder class gains a second writer", "get url(){return this.#e}", `get url(){return this.#e}reset(){this.#e=new URL("/x/",location.href)}`, /factory base is not a proven asset base/],
+  ["addModule not on audioWorklet", C_SITE, "await o.paintWorklet.addModule(await C(TA.url))", /addModule is not on an audioWorklet/],
 ];
 
 for (const [name, from, to, want] of REPLACEMENTS) {
