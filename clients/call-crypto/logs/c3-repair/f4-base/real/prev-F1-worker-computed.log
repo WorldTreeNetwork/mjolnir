@@ -1,0 +1,5 @@
+# previously accepted replacement F1-worker-computed, repaired closure
+finalize: graph not closed:
+  app-BD_gS9z9.js: Worker argument refused (literal, computed or unbound URL)
+  hosted capture-worker.js: loaded at [], pinned exactly one Worker site
+rc=1

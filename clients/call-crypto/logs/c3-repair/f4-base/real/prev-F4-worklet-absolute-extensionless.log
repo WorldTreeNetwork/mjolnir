@@ -1,0 +1,5 @@
+# previously accepted replacement F4-worklet-absolute-extensionless, repaired closure
+finalize: graph not closed:
+  app-BD_gS9z9.js: addModule argument refused (literal, computed or unbound URL)
+  hosted render-worklet.js: loaded at [], pinned exactly one addModule site
+rc=1

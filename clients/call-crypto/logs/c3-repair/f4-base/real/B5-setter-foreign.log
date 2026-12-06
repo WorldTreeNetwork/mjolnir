@@ -1,0 +1,4 @@
+# B5-setter-foreign: node page/finalize.mjs <raw:B5-setter-foreign> <out> --pin 4a6f5224… --lock-sha 57106f14… --sources-sha a0193bb1c7f8b1a19b2af561490c22f36e2fd80e83ee47feb6ecf2b4fd01433a --pin-root <scratch>/moqws/moq
+finalize: graph not closed:
+  app-BD_gS9z9.js: asset-base setter EA called with an unproven base
+rc=1

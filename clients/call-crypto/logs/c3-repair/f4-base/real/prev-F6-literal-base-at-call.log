@@ -1,0 +1,5 @@
+# previously accepted replacement F6-literal-base-at-call, repaired closure
+finalize: graph not closed:
+  app-BD_gS9z9.js: Worker factory base is not a proven asset base (initializer, holder .url or their alias)
+  hosted capture-worker.js: loaded at [], pinned exactly one Worker site
+rc=1

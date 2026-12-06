@@ -1,0 +1,5 @@
+# B4-same-origin-member-url through HEAD 0b5bcb53 closure.mjs (same mutated raw dir)
+finalize: graph not closed:
+  app-BD_gS9z9.js: addModule factory base is not a reference (literal or computed base refused)
+  hosted render-worklet.js: loaded at [], pinned exactly one addModule site
+rc=1

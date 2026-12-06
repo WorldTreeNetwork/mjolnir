@@ -1,0 +1,5 @@
+# B8-alias-reassigned: node page/finalize.mjs <raw:B8-alias-reassigned> <out> --pin 4a6f5224… --lock-sha 57106f14… --sources-sha a0193bb1c7f8b1a19b2af561490c22f36e2fd80e83ee47feb6ecf2b4fd01433a --pin-root <scratch>/moqws/moq
+finalize: graph not closed:
+  app-BD_gS9z9.js: Worker factory base is not a proven asset base (initializer, holder .url or their alias)
+  hosted capture-worker.js: loaded at [], pinned exactly one Worker site
+rc=1

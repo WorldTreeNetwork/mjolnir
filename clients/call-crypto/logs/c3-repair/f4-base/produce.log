@@ -1,0 +1,7 @@
+# MJOLNIR_REV=542f9060 MOQ_GIT=<moq-git> BUN_ZIP=<bun zip> PRODUCER_CACHE=<scratch>/moqws/cache bash clients/call-crypto/scripts/produce-artifact.sh <scratch>/f4b/art
+produce-artifact: sources: mjolnir 542f9060d4671644315e60bf634b7f20f51c32ff, moq 4a6f522483168ace392718d68b58a402533c897d
+produce-artifact: frozen install (isolated HOME/cache/TMPDIR, --ignore-scripts)
+produce-artifact: build
+produce-artifact: OK build fac33f223f1a29a0e9ba -> <scratch>/f4b/art (1218560 bytes)
+produce-artifact: provenance sha256 f0c184c4d5e268970f27c548d386eb17ca65ec86571997e1f21614df7a7e4d60 (MJOLNIR_CALL_ARTIFACT_SHA256 for build-release.sh)
+rc=0

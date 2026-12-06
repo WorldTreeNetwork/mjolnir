@@ -1,0 +1,6 @@
+# previously accepted replacement F8-extensionless-hosted, repaired closure
+finalize: graph not closed:
+  app-BD_gS9z9.js: addModule argument calls BP, not a hosted factory of this chunk
+  hosted render-worklet.js: loaded at [], pinned exactly one addModule site
+  not reachable from the shell: render-worklet.js
+rc=1

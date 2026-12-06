@@ -1,0 +1,7 @@
+# review base-probe.mjs, unmodified, HEAD fixture, old closure.mjs (HEAD 0b5bcb53); MOQ_ROOT=<scratch>/moqws/moq node <repo>/openspec/changes/add-call-e2ee/reviews/2026-12-06-c3-1577fcdf-evidence/base-probe.mjs
+control []
+worker base reference substituted []
+all bases substituted []
+worklet local alias []
+URL resolution https://same.example/unmanifested/capture-worker.js
+rc=0

@@ -1,0 +1,11 @@
+--- a/app-BD_gS9z9.js
++++ b/app-BD_gS9z9.js
+@@ -8151,7 +8151,7 @@
+ let l=new MediaStreamAudioSourceNode(o,{mediaStream:new MediaStream([e.track])})
+ t.cleanup(()=>l.disconnect())
+ let u=new k(!1)
+-t.spawn(async()=>{try{await t.race(AA(TA.url).then(async e=>(await o.audioWorklet.addModule(e),!0)))&&u.set(!0)}catch(e){throw this.#a(t),e}}),t.run(this.#i(e=>{if(!e.get(u)||!e.get(c))return
++t.spawn(async()=>{try{await t.race(AA(o.url).then(async e=>(await o.audioWorklet.addModule(e),!0)))&&u.set(!0)}catch(e){throw this.#a(t),e}}),t.run(this.#i(e=>{if(!e.get(u)||!e.get(c))return
+ let t=i??n.channelCount??l.channelCount,r=new AudioWorkletNode(o,`capture`,{numberOfInputs:1,numberOfOutputs:0,channelCount:t,channelCountMode:i===void 0?`max`:`explicit`,processorOptions:{zero:p().since(s.ZERO).asMicros()}})
+ l.connect(r),e.cleanup(()=>l.disconnect(r))
+ let a=new OA(this.#l(r,o.sampleRate,e),{queue:PA})

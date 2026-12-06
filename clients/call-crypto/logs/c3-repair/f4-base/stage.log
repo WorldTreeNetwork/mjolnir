@@ -1,0 +1,5 @@
+# python3 artifact.py stage <scratch>/f4b/art <scratch>/f4b/stage/call --expect-provenance-sha256 f0c184c4d5e268970f27c548d386eb17ca65ec86571997e1f21614df7a7e4d60 --repo <repo>; check-page --require
+artifact: staged build fac33f223f1a29a0e9ba from 542f9060d467 (provenance f0c184c4d5e2, darwin-aarch64 pinned) -> <scratch>/f4b/stage/call
+stage rc=0
+check-page: OK build fac33f223f1a29a0e9ba, 18 assets, sources a0193bb1c7f8
+rc=0

@@ -1,0 +1,465 @@
+# RED: HEAD 0b5bcb53 closure.mjs, new closure.test.mjs: MOQ_ROOT=<scratch>/moqws/moq node --test page/closure.test.mjs
+✔ positive: every real loading form, closed and reachable (8.622375ms)
+✔ replacement refused (F4): Worker(ctx.workerUrl) (1.884833ms)
+✔ replacement refused (F4): Worker("/unmanifested-worker") (1.038667ms)
+✔ replacement refused (F4): addModule(ctx.moduleUrl) (1.021209ms)
+✔ replacement refused (F4): addModule("/unmanifested-worklet") (0.969209ms)
+✔ replacement refused (F4): factory base elsewhere (0.837292ms)
+✔ replacement refused (F4): extensionless Worker URL (0.703625ms)
+✔ replacement refused (F4): extensionless hosted name in the factory (1.268833ms)
+✔ replacement refused (F4): computed Worker URL (0.73025ms)
+✔ replacement refused (F4): computed addModule template (0.717958ms)
+✔ replacement refused (F4): absolute new URL at the Worker (0.635167ms)
+✖ replacement refused (F4): literal base at the factory call (0.979542ms)
+✖ replacement refused (F4): computed base at the factory call (0.646708ms)
+✔ replacement refused (F4): worklet factory at the Worker (0.593916ms)
+✔ replacement refused (F4): one worklet factory twice (0.556583ms)
+✔ replacement refused (F4): shadowed factory at the site (0.894667ms)
+✔ replacement refused (F4): shadowing parameter (0.582792ms)
+✔ replacement refused (F4): reassigned factory (0.638375ms)
+✔ replacement refused (F4): then callback loads another value (0.598542ms)
+✔ replacement refused (F4): then callback reassigns its parameter (0.615583ms)
+✔ replacement refused (F4): then on a non-factory (0.56225ms)
+✔ replacement refused (F4): factory fallback returns a literal URL (0.604708ms)
+✔ replacement refused (F4): hosted new URL outside its factory (1.122375ms)
+✖ replacement refused (F4): base: foreign member object at the Worker alias (1.292208ms)
+✖ replacement refused (F4): base: initializer './' -> '/unmanifested/' (0.695417ms)
+✖ replacement refused (F4): base: substituted member reference C(o.url) (0.625083ms)
+✖ replacement refused (F4): base: same-origin unmanifested member url (0.6165ms)
+✖ replacement refused (F4): base: setter given a foreign URL (0.5325ms)
+✖ replacement refused (F4): base: initializer without import.meta.url (0.525459ms)
+✖ replacement refused (F4): base: extra holder write (0.517167ms)
+✖ replacement refused (F4): base: initializer binding reassigned (0.552209ms)
+✖ replacement refused (F4): base: initializer binding shadowed (0.552292ms)
+✖ replacement refused (F4): base: alias reassigned (0.695291ms)
+✖ replacement refused (F4): base: alias is a hoisted var (0.704667ms)
+✖ replacement refused (F4): base: holder shadowed at the alias (0.681375ms)
+✖ replacement refused (F4): base: holder shadowed at the site (0.732709ms)
+✖ replacement refused (F4): base: holder reassigned (0.579041ms)
+✖ replacement refused (F4): base: setter reassigned (0.499833ms)
+✖ replacement refused (F4): base: setter body writes a literal (0.537875ms)
+✖ replacement refused (F4): base: holder passed as a value (0.578666ms)
+✖ replacement refused (F4): base: holder class stores another value (0.74ms)
+✖ replacement refused (F4): base: holder class gains a second writer (0.582667ms)
+✔ replacement refused (F4): addModule not on audioWorklet (0.626583ms)
+✔ mutant refused: absolute import() (0.618625ms)
+✔ mutant refused: absolute Worker URL (0.664583ms)
+✔ mutant refused: CSS url() (0.662625ms)
+✔ mutant refused: CSS @import (0.659333ms)
+✔ mutant refused: Worker outside the pinned chunk (0.5085ms)
+✔ mutant refused: third addModule (0.514375ms)
+✔ mutant refused: addModule outside the pinned chunks (0.497667ms)
+✔ mutant refused: SharedWorker (0.88ms)
+✔ mutant refused: importScripts (0.603167ms)
+✔ mutant refused: serviceWorker.register (0.545416ms)
+✔ mutant refused: computed serviceWorker (0.508292ms)
+✔ mutant refused: undeclared hosted URL (0.518041ms)
+✔ mutant refused: hosted URL outside its chunk (0.533042ms)
+✔ mutant refused: createElement script (0.523375ms)
+✔ mutant refused: computed import() (0.490416ms)
+✔ mutant refused: template import() with an expression (0.522292ms)
+✔ mutant refused: bare static import (0.493584ms)
+✔ mutant refused: cross-origin static import (0.51625ms)
+✔ mutant refused: re-export from an unlisted chunk (0.56025ms)
+✔ mutant refused: dynamic import of a static-only edge (0.515833ms)
+✔ mutant refused: module URL literal (0.499875ms)
+✔ mutant refused: versioned-base reference to a missing file (0.571375ms)
+✔ mutant refused: mapDeps names a missing file (0.52375ms)
+✔ mutant refused: unparseable JS (0.737458ms)
+✔ mutant refused: orphan file in graph and tree (0.77425ms)
+✔ mutant refused: served file not in the graph (0.487875ms)
+✔ mutant refused: graph names an unemitted file (0.399041ms)
+✔ mutant refused: undeclared hosted script asset (0.496834ms)
+✔ mutant refused: shell: cross-origin script (0.385292ms)
+✔ mutant refused: shell: unknown tag (0.410791ms)
+✔ mutant refused: shell: inline handler (0.461958ms)
+✔ mutant refused: shell: modulepreload link (0.39525ms)
+ℹ tests 75
+ℹ suites 0
+ℹ pass 54
+ℹ fail 21
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 122.922
+
+✖ failing tests:
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): literal base at the factory call (0.979542ms)
+  AssertionError [ERR_ASSERTION]: literal base at the factory call: expected /factory base is not a proven asset base/, got ["app-2.js: Worker factory base is not a reference (literal or computed base refused)","hosted capture-worker.js: loaded at [], pinned exactly one Worker site"]
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): computed base at the factory call (0.646708ms)
+  AssertionError [ERR_ASSERTION]: computed base at the factory call: expected /factory base is not a proven asset base/, got ["app-2.js: addModule factory base is not a reference (literal or computed base refused)","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site"]
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: foreign member object at the Worker alias (1.292208ms)
+  AssertionError [ERR_ASSERTION]: base: foreign member object at the Worker alias: expected /Worker factory base is not a proven asset base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: initializer './' -> '/unmanifested/' (0.695417ms)
+  AssertionError [ERR_ASSERTION]: base: initializer './' -> '/unmanifested/': expected /setter EA called with an unproven base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: substituted member reference C(o.url) (0.625083ms)
+  AssertionError [ERR_ASSERTION]: base: substituted member reference C(o.url): expected /addModule factory base is not a proven asset base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: same-origin unmanifested member url (0.6165ms)
+  AssertionError [ERR_ASSERTION]: base: same-origin unmanifested member url: expected /Worker factory base is not a proven asset base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: setter given a foreign URL (0.5325ms)
+  AssertionError [ERR_ASSERTION]: base: setter given a foreign URL: expected /setter EA called with an unproven base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: initializer without import.meta.url (0.525459ms)
+  AssertionError [ERR_ASSERTION]: base: initializer without import.meta.url: expected /setter EA called with an unproven base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: extra holder write (0.517167ms)
+  AssertionError [ERR_ASSERTION]: base: extra holder write: expected /holder TA used outside/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: initializer binding reassigned (0.552209ms)
+  AssertionError [ERR_ASSERTION]: base: initializer binding reassigned: expected /setter EA called with an unproven base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: initializer binding shadowed (0.552292ms)
+  AssertionError [ERR_ASSERTION]: base: initializer binding shadowed: expected /setter EA called with an unproven base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: alias reassigned (0.695291ms)
+  AssertionError [ERR_ASSERTION]: base: alias reassigned: expected /Worker factory base is not a proven asset base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: alias is a hoisted var (0.704667ms)
+  AssertionError [ERR_ASSERTION]: base: alias is a hoisted var: expected /Worker factory base is not a proven asset base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: holder shadowed at the alias (0.681375ms)
+  AssertionError [ERR_ASSERTION]: base: holder shadowed at the alias: expected /Worker factory base is not a proven asset base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: holder shadowed at the site (0.732709ms)
+  AssertionError [ERR_ASSERTION]: base: holder shadowed at the site: expected /addModule factory base is not a proven asset base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: holder reassigned (0.579041ms)
+  AssertionError [ERR_ASSERTION]: base: holder reassigned: expected /asset-base binding TA is reassigned/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: setter reassigned (0.499833ms)
+  AssertionError [ERR_ASSERTION]: base: setter reassigned: expected /asset-base binding EA is reassigned/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: setter body writes a literal (0.537875ms)
+  AssertionError [ERR_ASSERTION]: base: setter body writes a literal: expected /holder TA used outside/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: holder passed as a value (0.578666ms)
+  AssertionError [ERR_ASSERTION]: base: holder passed as a value: expected /holder TA used outside/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: holder class stores another value (0.74ms)
+  AssertionError [ERR_ASSERTION]: base: holder class stores another value: expected /factory base is not a proven asset base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at page/closure.test.mjs:177:3
+✖ replacement refused (F4): base: holder class gains a second writer (0.582667ms)
+  AssertionError [ERR_ASSERTION]: base: holder class gains a second writer: expected /factory base is not a proven asset base/, got []
+      at TestContext.<anonymous> (file://<home>/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:183:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+rc=1

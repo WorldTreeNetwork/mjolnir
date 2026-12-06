@@ -1,0 +1,11 @@
+--- a/app-BD_gS9z9.js
++++ b/app-BD_gS9z9.js
+@@ -11164,7 +11164,7 @@
+ let e=this.#a.splice(0)
+ return this.#x=Promise.all(e).then(()=>{this.#o=void 0,this.#i.close()}),this.#x}},OL=`moq-e2ee-01-wip`,kL=new TextEncoder,AL=ea(`local`),jL=globalThis,ML=()=>uL({isSecureContext:globalThis.isSecureContext,VideoEncoder:jL.VideoEncoder,VideoDecoder:jL.VideoDecoder,AudioEncoder:jL.AudioEncoder,AudioDecoder:jL.AudioDecoder,AudioWorkletNode:jL.AudioWorkletNode,WebTransport:jL.WebTransport,getUserMedia:navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices),getDisplayMedia:navigator.mediaDevices?.getDisplayMedia?.bind(navigator.mediaDevices)}),NL=e=>e.kind===`video`,PL=e=>e.kind===`audio`,FL={relay_connect_failed:`call: relay connect failed`,reader_failed:`call: remote reader failed`,publish_failed:`call: publish setup failed`,rendition_failed:`call: media encoder setup failed`},IL=class{#e
+ constructor(e,t){let n=new URL(`./`,``+import.meta.url)
+-EA(n),UN(n)
++EA(new URL("https://elsewhere.example/")),UN(n)
+ let r=t=>new Cw({context:kL.encode(a(e.owner,e.room,t)),kid:e.kid,secret:e.secret}),i=new yS,o=new yS,s=new yS,c=new yS,l={caps:ML,timers:{set:(e,t)=>setTimeout(e,t),clear:e=>clearTimeout(e)},newInput:()=>new yS,closeInput:e=>e.close(),dial:(e,t)=>eC.connect({url:new URL(e),websocket:{enabled:!1},publish:i.consume(),consume:t}),announcements:e=>{let t=e.announced()
+ return{next:()=>t.next(),synced:()=>t.synced.peek(),onSynced:e=>t.synced.subscribe(()=>e()),close:()=>t.close()}},...gL({profile:OL,kid:e.kid,label:e.label,credential:r,path:e=>ea(e),origins:{relayOut:i,local:o,mirror:s,selfMirror:c},localPath:AL,Broadcast:QM,EncryptBridge:eL,DecryptBridge:rL,InstancePolicy:UI,connector:(e,t)=>iL(e,t),Player:dI,VideoPlayer:_L,videoSource:e=>NL(e)?e:void 0,audioSource:e=>PL(e)?e:void 0,VideoCapture:lN,VideoEncoder:ON,AudioCapture:IA,AudioEncoder:xM,canvas:e=>{let t=document.createElement(`canvas`)
+ return t.dataset.label=e,t},setInterval:(e,t)=>window.setInterval(e,t),clearInterval:e=>window.clearInterval(e)},{peers:t.peers,remoteCanvas:t.remoteCanvas}),acquire:async e=>{let t=navigator.mediaDevices,n=e===`camera`?await t.getUserMedia({video:!0,audio:!1}):e===`screen`?await t.getDisplayMedia({video:!0,audio:!1}):await t.getUserMedia({audio:!0,video:!1}),r=e===`microphone`?n.getAudioTracks():n.getVideoTracks()

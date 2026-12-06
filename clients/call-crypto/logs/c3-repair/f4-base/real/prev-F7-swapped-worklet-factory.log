@@ -1,0 +1,5 @@
+# previously accepted replacement F7-swapped-worklet-factory, repaired closure
+finalize: graph not closed:
+  hosted capture-worklet.js: loaded at [addModule@app-BD_gS9z9.js, addModule@app-BD_gS9z9.js], pinned exactly one addModule site
+  hosted render-worklet.js: loaded at [], pinned exactly one addModule site
+rc=1
