@@ -1,0 +1,11 @@
+control app-BD_gS9z9.js original sha256 2e3fea62a6039c62edaeeddde477a0c06f616be5675b3f272ee35501c865f73b
+finalize: build 0cf22836cd2b89820a5e, 18 assets, 17 packages -> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c3-base-review-ltvq24bx/control-out
+  finalize rc= 0
+check-page: OK build 0cf22836cd2b89820a5e, 18 assets, sources c3db4fedcb96
+  check-page rc= 0
+wrong-base app-BD_gS9z9.js original sha256 2e3fea62a6039c62edaeeddde477a0c06f616be5675b3f272ee35501c865f73b
+replace new URL(`./`,``+import.meta.url) => new URL(`/unmanifested/`,``+import.meta.url)
+finalize: build a733b7ce9fe250049f19, 18 assets, 17 packages -> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c3-base-review-ltvq24bx/wrong-base-out
+  finalize rc= 0
+check-page: OK build a733b7ce9fe250049f19, 18 assets, sources c3db4fedcb96
+  check-page rc= 0

@@ -1,0 +1,7 @@
+control []
+worker base reference substituted []
+all bases substituted []
+worklet local alias []
+URL resolution https://same.example/unmanifested/capture-worker.js
+
+rc=0

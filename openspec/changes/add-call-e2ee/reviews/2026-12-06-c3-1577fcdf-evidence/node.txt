@@ -1,0 +1,106 @@
+✖ §4: the release check accepts the real build (closed, pinned, current sources) (26.652917ms)
+✔ §4: no libav, polyfill, wasm, WebAssembly or blob-worker in any served asset or in the package graph (8.783208ms)
+✔ §4/§5: the entry chunk has no static imports; the app is one dynamic import (nothing runs before bootstrap) (1.956666ms)
+✔ §4 spot check: text references in the final bytes resolve to manifested files (3.71975ms)
+✔ control: an unmanifested extra file fails the release check (42.417709ms)
+✔ control: one tampered byte fails the release check and the loader (36.535292ms)
+✔ control: a symlinked asset fails the release check (33.504542ms)
+✔ control: stale sources fail the release check (30.264375ms)
+✔ control: an unsafe header policy is refused (0.468625ms)
+✔ control: finalize refuses a libav/polyfill/wasm graph member and a WebAssembly text (175.028334ms)
+✔ §2/§4: built-asset server: /call and /call/ serve the same shell, no redirect, exact policy headers (59.629084ms)
+✔ §4: built-asset server: every manifested asset is served with its MIME type and immutable caching (66.269208ms)
+✔ §2: built-asset server denies other paths, methods, queries, upgrades and encoded variants (61.089584ms)
+✔ R6: built-asset server checks the request authority, not the listen address (62.026958ms)
+✔ R6: one empty-query rule with the controller: fragment dropped, empty ? collapses, query denied (62.666959ms)
+✔ R6: upgrade and CONNECT get the header-bearing deny and close (57.897209ms)
+✔ positive: every real loading form, closed and reachable (15.675708ms)
+✔ replacement refused (F4): Worker(ctx.workerUrl) (1.8375ms)
+✔ replacement refused (F4): Worker("/unmanifested-worker") (1.22075ms)
+✔ replacement refused (F4): addModule(ctx.moduleUrl) (0.820708ms)
+✔ replacement refused (F4): addModule("/unmanifested-worklet") (0.807708ms)
+✔ replacement refused (F4): factory base elsewhere (0.829292ms)
+✔ replacement refused (F4): extensionless Worker URL (1.350792ms)
+✔ replacement refused (F4): extensionless hosted name in the factory (0.723542ms)
+✔ replacement refused (F4): computed Worker URL (0.651666ms)
+✔ replacement refused (F4): computed addModule template (0.698625ms)
+✔ replacement refused (F4): absolute new URL at the Worker (0.644708ms)
+✔ replacement refused (F4): literal base at the factory call (0.515542ms)
+✔ replacement refused (F4): computed base at the factory call (0.517916ms)
+✔ replacement refused (F4): worklet factory at the Worker (0.490417ms)
+✔ replacement refused (F4): one worklet factory twice (0.940458ms)
+✔ replacement refused (F4): shadowed factory at the site (0.84825ms)
+✔ replacement refused (F4): shadowing parameter (0.571375ms)
+✔ replacement refused (F4): reassigned factory (0.52075ms)
+✔ replacement refused (F4): then callback loads another value (0.545958ms)
+✔ replacement refused (F4): then callback reassigns its parameter (0.594334ms)
+✔ replacement refused (F4): then on a non-factory (0.518833ms)
+✔ replacement refused (F4): factory fallback returns a literal URL (0.58475ms)
+✔ replacement refused (F4): hosted new URL outside its factory (0.517084ms)
+✔ replacement refused (F4): addModule not on audioWorklet (0.753583ms)
+✔ mutant refused: absolute import() (0.816292ms)
+✔ mutant refused: absolute Worker URL (0.581375ms)
+✔ mutant refused: CSS url() (0.886542ms)
+✔ mutant refused: CSS @import (1.010583ms)
+✔ mutant refused: Worker outside the pinned chunk (0.5325ms)
+✔ mutant refused: third addModule (0.526708ms)
+✔ mutant refused: addModule outside the pinned chunks (0.845833ms)
+✔ mutant refused: SharedWorker (0.542583ms)
+✔ mutant refused: importScripts (0.479334ms)
+✔ mutant refused: serviceWorker.register (0.458584ms)
+✔ mutant refused: computed serviceWorker (0.985209ms)
+✔ mutant refused: undeclared hosted URL (0.538916ms)
+✔ mutant refused: hosted URL outside its chunk (0.47825ms)
+✔ mutant refused: createElement script (0.626542ms)
+✔ mutant refused: computed import() (0.590459ms)
+✔ mutant refused: template import() with an expression (0.528625ms)
+✔ mutant refused: bare static import (0.505958ms)
+✔ mutant refused: cross-origin static import (0.480584ms)
+✔ mutant refused: re-export from an unlisted chunk (0.541709ms)
+✔ mutant refused: dynamic import of a static-only edge (0.490708ms)
+✔ mutant refused: module URL literal (0.46325ms)
+✔ mutant refused: versioned-base reference to a missing file (0.659708ms)
+✔ mutant refused: mapDeps names a missing file (0.522833ms)
+✔ mutant refused: unparseable JS (0.6045ms)
+✔ mutant refused: orphan file in graph and tree (0.447292ms)
+✔ mutant refused: served file not in the graph (0.379958ms)
+✔ mutant refused: graph names an unemitted file (0.407292ms)
+✔ mutant refused: undeclared hosted script asset (0.407292ms)
+✔ mutant refused: shell: cross-origin script (0.776833ms)
+✔ mutant refused: shell: unknown tag (0.731084ms)
+✔ mutant refused: shell: inline handler (0.507042ms)
+✔ mutant refused: shell: modulepreload link (0.393167ms)
+✔ shared header-schema vectors (1.570667ms)
+✔ the shipped security-headers.json is valid (0.187958ms)
+ℹ tests 74
+ℹ suites 0
+ℹ pass 73
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 791.113708
+
+✖ failing tests:
+
+test at clients/call-crypto/page/build.test.mjs:44:1
+✖ §4: the release check accepts the real build (closed, pinned, current sources) (26.652917ms)
+  AssertionError [ERR_ASSERTION]: check-page: STALE page: built from sources 122aa848bc6640db341b91640d4370fe33efafe3d271ebc3c8d9b63798944c1e, current c3db4fedcb969f1ebcb50f660d38706a41314b7fc705eac8536eb7fd57f90dd1; rebuild with scripts/build-page.sh
+
+
+  1 !== 0
+
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/page/build.test.mjs:46:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.start (node:internal/test_runner/test:1242:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+rc=1

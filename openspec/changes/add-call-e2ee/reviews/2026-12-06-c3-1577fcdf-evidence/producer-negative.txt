@@ -1,0 +1,3 @@
+produce-artifact: node binary sha256 3ecb943749ba05d6ab2ef53ad63a07497a879639be7128df46b92daf9cc0f06c != pinned e033d704a7ca322e1893a08800d5250144b7fc6945800acbfb2000696235aeff for darwin-aarch64
+rc=1; wrapper executed=False; output exists=False
+local node /Users/dukejones/.local/share/mise/installs/node/26.3.0/bin/node sha256 e033d704a7ca322e1893a08800d5250144b7fc6945800acbfb2000696235aeff

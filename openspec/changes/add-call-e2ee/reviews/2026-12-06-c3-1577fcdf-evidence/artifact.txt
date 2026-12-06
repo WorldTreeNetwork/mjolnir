@@ -1,0 +1,196 @@
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:299: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpc1lprba9/p/index.html' mode='w' encoding='UTF-8'>
+  open(os.path.join(d, "index.html"), "w").write("x")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:300: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpc1lprba9/p/assets/b/a.js' mode='w' encoding='UTF-8'>
+  open(os.path.join(d, "assets", "b", "a.js"), "w").write("y")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:305: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpc1lprba9/a.tar'>
+  self.assertEqual(open(a, "rb").read(), open(b, "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:305: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpc1lprba9/b.tar'>
+  self.assertEqual(open(a, "rb").read(), open(b, "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp4iyxbx_t/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:45: ResourceWarning: unclosed file <_io.BufferedReader name='/private/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/f3/art/provenance.json'>
+  self.expect = sha(open(os.path.join(SRC, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp4iyxbx_t/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp4iyxbx_t/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp20x4iw7g/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp20x4iw7g/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp20x4iw7g/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpju_tdr05/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpju_tdr05/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpju_tdr05/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpjty7v2o2/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:235: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/f3/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(SRC, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpjty7v2o2/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpjty7v2o2/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:53: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpjty7v2o2/art/provenance.json'>
+  return sha(open(os.path.join(self.art, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpy4ibdr7p/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpaenoqj3t/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpell72rqi/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpell72rqi/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpell72rqi/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpgv_l_j7n/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpfuacig3w/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:121: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpfuacig3w/art/SHA256SUMS' mode='w' encoding='UTF-8'>
+  open(os.path.join(self.art, "SHA256SUMS"), "w").write("")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp_fkjca16/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmphn6mx6aj/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmphn6mx6aj/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmphn6mx6aj/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:53: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmphn6mx6aj/art/provenance.json'>
+  return sha(open(os.path.join(self.art, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpmx5c2_j3/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpmx5c2_j3/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpmx5c2_j3/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:53: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpmx5c2_j3/art/provenance.json'>
+  return sha(open(os.path.join(self.art, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpn7k2_yc1/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpn7k2_yc1/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpn7k2_yc1/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpmmi7q7d7/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpmmi7q7d7/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpmmi7q7d7/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:53: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpmmi7q7d7/art/provenance.json'>
+  return sha(open(os.path.join(self.art, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpqql6f6to/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpqql6f6to/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpqql6f6to/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:53: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpqql6f6to/art/provenance.json'>
+  return sha(open(os.path.join(self.art, "provenance.json"), "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpe4hk6hmv/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpe4hk6hmv/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpe4hk6hmv/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpwoa1vky2/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpwoa1vky2/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpwoa1vky2/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp_p1f9hd3/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp9jqdmm36/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:110: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp9jqdmm36/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  b = bytearray(open(self.tar, "rb").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:112: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp9jqdmm36/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  open(self.tar, "wb").write(b)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpxjbd17v7/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:117: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpxjbd17v7/art/provenance.json' mode='a' encoding='UTF-8'>
+  open(p, "a").write(" ")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp6wd8sscd/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:71: ResourceWarning: unclosed file <_io.BufferedReader name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp6wd8sscd/art/call-page-fac33f223f1a29a0e9ba.tar'>
+  data = open(self.tar, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:74: ResourceWarning: unclosed file <_io.BufferedWriter name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmp6wd8sscd/art/provenance.json'>
+  open(os.path.join(self.art, "provenance.json"), "wb").write(pb)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/scripts/test_artifact.py:42: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/tmpkkrcz91r/art/provenance.json' mode='r' encoding='UTF-8'>
+  self.prov = json.load(open(os.path.join(self.art, "provenance.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.
+----------------------------------------------------------------------
+Ran 23 tests in 1.434s
+
+OK
+
+rc=0
