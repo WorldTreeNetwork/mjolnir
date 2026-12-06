@@ -12,7 +12,16 @@
 //   * `new Worker(` and `.addModule(` only at the pinned sites (1 Worker in the chunk holding
 //     publish/src/video/processor.ts; 2 addModule in chunks holding publish/src/audio/capture.ts
 //     or watch/src/audio/decoder.ts); SharedWorker, importScripts, serviceWorker fail;
-//   * `new URL(<literal>.js|.css|.wasm, …)` only for the declared HOSTED files;
+//   * each site's ARGUMENT is bound to its hosted factory (review 47dd4bcc F4): a factory is a
+//     top-level `F = async p => p ? new URL(`<hosted>`, p).href : <import() fallback>` (or the
+//     bare `new URL(`<hosted>`, p).href` body) whose base is its own parameter p; a Worker site is
+//     `new Worker(await F(base))`, an addModule site `X.audioWorklet.addModule(await F(base))` or
+//     `F(base).then(async u => … X.audioWorklet.addModule(u) …)`, where F is that unshadowed,
+//     never-reassigned top-level factory and base is a reference (identifier or member chain), not
+//     a literal or computed string. Each hosted file is loaded at exactly one site, the worker by
+//     Worker and the worklets by addModule. Literal, computed, absolute or extensionless URLs at a
+//     site, a hosted `new URL` outside its factory, or a factory with any other base fail;
+//   * `new URL(<literal>.js|.css|.wasm, …)` only for the declared HOSTED files, inside a factory;
 //   * strings naming the versioned base, and Vite's `__vite__mapDeps` table, name emitted files;
 //   * any other string literal shaped like a module URL fails;
 //   * CSS: no @import; url() only `data:` or an emitted file;
@@ -46,6 +55,72 @@ const ATTRS = {
 
 /** The flattened served name of a raw Vite output path (finalize serves one flat directory). */
 export const flatName = (n) => (n.startsWith("assets/") && n.split("/").length === 2 ? n.slice(7) : n);
+
+const FUNCS = new Set(["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"]);
+
+/** Identifiers bound by a parameter / declaration pattern. */
+function patternNames(p, out = []) {
+  if (!p) return out;
+  if (p.type === "Identifier") out.push(p.name);
+  else if (p.type === "AssignmentPattern") patternNames(p.left, out);
+  else if (p.type === "RestElement") patternNames(p.argument, out);
+  else if (p.type === "ArrayPattern") p.elements.forEach((e) => patternNames(e, out));
+  else if (p.type === "ObjectPattern") p.properties.forEach((q) => patternNames(q.type === "RestElement" ? q : q.value, out));
+  return out;
+}
+
+/** `var` (and nested function declaration) names of a function body, not crossing nested functions. */
+function varNames(body, out = []) {
+  const walk = (n) => {
+    if (!n || typeof n.type !== "string") return;
+    if (n.type === "VariableDeclaration" && n.kind === "var") n.declarations.forEach((d) => patternNames(d.id, out));
+    if (n.type === "FunctionDeclaration") return void (n.id && out.push(n.id.name));
+    if (FUNCS.has(n.type) || n.type === "ClassExpression" || n.type === "ClassDeclaration") return;
+    for (const k in n) {
+      if (k === "type" || k === "start" || k === "end") continue;
+      const v = n[k];
+      if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === "object") walk(v);
+    }
+  };
+  walk(body);
+  return out;
+}
+
+const lexical = (stmts) =>
+  stmts.flatMap((st) => {
+    const d = st?.type === "ExportNamedDeclaration" ? st.declaration : st;
+    if (d?.type === "VariableDeclaration" && d.kind !== "var") return d.declarations.flatMap((x) => patternNames(x.id));
+    if ((d?.type === "FunctionDeclaration" || d?.type === "ClassDeclaration") && d.id) return [d.id.name];
+    return [];
+  });
+
+/** Does any scope in `ancestors` (outermost first; the Program is skipped) bind `name`? */
+function shadowed(name, ancestors) {
+  for (const a of ancestors) {
+    if (a.type === "Program") continue;
+    if (FUNCS.has(a.type)) {
+      if (a.params.flatMap((p) => patternNames(p)).includes(name)) return true;
+      if (a.type === "FunctionExpression" && a.id?.name === name) return true;
+      if (varNames(a.body).includes(name)) return true;
+    } else if (a.type === "BlockStatement" || a.type === "StaticBlock") {
+      if (lexical(a.body).includes(name)) return true;
+    } else if (a.type === "SwitchStatement") {
+      if (lexical(a.cases.flatMap((c) => c.consequent)).includes(name)) return true;
+    } else if (a.type === "CatchClause") {
+      if (patternNames(a.param).includes(name)) return true;
+    } else if (a.type === "ForStatement" || a.type === "ForInStatement" || a.type === "ForOfStatement") {
+      const d = a.type === "ForStatement" ? a.init : a.left;
+      if (d?.type === "VariableDeclaration" && d.kind !== "var" && d.declarations.flatMap((x) => patternNames(x.id)).includes(name)) return true;
+    } else if (a.type === "ClassExpression" || a.type === "ClassDeclaration") {
+      if (a.id?.name === name && a.type === "ClassExpression") return true;
+    }
+  }
+  return false;
+}
+
+/** A reference base: an identifier or a non-computed member chain ending in one (not a literal). */
+const isRef = (n) => n?.type === "Identifier" || (n?.type === "MemberExpression" && !n.computed && isRef(n.object));
 
 /**
  * @param {object} a
@@ -110,6 +185,7 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
 
   // 3. JS: every loading form is a recognized literal graph edge.
   const sites = { Worker: [], addModule: [] };
+  const loads = new Map(Object.keys(HOSTED).map((h) => [h, []])); // hosted -> ["Worker@chunk", …]
   for (const [name, bytes] of files) {
     if (!name.endsWith(".js")) continue;
     let ast;
@@ -129,6 +205,90 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
     };
     const propName = (n) => (n?.type === "MemberExpression" && !n.computed ? n.property.name : n?.type === "MemberExpression" && n.computed ? lit(n.property) : undefined);
     const nameOf = (n) => (n?.type === "Identifier" ? n.name : propName(n));
+
+    // Hosted factories: top-level declarators of the recognized shape (F4). The accepted
+    // `new URL(<hosted>, p)` nodes are recorded; any other hosted `new URL` is refused below.
+    const factories = new Map(); // name -> hosted file
+    const boundUrls = new Set();
+    const hrefOf = (n, p) =>
+      n?.type === "MemberExpression" && !n.computed && n.property.name === "href" &&
+      n.object.type === "NewExpression" && nameOf(n.object.callee) === "URL" && n.object.arguments.length === 2 &&
+      lit(n.object.arguments[0]) in HOSTED && n.object.arguments[1].type === "Identifier" && n.object.arguments[1].name === p
+        ? n.object
+        : undefined;
+    const fallbackOk = (n) => {
+      // The pinned plugin's no-base branch: one bundler import() and nothing else that names a URL.
+      let imports = 0, bad = false;
+      const walk = (x) => {
+        if (!x || typeof x.type !== "string") return;
+        if (x.type === "ImportExpression") return void imports++; // its specifier is checked as an import()
+        if (x.type === "NewExpression" || (x.type === "Literal" && typeof x.value === "string") || x.type === "TemplateLiteral") bad = true;
+        for (const k in x) if (k !== "type" && x[k] && typeof x[k] === "object") (Array.isArray(x[k]) ? x[k].forEach(walk) : walk(x[k]));
+      };
+      walk(n);
+      return imports === 1 && !bad;
+    };
+    const assigns = (fn, v) => {
+      let hit = false;
+      const walk = (x) => {
+        if (!x || typeof x.type !== "string") return;
+        if ((x.type === "AssignmentExpression" && patternNames(x.left).includes(v)) || (x.type === "UpdateExpression" && x.argument.name === v)) hit = true;
+        for (const k in x) if (k !== "type" && x[k] && typeof x[k] === "object") (Array.isArray(x[k]) ? x[k].forEach(walk) : walk(x[k]));
+      };
+      walk(fn.body);
+      return hit;
+    };
+    const factoryOf = (fn) => {
+      if (!fn || (fn.type !== "ArrowFunctionExpression" && fn.type !== "FunctionExpression") || fn.params[0]?.type !== "Identifier") return undefined;
+      const p = fn.params[0].name;
+      let e = fn.body;
+      if (e.type === "BlockStatement") e = e.body.length === 1 && e.body[0].type === "ReturnStatement" ? e.body[0].argument : undefined;
+      let url = hrefOf(e, p);
+      if (!url && e?.type === "ConditionalExpression" && e.test.type === "Identifier" && e.test.name === p && fallbackOk(e.alternate)) url = hrefOf(e.consequent, p);
+      if (!url || assigns(fn, p)) return undefined;
+      return url;
+    };
+    const topNames = new Map();
+    for (const st of ast?.body ?? []) {
+      const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
+      const names = d?.type === "VariableDeclaration" ? d.declarations.flatMap((x) => patternNames(x.id)) : d?.id ? [d.id.name] : [];
+      for (const nm of names) topNames.set(nm, (topNames.get(nm) ?? 0) + 1);
+      if (d?.type !== "VariableDeclaration") continue;
+      for (const x of d.declarations) {
+        const url = x.id.type === "Identifier" ? factoryOf(x.init) : undefined;
+        if (url) factories.set(x.id.name, lit(url.arguments[0])), boundUrls.add(url);
+      }
+    }
+    for (const [f] of factories) if (topNames.get(f) !== 1) err(`${name}: hosted factory ${f} is declared more than once`);
+
+    // Bind a Worker/addModule argument to a factory call `F(base)`; returns the hosted file.
+    const stack = [];
+    const callOf = (fcall, ancestors, kind) => {
+      if (fcall?.type !== "CallExpression" || fcall.callee.type !== "Identifier" || fcall.arguments.length !== 1) return void err(`${name}: ${kind} argument is not a hosted factory call`);
+      const f = fcall.callee.name;
+      if (!factories.has(f)) return void err(`${name}: ${kind} argument calls ${f}, not a hosted factory of this chunk`);
+      if (shadowed(f, ancestors)) return void err(`${name}: ${kind} factory ${f} is shadowed at the site`);
+      if (!isRef(fcall.arguments[0])) return void err(`${name}: ${kind} factory base is not a reference (literal or computed base refused)`);
+      return factories.get(f);
+    };
+    const bindSite = (n, kind) => {
+      const arg = n.arguments[0];
+      if (n.arguments.length !== 1) return void err(`${name}: ${kind} must take exactly one argument`);
+      if (arg.type === "AwaitExpression") return callOf(arg.argument, stack, kind);
+      if (arg.type === "Identifier") {
+        // `F(base).then(async u => … addModule(u) …)`: u is the nearest function's own parameter.
+        let i = stack.length - 1;
+        while (i >= 0 && !FUNCS.has(stack[i].type)) i--;
+        const fn = stack[i], call = stack[i - 1];
+        if (!fn || fn.params.length !== 1 || fn.params[0].type !== "Identifier" || fn.params[0].name !== arg.name || shadowed(arg.name, stack.slice(i + 1)) || assigns(fn, arg.name))
+          return void err(`${name}: ${kind} argument ${arg.name} is not the parameter of a factory .then callback`);
+        if (call?.type !== "CallExpression" || call.arguments[0] !== fn || call.callee.type !== "MemberExpression" || call.callee.computed || call.callee.property.name !== "then")
+          return void err(`${name}: ${kind} argument ${arg.name} is not the parameter of a factory .then callback`);
+        return callOf(call.callee.object, stack.slice(0, i), kind);
+      }
+      return void err(`${name}: ${kind} argument refused (literal, computed or unbound URL)`);
+    };
+
     const visit = (n, parent) => {
       if (!n || typeof n.type !== "string") return;
       switch (n.type) {
@@ -153,14 +313,18 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
         }
         case "NewExpression": {
           const c = nameOf(n.callee);
-          if (c === "Worker") sites.Worker.push(name);
-          else if (c === "SharedWorker") err(`${name}: SharedWorker refused`);
+          if (c === "Worker") {
+            sites.Worker.push(name);
+            const h = bindSite(n, "Worker");
+            if (h) loads.get(h).push(`Worker@${name}`);
+          } else if (c === "SharedWorker") err(`${name}: SharedWorker refused`);
           else if (c === "URL") {
             const v = lit(n.arguments[0]);
-            if (v !== undefined && MODULE_SUFFIX.test(v)) {
+            if (v !== undefined && (MODULE_SUFFIX.test(v) || v in HOSTED)) {
               consume(n.arguments[0]);
               if (!(v in HOSTED)) err(`${name}: new URL("${v}") names no declared hosted file`);
               else if (!has(name, [HOSTED[v]])) err(`${name}: hosted ${v} referenced outside the chunk holding ${HOSTED[v]}`);
+              else if (!boundUrls.has(n)) err(`${name}: hosted ${v} new URL is not inside its factory with the factory's own base`);
               else edge(name, v);
             }
           }
@@ -168,13 +332,23 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
         }
         case "CallExpression": {
           const c = nameOf(n.callee);
-          if (n.callee.type === "MemberExpression" && c === "addModule") sites.addModule.push(name);
+          if (n.callee.type === "MemberExpression" && c === "addModule") {
+            sites.addModule.push(name);
+            if (propName(n.callee.object) !== "audioWorklet") err(`${name}: addModule is not on an audioWorklet`);
+            const h = bindSite(n, "addModule");
+            if (h) loads.get(h).push(`addModule@${name}`);
+          }
           if (c === "importScripts") err(`${name}: importScripts refused`);
           if (c === "createElement" && /^(script|iframe|frame|object|embed)$/i.test(lit(n.arguments[0]) ?? "")) err(`${name}: createElement("${lit(n.arguments[0])}") refused`);
           break;
         }
         case "MemberExpression":
           if (propName(n) === "serviceWorker") err(`${name}: serviceWorker refused`);
+          break;
+        case "AssignmentExpression":
+        case "UpdateExpression":
+          for (const v of n.type === "UpdateExpression" ? [n.argument.name] : patternNames(n.left))
+            if (factories.has(v) && !shadowed(v, stack)) err(`${name}: hosted factory ${v} is reassigned`);
           break;
         case "Identifier":
           if ((n.name === "serviceWorker" || n.name === "importScripts") && parent?.type !== "MemberExpression") err(`${name}: ${n.name} refused`);
@@ -197,12 +371,14 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
           }
           break;
       }
+      stack.push(n);
       for (const k in n) {
         if (k === "type" || k === "start" || k === "end") continue;
         const v = n[k];
         if (Array.isArray(v)) for (const x of v) visit(x, n);
         else if (v && typeof v === "object") visit(v, n);
       }
+      stack.pop();
     };
     visit(ast, null);
     // Remaining string literals: the versioned base must name an emitted file; nothing else may
@@ -228,6 +404,11 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
     if (sites[kind].length !== want) err(`${kind} sites: ${sites[kind].length}, pinned ${want} (${sites[kind].join(", ")})`);
   for (const c of sites.Worker) if (!has(c, WORKER_SITES)) err(`${c}: new Worker outside the chunk holding ${WORKER_SITES[0]}`);
   for (const c of sites.addModule) if (!has(c, WORKLET_SITES)) err(`${c}: addModule outside the chunks holding ${WORKLET_SITES.join(" / ")}`);
+  // Each hosted file is loaded at exactly one bound site of its own kind.
+  for (const [h, at] of loads) {
+    const kind = WORKER_SITES.includes(HOSTED[h]) ? "Worker" : "addModule";
+    if (at.length !== 1 || !at[0].startsWith(`${kind}@`)) err(`hosted ${h}: loaded at [${at.join(", ")}], pinned exactly one ${kind} site`);
+  }
 
   // 4. CSS: no @import; url() only data: or an emitted file.
   for (const [name, bytes] of files) {
