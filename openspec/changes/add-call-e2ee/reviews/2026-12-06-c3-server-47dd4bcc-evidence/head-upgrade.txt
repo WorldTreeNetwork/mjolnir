@@ -1,0 +1,19 @@
+Running ExUnit with seed: 4700, max_cases: 20
+
+wire comparison: {"HEAD upgrade", 404, "", 404, "not found"}
+
+
+  1) test shell, assets, HEAD, empty query, refusals and upgrades are wire-identical (Mjolnir.CallPageWireParityTest)
+     test/mjolnir/call_page_wire_parity_test.exs:137
+     HEAD upgrade: {header, bandit, node} []
+     code: for {label, data, head?} <- cases do
+     stacktrace:
+       test/mjolnir/call_page_wire_parity_test.exs:178: anonymous fn/3 in Mjolnir.CallPageWireParityTest."test shell, assets, HEAD, empty query, refusals and upgrades are wire-identical"/1
+       (elixir 1.20.4) lib/enum.ex:2622: Enum."-reduce/3-lists^foldl/2-0-"/3
+       test/mjolnir/call_page_wire_parity_test.exs:166: (test)
+
+
+Finished in 0.3 seconds (0.08s on load, 0.00s async, 0.2s sync)
+
+Result: 0/1 passed
+Failed: 1 test

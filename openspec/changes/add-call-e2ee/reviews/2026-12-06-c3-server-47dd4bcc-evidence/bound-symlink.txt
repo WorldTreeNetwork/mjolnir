@@ -1,0 +1,1 @@
+precompile assets-parent symlink accepted, 2 assets embedded

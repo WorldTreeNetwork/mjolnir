@@ -1,0 +1,6 @@
+missing artifact OFF rc 0 compile reached True
+missing artifact MJOLNIR_CALL_ORIGIN rc 0 compile reached True
+missing artifact MJOLNIR_CALL_TLS_INGRESS_SOCKET rc 0 compile reached True
+missing artifact MJOLNIR_REQUIRE_CALL_PAGE rc 0 compile reached True
+fabricated source/tool/install provenance stage rc 0 artifact: staged build 09ef58f85b71cecb17d4 from 000000000000 -> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/c3-independent-wm2ioe4i/staged
+fabricated provenance subsequent check rc 0 check-page: OK build 09ef58f85b71cecb17d4, 18 assets, sources 122aa848bc66
