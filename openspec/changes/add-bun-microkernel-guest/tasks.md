@@ -2,7 +2,8 @@
 
 - [x] Host TAP checkout, fallback and refill: shipped in `ed251339`; host-only timings in [evidence/host-tap.md](evidence/host-tap.md).
 
-- [ ] Spike H1 (secrets device) and H2 (network cost) as cost checks in bun-microkernel's verified-improvement loop; record the reports in this change's `evidence/`
+- [x] Measure H1 and H2 on local KVM. See [guest boot evidence](evidence/guest-boot/results.md).
+- [ ] ASK: spike H1 no-go — re-steer the guest environment transport before implementation. Choose a vsock delivery spike or accept a revised device cost budget.
 - [ ] bun-microkernel `/init`: copy `/proc/net/pnp` to a regular `/etc/resolv.conf` when present; ship `/etc/hosts` with `localhost`; read the secrets device into Bun's environment (in that repo, through its loop)
 - [ ] Recipe `scripts/build-bun-microkernel.sh` and `just build-bun-microkernel`: pinned bun-microkernel commit, a hand-edited list of Bun releases with SHA-256 (one pin per version), `/init` and boot agent from source; writes `@base/bun-microkernel-<bun>-<date>` and `guest.json`; moves the alias; never overwrites a pin
 - [ ] Amend ADR 0009: declared name `bun-microkernel`; catalog entries may declare a guest kind in `guest.json`

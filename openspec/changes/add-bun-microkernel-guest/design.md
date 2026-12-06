@@ -224,17 +224,15 @@ version list is edited by hand. Apps choose a version with `runtime`.
 1. Pins accumulate. How many does the host keep after the alias moves? The
    recommendation is every pin a live release records, plus the last two.
 
+## Spike decisions
+
+- Spike: H1 guest-readable, read-only environment device within 2% readiness cost — no-go
+- Spike: H2 paired NIC and IP configuration cost within the estimated 18 ms — go
+
+[Guest boot evidence](evidence/guest-boot/results.md) records the transport decision and timings. Every boot must reconstruct the environment from protected host escrow, including after controller restart. The pending transport decision applies to deploy, target and direct spawn.
+
 ## Unverified hypotheses
 
-- **H1, secrets device.** A second read-only pmem device holding an env file is read
-  by `/init` in under 1 ms and adds under 2% to launch-to-ready. Confidence: medium.
-  Verification: a bun-microkernel verified-improvement cost check with a
-  `max_ready_regression_percent` of 2. Synthesis path: if it fails, fall back to the
-  boot agent receiving secrets over vsock before `/init` starts Bun.
-- **H2, network cost.** The NIC plus `ip=` costs about 18 ms (finding 4). Confidence:
-  medium, because the run was unpaired on a busy host. Verification: a paired cost
-  check in bun-microkernel. Synthesis path: if it is larger, look at virtio-net
-  initcalls and IP-Config's carrier wait.
 - **H3, end-to-end.** A Mjolnir deploy of `examples/deploy-hello` on this guest is
   ready (TCP connect succeeds) in under 250 ms from the hypervisor's start.
   Confidence: medium. Verification: timestamps in deploy progress on the acceptance
