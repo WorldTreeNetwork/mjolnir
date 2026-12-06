@@ -1,0 +1,648 @@
+     warning: the variable "len" is accessed inside size(...) of a bitstring but it was defined outside of the match. You must precede it with the pin operator
+     │
+ 137 │         <<body::binary-size(len), tail::binary>> = rest
+     │                             ~
+     │
+     └─ test/mjolnir/call_ingress_test.exs:137:29: Mjolnir.CallIngressTest.parse/2
+
+Running ExUnit with seed: 4700, max_cases: 20
+
+..........
+12:40:34.604 [info] GET /call/
+
+12:40:34.608 [info] Sent 200 in 2ms
+
+12:40:34.608 [info] GET /call/assets/09ef58f85b71cecb17d4/NOTICES.txt
+
+12:40:34.608 [info] Sent 200 in 75µs
+
+12:40:34.608 [info] GET /call/assets/09ef58f85b71cecb17d4/_mjolnir-call_no-polyfill-732-UQDg.js
+
+12:40:34.608 [info] Sent 200 in 72µs
+
+12:40:34.608 [info] GET /call/assets/09ef58f85b71cecb17d4/_mjolnir-call_no-worklet-blob-DXDsD-kE.js
+
+12:40:34.608 [info] Sent 200 in 48µs
+
+12:40:34.608 [info] GET /call/assets/09ef58f85b71cecb17d4/app-B1CUXvzw.js
+
+12:40:34.608 [info] Sent 200 in 59µs
+
+12:40:34.608 [info] GET /call/assets/09ef58f85b71cecb17d4/captions-aYdpCN01.js
+
+12:40:34.609 [info] Sent 200 in 57µs
+
+12:40:34.609 [info] GET /call/assets/09ef58f85b71cecb17d4/capture-worker.js
+
+12:40:34.609 [info] Sent 200 in 61µs
+
+12:40:34.609 [info] GET /call/assets/09ef58f85b71cecb17d4/capture-worklet.js
+
+12:40:34.609 [info] Sent 200 in 41µs
+
+12:40:34.609 [info] GET /call/assets/09ef58f85b71cecb17d4/cmaf-Bvv7fikX.js
+
+12:40:34.609 [info] Sent 200 in 41µs
+
+12:40:34.609 [info] GET /call/assets/09ef58f85b71cecb17d4/connection-BFs_Ov_A.js
+
+12:40:34.609 [info] Sent 200 in 66µs
+
+12:40:34.609 [info] GET /call/assets/09ef58f85b71cecb17d4/errors-BrKpJYaf.js
+
+12:40:34.609 [info] Sent 200 in 66µs
+
+12:40:34.609 [info] GET /call/assets/09ef58f85b71cecb17d4/index.js
+
+12:40:34.609 [info] Sent 200 in 43µs
+
+12:40:34.609 [info] GET /call/assets/09ef58f85b71cecb17d4/render-worklet.js
+
+12:40:34.609 [info] Sent 200 in 51µs
+
+12:40:34.609 [info] GET /call/assets/09ef58f85b71cecb17d4/src-BDk0SN6-.js
+
+12:40:34.609 [info] Sent 200 in 60µs
+
+12:40:34.609 [info] GET /call/assets/09ef58f85b71cecb17d4/srt-parser-BI2DpzTF.js
+
+12:40:34.609 [info] Sent 200 in 55µs
+
+12:40:34.609 [info] GET /call/assets/09ef58f85b71cecb17d4/ssa-parser-CqDo0tWF.js
+
+12:40:34.610 [info] Sent 200 in 62µs
+
+12:40:34.610 [info] GET /call/assets/09ef58f85b71cecb17d4/style.css
+
+12:40:34.610 [info] Sent 200 in 55µs
+
+12:40:34.610 [info] GET /call/assets/09ef58f85b71cecb17d4/timer-CQWQfBfp.js
+
+12:40:34.610 [info] Sent 200 in 54µs
+
+12:40:34.610 [info] GET /call/assets/09ef58f85b71cecb17d4/types-BrnIjK7N.js
+
+12:40:34.610 [info] Sent 200 in 43µs
+.
+12:40:34.613 [info] GET /call
+
+12:40:34.613 [info] Sent 404 in 49µs
+
+12:40:34.613 [info] GET /call/assets/0123456789abcdef0123/boot.js
+
+12:40:34.613 [info] Sent 404 in 44µs
+
+12:40:34.613 [info] GET /api/vms
+
+12:40:34.616 [info] Sent 401 in 3ms
+.
+12:40:34.619 [info] GET /call
+
+12:40:34.620 [info] Sent 200 in 653µs
+
+12:40:34.620 [info] HEAD /call
+
+12:40:34.620 [info] Sent 200 in 99µs
+
+12:40:34.620 [info] GET /call/
+
+12:40:34.620 [info] Sent 200 in 83µs
+
+12:40:34.620 [info] HEAD /call/
+
+12:40:34.620 [info] Sent 200 in 81µs
+.
+12:40:34.623 [info] GET /call
+
+12:40:34.623 [info] Sent 200 in 553µs
+
+12:40:34.623 [info] GET /call
+
+12:40:34.623 [info] Sent 404 in 38µs
+
+12:40:34.623 [info] GET /call
+
+12:40:34.623 [info] Sent 404 in 42µs
+
+12:40:34.623 [info] GET /call
+
+12:40:34.623 [info] Sent 200 in 58µs
+
+12:40:34.623 [info] GET /call
+
+12:40:34.624 [info] Sent 200 in 48µs
+
+12:40:34.624 [info] GET /call
+
+12:40:34.624 [info] Sent 404 in 33µs
+..
+12:40:34.629 [info] GET /api/vms
+
+12:40:34.630 [info] Sent 404 in 467µs
+
+12:40:34.630 [info] GET /api/health
+
+12:40:34.630 [info] Sent 404 in 40µs
+
+12:40:34.630 [info] GET /auth/login
+
+12:40:34.630 [info] Sent 404 in 45µs
+
+12:40:34.630 [info] GET /term/x
+
+12:40:34.630 [info] Sent 404 in 58µs
+
+12:40:34.630 [info] GET /
+
+12:40:34.630 [info] Sent 404 in 36µs
+
+12:40:34.630 [info] POST /call
+
+12:40:34.630 [info] Sent 404 in 31µs
+
+12:40:34.630 [info] PUT /call
+
+12:40:34.630 [info] Sent 404 in 34µs
+
+12:40:34.630 [info] OPTIONS /call
+
+12:40:34.630 [info] Sent 404 in 34µs
+
+12:40:34.630 [info] DELETE /call/
+
+12:40:34.630 [info] Sent 404 in 34µs
+
+12:40:34.630 [info] GET /call
+
+12:40:34.630 [info] Sent 404 in 29µs
+
+12:40:34.630 [info] GET /call
+
+12:40:34.630 [info] Sent 404 in 28µs
+
+12:40:34.630 [info] GET /call
+
+12:40:34.630 [info] Sent 404 in 33µs
+
+12:40:34.630 [info] GET /call/%2e%2e/api/vms
+
+12:40:34.630 [info] Sent 404 in 37µs
+
+12:40:34.630 [info] GET /call//x
+
+12:40:34.630 [info] Sent 404 in 40µs
+
+12:40:34.631 [info] GET /call/..%2Fapi
+
+12:40:34.631 [info] Sent 404 in 32µs
+
+12:40:34.631 [info] GET /call\x
+
+12:40:34.631 [info] Sent 404 in 34µs
+
+12:40:34.631 [info] GET /call;x
+
+12:40:34.631 [info] Sent 404 in 34µs
+
+12:40:34.631 [info] GET /%63all
+
+12:40:34.631 [info] Sent 404 in 40µs
+
+12:40:34.631 [info] GET /call/assets/0123456789abcdef0123/%62oot.js
+
+12:40:34.631 [info] Sent 404 in 39µs
+
+12:40:34.631 [info] GET /call/assets/0123456789abcdef0123//boot.js
+
+12:40:34.631 [info] Sent 404 in 30µs
+.
+12:40:34.633 [info] GET /call
+
+12:40:34.634 [info] Sent 404 in 28µs
+
+12:40:34.634 [info] GET /call
+
+12:40:34.634 [info] Sent 404 in 22µs
+
+12:40:34.634 [info] GET /call
+
+12:40:34.634 [info] Sent 404 in 21µs
+..
+12:40:34.639 [info] GET /call
+
+12:40:34.639 [info] Sent 404 in 252µs
+.
+12:40:34.642 [info] GET /call
+
+12:40:34.642 [info] Sent 404 in 43µs
+
+12:40:34.642 [info] GET /call
+
+12:40:34.642 [info] Sent 404 in 44µs
+
+12:40:34.642 [info] GET /call
+
+12:40:34.642 [info] Sent 404 in 35µs
+.
+12:40:34.644 [info] GET /call
+
+12:40:34.644 [info] Sent 404 in 48µs
+
+12:40:34.644 [info] POST /call
+
+12:40:34.644 [info] Sent 404 in 486µs
+
+12:40:34.644 [info] GET /call
+
+12:40:34.644 [info] Sent 404 in 20µs
+
+12:40:34.645 [info] GET /call
+
+12:40:34.645 [info] Sent 404 in 90µs
+..
+12:40:34.649 [info] GET /call
+
+12:40:34.650 [info] Sent 200 in 517µs
+.
+12:40:34.652 [info] GET /call/assets/0123456789abcdef0123/boot.js
+
+12:40:34.652 [info] Sent 200 in 375µs
+
+12:40:34.652 [info] GET /call/assets/0123456789abcdef0123/missing.js
+
+12:40:34.652 [info] Sent 404 in 45µs
+
+12:40:34.652 [info] GET /call/assets/ffffffffffffffff0000/boot.js
+
+12:40:34.652 [info] Sent 404 in 35µs
+
+12:40:34.652 [info] GET /call/assets/0123456789abcdef0123/../outside.js
+
+12:40:34.652 [info] Sent 404 in 35µs
+
+12:40:34.652 [info] GET /call/assets/0123456789abcdef0123/manifest.json
+
+12:40:34.652 [info] Sent 404 in 40µs
+
+12:40:34.652 [info] GET /call/index.html
+
+12:40:34.653 [info] Sent 404 in 34µs
+
+12:40:34.653 [info] GET /call/manifest.json
+
+12:40:34.653 [info] Sent 404 in 30µs
+
+12:40:34.653 [info] GET /call/security-headers.json
+
+12:40:34.653 [info] Sent 404 in 37µs
+.
+12:40:34.655 [info] GET /call
+
+12:40:34.655 [info] Sent 404 in 56µs
+
+12:40:34.655 [info] GET /call
+
+12:40:34.655 [info] Sent 404 in 45µs
+
+12:40:34.655 [info] GET /call
+
+12:40:34.655 [info] Sent 404 in 36µs
+
+12:40:34.655 [info] GET /call/
+
+12:40:34.655 [info] Sent 404 in 46µs
+
+12:40:34.655 [info] GET /call/
+
+12:40:34.655 [info] Sent 404 in 41µs
+
+12:40:34.655 [info] GET /call/
+
+12:40:34.655 [info] Sent 404 in 42µs
+
+12:40:34.656 [info] GET /call/assets/0123456789abcdef0123/boot.js
+
+12:40:34.656 [info] Sent 404 in 52µs
+
+12:40:34.656 [info] GET /call/assets/0123456789abcdef0123/boot.js
+
+12:40:34.656 [info] Sent 404 in 44µs
+
+12:40:34.656 [info] GET /call/assets/0123456789abcdef0123/boot.js
+
+12:40:34.656 [info] Sent 404 in 44µs
+
+12:40:34.656 [info] GET /api/vms
+
+12:40:34.656 [info] Sent 404 in 42µs
+
+12:40:34.656 [info] GET /api/vms
+
+12:40:34.656 [info] Sent 404 in 40µs
+
+12:40:34.656 [info] GET /api/vms
+
+12:40:34.656 [info] Sent 404 in 49µs
+
+12:40:34.656 [info] GET /call
+
+12:40:34.656 [info] Sent 404 in 43µs
+.
+12:40:34.658 [info] GET /call
+
+12:40:34.658 [info] Sent 404 in 43µs
+
+12:40:34.658 [info] GET /call
+
+12:40:34.658 [info] Sent 404 in 41µs
+.
+12:40:34.660 [info] GET /api/vms
+
+12:40:34.660 [info] Sent 404 in 36µs
+
+12:40:34.660 [info] GET /api/vms
+
+12:40:34.660 [info] Sent 404 in 39µs
+
+12:40:34.660 [info] GET /api/vms
+
+12:40:34.660 [info] Sent 404 in 42µs
+
+12:40:34.660 [info] GET /api/vms
+
+12:40:34.661 [info] Sent 404 in 37µs
+
+12:40:34.661 [info] GET /api/vms
+
+12:40:34.661 [info] Sent 404 in 414µs
+
+12:40:34.661 [info] GET /auth
+
+12:40:34.661 [info] Sent 404 in 34µs
+
+12:40:34.661 [info] GET /auth
+
+12:40:34.661 [info] Sent 404 in 41µs
+
+12:40:34.661 [info] GET /auth
+
+12:40:34.661 [info] Sent 404 in 56µs
+
+12:40:34.661 [info] GET /auth
+
+12:40:34.661 [info] Sent 404 in 35µs
+
+12:40:34.661 [info] GET /auth
+
+12:40:34.661 [info] Sent 404 in 33µs
+
+12:40:34.661 [info] GET /term
+
+12:40:34.661 [info] Sent 404 in 32µs
+
+12:40:34.661 [info] GET /term
+
+12:40:34.661 [info] Sent 404 in 55µs
+
+12:40:34.661 [info] GET /term
+
+12:40:34.661 [info] Sent 404 in 37µs
+
+12:40:34.661 [info] GET /term
+
+12:40:34.662 [info] Sent 404 in 35µs
+
+12:40:34.662 [info] GET /term
+
+12:40:34.662 [info] Sent 404 in 37µs
+
+12:40:34.662 [info] GET /unrelated
+
+12:40:34.662 [info] Sent 404 in 33µs
+
+12:40:34.662 [info] GET /unrelated
+
+12:40:34.662 [info] Sent 404 in 43µs
+
+12:40:34.662 [info] GET /unrelated
+
+12:40:34.662 [info] Sent 404 in 33µs
+
+12:40:34.662 [info] GET /unrelated
+
+12:40:34.662 [info] Sent 404 in 32µs
+
+12:40:34.662 [info] GET /unrelated
+
+12:40:34.662 [info] Sent 404 in 35µs
+
+12:40:34.662 [info] GET /api/vms
+
+12:40:34.662 [info] Sent 404 in 37µs
+.
+12:40:34.664 [info] GET /call
+
+12:40:34.665 [info] Sent 200 in 495µs
+
+12:40:34.665 [info] GET /call
+
+12:40:34.665 [info] Sent 200 in 51µs
+.
+12:40:34.667 [info] GET /call
+
+12:40:34.667 [info] Sent 404 in 39µs
+
+12:40:34.667 [info] GET /call
+
+12:40:34.667 [info] Sent 404 in 37µs
+
+12:40:34.667 [info] GET /call
+
+12:40:34.667 [info] Sent 404 in 44µs
+
+12:40:34.667 [info] GET /call
+
+12:40:34.667 [info] Sent 404 in 42µs
+
+12:40:34.667 [info] GET /call
+
+12:40:34.667 [info] Sent 404 in 48µs
+
+12:40:34.667 [info] GET /call
+
+12:40:34.667 [info] Sent 404 in 43µs
+
+12:40:34.667 [info] GET /call
+
+12:40:34.667 [info] Sent 404 in 40µs
+
+12:40:34.667 [info] GET /call
+
+12:40:34.668 [info] Sent 404 in 48µs
+
+12:40:34.668 [info] GET /call
+
+12:40:34.668 [info] Sent 404 in 42µs
+
+12:40:34.668 [info] GET /call
+
+12:40:34.668 [info] Sent 404 in 37µs
+.
+12:40:34.670 [info] GET /call
+
+12:40:34.670 [info] Sent 404 in 38µs
+
+12:40:34.670 [info] GET /call
+
+12:40:34.670 [info] Sent 404 in 40µs
+
+12:40:34.670 [info] GET /call
+
+12:40:34.670 [info] Sent 200 in 556µs
+
+12:40:34.670 [info] GET /call
+
+12:40:34.670 [info] Sent 404 in 35µs
+
+12:40:34.670 [info] GET /call
+
+12:40:34.671 [info] Sent 404 in 37µs
+
+12:40:34.671 [info] GET /call
+
+12:40:34.671 [info] Sent 404 in 42µs
+
+12:40:34.671 [info] GET /call
+
+12:40:34.671 [info] Sent 404 in 35µs
+
+12:40:34.671 [info] GET /call
+
+12:40:34.671 [info] Sent 404 in 34µs
+
+12:40:34.671 [info] GET /call
+
+12:40:34.671 [info] Sent 404 in 29µs
+
+12:40:34.671 [info] GET /call
+
+12:40:34.671 [info] Sent 404 in 36µs
+
+12:40:34.671 [info] GET /call
+
+12:40:34.671 [info] Sent 404 in 41µs
+
+12:40:34.671 [info] GET /call
+
+12:40:34.671 [info] Sent 200 in 59µs
+
+12:40:34.671 [info] GET /call
+
+12:40:34.671 [info] Sent 404 in 38µs
+...
+12:40:34.716 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+12:40:34.718 [error] ** (Bandit.HTTPError) Header contains invalid port
+....
+12:40:34.734 [error] GenServer #PID<0.1050.0> terminating
+** (stop) exited in: GenServer.stop(#PID<0.1036.0>, :normal, :infinity)
+    ** (EXIT) no process: the process is not alive or there's no process currently associated with the given name, possibly because its application isn't started
+    (elixir 1.20.4) lib/gen_server.ex:1144: GenServer.stop/3
+    (stdlib 8.1) gen_server.erl:2482: :gen_server.try_terminate/3
+    (stdlib 8.1) gen_server.erl:2733: :gen_server.terminate/9
+    (stdlib 8.1) proc_lib.erl:333: :proc_lib.init_p_do_apply/3
+Process Label: {:thousand_island, :shutdown_listener, {0, Bandit.DelegatingHandler}}
+Last message: {:EXIT, #PID<0.1035.0>, :killed}
+State: #PID<0.1036.0>
+
+12:40:34.734 [error] GenServer #PID<0.1037.0> terminating
+** (stop) killed
+Process Label: {:thousand_island, :acceptor_pool_supervisor, {0, Bandit.DelegatingHandler}}
+Last message: {:EXIT, #PID<0.1035.0>, :killed}
+State: {:state, {#PID<0.1037.0>, ThousandIsland.AcceptorPoolSupervisor}, :one_for_one, {["acceptor-4", "acceptor-3", "acceptor-2", "acceptor-1"], %{"acceptor-1" => {:child, #PID<0.1038.0>, "acceptor-1", {ThousandIsland.AcceptorSupervisor, :start_link, [{#PID<0.1035.0>, 1, %ThousandIsland.ServerConfig{port: 0, transport_module: ThousandIsland.Transports.TCP, transport_options: [ip: {:local, "/private/tmp/mjt/mjci-7/d/c.sock"}], handler_module: Bandit.DelegatingHandler, handler_options: %{opts: %{http: [], http_1: [], http_2: [], websocket: [enabled: false]}, plug: {Mjolnir.CallIngress.Plug, %{port: 443, host: "call.example.test"}}, handler_module: Bandit.InitialHandler, http_1_enabled: true, http_2_enabled: false}, genserver_options: [], supervisor_options: [], num_acceptors: 4, num_listen_sockets: 1, num_connections: 1024, max_connections_retry_count: 5, max_connections_retry_wait: 1000, read_timeout: 15000, handshake_timeout: 5000, shutdown_timeout: 5000, silent_terminate_on_error: false}}]}, :permanent, false, :infinity, :supervisor, [ThousandIsland.AcceptorSupervisor]}, "acceptor-2" => {:child, #PID<0.1041.0>, "acceptor-2", {ThousandIsland.AcceptorSupervisor, :start_link, [{#PID<0.1035.0>, 2, %ThousandIsland.ServerConfig{port: 0, transport_module: ThousandIsland.Transports.TCP, transport_options: [ip: {:local, "/private/tmp/mjt/mjci-7/d/c.sock"}], handler_module: Bandit.DelegatingHandler, handler_options: %{opts: %{http: [], http_1: [], http_2: [], websocket: [enabled: false]}, plug: {Mjolnir.CallIngress.Plug, %{port: 443, host: "call.example.test"}}, handler_module: Bandit.InitialHandler, http_1_enabled: true, http_2_enabled: false}, genserver_options: [], supervisor_options: [], num_acceptors: 4, num_listen_sockets: 1, num_connections: 1024, max_connections_retry_count: 5, max_connections_retry_wait: 1000, read_timeout: 15000, handshake_timeout: 5000, shutdown_timeout: 5000, silent_terminate_on_error: false}}]}, :permanent, false, :infinity, :supervisor, [ThousandIsland.AcceptorSupervisor]}, "acceptor-3" => {:child, #PID<0.1044.0>, "acceptor-3", {ThousandIsland.AcceptorSupervisor, :start_link, [{#PID<0.1035.0>, 3, %ThousandIsland.ServerConfig{port: 0, transport_module: ThousandIsland.Transports.TCP, transport_options: [ip: {:local, "/private/tmp/mjt/mjci-7/d/c.sock"}], handler_module: Bandit.DelegatingHandler, handler_options: %{opts: %{http: [], http_1: [], http_2: [], websocket: [enabled: false]}, plug: {Mjolnir.CallIngress.Plug, %{port: 443, host: "call.example.test"}}, handler_module: Bandit.InitialHandler, http_1_enabled: true, http_2_enabled: false}, genserver_options: [], supervisor_options: [], num_acceptors: 4, num_listen_sockets: 1, num_connections: 1024, max_connections_retry_count: 5, max_connections_retry_wait: 1000, read_timeout: 15000, handshake_timeout: 5000, shutdown_timeout: 5000, silent_terminate_on_error: false}}]}, :permanent, false, :infinity, :supervisor, [ThousandIsland.AcceptorSupervisor]}, "acceptor-4" => {:child, #PID<0.1047.0>, "acceptor-4", {ThousandIsland.AcceptorSupervisor, :start_link, [{#PID<0.1035.0>, 4, %ThousandIsland.ServerConfig{port: 0, transport_module: ThousandIsland.Transports.TCP, transport_options: [ip: {:local, "/private/tmp/mjt/mjci-7/d/c.sock"}], handler_module: Bandit.DelegatingHandler, handler_options: %{opts: %{http: [], http_1: [], http_2: [], websocket: [enabled: false]}, plug: {Mjolnir.CallIngress.Plug, %{port: 443, host: "call.example.test"}}, handler_module: Bandit.InitialHandler, http_1_enabled: true, http_2_enabled: false}, genserver_options: [], ...}}]}, ...}}}, ...}
+.......
+12:40:34.777 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:40:34.778 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:40:34.779 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:40:34.779 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:40:34.780 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:40:34.781 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:40:34.781 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+12:40:34.782 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+12:40:34.783 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+12:40:34.784 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:40:34.785 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:40:34.785 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:40:34.786 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:40:34.786 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:40:34.787 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:40:34.789 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+12:40:34.790 [error] ** (Bandit.HTTPError) Header contains invalid port
+
+12:40:34.790 [error] ** (Bandit.HTTPError) Header contains invalid port
+.
+12:40:34.797 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:40:34.798 [error] ** (Bandit.HTTPError) Unable to obtain host and port: multiple host headers (RFC9112§3.2, RFC9110§7.2)
+
+12:40:34.798 [error] ** (Bandit.HTTPError) Unable to obtain host and port: No host header
+
+12:40:34.799 [error] ** (Bandit.HTTPError) Header contains invalid host
+
+12:40:34.799 [error] ** (Bandit.HTTPError) Header contains invalid host
+............
+12:40:34.869 [error] ** (Bandit.HTTPError) Request cannot contain both 'content-length' and 'transfer-encoding' (RFC9112§6.3.3)
+
+12:40:34.870 [error] ** (Bandit.HTTPError) Request cannot contain both 'content-length' and 'transfer-encoding' (RFC9112§6.3.3)
+
+12:40:34.871 [error] ** (Bandit.HTTPError) Request cannot contain both 'content-length' and 'transfer-encoding' (RFC9112§6.3.3)
+
+12:40:34.872 [error] ** (Bandit.HTTPError) Content length unknown error: "invalid content-length header (RFC9112§6.3)"
+
+12:40:34.872 [error] ** (Bandit.HTTPError) Content length unknown error: "invalid content-length header (RFC9112§6.3)"
+
+12:40:34.872 [error] ** (Bandit.HTTPError) Content length unknown error: "invalid content-length header (RFC9112§6.3)"
+.............
+12:40:37.059 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:40:37.060 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:40:37.061 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:40:37.061 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:40:37.062 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:40:37.062 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:40:37.076 [error] ** (Bandit.HTTPError) Unsupported request target (RFC9112§3.2)
+
+12:40:37.077 [error] ** (Bandit.HTTPError) Unsupported request target (RFC9112§3.2)
+
+12:40:37.078 [error] ** (Bandit.HTTPError) Unsupported request target (RFC9112§3.2)
+
+12:40:37.079 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:40:37.080 [error] ** (Bandit.HTTPError) Request target contains invalid host
+
+12:40:37.081 [error] ** (Bandit.HTTPError) Request target contains invalid host
+....
+Finished in 10.1 seconds (0.7s on load, 0.00s async, 9.4s sync)
+
+Result: 73 passed

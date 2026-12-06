@@ -99,9 +99,9 @@ const server = createServer((req, res) => {
 });
 
 // Upgrade and CONNECT leave the HTTP framing; answer the same deny on the raw socket and close.
-const rawDeny = (_req, socket) => {
+const rawDeny = (req, socket) => {
   const h = { ...denyHeaders, ...VARY, "content-length": String(Buffer.byteLength(DENY_BODY)), connection: "close" };
-  socket.end(`HTTP/1.1 404 Not Found\r\n${Object.entries(h).map(([k, v]) => `${k}: ${v}\r\n`).join("")}\r\n${DENY_BODY}`);
+  socket.end(`HTTP/1.1 404 Not Found\r\n${Object.entries(h).map(([k, v]) => `${k}: ${v}\r\n`).join("")}\r\n${req.method === "HEAD" ? "" : DENY_BODY}`);
 };
 server.on("upgrade", rawDeny);
 server.on("connect", rawDeny);

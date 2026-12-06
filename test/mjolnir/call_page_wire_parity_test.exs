@@ -160,6 +160,8 @@ defmodule Mjolnir.CallPageWireParityTest do
       {"absolute form naming another host", req("GET", "http://evil.example:4199/call"), false},
       {"upgrade",
        req("GET", "/call", @authority, "connection: Upgrade\r\nupgrade: websocket\r\n"), false},
+      {"HEAD upgrade",
+       req("HEAD", "/call", @authority, "connection: Upgrade\r\nupgrade: websocket\r\n"), true},
       {"upgrade header alone", req("GET", "/call", @authority, "upgrade: websocket\r\n"), false}
     ]
 
