@@ -1,0 +1,2 @@
+# env NODE_BIN=<scratch>/refresh/producer/tmp/artifact-test.nYhEN5/node-wrapper bash <repo>/clients/call-crypto/scripts/produce-artifact.sh <scratch>/refresh/producer/tmp/artifact-test.nYhEN5/p7b
+produce-artifact: node binary sha256 9292abfca2bba1b594c3dbf9878806a2fa5a559947cd0a53b82a8075d86e299f != pinned e033d704a7ca322e1893a08800d5250144b7fc6945800acbfb2000696235aeff for darwin-aarch64

@@ -1,0 +1,5 @@
+build_id 6f148e2777fde335c73b
+capture-worker.js | in manifest: True | file present: True | sha256 b9973e7ec74f9f6b50629f8a8e7893b65b8693b07ffca415636bf0f267cde73c | constant target occurrences in app: 1 | placeholder left: 0 | ==local normalized raw: True
+capture-worklet.js | in manifest: True | file present: True | sha256 ed626331f912c18404c68573c0e5f0ecfb7d667ad508ae2b853d2d0b707d2eec | constant target occurrences in app: 1 | placeholder left: 0 | ==local normalized raw: True
+render-worklet.js | in manifest: True | file present: True | sha256 cee73a7f88c7d383722130ce8a480502658bfd4dc2e55fbafb008e6c1a469d25 | constant target occurrences in app: 1 | placeholder left: 0 | ==local normalized raw: True
+base-relative hosted new URL in app: 0

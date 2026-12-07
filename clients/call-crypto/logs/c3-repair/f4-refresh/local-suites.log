@@ -1,0 +1,1037 @@
+TAP version 13
+# Subtest: positive: every real normalized loading form, closed and reachable
+ok 1 - positive: every real normalized loading form, closed and reachable
+  ---
+  duration_ms: 17.789167
+  type: 'test'
+  ...
+# Subtest: positive: the exact real emitted delivery for both worklets (no direct form)
+ok 2 - positive: the exact real emitted delivery for both worklets (no direct form)
+  ---
+  duration_ms: 2.205875
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker(ctx.workerUrl)
+ok 3 - replacement refused (F4): Worker(ctx.workerUrl)
+  ---
+  duration_ms: 1.598708
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker("/unmanifested-worker")
+ok 4 - replacement refused (F4): Worker("/unmanifested-worker")
+  ---
+  duration_ms: 1.225458
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): addModule(ctx.moduleUrl)
+ok 5 - replacement refused (F4): addModule(ctx.moduleUrl)
+  ---
+  duration_ms: 1.689333
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): addModule("/unmanifested-worklet")
+ok 6 - replacement refused (F4): addModule("/unmanifested-worklet")
+  ---
+  duration_ms: 0.897041
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): extensionless Worker URL
+ok 7 - replacement refused (F4): extensionless Worker URL
+  ---
+  duration_ms: 0.804583
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): computed Worker URL
+ok 8 - replacement refused (F4): computed Worker URL
+  ---
+  duration_ms: 0.750875
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): computed addModule template
+ok 9 - replacement refused (F4): computed addModule template
+  ---
+  duration_ms: 0.949125
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): absolute new URL at the Worker
+ok 10 - replacement refused (F4): absolute new URL at the Worker
+  ---
+  duration_ms: 0.889834
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: /unmanifested/ base
+ok 11 - replacement refused (F4): loader: /unmanifested/ base
+  ---
+  duration_ms: 0.818584
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: other origin
+ok 12 - replacement refused (F4): loader: other origin
+  ---
+  duration_ms: 0.740625
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: hosted name kept outside the loader
+ok 13 - replacement refused (F4): loader: hosted name kept outside the loader
+  ---
+  duration_ms: 0.86025
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: ghost.js
+ok 14 - replacement refused (F4): loader: ghost.js
+  ---
+  duration_ms: 0.71175
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: names a non-hosted emitted file
+ok 15 - replacement refused (F4): loader: names a non-hosted emitted file
+  ---
+  duration_ms: 0.625583
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: swapped names
+ok 16 - replacement refused (F4): loader: swapped names
+  ---
+  duration_ms: 0.550125
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: expression template
+ok 17 - replacement refused (F4): loader: expression template
+  ---
+  duration_ms: 0.50575
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: concatenation
+ok 18 - replacement refused (F4): loader: concatenation
+  ---
+  duration_ms: 0.54375
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: has a parameter
+ok 19 - replacement refused (F4): loader: has a parameter
+  ---
+  duration_ms: 0.778083
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: uses its parameter
+ok 20 - replacement refused (F4): loader: uses its parameter
+  ---
+  duration_ms: 0.701125
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: default parameter
+ok 21 - replacement refused (F4): loader: default parameter
+  ---
+  duration_ms: 0.637791
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: block body
+ok 22 - replacement refused (F4): loader: block body
+  ---
+  duration_ms: 0.787875
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: not async
+ok 23 - replacement refused (F4): loader: not async
+  ---
+  duration_ms: 0.607333
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: async function expression
+ok 24 - replacement refused (F4): loader: async function expression
+  ---
+  duration_ms: 0.8465
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: async generator
+ok 25 - replacement refused (F4): loader: async generator
+  ---
+  duration_ms: 1.139792
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: reassigned
+ok 26 - replacement refused (F4): loader: reassigned
+  ---
+  duration_ms: 1.000375
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: destructuring write
+ok 27 - replacement refused (F4): loader: destructuring write
+  ---
+  duration_ms: 1.359167
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: for-of write
+ok 28 - replacement refused (F4): loader: for-of write
+  ---
+  duration_ms: 0.93275
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: for-of destructuring
+ok 29 - replacement refused (F4): loader: for-of destructuring
+  ---
+  duration_ms: 0.777
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: nested block function does not own static loop
+ok 30 - replacement refused (F4): loader: nested block function does not own static loop
+  ---
+  duration_ms: 0.746583
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: nested block function does not own static assignment
+ok 31 - replacement refused (F4): loader: nested block function does not own static assignment
+  ---
+  duration_ms: 1.165792
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: static block outer loop
+ok 32 - replacement refused (F4): loader: static block outer loop
+  ---
+  duration_ms: 0.822167
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: for-in write
+ok 33 - replacement refused (F4): loader: for-in write
+  ---
+  duration_ms: 0.84825
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: program block var
+ok 34 - replacement refused (F4): loader: program block var
+  ---
+  duration_ms: 0.761
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: program loop var
+ok 35 - replacement refused (F4): loader: program loop var
+  ---
+  duration_ms: 0.788583
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: program destructured var
+ok 36 - replacement refused (F4): loader: program destructured var
+  ---
+  duration_ms: 0.644333
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: update write
+ok 37 - replacement refused (F4): loader: update write
+  ---
+  duration_ms: 0.65675
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: declared twice
+ok 38 - replacement refused (F4): loader: declared twice
+  ---
+  duration_ms: 0.634125
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: a second loader for the same file
+ok 39 - replacement refused (F4): loader: a second loader for the same file
+  ---
+  duration_ms: 0.661708
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: reintroduced new URL(hosted)
+ok 40 - replacement refused (F4): loader: reintroduced new URL(hosted)
+  ---
+  duration_ms: 0.761084
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: hosted name in another string
+ok 41 - replacement refused (F4): loader: hosted name in another string
+  ---
+  duration_ms: 0.662959
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: options
+ok 42 - replacement refused (F4): Worker: options
+  ---
+  duration_ms: 1.105584
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: not awaited
+ok 43 - replacement refused (F4): Worker: not awaited
+  ---
+  duration_ms: 0.754208
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: spread argument
+ok 44 - replacement refused (F4): Worker: spread argument
+  ---
+  duration_ms: 0.811833
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: two loader arguments
+ok 45 - replacement refused (F4): Worker: two loader arguments
+  ---
+  duration_ms: 0.661667
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: indirect callee
+ok 46 - replacement refused (F4): Worker: indirect callee
+  ---
+  duration_ms: 0.792584
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: optional call
+ok 47 - replacement refused (F4): Worker: optional call
+  ---
+  duration_ms: 0.717458
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: member callee
+ok 48 - replacement refused (F4): Worker: member callee
+  ---
+  duration_ms: 0.661292
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: shadowed Worker
+ok 49 - replacement refused (F4): Worker: shadowed Worker
+  ---
+  duration_ms: 1.076541
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: worklet loader
+ok 50 - replacement refused (F4): Worker: worklet loader
+  ---
+  duration_ms: 0.677583
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: shadowed loader
+ok 51 - replacement refused (F4): Worker: shadowed loader
+  ---
+  duration_ms: 1.049625
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: shadowing parameter
+ok 52 - replacement refused (F4): Worker: shadowing parameter
+  ---
+  duration_ms: 0.672625
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: non-loader call
+ok 53 - replacement refused (F4): Worker: non-loader call
+  ---
+  duration_ms: 0.590625
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): direct: options
+ok 54 - replacement refused (F4): direct: options
+  ---
+  duration_ms: 0.576625
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): direct: not awaited
+ok 55 - replacement refused (F4): direct: not awaited
+  ---
+  duration_ms: 0.52825
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): direct: optional member
+ok 56 - replacement refused (F4): direct: optional member
+  ---
+  duration_ms: 0.589958
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): direct: optional context
+ok 57 - replacement refused (F4): direct: optional context
+  ---
+  duration_ms: 0.581166
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): direct: optional call
+ok 58 - replacement refused (F4): direct: optional call
+  ---
+  duration_ms: 0.542584
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): direct: computed addModule
+ok 59 - replacement refused (F4): direct: computed addModule
+  ---
+  duration_ms: 0.45075
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): direct: computed audioWorklet
+ok 60 - replacement refused (F4): direct: computed audioWorklet
+  ---
+  duration_ms: 0.443584
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): direct: paintWorklet
+ok 61 - replacement refused (F4): direct: paintWorklet
+  ---
+  duration_ms: 0.442583
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): direct: member context
+ok 62 - replacement refused (F4): direct: member context
+  ---
+  duration_ms: 0.426208
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): direct: one loader twice
+ok 63 - replacement refused (F4): direct: one loader twice
+  ---
+  duration_ms: 0.441625
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: block body
+ok 64 - replacement refused (F4): then: block body
+  ---
+  duration_ms: 0.450416
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: var initializer
+ok 65 - replacement refused (F4): then: var initializer
+  ---
+  duration_ms: 0.4185
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: for-of
+ok 66 - replacement refused (F4): then: for-of
+  ---
+  duration_ms: 0.975709
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: async generator
+ok 67 - replacement refused (F4): then: async generator
+  ---
+  duration_ms: 0.888709
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: async function expression
+ok 68 - replacement refused (F4): then: async function expression
+  ---
+  duration_ms: 0.613541
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: non-async callback
+ok 69 - replacement refused (F4): then: non-async callback
+  ---
+  duration_ms: 0.672125
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: nested callback
+ok 70 - replacement refused (F4): then: nested callback
+  ---
+  duration_ms: 0.544291
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: default parameter
+ok 71 - replacement refused (F4): then: default parameter
+  ---
+  duration_ms: 0.557083
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: destructured parameter
+ok 72 - replacement refused (F4): then: destructured parameter
+  ---
+  duration_ms: 0.533542
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: two parameters
+ok 73 - replacement refused (F4): then: two parameters
+  ---
+  duration_ms: 0.525583
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: rest parameter
+ok 74 - replacement refused (F4): then: rest parameter
+  ---
+  duration_ms: 0.729208
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: loads another value
+ok 75 - replacement refused (F4): then: loads another value
+  ---
+  duration_ms: 0.517792
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: transforms the value
+ok 76 - replacement refused (F4): then: transforms the value
+  ---
+  duration_ms: 0.482584
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: overwrites the parameter first
+ok 77 - replacement refused (F4): then: overwrites the parameter first
+  ---
+  duration_ms: 0.473709
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: missing await
+ok 78 - replacement refused (F4): then: missing await
+  ---
+  duration_ms: 0.444166
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: result !1
+ok 79 - replacement refused (F4): then: result !1
+  ---
+  duration_ms: 0.431958
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: result 1
+ok 80 - replacement refused (F4): then: result 1
+  ---
+  duration_ms: 0.376417
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: no result
+ok 81 - replacement refused (F4): then: no result
+  ---
+  duration_ms: 0.405083
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: reordered result
+ok 82 - replacement refused (F4): then: reordered result
+  ---
+  duration_ms: 0.376834
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: context is the parameter
+ok 83 - replacement refused (F4): then: context is the parameter
+  ---
+  duration_ms: 0.369708
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: options
+ok 84 - replacement refused (F4): then: options
+  ---
+  duration_ms: 0.4135
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: wrong position
+ok 85 - replacement refused (F4): then: wrong position
+  ---
+  duration_ms: 0.935333
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: extra handler
+ok 86 - replacement refused (F4): then: extra handler
+  ---
+  duration_ms: 0.653125
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: catch instead of then
+ok 87 - replacement refused (F4): then: catch instead of then
+  ---
+  duration_ms: 0.555375
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: optional then
+ok 88 - replacement refused (F4): then: optional then
+  ---
+  duration_ms: 0.516875
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: computed then
+ok 89 - replacement refused (F4): then: computed then
+  ---
+  duration_ms: 0.443417
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: optional addModule
+ok 90 - replacement refused (F4): then: optional addModule
+  ---
+  duration_ms: 0.556709
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: computed addModule
+ok 91 - replacement refused (F4): then: computed addModule
+  ---
+  duration_ms: 0.426834
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: on a non-loader
+ok 92 - replacement refused (F4): then: on a non-loader
+  ---
+  duration_ms: 0.627792
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: spread loader argument
+ok 93 - replacement refused (F4): then: spread loader argument
+  ---
+  duration_ms: 0.503666
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: indirect loader callee
+ok 94 - replacement refused (F4): then: indirect loader callee
+  ---
+  duration_ms: 0.454667
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: shadowed loader
+ok 95 - replacement refused (F4): then: shadowed loader
+  ---
+  duration_ms: 0.436833
+  type: 'test'
+  ...
+# Subtest: mutant refused: absolute import()
+ok 96 - mutant refused: absolute import()
+  ---
+  duration_ms: 0.631833
+  type: 'test'
+  ...
+# Subtest: mutant refused: absolute Worker URL
+ok 97 - mutant refused: absolute Worker URL
+  ---
+  duration_ms: 0.58475
+  type: 'test'
+  ...
+# Subtest: mutant refused: CSS url()
+ok 98 - mutant refused: CSS url()
+  ---
+  duration_ms: 0.9535
+  type: 'test'
+  ...
+# Subtest: mutant refused: CSS @import
+ok 99 - mutant refused: CSS @import
+  ---
+  duration_ms: 1.026708
+  type: 'test'
+  ...
+# Subtest: mutant refused: Worker outside the pinned chunk
+ok 100 - mutant refused: Worker outside the pinned chunk
+  ---
+  duration_ms: 0.613417
+  type: 'test'
+  ...
+# Subtest: mutant refused: third addModule
+ok 101 - mutant refused: third addModule
+  ---
+  duration_ms: 0.548375
+  type: 'test'
+  ...
+# Subtest: mutant refused: addModule outside the pinned chunks
+ok 102 - mutant refused: addModule outside the pinned chunks
+  ---
+  duration_ms: 0.574042
+  type: 'test'
+  ...
+# Subtest: mutant refused: SharedWorker
+ok 103 - mutant refused: SharedWorker
+  ---
+  duration_ms: 0.879667
+  type: 'test'
+  ...
+# Subtest: mutant refused: importScripts
+ok 104 - mutant refused: importScripts
+  ---
+  duration_ms: 0.624
+  type: 'test'
+  ...
+# Subtest: mutant refused: serviceWorker.register
+ok 105 - mutant refused: serviceWorker.register
+  ---
+  duration_ms: 0.757459
+  type: 'test'
+  ...
+# Subtest: mutant refused: computed serviceWorker
+ok 106 - mutant refused: computed serviceWorker
+  ---
+  duration_ms: 0.575625
+  type: 'test'
+  ...
+# Subtest: mutant refused: undeclared module new URL
+ok 107 - mutant refused: undeclared module new URL
+  ---
+  duration_ms: 0.478292
+  type: 'test'
+  ...
+# Subtest: mutant refused: hosted new URL outside its chunk
+ok 108 - mutant refused: hosted new URL outside its chunk
+  ---
+  duration_ms: 0.492
+  type: 'test'
+  ...
+# Subtest: mutant refused: createElement script
+ok 109 - mutant refused: createElement script
+  ---
+  duration_ms: 0.564792
+  type: 'test'
+  ...
+# Subtest: mutant refused: loader outside the pinned chunk
+ok 110 - mutant refused: loader outside the pinned chunk
+  ---
+  duration_ms: 0.575083
+  type: 'test'
+  ...
+# Subtest: mutant refused: blob module back in the graph
+ok 111 - mutant refused: blob module back in the graph
+  ---
+  duration_ms: 0.638542
+  type: 'test'
+  ...
+# Subtest: mutant refused: ?worklet-blob module in a chunk
+ok 112 - mutant refused: ?worklet-blob module in a chunk
+  ---
+  duration_ms: 0.5065
+  type: 'test'
+  ...
+# Subtest: mutant refused: mapDeps names a hosted file
+ok 113 - mutant refused: mapDeps names a hosted file
+  ---
+  duration_ms: 0.524375
+  type: 'test'
+  ...
+# Subtest: mutant refused: computed import()
+ok 114 - mutant refused: computed import()
+  ---
+  duration_ms: 0.5535
+  type: 'test'
+  ...
+# Subtest: mutant refused: template import() with an expression
+ok 115 - mutant refused: template import() with an expression
+  ---
+  duration_ms: 0.504042
+  type: 'test'
+  ...
+# Subtest: mutant refused: bare static import
+ok 116 - mutant refused: bare static import
+  ---
+  duration_ms: 0.556708
+  type: 'test'
+  ...
+# Subtest: mutant refused: cross-origin static import
+ok 117 - mutant refused: cross-origin static import
+  ---
+  duration_ms: 0.495
+  type: 'test'
+  ...
+# Subtest: mutant refused: re-export from an unlisted chunk
+ok 118 - mutant refused: re-export from an unlisted chunk
+  ---
+  duration_ms: 0.558958
+  type: 'test'
+  ...
+# Subtest: mutant refused: dynamic import of a static-only edge
+ok 119 - mutant refused: dynamic import of a static-only edge
+  ---
+  duration_ms: 0.467542
+  type: 'test'
+  ...
+# Subtest: mutant refused: module URL literal
+ok 120 - mutant refused: module URL literal
+  ---
+  duration_ms: 0.485459
+  type: 'test'
+  ...
+# Subtest: mutant refused: versioned-base reference to a missing file
+ok 121 - mutant refused: versioned-base reference to a missing file
+  ---
+  duration_ms: 0.836084
+  type: 'test'
+  ...
+# Subtest: mutant refused: mapDeps names a missing file
+ok 122 - mutant refused: mapDeps names a missing file
+  ---
+  duration_ms: 0.932583
+  type: 'test'
+  ...
+# Subtest: mutant refused: unparseable JS
+ok 123 - mutant refused: unparseable JS
+  ---
+  duration_ms: 0.764167
+  type: 'test'
+  ...
+# Subtest: mutant refused: orphan file in graph and tree
+ok 124 - mutant refused: orphan file in graph and tree
+  ---
+  duration_ms: 0.521667
+  type: 'test'
+  ...
+# Subtest: mutant refused: served file not in the graph
+ok 125 - mutant refused: served file not in the graph
+  ---
+  duration_ms: 0.438375
+  type: 'test'
+  ...
+# Subtest: mutant refused: graph names an unemitted file
+ok 126 - mutant refused: graph names an unemitted file
+  ---
+  duration_ms: 0.412416
+  type: 'test'
+  ...
+# Subtest: mutant refused: undeclared hosted script asset
+ok 127 - mutant refused: undeclared hosted script asset
+  ---
+  duration_ms: 0.471459
+  type: 'test'
+  ...
+# Subtest: mutant refused: hosted JS imports something
+ok 128 - mutant refused: hosted JS imports something
+  ---
+  duration_ms: 0.51525
+  type: 'test'
+  ...
+# Subtest: mutant refused: shell: cross-origin script
+ok 129 - mutant refused: shell: cross-origin script
+  ---
+  duration_ms: 0.499541
+  type: 'test'
+  ...
+# Subtest: mutant refused: shell: unknown tag
+ok 130 - mutant refused: shell: unknown tag
+  ---
+  duration_ms: 0.465667
+  type: 'test'
+  ...
+# Subtest: mutant refused: shell: base element
+ok 131 - mutant refused: shell: base element
+  ---
+  duration_ms: 0.463583
+  type: 'test'
+  ...
+# Subtest: mutant refused: shell: inline handler
+ok 132 - mutant refused: shell: inline handler
+  ---
+  duration_ms: 0.488791
+  type: 'test'
+  ...
+# Subtest: mutant refused: shell: modulepreload link
+ok 133 - mutant refused: shell: modulepreload link
+  ---
+  duration_ms: 0.473291
+  type: 'test'
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): initializer './' -> '/unmanifested/'
+ok 134 - irrelevant base mutation passes (constant loaders): initializer './' -> '/unmanifested/'
+  ---
+  duration_ms: 0.598625
+  type: 'test'
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): member C(o.url)
+ok 135 - irrelevant base mutation passes (constant loaders): member C(o.url)
+  ---
+  duration_ms: 0.460625
+  type: 'test'
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): setter shadow
+ok 136 - irrelevant base mutation passes (constant loaders): setter shadow
+  ---
+  duration_ms: 0.409708
+  type: 'test'
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): setter reassign
+ok 137 - irrelevant base mutation passes (constant loaders): setter reassign
+  ---
+  duration_ms: 0.386292
+  type: 'test'
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): binding reassign
+ok 138 - irrelevant base mutation passes (constant loaders): binding reassign
+  ---
+  duration_ms: 0.394042
+  type: 'test'
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): mutable initializer
+ok 139 - irrelevant base mutation passes (constant loaders): mutable initializer
+  ---
+  duration_ms: 0.395875
+  type: 'test'
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): mutable holder read
+ok 140 - irrelevant base mutation passes (constant loaders): mutable holder read
+  ---
+  duration_ms: 0.666083
+  type: 'test'
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): literal Worker loader argument
+ok 141 - irrelevant base mutation passes (constant loaders): literal Worker loader argument
+  ---
+  duration_ms: 0.548208
+  type: 'test'
+  ...
+# Subtest: unrelated lexical binding: ;function unrelated(){var R=0;for(R of [1]){}}
+ok 142 - unrelated lexical binding: ;function unrelated(){var R=0;for(R of [1]){}}
+  ---
+  duration_ms: 0.759334
+  type: 'test'
+  ...
+# Subtest: unrelated lexical binding: ;{let R;for(R of [1]){}}
+ok 143 - unrelated lexical binding: ;{let R;for(R of [1]){}}
+  ---
+  duration_ms: 0.677334
+  type: 'test'
+  ...
+# Subtest: unrelated lexical binding: ;for(let R of [1]){}
+ok 144 - unrelated lexical binding: ;for(let R of [1]){}
+  ---
+  duration_ms: 0.643542
+  type: 'test'
+  ...
+# Subtest: unrelated lexical binding: ;class Unrelated{static{var R=0;}}
+ok 145 - unrelated lexical binding: ;class Unrelated{static{var R=0;}}
+  ---
+  duration_ms: 0.569541
+  type: 'test'
+  ...
+# Subtest: unrelated lexical binding: ;class Unrelated{static{for(var R of [0]){}}}
+ok 146 - unrelated lexical binding: ;class Unrelated{static{for(var R of [0]){}}}
+  ---
+  duration_ms: 0.513875
+  type: 'test'
+  ...
+# Subtest: unrelated lexical binding: ;class Unrelated{static{for(var {R} of [{R:0}]){}}}
+ok 147 - unrelated lexical binding: ;class Unrelated{static{for(var {R} of [{R:0}]){}}}
+  ---
+  duration_ms: 0.574209
+  type: 'test'
+  ...
+# Subtest: unrelated lexical binding: ;class Unrelated{static{for(var R in {a:0}){}}}
+ok 148 - unrelated lexical binding: ;class Unrelated{static{for(var R in {a:0}){}}}
+  ---
+  duration_ms: 0.541375
+  type: 'test'
+  ...
+# Subtest: unrelated lexical binding: ;class Unrelated{static{for(R of [0]){};if(false){var R}}}
+ok 149 - unrelated lexical binding: ;class Unrelated{static{for(R of [0]){};if(false){var R}}}
+  ---
+  duration_ms: 0.631
+  type: 'test'
+  ...
+# Subtest: the pinned plugin's own generated module equals our template, for all three
+ok 150 - the pinned plugin's own generated module equals our template, for all three
+  ---
+  duration_ms: 58.59875
+  type: 'test'
+  ...
+# Subtest: each exact template (with and without the pipeline's one trailing newline) normalizes to the constant target
+ok 151 - each exact template (with and without the pipeline's one trailing newline) normalizes to the constant target
+  ---
+  duration_ms: 0.31825
+  type: 'test'
+  ...
+# Subtest: unrelated modules pass through untouched
+ok 152 - unrelated modules pass through untouched
+  ---
+  duration_ms: 0.077125
+  type: 'test'
+  ...
+# Subtest: drift refused: one changed byte
+ok 153 - drift refused: one changed byte
+  ---
+  duration_ms: 0.239917
+  type: 'test'
+  ...
+# Subtest: drift refused: two trailing newlines
+ok 154 - drift refused: two trailing newlines
+  ---
+  duration_ms: 0.0765
+  type: 'test'
+  ...
+# Subtest: drift refused: leading newline
+ok 155 - drift refused: leading newline
+  ---
+  duration_ms: 0.085125
+  type: 'test'
+  ...
+# Subtest: drift refused: CRLF
+ok 156 - drift refused: CRLF
+  ---
+  duration_ms: 0.066875
+  type: 'test'
+  ...
+# Subtest: drift refused: other hosted name
+ok 157 - drift refused: other hosted name
+  ---
+  duration_ms: 0.087959
+  type: 'test'
+  ...
+# Subtest: drift refused: spaces for the tab
+ok 158 - drift refused: spaces for the tab
+  ---
+  duration_ms: 0.069542
+  type: 'test'
+  ...
+# Subtest: drift refused: already normalized
+ok 159 - drift refused: already normalized
+  ---
+  duration_ms: 0.099416
+  type: 'test'
+  ...
+# Subtest: template of a different table entry is drift for this id
+ok 160 - template of a different table entry is drift for this id
+  ---
+  duration_ms: 0.08425
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: unlisted loader
+ok 161 - unknown id refused, not canonicalized: unlisted loader
+  ---
+  duration_ms: 0.069291
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: query variant
+ok 162 - unknown id refused, not canonicalized: query variant
+  ---
+  duration_ms: 0.038958
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: suffix variant
+ok 163 - unknown id refused, not canonicalized: suffix variant
+  ---
+  duration_ms: 0.036791
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: blob variant
+ok 164 - unknown id refused, not canonicalized: blob variant
+  ---
+  duration_ms: 0.032
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: outside the pin
+ok 165 - unknown id refused, not canonicalized: outside the pin
+  ---
+  duration_ms: 0.05575
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: relative id
+ok 166 - unknown id refused, not canonicalized: relative id
+  ---
+  duration_ms: 0.043625
+  type: 'test'
+  ...
+# Subtest: a missing loader fails buildEnd
+ok 167 - a missing loader fails buildEnd
+  ---
+  duration_ms: 0.096666
+  type: 'test'
+  ...
+# Subtest: seen state resets per build (a second build that misses a loader fails)
+ok 168 - seen state resets per build (a second build that misses a loader fails)
+  ---
+  duration_ms: 0.10525
+  type: 'test'
+  ...
+# Subtest: an earlier build error is preserved (buildEnd adds none of its own)
+ok 169 - an earlier build error is preserved (buildEnd adds none of its own)
+  ---
+  duration_ms: 0.052583
+  type: 'test'
+  ...
+# Subtest: the same loader transformed twice in one build is refused
+ok 170 - the same loader transformed twice in one build is refused
+  ---
+  duration_ms: 0.060959
+  type: 'test'
+  ...
+# Subtest: build-only, post, and required options
+ok 171 - build-only, post, and required options
+  ---
+  duration_ms: 0.055875
+  type: 'test'
+  ...
+1..171
+# tests 171
+# suites 0
+# pass 171
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 199.723
+rc=0

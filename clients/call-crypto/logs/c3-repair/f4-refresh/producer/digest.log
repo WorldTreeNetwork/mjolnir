@@ -1,0 +1,3 @@
+expected (separate acceptance run, P0; P1/P2/P8 identical): 322beef265c35491540cabc87a156d3e3d3d6f7f8572f1f7d1888c5fd83b8474
+recomputed from retained provenance.json: 322beef265c35491540cabc87a156d3e3d3d6f7f8572f1f7d1888c5fd83b8474
+retained tar sha256: c28b39ab8c261e09113415baa22b5388158852052856a97561b9e8bca557bee5  <scratch>/refresh/producer/art/call-page-6f148e2777fde335c73b.tar

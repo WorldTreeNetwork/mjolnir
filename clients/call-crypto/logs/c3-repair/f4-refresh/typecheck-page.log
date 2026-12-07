@@ -1,0 +1,5 @@
+TSC=node <home>/.npm/_npx/85a4f22d502a8066/node_modules/typescript/bin/tsc (cached; no npx/download)
+source rev 16983248c74e1512477f9d9a92c5710328ac8930
+typecheck-page: MOQ_ROOT js equals pin (1028 files)
+typecheck-page: OK (tsc Version 6.0.3, pin 4a6f522483168ace392718d68b58a402533c897d)
+rc=0

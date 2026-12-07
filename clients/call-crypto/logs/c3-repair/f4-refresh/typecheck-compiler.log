@@ -1,0 +1,4 @@
+cached typescript package trees (lib/ + bin/, sorted file sha256 list, hashed):
+<home>/.npm/_npx/85a4f22d502a8066/node_modules/typescript 6.0.3 7079e47643fb4ea0b731bd5ce411ff5188c62aad643364359ec09ccd7a72959b
+<home>/.npm/_npx/f61aa909c8798349/node_modules/typescript 6.0.3 7079e47643fb4ea0b731bd5ce411ff5188c62aad643364359ec09ccd7a72959b
+typecheck-page.sh compiler guard: `$TSC --version` must equal 'Version 6.0.3' (no digest guard in the script)
