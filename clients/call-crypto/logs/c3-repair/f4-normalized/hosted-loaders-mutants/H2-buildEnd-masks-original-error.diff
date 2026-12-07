@@ -1,0 +1,10 @@
+--- a/page/hosted-loaders.mjs
++++ b/page/hosted-loaders.mjs
+@@ -64,7 +64,6 @@
+       return { code: normalizedModule(placeholder, entry.name), map: null };
+     },
+     buildEnd(error) {
+-      if (error) return; // keep the original failure visible
+       const missing = [...ids.values()].filter((e) => !seen.has(`${e.path}?worklet`)).map((e) => e.rel);
+       if (missing.length) throw new Error(`hosted loaders not normalized: ${missing.join(", ")}`);
+     },

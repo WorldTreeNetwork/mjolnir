@@ -1,0 +1,11 @@
+--- a/app-Wm3FCzLw.js
++++ b/app-Wm3FCzLw.js
+@@ -9043,7 +9043,7 @@
+ e.run(e=>{let i=e.get(a.closed);
+ if(i!==void 0){i&&!r.slot.error.peek()&&r.slot.error.set(i),t.track.set(void 0);
+ return}let o=n.kind!==`audio`&&e.get(this.in.onDemand)===`all`&&e.get(a.demand().wanted)===void 0;
+-t.track.set(o?void 0:a)})}})}close(){this.#o.close()}},$M=async()=>`/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js`;
++t.track.set(o?void 0:a)})}})}close(){this.#o.close()}},$M=async()=>`https://elsewhere.example/capture-worker.js`;
+ function eN(e){if(`MediaStreamTrackProcessor`in self){let t=new MediaStreamTrackProcessor({track:e}).readable;
+ return nN(t)}return sN(async()=>await rN(e)??oN(e))}var tN=class{#e;
+ #t=0;

@@ -1,0 +1,6 @@
+not ok 5 - drift refused: two trailing newlines
+not ok 6 - drift refused: leading newline
+# tests 22
+# pass 20
+# fail 2
+rc=1

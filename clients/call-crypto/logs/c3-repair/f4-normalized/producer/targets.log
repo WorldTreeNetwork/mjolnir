@@ -1,0 +1,5 @@
+build_id 6f148e2777fde335c73b
+capture-worker.js | in manifest: True | file present: True | constant target occurrences in app: 1 | placeholder left: 0 | staged==local raw bytes: True
+capture-worklet.js | in manifest: True | file present: True | constant target occurrences in app: 1 | placeholder left: 0 | staged==local raw bytes: True
+render-worklet.js | in manifest: True | file present: True | constant target occurrences in app: 1 | placeholder left: 0 | staged==local raw bytes: True
+base-relative hosted new URL in app: 0

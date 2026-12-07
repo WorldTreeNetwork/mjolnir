@@ -1,0 +1,11 @@
+--- a/page/hosted-loaders.mjs
++++ b/page/hosted-loaders.mjs
+@@ -56,7 +56,7 @@
+     transform(code, id) {
+       if (!id.includes("?worklet")) return null;
+       const entry = ids.get(id);
+-      if (!entry) throw new Error(`hosted loader not pinned (unknown ?worklet module): ${id}`);
++      if (!entry) return null;
+       const want = pinnedTemplate(entry.name, entry.path);
+       if (code !== want && code !== want + "\n") throw new Error(`pinned worklet plugin output drifted for ${entry.rel}`);
+       if (seen.has(id)) throw new Error(`hosted loader transformed twice in one build: ${entry.rel}`);

@@ -1,0 +1,5 @@
+not ok 20 - an earlier build error is preserved (buildEnd adds none of its own)
+# tests 22
+# pass 21
+# fail 1
+rc=1

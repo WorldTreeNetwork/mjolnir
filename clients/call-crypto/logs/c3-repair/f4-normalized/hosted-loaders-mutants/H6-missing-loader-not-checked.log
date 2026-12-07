@@ -1,0 +1,6 @@
+not ok 18 - a missing loader fails buildEnd
+not ok 19 - seen state resets per build (a second build that misses a loader fails)
+# tests 22
+# pass 20
+# fail 2
+rc=1

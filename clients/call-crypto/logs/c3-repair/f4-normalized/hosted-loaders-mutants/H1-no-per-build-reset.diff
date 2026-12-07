@@ -1,0 +1,10 @@
+--- a/page/hosted-loaders.mjs
++++ b/page/hosted-loaders.mjs
+@@ -51,7 +51,6 @@
+     apply: "build",
+     enforce: "post",
+     buildStart() {
+-      seen = new Set();
+     },
+     transform(code, id) {
+       if (!id.includes("?worklet")) return null;

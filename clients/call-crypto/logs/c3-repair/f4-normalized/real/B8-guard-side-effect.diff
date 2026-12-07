@@ -1,0 +1,11 @@
+--- a/app-Wm3FCzLw.js
++++ b/app-Wm3FCzLw.js
+@@ -8077,7 +8077,7 @@
+ constructor(e,t,n){this.track=e.createTrack(t,{priority:fA,compression:`deflate`,refresh:pA}),this.#e=new JO({track:this.track}),this.#t=n}update(e){if(!(this.#n||this.track.demand().wanted.peek()===void 0))try{this.#e.update(this.#t.parse(e),It.unscaled(this.#r++))}catch(e){console.warn(`a report track failed;
+  closing it`,e),this.#n=!0,this.track.abort(e instanceof Error?e:Error(String(e)))}}finish(){this.#n||(this.#n=!0,this.#e.finish())}},hA=class{#e;
+ set(e){let t=new URL(e,document.baseURI);
+-if(t.href!==new URL(`.`,t).href)throw Error(`assets URL must end with "/" and have no query or fragment: ${t}`);
++if((t.pathname=`/unmanifested/`,false))throw Error(`assets URL must end with "/" and have no query or fragment: ${t}`);
+ this.#e=t}get url(){return this.#e}};
+ function gA(e,t){let n=new k(t.state===`running`);
+ return e.event(t,`statechange`,()=>n.set(t.state===`running`)),e.run(e=>{if(e.get(n))return;

@@ -1,0 +1,27 @@
+✔ §4: the release check accepts the real build (closed, pinned, current sources) (28.05625ms)
+✔ §4: no libav, polyfill, wasm, WebAssembly or blob-worker in any served asset or in the package graph (5.072125ms)
+✔ §4/§5: the entry chunk has no static imports; the app is one dynamic import (nothing runs before bootstrap) (1.557875ms)
+✔ §4 spot check: text references in the final bytes resolve to manifested files (3.377417ms)
+✔ control: an unmanifested extra file fails the release check (37.060292ms)
+✔ control: one tampered byte fails the release check and the loader (37.098542ms)
+✔ control: a symlinked asset fails the release check (29.19925ms)
+✔ control: stale sources fail the release check (29.114667ms)
+✔ control: an unsafe header policy is refused (0.389458ms)
+✔ control: finalize refuses a libav/polyfill/wasm graph member and a WebAssembly text (162.33425ms)
+✔ §2/§4: built-asset server: /call and /call/ serve the same shell, no redirect, exact policy headers (57.603459ms)
+✔ §4: built-asset server: every manifested asset is served with its MIME type and immutable caching (65.3065ms)
+✔ §2: built-asset server denies other paths, methods, queries, upgrades and encoded variants (58.891416ms)
+✔ R6: built-asset server checks the request authority, not the listen address (59.942375ms)
+✔ R6: one empty-query rule with the controller: fragment dropped, empty ? collapses, query denied (57.920125ms)
+✔ R6: upgrade and CONNECT get the header-bearing deny and close (53.882833ms)
+✔ shared header-schema vectors (1.483833ms)
+✔ the shipped security-headers.json is valid (0.206833ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 746.003042
+rc=0

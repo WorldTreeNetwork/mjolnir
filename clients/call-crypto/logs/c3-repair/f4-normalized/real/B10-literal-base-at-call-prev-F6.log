@@ -1,0 +1,32 @@
+CASE B10-literal-base-at-call (prev F6)
+expect: finalize 0, check-page 0, targets constant
+anchor occurrences: 1
+--- finalize
+finalize: build 3ddab21d66117dff1798, 17 assets, 17 packages -> <scratch>/f4n/work/B10-literal-base-at-call-prev-F6/out
+finalize rc=0
+--- check-page --require
+check-page: OK build 3ddab21d66117dff1798, 17 assets, sources 6d76bd6519d7
+check-page rc=0
+--- target observation (extracted site + its top-level loader executed in node:vm)
+  site addModule: AA(TA.url).then(async e=>(await o.audioWorklet.addModule(e),!0))
+    site-bound top-level loader AA = async()=>`/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js`
+    with free names = undefined: delivered no Worker/addModule call; threw TypeError: Cannot read properties of undefined (reading 'url')
+    with free names = foreign-string: delivered addModule("/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"); resolved true
+    with free names = foreign-{url}: delivered addModule("/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"); resolved true
+    with free names = foreign-URL: delivered addModule("/call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js"); resolved true
+    => CONSTANT versioned target /call/assets/__MJOLNIR_BUILD_ID__/capture-worklet.js whenever a load happens (other values threw evaluating the ignored argument, before any load)
+  site Worker: new Worker(await $M("https://elsewhere.example/"))
+    site-bound top-level loader $M = async()=>`/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js`
+    with free names = undefined: delivered Worker("/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"); resolved "[object Object]"
+    with free names = foreign-string: delivered Worker("/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"); resolved "[object Object]"
+    with free names = foreign-{url}: delivered Worker("/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"); resolved "[object Object]"
+    with free names = foreign-URL: delivered Worker("/call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js"); resolved "[object Object]"
+    => CONSTANT versioned target /call/assets/__MJOLNIR_BUILD_ID__/capture-worker.js for every value
+  site addModule: BP(HN.url).then(async e=>(await o.audioWorklet.addModule(e),!0))
+    site-bound top-level loader BP = async()=>`/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js`
+    with free names = undefined: delivered no Worker/addModule call; threw TypeError: Cannot read properties of undefined (reading 'url')
+    with free names = foreign-string: delivered addModule("/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"); resolved true
+    with free names = foreign-{url}: delivered addModule("/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"); resolved true
+    with free names = foreign-URL: delivered addModule("/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"); resolved true
+    => CONSTANT versioned target /call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js whenever a load happens (other values threw evaluating the ignored argument, before any load)
+rc=0

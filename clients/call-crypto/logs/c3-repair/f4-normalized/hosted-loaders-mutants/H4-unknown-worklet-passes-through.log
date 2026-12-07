@@ -1,0 +1,10 @@
+not ok 12 - unknown id refused, not canonicalized: unlisted loader
+not ok 13 - unknown id refused, not canonicalized: query variant
+not ok 14 - unknown id refused, not canonicalized: suffix variant
+not ok 15 - unknown id refused, not canonicalized: blob variant
+not ok 16 - unknown id refused, not canonicalized: outside the pin
+not ok 17 - unknown id refused, not canonicalized: relative id
+# tests 22
+# pass 16
+# fail 6
+rc=1

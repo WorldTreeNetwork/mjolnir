@@ -1,0 +1,143 @@
+TAP version 13
+# Subtest: the pinned plugin's own generated module equals our template, for all three
+ok 1 - the pinned plugin's own generated module equals our template, for all three
+  ---
+  duration_ms: 38.739333
+  type: 'test'
+  ...
+# Subtest: each exact template (with and without the pipeline's one trailing newline) normalizes to the constant target
+ok 2 - each exact template (with and without the pipeline's one trailing newline) normalizes to the constant target
+  ---
+  duration_ms: 0.304125
+  type: 'test'
+  ...
+# Subtest: unrelated modules pass through untouched
+ok 3 - unrelated modules pass through untouched
+  ---
+  duration_ms: 0.068416
+  type: 'test'
+  ...
+# Subtest: drift refused: one changed byte
+ok 4 - drift refused: one changed byte
+  ---
+  duration_ms: 0.241541
+  type: 'test'
+  ...
+# Subtest: drift refused: two trailing newlines
+ok 5 - drift refused: two trailing newlines
+  ---
+  duration_ms: 0.0705
+  type: 'test'
+  ...
+# Subtest: drift refused: leading newline
+ok 6 - drift refused: leading newline
+  ---
+  duration_ms: 0.058375
+  type: 'test'
+  ...
+# Subtest: drift refused: CRLF
+ok 7 - drift refused: CRLF
+  ---
+  duration_ms: 0.063042
+  type: 'test'
+  ...
+# Subtest: drift refused: other hosted name
+ok 8 - drift refused: other hosted name
+  ---
+  duration_ms: 0.08375
+  type: 'test'
+  ...
+# Subtest: drift refused: spaces for the tab
+ok 9 - drift refused: spaces for the tab
+  ---
+  duration_ms: 0.066334
+  type: 'test'
+  ...
+# Subtest: drift refused: already normalized
+ok 10 - drift refused: already normalized
+  ---
+  duration_ms: 0.096083
+  type: 'test'
+  ...
+# Subtest: template of a different table entry is drift for this id
+ok 11 - template of a different table entry is drift for this id
+  ---
+  duration_ms: 0.0875
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: unlisted loader
+ok 12 - unknown id refused, not canonicalized: unlisted loader
+  ---
+  duration_ms: 0.073542
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: query variant
+ok 13 - unknown id refused, not canonicalized: query variant
+  ---
+  duration_ms: 0.03625
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: suffix variant
+ok 14 - unknown id refused, not canonicalized: suffix variant
+  ---
+  duration_ms: 0.035542
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: blob variant
+ok 15 - unknown id refused, not canonicalized: blob variant
+  ---
+  duration_ms: 0.038875
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: outside the pin
+ok 16 - unknown id refused, not canonicalized: outside the pin
+  ---
+  duration_ms: 0.0375
+  type: 'test'
+  ...
+# Subtest: unknown id refused, not canonicalized: relative id
+ok 17 - unknown id refused, not canonicalized: relative id
+  ---
+  duration_ms: 0.028208
+  type: 'test'
+  ...
+# Subtest: a missing loader fails buildEnd
+ok 18 - a missing loader fails buildEnd
+  ---
+  duration_ms: 0.088208
+  type: 'test'
+  ...
+# Subtest: seen state resets per build (a second build that misses a loader fails)
+ok 19 - seen state resets per build (a second build that misses a loader fails)
+  ---
+  duration_ms: 0.094792
+  type: 'test'
+  ...
+# Subtest: an earlier build error is preserved (buildEnd adds none of its own)
+ok 20 - an earlier build error is preserved (buildEnd adds none of its own)
+  ---
+  duration_ms: 0.051209
+  type: 'test'
+  ...
+# Subtest: the same loader transformed twice in one build is refused
+ok 21 - the same loader transformed twice in one build is refused
+  ---
+  duration_ms: 0.060333
+  type: 'test'
+  ...
+# Subtest: build-only, post, and required options
+ok 22 - build-only, post, and required options
+  ---
+  duration_ms: 0.053833
+  type: 'test'
+  ...
+1..22
+# tests 22
+# suites 0
+# pass 22
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 92.393292
+rc=0

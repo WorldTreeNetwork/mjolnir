@@ -1,0 +1,2523 @@
+TAP version 13
+# Subtest: positive: every real normalized loading form, closed and reachable
+not ok 1 - positive: every real normalized loading form, closed and reachable
+  ---
+  duration_ms: 9.498542
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:83:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + [
+    +   'app-2.js: Worker argument calls W, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls C, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls R, not a hosted factory of this chunk',
+    +   'hosted capture-worker.js: loaded at [], pinned exactly one Worker site',
+    +   'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site',
+    +   'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'app-2.js: Worker argument calls W, not a hosted factory of this chunk'
+    1: 'app-2.js: addModule argument calls C, not a hosted factory of this chunk'
+    2: 'app-2.js: addModule argument calls R, not a hosted factory of this chunk'
+    3: 'hosted capture-worker.js: loaded at [], pinned exactly one Worker site'
+    4: 'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site'
+    5: 'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:85:10)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.start (node:internal/test_runner/test:1242:17)
+    startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17)
+  ...
+# Subtest: positive: the exact real emitted delivery for both worklets (no direct form)
+not ok 2 - positive: the exact real emitted delivery for both worklets (no direct form)
+  ---
+  duration_ms: 2.034625
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:89:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + [
+    +   'app-2.js: Worker argument calls W, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls C, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls R, not a hosted factory of this chunk',
+    +   'hosted capture-worker.js: loaded at [], pinned exactly one Worker site',
+    +   'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site',
+    +   'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'app-2.js: Worker argument calls W, not a hosted factory of this chunk'
+    1: 'app-2.js: addModule argument calls C, not a hosted factory of this chunk'
+    2: 'app-2.js: addModule argument calls R, not a hosted factory of this chunk'
+    3: 'hosted capture-worker.js: loaded at [], pinned exactly one Worker site'
+    4: 'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site'
+    5: 'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:92:10)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+  ...
+# Subtest: replacement refused (F4): Worker(ctx.workerUrl)
+not ok 3 - replacement refused (F4): Worker(ctx.workerUrl)
+  ---
+  duration_ms: 2.065917
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker(ctx.workerUrl): expected /Worker argument is not `await F\\(x\\)`/, got ["app-2.js: Worker argument refused (literal, computed or unbound URL)","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker("/unmanifested-worker")
+not ok 4 - replacement refused (F4): Worker("/unmanifested-worker")
+  ---
+  duration_ms: 1.213459
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker("/unmanifested-worker"): expected /Worker argument is not `await F\\(x\\)`/, got ["app-2.js: Worker argument refused (literal, computed or unbound URL)","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): addModule(ctx.moduleUrl)
+not ok 5 - replacement refused (F4): addModule(ctx.moduleUrl)
+  ---
+  duration_ms: 1.06775
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'addModule(ctx.moduleUrl): expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument refused (literal, computed or unbound URL)","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): addModule("/unmanifested-worklet")
+not ok 6 - replacement refused (F4): addModule("/unmanifested-worklet")
+  ---
+  duration_ms: 1.128208
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'addModule("/unmanifested-worklet"): expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument refused (literal, computed or unbound URL)","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): extensionless Worker URL
+not ok 7 - replacement refused (F4): extensionless Worker URL
+  ---
+  duration_ms: 0.938375
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'extensionless Worker URL: expected /Worker argument is not/, got ["app-2.js: Worker argument refused (literal, computed or unbound URL)","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): computed Worker URL
+not ok 8 - replacement refused (F4): computed Worker URL
+  ---
+  duration_ms: 0.762
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'computed Worker URL: expected /Worker argument is not/, got ["app-2.js: Worker argument refused (literal, computed or unbound URL)","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): computed addModule template
+not ok 9 - replacement refused (F4): computed addModule template
+  ---
+  duration_ms: 1.118334
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'computed addModule template: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument refused (literal, computed or unbound URL)","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): absolute new URL at the Worker
+not ok 10 - replacement refused (F4): absolute new URL at the Worker
+  ---
+  duration_ms: 0.965083
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'absolute new URL at the Worker: expected /Worker argument is not/, got ["app-2.js: Worker argument refused (literal, computed or unbound URL)","app-2.js: new URL(\\"https://evil.example/w.js\\") names no declared hosted file","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: /unmanifested/ base
+not ok 11 - replacement refused (F4): loader: /unmanifested/ base
+  ---
+  duration_ms: 0.797917
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: /unmanifested/ base: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","app-2.js: unrecognized module URL literal \\"/unmanifested/capture-worker.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site","not reachable from the shell: capture-worker.js"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: other origin
+not ok 12 - replacement refused (F4): loader: other origin
+  ---
+  duration_ms: 0.774333
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: other origin: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","app-2.js: unrecognized module URL literal \\"https://elsewhere.example/capture-worker.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site","not reachable from the shell: capture-worker.js"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: hosted name kept outside the loader
+not ok 13 - replacement refused (F4): loader: hosted name kept outside the loader
+  ---
+  duration_ms: 0.737084
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: hosted name kept outside the loader: expected /hosted file named outside its constant loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","app-2.js: unrecognized module URL literal \\"/unmanifested/capture-worker.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site","not reachable from the shell: capture-worker.js"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: ghost.js
+ok 14 - replacement refused (F4): loader: ghost.js
+  ---
+  duration_ms: 0.83925
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): loader: names a non-hosted emitted file
+not ok 15 - replacement refused (F4): loader: names a non-hosted emitted file
+  ---
+  duration_ms: 0.743166
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: names a non-hosted emitted file: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site","not reachable from the shell: capture-worker.js"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: swapped names
+not ok 16 - replacement refused (F4): loader: swapped names
+  ---
+  duration_ms: 0.7135
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: swapped names: expected /hosted capture-worklet\\.js: loaded at \\[Worker@app-2\\.js\\]/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: expression template
+not ok 17 - replacement refused (F4): loader: expression template
+  ---
+  duration_ms: 0.692209
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: expression template: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site","not reachable from the shell: capture-worker.js"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: concatenation
+not ok 18 - replacement refused (F4): loader: concatenation
+  ---
+  duration_ms: 0.702458
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: concatenation: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site","not reachable from the shell: capture-worker.js"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: has a parameter
+not ok 19 - replacement refused (F4): loader: has a parameter
+  ---
+  duration_ms: 0.675791
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: has a parameter: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: uses its parameter
+not ok 20 - replacement refused (F4): loader: uses its parameter
+  ---
+  duration_ms: 0.730041
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: uses its parameter: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: default parameter
+not ok 21 - replacement refused (F4): loader: default parameter
+  ---
+  duration_ms: 1.246083
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: default parameter: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: block body
+not ok 22 - replacement refused (F4): loader: block body
+  ---
+  duration_ms: 0.849375
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: block body: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: not async
+not ok 23 - replacement refused (F4): loader: not async
+  ---
+  duration_ms: 0.667584
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: not async: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: async function expression
+not ok 24 - replacement refused (F4): loader: async function expression
+  ---
+  duration_ms: 0.746625
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: async function expression: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: async generator
+not ok 25 - replacement refused (F4): loader: async generator
+  ---
+  duration_ms: 0.817125
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: async generator: expected /target calls W, not a constant hosted loader/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: reassigned
+not ok 26 - replacement refused (F4): loader: reassigned
+  ---
+  duration_ms: 0.79
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: reassigned: expected /hosted loader R is reassigned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","app-2.js: unrecognized module URL literal \\"/evil.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: destructuring write
+not ok 27 - replacement refused (F4): loader: destructuring write
+  ---
+  duration_ms: 1.326
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: destructuring write: expected /hosted loader R is reassigned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: update write
+not ok 28 - replacement refused (F4): loader: update write
+  ---
+  duration_ms: 0.954584
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: update write: expected /hosted loader R is reassigned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: declared twice
+not ok 29 - replacement refused (F4): loader: declared twice
+  ---
+  duration_ms: 0.895292
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: declared twice: expected /hosted loader W is declared more than once/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","app-2.js: unrecognized module URL literal \\"/evil.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: a second loader for the same file
+not ok 30 - replacement refused (F4): loader: a second loader for the same file
+  ---
+  duration_ms: 1.022292
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: a second loader for the same file: expected /hosted capture-worker\\.js: 2 constant loaders/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: reintroduced new URL(hosted)
+not ok 31 - replacement refused (F4): loader: reintroduced new URL(hosted)
+  ---
+  duration_ms: 1.144875
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: `loader: reintroduced new URL(hosted): expected /new URL\\("capture-worker\\.js"\\) refused/, got ["app-2.js: hosted capture-worker.js new URL is not inside its factory with the factory's own base","app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]`
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): loader: hosted name in another string
+not ok 32 - replacement refused (F4): loader: hosted name in another string
+  ---
+  duration_ms: 1.103416
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'loader: hosted name in another string: expected /hosted file named outside its constant loader: "render-worklet\\.js"/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker: options
+ok 33 - replacement refused (F4): Worker: options
+  ---
+  duration_ms: 0.869917
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): Worker: not awaited
+not ok 34 - replacement refused (F4): Worker: not awaited
+  ---
+  duration_ms: 0.793333
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker: not awaited: expected /Worker argument is not `await F\\(x\\)`/, got ["app-2.js: Worker argument refused (literal, computed or unbound URL)","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker: spread argument
+not ok 35 - replacement refused (F4): Worker: spread argument
+  ---
+  duration_ms: 0.857625
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker: spread argument: expected /Worker target is not a plain one-argument hosted loader call/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker: two loader arguments
+not ok 36 - replacement refused (F4): Worker: two loader arguments
+  ---
+  duration_ms: 0.720625
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker: two loader arguments: expected /Worker target is not a plain one-argument/, got ["app-2.js: Worker argument is not a hosted factory call","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker: indirect callee
+not ok 37 - replacement refused (F4): Worker: indirect callee
+  ---
+  duration_ms: 0.898541
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker: indirect callee: expected /Worker target is not a plain one-argument/, got ["app-2.js: Worker argument is not a hosted factory call","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker: optional call
+not ok 38 - replacement refused (F4): Worker: optional call
+  ---
+  duration_ms: 0.8525
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker: optional call: expected /Worker target is not a plain one-argument/, got ["app-2.js: Worker argument is not a hosted factory call","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker: member callee
+not ok 39 - replacement refused (F4): Worker: member callee
+  ---
+  duration_ms: 0.819333
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker: member callee: expected /Worker callee is not the unshadowed global Worker/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker: shadowed Worker
+not ok 40 - replacement refused (F4): Worker: shadowed Worker
+  ---
+  duration_ms: 0.748334
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker: shadowed Worker: expected /Worker callee is not the unshadowed global Worker/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker: worklet loader
+not ok 41 - replacement refused (F4): Worker: worklet loader
+  ---
+  duration_ms: 0.745541
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker: worklet loader: expected /hosted capture-worklet\\.js: loaded at \\[Worker@app-2\\.js, addModule@app-2\\.js\\]/, got ["app-2.js: Worker argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker: shadowed loader
+not ok 42 - replacement refused (F4): Worker: shadowed loader
+  ---
+  duration_ms: 0.898209
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker: shadowed loader: expected /Worker loader W is shadowed/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","app-2.js: unrecognized module URL literal \\"/evil.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker: shadowing parameter
+not ok 43 - replacement refused (F4): Worker: shadowing parameter
+  ---
+  duration_ms: 0.766292
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker: shadowing parameter: expected /Worker loader W is shadowed/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","app-2.js: unrecognized module URL literal \\"/evil.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): Worker: non-loader call
+not ok 44 - replacement refused (F4): Worker: non-loader call
+  ---
+  duration_ms: 0.9245
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'Worker: non-loader call: expected /target calls D, not a constant hosted loader/, got ["app-2.js: Worker argument calls D, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): direct: options
+ok 45 - replacement refused (F4): direct: options
+  ---
+  duration_ms: 0.694958
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): direct: not awaited
+not ok 46 - replacement refused (F4): direct: not awaited
+  ---
+  duration_ms: 0.734458
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'direct: not awaited: expected /direct addModule\\(await F\\(x\\)\\) is not itself awaited/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): direct: optional member
+not ok 47 - replacement refused (F4): direct: optional member
+  ---
+  duration_ms: 0.73675
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'direct: optional member: expected /addModule is not a plain X\\.audioWorklet\\.addModule/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): direct: optional context
+not ok 48 - replacement refused (F4): direct: optional context
+  ---
+  duration_ms: 0.685792
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'direct: optional context: expected /addModule is not a plain/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): direct: optional call
+not ok 49 - replacement refused (F4): direct: optional call
+  ---
+  duration_ms: 0.665125
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'direct: optional call: expected /addModule is not a plain/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): direct: computed addModule
+not ok 50 - replacement refused (F4): direct: computed addModule
+  ---
+  duration_ms: 0.832417
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'direct: computed addModule: expected /addModule is not a plain/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): direct: computed audioWorklet
+not ok 51 - replacement refused (F4): direct: computed audioWorklet
+  ---
+  duration_ms: 0.760417
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'direct: computed audioWorklet: expected /addModule is not a plain/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): direct: paintWorklet
+not ok 52 - replacement refused (F4): direct: paintWorklet
+  ---
+  duration_ms: 0.712125
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'direct: paintWorklet: expected /addModule is not a plain/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule is not on an audioWorklet","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): direct: member context
+not ok 53 - replacement refused (F4): direct: member context
+  ---
+  duration_ms: 0.7155
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'direct: member context: expected /addModule is not a plain/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): direct: one loader twice
+ok 54 - replacement refused (F4): direct: one loader twice
+  ---
+  duration_ms: 0.699708
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: block body
+not ok 55 - replacement refused (F4): then: block body
+  ---
+  duration_ms: 0.718375
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: block body: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: var initializer
+not ok 56 - replacement refused (F4): then: var initializer
+  ---
+  duration_ms: 1.001375
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: var initializer: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","app-2.js: unrecognized module URL literal \\"/evil.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: for-of
+not ok 57 - replacement refused (F4): then: for-of
+  ---
+  duration_ms: 1.170417
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: for-of: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument u is not the parameter of a factory .then callback","app-2.js: unrecognized module URL literal \\"/evil.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: async generator
+not ok 58 - replacement refused (F4): then: async generator
+  ---
+  duration_ms: 0.733792
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: async generator: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: async function expression
+not ok 59 - replacement refused (F4): then: async function expression
+  ---
+  duration_ms: 0.746541
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: async function expression: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: non-async callback
+not ok 60 - replacement refused (F4): then: non-async callback
+  ---
+  duration_ms: 0.577375
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: non-async callback: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: nested callback
+not ok 61 - replacement refused (F4): then: nested callback
+  ---
+  duration_ms: 0.632125
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: nested callback: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument u is not the parameter of a factory .then callback","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: default parameter
+not ok 62 - replacement refused (F4): then: default parameter
+  ---
+  duration_ms: 0.587167
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: default parameter: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument e is not the parameter of a factory .then callback","app-2.js: unrecognized module URL literal \\"/evil.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: destructured parameter
+not ok 63 - replacement refused (F4): then: destructured parameter
+  ---
+  duration_ms: 0.553542
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: destructured parameter: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument e is not the parameter of a factory .then callback","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: two parameters
+not ok 64 - replacement refused (F4): then: two parameters
+  ---
+  duration_ms: 0.546541
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: two parameters: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument e is not the parameter of a factory .then callback","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: rest parameter
+not ok 65 - replacement refused (F4): then: rest parameter
+  ---
+  duration_ms: 0.541375
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: rest parameter: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument e is not the parameter of a factory .then callback","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: loads another value
+not ok 66 - replacement refused (F4): then: loads another value
+  ---
+  duration_ms: 0.544042
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: loads another value: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument u is not the parameter of a factory .then callback","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: transforms the value
+not ok 67 - replacement refused (F4): then: transforms the value
+  ---
+  duration_ms: 0.5335
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: transforms the value: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument refused (literal, computed or unbound URL)","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: overwrites the parameter first
+not ok 68 - replacement refused (F4): then: overwrites the parameter first
+  ---
+  duration_ms: 0.746375
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: overwrites the parameter first: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument e is not the parameter of a factory .then callback","app-2.js: unrecognized module URL literal \\"/evil.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: missing await
+not ok 69 - replacement refused (F4): then: missing await
+  ---
+  duration_ms: 0.530375
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: missing await: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: result !1
+not ok 70 - replacement refused (F4): then: result !1
+  ---
+  duration_ms: 0.521042
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: result !1: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: result 1
+not ok 71 - replacement refused (F4): then: result 1
+  ---
+  duration_ms: 0.505958
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: result 1: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: no result
+not ok 72 - replacement refused (F4): then: no result
+  ---
+  duration_ms: 0.542292
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: no result: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: reordered result
+not ok 73 - replacement refused (F4): then: reordered result
+  ---
+  duration_ms: 0.545416
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: reordered result: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: context is the parameter
+not ok 74 - replacement refused (F4): then: context is the parameter
+  ---
+  duration_ms: 0.5065
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: context is the parameter: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: options
+ok 75 - replacement refused (F4): then: options
+  ---
+  duration_ms: 0.552417
+  type: 'test'
+  ...
+# Subtest: replacement refused (F4): then: wrong position
+not ok 76 - replacement refused (F4): then: wrong position
+  ---
+  duration_ms: 0.54625
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: wrong position: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument e is not the parameter of a factory .then callback","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: extra handler
+not ok 77 - replacement refused (F4): then: extra handler
+  ---
+  duration_ms: 0.50775
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: extra handler: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: catch instead of then
+not ok 78 - replacement refused (F4): then: catch instead of then
+  ---
+  duration_ms: 0.539292
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: catch instead of then: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument e is not the parameter of a factory .then callback","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: optional then
+not ok 79 - replacement refused (F4): then: optional then
+  ---
+  duration_ms: 0.554291
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: optional then: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: computed then
+not ok 80 - replacement refused (F4): then: computed then
+  ---
+  duration_ms: 0.807292
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: computed then: expected /addModule delivery is not the pinned/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument e is not the parameter of a factory .then callback","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: optional addModule
+not ok 81 - replacement refused (F4): then: optional addModule
+  ---
+  duration_ms: 0.583292
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: optional addModule: expected /addModule is not a plain/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: computed addModule
+not ok 82 - replacement refused (F4): then: computed addModule
+  ---
+  duration_ms: 0.566959
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: computed addModule: expected /addModule is not a plain/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: on a non-loader
+not ok 83 - replacement refused (F4): then: on a non-loader
+  ---
+  duration_ms: 0.50075
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: on a non-loader: expected /addModule target is not a plain one-argument hosted loader call/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument is not a hosted factory call","app-2.js: unrecognized module URL literal \\"/evil.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: spread loader argument
+not ok 84 - replacement refused (F4): then: spread loader argument
+  ---
+  duration_ms: 0.48925
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: spread loader argument: expected /addModule target is not a plain one-argument/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: indirect loader callee
+not ok 85 - replacement refused (F4): then: indirect loader callee
+  ---
+  duration_ms: 0.548542
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: indirect loader callee: expected /addModule target is not a plain one-argument/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument is not a hosted factory call","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: replacement refused (F4): then: shadowed loader
+not ok 86 - replacement refused (F4): then: shadowed loader
+  ---
+  duration_ms: 0.553708
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:239:3'
+  failureType: 'testCodeFailure'
+  error: 'then: shadowed loader: expected /addModule loader R is shadowed/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","app-2.js: unrecognized module URL literal \\"/evil.js\\"","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:245:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: mutant refused: absolute import()
+ok 87 - mutant refused: absolute import()
+  ---
+  duration_ms: 0.790792
+  type: 'test'
+  ...
+# Subtest: mutant refused: absolute Worker URL
+ok 88 - mutant refused: absolute Worker URL
+  ---
+  duration_ms: 0.712792
+  type: 'test'
+  ...
+# Subtest: mutant refused: CSS url()
+ok 89 - mutant refused: CSS url()
+  ---
+  duration_ms: 0.6725
+  type: 'test'
+  ...
+# Subtest: mutant refused: CSS @import
+ok 90 - mutant refused: CSS @import
+  ---
+  duration_ms: 0.621583
+  type: 'test'
+  ...
+# Subtest: mutant refused: Worker outside the pinned chunk
+ok 91 - mutant refused: Worker outside the pinned chunk
+  ---
+  duration_ms: 0.515708
+  type: 'test'
+  ...
+# Subtest: mutant refused: third addModule
+ok 92 - mutant refused: third addModule
+  ---
+  duration_ms: 0.833416
+  type: 'test'
+  ...
+# Subtest: mutant refused: addModule outside the pinned chunks
+ok 93 - mutant refused: addModule outside the pinned chunks
+  ---
+  duration_ms: 0.541792
+  type: 'test'
+  ...
+# Subtest: mutant refused: SharedWorker
+ok 94 - mutant refused: SharedWorker
+  ---
+  duration_ms: 0.609334
+  type: 'test'
+  ...
+# Subtest: mutant refused: importScripts
+ok 95 - mutant refused: importScripts
+  ---
+  duration_ms: 0.588709
+  type: 'test'
+  ...
+# Subtest: mutant refused: serviceWorker.register
+ok 96 - mutant refused: serviceWorker.register
+  ---
+  duration_ms: 0.616708
+  type: 'test'
+  ...
+# Subtest: mutant refused: computed serviceWorker
+ok 97 - mutant refused: computed serviceWorker
+  ---
+  duration_ms: 0.614958
+  type: 'test'
+  ...
+# Subtest: mutant refused: undeclared module new URL
+not ok 98 - mutant refused: undeclared module new URL
+  ---
+  duration_ms: 0.613833
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:251:3'
+  failureType: 'testCodeFailure'
+  error: 'undeclared module new URL: expected /new URL\\("other\\.js"\\) refused/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","app-2.js: new URL(\\"other.js\\") names no declared hosted file","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:255:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: mutant refused: hosted new URL outside its chunk
+not ok 99 - mutant refused: hosted new URL outside its chunk
+  ---
+  duration_ms: 0.622167
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:251:3'
+  failureType: 'testCodeFailure'
+  error: 'hosted new URL outside its chunk: expected /new URL\\("render-worklet\\.js"\\) refused/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","dep-1.js: hosted render-worklet.js referenced outside the chunk holding /watch/src/audio/decoder.ts","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:255:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: mutant refused: createElement script
+ok 100 - mutant refused: createElement script
+  ---
+  duration_ms: 0.689375
+  type: 'test'
+  ...
+# Subtest: mutant refused: loader outside the pinned chunk
+not ok 101 - mutant refused: loader outside the pinned chunk
+  ---
+  duration_ms: 0.717375
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:251:3'
+  failureType: 'testCodeFailure'
+  error: 'loader outside the pinned chunk: expected /hosted render-worklet\\.js loader outside the chunk holding/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:255:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: mutant refused: blob module back in the graph
+not ok 102 - mutant refused: blob module back in the graph
+  ---
+  duration_ms: 0.783083
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:251:3'
+  failureType: 'testCodeFailure'
+  error: 'blob module back in the graph: expected /hosted-loader blob module in the graph/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site","not reachable from the shell: blob-3.js"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:255:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: mutant refused: ?worklet-blob module in a chunk
+not ok 103 - mutant refused: ?worklet-blob module in a chunk
+  ---
+  duration_ms: 0.721416
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:251:3'
+  failureType: 'testCodeFailure'
+  error: '?worklet-blob module in a chunk: expected /hosted-loader blob module in the graph/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:255:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: mutant refused: mapDeps names a hosted file
+not ok 104 - mutant refused: mapDeps names a hosted file
+  ---
+  duration_ms: 0.928041
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:251:3'
+  failureType: 'testCodeFailure'
+  error: 'mapDeps names a hosted file: expected /__vite__mapDeps names hosted capture-worker\\.js/, got ["app-2.js: Worker argument calls W, not a hosted factory of this chunk","app-2.js: addModule argument calls C, not a hosted factory of this chunk","app-2.js: addModule argument calls R, not a hosted factory of this chunk","hosted capture-worker.js: loaded at [], pinned exactly one Worker site","hosted capture-worklet.js: loaded at [], pinned exactly one addModule site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:255:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: mutant refused: computed import()
+ok 105 - mutant refused: computed import()
+  ---
+  duration_ms: 0.729125
+  type: 'test'
+  ...
+# Subtest: mutant refused: template import() with an expression
+ok 106 - mutant refused: template import() with an expression
+  ---
+  duration_ms: 0.733875
+  type: 'test'
+  ...
+# Subtest: mutant refused: bare static import
+ok 107 - mutant refused: bare static import
+  ---
+  duration_ms: 0.674792
+  type: 'test'
+  ...
+# Subtest: mutant refused: cross-origin static import
+ok 108 - mutant refused: cross-origin static import
+  ---
+  duration_ms: 0.590792
+  type: 'test'
+  ...
+# Subtest: mutant refused: re-export from an unlisted chunk
+ok 109 - mutant refused: re-export from an unlisted chunk
+  ---
+  duration_ms: 0.683542
+  type: 'test'
+  ...
+# Subtest: mutant refused: dynamic import of a static-only edge
+ok 110 - mutant refused: dynamic import of a static-only edge
+  ---
+  duration_ms: 0.667042
+  type: 'test'
+  ...
+# Subtest: mutant refused: module URL literal
+ok 111 - mutant refused: module URL literal
+  ---
+  duration_ms: 0.652125
+  type: 'test'
+  ...
+# Subtest: mutant refused: versioned-base reference to a missing file
+ok 112 - mutant refused: versioned-base reference to a missing file
+  ---
+  duration_ms: 0.635292
+  type: 'test'
+  ...
+# Subtest: mutant refused: mapDeps names a missing file
+ok 113 - mutant refused: mapDeps names a missing file
+  ---
+  duration_ms: 0.544792
+  type: 'test'
+  ...
+# Subtest: mutant refused: unparseable JS
+ok 114 - mutant refused: unparseable JS
+  ---
+  duration_ms: 0.7715
+  type: 'test'
+  ...
+# Subtest: mutant refused: orphan file in graph and tree
+ok 115 - mutant refused: orphan file in graph and tree
+  ---
+  duration_ms: 0.621208
+  type: 'test'
+  ...
+# Subtest: mutant refused: served file not in the graph
+ok 116 - mutant refused: served file not in the graph
+  ---
+  duration_ms: 0.780875
+  type: 'test'
+  ...
+# Subtest: mutant refused: graph names an unemitted file
+ok 117 - mutant refused: graph names an unemitted file
+  ---
+  duration_ms: 0.643709
+  type: 'test'
+  ...
+# Subtest: mutant refused: undeclared hosted script asset
+ok 118 - mutant refused: undeclared hosted script asset
+  ---
+  duration_ms: 0.590708
+  type: 'test'
+  ...
+# Subtest: mutant refused: hosted JS imports something
+ok 119 - mutant refused: hosted JS imports something
+  ---
+  duration_ms: 0.616125
+  type: 'test'
+  ...
+# Subtest: mutant refused: shell: cross-origin script
+ok 120 - mutant refused: shell: cross-origin script
+  ---
+  duration_ms: 0.587916
+  type: 'test'
+  ...
+# Subtest: mutant refused: shell: unknown tag
+ok 121 - mutant refused: shell: unknown tag
+  ---
+  duration_ms: 0.592625
+  type: 'test'
+  ...
+# Subtest: mutant refused: shell: base element
+ok 122 - mutant refused: shell: base element
+  ---
+  duration_ms: 0.57325
+  type: 'test'
+  ...
+# Subtest: mutant refused: shell: inline handler
+ok 123 - mutant refused: shell: inline handler
+  ---
+  duration_ms: 0.54825
+  type: 'test'
+  ...
+# Subtest: mutant refused: shell: modulepreload link
+ok 124 - mutant refused: shell: modulepreload link
+  ---
+  duration_ms: 0.558292
+  type: 'test'
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): initializer './' -> '/unmanifested/'
+not ok 125 - irrelevant base mutation passes (constant loaders): initializer './' -> '/unmanifested/'
+  ---
+  duration_ms: 0.73975
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:273:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + [
+    +   'app-2.js: asset-base setter EA called with an unproven base',
+    +   'app-2.js: asset-base setter UN called with an unproven base',
+    +   'app-2.js: Worker argument calls W, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls C, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls R, not a hosted factory of this chunk',
+    +   'hosted capture-worker.js: loaded at [], pinned exactly one Worker site',
+    +   'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site',
+    +   'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'app-2.js: asset-base setter EA called with an unproven base'
+    1: 'app-2.js: asset-base setter UN called with an unproven base'
+    2: 'app-2.js: Worker argument calls W, not a hosted factory of this chunk'
+    3: 'app-2.js: addModule argument calls C, not a hosted factory of this chunk'
+    4: 'app-2.js: addModule argument calls R, not a hosted factory of this chunk'
+    5: 'hosted capture-worker.js: loaded at [], pinned exactly one Worker site'
+    6: 'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site'
+    7: 'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:277:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): member C(o.url)
+not ok 126 - irrelevant base mutation passes (constant loaders): member C(o.url)
+  ---
+  duration_ms: 0.586166
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:273:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + [
+    +   'app-2.js: Worker argument calls W, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls C, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls R, not a hosted factory of this chunk',
+    +   'hosted capture-worker.js: loaded at [], pinned exactly one Worker site',
+    +   'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site',
+    +   'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'app-2.js: Worker argument calls W, not a hosted factory of this chunk'
+    1: 'app-2.js: addModule argument calls C, not a hosted factory of this chunk'
+    2: 'app-2.js: addModule argument calls R, not a hosted factory of this chunk'
+    3: 'hosted capture-worker.js: loaded at [], pinned exactly one Worker site'
+    4: 'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site'
+    5: 'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:277:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): setter shadow
+not ok 127 - irrelevant base mutation passes (constant loaders): setter shadow
+  ---
+  duration_ms: 0.592458
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:273:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + [
+    +   'app-2.js: Worker argument calls W, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls C, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls R, not a hosted factory of this chunk',
+    +   'hosted capture-worker.js: loaded at [], pinned exactly one Worker site',
+    +   'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site',
+    +   'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'app-2.js: Worker argument calls W, not a hosted factory of this chunk'
+    1: 'app-2.js: addModule argument calls C, not a hosted factory of this chunk'
+    2: 'app-2.js: addModule argument calls R, not a hosted factory of this chunk'
+    3: 'hosted capture-worker.js: loaded at [], pinned exactly one Worker site'
+    4: 'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site'
+    5: 'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:277:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): setter reassign
+not ok 128 - irrelevant base mutation passes (constant loaders): setter reassign
+  ---
+  duration_ms: 0.761458
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:273:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + [
+    +   'app-2.js: asset-base binding EA is reassigned',
+    +   'app-2.js: asset-base setter EA used other than as a direct call',
+    +   'app-2.js: Worker argument calls W, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls C, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls R, not a hosted factory of this chunk',
+    +   'hosted capture-worker.js: loaded at [], pinned exactly one Worker site',
+    +   'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site',
+    +   'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'app-2.js: asset-base binding EA is reassigned'
+    1: 'app-2.js: asset-base setter EA used other than as a direct call'
+    2: 'app-2.js: Worker argument calls W, not a hosted factory of this chunk'
+    3: 'app-2.js: addModule argument calls C, not a hosted factory of this chunk'
+    4: 'app-2.js: addModule argument calls R, not a hosted factory of this chunk'
+    5: 'hosted capture-worker.js: loaded at [], pinned exactly one Worker site'
+    6: 'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site'
+    7: 'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:277:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): binding reassign
+not ok 129 - irrelevant base mutation passes (constant loaders): binding reassign
+  ---
+  duration_ms: 0.9365
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:273:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + [
+    +   'app-2.js: asset-base setter EA called with an unproven base',
+    +   'app-2.js: asset-base setter UN called with an unproven base',
+    +   'app-2.js: Worker argument calls W, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls C, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls R, not a hosted factory of this chunk',
+    +   'hosted capture-worker.js: loaded at [], pinned exactly one Worker site',
+    +   'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site',
+    +   'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'app-2.js: asset-base setter EA called with an unproven base'
+    1: 'app-2.js: asset-base setter UN called with an unproven base'
+    2: 'app-2.js: Worker argument calls W, not a hosted factory of this chunk'
+    3: 'app-2.js: addModule argument calls C, not a hosted factory of this chunk'
+    4: 'app-2.js: addModule argument calls R, not a hosted factory of this chunk'
+    5: 'hosted capture-worker.js: loaded at [], pinned exactly one Worker site'
+    6: 'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site'
+    7: 'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:277:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): mutable initializer
+not ok 130 - irrelevant base mutation passes (constant loaders): mutable initializer
+  ---
+  duration_ms: 0.778875
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:273:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + [
+    +   'app-2.js: Worker argument calls W, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls C, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls R, not a hosted factory of this chunk',
+    +   'hosted capture-worker.js: loaded at [], pinned exactly one Worker site',
+    +   'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site',
+    +   'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'app-2.js: Worker argument calls W, not a hosted factory of this chunk'
+    1: 'app-2.js: addModule argument calls C, not a hosted factory of this chunk'
+    2: 'app-2.js: addModule argument calls R, not a hosted factory of this chunk'
+    3: 'hosted capture-worker.js: loaded at [], pinned exactly one Worker site'
+    4: 'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site'
+    5: 'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:277:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): mutable holder read
+not ok 131 - irrelevant base mutation passes (constant loaders): mutable holder read
+  ---
+  duration_ms: 0.707416
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:273:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + [
+    +   'app-2.js: Worker argument calls W, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls C, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls R, not a hosted factory of this chunk',
+    +   'hosted capture-worker.js: loaded at [], pinned exactly one Worker site',
+    +   'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site',
+    +   'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'app-2.js: Worker argument calls W, not a hosted factory of this chunk'
+    1: 'app-2.js: addModule argument calls C, not a hosted factory of this chunk'
+    2: 'app-2.js: addModule argument calls R, not a hosted factory of this chunk'
+    3: 'hosted capture-worker.js: loaded at [], pinned exactly one Worker site'
+    4: 'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site'
+    5: 'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:277:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: irrelevant base mutation passes (constant loaders): literal Worker loader argument
+not ok 132 - irrelevant base mutation passes (constant loaders): literal Worker loader argument
+  ---
+  duration_ms: 0.642833
+  type: 'test'
+  location: '<repo>/clients/call-crypto/page/closure.test.mjs:273:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + [
+    +   'app-2.js: Worker argument calls W, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls C, not a hosted factory of this chunk',
+    +   'app-2.js: addModule argument calls R, not a hosted factory of this chunk',
+    +   'hosted capture-worker.js: loaded at [], pinned exactly one Worker site',
+    +   'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site',
+    +   'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'app-2.js: Worker argument calls W, not a hosted factory of this chunk'
+    1: 'app-2.js: addModule argument calls C, not a hosted factory of this chunk'
+    2: 'app-2.js: addModule argument calls R, not a hosted factory of this chunk'
+    3: 'hosted capture-worker.js: loaded at [], pinned exactly one Worker site'
+    4: 'hosted capture-worklet.js: loaded at [], pinned exactly one addModule site'
+    5: 'hosted render-worklet.js: loaded at [], pinned exactly one addModule site'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file://<repo>/clients/call-crypto/page/closure.test.mjs:277:12)
+    Test.runInAsyncScope (node:async_hooks:226:14)
+    Test.run (node:internal/test_runner/test:1382:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+    Test.postRun (node:internal/test_runner/test:1522:19)
+    Test.run (node:internal/test_runner/test:1447:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+1..132
+# tests 132
+# suites 0
+# pass 37
+# fail 95
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 186.08425
+rc=1

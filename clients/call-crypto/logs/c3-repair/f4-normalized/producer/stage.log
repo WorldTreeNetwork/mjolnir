@@ -1,0 +1,4 @@
+artifact: staged build 6f148e2777fde335c73b from 138358a05a84 (provenance cd1a938fc779, darwin-aarch64 pinned) -> <scratch>/f4n/producer/stage/call
+stage rc=0
+check-page: OK build 6f148e2777fde335c73b, 17 assets, sources 6d76bd6519d7
+check-page rc=0

@@ -1,0 +1,20 @@
+P0: rc=0 (ok, want ok) produce-artifact: provenance sha256 cd1a938fc779b61f973cbae2be439b7db7f704aae8d03d4bca485ab47aa50a24 (MJOLNIR_CALL_ARTIFACT_SHA256 for build-release.sh)
+P1: rc=0 (ok, want ok) produce-artifact: provenance sha256 cd1a938fc779b61f973cbae2be439b7db7f704aae8d03d4bca485ab47aa50a24 (MJOLNIR_CALL_ARTIFACT_SHA256 for build-release.sh)
+P1: identical
+P2: rc=0 (ok, want ok) produce-artifact: provenance sha256 cd1a938fc779b61f973cbae2be439b7db7f704aae8d03d4bca485ab47aa50a24 (MJOLNIR_CALL_ARTIFACT_SHA256 for build-release.sh)
+P2: identical
+P2: no dirty helper ran
+P3: rc=1 (refuse, want refuse) produce-artifact: BUN_ZIP sha256 is not the pinned bun-darwin-aarch64.zip 1.4.4
+P4: rc=1 (refuse, want refuse) produce-artifact: node binary sha256 ec21746a52ed51cbd841490e00204c92556e562a39fe13201a222553cdb13b5b != pinned e033d704a7ca322e1893a08800d5250144b7fc6945800acbfb2000696235aeff for darwin-aarch64
+P7 altered node --version: v26.3.0
+P7: rc=1 (refuse, want refuse) produce-artifact: node binary sha256 25bfe33c3015537a41423df56c12580ee124b83479ae0a159cf9580b29edf17b != pinned e033d704a7ca322e1893a08800d5250144b7fc6945800acbfb2000696235aeff for darwin-aarch64
+P7b: rc=1 (refuse, want refuse) produce-artifact: node binary sha256 9292abfca2bba1b594c3dbf9878806a2fa5a559947cd0a53b82a8075d86e299f != pinned e033d704a7ca322e1893a08800d5250144b7fc6945800acbfb2000696235aeff for darwin-aarch64
+P8: rc=0 (ok, want ok) produce-artifact: provenance sha256 cd1a938fc779b61f973cbae2be439b7db7f704aae8d03d4bca485ab47aa50a24 (MJOLNIR_CALL_ARTIFACT_SHA256 for build-release.sh)
+P8: identical
+P8: injection did not reach node
+P5 tampered: cache/vite@8.3.6@@@1/dist/node/index.js
+P5: rc=1 (refuse, want refuse) produce-artifact: installed tree bfc620adafc000706b9214ab175d27abe214bda469bf86137a9c36bbfb644d0a != pinned 2b5a0cf305ca6152eebde70b88a70a37204ac21060bdc4c55f6bb317065fd8d7 (cache or registry content changed)
+P6: rc=1 (refuse, want refuse) produce-artifact: out dir exists; refusing to overwrite
+S: rc=0 (ok, want ok) OK
+ALL OK
+rc=0

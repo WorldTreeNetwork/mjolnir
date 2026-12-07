@@ -1,0 +1,5 @@
+not ok 21 - the same loader transformed twice in one build is refused
+# tests 22
+# pass 21
+# fail 1
+rc=1

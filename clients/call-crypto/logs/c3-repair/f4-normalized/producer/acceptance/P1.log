@@ -1,0 +1,6 @@
+# bash <repo>/clients/call-crypto/scripts/produce-artifact.sh <scratch>/f4n/producer/tmp/artifact-test.j7ufJm/p1
+produce-artifact: sources: mjolnir 138358a05a840a94dcf1bb8d80fce9cc2e4f9eea, moq 4a6f522483168ace392718d68b58a402533c897d
+produce-artifact: frozen install (isolated HOME/cache/TMPDIR, --ignore-scripts)
+produce-artifact: build
+produce-artifact: OK build 6f148e2777fde335c73b -> <scratch>/f4n/producer/tmp/artifact-test.j7ufJm/p1 (1218560 bytes)
+produce-artifact: provenance sha256 cd1a938fc779b61f973cbae2be439b7db7f704aae8d03d4bca485ab47aa50a24 (MJOLNIR_CALL_ARTIFACT_SHA256 for build-release.sh)
