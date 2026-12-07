@@ -1,0 +1,257 @@
+✔ positive: every real normalized loading form, closed and reachable (17.801375ms)
+✔ positive: the exact real emitted delivery for both worklets (no direct form) (1.778958ms)
+✔ replacement refused (F4): Worker(ctx.workerUrl) (1.294584ms)
+✔ replacement refused (F4): Worker("/unmanifested-worker") (0.945417ms)
+✔ replacement refused (F4): addModule(ctx.moduleUrl) (1.308875ms)
+✔ replacement refused (F4): addModule("/unmanifested-worklet") (0.807958ms)
+✔ replacement refused (F4): extensionless Worker URL (0.931292ms)
+✔ replacement refused (F4): computed Worker URL (0.910584ms)
+✔ replacement refused (F4): computed addModule template (0.659833ms)
+✔ replacement refused (F4): absolute new URL at the Worker (0.747959ms)
+✔ replacement refused (F4): loader: /unmanifested/ base (0.592916ms)
+✔ replacement refused (F4): loader: other origin (0.568875ms)
+✔ replacement refused (F4): loader: hosted name kept outside the loader (0.950417ms)
+✔ replacement refused (F4): loader: ghost.js (0.617375ms)
+✔ replacement refused (F4): loader: names a non-hosted emitted file (0.500042ms)
+✔ replacement refused (F4): loader: swapped names (0.502209ms)
+✔ replacement refused (F4): loader: expression template (0.475333ms)
+✔ replacement refused (F4): loader: concatenation (0.4885ms)
+✔ replacement refused (F4): loader: has a parameter (0.457125ms)
+✔ replacement refused (F4): loader: uses its parameter (0.5315ms)
+✔ replacement refused (F4): loader: default parameter (0.593791ms)
+✔ replacement refused (F4): loader: block body (0.543916ms)
+✔ replacement refused (F4): loader: not async (0.499583ms)
+✔ replacement refused (F4): loader: async function expression (0.589792ms)
+✔ replacement refused (F4): loader: async generator (1.132375ms)
+✔ replacement refused (F4): loader: reassigned (0.730792ms)
+✔ replacement refused (F4): loader: destructuring write (0.95775ms)
+✔ replacement refused (F4): loader: for-of write (0.890708ms)
+✔ replacement refused (F4): loader: for-of destructuring (0.707792ms)
+✔ replacement refused (F4): loader: static block outer loop (0.686083ms)
+✔ replacement refused (F4): loader: for-in write (0.771791ms)
+✔ replacement refused (F4): loader: program block var (0.80675ms)
+✔ replacement refused (F4): loader: program loop var (0.786834ms)
+✔ replacement refused (F4): loader: program destructured var (0.63425ms)
+✔ replacement refused (F4): loader: update write (0.621709ms)
+✔ replacement refused (F4): loader: declared twice (0.583ms)
+✔ replacement refused (F4): loader: a second loader for the same file (0.5425ms)
+✔ replacement refused (F4): loader: reintroduced new URL(hosted) (0.670167ms)
+✔ replacement refused (F4): loader: hosted name in another string (0.60625ms)
+✔ replacement refused (F4): Worker: options (0.705125ms)
+✔ replacement refused (F4): Worker: not awaited (0.546334ms)
+✔ replacement refused (F4): Worker: spread argument (0.658125ms)
+✔ replacement refused (F4): Worker: two loader arguments (0.676375ms)
+✔ replacement refused (F4): Worker: indirect callee (0.76975ms)
+✔ replacement refused (F4): Worker: optional call (0.6645ms)
+✔ replacement refused (F4): Worker: member callee (0.6025ms)
+✔ replacement refused (F4): Worker: shadowed Worker (0.623666ms)
+✔ replacement refused (F4): Worker: worklet loader (0.56425ms)
+✔ replacement refused (F4): Worker: shadowed loader (0.955167ms)
+✔ replacement refused (F4): Worker: shadowing parameter (0.765833ms)
+✔ replacement refused (F4): Worker: non-loader call (0.590625ms)
+✔ replacement refused (F4): direct: options (0.532791ms)
+✔ replacement refused (F4): direct: not awaited (0.542209ms)
+✔ replacement refused (F4): direct: optional member (0.551667ms)
+✔ replacement refused (F4): direct: optional context (0.495333ms)
+✔ replacement refused (F4): direct: optional call (0.709542ms)
+✔ replacement refused (F4): direct: computed addModule (0.557959ms)
+✔ replacement refused (F4): direct: computed audioWorklet (0.493666ms)
+✔ replacement refused (F4): direct: paintWorklet (0.466958ms)
+✔ replacement refused (F4): direct: member context (0.428625ms)
+✔ replacement refused (F4): direct: one loader twice (0.415041ms)
+✔ replacement refused (F4): then: block body (0.471833ms)
+✔ replacement refused (F4): then: var initializer (0.44675ms)
+✔ replacement refused (F4): then: for-of (0.422917ms)
+✔ replacement refused (F4): then: async generator (0.419416ms)
+✔ replacement refused (F4): then: async function expression (0.406583ms)
+✔ replacement refused (F4): then: non-async callback (0.631792ms)
+✔ replacement refused (F4): then: nested callback (0.451666ms)
+✔ replacement refused (F4): then: default parameter (0.389417ms)
+✔ replacement refused (F4): then: destructured parameter (0.399625ms)
+✔ replacement refused (F4): then: two parameters (0.387709ms)
+✔ replacement refused (F4): then: rest parameter (0.410458ms)
+✔ replacement refused (F4): then: loads another value (0.411542ms)
+✔ replacement refused (F4): then: transforms the value (0.43075ms)
+✔ replacement refused (F4): then: overwrites the parameter first (0.43225ms)
+✔ replacement refused (F4): then: missing await (0.384959ms)
+✔ replacement refused (F4): then: result !1 (0.412583ms)
+✔ replacement refused (F4): then: result 1 (0.40175ms)
+✔ replacement refused (F4): then: no result (0.354625ms)
+✔ replacement refused (F4): then: reordered result (0.370833ms)
+✔ replacement refused (F4): then: context is the parameter (0.352291ms)
+✔ replacement refused (F4): then: options (0.384208ms)
+✔ replacement refused (F4): then: wrong position (0.399208ms)
+✔ replacement refused (F4): then: extra handler (0.349333ms)
+✔ replacement refused (F4): then: catch instead of then (0.925125ms)
+✔ replacement refused (F4): then: optional then (0.585333ms)
+✔ replacement refused (F4): then: computed then (0.4465ms)
+✔ replacement refused (F4): then: optional addModule (0.496083ms)
+✔ replacement refused (F4): then: computed addModule (0.428708ms)
+✔ replacement refused (F4): then: on a non-loader (0.387416ms)
+✔ replacement refused (F4): then: spread loader argument (0.420375ms)
+✔ replacement refused (F4): then: indirect loader callee (0.555541ms)
+✔ replacement refused (F4): then: shadowed loader (0.4525ms)
+✔ mutant refused: absolute import() (0.561875ms)
+✔ mutant refused: absolute Worker URL (0.582292ms)
+✔ mutant refused: CSS url() (0.944875ms)
+✔ mutant refused: CSS @import (0.9555ms)
+✔ mutant refused: Worker outside the pinned chunk (0.553708ms)
+✔ mutant refused: third addModule (0.521666ms)
+✔ mutant refused: addModule outside the pinned chunks (0.49725ms)
+✔ mutant refused: SharedWorker (0.547084ms)
+✔ mutant refused: importScripts (0.478708ms)
+✔ mutant refused: serviceWorker.register (0.763625ms)
+✔ mutant refused: computed serviceWorker (0.61575ms)
+✔ mutant refused: undeclared module new URL (0.696083ms)
+✔ mutant refused: hosted new URL outside its chunk (0.501958ms)
+✔ mutant refused: createElement script (0.445166ms)
+✔ mutant refused: loader outside the pinned chunk (0.50175ms)
+✔ mutant refused: blob module back in the graph (0.589958ms)
+✔ mutant refused: ?worklet-blob module in a chunk (0.542417ms)
+✔ mutant refused: mapDeps names a hosted file (0.514792ms)
+✔ mutant refused: computed import() (0.473875ms)
+✔ mutant refused: template import() with an expression (0.4595ms)
+✔ mutant refused: bare static import (0.435792ms)
+✔ mutant refused: cross-origin static import (0.442916ms)
+✔ mutant refused: re-export from an unlisted chunk (0.555792ms)
+✔ mutant refused: dynamic import of a static-only edge (0.4795ms)
+✔ mutant refused: module URL literal (0.479ms)
+✔ mutant refused: versioned-base reference to a missing file (0.427208ms)
+✔ mutant refused: mapDeps names a missing file (0.437292ms)
+✔ mutant refused: unparseable JS (0.634167ms)
+✔ mutant refused: orphan file in graph and tree (1.040833ms)
+✔ mutant refused: served file not in the graph (0.5375ms)
+✔ mutant refused: graph names an unemitted file (0.437125ms)
+✔ mutant refused: undeclared hosted script asset (0.399ms)
+✔ mutant refused: hosted JS imports something (0.443125ms)
+✔ mutant refused: shell: cross-origin script (0.452875ms)
+✔ mutant refused: shell: unknown tag (0.455667ms)
+✔ mutant refused: shell: base element (0.433709ms)
+✔ mutant refused: shell: inline handler (0.458667ms)
+✔ mutant refused: shell: modulepreload link (0.437792ms)
+✔ irrelevant base mutation passes (constant loaders): initializer './' -> '/unmanifested/' (0.457042ms)
+✔ irrelevant base mutation passes (constant loaders): member C(o.url) (0.436917ms)
+✔ irrelevant base mutation passes (constant loaders): setter shadow (0.362625ms)
+✔ irrelevant base mutation passes (constant loaders): setter reassign (0.362334ms)
+✔ irrelevant base mutation passes (constant loaders): binding reassign (0.38475ms)
+✔ irrelevant base mutation passes (constant loaders): mutable initializer (0.3605ms)
+✔ irrelevant base mutation passes (constant loaders): mutable holder read (0.351542ms)
+✔ irrelevant base mutation passes (constant loaders): literal Worker loader argument (0.33775ms)
+✔ unrelated lexical binding: ;function unrelated(){var R=0;for(R of [1]){}} (0.700917ms)
+✔ unrelated lexical binding: ;{let R;for(R of [1]){}} (0.518625ms)
+✔ unrelated lexical binding: ;for(let R of [1]){} (0.523125ms)
+✔ unrelated lexical binding: ;class Unrelated{static{var R=0;}} (0.456667ms)
+✖ unrelated lexical binding: ;class Unrelated{static{for(var R of [0]){}}} (1.191292ms)
+✖ unrelated lexical binding: ;class Unrelated{static{for(var {R} of [{R:0}]){}}} (0.672833ms)
+✖ unrelated lexical binding: ;class Unrelated{static{for(var R in {a:0}){}}} (0.481958ms)
+✖ unrelated lexical binding: ;class Unrelated{static{for(R of [0]){};if(false){var R}}} (0.497834ms)
+ℹ tests 147
+ℹ suites 0
+ℹ pass 143
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 185.8435
+
+✖ failing tests:
+
+test at clients/call-crypto/page/closure.test.mjs:299:3
+✖ unrelated lexical binding: ;class Unrelated{static{for(var R of [0]){}}} (1.191292ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + [
+  +   'app-2.js: hosted loader R is reassigned'
+  + ]
+  - []
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:302:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'app-2.js: hosted loader R is reassigned' ],
+    expected: [],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at clients/call-crypto/page/closure.test.mjs:299:3
+✖ unrelated lexical binding: ;class Unrelated{static{for(var {R} of [{R:0}]){}}} (0.672833ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + [
+  +   'app-2.js: hosted loader R is reassigned'
+  + ]
+  - []
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:302:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'app-2.js: hosted loader R is reassigned' ],
+    expected: [],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at clients/call-crypto/page/closure.test.mjs:299:3
+✖ unrelated lexical binding: ;class Unrelated{static{for(var R in {a:0}){}}} (0.481958ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + [
+  +   'app-2.js: hosted loader R is reassigned'
+  + ]
+  - []
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:302:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'app-2.js: hosted loader R is reassigned' ],
+    expected: [],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at clients/call-crypto/page/closure.test.mjs:299:3
+✖ unrelated lexical binding: ;class Unrelated{static{for(R of [0]){};if(false){var R}}} (0.497834ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + [
+  +   'app-2.js: hosted loader R is reassigned'
+  + ]
+  - []
+  
+      at TestContext.<anonymous> (file:///Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/page/closure.test.mjs:302:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'app-2.js: hosted loader R is reassigned' ],
+    expected: [],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

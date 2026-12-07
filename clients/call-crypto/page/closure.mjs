@@ -118,6 +118,8 @@ function shadowed(name, ancestors) {
       if (varNames(a.body).includes(name)) return true;
     } else if (a.type === "BlockStatement" || a.type === "StaticBlock") {
       if (lexical(a.body).includes(name)) return true;
+      // Static blocks, unlike ordinary blocks, own their hoisted var bindings.
+      if (a.type === "StaticBlock" && varNames(a).includes(name)) return true;
     } else if (a.type === "SwitchStatement") {
       if (lexical(a.cases.flatMap((c) => c.consequent)).includes(name)) return true;
     } else if (a.type === "CatchClause") {
