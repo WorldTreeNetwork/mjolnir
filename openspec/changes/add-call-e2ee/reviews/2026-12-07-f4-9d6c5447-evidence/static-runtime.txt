@@ -1,0 +1,1 @@
+Four static-block loops executed; outer R identity and returned target unchanged.
