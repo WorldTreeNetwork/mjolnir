@@ -1,0 +1,4 @@
+["python3", "clients/call-crypto/scripts/check-page.py", "--sources", "/Users/dukejones/work/IdentiKey/mjolnir"]
+6fcc0d651808d39fbf72fe6f235baabbf9a25e214aa6686edbdb0d9c0d58d018
+
+rc=0

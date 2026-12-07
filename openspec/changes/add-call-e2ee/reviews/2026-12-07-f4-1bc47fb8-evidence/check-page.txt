@@ -1,0 +1,4 @@
+["python3", "clients/call-crypto/scripts/check-page.py", "/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/f4-finite-audit-bnf1vvb1/call", "--repo", "/Users/dukejones/work/IdentiKey/mjolnir", "--require"]
+check-page: OK build 6f148e2777fde335c73b, 17 assets, sources 6fcc0d651808
+
+rc=0

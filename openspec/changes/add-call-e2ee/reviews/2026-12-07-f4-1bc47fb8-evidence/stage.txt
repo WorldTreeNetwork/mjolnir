@@ -1,0 +1,4 @@
+["python3", "clients/call-crypto/scripts/artifact.py", "stage", "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/refresh/producer/art", "/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/f4-finite-audit-bnf1vvb1/call", "--expect-provenance-sha256", "322beef265c35491540cabc87a156d3e3d3d6f7f8572f1f7d1888c5fd83b8474", "--repo", "/Users/dukejones/work/IdentiKey/mjolnir"]
+artifact: staged build 6f148e2777fde335c73b from 16983248c74e (provenance 322beef265c3, darwin-aarch64 pinned) -> /var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/f4-finite-audit-bnf1vvb1/call
+
+rc=0

@@ -1,0 +1,9 @@
+{
+  "reviewed": "1bc47fb855599d7557cc1115383547134c72cd61",
+  "source": "16983248c74e1512477f9d9a92c5710328ac8930",
+  "artifact": "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/refresh/producer/art",
+  "MOQ_ROOT": "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq",
+  "stage": "/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/f4-finite-audit-bnf1vvb1/call",
+  "expected_from": "producer/acceptance/P0.log",
+  "expected": "322beef265c35491540cabc87a156d3e3d3d6f7f8572f1f7d1888c5fd83b8474"
+}

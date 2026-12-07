@@ -1,0 +1,4 @@
+["python3", "clients/call-crypto/scripts/artifact.py", "stage", "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/refresh/producer/art", "/var/folders/2n/bmf28cr51l7456rv53ckjv7m0000gn/T/f4-finite-audit-bnf1vvb1/wrong", "--expect-provenance-sha256", "0000000000000000000000000000000000000000000000000000000000000000", "--repo", "/Users/dukejones/work/IdentiKey/mjolnir"]
+artifact: provenance.json is not the expected artifact (sha256 differs from the caller's expectation)
+
+rc=1

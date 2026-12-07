@@ -1,0 +1,4 @@
+["bash", "clients/call-crypto/scripts/typecheck-page.sh"]
+typecheck-page: /tmp/moq-hist lacks 4a6f522483168ace392718d68b58a402533c897d
+
+rc=1

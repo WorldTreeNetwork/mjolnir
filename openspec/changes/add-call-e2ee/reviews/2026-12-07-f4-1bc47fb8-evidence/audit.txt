@@ -1,0 +1,19 @@
+call-page-6f148e2777fde335c73b.tar: c28b39ab8c261e09113415baa22b5388158852052856a97561b9e8bca557bee5
+provenance.json: 322beef265c35491540cabc87a156d3e3d3d6f7f8572f1f7d1888c5fd83b8474
+node_modules.manifest.gz: 2adfc5f8e688164955250130cbb8af8246b9410e7f42b91a3f825595e2c9fbd1
+Accepted closure 18c13cda -> source 16983248c74e1512477f9d9a92c5710328ac8930: client tree identical; current checker/tooling matches source revision.
+INSPECTED P0 recorded rc=0
+INSPECTED P1 recorded rc=0
+INSPECTED P2 recorded rc=0
+INSPECTED P3 recorded rc=1
+INSPECTED P4 recorded rc=1
+INSPECTED P5 recorded rc=1
+INSPECTED P6 recorded rc=1
+INSPECTED P7 recorded rc=1
+INSPECTED P7b recorded rc=1
+INSPECTED P8 recorded rc=0
+INSPECTED S recorded rc=0
+capture-worker.js: b9973e7ec74f9f6b50629f8a8e7893b65b8693b07ffca415636bf0f267cde73c; exact absolute target once; normalized raw bytes equal
+capture-worklet.js: ed626331f912c18404c68573c0e5f0ecfb7d667ad508ae2b853d2d0b707d2eec; exact absolute target once; normalized raw bytes equal
+render-worklet.js: cee73a7f88c7d383722130ce8a480502658bfd4dc2e55fbafb008e6c1a469d25; exact absolute target once; normalized raw bytes equal
+All 20 staged files equal previous artifact except manifest graph.sources_sha256; policy equals repository and unchanged since 138358a0.

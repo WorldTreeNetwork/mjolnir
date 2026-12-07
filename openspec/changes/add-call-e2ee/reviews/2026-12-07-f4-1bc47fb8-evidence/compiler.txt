@@ -1,0 +1,5 @@
+/Users/dukejones/.npm/_npx/85a4f22d502a8066/node_modules/typescript: Version 6.0.3; 135 files
+/Users/dukejones/.npm/_npx/f61aa909c8798349/node_modules/typescript: Version 6.0.3; 135 files
+Both cached lib/bin trees byte-identical. Not an enforced compiler digest pin.
+Exact application config generator used; strict, skipLibCheck=true; config/helper excluded. This bypasses unavailable Git guard and is NOT a full guarded-script rerun.
+rc=0

@@ -1,0 +1,141 @@
+{
+ "compilerOptions": {
+  "strict": true,
+  "noEmit": true,
+  "target": "ES2024",
+  "lib": [
+   "ESNext",
+   "DOM",
+   "DOM.Iterable"
+  ],
+  "module": "ESNext",
+  "moduleResolution": "bundler",
+  "allowImportingTsExtensions": true,
+  "skipLibCheck": true,
+  "isolatedModules": true,
+  "types": [],
+  "typeRoots": [
+   "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/node_modules/@types"
+  ],
+  "paths": {
+   "@moq/auth": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/auth/src/index.ts"
+   ],
+   "@moq/clock": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/clock/src/index.ts"
+   ],
+   "@moq/clock/test": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/clock/src/test.ts"
+   ],
+   "@moq/e2ee": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/e2ee/src/index.ts"
+   ],
+   "@moq/hang": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/hang/src/index.ts"
+   ],
+   "@moq/hang/cmaf": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/hang/src/cmaf/index.ts"
+   ],
+   "@moq/hang/catalog": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/hang/src/catalog/index.ts"
+   ],
+   "@moq/hang/container": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/hang/src/container/index.ts"
+   ],
+   "@moq/hang/util": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/hang/src/util/index.ts"
+   ],
+   "@moq/json": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/json/src/index.ts"
+   ],
+   "@moq/libav": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/libav/dist/libav-opus-aac-af.mjs"
+   ],
+   "@moq/loc": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/loc/src/index.ts"
+   ],
+   "@moq/msf": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/msf/src/index.ts"
+   ],
+   "@moq/net": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/net/src/index.ts"
+   ],
+   "@moq/net/zod": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/net/src/zod.ts"
+   ],
+   "@moq/obs": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/obs/src/index.ts"
+   ],
+   "@moq/pattern": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/pattern/src/index.ts"
+   ],
+   "@moq/publish": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/publish/src/index.ts"
+   ],
+   "@moq/publish/element": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/publish/src/element.ts"
+   ],
+   "@moq/publish/ui": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/publish/src/ui/element.ts"
+   ],
+   "@moq/publish/support": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/publish/src/support/index.ts"
+   ],
+   "@moq/publish/support/element": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/publish/src/support/element.ts"
+   ],
+   "@moq/qmux": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/qmux/src/index.ts"
+   ],
+   "@moq/room": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/room/src/index.ts"
+   ],
+   "@moq/signals": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/signals/src/index.ts"
+   ],
+   "@moq/signals/react": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/signals/src/react.ts"
+   ],
+   "@moq/signals/dom": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/signals/src/dom.ts"
+   ],
+   "@moq/stats": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/stats/src/index.ts"
+   ],
+   "@moq/ui": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/ui/src/index.ts"
+   ],
+   "@moq/ui/stats.css": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/ui/src/stats.css"
+   ],
+   "@moq/video": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/video/src/index.ts"
+   ],
+   "@moq/watch": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/watch/src/index.ts"
+   ],
+   "@moq/watch/element": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/watch/src/element.ts"
+   ],
+   "@moq/watch/ui": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/watch/src/ui/element.ts"
+   ],
+   "@moq/watch/support": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/watch/src/support/index.ts"
+   ],
+   "@moq/watch/support/element": [
+    "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/watch/src/support/element.ts"
+   ]
+  }
+ },
+ "files": [
+  "/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/page/app.ts",
+  "/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/page/boot.ts",
+  "/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/page/call-session.ts",
+  "/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/page/ports.ts",
+  "/Users/dukejones/work/IdentiKey/mjolnir/clients/call-crypto/page/video-player.ts",
+  "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/js/common/worklet.d.ts",
+  "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/node_modules/vite/client.d.ts",
+  "/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq/node_modules/@types/audioworklet/index.d.ts"
+ ]
+}
