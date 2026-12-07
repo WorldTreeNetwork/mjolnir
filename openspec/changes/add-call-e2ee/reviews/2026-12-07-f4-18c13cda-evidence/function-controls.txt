@@ -1,0 +1,28 @@
+{"name":"function nested function / assignment","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"(function(){{function R(){}}R=0;})()"}
+{"name":"function nested function / loop","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"(function(){{function R(){}}for(R of [0]){}})()"}
+{"name":"function nested function / update","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"(function(){{function R(){}}R++;})()"}
+{"name":"function direct function declared later","accept":true,"ok":true,"outerChanged":false,"errors":[],"suffix":"(function(){R=0;function R(){}})()"}
+{"name":"function direct function / loop","accept":true,"ok":true,"outerChanged":false,"errors":[],"suffix":"(function(){function R(){}for(R of [0]){}})()"}
+{"name":"function write inside declaring block","accept":true,"ok":true,"outerChanged":false,"errors":[],"suffix":"(function(){{R=0;function R(){}}})()"}
+{"name":"function nested var declared later","accept":true,"ok":true,"outerChanged":false,"errors":[],"suffix":"(function(){R=0;{var R}})()"}
+{"name":"function nested function var boundary","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"(function(){function f(){var R}R=0;})()"}
+{"name":"function nested class var boundary","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"(function(){class Y{static{var R}}R=0;})()"}
+{"name":"function switch function does not escape","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"(function(){switch(0){case 0:function R(){}}R=0;})()"}
+{"name":"function switch function local write","accept":true,"ok":true,"outerChanged":false,"errors":[],"suffix":"(function(){switch(0){case 0:function R(){}R=0;}})()"}
+{"name":"static nested function / assignment","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"class X{static{{function R(){}}R=0;}}"}
+{"name":"static nested function / loop","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"class X{static{{function R(){}}for(R of [0]){}}}"}
+{"name":"static nested function / update","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"class X{static{{function R(){}}R++;}}"}
+{"name":"static direct function declared later","accept":true,"ok":true,"outerChanged":false,"errors":[],"suffix":"class X{static{R=0;function R(){}}}"}
+{"name":"static direct function / loop","accept":true,"ok":true,"outerChanged":false,"errors":[],"suffix":"class X{static{function R(){}for(R of [0]){}}}"}
+{"name":"static write inside declaring block","accept":true,"ok":true,"outerChanged":false,"errors":[],"suffix":"class X{static{{R=0;function R(){}}}}"}
+{"name":"static nested var declared later","accept":true,"ok":true,"outerChanged":false,"errors":[],"suffix":"class X{static{R=0;{var R}}}"}
+{"name":"static nested function var boundary","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"class X{static{function f(){var R}R=0;}}"}
+{"name":"static nested class var boundary","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"class X{static{class Y{static{var R}}R=0;}}"}
+{"name":"static switch function does not escape","accept":false,"ok":true,"outerChanged":true,"errors":["app-2.js: hosted loader R is reassigned"],"suffix":"class X{static{switch(0){case 0:function R(){}}R=0;}}"}
+{"name":"static switch function local write","accept":true,"ok":true,"outerChanged":false,"errors":[],"suffix":"class X{static{switch(0){case 0:function R(){}R=0;}}}"}
+{"name":"function site after nested declaration","accept":true,"ok":true,"errors":[]}
+{"name":"function site before direct declaration","accept":false,"ok":true,"errors":["app-2.js: addModule loader R is shadowed at the site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]}
+{"name":"site inside declaring block","accept":false,"ok":true,"errors":["app-2.js: addModule loader R is shadowed at the site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]}
+{"name":"function site after nested var","accept":false,"ok":true,"errors":["app-2.js: addModule loader R is shadowed at the site","hosted render-worklet.js: loaded at [], pinned exactly one addModule site"]}
+{"cases":26,"failures":0}
+node exit=0

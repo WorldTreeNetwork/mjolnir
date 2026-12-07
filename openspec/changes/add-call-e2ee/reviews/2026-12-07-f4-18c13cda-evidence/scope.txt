@@ -1,0 +1,23 @@
+{"name":"program object-pattern for-of","expected":"refuse","ok":true,"suffix":"for(var {x:R} of [{x:0}]){}","errors":["app-2.js: hosted loader R is reassigned","app-2.js: hosted loader R is declared more than once"]}
+{"name":"program rest-pattern for-of","expected":"refuse","ok":true,"suffix":"for(var [...R] of [[0]]){}","errors":["app-2.js: hosted loader R is reassigned","app-2.js: hosted loader R is declared more than once"]}
+{"name":"program destructured for-in","expected":"refuse","ok":true,"suffix":"for(var [R] in {a:1}){}","errors":["app-2.js: hosted loader R is reassigned","app-2.js: hosted loader R is declared more than once"]}
+{"name":"nested if/while var","expected":"refuse","ok":true,"suffix":"if(true){while(false){var R=0}}","errors":["app-2.js: hosted loader R is declared more than once"]}
+{"name":"switch var","expected":"refuse","ok":true,"suffix":"switch(0){case 0:var R=0;}","errors":["app-2.js: hosted loader R is declared more than once"]}
+{"name":"try/finally var","expected":"refuse","ok":true,"suffix":"try{}finally{var {x:R}=o}","errors":["app-2.js: hosted loader R is declared more than once"]}
+{"name":"classic loop var","expected":"refuse","ok":true,"suffix":"for(var R=0;false;){}","errors":["app-2.js: hosted loader R is declared more than once"]}
+{"name":"unshadowed nested function loop","expected":"refuse","ok":true,"suffix":"function f(){for({x:R} of [{x:0}]){}}","errors":["app-2.js: hosted loader R is reassigned"]}
+{"name":"static block outward loop","expected":"refuse","ok":true,"suffix":"class X{static{for(R of [0]){}}}","errors":["app-2.js: hosted loader R is reassigned"]}
+{"name":"block lexical object loop","expected":"accept","ok":true,"suffix":"{let R;for({x:R} of [{x:0}]){}}","errors":[]}
+{"name":"loop lexical destructuring","expected":"accept","ok":true,"suffix":"for(let {x:R} of [{x:0}]){}","errors":[]}
+{"name":"loop const destructuring in","expected":"accept","ok":true,"suffix":"for(const [R] in {a:1}){}","errors":[]}
+{"name":"catch parameter loop","expected":"accept","ok":true,"suffix":"try{}catch({x:R}){for(R of [0]){}}","errors":[]}
+{"name":"switch lexical loop","expected":"accept","ok":true,"suffix":"switch(0){case 0:let R;for(R of [0]){}}","errors":[]}
+{"name":"function hoisted nested var","expected":"accept","ok":true,"suffix":"function f(){for(R of [0]){};if(false){var R}}","errors":[]}
+{"name":"arrow var","expected":"accept","ok":true,"suffix":"(()=>{for(var [R] of [[0]]){}})()","errors":[]}
+{"name":"method var","expected":"accept","ok":true,"suffix":"class X{f(){for(var {x:R} of [{x:0}]){}}}","errors":[]}
+{"name":"static block var for-of","expected":"accept","ok":true,"suffix":"class X{static{for(var R of [0]){}}}","errors":[]}
+{"name":"static block destructured var for-of","expected":"accept","ok":true,"suffix":"class X{static{for(var {x:R} of [{x:0}]){}}}","errors":[]}
+{"name":"static block hoisted nested var","expected":"accept","ok":true,"suffix":"class X{static{for(R of [0]){};if(false){var R}}}","errors":[]}
+{"name":"static block var for-in","expected":"accept","ok":true,"suffix":"class X{static{for(var R in {a:1}){}}}","errors":[]}
+{"name":"static block let for-of","expected":"accept","ok":true,"suffix":"class X{static{for(let R of [0]){}}}","errors":[]}
+{"cases":22,"failures":0}

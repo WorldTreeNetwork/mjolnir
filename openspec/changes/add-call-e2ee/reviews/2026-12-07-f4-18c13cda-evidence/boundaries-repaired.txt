@@ -1,0 +1,10 @@
+{"name":"nested function var stays nested","expected":"refuse","ok":true,"errors":["app-2.js: hosted loader R is reassigned"],"outerChanged":true,"suffix":"class X{static{function f(){var R}for(R of [0]){}}}"}
+{"name":"nested class var stays nested","expected":"refuse","ok":true,"errors":["app-2.js: hosted loader R is reassigned"],"outerChanged":true,"suffix":"class X{static{class Y{static{var R}}for(R of [0]){}}}"}
+{"name":"sibling static block var stays separate","expected":"refuse","ok":true,"errors":["app-2.js: hosted loader R is reassigned"],"outerChanged":true,"suffix":"class X{static{var R}static{for(R of [0]){}}}"}
+{"name":"static var does not hide later program write","expected":"refuse","ok":true,"errors":["app-2.js: hosted loader R is reassigned"],"outerChanged":true,"suffix":"class X{static{var R}}for(R of [0]){}"}
+{"name":"nested block function stays block-local","expected":"refuse","ok":true,"errors":["app-2.js: hosted loader R is reassigned"],"outerChanged":true,"suffix":"class X{static{{function R(){}}for(R of [0]){}}}"}
+{"name":"nested block function does not hide assignment","expected":"refuse","ok":true,"errors":["app-2.js: hosted loader R is reassigned"],"outerChanged":true,"suffix":"class X{static{{function R(){}}R=0;}}"}
+{"name":"direct static function is local","expected":"accept","ok":true,"errors":[],"outerChanged":false,"suffix":"class X{static{function R(){}for(R of [0]){}}}"}
+{"name":"nested var is static-local","expected":"accept","ok":true,"errors":[],"outerChanged":false,"suffix":"class X{static{{var R}for(R of [0]){}}}"}
+{"cases":8,"mismatches":0}
+node exit=0

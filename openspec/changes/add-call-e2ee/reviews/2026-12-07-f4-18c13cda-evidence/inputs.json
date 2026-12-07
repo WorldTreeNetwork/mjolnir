@@ -1,0 +1,9 @@
+{
+  "MOQ_ROOT": "/private/tmp/claude-501/-Users-dukejones-work-IdentiKey-mjolnir/dfed2848-5b81-4d06-80f6-b339e527dbd8/scratchpad/moqws/moq",
+  "commit": "18c13cda4a42fd3cc2ee0d0a039880749f2c66c7",
+  "node": "v26.3.0",
+  "checks": {
+    "clients/call-crypto/page/closure.mjs": "057068d338b17bc3c868f236e9f10778860fc4a97dd90bbb7c701ffb6bb85b30",
+    "clients/call-crypto/page/closure.test.mjs": "628d51c624b23267fc64e6323e8297d62592acf014441b8db45e4a7a61a73b9c"
+  }
+}
