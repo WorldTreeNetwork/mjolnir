@@ -171,6 +171,12 @@ const REPLACEMENTS = [
   ["loader: async generator", W_LOADER, `W=async function*(){yield\`${B}capture-worker.js\`}`, NOT_LOADER("W")],
   ["loader: reassigned", R_SITE, `${R_SITE};R=async()=>"/evil.js"`, /hosted loader R is reassigned/],
   ["loader: destructuring write", R_SITE, `${R_SITE};({R}=o)`, /hosted loader R is reassigned/],
+  ["loader: for-of write", R_SITE, `for(R of [async()=>"/evil.js"]){};${R_SITE}`, /hosted loader R is reassigned/],
+  ["loader: for-of destructuring", R_SITE, `for([R] of [[async()=>"/evil.js"]]){};${R_SITE}`, /hosted loader R is reassigned/],
+  ["loader: for-in write", R_SITE, `for(R in o){};${R_SITE}`, /hosted loader R is reassigned/],
+  ["loader: program block var", `var ${W_LOADER},${C_LOADER},${R_LOADER};`, `var ${W_LOADER},${C_LOADER},${R_LOADER};if(true){var R=async()=>"/evil.js"}`, /hosted loader R is declared more than once/],
+  ["loader: program loop var", `var ${W_LOADER},${C_LOADER},${R_LOADER};`, `var ${W_LOADER},${C_LOADER},${R_LOADER};for(var R of [async()=>"/evil.js"]) {}`, /hosted loader R is (reassigned|declared more than once)/],
+  ["loader: program destructured var", `var ${W_LOADER},${C_LOADER},${R_LOADER};`, `var ${W_LOADER},${C_LOADER},${R_LOADER};if(true){var {R}=o}`, /hosted loader R is declared more than once/],
   ["loader: update write", R_SITE, `${R_SITE};R++`, /hosted loader R is reassigned/],
   ["loader: declared twice", W_LOADER, `${W_LOADER},W=async()=>"/evil.js"`, /hosted loader W is declared more than once/],
   ["loader: a second loader for the same file", W_LOADER, `${W_LOADER},W2=async()=>\`${B}capture-worker.js\``, /hosted capture-worker\.js: 2 constant loaders/],
@@ -275,5 +281,19 @@ for (const [name, from, to] of IRRELEVANT_BASE) {
     assert.equal(f.files.get("app-2.js").toString("utf8").split(from).length - 1, 1, name);
     edit(f, "app-2.js", (s) => s.replace(from, to));
     assert.deepEqual(run(f).errors, []);
+  });
+}
+
+// These declarations own a different binding; they must not be confused with the loader.
+for (const suffix of [
+  ';function unrelated(){var R=0;for(R of [1]){}}',
+  ';{let R;for(R of [1]){}}',
+  ';for(let R of [1]){}',
+  ';class Unrelated{static{var R=0;}}',
+]) {
+  test(`unrelated lexical binding: ${suffix}`, () => {
+    const f=fixture();
+    edit(f,"app-2.js",s=>s+suffix);
+    assert.deepEqual(run(f).errors,[]);
   });
 }

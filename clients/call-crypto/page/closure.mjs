@@ -231,6 +231,7 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
     // Constant hosted loaders: top-level declarators of the exact shape, each consumed as an edge.
     const loaders = new Map(); // name -> hosted file
     const topNames = new Map();
+    const loaderDeclarations = new Set();
     for (const st of ast.body) {
       const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
       const names = d?.type === "VariableDeclaration" ? d.declarations.flatMap((x) => patternNames(x.id)) : d?.id ? [d.id.name] : [];
@@ -241,6 +242,7 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
         if (!h) continue;
         consume(x.init.body);
         loaders.set(x.id.name, h);
+        loaderDeclarations.add(x);
         loaderCount.set(h, loaderCount.get(h) + 1);
         if (!has(name, [HOSTED[h]])) err(`${name}: hosted ${h} loader outside the chunk holding ${HOSTED[h]}`);
         else edge(name, h);
@@ -348,6 +350,15 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
         case "MemberExpression":
           if (propName(n) === "serviceWorker") err(`${name}: serviceWorker refused`);
           break;
+        case "ForInStatement":
+        case "ForOfStatement": {
+          const targets = n.left.type === "VariableDeclaration"
+            ? n.left.declarations.flatMap((d) => patternNames(d.id))
+            : patternNames(n.left);
+          for (const v of targets)
+            if (loaders.has(v) && !shadowed(v, [...stack, n])) err(`${name}: hosted loader ${v} is reassigned`);
+          break;
+        }
         case "AssignmentExpression":
         case "UpdateExpression":
           for (const v of n.type === "UpdateExpression" ? [n.argument.name] : patternNames(n.left))
@@ -357,6 +368,14 @@ export function checkClosure({ bundle, files, shell, parseJs, cssDeps }) {
           if ((n.name === "serviceWorker" || n.name === "importScripts") && parent?.type !== "MemberExpression") err(`${name}: ${n.name} refused`);
           break;
         case "VariableDeclarator":
+          // A var beneath program-level control flow still binds the program variable.
+          // Functions and class static blocks own their vars; block lexical declarations do not.
+          if (parent?.type === "VariableDeclaration" && parent.kind === "var"
+              && !stack.some((a) => FUNCS.has(a.type) || a.type === "StaticBlock")
+              && !loaderDeclarations.has(n)) {
+            for (const v of patternNames(n.id))
+              if (loaders.has(v)) err(`${name}: hosted loader ${v} is declared more than once`);
+          }
           if (n.id?.name === "__vite__mapDeps") {
             const walk = (x) => {
               if (!x || typeof x !== "object") return;
