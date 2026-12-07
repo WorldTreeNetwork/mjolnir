@@ -173,6 +173,8 @@ const REPLACEMENTS = [
   ["loader: destructuring write", R_SITE, `${R_SITE};({R}=o)`, /hosted loader R is reassigned/],
   ["loader: for-of write", R_SITE, `for(R of [async()=>"/evil.js"]){};${R_SITE}`, /hosted loader R is reassigned/],
   ["loader: for-of destructuring", R_SITE, `for([R] of [[async()=>"/evil.js"]]){};${R_SITE}`, /hosted loader R is reassigned/],
+  ["loader: nested block function does not own static loop", R_SITE, `${R_SITE};class X{static{{function R(){}}for(R of [0]){}}}`, /hosted loader R is reassigned/],
+  ["loader: nested block function does not own static assignment", R_SITE, `${R_SITE};class X{static{{function R(){}}R=0}}`, /hosted loader R is reassigned/],
   ["loader: static block outer loop", R_SITE, `${R_SITE};class X{static{for(R of [0]){}}}`, /hosted loader R is reassigned/],
   ["loader: for-in write", R_SITE, `for(R in o){};${R_SITE}`, /hosted loader R is reassigned/],
   ["loader: program block var", `var ${W_LOADER},${C_LOADER},${R_LOADER};`, `var ${W_LOADER},${C_LOADER},${R_LOADER};if(true){var R=async()=>"/evil.js"}`, /hosted loader R is declared more than once/],

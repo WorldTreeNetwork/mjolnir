@@ -82,12 +82,11 @@ function patternNames(p, out = []) {
   return out;
 }
 
-/** `var` (and nested function declaration) names of a function body, not crossing nested functions. */
+/** Hoisted `var` names, without crossing functions/classes. Module block functions are lexical. */
 function varNames(body, out = []) {
   const walk = (n) => {
     if (!n || typeof n.type !== "string") return;
     if (n.type === "VariableDeclaration" && n.kind === "var") n.declarations.forEach((d) => patternNames(d.id, out));
-    if (n.type === "FunctionDeclaration") return void (n.id && out.push(n.id.name));
     if (FUNCS.has(n.type) || n.type === "ClassExpression" || n.type === "ClassDeclaration") return;
     for (const k in n) {
       if (k === "type" || k === "start" || k === "end") continue;
