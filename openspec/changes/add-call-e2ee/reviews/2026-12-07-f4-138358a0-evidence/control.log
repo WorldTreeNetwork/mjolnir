@@ -1,0 +1,16 @@
+control
+anchor occurrences: 1
+insert before actual render site:
+append at program scope:
+finalize: build 3be1c7f44bf65f94cf79, 17 assets, 17 packages -> <tmp>/out
+
+
+finalize rc=0
+check-page: OK build 3be1c7f44bf65f94cf79, 17 assets, sources 6d76bd6519d7
+
+
+check-page rc=0
+{"delivered":["/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js"],"site":"BP(HN.url).then(async e=>(await o.audioWorklet.addModule(e),!0))","loader":"async()=>`/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js`"}
+
+
+actual site + write observation rc=0

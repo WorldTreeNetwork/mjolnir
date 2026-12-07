@@ -1,0 +1,11 @@
+Independent P0 expected / acceptance provenance / retained provenance / receipt provenance = cd1a938fc779b61f973cbae2be439b7db7f704aae8d03d4bca485ab47aa50a24
+archive call-page-6f148e2777fde335c73b.tar 1218560 bytes sha256 736ffc879c7e179ae2da01fee395e20851fd2192a63723383271ffe44b48cbef
+manifest keys ['schema', 'build_id', 'shell', 'headers', 'assets', 'graph', 'boundary']
+capture-worker.js exact one final target; staged/raw/pre-normalized bytes equal b9973e7ec74f9f6b50629f8a8e7893b65b8693b07ffca415636bf0f267cde73c
+capture-worklet.js exact one final target; staged/raw/pre-normalized bytes equal ed626331f912c18404c68573c0e5f0ecfb7d667ad508ae2b853d2d0b707d2eec
+render-worklet.js exact one final target; staged/raw/pre-normalized bytes equal cee73a7f88c7d383722130ce8a480502658bfd4dc2e55fbafb008e6c1a469d25
+staged policy equals source
+raw app sha256 2538184e86058255e094227ef6658c91bf0e07566912f1780038b0b829328c20
+control: 1 individual outcomes asserted; all three constant observations each
+negative: 30 individual outcomes asserted; all refused by closure
+base: 10 individual outcomes asserted; all three constant observations each

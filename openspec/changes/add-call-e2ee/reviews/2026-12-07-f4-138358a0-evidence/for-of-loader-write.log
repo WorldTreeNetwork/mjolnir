@@ -1,0 +1,16 @@
+for-of-loader-write
+anchor occurrences: 1
+insert before actual render site: for(BP of [async()=>"/unmanifested/extensionless"]){};
+append at program scope:
+finalize: build d4caa76f3a2d670a2abe, 17 assets, 17 packages -> <tmp>/out
+
+
+finalize rc=0
+check-page: OK build d4caa76f3a2d670a2abe, 17 assets, sources 6d76bd6519d7
+
+
+check-page rc=0
+{"delivered":["/unmanifested/extensionless"],"site":"BP(HN.url).then(async e=>(await o.audioWorklet.addModule(e),!0))","loader":"async()=>`/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js`"}
+
+
+actual site + write observation rc=0

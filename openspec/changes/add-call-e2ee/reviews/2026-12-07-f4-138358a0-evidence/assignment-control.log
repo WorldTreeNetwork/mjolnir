@@ -1,0 +1,13 @@
+assignment-control
+anchor occurrences: 1
+insert before actual render site: BP=async()=>"/unmanifested/extensionless";
+append at program scope:
+
+finalize: graph not closed:
+  app-Wm3FCzLw.js: hosted loader BP is reassigned
+
+finalize rc=1
+{"delivered":["/unmanifested/extensionless"],"site":"BP(HN.url).then(async e=>(await o.audioWorklet.addModule(e),!0))","loader":"async()=>`/call/assets/__MJOLNIR_BUILD_ID__/render-worklet.js`"}
+
+
+actual site + write observation rc=0

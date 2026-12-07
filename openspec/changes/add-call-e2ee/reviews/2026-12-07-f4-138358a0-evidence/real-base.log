@@ -1,0 +1,12 @@
+B1-initializer: finalize rc=0
+B2-member: finalize rc=0
+B3-setter-shadow: finalize rc=0
+B4-setter-reassign: finalize rc=0
+B5-binding-reassign: finalize rc=0
+B6-mutable-initializer: finalize rc=0
+B7-mutable-holder-read: finalize rc=0
+B8-guard-side-effect: finalize rc=0
+B9-generator-setter: finalize rc=0
+B10-literal-base-at-call (prev F6): finalize rc=0
+
+rc=0
