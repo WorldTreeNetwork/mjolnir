@@ -51,10 +51,14 @@ staged `security-headers.json` equals the repo copy.
 | Artifact at accepted source | **refreshed here**: build `6f148e27…`, provenance `322beef2…` | this directory |
 | Page typecheck | guarded script passes; helper/config coverage missing; no compiler digest guard | above |
 | Ingress controller (Bandit Unix listener, normalization) | accepted earlier, macOS-local | ingress-controller/, ingress-normalization/ |
-| Linux distinct-identity custody | **open** | proposed R2 in `proposal-2026-12-07-c3-runtime-packet.md` |
-| Real Worker/AudioWorklet execution under served policy | **open** | proposed R1 |
-| Real gateway TLS → Bandit | **open, blocked**: gateway has no `unix:` backend or `require_tls` | R3 (named, not run) |
+| Linux distinct-identity custody | **open**; harness prepared, not run | R2 in `proposal-2026-12-07-c3-runtime-packet.md` (numeric setpriv identities, no account changes) |
+| Real Worker/AudioWorklet execution under served policy | **open** | proposed R1 (normal trust attempted first; instrumented-realm execution observation) |
+| Real gateway TLS → Bandit | **open; integration evidence owed**, harness prepared, not run. ~~blocked: gateway has no `unix:` backend or `require_tls`~~ (**stale, corrected**: interface landed bafaf4aa, repaired 41f27f46 + 6c2c5b80, accepted 5c0ab311) | R3 |
 | C4/I1, native/media compatibility, activation/deploy, whole C3 | open | unchanged |
+
+**Correction (later 2026-12-07).** The R3 "blocked" row above was wrong when it was committed in
+1bc47fb8. A search truncated by `head` hid the gateway's unix/TLS code. The corrected packet
+lists every stale claim in its §0. The original wording is kept above, struck through.
 
 ## Limits retained
 
