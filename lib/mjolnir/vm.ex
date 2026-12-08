@@ -1738,6 +1738,8 @@ defmodule Mjolnir.VM do
         # timeout and the API only sees an EXIT (mjolnir-igi9).
         if state.boot_waiter do
           GenServer.reply(state.boot_waiter, {:error, reason})
+        else
+          reply_queued_await_boot(state, {:error, reason})
         end
 
         # Return :normal so the :transient DynamicSupervisor does NOT restart
@@ -1745,6 +1747,20 @@ defmodule Mjolnir.VM do
         {:stop, :normal, %{state | state: :failed, boot_waiter: nil}}
     end
   end
+
+  # The boot runs in handle_continue, so a spawn's :await_boot call is
+  # usually still in the mailbox when the boot fails, and stopping would
+  # answer it with an EXIT instead of the reason. bun_microkernel callers
+  # (deploy) need the reason and its serial tail, so take that call now.
+  defp reply_queued_await_boot(%{config: %{guest_kind: :bun_microkernel}}, reply) do
+    receive do
+      {:"$gen_call", from, :await_boot} -> GenServer.reply(from, reply)
+    after
+      2_000 -> :ok
+    end
+  end
+
+  defp reply_queued_await_boot(_state, _reply), do: :ok
 
   @impl true
   def handle_call(:await_boot, _from, %{state: :running} = state) do
@@ -2920,6 +2936,9 @@ defmodule Mjolnir.VM do
     Process.put(:boot_partial, %{})
 
     with :ok <- confirm_previous_vmm_dead(state.id),
+         # The old VMM is dead, so a TAP left under this id (a VMM that died
+         # while no controller owned it) is stale.
+         _ = remove_stale_tap(state.id),
          :ok <- check_release_image(cfg.image_path),
          :ok <- File.mkdir_p(socket_dir),
          {:ok, env_ref, env, old_ref} <- boot_env_snapshot(state),
@@ -3032,6 +3051,17 @@ defmodule Mjolnir.VM do
       other ->
         {:error, {:previous_vmm_unconfirmed, other}}
     end
+  end
+
+  defp remove_stale_tap(vm_id) do
+    tap = Mjolnir.Network.tap_name(vm_id)
+
+    case System.cmd("ip", ["link", "show", "dev", tap], stderr_to_stdout: true) do
+      {_, 0} -> Mjolnir.Network.delete_tap(tap, Mjolnir.Network.allocate_ip(vm_id))
+      _ -> :ok
+    end
+  rescue
+    _ -> :ok
   end
 
   defp check_release_image(path) when is_binary(path) do
