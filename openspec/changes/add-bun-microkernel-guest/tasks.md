@@ -1,6 +1,6 @@
 # Tasks
 
-- [ ] ASK: spike H3 inconclusive — re-steer the 250 ms readiness target (median or tail percentile) before act. See [cold-boot measurements](evidence/h3/results.md).
+- [x] H3 gate decided 2026-12-08: median launch-to-ready under 250 ms gates acceptance; p95 is recorded and tracked, not gating. See [cold-boot measurements](evidence/h3/results.md).
 
 - [x] Host TAP checkout, fallback and refill: shipped in `ed251339`; host-only timings in [evidence/host-tap.md](evidence/host-tap.md).
 
@@ -36,3 +36,7 @@
 - [x] V2 Escrow: Before the listener is bound, persist the exact map for that boot (deploy secrets for the authorized owner and app, merged with target env, or the spawn `--env` map) in owner-scoped escrow outside `spawn_config` and outside the listener directory. Persist only the reference in spawn metadata. A cold retry reads that record. A missing, unreadable, or wrong-owner record fails the boot and does not send an empty frame unless the stored map is empty. Do not use `SecretEscrow`, `inject_secrets`, or `maybe_unlock_secrets/2`.
 - [x] V3 Endpoint: Listen on `<vsock socket>_<port>`, the path Cloud Hypervisor dials for guest CID 2. A retry rebinds that path only after the previous VMM is confirmed dead, and unlinks a leftover socket only then. The new identity is a new pidfd of the API-socket peer (the `cloud-hypervisor` child in this instance's scope), not a free path, a new CID, or the scope MainPID. `VmmScope.wrapper/2` is bash.
 - [x] V4 Freshness: In the `bun-microkernel-guest` delta, split an unfinished handoff from a new boot. A retry whose handoff did not finish reads the snapshot stored before that listener bind and does not re-resolve. A new boot, including a restart after the guest powers off and a redeploy, resolves the current authorized map into a new record before bind. Deploy's map is owner-and-app secrets with target env keys overriding. Spawn's map is the validated `--env` or target `env`, with no deploy-secrets merge. A missing, unreadable, or wrong-owner record still fails closed and still does not send the empty frame.
+
+## Follow-on (not this change)
+
+- [ ] Make `bun-microkernel` the default guest for Bun-compatible apps (requested 2026-12-08). Separate change after acceptance: selection rule, opt-out, and what happens to existing Bun deploys.

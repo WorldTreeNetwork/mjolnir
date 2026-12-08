@@ -262,7 +262,7 @@ version list is edited by hand. Apps choose a version with `runtime`.
 
 ## H3 readiness decision
 
-- Spike: H3 integrated deploy readiness below 250 ms — inconclusive
+- Spike: H3 integrated deploy readiness below 250 ms — decided: median gates, p95 tracked (2026-12-08)
 
 The [reference service hardware run](evidence/h3/results.md) reached the target
 on 24 of 30 cold-TAP launches. The integrated deploy acceptance remains open.
