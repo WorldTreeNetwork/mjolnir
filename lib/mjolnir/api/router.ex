@@ -305,9 +305,22 @@ defmodule Mjolnir.API.Router do
       # A base of kind bun-microkernel takes the packed-image path; every other
       # request is today's spawn, unchanged.
       case Mjolnir.BunMicrokernel.Spawn.route(conn.body_params, conn.private[:spawn_env] != nil) do
-        :linux -> spawn_linux_or_unikernel(conn)
-        {:bun_microkernel, base} -> spawn_bun_microkernel(conn, base)
-        {:error, status, body} -> json(conn, status, body)
+        :linux ->
+          spawn_linux_or_unikernel(conn)
+
+        # Owner stamped as for any spawn: the operator principal is not an
+        # account; Deploy.Owner.resolve names it (header or `sub`).
+        {:bun_microkernel, base} ->
+          case Mjolnir.Deploy.Owner.resolve(
+                 conn.assigns[:user_id],
+                 conn |> get_req_header("x-owner-id") |> List.first()
+               ) do
+            {:ok, owner_id} -> spawn_bun_microkernel(conn, base, owner_id)
+            {:error, reason} -> json(conn, 400, %{error: Atom.to_string(reason)})
+          end
+
+        {:error, status, body} ->
+          json(conn, status, body)
       end
     end
   end
@@ -2640,7 +2653,7 @@ defmodule Mjolnir.API.Router do
   # A base of kind bun-microkernel: the request carries the command, the
   # selected files as a gzipped tar, and an env map held outside body_params
   # (scrub_spawn_env/1). Env values never reach a response or a log line.
-  defp spawn_bun_microkernel(conn, base) do
+  defp spawn_bun_microkernel(conn, base, owner_id) do
     env =
       case conn.private[:spawn_env] do
         nil -> nil
@@ -2648,34 +2661,25 @@ defmodule Mjolnir.API.Router do
         :invalid -> :invalid
       end
 
-    case Mjolnir.Deploy.Owner.resolve(
-           conn.assigns[:user_id],
-           conn |> get_req_header("x-owner-id") |> List.first()
-         ) do
-      {:error, reason} ->
-        json(conn, 400, %{error: Atom.to_string(reason)})
+    try do
+      case Mjolnir.BunMicrokernel.Spawn.run(conn.body_params, base, env, owner_id) do
+        {:ok, :dry_run, body} ->
+          json(conn, 200, body)
 
-      {:ok, owner_id} ->
-        try do
-          case Mjolnir.BunMicrokernel.Spawn.run(conn.body_params, base, env, owner_id) do
-            {:ok, :dry_run, body} ->
-              json(conn, 200, body)
+        {:ok, vm} ->
+          json(conn, 201, Views.render_vm(vm))
 
-            {:ok, vm} ->
-              json(conn, 201, Views.render_vm(vm))
+        {:error, :spawn, reason} ->
+          Logger.error("bun-microkernel spawn failed: #{inspect(reason)}")
+          spawn_failure(conn, reason)
 
-            {:error, :spawn, reason} ->
-              Logger.error("bun-microkernel spawn failed: #{inspect(reason)}")
-              spawn_failure(conn, reason)
-
-            {:error, status, body} ->
-              json(conn, status, body)
-          end
-        catch
-          :exit, reason ->
-            Logger.error("bun-microkernel spawn crashed: #{inspect(reason)}")
-            spawn_failure(conn, reason)
-        end
+        {:error, status, body} ->
+          json(conn, status, body)
+      end
+    catch
+      :exit, reason ->
+        Logger.error("bun-microkernel spawn crashed: #{inspect(reason)}")
+        spawn_failure(conn, reason)
     end
   end
 
