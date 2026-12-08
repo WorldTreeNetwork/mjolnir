@@ -597,9 +597,15 @@ defmodule Mjolnir.Deploy.Orchestrator do
 
   # --- bun-microkernel guest ---------------------------------------------------
 
-  # Linux keeps today's default (256 MB). The router clamps X-Memory-MB to the
-  # Linux range, so `requested` is either nil or already valid for Linux.
-  defp service_memory(nil, requested), do: {:ok, requested || @default_memory_mb}
+  # Linux keeps today's default (256 MB) and floor (128 MB). The router passes
+  # X-Memory-MB through as nil or 64..32768; below the Linux floor resets to the
+  # default, as the router did before guest kinds.
+  @linux_memory_floor_mb 128
+  defp service_memory(nil, requested)
+       when is_integer(requested) and requested >= @linux_memory_floor_mb,
+       do: {:ok, requested}
+
+  defp service_memory(nil, _requested), do: {:ok, @default_memory_mb}
 
   defp service_memory(guest, requested),
     do: Guest.service_memory(requested, Map.get(guest, :memory_mb))

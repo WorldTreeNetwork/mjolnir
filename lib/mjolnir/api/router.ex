@@ -45,7 +45,9 @@ defmodule Mjolnir.API.Router do
     * **Headers**:
       * `X-App-Name` — the app's stable name. Fallback: derived from the tar's
         single top-level directory, else `"app"`.
-      * `X-Memory-MB` — service VM memory. Default `256`.
+      * `X-Memory-MB` — service VM memory, 64–32768. Omitted: `256` for a
+        Linux service, `128` for bun-microkernel. A Linux value below 128 is
+        reset to `256`.
       * `X-Domain` — optional custom-domain fqdn to assign on first deploy.
       * `X-Base-Image` — optional `@base/` name (`mj deploy --base`). Overrides
         `mjolnir.toml` `base_image`. Omitted: the manifest pin, else
@@ -2915,16 +2917,20 @@ defmodule Mjolnir.API.Router do
     end
   end
 
+  # Absent → nil: the guest kind picks the default (256 for Linux in the
+  # orchestrator, 128 for bun-microkernel in Deploy.Guest). 64..32768 passes
+  # through; the per-kind floor is decided downstream (Linux keeps 128).
+  # Malformed or out of range keeps the old silent 256.
   defp deploy_memory_mb(conn) do
     case get_req_header(conn, "x-memory-mb") do
       [val | _] ->
         case Integer.parse(to_string(val)) do
-          {n, ""} -> Validation.validate_integer(n, 256, 128, 32_768)
+          {n, ""} -> Validation.validate_integer(n, 256, 64, 32_768)
           _ -> 256
         end
 
       _ ->
-        256
+        nil
     end
   end
 

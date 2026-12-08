@@ -65,7 +65,8 @@ pub async fn cmd_deploy(
     }
 
     // App name: --name, else mjolnir.toml `name`, else the directory basename.
-    // Memory: --memory, else mjolnir.toml `memory_mb`, else 256.
+    // Memory: --memory, else mjolnir.toml `memory_mb`, else omitted so the host
+    // picks the guest kind's default (256 Linux, 128 bun-microkernel).
     let manifest = manifest_deploy(&dir)?;
     let app_name = match name {
         Some(n) => n,
@@ -78,15 +79,19 @@ pub async fn cmd_deploy(
                 })?,
         ),
     };
-    let memory = memory.unwrap_or(manifest.memory_mb.unwrap_or(256));
+    let memory: Option<u32> = memory.or(manifest.memory_mb);
 
     eprintln!("Packaging {} (honoring .gitignore)...", dir.display());
     let tarball = build_tarball(&dir).context("failed to build deploy tarball")?;
+    let memory_label = match memory {
+        Some(mb) => format!("{mb} MB memory"),
+        None => "default memory".to_string(),
+    };
     eprintln!(
-        "Deploying '{}' ({}, {} MB memory)...",
+        "Deploying '{}' ({}, {})...",
         app_name,
         human_bytes(tarball.len() as u64),
-        memory
+        memory_label
     );
 
     if let Ok(sock) = std::env::var("MJOLNIR_OPERATOR_SOCKET") {
@@ -112,9 +117,11 @@ pub async fn cmd_deploy(
     let mut req = client
         .post(format!("{}/api/deploy", base))
         .header("X-App-Name", &app_name)
-        .header("X-Memory-MB", memory.to_string())
         .header(reqwest::header::CONTENT_TYPE, "application/gzip")
         .body(tarball);
+    if let Some(mb) = memory {
+        req = req.header("X-Memory-MB", mb.to_string());
+    }
     if let Some(ref d) = domain {
         req = req.header("X-Domain", d);
     }
@@ -194,7 +201,7 @@ async fn deploy_operator_socket(
     sock: &str,
     tarball: &[u8],
     app_name: &str,
-    memory: u32,
+    memory: Option<u32>,
     domain: Option<&str>,
     base_image: Option<&str>,
     owner: Option<&str>,
@@ -210,14 +217,15 @@ async fn deploy_operator_socket(
         .arg("-H")
         .arg(format!("X-App-Name: {app_name}"))
         .arg("-H")
-        .arg(format!("X-Memory-MB: {memory}"))
-        .arg("-H")
         .arg("Content-Type: application/gzip")
         .arg("--data-binary")
         .arg(format!("@{}", file.display()))
         .arg("http://localhost/api/deploy")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    if let Some(mb) = memory {
+        cmd.arg("-H").arg(format!("X-Memory-MB: {mb}"));
+    }
     if let Some(d) = domain {
         cmd.arg("-H").arg(format!("X-Domain: {d}"));
     }
@@ -409,9 +417,10 @@ fn parse_manifest_deploy(raw: &str) -> Result<ManifestDeploy> {
     };
     let memory_mb = match root.get("memory_mb") {
         None => None,
-        Some(toml::Value::Integer(n)) if (128..=32_768).contains(n) => Some(*n as u32),
+        // 64 is the bun-microkernel floor; the host enforces each kind's own.
+        Some(toml::Value::Integer(n)) if (64..=32_768).contains(n) => Some(*n as u32),
         Some(toml::Value::Integer(n)) => {
-            bail!("memory_mb must be an integer 128-32768, got {n}")
+            bail!("memory_mb must be an integer 64-32768, got {n}")
         }
         Some(other) => bail!("memory_mb must be an integer, got {other}"),
     };
@@ -466,7 +475,11 @@ mod tests {
                 memory_mb: Some(512),
             }
         );
-        assert!(parse_manifest_deploy("memory_mb = 64").is_err());
+        assert_eq!(
+            parse_manifest_deploy("memory_mb = 64").unwrap().memory_mb,
+            Some(64)
+        );
+        assert!(parse_manifest_deploy("memory_mb = 63").is_err());
         assert_eq!(
             parse_manifest_deploy("runtime = \"bun@1.3.14\"")
                 .unwrap()
