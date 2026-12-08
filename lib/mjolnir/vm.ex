@@ -2665,6 +2665,14 @@ defmodule Mjolnir.VM do
         source = state.config.env_source || %{}
         Mjolnir.BunMicrokernel.EnvEscrow.delete(source["owner"], state.config.env_ref)
         Mjolnir.BunMicrokernel.EnvEscrow.delete(source["owner"], source["source"])
+
+        # The serial log holds whatever the app printed. A destroyed VM keeps
+        # none of it; a failed boot keeps it for diagnostics (not this path).
+        if socket_dir do
+          serial = Mjolnir.BunMicrokernel.Boot.serial_path(socket_dir, state.id)
+          File.rm(serial)
+          File.rm(serial <> ".prev")
+        end
     end
 
     :ok

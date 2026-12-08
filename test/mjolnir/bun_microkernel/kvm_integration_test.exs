@@ -172,6 +172,7 @@ defmodule Mjolnir.BunMicrokernel.KvmIntegrationTest do
     assert StateStore.get(vm.id) == :not_found
     refute File.exists?(path)
     refute File.exists?(Boot.private_dir(socket_dir, vm.id))
+    refute File.exists?(Boot.serial_path(socket_dir, vm.id))
     {links, _} = System.cmd("ip", ["-o", "link"])
     refute links =~ Mjolnir.Network.tap_name(vm.id)
     _ = ctx
