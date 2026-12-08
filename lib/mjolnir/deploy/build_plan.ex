@@ -24,6 +24,11 @@ defmodule Mjolnir.Deploy.BuildPlan do
       inferred SvelteKit apps so Orchestrator keeps `deploy-node-bun`
       (mjolnir-6ee1). A set value is used unless `mj deploy --base` / rpc
       `:base_image` overrides it.
+    - `guest` — `[guest]` from `mjolnir.toml`: `%{base, files}`. `nil` (no
+      table) deploys a Linux service exactly as before. `Mjolnir.Deploy.Guest`
+      resolves `base` against the host catalog before the build.
+    - `memory_mb` — top-level `memory_mb`, read only alongside `[guest]` (the
+      client still sends it as `X-Memory-MB`). `nil` when absent.
     """
     field(:runtime, String.t())
     field(:package_manager, :npm | :bun | :pnpm | :yarn | nil)
@@ -31,6 +36,9 @@ defmodule Mjolnir.Deploy.BuildPlan do
     field(:start_command, String.t())
     field(:port, pos_integer())
     field(:base_image, String.t() | nil, default: nil)
+
+    field(:guest, %{base: String.t(), files: [String.t()]} | nil, default: nil)
+    field(:memory_mb, pos_integer() | nil, default: nil)
 
     field(
       :build,

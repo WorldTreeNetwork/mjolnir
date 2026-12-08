@@ -35,6 +35,10 @@ defmodule Mjolnir.Deploy.Registry do
             port: pos_integer() | nil,
             owner_id: String.t() | nil,
             stateful: boolean(),
+            guest_kind: String.t() | nil,
+            guest_pin: String.t() | nil,
+            image_digest: String.t() | nil,
+            image_path: String.t() | nil,
             updated_at: integer()
           }
 
@@ -57,6 +61,13 @@ defmodule Mjolnir.Deploy.Registry do
       # of nil-owner VMs. Back-fill rather than relaxing the policy.
       :owner_id,
       :updated_at,
+      # bun-microkernel releases: the guest kind ("bun-microkernel"), the
+      # immutable pin the image was packed from, and the image itself. nil for
+      # a Linux release, whose release_snapshot is what boots.
+      :guest_kind,
+      :guest_pin,
+      :image_digest,
+      :image_path,
       # Adopted stateful app (B0 hive, etc.). Deploy.Runtime refuses cutover
       # unless `:force`. Default false so existing JSON files stay deployable.
       stateful: false
@@ -170,6 +181,10 @@ defmodule Mjolnir.Deploy.Registry do
       port: Map.get(attrs, :port),
       owner_id: Map.get(attrs, :owner_id),
       stateful: Map.get(attrs, :stateful, false) == true,
+      guest_kind: Map.get(attrs, :guest_kind),
+      guest_pin: Map.get(attrs, :guest_pin),
+      image_digest: Map.get(attrs, :image_digest),
+      image_path: Map.get(attrs, :image_path),
       updated_at: Map.get(attrs, :updated_at, System.os_time(:second))
     }
   end
@@ -215,6 +230,10 @@ defmodule Mjolnir.Deploy.Registry do
       "port" => entry.port,
       "owner_id" => entry.owner_id,
       "stateful" => entry.stateful,
+      "guest_kind" => entry.guest_kind,
+      "guest_pin" => entry.guest_pin,
+      "image_digest" => entry.image_digest,
+      "image_path" => entry.image_path,
       "updated_at" => entry.updated_at
     })
   end
@@ -235,6 +254,10 @@ defmodule Mjolnir.Deploy.Registry do
          # "localhost only" rather than "anyone", so a legacy file fails closed.
          owner_id: Map.get(map, "owner_id"),
          stateful: Map.get(map, "stateful", false) == true,
+         guest_kind: Map.get(map, "guest_kind"),
+         guest_pin: Map.get(map, "guest_pin"),
+         image_digest: Map.get(map, "image_digest"),
+         image_path: Map.get(map, "image_path"),
          updated_at: updated_at
        }}
     else

@@ -324,6 +324,36 @@ defmodule Mjolnir.Deploy.RegistryTest do
       GenServer.stop(pid2)
     end
 
+    test "a microkernel release records its pin and image across a reload", %{dir: dir} do
+      name1 = :"registry_guest_#{System.unique_integer([:positive])}"
+      {:ok, pid1} = Registry.start_link(name: name1, dir: dir)
+
+      {:ok, entry} =
+        Registry.put(name1, "hello", %{
+          release_snapshot: "deploy-rel",
+          service_vm_id: "vm-1",
+          guest_kind: "bun-microkernel",
+          guest_pin: "bun-microkernel-1.4.5-20261207",
+          image_digest: "d1",
+          image_path: "/images/d1.ext4"
+        })
+
+      assert entry.guest_pin == "bun-microkernel-1.4.5-20261207"
+      GenServer.stop(pid1)
+
+      name2 = :"registry_guest_#{System.unique_integer([:positive])}"
+      {:ok, pid2} = Registry.start_link(name: name2, dir: dir)
+      assert {:ok, entry} = Registry.get(name2, "hello")
+      assert entry.guest_kind == "bun-microkernel"
+      assert entry.guest_pin == "bun-microkernel-1.4.5-20261207"
+      assert entry.image_digest == "d1"
+      assert entry.image_path == "/images/d1.ext4"
+      GenServer.stop(pid2)
+
+      {:ok, linux} = Registry.put(start_named(dir), "plain", %{release_snapshot: "s"})
+      assert linux.guest_kind == nil and linux.guest_pin == nil
+    end
+
     test "old JSON file without custom_domain/port still loads (backward compat)", %{dir: dir} do
       # Simulate a pre-feature record: no custom_domain / port keys.
       old_json =
@@ -348,5 +378,11 @@ defmodule Mjolnir.Deploy.RegistryTest do
 
       GenServer.stop(pid)
     end
+  end
+
+  defp start_named(dir) do
+    name = :"registry_guest_#{System.unique_integer([:positive])}"
+    {:ok, _pid} = Registry.start_link(name: name, dir: dir)
+    name
   end
 end

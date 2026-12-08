@@ -97,6 +97,41 @@ defmodule Mjolnir.Deploy.Runtime do
     owner_id_opt = Keyword.get(opts, :owner_id)
 
     port = fetch!(plan, :port)
+
+    if guest = Keyword.get(opts, :guest) do
+      start_microkernel(ops, app_name, release_snapshot, port, guest, spawn_opts, opts)
+    else
+      start_linux(
+        ops,
+        app_name,
+        release_snapshot,
+        plan,
+        port,
+        workdir,
+        domain,
+        ticket_timeout,
+        spawn_opts,
+        custom_domain_opt,
+        owner_id_opt,
+        opts
+      )
+    end
+  end
+
+  defp start_linux(
+         ops,
+         app_name,
+         release_snapshot,
+         plan,
+         port,
+         workdir,
+         domain,
+         ticket_timeout,
+         spawn_opts,
+         custom_domain_opt,
+         owner_id_opt,
+         opts
+       ) do
     start_command = fetch!(plan, :start_command)
     boot = Map.merge(%{snapshot: release_snapshot, enable_iroh: true}, Map.new(spawn_opts))
 
@@ -124,6 +159,118 @@ defmodule Mjolnir.Deploy.Runtime do
         secrets_mode,
         unit
       )
+    end
+  end
+
+  # --- bun-microkernel service ------------------------------------------------
+
+  # The guest has no shell, no systemd and no Iroh: the image's /init runs Bun
+  # on the entry. `VM.spawn/1` returns only once the boot agent answered and the
+  # app port accepted a TCP connect, so a returned VM is ready. A readiness
+  # failure returns before the registry is touched: the previous release keeps
+  # serving.
+  #
+  # The URL is the custom domain when one is set (the gateway's local route
+  # reaches `<guest_ip>:<port>`), else `http://<guest_ip>:<port>`, which only
+  # this host can reach. There is no Iroh ticket to build a gateway URL from.
+  defp start_microkernel(ops, app_name, release_snapshot, port, guest, spawn_opts, opts) do
+    prev = previous_entry(ops, app_name)
+
+    if stateful_refuses_redeploy?(prev, opts) do
+      {:error, :stateful_app_refuses_redeploy}
+    else
+      owner_id_opt = Keyword.get(opts, :owner_id)
+      image = Map.fetch!(guest, :image)
+      pin = Map.fetch!(guest, :pin)
+
+      boot =
+        spawn_opts
+        |> Map.new()
+        |> Map.drop([:secrets, :secrets_mode, :snapshot, :enable_iroh])
+        |> Map.merge(%{
+          kind: :bun_microkernel,
+          image_path: image.path,
+          guest_pin: pin.pin,
+          boot_cmdline: pin.cmdline,
+          entry: Map.fetch!(guest, :entry),
+          port: port,
+          env_source: {:deploy, owner_id_opt, Map.fetch!(guest, :app_slug), %{}}
+        })
+
+      started = monotonic_ms()
+
+      case ops.spawn.(boot) do
+        {:ok, vm} ->
+          ready_ms = monotonic_ms() - started
+          vm_id = vm_field(vm, :id)
+          guest_ip = guest_ip(ops, vm, vm_id)
+
+          finish_microkernel(ops, app_name, release_snapshot, vm_id, guest_ip, port, guest,
+            ready_ms: ready_ms,
+            custom_domain: Keyword.get(opts, :custom_domain),
+            owner_id: owner_id_opt
+          )
+
+        {:error, reason} ->
+          {:error, {:spawn_failed, reason}}
+      end
+    end
+  end
+
+  defp finish_microkernel(ops, app_name, release_snapshot, vm_id, guest_ip, port, guest, meta) do
+    prev_entry = previous_entry(ops, app_name) || %{}
+    custom_domain = meta[:custom_domain] || Map.get(prev_entry, :custom_domain)
+    owner_id = Mjolnir.Deploy.Owner.stamp(meta[:owner_id], Map.get(prev_entry, :owner_id))
+
+    url =
+      if is_binary(custom_domain) and custom_domain != "",
+        do: "https://#{custom_domain}",
+        else: "http://#{guest_ip}:#{port}"
+
+    attrs = %{
+      release_snapshot: release_snapshot,
+      service_vm_id: vm_id,
+      url: url,
+      port: port,
+      custom_domain: custom_domain,
+      owner_id: owner_id,
+      stateful: Map.get(prev_entry, :stateful, false) == true,
+      guest_kind: "bun-microkernel",
+      guest_pin: guest.pin.pin,
+      image_digest: guest.image.digest,
+      image_path: guest.image.path
+    }
+
+    case ops.registry_put.(app_name, attrs) do
+      {:ok, _entry} ->
+        cutover_previous(ops, app_name, Map.get(prev_entry, :service_vm_id), vm_id)
+        Mjolnir.Gateway.RouteReconciler.trigger()
+
+        {:ok,
+         %{
+           app_name: app_name,
+           service_vm_id: vm_id,
+           ticket: nil,
+           url: url,
+           release_snapshot: release_snapshot,
+           unit: nil,
+           guest_ip: guest_ip,
+           guest_pin: guest.pin.pin,
+           ready_ms: meta[:ready_ms]
+         }}
+
+      {:error, reason} ->
+        teardown(ops, vm_id)
+        {:error, {:registry_failed, reason}}
+    end
+  end
+
+  defp vm_field(vm, key) when is_map(vm), do: Map.get(vm, key)
+
+  defp guest_ip(ops, vm, vm_id) do
+    case Map.get(vm, :net_config) do
+      %{guest_ip: ip} when is_binary(ip) -> ip
+      _ -> ops.guest_ip.(vm_id)
     end
   end
 
@@ -537,7 +684,8 @@ defmodule Mjolnir.Deploy.Runtime do
       get_ticket: &Mjolnir.VM.get_ticket/1,
       registry_get: &Mjolnir.Deploy.Registry.get/1,
       registry_put: &Mjolnir.Deploy.Registry.put/2,
-      stop: &Mjolnir.VM.stop/1
+      stop: &Mjolnir.VM.stop/1,
+      guest_ip: &Mjolnir.Network.allocate_ip/1
     }
   end
 end

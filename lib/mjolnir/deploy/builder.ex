@@ -94,6 +94,10 @@ defmodule Mjolnir.Deploy.Builder do
       `%{memory_mb: 2048, vcpus: 4}`).
     - `:exec_timeout` — per-step exec timeout passed to `VM.exec`. Default
       `:infinity` (builds can be long).
+    - `:guest` — `%{pin, entry, files}` for a bun-microkernel service. After the
+      last step (or on a full cache hit) the builder packs the image from the
+      final layer's `/app` and adds `:image` to the result. A missing entry or
+      any pack error is `{:error, {:pack_failed, reason}}`.
 
   Returns `{:ok, result}` (see `t:result/0`) or `{:error, reason}`. On any
   spawn/exec/snapshot failure the ephemeral VM is still torn down before the
@@ -108,22 +112,166 @@ defmodule Mjolnir.Deploy.Builder do
     spawn_opts = Keyword.get(opts, :spawn_opts, %{})
     exec_timeout = Keyword.get(opts, :exec_timeout, :infinity)
 
+    guest = Keyword.get(opts, :guest)
+
     with {:ok, existing} <- existing_layer_ids(ops, prefix) do
       plan = Plan.compute(base_layer_id, steps, existing)
       release_snapshot = release_snapshot_name(plan, base_layer_id, base_image, prefix)
       log_cache_plan(plan)
 
-      if plan.steps_to_run == [] do
-        # Full cache hit: the release snapshot already exists. No VM is booted.
-        Logger.info("Deploy.Builder: full cache hit, release=#{release_snapshot}")
+      built =
+        if plan.steps_to_run == [] do
+          # Full cache hit: the release snapshot already exists. No VM is booted.
+          Logger.info("Deploy.Builder: full cache hit, release=#{release_snapshot}")
 
-        {:ok, finalize(plan, release_snapshot, [])}
-      else
-        run_build(ops, plan, base_layer_id, base_image, prefix, spawn_opts, exec_timeout,
-          release_snapshot: release_snapshot
-        )
-      end
+          {:ok, finalize(plan, release_snapshot, [])}
+        else
+          run_build(ops, plan, base_layer_id, base_image, prefix, spawn_opts, exec_timeout,
+            release_snapshot: release_snapshot
+          )
+        end
+
+      maybe_pack_guest(built, ops, guest, base_layer_id)
     end
+  end
+
+  # --- microkernel image packing ----------------------------------------------
+
+  # A microkernel release is an ext4 image packed from the pin's guest tree plus
+  # the entry and `files` matches under the final layer's `/app`. The final
+  # layer is a BTRFS subvolume on this host (`@snapshots/deploy-<key>` is the
+  # build VM's root tree), so the files are read there, not through a VM.
+  #
+  # The image digest is mapped from (final layer key, pin, entry, globs). A full
+  # cache hit with a mapping whose image file still exists packs nothing; a
+  # missing mapping or image repacks from the final snapshot. Pack failure is a
+  # build failure, so nothing cuts over.
+  defp maybe_pack_guest({:ok, result}, ops, %{} = guest, base_layer_id) do
+    case pack_guest(ops, result, guest, base_layer_id) do
+      {:ok, image} -> {:ok, Map.put(result, :image, image)}
+      {:error, reason} -> {:error, {:pack_failed, reason}}
+    end
+  end
+
+  defp maybe_pack_guest(other, _ops, _guest, _base_layer_id), do: other
+
+  defp pack_guest(ops, result, guest, base_layer_id) do
+    %{pin: pin, entry: entry, files: globs} = guest
+    key = image_map_key(result.release_layer_id, pin_name(pin), entry, globs)
+
+    case ops.image_map_get.(key) do
+      {:ok, %{"path" => path} = mapped} when is_binary(path) ->
+        if ops.image_exists?.(path) do
+          Logger.info("Deploy.Builder: image hit #{mapped["digest"]} for layer #{key}")
+          {:ok, image_from_map(mapped)}
+        else
+          pack_fresh(ops, result, guest, base_layer_id, key)
+        end
+
+      _ ->
+        pack_fresh(ops, result, guest, base_layer_id, key)
+    end
+  end
+
+  defp pack_fresh(ops, result, guest, base_layer_id, key) do
+    source =
+      if result.release_layer_id == base_layer_id,
+        do: {:base, result.release_snapshot},
+        else: {:snapshot, result.release_snapshot}
+
+    src_root = Path.join(ops.release_root.(source), "app")
+
+    case ops.pack.(guest.pin, src_root, guest.entry, guest.files, []) do
+      {:ok, image} ->
+        record = %{
+          "digest" => image.digest,
+          "path" => image.path,
+          "size" => image.size,
+          "entry" => image.entry,
+          "files" => image.files,
+          "pin" => pin_name(guest.pin),
+          "layer" => result.release_layer_id
+        }
+
+        case ops.image_map_put.(key, record) do
+          :ok ->
+            :ok
+
+          other ->
+            Logger.warning("Deploy.Builder: image map write failed: #{inspect(other)}")
+        end
+
+        {:ok, image}
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  @doc false
+  # Key for the layer → image association: the final layer key, the pin name
+  # (pins are immutable), the entry and the globs in manifest order.
+  def image_map_key(layer_id, pin_name, entry, globs) do
+    :crypto.hash(:sha256, Jason.encode!([layer_id, pin_name, entry, globs]))
+    |> Base.encode16(case: :lower)
+  end
+
+  defp image_from_map(m) do
+    %{
+      path: m["path"],
+      digest: m["digest"],
+      size: m["size"],
+      entry: m["entry"],
+      files: m["files"] || [],
+      reused: true
+    }
+  end
+
+  defp pin_name(%{pin: name}), do: name
+  defp pin_name(name) when is_binary(name), do: name
+
+  @doc false
+  def image_dir do
+    Application.get_env(
+      :mjolnir,
+      :bun_microkernel_image_dir,
+      "/var/lib/mjolnir/images/bun-microkernel"
+    )
+  end
+
+  defp image_map_path(key), do: Path.join([image_dir(), "by-layer", key <> ".json"])
+
+  defp default_image_map_get(key) do
+    with {:ok, bin} <- File.read(image_map_path(key)),
+         {:ok, map} when is_map(map) <- Jason.decode(bin) do
+      {:ok, map}
+    else
+      _ -> :none
+    end
+  end
+
+  defp default_image_map_put(key, record) do
+    path = image_map_path(key)
+    tmp = path <> ".tmp"
+
+    with :ok <- File.mkdir_p(Path.dirname(path)),
+         :ok <- File.write(tmp, Jason.encode!(record)),
+         :ok <- File.rename(tmp, path) do
+      :ok
+    end
+  end
+
+  defp default_release_root({:snapshot, name}) do
+    Path.join([Application.get_env(:mjolnir, :btrfs_root), "@snapshots", name])
+  end
+
+  defp default_release_root({:base, name}) do
+    Path.join([Application.get_env(:mjolnir, :btrfs_root), "@base", name])
+  end
+
+  defp default_pack(pin, src_root, entry, globs, opts) do
+    image = Application.get_env(:mjolnir, :bun_image, Mjolnir.BunMicrokernel.Image)
+    image.pack(pin, src_root, entry, globs, opts)
   end
 
   # --- build execution -------------------------------------------------------
@@ -437,7 +585,12 @@ defmodule Mjolnir.Deploy.Builder do
       trash_subvolume: &Mjolnir.BTRFS.trash_subvolume/2,
       delete_record: &Mjolnir.StateStore.delete/1,
       await_stopped: &await_vm_stopped/1,
-      diagnostics: &Mjolnir.Deploy.Diagnostics.capture/2
+      diagnostics: &Mjolnir.Deploy.Diagnostics.capture/2,
+      release_root: &default_release_root/1,
+      pack: &default_pack/5,
+      image_map_get: &default_image_map_get/1,
+      image_map_put: &default_image_map_put/2,
+      image_exists?: &File.regular?/1
     }
   end
 end

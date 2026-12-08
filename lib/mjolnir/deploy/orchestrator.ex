@@ -45,7 +45,7 @@ defmodule Mjolnir.Deploy.Orchestrator do
 
   require Logger
 
-  alias Mjolnir.Deploy.{Builder, CacheKey, Detector, Diagnostics, Manifest, Runtime}
+  alias Mjolnir.Deploy.{Builder, CacheKey, Detector, Diagnostics, Guest, Manifest, Runtime}
 
   @default_base_image "deploy-node-bun"
   @workdir "/app"
@@ -69,7 +69,8 @@ defmodule Mjolnir.Deploy.Orchestrator do
           hash_globs: (String.t(), [String.t()] -> {:ok, String.t()} | {:error, term()}),
           build: (String.t(), [map()], keyword() -> {:ok, map()} | {:error, term()}),
           run: (String.t(), String.t(), map(), keyword() -> {:ok, map()} | {:error, term()}),
-          read_secrets: (String.t() -> {:ok, map()} | :none | {:error, term()})
+          read_secrets: (String.t() -> {:ok, map()} | :none | {:error, term()}),
+          resolve_guest: (map() -> {:ok, map() | nil} | {:error, term()})
         }
 
   @typedoc "A successful deploy."
@@ -106,13 +107,16 @@ defmodule Mjolnir.Deploy.Orchestrator do
     ops = Map.merge(default_ops(), Map.new(Keyword.get(opts, :ops, [])))
     progress = Keyword.get(opts, :on_progress, fn _stage, _line -> :ok end)
     deployer = Keyword.get(opts, :deployer)
-    memory_mb = Keyword.get(opts, :memory_mb, @default_memory_mb)
+    requested_memory_mb = Keyword.get(opts, :memory_mb)
     custom_domain = Keyword.get(opts, :custom_domain)
 
     Logger.info("Deploy.Orchestrator: deploying '#{app_name}' from #{src_dir}")
 
     with {:detect, {:ok, plan}} <- {:detect, ops.detect.(src_dir)},
          :ok <- emit(progress, "detect", detect_summary(plan)),
+         {:guest, {:ok, guest}} <- {:guest, ops.resolve_guest.(plan)},
+         {:guest, {:ok, memory_mb}} <- {:guest, service_memory(guest, requested_memory_mb)},
+         :ok <- emit_guest(progress, guest),
          {:translate, {:ok, steps}} <- {:translate, plan_to_steps(plan, src_dir, ops)},
          build_size = build_size(plan),
          :ok <- emit_build_size(progress, build_size),
@@ -127,6 +131,7 @@ defmodule Mjolnir.Deploy.Orchestrator do
                 base_image,
                 steps,
                 build_opts(base_image, src_dir, deployer, build_size)
+                |> with_guest_build(guest)
               ),
               build_size
             )},
@@ -138,6 +143,7 @@ defmodule Mjolnir.Deploy.Orchestrator do
                "(#{build.cache_hits} hit / #{build.cache_misses} miss)"
            ),
          :ok <- emit_layers(progress, build),
+         :ok <- emit_image(progress, build),
          :ok <- emit(progress, "run", "booting service VM"),
          {:run, {:ok, svc}} <-
            {:run,
@@ -145,8 +151,9 @@ defmodule Mjolnir.Deploy.Orchestrator do
               app_name,
               build.release_snapshot,
               plan,
-              run_opts(app_name, memory_mb, custom_domain, deployer, ops)
-            )} do
+              run_opts(app_name, memory_mb, custom_domain, deployer, ops, guest, build)
+            )},
+         :ok <- emit_ready(progress, svc) do
       emit(progress, "done", svc.url)
 
       {:ok,
@@ -155,7 +162,8 @@ defmodule Mjolnir.Deploy.Orchestrator do
          app_name: app_name,
          release_snapshot: build.release_snapshot,
          service_vm_id: svc.service_vm_id
-       }}
+       }
+       |> with_guest_result(guest)}
     else
       {:build, {:error, {reason, build_size}}} ->
         Logger.error("Deploy.Orchestrator: '#{app_name}' failed at build: #{inspect(reason)}")
@@ -216,7 +224,44 @@ defmodule Mjolnir.Deploy.Orchestrator do
     ]
   end
 
-  defp failure_lines(reason, _build_size), do: ["error: #{inspect(reason)}"]
+  defp failure_lines({:pack_failed, {:entry_missing, entry}}, _build_size) do
+    [
+      "error: entry #{entry} was not built: it is not under /app after the last build step",
+      "note: start_command names the entry; a build step must create it"
+    ]
+  end
+
+  defp failure_lines({:pack_failed, {:symlink_escape, rel}}, _build_size) do
+    ["error: #{rel} is a symlink that leaves /app; the image packs only files under /app"]
+  end
+
+  defp failure_lines({:pack_failed, reason}, _build_size) do
+    ["error: packing the bun-microkernel image failed: #{inspect(reason)}"]
+  end
+
+  defp failure_lines({:spawn_failed, {:not_ready, cause, %{} = info}}, _build_size) do
+    tail = Map.get(info, :serial_tail) || ""
+
+    exit_line =
+      case Map.get(info, :exit_code) do
+        code when is_integer(code) -> ["cause: bun-microkernel: exit #{code}"]
+        _ -> []
+      end
+
+    ["error: service VM was not ready (#{describe_not_ready(cause)})"] ++
+      exit_line ++
+      (tail |> String.split("\n", trim: true) |> Enum.take(-40) |> Enum.map(&"serial: #{&1}")) ++
+      ["note: the previous release keeps serving; nothing was cut over"]
+  end
+
+  defp failure_lines(reason, _build_size) do
+    Guest.describe(reason) || ["error: #{inspect(reason)}"]
+  end
+
+  defp describe_not_ready(:boot_timeout), do: "no answer on the app port by the deadline"
+  defp describe_not_ready(:guest_exit), do: "the guest powered off before it was ready"
+  defp describe_not_ready({:env_handoff, reason}), do: "environment handoff failed: #{reason}"
+  defp describe_not_ready(other), do: inspect(other)
 
   # The shapes worth naming. Everything else falls back to inspect/1.
   defp describe({:vsock_unavailable, _}, %{memory_mb: memory_mb}),
@@ -500,16 +545,35 @@ defmodule Mjolnir.Deploy.Orchestrator do
   defp tag_build_result({:ok, _} = result, _build_size), do: result
   defp tag_build_result({:error, reason}, build_size), do: {:error, {reason, build_size}}
 
-  defp run_opts(app_name, memory_mb, custom_domain, deployer, ops) do
+  defp run_opts(app_name, memory_mb, custom_domain, deployer, ops, guest, build) do
+    # A microkernel guest gets its environment over the vsock handoff (Deploy
+    # secrets resolved by the VM from env_source), never the Linux LUKS path.
+    secrets = if guest, do: %{}, else: secrets_spawn_opts(app_name, ops)
+
     spawn_opts =
       %{memory_mb: memory_mb}
-      |> Map.merge(secrets_spawn_opts(app_name, ops))
+      |> Map.merge(secrets)
       |> then(fn o -> if deployer, do: Map.put(o, :owner_id, deployer), else: o end)
 
     # owner_id is recorded on the REGISTRY ENTRY too, not just the service VM:
     # Policy.App authorizes redeploy and domain changes off the entry, which
     # outlives any individual VM (mjolnir-xuv).
     base = [spawn_opts: spawn_opts, owner_id: deployer]
+
+    base =
+      if guest do
+        base ++
+          [
+            guest: %{
+              pin: guest.pin,
+              entry: guest.entry,
+              image: Map.fetch!(build, :image),
+              app_slug: slug(app_name)
+            }
+          ]
+      else
+        base
+      end
 
     if is_binary(custom_domain) and custom_domain != "" do
       [{:custom_domain, custom_domain} | base]
@@ -530,6 +594,63 @@ defmodule Mjolnir.Deploy.Orchestrator do
         %{}
     end
   end
+
+  # --- bun-microkernel guest ---------------------------------------------------
+
+  # Linux keeps today's default (256 MB). The router clamps X-Memory-MB to the
+  # Linux range, so `requested` is either nil or already valid for Linux.
+  defp service_memory(nil, requested), do: {:ok, requested || @default_memory_mb}
+
+  defp service_memory(guest, requested),
+    do: Guest.service_memory(requested, Map.get(guest, :memory_mb))
+
+  defp with_guest_build(opts, nil), do: opts
+
+  defp with_guest_build(opts, guest) do
+    Keyword.put(opts, :guest, %{pin: guest.pin, entry: guest.entry, files: guest.files})
+  end
+
+  defp with_guest_result(result, nil), do: result
+
+  defp with_guest_result(result, guest) do
+    Map.merge(result, %{guest_kind: "bun-microkernel", guest_pin: guest.pin.pin})
+  end
+
+  defp emit_guest(_progress, nil), do: :ok
+
+  defp emit_guest(progress, guest) do
+    emit(progress, "guest", "guest: #{guest.base} → #{guest.pin.pin}")
+  end
+
+  defp emit_image(progress, %{image: image}) when is_map(image) do
+    extra = max(length(image.files || []) - 1, 0)
+    noun = if extra == 1, do: "file", else: "files"
+    reused = if Map.get(image, :reused), do: ", reused", else: ""
+
+    emit(
+      progress,
+      "build",
+      "image: #{format_size(image.size)} (entry #{image.entry}, #{extra} extra #{noun}#{reused})"
+    )
+  end
+
+  defp emit_image(_progress, _build), do: :ok
+
+  defp emit_ready(progress, %{ready_ms: ms}) when is_integer(ms) do
+    emit(progress, "run", "service VM ready in #{ms} ms")
+  end
+
+  defp emit_ready(_progress, _svc), do: :ok
+
+  @doc false
+  def format_size(bytes) when is_integer(bytes) and bytes >= 1_048_576,
+    do: :erlang.float_to_binary(bytes / 1_048_576, decimals: 1) <> " MB"
+
+  def format_size(bytes) when is_integer(bytes) and bytes >= 1024,
+    do: :erlang.float_to_binary(bytes / 1024, decimals: 1) <> " KB"
+
+  def format_size(bytes) when is_integer(bytes), do: "#{bytes} B"
+  def format_size(other), do: inspect(other)
 
   # --- default (server-gated) effect seam ------------------------------------
 
@@ -563,7 +684,8 @@ defmodule Mjolnir.Deploy.Orchestrator do
       hash_globs: &CacheKey.hash_globs/2,
       build: &Builder.build/3,
       run: &Runtime.start/4,
-      read_secrets: &default_read_secrets/1
+      read_secrets: &default_read_secrets/1,
+      resolve_guest: &Guest.resolve/1
     }
   end
 

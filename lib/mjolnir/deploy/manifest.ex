@@ -72,6 +72,21 @@ defmodule Mjolnir.Deploy.Manifest do
   | `build`         | no       | `{ vcpus, memory_mb }` for the build VM only     |
   | `runtime`       | no       | mise runtime spec, e.g. `"rust@1.83"`            |
   | `base_image`    | no       | `@base/` name, e.g. `"ubuntu-24.04"` (6ee1)     |
+  | `[guest]`       | no       | `base` (catalog alias or pin) and `files` (globs under `/app`) for the service guest |
+
+  ## `[guest]`
+
+      [guest]
+      base = "bun-microkernel"   # or a pin, "bun-microkernel-1.4.5-20261205"
+      files = ["public/**"]
+
+  No table deploys a Linux service exactly as before. With a base of kind
+  `bun-microkernel`, `start_command` must be `bun <file>` or `bun run <file>`
+  (the file is the entry), `runtime` must be absent or an exact `bun@X.Y.Z`,
+  and `memory_mb` defaults to 128 with a floor of 64. The catalog checks run in
+  `Mjolnir.Deploy.Guest`, before any build VM starts. `base_image` keeps
+  meaning the build VM's base. `[targets.<name>]` takes the same `base`,
+  `files` and `runtime` keys.
 
   String steps retain the conservative behavior: the whole source tree keys
   the layer and is copied into `/app`. A table step declares the source globs
@@ -109,7 +124,10 @@ defmodule Mjolnir.Deploy.Manifest do
       :memory_mb,
       :preserve_iroh_key,
       :git_sign,
-      :env
+      :env,
+      kind: :linux,
+      runtime: nil,
+      files: []
     ]
 
     @type t :: %__MODULE__{
@@ -122,7 +140,10 @@ defmodule Mjolnir.Deploy.Manifest do
             memory_mb: pos_integer(),
             preserve_iroh_key: boolean(),
             git_sign: boolean(),
-            env: %{optional(String.t()) => String.t()}
+            env: %{optional(String.t()) => String.t()},
+            kind: :linux | :bun_microkernel,
+            runtime: String.t() | nil,
+            files: [String.t()]
           }
   end
 
@@ -144,8 +165,9 @@ defmodule Mjolnir.Deploy.Manifest do
   Loads `[targets.<name>]`. `:none` when the file or that target is absent.
   `{:error, _}` when the target is present but unusable.
   """
-  @spec load_target(String.t(), String.t()) :: {:ok, DevTarget.t()} | {:error, term()} | :none
-  def load_target(app_dir, name) when is_binary(name) and name != "" do
+  @spec load_target(String.t(), String.t(), keyword()) ::
+          {:ok, DevTarget.t()} | {:error, term()} | :none
+  def load_target(app_dir, name, opts \\ []) when is_binary(name) and name != "" do
     file = path(app_dir)
 
     if File.regular?(file) do
@@ -161,7 +183,7 @@ defmodule Mjolnir.Deploy.Manifest do
                 :none
 
               spec when is_map(spec) ->
-                to_target(name, spec)
+                to_target(name, spec, Mjolnir.Deploy.Guest.catalog(opts))
 
               other ->
                 {:error,
@@ -229,7 +251,9 @@ defmodule Mjolnir.Deploy.Manifest do
          {:ok, steps} <- fetch_steps(map),
          {:ok, build} <- fetch_build(map),
          {:ok, runtime} <- fetch_optional_string(map, "runtime", ""),
-         {:ok, base_image} <- fetch_optional_name(map, "base_image") do
+         {:ok, base_image} <- fetch_optional_name(map, "base_image"),
+         {:ok, guest} <- fetch_guest(map),
+         {:ok, memory_mb} <- fetch_guest_memory(map, guest) do
       {:ok,
        %BuildPlan{
          runtime: runtime,
@@ -238,8 +262,89 @@ defmodule Mjolnir.Deploy.Manifest do
          start_command: start_command,
          port: port,
          base_image: base_image,
-         build: build
+         build: build,
+         guest: guest,
+         memory_mb: memory_mb
        }}
+    end
+  end
+
+  # `[guest]`: absent means Linux, as before. Present means a nonblank `base`
+  # (alias or pin) and optional relative `files` globs. Unknown keys are
+  # ignored. Whether the base exists, its kind, and the command rule are the
+  # catalog's business (`Mjolnir.Deploy.Guest`), still before any build.
+  defp fetch_guest(map) do
+    case Map.get(map, "guest") do
+      nil ->
+        {:ok, nil}
+
+      guest when is_map(guest) ->
+        with {:ok, base} <- fetch_guest_base(guest),
+             {:ok, files} <- fetch_files(guest, "[guest] files") do
+          {:ok, %{base: base, files: files}}
+        end
+
+      other ->
+        {:error, {:invalid_manifest, "[guest] must be a table, got #{inspect(other)}"}}
+    end
+  end
+
+  defp fetch_guest_base(guest) do
+    case Map.get(guest, "base") do
+      nil -> {:error, {:invalid_manifest, "[guest] base is required"}}
+      value -> fetch_optional_name(%{"[guest] base" => value}, "[guest] base")
+    end
+  end
+
+  @doc false
+  # Globs relative to the source root (`/app` in the build). Absolute paths,
+  # `..`, empty strings and NUL are refused before build or upload.
+  def fetch_files(map, label) do
+    case Map.get(map, "files") do
+      nil ->
+        {:ok, []}
+
+      files when is_list(files) ->
+        cond do
+          not Enum.all?(files, &is_binary/1) ->
+            {:error, {:invalid_manifest, "#{label} must be a list of strings"}}
+
+          bad = Enum.find(files, &(not relative_pattern?(&1))) ->
+            {:error,
+             {:invalid_manifest,
+              "#{label} entry #{inspect(bad)} must be relative to the source root, without \"..\""}}
+
+          true ->
+            {:ok, files}
+        end
+
+      other ->
+        {:error, {:invalid_manifest, "#{label} must be a list of strings, got #{inspect(other)}"}}
+    end
+  end
+
+  @doc false
+  def relative_pattern?(path) when is_binary(path) do
+    not (path == "" or String.contains?(path, <<0>>) or Path.type(path) != :relative or
+           invalid_relative_glob?(path))
+  end
+
+  # Top-level `memory_mb` is the client's (`X-Memory-MB`). It is read here only
+  # for a `[guest]` manifest, whose kind has its own default and floor
+  # (`Mjolnir.Deploy.Guest`). A manifest without `[guest]` is untouched.
+  defp fetch_guest_memory(_map, nil), do: {:ok, nil}
+
+  defp fetch_guest_memory(map, _guest) do
+    case Map.get(map, "memory_mb") do
+      nil ->
+        {:ok, nil}
+
+      n when is_integer(n) and n > 0 and n <= 32_768 ->
+        {:ok, n}
+
+      other ->
+        {:error,
+         {:invalid_manifest, "memory_mb must be an integer 64-32768, got #{inspect(other)}"}}
     end
   end
 
@@ -389,33 +494,78 @@ defmodule Mjolnir.Deploy.Manifest do
   # A declared runtime that nothing installs is a trap: the build would run
   # against whatever the base image happens to ship. Prepend the install unless
   # the author is already driving mise themselves.
-  defp to_target(name, dev) do
+  defp to_target(name, dev, catalog) do
     with {:ok, command} <- fetch_string(dev, "command"),
          {:ok, port} <- fetch_dev_port(dev),
-         {:ok, memory_mb} <- fetch_memory(dev),
          {:ok, base} <- fetch_optional_name(dev, "base"),
          {:ok, snapshot} <- fetch_optional_name(dev, "snapshot"),
          {:ok, workdir} <- fetch_optional_string(dev, "workdir", nil),
          {:ok, preserve} <- fetch_bool(dev, "preserve_iroh_key", snapshot != nil),
          {:ok, env} <- fetch_env(dev),
-         {:ok, git_remote, git_sign} <- fetch_git(dev) do
+         {:ok, git_remote, git_sign} <- fetch_git(dev),
+         {:ok, runtime} <- fetch_optional_string(dev, "runtime", nil),
+         {:ok, files} <- fetch_files(dev, "[targets.#{name}] files") do
       if base == nil and snapshot == nil do
         {:error, {:invalid_manifest, "[targets.#{name}] needs base or snapshot"}}
       else
-        {:ok,
-         %DevTarget{
-           base: base,
-           snapshot: snapshot,
-           command: command,
-           workdir: workdir,
-           git_remote: git_remote,
-           port: port,
-           memory_mb: memory_mb,
-           preserve_iroh_key: preserve,
-           git_sign: git_sign,
-           env: env
-         }}
+        kind = target_kind(catalog, base, snapshot)
+
+        with {:ok, memory_mb} <- fetch_memory(dev, kind),
+             :ok <- check_target_guest(catalog, kind, name, command, runtime) do
+          {:ok,
+           %DevTarget{
+             base: base,
+             snapshot: snapshot,
+             command: command,
+             workdir: workdir,
+             git_remote: git_remote,
+             port: port,
+             memory_mb: memory_mb,
+             preserve_iroh_key: preserve,
+             git_sign: git_sign,
+             env: env,
+             kind: kind,
+             runtime: runtime,
+             files: files
+           }}
+        end
       end
+    end
+  end
+
+  # A snapshot wins over base and is always a Linux guest. A base takes the
+  # kind the catalog records. A base the catalog does not know stays `linux`
+  # here: spawn reports the missing base, as it did before guest kinds.
+  defp target_kind(_catalog, _base, snapshot) when is_binary(snapshot), do: :linux
+  defp target_kind(_catalog, nil, _snapshot), do: :linux
+
+  defp target_kind(catalog, base, _snapshot) do
+    if Code.ensure_loaded?(catalog) and function_exported?(catalog, :kind, 1) do
+      case catalog.kind(base) do
+        {:ok, kind} when kind in [:linux, :bun_microkernel] -> kind
+        _ -> :linux
+      end
+    else
+      :linux
+    end
+  end
+
+  defp check_target_guest(_catalog, :linux, _name, _command, _runtime), do: :ok
+
+  defp check_target_guest(catalog, :bun_microkernel, name, command, runtime) do
+    with {:ok, entry} <- catalog.parse_command(command),
+         :ok <- catalog.validate_rel(entry),
+         :ok <- Mjolnir.Deploy.Guest.check_runtime(runtime) do
+      :ok
+    else
+      {:error, reason} ->
+        detail =
+          case Mjolnir.Deploy.Guest.describe(reason) do
+            [line | _] -> String.replace_prefix(line, "error: ", "")
+            nil -> inspect(reason)
+          end
+
+        {:error, {:invalid_manifest, "[targets.#{name}] #{detail}"}}
     end
   end
 
@@ -438,7 +588,24 @@ defmodule Mjolnir.Deploy.Manifest do
     end
   end
 
-  defp fetch_memory(map) do
+  defp fetch_memory(map, :bun_microkernel) do
+    floor = Mjolnir.Deploy.Guest.memory_floor_mb()
+
+    case Map.get(map, "memory_mb") do
+      nil ->
+        {:ok, Mjolnir.Deploy.Guest.default_memory_mb()}
+
+      n when is_integer(n) and n >= floor and n <= 32_768 ->
+        {:ok, n}
+
+      other ->
+        {:error,
+         {:invalid_manifest,
+          "memory_mb must be an integer #{floor}-32768 for bun-microkernel, got #{inspect(other)}"}}
+    end
+  end
+
+  defp fetch_memory(map, _linux) do
     case Map.get(map, "memory_mb") do
       nil ->
         {:ok, 2048}
