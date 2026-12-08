@@ -328,6 +328,80 @@ You lose the layer cache, not the model, and it upgrades in place once `Builder`
 
 ---
 
+## Bun microkernel
+
+A Bun service that is one bundled entry file can run on the `bun-microkernel` guest
+instead of a Linux service VM. That guest has no systemd, shell or full guest agent. It
+runs Mjolnir's kernel with a pmem root holding a 70 KB static `/init`, a pinned Bun, a
+small boot agent and your files. It boots in a few hundred milliseconds and defaults to
+128 MB. Ask for it in `mjolnir.toml`:
+
+```toml
+name = "deploy-hello"
+runtime = "bun@1.4.5"              # picks the guest's Bun too
+base_image = "ubuntu-24.04"        # the build VM; steps still run in Linux
+steps = [
+  "bun install --frozen-lockfile",
+  "bun build src/server.ts --target=bun --outfile=dist/server.js",
+]
+start_command = "bun dist/server.js"
+port = 3000
+
+[guest]
+base = "bun-microkernel"           # alias, or a pin such as bun-microkernel-1.4.5-20261208
+files = ["public/**"]              # copied to the same paths under /app
+```
+
+The build runs in an ordinary Linux build VM. Afterwards the builder copies the entry
+and every `files` match out of `/app` and packs them with the pin's guest tree into a
+read-only ext4 image. The release records the pin. `mj bases` lists the alias and its
+pins. Reference app and acceptance check: `bun-microkernel/examples/deploy-hello`
+(`sh test.sh deploy bun-microkernel`).
+
+| Option | `mjolnir.toml` | `[targets.<name>]` | `mj spawn` |
+| --- | --- | --- | --- |
+| guest base | `[guest] base` | `base` | `--base` |
+| Bun version | `runtime` | `runtime` | `--runtime` |
+| command (entry) | `start_command` | `command` | `--command` |
+| extra files | `[guest] files` | `files` | `--files` (repeatable) |
+| port | `port` | `port` | `--port` |
+| memory | `memory_mb` (default 128, at least 64) | `memory_mb` | `--memory` |
+| environment | `mj secrets` | `[targets.<name>.env]` | `--env K=V` (repeatable) |
+| source | the build's `/app` | `--path` (default `.`) | `--path` (default `.`) |
+
+`mj spawn --base bun-microkernel --command "bun dist/server.js" --files 'public/**' --port 3000 --path .`
+boots the same guest from a directory you already built. `--dry-run` prints the image's
+files and the kernel command line, and shows environment keys only.
+
+**Rules that fail the deploy before the build:**
+
+- `start_command` must be `bun <file>` or `bun run <file>`. The file is the entry.
+- `runtime` must be an exact `bun@X.Y.Z`. `bun@latest` and ranges are refused.
+  The deploy uses the newest pin built with that Bun, and fails listing the host's
+  versions when there is none. A `base` naming a pin with a different Bun fails.
+- A `base` the host's catalog does not have fails. Nothing falls back to Linux.
+- Entry and `files` patterns are relative, with no `..`. Symlinks that leave the
+  source are refused.
+
+**Secrets** reach the app as environment variables over a single-use vsock handoff
+before Bun starts. They never appear on the kernel command line, in the image, in VM
+state or in API responses. `BUN_APP`, `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH`,
+`LD_AUDIT` and `MJ_ENV` are reserved names.
+
+**What the app cannot do:**
+
+- run a shell or exec another program (there is none);
+- rely on writes surviving a restart (`/tmp` and the root are writable for one boot only);
+- load native code that needs anything beyond glibc, libm, libdl and libpthread;
+- use `mj exec`, `mj connect`, snapshots or freeze (they return `unsupported_guest_kind`).
+
+If Bun exits, the guest powers off and the service restarts under the normal restart
+policy. The exit code is recorded. A guest that does not answer on its port by the
+deadline fails the deploy with the tail of its console, and the previous release
+keeps serving. The console is the guest's only log.
+
+---
+
 ## Sizing and scope
 
 **One small VM.** A Node app serving mostly-prerendered pages plus a few API handlers idles
