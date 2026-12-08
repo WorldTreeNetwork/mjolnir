@@ -454,6 +454,18 @@ defmodule Mjolnir.Vsock.ProtocolTest do
       assert {:ok, %{"type" => "pong"}} = Protocol.read_json_response(client, 1_000)
     end
 
+    test "skips the boot agent's unsolicited boot_status and finds the pong behind it",
+         %{client: client, server: server} do
+      # The boot agent pushes this on every new connection before it reads the
+      # ping. Taking it as the response made microkernel readiness take seconds.
+      status = %{"type" => "boot_status", "stage" => "agent_ready", "detail" => "vsock:5000"}
+      :ok = :gen_tcp.send(server, Protocol.encode(status, 0))
+      :ok = :gen_tcp.send(server, Protocol.encode(%{"type" => "pong", "agent" => "boot"}, 0))
+
+      assert {:ok, %{"type" => "pong", "agent" => "boot"}} =
+               Protocol.read_json_response(client, 1_000)
+    end
+
     test "skips a real RFC 3164 syslog line on channel 2 and finds the pong behind it",
          %{client: client, server: server} do
       # Exact payload from mjolnir-pry (CI run 14, 2026-08-12 16:57): a guest

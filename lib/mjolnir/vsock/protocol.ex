@@ -123,6 +123,11 @@ defmodule Mjolnir.Vsock.Protocol do
 
   defp handle_response_frame(sock, deadline, 0, body) do
     case Jason.decode(body) do
+      # Unsolicited progress the agent pushes on a new connection (the boot
+      # agent sends `agent_ready` before it reads a request). Never a response.
+      {:ok, %{"type" => "boot_status"}} ->
+        do_read_json_response(sock, deadline)
+
       {:ok, parsed} ->
         {:ok, parsed}
 

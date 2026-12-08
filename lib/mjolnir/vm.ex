@@ -2950,14 +2950,10 @@ defmodule Mjolnir.VM do
          _ = remove_stale_tap(state.id),
          :ok <- check_release_image(cfg.image_path),
          :ok <- File.mkdir_p(socket_dir),
-         {:ok, env_ref, env, old_ref} <- boot_env_snapshot(state),
-         _ = boot_partial_put(:env_ref, env_ref),
-         state = put_env_ref(state, env_ref, "armed"),
-         # Durable before the listener is bound; a failure aborts the boot.
-         :ok <- persist_armed(state),
-         _ = mk_mark(:escrow),
-         _ = discard_snapshot(cfg.env_source, old_ref, env_ref),
-         {:ok, frame} <- encode_env(EnvFrame, env),
+         # Escrow (snapshot + durable record, two fsyncs) runs beside the TAP
+         # and VMM start. It is awaited before the listener is bound, so the
+         # snapshot is still durable before bind; a failure aborts the boot.
+         _ = boot_partial_put(:escrow_task, Task.async(fn -> escrow_phase(state, EnvFrame) end)),
          :ok <- Boot.reset_private_dir(private_dir),
          _ = boot_partial_put(:private_dir, private_dir),
          _ = keep_previous_serial(serial_path),
@@ -2984,6 +2980,8 @@ defmodule Mjolnir.VM do
              })
            ),
          _ = mk_mark(:configured),
+         {:ok, env_ref, frame, state} <- await_escrow(),
+         _ = mk_mark(:escrow),
          {slice, _prefix} = Mjolnir.VmmScope.namespace(),
          {:ok, handoff} <-
            EnvHandoff.arm(
@@ -3068,6 +3066,54 @@ defmodule Mjolnir.VM do
 
       _ ->
         "ready"
+    end
+  end
+
+  # The escrow block of a microkernel boot, run in a task. Returns the
+  # reference it wrote even on failure, so the caller can remove it.
+  defp escrow_phase(state, frame_mod) do
+    case boot_env_snapshot(state) do
+      {:ok, env_ref, env, old_ref} ->
+        armed = put_env_ref(state, env_ref, "armed")
+
+        with :ok <- persist_armed(armed),
+             _ = discard_snapshot(state.config.env_source, old_ref, env_ref),
+             {:ok, frame} <- encode_env(frame_mod, env) do
+          {:ok, env_ref, frame, armed}
+        else
+          error -> {:failed, env_ref, error}
+        end
+
+      error ->
+        {:failed, nil, error}
+    end
+  end
+
+  # Collect the escrow task. Records its reference for failure cleanup.
+  defp await_escrow do
+    case Process.get(:boot_partial, %{})[:escrow_task] do
+      %Task{} = task ->
+        boot_partial_put(:escrow_task, nil)
+
+        result =
+          case Task.yield(task, 30_000) || Task.shutdown(task, :brutal_kill) do
+            {:ok, result} -> result
+            {:exit, _} -> {:failed, nil, {:error, {:env_escrow, :escrow_task_failed}}}
+            nil -> {:failed, nil, {:error, {:env_escrow, :escrow_timeout}}}
+          end
+
+        case result do
+          {:ok, env_ref, frame, armed} ->
+            boot_partial_put(:env_ref, env_ref)
+            {:ok, env_ref, frame, armed}
+
+          {:failed, env_ref, error} ->
+            if env_ref, do: boot_partial_put(:env_ref, env_ref)
+            error
+        end
+
+      _ ->
+        :none
     end
   end
 
@@ -3235,6 +3281,7 @@ defmodule Mjolnir.VM do
       not s.agent ->
         case s.ping.(s.vsock) do
           {:ok, kind} when kind in [:boot, :full] ->
+            mk_mark(:pong)
             microkernel_loop(vm_id, %{s | agent: true})
 
           _ ->
@@ -3275,6 +3322,9 @@ defmodule Mjolnir.VM do
   # resume keeps its record for Reconcile's failure count; its env_phase
   # says whether the next attempt is a retry or a new boot.
   defp handle_microkernel_boot_failure(state, error, socket_path, vsock_path, serial_path) do
+    # An escrow task still running must finish (or stop) so the snapshot it
+    # may have written is known and removed below.
+    _ = await_escrow()
     partial = Process.get(:boot_partial, %{})
     Mjolnir.BunMicrokernel.EnvHandoff.cancel(partial[:env_handoff])
 
@@ -4159,7 +4209,9 @@ defmodule Mjolnir.VM do
       if elapsed > timeout do
         {:error, :socket_timeout}
       else
-        Process.sleep(50)
+        # The API socket usually appears within a few ms of launch; a coarse
+        # sleep here was a whole 50 ms of every boot.
+        Process.sleep(5)
         wait_for_socket(socket_path, timeout, start_time)
       end
     end
