@@ -39,6 +39,12 @@ defmodule Mjolnir.Cleanup do
           # left only if the BEAM died mid-write.
           if String.starts_with?(file, ".private-"), do: File.rm_rf(Path.join(socket_dir, file))
 
+          # A bun-microkernel VM's private directory (vsock socket and the
+          # env handoff listener).
+          if String.ends_with?(file, ".bunmk") and
+               not Mjolnir.VmmScope.socket_protected?(file, protected),
+             do: File.rm_rf(Path.join(socket_dir, file))
+
           stale = String.ends_with?(file, ".sock") or String.ends_with?(file, "_vsock")
 
           if stale and not Mjolnir.VmmScope.socket_protected?(file, protected) do

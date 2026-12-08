@@ -39,8 +39,11 @@ defmodule Mjolnir.Application do
             start: {Mjolnir.Startup, :run, [&Mjolnir.Cleanup.sweep/0]},
             restart: :temporary
           },
-
           Mjolnir.Network.TapPool,
+
+          # One core-scheduling cookie for the BEAM's lifetime, before any
+          # guest launches (add-bun-microkernel-guest).
+          Mjolnir.CoreSchedCookie,
 
           # Registry for VM processes
           {Registry, keys: :unique, name: Mjolnir.VMRegistry},

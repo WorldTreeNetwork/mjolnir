@@ -112,6 +112,11 @@ defmodule Mjolnir.Health.Monitor do
       {:error, :unikernel_unsupported} ->
         :ok
 
+      # bun-microkernel: no shell to probe; exit and restart go through
+      # the scope poll and Reconcile.
+      {:error, :unsupported_guest_kind} ->
+        :ok
+
       {:ok, %{overall: :ok}} ->
         :ok
 

@@ -158,6 +158,8 @@ defmodule Mjolnir.VM do
     late_boot_deadline_ms: nil
   ]
 
+  @bun_kind_strings ["bun-microkernel", "bun_microkernel"]
+
   @config_key_allowlist ~w(vcpus memory_mb enable_iroh ssh_public_key owner_id snapshot preserve_iroh_key secrets_mode extra_mounts restart_policy published_ports)
 
   # await_boot blocks the caller until do_boot completes. Non-managed boots are
@@ -257,15 +259,44 @@ defmodule Mjolnir.VM do
   """
   @spec spawn(spawn_opts()) :: {:ok, t()} | {:error, term()}
   def spawn(opts \\ %{}) do
-    with {:ok, opts} <- Mjolnir.Unikernel.prepare_spawn(opts),
-         :ok <- Mjolnir.Unikernel.preflight(opts),
-         {:ok, opts} <- resolve_spawn_network(opts),
-         :ok <- reject_memory_snapshot_spawn(opts),
-         :ok <- reject_live_iroh_identity(opts),
-         {:ok, opts} <- admit_published_ports(opts) do
-      do_spawn(Map.put(opts, :id, Mjolnir.VmId.generate()))
+    with {:ok, opts} <- prepare_guest_kind(opts) do
+      result =
+        with :ok <- Mjolnir.Unikernel.preflight(opts),
+             {:ok, opts} <- resolve_spawn_network(opts),
+             :ok <- reject_memory_snapshot_spawn(opts),
+             :ok <- reject_live_iroh_identity(opts),
+             {:ok, opts} <- admit_published_ports(opts) do
+          {:spawned, do_spawn(Map.put(opts, :id, Mjolnir.VmId.generate()))}
+        end
+
+      case result do
+        {:spawned, outcome} ->
+          outcome
+
+        # Refused before a VM process existed: the stored env source of a
+        # microkernel spawn has no owner left to remove it.
+        {:error, _} = error ->
+          discard_env_source(opts)
+          error
+      end
     end
   end
+
+  # bun_microkernel validates its options and stores its env source here,
+  # before any process starts. Every other kind goes through Unikernel,
+  # which maps anything that is not `unikernel` to `linux`.
+  defp prepare_guest_kind(opts) do
+    if Mjolnir.BunMicrokernel.Boot.kind?(opts) do
+      Mjolnir.BunMicrokernel.Boot.prepare_spawn(opts)
+    else
+      Mjolnir.Unikernel.prepare_spawn(opts)
+    end
+  end
+
+  defp discard_env_source(%{kind: :bun_microkernel, env_source: %{"source" => id} = src}),
+    do: Mjolnir.BunMicrokernel.EnvEscrow.delete(src["owner"], id)
+
+  defp discard_env_source(_opts), do: :ok
 
   # Range, reserved ports, host sockets and other VMs are all checked here,
   # before a VM process exists. init/1 then claims the ports atomically.
@@ -335,6 +366,7 @@ defmodule Mjolnir.VM do
       is_integer(opts[:await_boot_timeout]) -> opts[:await_boot_timeout]
       opts[:await_boot_timeout] == :infinity -> :infinity
       opts[:kind] == :unikernel -> Mjolnir.Unikernel.boot_deadline_ms()
+      opts[:kind] == :bun_microkernel -> Mjolnir.BunMicrokernel.Boot.deadline_ms() + 10_000
       is_binary(opts[:thaw]) -> max(180_000, @managed_await_boot_timeout)
       opts[:secrets_mode] == :managed -> @managed_await_boot_timeout
       true -> @default_await_boot_timeout
@@ -502,7 +534,9 @@ defmodule Mjolnir.VM do
   def freeze(vm_id, name, opts \\ []) do
     case registered(vm_id) do
       [{pid, _}] ->
-        GenServer.call(pid, {:freeze, name, opts}, 300_000)
+        with :ok <- reject_unikernel(vm_id) do
+          GenServer.call(pid, {:freeze, name, opts}, 300_000)
+        end
 
       [] ->
         {:error, :not_found}
@@ -928,6 +962,10 @@ defmodule Mjolnir.VM do
   """
   @spec get_ticket(vm_id()) :: {:ok, String.t()} | {:error, :not_ready | :not_found}
   def get_ticket(vm_id) do
+    with :ok <- reject_unikernel(vm_id), do: do_get_ticket(vm_id)
+  end
+
+  defp do_get_ticket(vm_id) do
     case registered(vm_id) do
       [{pid, _}] ->
         state = GenServer.call(pid, :get_state)
@@ -983,6 +1021,10 @@ defmodule Mjolnir.VM do
   """
   @spec await_pty(vm_id(), timeout()) :: {:ok, String.t()} | {:error, :timeout | :not_found}
   def await_pty(vm_id, timeout \\ 30_000) do
+    with :ok <- reject_unikernel(vm_id), do: do_await_pty(vm_id, timeout)
+  end
+
+  defp do_await_pty(vm_id, timeout) do
     case registered(vm_id) do
       [{pid, _}] ->
         GenServer.call(pid, {:await_pty, timeout}, timeout + 5_000)
@@ -1110,11 +1152,18 @@ defmodule Mjolnir.VM do
         [] ->
           case Mjolnir.StateStore.get(vm_id) do
             {:ok, %{spawn_config: %{"kind" => "unikernel"}}} -> :unikernel
+            {:ok, %{spawn_config: %{"kind" => k}}} when k in @bun_kind_strings -> :bun_microkernel
             _ -> :linux
           end
       end
 
-    if kind == :unikernel, do: {:error, :unikernel_unsupported}, else: :ok
+    case kind do
+      :unikernel -> {:error, :unikernel_unsupported}
+      # No shell, no full agent, no rootfs: exec, connect, snapshot, freeze
+      # and the rest refuse before any Linux machinery runs.
+      :bun_microkernel -> {:error, :unsupported_guest_kind}
+      _ -> :ok
+    end
   end
 
   @doc false
@@ -1145,7 +1194,8 @@ defmodule Mjolnir.VM do
   @doc "Open or ensure a terminal session in the VM"
   @spec terminal_open(vm_id(), String.t()) :: {:ok, map()} | {:error, term()}
   def terminal_open(vm_id, session_name) do
-    GenServer.call(via_tuple(vm_id), {:terminal_open, session_name})
+    with :ok <- reject_unikernel(vm_id),
+         do: GenServer.call(via_tuple(vm_id), {:terminal_open, session_name})
   end
 
   @doc "Read terminal content"
@@ -1158,13 +1208,19 @@ defmodule Mjolnir.VM do
   @spec terminal_send(vm_id(), String.t(), String.t() | nil, list() | nil) ::
           {:ok, map()} | {:error, term()}
   def terminal_send(vm_id, session_name, command \\ nil, keys \\ nil) do
-    GenServer.call(via_tuple(vm_id), {:terminal_send, session_name, command, keys})
+    with :ok <- reject_unikernel(vm_id),
+         do: GenServer.call(via_tuple(vm_id), {:terminal_send, session_name, command, keys})
   end
 
   @doc "Send command and wait for output"
   @spec terminal_send_and_read(vm_id(), String.t(), String.t(), non_neg_integer()) ::
           {:ok, map()} | {:error, term()}
   def terminal_send_and_read(vm_id, session_name, command, timeout_ms \\ 30_000) do
+    with :ok <- reject_unikernel(vm_id),
+         do: do_terminal_send_and_read(vm_id, session_name, command, timeout_ms)
+  end
+
+  defp do_terminal_send_and_read(vm_id, session_name, command, timeout_ms) do
     GenServer.call(
       via_tuple(vm_id),
       {:terminal_send_and_read, session_name, command, timeout_ms},
@@ -1346,7 +1402,30 @@ defmodule Mjolnir.VM do
       published_ports: Mjolnir.PublishedPorts.decode(Map.get(cfg, "published_ports")),
       metadata: record.metadata || %{}
     }
+    |> Map.merge(bun_resume_opts(cfg))
   end
+
+  # A microkernel guest boots again from its recorded immutable image. The
+  # env source is the stored, value-free reference; `env_phase` says whether
+  # the last boot's handoff finished (a new boot resolves a new snapshot) or
+  # not (a retry reads the recorded one).
+  defp bun_resume_opts(%{"kind" => kind} = cfg) when kind in @bun_kind_strings do
+    %{
+      kind: :bun_microkernel,
+      image_path: cfg["image_path"],
+      guest_pin: cfg["guest_pin"],
+      boot_cmdline: cfg["boot_cmdline"],
+      entry: cfg["entry"],
+      port: cfg["port"],
+      env_source: cfg["env_source"],
+      env_ref: cfg["env_ref"],
+      env_phase: cfg["env_phase"],
+      enable_iroh: false,
+      secrets_mode: :none
+    }
+  end
+
+  defp bun_resume_opts(_cfg), do: %{}
 
   defp decode_extra_mounts(mounts) when is_list(mounts) do
     Enum.flat_map(mounts, fn
@@ -1610,6 +1689,13 @@ defmodule Mjolnir.VM do
 
         {:stop, :normal, %{state | state: :failed}}
     end
+  end
+
+  def handle_continue(:attach, %{config: %{guest_kind: :bun_microkernel}} = state) do
+    new_state = attach_microkernel(state)
+    Process.send_after(self(), :poll_scope, 5_000)
+    if new_state.boot_waiter, do: GenServer.reply(new_state.boot_waiter, {:ok, new_state})
+    {:noreply, %{new_state | boot_waiter: nil}}
   end
 
   def handle_continue(:attach, state) do
@@ -2469,6 +2555,10 @@ defmodule Mjolnir.VM do
       cleanup(state, preserve_rootfs: preserve)
     end
 
+    if Map.get(state.config || %{}, :guest_kind) == :bun_microkernel do
+      finish_microkernel(reason, state, preserve)
+    end
+
     Logger.warning("[vm-terminate] #{state.id} cleanup returned")
 
     # secrets_mode: :managed — drop the escrowed passphrase ONLY on a real
@@ -2539,6 +2629,31 @@ defmodule Mjolnir.VM do
 
     Logger.warning("[vm-terminate] #{state.id} done")
     :ok
+  end
+
+  # The VMM is gone by now. Its private directory goes in every case. A
+  # guest that powered off keeps its record and escrow for the restart; a
+  # real teardown removes the env snapshot and source.
+  defp finish_microkernel(reason, state, preserve) do
+    socket_dir = Application.get_env(:mjolnir, :socket_dir)
+    if socket_dir, do: File.rm_rf(Mjolnir.BunMicrokernel.Boot.private_dir(socket_dir, state.id))
+
+    cond do
+      preserve and match?({:hypervisor_exit, _}, reason) and state.state != :booting ->
+        record_guest_exit(state)
+
+      preserve ->
+        :ok
+
+      true ->
+        source = state.config.env_source || %{}
+        Mjolnir.BunMicrokernel.EnvEscrow.delete(source["owner"], state.config.env_ref)
+        Mjolnir.BunMicrokernel.EnvEscrow.delete(source["owner"], source["source"])
+    end
+
+    :ok
+  rescue
+    _ -> :ok
   end
 
   defp preserve_rootfs?({:hypervisor_exit, _}, %{config: %{guest_kind: :unikernel}}),
@@ -2641,7 +2756,28 @@ defmodule Mjolnir.VM do
       # Parsed, resolved and claimed in init/1 before this is built.
       published_ports: opts[:published_ports] || []
     }
+    |> Map.merge(bun_config(kind, opts))
   end
+
+  # bun_microkernel: everything the boot needs, and no environment values.
+  # `env_source` is the stored, value-free source; `env_ref` the snapshot
+  # record of the current (or last) boot.
+  defp bun_config(:bun_microkernel, opts) do
+    %{
+      image_path: opts[:image_path],
+      guest_pin: opts[:guest_pin],
+      boot_cmdline: opts[:boot_cmdline],
+      entry: opts[:entry],
+      port: opts[:port],
+      env_source: opts[:env_source],
+      env_ref: opts[:env_ref],
+      env_phase: opts[:env_phase],
+      mem_size_mib: opts[:memory_mb] || Mjolnir.BunMicrokernel.Boot.default_memory_mb(),
+      vcpu_count: opts[:vcpus] || 1
+    }
+  end
+
+  defp bun_config(_kind, _opts), do: %{}
 
   defp do_boot_unikernel(state) do
     socket_dir = Application.get_env(:mjolnir, :socket_dir)
@@ -2761,7 +2897,430 @@ defmodule Mjolnir.VM do
     |> Enum.find(&(&1 != :wait))
   end
 
+  # ── bun_microkernel ───────────────────────────────────────────────────
+  #
+  # pmem root (discard_writes) from the release image, the pin's command
+  # line plus `ip=`, `MJ_ENV=vsock` and `BUN_APP`, a vsock device for the
+  # boot agent, a TAP from Network.create_tap. No rootfs clone, no agent
+  # injection, no virtiofsd. The environment reaches the guest's init over
+  # a one-shot vsock listener (Mjolnir.BunMicrokernel.EnvHandoff), armed
+  # after vm.create and before vm.boot. Ready is the boot agent's pong plus
+  # a TCP connect to the app port.
+  defp do_boot_bun_microkernel(state) do
+    alias Mjolnir.BunMicrokernel.{Boot, EnvFrame, EnvHandoff}
+
+    socket_dir = Application.get_env(:mjolnir, :socket_dir)
+    hypervisor = state.hypervisor
+    cfg = state.config
+    deadline = System.monotonic_time(:millisecond) + Boot.deadline_ms()
+    socket_path = Path.join(socket_dir, "#{state.id}.sock")
+    private_dir = Boot.private_dir(socket_dir, state.id)
+    vsock_path = Boot.vsock_path(socket_dir, state.id)
+    serial_path = Boot.serial_path(socket_dir, state.id)
+    Process.put(:boot_partial, %{})
+
+    with :ok <- confirm_previous_vmm_dead(state.id),
+         :ok <- check_release_image(cfg.image_path),
+         :ok <- File.mkdir_p(socket_dir),
+         {:ok, env_ref, env, old_ref} <- boot_env_snapshot(state),
+         _ = boot_partial_put(:env_ref, env_ref),
+         state = put_env_ref(state, env_ref, "armed"),
+         # Durable before the listener is bound; a failure aborts the boot.
+         :ok <- persist_armed(state),
+         _ = discard_snapshot(cfg.env_source, old_ref, env_ref),
+         {:ok, frame} <- encode_env(EnvFrame, env),
+         :ok <- Boot.reset_private_dir(private_dir),
+         _ = boot_partial_put(:private_dir, private_dir),
+         _ = keep_previous_serial(serial_path),
+         _ = File.rm(socket_path),
+         {:ok, net_config} <- Mjolnir.Network.create_tap(state.id),
+         _ = boot_partial_put(:net_config, net_config),
+         :ok <- publish_ports(state, net_config),
+         {:ok, hv_port} <- start_hypervisor(hypervisor, state.id, socket_path, serial_path, []),
+         _ = boot_partial_put(:hv_port, hv_port),
+         :ok <- wait_for_socket(socket_path),
+         boot_args = Boot.cmdline(cfg.boot_cmdline, net_config, cfg.entry),
+         :ok <-
+           configure_vm(
+             hypervisor,
+             socket_path,
+             Map.merge(state.config, %{
+               network_interface: net_config,
+               boot_args: boot_args,
+               serial_log: serial_path,
+               vsock_socket: vsock_path,
+               pmem_path: cfg.image_path
+             })
+           ),
+         {slice, _prefix} = Mjolnir.VmmScope.namespace(),
+         {:ok, handoff} <-
+           EnvHandoff.arm(
+             api_socket: socket_path,
+             listen_path: Boot.listen_path(vsock_path),
+             scope: Mjolnir.VmmScope.scope_name(state.id),
+             slice: slice,
+             deadline_mono: deadline,
+             frame: frame
+           ),
+         _ = boot_partial_put(:env_handoff, handoff),
+         :ok <- hypervisor.start_instance(socket_path),
+         :ok <- EnvHandoff.await(handoff),
+         _ = boot_partial_put(:env_handoff, nil),
+         state = put_env_ref(state, env_ref, "delivered"),
+         _ = mark_env_delivered(state),
+         :ok <-
+           wait_for_microkernel(
+             state.id,
+             vsock_path,
+             net_config.guest_ip,
+             cfg.port,
+             serial_path,
+             hv_port,
+             deadline
+           ) do
+      Process.delete(:boot_partial)
+      ready = put_env_ref(state, env_ref, "ready")
+
+      {:ok,
+       %{
+         ready
+         | socket_path: socket_path,
+           vsock_path: vsock_path,
+           serial_path: serial_path,
+           net_config: net_config,
+           hypervisor_port: hv_port,
+           config: Map.merge(ready.config, %{boot_args: boot_args, serial_log: serial_path})
+       }}
+    else
+      error ->
+        handle_microkernel_boot_failure(state, error, socket_path, vsock_path, serial_path)
+    end
+  rescue
+    # The exception is not inspected: a struct in it could hold a value.
+    e ->
+      handle_microkernel_boot_failure(
+        state,
+        {:error, {:boot_exception, e.__struct__}},
+        nil,
+        nil,
+        nil
+      )
+  end
+
+  # The frame binary never goes into an error: only the validator's reason.
+  defp encode_env(frame_mod, env) do
+    case frame_mod.encode(env) do
+      {:ok, frame} -> {:ok, frame}
+      {:error, reason} -> {:error, {:env_invalid, reason}}
+    end
+  end
+
+  # A retry rebinds only after the previous VMM of this id is confirmed
+  # dead. A loaded but stopped scope is cleared so systemd-run can reuse
+  # the name.
+  defp confirm_previous_vmm_dead(vm_id) do
+    case Mjolnir.VmmScope.liveness(vm_id) do
+      :gone ->
+        :ok
+
+      dead when dead in [:inactive, :failed] ->
+        Mjolnir.VmmScope.reset_failed(vm_id)
+
+      :active ->
+        {:error, :previous_vmm_alive}
+
+      other ->
+        {:error, {:previous_vmm_unconfirmed, other}}
+    end
+  end
+
+  defp check_release_image(path) when is_binary(path) do
+    if File.regular?(path), do: :ok, else: {:error, {:release_image_missing, path}}
+  end
+
+  defp check_release_image(_), do: {:error, {:release_image_missing, nil}}
+
+  # Which snapshot this boot delivers. A retry of an unfinished handoff
+  # (`env_phase` "armed") reads the snapshot recorded before that bind. Any
+  # other boot — first boot, restart after poweroff, redeploy — resolves the
+  # current authorized map into a new snapshot. Missing, unreadable and
+  # wrong-owner records fail here, before the listener exists.
+  defp boot_env_snapshot(%{config: cfg}) do
+    alias Mjolnir.BunMicrokernel.EnvEscrow
+    source = cfg.env_source
+
+    cond do
+      not EnvEscrow.stored_source?(source) ->
+        {:error, {:env_escrow, :invalid_env_source}}
+
+      cfg.env_phase == "armed" and is_binary(cfg.env_ref) ->
+        case EnvEscrow.read_record(source["owner"], cfg.env_ref) do
+          {:ok, env} -> {:ok, cfg.env_ref, env, nil}
+          {:error, reason} -> {:error, {:env_escrow, reason}}
+        end
+
+      true ->
+        with {:ok, env} <- wrap_escrow(EnvEscrow.resolve(source)),
+             {:ok, ref} <- wrap_escrow(EnvEscrow.write_snapshot(source["owner"], env)) do
+          {:ok, ref, env, cfg.env_ref}
+        end
+    end
+  end
+
+  defp wrap_escrow({:ok, _} = ok), do: ok
+  defp wrap_escrow({:error, reason}), do: {:error, {:env_escrow, reason}}
+
+  defp discard_snapshot(_source, nil, _current), do: :ok
+  defp discard_snapshot(_source, same, same), do: :ok
+
+  defp discard_snapshot(source, old, _current),
+    do: Mjolnir.BunMicrokernel.EnvEscrow.delete(source["owner"], old)
+
+  defp put_env_ref(state, ref, phase),
+    do: %{state | config: Map.merge(state.config, %{env_ref: ref, env_phase: phase})}
+
+  defp persist_armed(state) do
+    case persist_bun_record(state) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:env_escrow, {:record_not_durable, reason}}}
+    end
+  end
+
+  # Best effort: a finished handoff makes the next boot a new boot. If this
+  # write is lost, the next boot retries the same snapshot, which the guest
+  # also accepts.
+  defp mark_env_delivered(state) do
+    case persist_bun_record(state) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("VM #{state.id}: env phase not recorded: #{inspect(reason)}")
+    end
+  end
+
+  # The serial log is the guest's only log. Keep the previous boot's for
+  # diagnosis of a crash loop.
+  defp keep_previous_serial(path) do
+    if File.exists?(path), do: File.rename(path, path <> ".prev")
+    :ok
+  end
+
+  @doc false
+  # Ready: the boot agent's pong (`"agent":"boot"` is final for this kind)
+  # and a TCP connect to the app port, before one deadline. A guest that
+  # powers off first fails at once with its exit code.
+  def wait_for_microkernel(
+        vm_id,
+        vsock_path,
+        guest_ip,
+        port,
+        serial_path,
+        hv_port,
+        deadline,
+        opts \\ []
+      ) do
+    ping = Keyword.get(opts, :ping, &try_ping_agent/1)
+    alive = Keyword.get(opts, :alive?, &port_alive?/1)
+    connect = Keyword.get(opts, :connect, &tcp_ready?/2)
+
+    microkernel_loop(vm_id, %{
+      vsock: vsock_path,
+      ip: guest_ip,
+      port: port,
+      serial: serial_path,
+      hv: hv_port,
+      deadline: deadline,
+      ping: ping,
+      alive: alive,
+      connect: connect,
+      agent: false
+    })
+  end
+
+  defp microkernel_loop(vm_id, s) do
+    log =
+      case File.read(s.serial) do
+        {:ok, text} -> text
+        _ -> ""
+      end
+
+    code = Mjolnir.BunMicrokernel.Boot.exit_code(log)
+
+    cond do
+      is_integer(code) ->
+        not_ready(vm_id, :guest_exit, s.serial)
+
+      s.hv != nil and not s.alive.(s.hv) ->
+        not_ready(vm_id, :guest_exit, s.serial)
+
+      System.monotonic_time(:millisecond) > s.deadline ->
+        not_ready(vm_id, :boot_timeout, s.serial)
+
+      not s.agent ->
+        case s.ping.(s.vsock) do
+          {:ok, kind} when kind in [:boot, :full] ->
+            microkernel_loop(vm_id, %{s | agent: true})
+
+          _ ->
+            Process.sleep(20)
+            microkernel_loop(vm_id, s)
+        end
+
+      s.connect.(s.ip, s.port) ->
+        :ok
+
+      true ->
+        Process.sleep(10)
+        microkernel_loop(vm_id, s)
+    end
+  end
+
+  defp tcp_ready?(ip, port) do
+    with {:ok, addr} <- :inet.parse_ipv4strict_address(String.to_charlist(ip)),
+         {:ok, sock} <- :gen_tcp.connect(addr, port, [:binary, active: false], 200) do
+      :gen_tcp.close(sock)
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp not_ready(vm_id, cause, serial_path) do
+    tail = Mjolnir.BunMicrokernel.Boot.serial_tail(serial_path)
+
+    {:error,
+     {:not_ready, cause,
+      %{vm_id: vm_id, serial_tail: tail, exit_code: Mjolnir.BunMicrokernel.Boot.exit_code(tail)}}}
+  end
+
+  # The handoff is discarded, the VMM stopped (synchronously, through its
+  # scope) and the TAP removed. The serial log stays for diagnostics. A
+  # fresh spawn leaves nothing else: no record, no snapshot, no source. A
+  # resume keeps its record for Reconcile's failure count; its env_phase
+  # says whether the next attempt is a retry or a new boot.
+  defp handle_microkernel_boot_failure(state, error, socket_path, vsock_path, serial_path) do
+    partial = Process.get(:boot_partial, %{})
+    Mjolnir.BunMicrokernel.EnvHandoff.cancel(partial[:env_handoff])
+
+    error =
+      case error do
+        {:error, {:not_ready, _, _}} ->
+          error
+
+        {:error, reason} when is_map_key(partial, :hv_port) ->
+          not_ready_with(state.id, reason, serial_path)
+
+        {:error, _} ->
+          error
+
+        other ->
+          {:error, {:boot_failed, other}}
+      end
+
+    cleanup_partial_boot(state.hypervisor, socket_path, vsock_path, nil)
+    if partial[:private_dir], do: File.rm_rf(partial[:private_dir])
+
+    unless state.resume_mode do
+      _ = Mjolnir.StateStore.delete(state.id)
+      source = state.config.env_source || %{}
+      Mjolnir.BunMicrokernel.EnvEscrow.delete(source["owner"], partial[:env_ref])
+      Mjolnir.BunMicrokernel.EnvEscrow.delete(source["owner"], source["source"])
+    end
+
+    error
+  end
+
+  defp not_ready_with(vm_id, cause, serial_path) do
+    {:error, {:not_ready, _, info}} = not_ready(vm_id, :x, serial_path)
+    {:error, {:not_ready, cause, info}}
+  end
+
+  # Live adoption after a controller restart: the VMM keeps running and the
+  # handoff is never re-armed, whatever state it was in. The scope poll is
+  # the death signal; a guest that never got its environment powers off
+  # and comes back through Reconcile as a retry.
+  defp attach_microkernel(state) do
+    socket_dir = Application.get_env(:mjolnir, :socket_dir)
+    alias Mjolnir.BunMicrokernel.Boot
+
+    net =
+      case Mjolnir.Network.recover_tap(state.id) do
+        {:ok, config} -> config
+        _ -> nil
+      end
+
+    %{
+      state
+      | state: :running,
+        socket_path: Path.join(socket_dir, "#{state.id}.sock"),
+        vsock_path: Boot.vsock_path(socket_dir, state.id),
+        serial_path: Boot.serial_path(socket_dir, state.id),
+        net_config: net
+    }
+  end
+
+  # The guest powered off (Bun exited). Record the exit code; Reconcile
+  # boots it again under the restart policy. An exit soon after ready
+  # counts toward the same failure streak as a failed resume, so a crash
+  # loop backs off and retires like any other.
+  defp record_guest_exit(state) do
+    code =
+      case File.read(state.serial_path || "") do
+        {:ok, log} -> Mjolnir.BunMicrokernel.Boot.exit_code(log)
+        _ -> nil
+      end
+
+    uptime_ms =
+      if is_integer(state.boot_time),
+        do: System.system_time(:millisecond) - state.boot_time,
+        else: 0
+
+    stable_ms = Application.get_env(:mjolnir, :bun_microkernel_stable_ms, 60_000)
+
+    case Mjolnir.StateStore.get(state.id) do
+      {:ok, record} ->
+        runtime =
+          (record.runtime || %{})
+          |> Map.merge(%{
+            "last_exit_code" => code,
+            "last_exit_at" => DateTime.to_iso8601(DateTime.utc_now()),
+            "guest_exits" => ((record.runtime || %{})["guest_exits"] || 0) + 1
+          })
+
+        record = %{record | runtime: runtime}
+
+        record =
+          if uptime_ms < stable_ms do
+            {_disposition, updated} = Mjolnir.Reconcile.note_failure(record)
+            updated
+          else
+            %{
+              record
+              | runtime:
+                  Map.drop(runtime, ["resume_failures", "first_failure_at", "last_failure_at"])
+            }
+          end
+
+        Logger.warning(
+          "VM #{state.id}: bun-microkernel guest exited (code #{inspect(code)}) after " <>
+            "#{uptime_ms}ms; intent #{record.intent}"
+        )
+
+        _ = Mjolnir.StateStore.put(record)
+        :ok
+
+      _ ->
+        :ok
+    end
+  rescue
+    _ -> :ok
+  end
+
   defp do_boot(%{config: %{guest_kind: :unikernel}} = state), do: do_boot_unikernel(state)
+
+  defp do_boot(%{config: %{guest_kind: :bun_microkernel}} = state),
+    do: do_boot_bun_microkernel(state)
 
   defp do_boot(state) do
     socket_dir = Application.get_env(:mjolnir, :socket_dir)
@@ -4446,7 +5005,7 @@ defmodule Mjolnir.VM do
       # a crash between boot and a second write would leave a :never VM
       # looking restartable, which is exactly the I5 violation this prevents.
       "restart_policy" => Atom.to_string(state.restart_policy),
-      "kind" => Atom.to_string(Map.get(state.config, :guest_kind) || :linux)
+      "kind" => kind_string(Map.get(state.config, :guest_kind) || :linux)
     }
 
     spawn_config =
@@ -4460,6 +5019,13 @@ defmodule Mjolnir.VM do
           "reflect_port" => Map.get(state.config, :udp_port),
           "guest_ip" => if(state.net_config, do: state.net_config.guest_ip)
         })
+      else
+        spawn_config
+      end
+
+    spawn_config =
+      if Map.get(state.config, :guest_kind) == :bun_microkernel do
+        Map.merge(spawn_config, bun_spawn_config(state))
       else
         spawn_config
       end
@@ -4511,6 +5077,36 @@ defmodule Mjolnir.VM do
     )
   end
 
+  defp kind_string(:bun_microkernel), do: "bun-microkernel"
+  defp kind_string(kind), do: Atom.to_string(kind)
+
+  # Value-free by construction: ids and paths only (interfaces.md).
+  defp bun_spawn_config(state) do
+    c = state.config
+
+    %{
+      "image_path" => c.image_path,
+      "image_sha256" => image_digest(c.image_path),
+      "guest_pin" => c.guest_pin,
+      "boot_cmdline" => c.boot_cmdline,
+      "entry" => c.entry,
+      "port" => c.port,
+      "env_ref" => c.env_ref,
+      "env_phase" => c.env_phase,
+      "env_source" => c.env_source,
+      "guest_ip" => if(state.net_config, do: state.net_config.guest_ip)
+    }
+  end
+
+  # Release images are named by their digest (`<digest>.ext4`), so the hash
+  # is read from the name, not by reading 100 MB on every persist.
+  defp image_digest(path) when is_binary(path) do
+    base = Path.basename(path, ".ext4")
+    if Regex.match?(~r/\A[0-9a-f]{64}\z/, base), do: base, else: nil
+  end
+
+  defp image_digest(_), do: nil
+
   @doc false
   @spec stamp_secrets_unlock_runtime(map(), map() | nil) :: map()
   def stamp_secrets_unlock_runtime(runtime, nil) when is_map(runtime), do: runtime
@@ -4522,6 +5118,27 @@ defmodule Mjolnir.VM do
       "secrets_unlock_error" => reason,
       "secrets_unlock_failed_at" => DateTime.to_iso8601(at)
     })
+  end
+
+  # A microkernel record keeps its restart streak and last exit across the
+  # rewrite at ready: build_running_record/1 starts `runtime` from scratch,
+  # and a crash loop that reached ready each time would otherwise never
+  # count up to the retirement threshold.
+  @bun_runtime_carry ~w(resume_failures first_failure_at last_failure_at
+                        last_exit_code last_exit_at guest_exits)
+
+  defp persist_running_state(%{config: %{guest_kind: :bun_microkernel}} = state) do
+    case persist_bun_record(state) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "Failed to persist StateStore record for VM #{state.id}: #{inspect(reason)}"
+        )
+
+        :ok
+    end
   end
 
   defp persist_running_state(state) do
@@ -4540,6 +5157,18 @@ defmodule Mjolnir.VM do
 
         :ok
     end
+  end
+
+  defp persist_bun_record(state) do
+    record = build_running_record(state)
+
+    carried =
+      case Mjolnir.StateStore.get(state.id) do
+        {:ok, old} -> Map.take(old.runtime || %{}, @bun_runtime_carry)
+        _ -> %{}
+      end
+
+    Mjolnir.StateStore.put(%{record | runtime: Map.merge(record.runtime, carried)})
   end
 
   # ============================================================================

@@ -35,6 +35,13 @@ defmodule Mjolnir.Deploy.Secrets do
     end
   end
 
+  @doc """
+  The app's secrets map, read-only. A missing file is `{:ok, %{}}`; an
+  unreadable or malformed file is an error, never an empty map.
+  """
+  @spec read(String.t()) :: {:ok, map()} | {:error, term()}
+  def read(app_name) when is_binary(app_name), do: read_or_empty(app_name)
+
   @spec put(String.t(), map()) :: {:ok, put_result()} | {:error, term()}
   def put(app_name, entries) when is_binary(app_name) and is_map(entries) do
     with {:ok, entries} <- normalize_entries(entries),

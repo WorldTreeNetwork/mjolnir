@@ -60,6 +60,9 @@ defmodule Mjolnir.Health do
       {:ok, %{config: %{guest_kind: :unikernel}}} ->
         {:error, :unikernel_unsupported}
 
+      {:ok, %{config: %{guest_kind: :bun_microkernel}}} ->
+        {:error, :unsupported_guest_kind}
+
       {:ok, vm} ->
         checks =
           @default_vm_checks
@@ -98,6 +101,9 @@ defmodule Mjolnir.Health do
     case Mjolnir.VM.get(vm_id) do
       {:ok, %{config: %{guest_kind: :unikernel}}} ->
         {:error, :unikernel_unsupported}
+
+      {:ok, %{config: %{guest_kind: :bun_microkernel}}} ->
+        {:error, :unsupported_guest_kind}
 
       # Belt and braces alongside the Monitor's :busy branch: heal/2 is public
       # and reachable from the API and an operator's `mj doctor --fix`. The L1

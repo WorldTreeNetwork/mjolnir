@@ -84,6 +84,7 @@ defmodule Mjolnir.Reconcile do
           | {:missing_rootfs, Record.t(), expected_path :: String.t()}
           | {:finalize, Record.t(), rootfs_path :: String.t()}
           | {:backoff, Record.t(), rootfs_path :: String.t()}
+          | {:missing_image, Record.t(), image_path :: String.t() | nil}
 
   # Guest-written exit evidence, read from the stopped VM's subvolume when
   # finalizing a :never record. Non-decisional — see the moduledoc. Path is
@@ -257,11 +258,67 @@ defmodule Mjolnir.Reconcile do
   including when `restart_policy` is `:never`. `:unknown` and `:foreign` wait.
   """
   @spec build_plan([Record.t()], %{optional(String.t()) => atom()}) :: [plan_entry()]
-  def build_plan(records, scopes) when is_map(scopes) do
+  def build_plan(records, scopes, now \\ DateTime.utc_now()) when is_map(scopes) do
     Enum.map(records, fn record ->
-      decide(record, rootfs_path(record.uuid), Map.get(scopes, record.uuid, :gone))
+      scope = Map.get(scopes, record.uuid, :gone)
+
+      if microkernel?(record),
+        do: decide_microkernel(record, scope, now),
+        else: decide(record, rootfs_path(record.uuid), scope)
     end)
   end
+
+  @doc false
+  def microkernel?(%Record{spawn_config: %{"kind" => kind}})
+      when kind in ["bun-microkernel", "bun_microkernel"],
+      do: true
+
+  def microkernel?(_), do: false
+
+  # A bun-microkernel guest has no rootfs: it boots from its recorded,
+  # immutable release image, and a missing image is a missing release
+  # artifact. A live scope is adopted without re-arming the env handoff.
+  # Repeated failures (failed boots and exits soon after ready) wait an
+  # exponential delay before the next boot.
+  defp decide_microkernel(record, :active, _now), do: {:attach, record, image_path(record)}
+
+  defp decide_microkernel(record, scope, _now) when scope in [:unknown, :foreign],
+    do: {:backoff, record, image_path(record)}
+
+  defp decide_microkernel(record, _scope, now) do
+    path = image_path(record)
+
+    cond do
+      restart_policy(record) == :never and not revive_authorized?(record) ->
+        {:finalize, record, path}
+
+      not (is_binary(path) and File.regular?(path)) ->
+        {:missing_image, record, path}
+
+      backing_off?(record, now) ->
+        {:backoff, record, path}
+
+      true ->
+        {:resume, record, path}
+    end
+  end
+
+  defp image_path(%Record{spawn_config: cfg}), do: Map.get(cfg, "image_path")
+
+  @doc false
+  # 5 s after the first failure, doubling, at most 5 minutes.
+  def backing_off?(%Record{runtime: runtime}, now) when is_map(runtime) do
+    with n when is_integer(n) and n > 0 <- runtime["resume_failures"],
+         at when is_binary(at) <- runtime["last_failure_at"],
+         {:ok, last, _} <- DateTime.from_iso8601(at) do
+      delay = min(5_000 * Integer.pow(2, min(n - 1, 10)), 300_000)
+      DateTime.diff(now, last, :millisecond) < delay
+    else
+      _ -> false
+    end
+  end
+
+  def backing_off?(_, _), do: false
 
   defp decide(record, path, :active), do: {:attach, record, path}
 
@@ -406,6 +463,14 @@ defmodule Mjolnir.Reconcile do
       {:error, reason} ->
         Logger.error("Reconcile: failed to finalize #{uuid}: #{inspect(reason)}")
     end
+  end
+
+  defp execute({:missing_image, %Record{uuid: uuid} = record, path}) do
+    record_failure(
+      record,
+      "release image missing at #{inspect(path)} (release artifact gone — cannot boot)",
+      fn -> "Reconcile: VM #{uuid} release image is gone; " end
+    )
   end
 
   defp execute({:missing_rootfs, %Record{uuid: uuid} = record, path}) do

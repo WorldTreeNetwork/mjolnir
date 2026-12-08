@@ -45,6 +45,10 @@ defmodule Mjolnir.CloudHypervisor.Config do
     # `:unikernel` omits virtio-fs, vsock, and the Linux command line.
     field(:guest_kind, atom(), default: nil)
     field(:serial_log, String.t(), default: nil)
+    # `:bun_microkernel`: the release image mapped as the pmem root, and the
+    # vsock socket in the VM's private directory.
+    field(:pmem_path, String.t(), default: nil)
+    field(:vsock_socket, String.t(), default: nil)
   end
 
   @doc """
@@ -68,6 +72,32 @@ defmodule Mjolnir.CloudHypervisor.Config do
       "cpus" => %{"boot_vcpus" => 1, "max_vcpus" => 1},
       "memory" => %{"size" => 512 * 1024 * 1024, "shared" => false},
       "serial" => %{"mode" => "File", "file" => serial_log},
+      "console" => %{"mode" => "Off"}
+    }
+
+    case network_config(config) do
+      nil -> payload
+      net -> Map.put(payload, "net", net)
+    end
+  end
+
+  # A pmem DAX root from the release image with discard_writes, so the
+  # image file never changes; a vsock device for the boot agent and the
+  # environment handoff; no virtio-fs, so memory is not shared. Core
+  # scheduling is left at Cloud Hypervisor's default (`vm`), never `off`.
+  def vm_create_payload(%__MODULE__{guest_kind: :bun_microkernel} = config, _vsock_path) do
+    if is_nil(config.pmem_path) or is_nil(config.vsock_socket) or is_nil(config.serial_log) do
+      raise ArgumentError, "bun_microkernel needs pmem_path, vsock_socket and serial_log"
+    end
+
+    payload = %{
+      "payload" => %{"kernel" => config.kernel_path, "cmdline" => config.boot_args},
+      "cpus" => cpus_config(config),
+      "memory" => %{"size" => config.mem_size_mib * 1024 * 1024, "shared" => false},
+      "pmem" => [%{"file" => config.pmem_path, "discard_writes" => true}],
+      "vsock" => vsock_config(config, config.vsock_socket),
+      "rng" => rng_config(config),
+      "serial" => %{"mode" => "File", "file" => config.serial_log},
       "console" => %{"mode" => "Off"}
     }
 

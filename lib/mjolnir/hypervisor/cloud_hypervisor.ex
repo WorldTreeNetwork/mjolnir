@@ -35,7 +35,8 @@ defmodule Mjolnir.Hypervisor.CloudHypervisor do
   end
 
   @impl true
-  def configure_vm(socket_path, %{guest_kind: :unikernel} = config) do
+  def configure_vm(socket_path, %{guest_kind: kind} = config)
+      when kind in [:unikernel, :bun_microkernel] do
     known_keys = Config.__struct__() |> Map.keys() |> MapSet.new()
     filtered = Map.filter(config, fn {k, _v} -> MapSet.member?(known_keys, k) end)
     ch_config = struct!(Config, filtered)
