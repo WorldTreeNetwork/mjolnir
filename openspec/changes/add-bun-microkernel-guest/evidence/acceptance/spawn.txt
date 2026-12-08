@@ -1,0 +1,15 @@
+$ mj spawn --base bun-microkernel --command 'bun dist/server.js' --files 'public/**' --port 3000 --path . --env APP_SECRET=<redacted>
+Packing 2 file(s) from . for bun-microkernel...
+VM:           6TWogpat63pFVrtjwBL632
+Guest:        bun-microkernel → bun-microkernel-1.4.5-20261208
+App:          http://10.205.206.222:3000
+6TWogpat63pFVrtjwBL632
+$ bun check.ts http://10.205.206.222:3000 bun-microkernel --secret
+ok   GET / says hello
+ok   GET /guest reports kind bun-microkernel
+     {"kind":"bun-microkernel","bun":"1.4.5","pid":260,"ppid":1,"pid1":"init","pmem_root":true,"initcall_blacklist":true,"kernel":"6.12.8+","uptime_s":0.23,"started_ms_ago":84}
+ok   GET /static/hello.txt serves an extra file
+ok   POST /scratch writes and reads back /tmp
+ok   GET /env sees APP_SECRET
+all checks passed
+exit=0

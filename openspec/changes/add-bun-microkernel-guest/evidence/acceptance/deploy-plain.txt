@@ -1,0 +1,29 @@
+$ sh test.sh deploy bun-microkernel
+Packaging /home/dorje/work/WorldTree/bun-microkernel/examples/deploy-hello (honoring .gitignore)...
+Deploying 'deploy-hello' (4.2 KB, 256 MB memory)...
+[detect] declared app (mjolnir.toml, bun@1.4.5)
+[guest] guest: bun-microkernel → bun-microkernel-1.4.5-20261208
+[build] build VM: 4 vCPU, 4096 MB
+[build] 3 layer(s); building
+[build] base image ubuntu-24.04
+[build] release deploy-f0fa1a7cc4a0c292100e56f9142c12c7e58b5badc151c1e6534023e2494c9938 (3 hit / 0 miss)
+[build] layer 1: hit
+[build] layer 2: hit
+[build] layer 3: hit
+[build] image: 172.0 MB (entry dist/server.js, 1 extra file, reused)
+[run] booting service VM
+[run] service VM ready in 255 ms
+[done] http://10.251.56.215:3000
+
+✔ Deployed deploy-hello
+  release snapshot: deploy-f0fa1a7cc4a0c292100e56f9142c12c7e58b5badc151c1e6534023e2494c9938
+  service VM:       VgtYqA98GfTvD4pFNyHXvk
+  http://10.251.56.215:3000
+deployed: http://10.251.56.215:3000
+ok   GET / says hello
+ok   GET /guest reports kind bun-microkernel
+     {"kind":"bun-microkernel","bun":"1.4.5","pid":260,"ppid":1,"pid1":"init","pmem_root":true,"initcall_blacklist":true,"kernel":"6.12.8+","uptime_s":0.2,"started_ms_ago":93}
+ok   GET /static/hello.txt serves an extra file
+ok   POST /scratch writes and reads back /tmp
+all checks passed
+exit=0
