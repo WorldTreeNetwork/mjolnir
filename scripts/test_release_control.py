@@ -173,6 +173,27 @@ class ActivationTests(unittest.TestCase):
             host.ready('new', before, self.new)
             guests.assert_called_once_with(before['processes'])
 
+    def test_microkernel_guest_is_checked_by_app_port_not_exec(self):
+        host = release.Host(self.state, self.active)
+        calls = []
+
+        def api(method, path, payload=None):
+            calls.append((method, path))
+            if path == '/api/vms/mk':
+                return {'kind': 'bun-microkernel', 'state': 'running', 'guest_ip': '10.0.0.9', 'port': 3000}
+            raise AssertionError('unexpected ' + path)
+
+        with patch.object(host, 'api', side_effect=api), \
+             patch.object(release.socket, 'create_connection') as connect:
+            self.assertEqual(host.guests({'mk': 1}), {'mk': {'KIND': 'bun-microkernel', 'APP': 'up'}})
+            connect.assert_called_once_with(('10.0.0.9', 3000), timeout=5)
+        self.assertNotIn(('POST', '/api/vms/mk/exec'), calls)
+
+        with patch.object(host, 'api', side_effect=api), \
+             patch.object(release.socket, 'create_connection', side_effect=OSError('refused')):
+            with self.assertRaises(RuntimeError):
+                host.guests({'mk': 1})
+
     def test_public_endpoint_regression_fails_before_runtime_rpc(self):
         host = release.Host(self.state, self.active)
         before = {'host_boot': 'host', 'processes': {}, 'guests': {},

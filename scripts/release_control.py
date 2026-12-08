@@ -144,6 +144,17 @@ class Host:
                    "printf 'AGENT='; systemctl is-active mjolnir-agent 2>/dev/null || true; "
                    "printf 'SECRETS='; if mountpoint -q /secrets; then echo yes; else echo no; fi")
         def check(vm):
+            info = self.api('GET', '/api/vms/' + vm)
+            if info.get('kind') == 'bun-microkernel':
+                # No shell or full agent to exec into. The unchanged VMM pid (compared
+                # by the caller) is the boot identity; the app must still answer.
+                if info.get('state') != 'running':
+                    raise RuntimeError('Guest not ready: ' + vm)
+                try:
+                    socket.create_connection((info['guest_ip'], int(info['port'])), timeout=5).close()
+                except (OSError, KeyError, TypeError, ValueError):
+                    raise RuntimeError('Guest app not answering: ' + vm)
+                return vm, {'KIND': 'bun-microkernel', 'APP': 'up'}
             body = self.api('POST', '/api/vms/' + vm + '/exec', {'command': command})
             fields = dict(line.split('=', 1) for line in body.get('output', '').splitlines() if '=' in line)
             if not fields.get('BOOT') or fields.get('AGENT') != 'active':
