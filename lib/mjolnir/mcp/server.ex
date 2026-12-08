@@ -25,7 +25,7 @@ defmodule Mjolnir.MCP.Server do
     input_schema(%{
       type: "object",
       properties: %{
-        kind: %{type: "string", enum: ["linux", "unikernel"]},
+        kind: %{type: "string", enum: ["linux", "unikernel", "bun-microkernel"]},
         kernel: %{type: "string", description: "Host path of an allowed unikernel ELF."},
         entity_key: %{
           type: "string",
@@ -51,9 +51,48 @@ defmodule Mjolnir.MCP.Server do
         },
         memory_mb: %{
           type: "integer",
-          minimum: 128,
+          minimum: 64,
           maximum: 8192,
-          description: "RAM in MB. Default: 512."
+          description:
+            "RAM in MB. Default: 512 (128 for bun-microkernel). At least 128 for linux, 64 for bun-microkernel."
+        },
+        runtime: %{
+          type: "string",
+          description:
+            "bun-microkernel only: exact Bun version, bun@X.Y.Z. Picks the newest pin with it."
+        },
+        command: %{
+          type: "string",
+          description:
+            "bun-microkernel only, required: `bun <file>` or `bun run <file>`. <file> is the entry."
+        },
+        files: %{
+          type: "array",
+          items: %{type: "string"},
+          maxItems: 64,
+          description: "bun-microkernel only: extra file globs relative to the source root."
+        },
+        port: %{
+          type: "integer",
+          minimum: 1,
+          maximum: 65_535,
+          description: "bun-microkernel only: the app port. Default 3000."
+        },
+        env: %{
+          type: "object",
+          additionalProperties: %{type: "string"},
+          description:
+            "bun-microkernel only: environment for the app, delivered before Bun starts. Values are never returned."
+        },
+        dry_run: %{
+          type: "boolean",
+          description:
+            "bun-microkernel only: return the image's file list and kernel command line; spawn nothing."
+        },
+        app_tar_gz_b64: %{
+          type: "string",
+          description:
+            "bun-microkernel only, required: base64 of a gzipped tar holding the entry and the files matches, at their relative paths."
         },
         vcpus: %{
           type: "integer",
@@ -293,6 +332,45 @@ defmodule Mjolnir.MCP.Server do
   # ── Tool Handlers ──────────────────────────────────────
 
   def handle_tool_call("spawn_vm", args, state) do
+    {env, args} = Map.pop(args, "env")
+
+    case Mjolnir.BunMicrokernel.Spawn.route(args, env != nil) do
+      :linux ->
+        spawn_linux_tool(args, state)
+
+      {:bun_microkernel, base} ->
+        spawn_bun_microkernel_tool(args, base, env, state)
+
+      {:error, _status, body} ->
+        {:ok, %{content: [text("Spawn refused: #{Jason.encode!(body)}")], isError: true}, state}
+    end
+  end
+
+  # Env values never appear in a tool result or a log line.
+  defp spawn_bun_microkernel_tool(args, base, env, state) do
+    case Mjolnir.Deploy.Owner.resolve(state[:user_id], args["owner_id"]) do
+      {:error, reason} ->
+        {:ok, %{content: [text("Spawn refused: #{reason}")], isError: true}, state}
+
+      {:ok, owner_id} ->
+        case Mjolnir.BunMicrokernel.Spawn.run(args, base, env, owner_id) do
+          {:ok, :dry_run, body} ->
+            {:ok, %{content: [text(Jason.encode!(body))]}, state}
+
+          {:ok, vm} ->
+            {:ok, %{content: [text(Jason.encode!(Mjolnir.API.Views.render_vm(vm)))]}, state}
+
+          {:error, :spawn, reason} ->
+            {:ok, %{content: [text("Spawn failed: #{inspect(reason)}")], isError: true}, state}
+
+          {:error, _status, body} ->
+            {:ok, %{content: [text("Spawn refused: #{Jason.encode!(body)}")], isError: true},
+             state}
+        end
+    end
+  end
+
+  defp spawn_linux_tool(args, state) do
     case Mjolnir.Deploy.Owner.resolve(state[:user_id], args["owner_id"]) do
       {:error, reason} ->
         {:ok, %{content: [text("Spawn refused: #{reason}")], isError: true}, state}

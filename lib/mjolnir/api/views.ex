@@ -43,6 +43,17 @@ defmodule Mjolnir.API.Views do
     }
   end
 
+  # A bun-microkernel guest: its kind, the resolved pin, the entry and the
+  # app port. Never its env (only an escrow reference is kept, by lane D).
+  defp render_unikernel(%{guest_kind: :bun_microkernel} = config) do
+    %{
+      kind: "bun-microkernel",
+      guest_pin: Map.get(config, :guest_pin),
+      entry: Map.get(config, :entry),
+      port: Map.get(config, :port)
+    }
+  end
+
   defp render_unikernel(_), do: %{}
 
   # mjolnir-3v2: a `secrets_mode: :managed` VM whose LUKS unlock failed still

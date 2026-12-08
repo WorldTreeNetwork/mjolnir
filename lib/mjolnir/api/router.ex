@@ -15,6 +15,22 @@ defmodule Mjolnir.API.Router do
   caller is stamped as their `sub`. The header cannot impersonate, and a
   body `owner_id` is ignored.
 
+  ## `POST /api/vms` for a base of kind `bun-microkernel`
+
+  The base's catalog kind (`guest.json`) decides. `kind: "bun-microkernel"`
+  with no `base_image` means the `bun-microkernel` alias. The body adds
+  `command` (`bun <file>` | `bun run <file>`, required), `runtime`
+  (`bun@X.Y.Z`), `files` (relative globs), `port` (default 3000),
+  `memory_mb` (default 128, floor 64), `env` (string map), `dry_run`, and
+  `app_tar_gz_b64`: base64 of a gzipped tar holding the entry and the
+  `files` matches at their relative paths. The JSON body limit (8 MB) bounds
+  the upload; the unpacked tar is capped by
+  `:bun_microkernel_spawn_max_bytes` (64 MiB, `413 app_too_large`). A dry
+  run answers `200` with `kind`, `alias`, `pin`, `bun_version`, `entry`,
+  `files`, `cmdline` (`ip=<guest-ip>…`), `port`, `memory_mb` and `env_keys`.
+  Env values never appear in a response or a log line. See
+  `Mjolnir.BunMicrokernel.Spawn`.
+
   ## Deploy API contract (v0)
 
   The `mj deploy` client lane consumes exactly this shape — keep it stable.
@@ -282,346 +298,17 @@ defmodule Mjolnir.API.Router do
   post "/api/vms" do
     conn = require_scope(conn, "vms:spawn")
 
-    unless conn.halted do
-      # Accumulate optional fields before building one map. Repeated conditional
-      # Map.put calls make Elixir 1.20 infer exponentially many map shapes.
-      opts = []
-
-      # Validate base_image if provided (path traversal prevention)
-      opts =
-        case conn.body_params["base_image"] do
-          nil ->
-            opts
-
-          base_image ->
-            case Validation.validate_safe_name(base_image, "base_image") do
-              {:ok, name} -> Keyword.put(opts, :base_image, name)
-              {:error, msg} -> Keyword.put(opts, :_validation_error, msg)
-            end
-        end
-
-      opts =
-        case conn.body_params["memory_mb"] do
-          nil -> opts
-          val -> Keyword.put(opts, :memory_mb, Validation.validate_integer(val, 512, 128, 32_768))
-        end
-
-      opts =
-        case conn.body_params["vcpus"] do
-          nil -> opts
-          val -> Keyword.put(opts, :vcpus, Validation.validate_integer(val, 1, 1, 64))
-        end
-
-      opts =
-        case conn.body_params["kind"] do
-          nil ->
-            opts
-
-          kind when kind in ["linux", "unikernel"] ->
-            Keyword.put(opts, :kind, String.to_atom(kind))
-
-          _ ->
-            Keyword.put(opts, :_validation_error, "kind must be linux or unikernel")
-        end
-
-      opts =
-        case conn.body_params["kernel"] do
-          nil -> opts
-          kernel when is_binary(kernel) -> Keyword.put(opts, :kernel, kernel)
-          _ -> Keyword.put(opts, :_validation_error, "kernel must be a path")
-        end
-
-      # The entity key is the caller's: it is checked and carried to the boot,
-      # and never echoed in an error, a log or the response.
-      # Taken out of the body at parse time (scrub_entity_key/1).
-      opts =
-        case {conn.private[:entity_key], Keyword.get(opts, :kind)} do
-          {nil, _} ->
-            opts
-
-          {:invalid, :unikernel} ->
-            Keyword.put(opts, :_validation_error, "entity_key_invalid")
-
-          # A Linux spawn ignores an entity key, as before.
-          {:invalid, _} ->
-            opts
-
-          {fun, _} when is_function(fun, 0) ->
-            Keyword.put(opts, :entity_key, fun)
-        end
-
-      opts =
-        case conn.body_params["space"] do
-          nil -> opts
-          space -> Keyword.put(opts, :space, space)
-        end
-
-      opts =
-        case conn.body_params["allow"] do
-          nil -> opts
-          names when is_list(names) -> Keyword.put(opts, :allow, names)
-          _ -> Keyword.put(opts, :_validation_error, "allow_invalid")
-        end
-
-      opts =
-        if conn.body_params["ssh_public_key"],
-          do: Keyword.put(opts, :ssh_public_key, conn.body_params["ssh_public_key"]),
-          else: opts
-
-      opts =
-        case conn.body_params["snapshot"] do
-          nil ->
-            opts
-
-          snapshot ->
-            case Validation.validate_safe_name(snapshot, "snapshot") do
-              {:ok, name} -> Keyword.put(opts, :snapshot, name)
-              {:error, msg} -> Keyword.put(opts, :_validation_error, msg)
-            end
-        end
-
-      opts =
-        if conn.body_params["preserve_iroh_key"],
-          do: Keyword.put(opts, :preserve_iroh_key, conn.body_params["preserve_iroh_key"]),
-          else: opts
-
-      opts =
-        case conn.body_params["git_signing"] do
-          true -> Keyword.put(opts, :git_signing, true)
-          false -> Keyword.put(opts, :git_signing, false)
-          nil -> opts
-          _ -> Keyword.put(opts, :_validation_error, "git_signing must be a boolean")
-        end
-
-      opts =
-        if Map.has_key?(conn.body_params, "enable_iroh"),
-          do: Keyword.put(opts, :enable_iroh, conn.body_params["enable_iroh"]),
-          else: opts
-
-      # Opaque orchestrator labels. Bounded because they are persisted on every
-      # record and returned on every list; an unbounded map here would be a cheap
-      # way to bloat the state directory.
-      opts =
-        case conn.body_params["metadata"] do
-          nil ->
-            opts
-
-          metadata ->
-            case Validation.validate_metadata(metadata) do
-              {:ok, normalized} -> Keyword.put(opts, :metadata, normalized)
-              {:error, msg} -> Keyword.put(opts, :_validation_error, msg)
-            end
-        end
-
-      opts =
-        case conn.body_params["secrets_mode"] do
-          "managed" ->
-            Keyword.put(opts, :secrets_mode, :managed)
-
-          "persistent" ->
-            Keyword.put(opts, :secrets_mode, :persistent)
-
-          "ephemeral" ->
-            Keyword.put(opts, :secrets_mode, :ephemeral)
-
-          "none" ->
-            Keyword.put(opts, :secrets_mode, :none)
-
-          nil ->
-            opts
-
-          _ ->
-            Keyword.put(
-              opts,
-              :_validation_error,
-              "secrets_mode must be 'managed', 'persistent', 'ephemeral', or 'none'"
-            )
-        end
-
-      # Lifetime policy (mjolnir-yhr). "never" stops Mjolnir.Reconcile from
-      # rehydrating this VM if it later ends up stranded — required by callers
-      # whose guest may legitimately end itself and must stay ended (Buzz I5).
-      # Unrecognised values are rejected rather than defaulted: a caller that
-      # asked for "Never" and silently got "always" would believe it had a
-      # guarantee it does not have.
-      opts =
-        case conn.body_params["restart_policy"] do
-          nil ->
-            opts
-
-          "always" ->
-            Keyword.put(opts, :restart_policy, :always)
-
-          "never" ->
-            Keyword.put(opts, :restart_policy, :never)
-
-          _ ->
-            Keyword.put(opts, :_validation_error, "restart_policy must be 'always' or 'never'")
-        end
-
-      opts =
-        case conn.body_params["extra_mounts"] do
-          nil ->
-            opts
-
-          mounts when is_list(mounts) ->
-            parsed =
-              Enum.reduce_while(mounts, {:ok, []}, fn mount, {:ok, acc} ->
-                with tag when is_binary(tag) and tag != "" <- Map.get(mount, "tag"),
-                     path when is_binary(path) and path != "" <- Map.get(mount, "path"),
-                     {:ok, safe_tag} <- Validation.validate_safe_name(tag, "extra_mounts tag"),
-                     {:ok, safe_path} <- validate_mount_path(path) do
-                  entry = %{
-                    tag: safe_tag,
-                    shared_dir: safe_path,
-                    opts: []
-                  }
-
-                  {:cont, {:ok, [entry | acc]}}
-                else
-                  _ ->
-                    {:halt,
-                     {:error, "extra_mounts entries must have string 'tag' and 'path' fields"}}
-                end
-              end)
-
-            case parsed do
-              {:ok, entries} -> Keyword.put(opts, :extra_mounts, Enum.reverse(entries))
-              {:error, msg} -> Keyword.put(opts, :_validation_error, msg)
-            end
-
-          _ ->
-            Keyword.put(opts, :_validation_error, "extra_mounts must be an array")
-        end
-
-      # Shape only. Range, reserved ports and conflicts are decided in
-      # Mjolnir.VM.spawn/1 by Mjolnir.PublishedPorts.check/2. Like
-      # extra_mounts, the operator's config is the permission; any caller
-      # with vms:spawn may publish inside it.
-      opts =
-        case Mjolnir.PublishedPorts.parse(conn.body_params["published_ports"]) do
-          {:ok, []} ->
-            opts
-
-          {:ok, ports} ->
-            Keyword.put(opts, :published_ports, ports)
-
-          {:error, {:too_many_published_ports, max}} ->
-            Keyword.put(opts, :_validation_error, "published_ports allows at most #{max} entries")
-
-          {:error, {:duplicate_host_port, port}} ->
-            Keyword.put(opts, :_validation_error, "published_ports repeats host_port #{port}")
-
-          {:error, _} ->
-            Keyword.put(
-              opts,
-              :_validation_error,
-              "published_ports must be an array of {host_port, guest_port} with ports in 1..65535 (protocol udp)"
-            )
-        end
-
-      # Buzz agent identity (nsec + relay). Stored in SecretStore, never on the
-      # VM record. Independent of secrets_mode — this is not LUKS material.
-      opts =
-        case Mjolnir.Identity.parse_params(conn.body_params["identity"]) do
-          :absent ->
-            opts
-
-          {:ok, identity} ->
-            Keyword.put(opts, :identity, identity)
-
-          {:error, msg} ->
-            Keyword.put(opts, :_validation_error, msg)
-        end
-
-      # Optional secret material delivered into the LUKS volume on first boot
-      # (managed mode only). Held transiently; ends up encrypted in the volume.
-      opts =
-        case conn.body_params["secrets"] do
-          nil ->
-            opts
-
-          secrets when is_map(secrets) and map_size(secrets) > 0 ->
-            cond do
-              opts[:secrets_mode] != :managed ->
-                Keyword.put(
-                  opts,
-                  :_validation_error,
-                  "secrets may only be provided with secrets_mode 'managed'"
-                )
-
-              not Enum.all?(secrets, fn {k, v} -> is_binary(k) and is_binary(v) end) ->
-                Keyword.put(
-                  opts,
-                  :_validation_error,
-                  "secrets must be a flat object of string keys to string values"
-                )
-
-              true ->
-                Keyword.put(opts, :secrets, secrets)
-            end
-
-          secrets when is_map(secrets) ->
-            # empty object — nothing to inject
-            opts
-
-          _ ->
-            Keyword.put(opts, :_validation_error, "secrets must be a JSON object")
-        end
-
-      # Short-circuit on any validation error (base_image, snapshot, etc.)
-      if opts[:_validation_error] do
-        json(conn, 400, %{error: opts[:_validation_error]})
-      else
-        # The operator principal is "localhost", which list/info then hide
-        # from every real account. Resolve the same way deploy does.
-        case Mjolnir.Deploy.Owner.resolve(
-               conn.assigns[:user_id],
-               conn |> get_req_header("x-owner-id") |> List.first()
-             ) do
-          {:error, reason} ->
-            json(conn, 400, %{error: Atom.to_string(reason)})
-
-          {:ok, owner_id} ->
-            opts =
-              opts
-              |> Keyword.put(:owner_id, owner_id)
-              |> Keyword.delete(:_validation_error)
-              |> Map.new()
-
-            try do
-              case spawn_rejecting_memory_snapshot(opts) do
-                {:error, {:memory_snapshot_requires_thaw, name}} ->
-                  json(conn, 400, %{
-                    error: "memory_snapshot_requires_thaw",
-                    snapshot: name,
-                    hint: "mj thaw #{name}"
-                  })
-
-                {:ok, vm} ->
-                  json(conn, 201, Views.render_vm(vm))
-
-                {:error, {:iroh_identity_in_use, id, ticket}} ->
-                  json(conn, 409, %{
-                    error: "iroh_identity_in_use",
-                    vm_id: id,
-                    ticket: ticket,
-                    hint: "that snapshot's Iroh key is already live; reuse this VM"
-                  })
-
-                {:error, reason} ->
-                  Logger.error("VM spawn failed: #{inspect(reason)}")
-                  spawn_failure(conn, reason)
-              end
-            catch
-              :exit, reason ->
-                Logger.error("VM spawn crashed: #{inspect(reason)}")
-                spawn_failure(conn, reason)
-            end
-        end
-      end
-    else
+    if conn.halted do
       conn
+    else
+      # The base's catalog kind decides the guest (add-bun-microkernel-guest).
+      # A base of kind bun-microkernel takes the packed-image path; every other
+      # request is today's spawn, unchanged.
+      case Mjolnir.BunMicrokernel.Spawn.route(conn.body_params, conn.private[:spawn_env] != nil) do
+        :linux -> spawn_linux_or_unikernel(conn)
+        {:bun_microkernel, base} -> spawn_bun_microkernel(conn, base)
+        {:error, status, body} -> json(conn, status, body)
+      end
     end
   end
 
@@ -2215,7 +1902,7 @@ defmodule Mjolnir.API.Router do
   defp maybe_parse_body(%{path_info: ["api", "deploy"]} = conn, _opts), do: conn
 
   defp maybe_parse_body(conn, _opts),
-    do: conn |> Plug.Parsers.call(@parsers_opts) |> scrub_entity_key()
+    do: conn |> Plug.Parsers.call(@parsers_opts) |> scrub_entity_key() |> scrub_spawn_env()
 
   # An entity key leaves the request as soon as it is parsed. A crash report
   # can print the conn (Bandit formats a FunctionClauseError with its
@@ -2238,6 +1925,31 @@ defmodule Mjolnir.API.Router do
   end
 
   def scrub_entity_key(conn), do: conn
+
+  # A spawn's `env` values (bun-microkernel) leave the request the same way:
+  # held in conn.private as a closure so a crash report printing the conn
+  # never shows them. `:invalid` when `env` is not an object.
+  @doc false
+  def scrub_spawn_env(
+        %Plug.Conn{method: "POST", path_info: ["api", "vms"], body_params: %{"env" => env}} =
+          conn
+      ) do
+    held =
+      case env do
+        env when is_map(env) -> fn -> env end
+        nil -> nil
+        _ -> :invalid
+      end
+
+    %{
+      conn
+      | body_params: Map.delete(conn.body_params, "env"),
+        params: Map.delete(conn.params, "env")
+    }
+    |> Plug.Conn.put_private(:spawn_env, held)
+  end
+
+  def scrub_spawn_env(conn), do: conn
 
   # A vsock ping miss used to collapse into a bare spawn_failed, which
   # looks like a host crash. Name the agent (mjolnir-igi9).
@@ -2580,6 +2292,390 @@ defmodule Mjolnir.API.Router do
       {:error, {:registry_failed, reason}} ->
         Logger.error("Adopt registry failed for #{app}: #{inspect(reason)}")
         json(conn, 500, %{error: "adopt_failed"})
+    end
+  end
+
+  # --- POST /api/vms -------------------------------------------------------
+
+  defp spawn_linux_or_unikernel(conn) do
+    # Accumulate optional fields before building one map. Repeated conditional
+    # Map.put calls make Elixir 1.20 infer exponentially many map shapes.
+    opts = []
+
+    # Validate base_image if provided (path traversal prevention)
+    opts =
+      case conn.body_params["base_image"] do
+        nil ->
+          opts
+
+        base_image ->
+          case Validation.validate_safe_name(base_image, "base_image") do
+            {:ok, name} -> Keyword.put(opts, :base_image, name)
+            {:error, msg} -> Keyword.put(opts, :_validation_error, msg)
+          end
+      end
+
+    opts =
+      case conn.body_params["memory_mb"] do
+        nil -> opts
+        val -> Keyword.put(opts, :memory_mb, Validation.validate_integer(val, 512, 128, 32_768))
+      end
+
+    opts =
+      case conn.body_params["vcpus"] do
+        nil -> opts
+        val -> Keyword.put(opts, :vcpus, Validation.validate_integer(val, 1, 1, 64))
+      end
+
+    opts =
+      case conn.body_params["kind"] do
+        nil ->
+          opts
+
+        kind when kind in ["linux", "unikernel"] ->
+          Keyword.put(opts, :kind, String.to_atom(kind))
+
+        _ ->
+          Keyword.put(opts, :_validation_error, "kind must be linux or unikernel")
+      end
+
+    opts =
+      case conn.body_params["kernel"] do
+        nil -> opts
+        kernel when is_binary(kernel) -> Keyword.put(opts, :kernel, kernel)
+        _ -> Keyword.put(opts, :_validation_error, "kernel must be a path")
+      end
+
+    # The entity key is the caller's: it is checked and carried to the boot,
+    # and never echoed in an error, a log or the response.
+    # Taken out of the body at parse time (scrub_entity_key/1).
+    opts =
+      case {conn.private[:entity_key], Keyword.get(opts, :kind)} do
+        {nil, _} ->
+          opts
+
+        {:invalid, :unikernel} ->
+          Keyword.put(opts, :_validation_error, "entity_key_invalid")
+
+        # A Linux spawn ignores an entity key, as before.
+        {:invalid, _} ->
+          opts
+
+        {fun, _} when is_function(fun, 0) ->
+          Keyword.put(opts, :entity_key, fun)
+      end
+
+    opts =
+      case conn.body_params["space"] do
+        nil -> opts
+        space -> Keyword.put(opts, :space, space)
+      end
+
+    opts =
+      case conn.body_params["allow"] do
+        nil -> opts
+        names when is_list(names) -> Keyword.put(opts, :allow, names)
+        _ -> Keyword.put(opts, :_validation_error, "allow_invalid")
+      end
+
+    opts =
+      if conn.body_params["ssh_public_key"],
+        do: Keyword.put(opts, :ssh_public_key, conn.body_params["ssh_public_key"]),
+        else: opts
+
+    opts =
+      case conn.body_params["snapshot"] do
+        nil ->
+          opts
+
+        snapshot ->
+          case Validation.validate_safe_name(snapshot, "snapshot") do
+            {:ok, name} -> Keyword.put(opts, :snapshot, name)
+            {:error, msg} -> Keyword.put(opts, :_validation_error, msg)
+          end
+      end
+
+    opts =
+      if conn.body_params["preserve_iroh_key"],
+        do: Keyword.put(opts, :preserve_iroh_key, conn.body_params["preserve_iroh_key"]),
+        else: opts
+
+    opts =
+      case conn.body_params["git_signing"] do
+        true -> Keyword.put(opts, :git_signing, true)
+        false -> Keyword.put(opts, :git_signing, false)
+        nil -> opts
+        _ -> Keyword.put(opts, :_validation_error, "git_signing must be a boolean")
+      end
+
+    opts =
+      if Map.has_key?(conn.body_params, "enable_iroh"),
+        do: Keyword.put(opts, :enable_iroh, conn.body_params["enable_iroh"]),
+        else: opts
+
+    # Opaque orchestrator labels. Bounded because they are persisted on every
+    # record and returned on every list; an unbounded map here would be a cheap
+    # way to bloat the state directory.
+    opts =
+      case conn.body_params["metadata"] do
+        nil ->
+          opts
+
+        metadata ->
+          case Validation.validate_metadata(metadata) do
+            {:ok, normalized} -> Keyword.put(opts, :metadata, normalized)
+            {:error, msg} -> Keyword.put(opts, :_validation_error, msg)
+          end
+      end
+
+    opts =
+      case conn.body_params["secrets_mode"] do
+        "managed" ->
+          Keyword.put(opts, :secrets_mode, :managed)
+
+        "persistent" ->
+          Keyword.put(opts, :secrets_mode, :persistent)
+
+        "ephemeral" ->
+          Keyword.put(opts, :secrets_mode, :ephemeral)
+
+        "none" ->
+          Keyword.put(opts, :secrets_mode, :none)
+
+        nil ->
+          opts
+
+        _ ->
+          Keyword.put(
+            opts,
+            :_validation_error,
+            "secrets_mode must be 'managed', 'persistent', 'ephemeral', or 'none'"
+          )
+      end
+
+    # Lifetime policy (mjolnir-yhr). "never" stops Mjolnir.Reconcile from
+    # rehydrating this VM if it later ends up stranded — required by callers
+    # whose guest may legitimately end itself and must stay ended (Buzz I5).
+    # Unrecognised values are rejected rather than defaulted: a caller that
+    # asked for "Never" and silently got "always" would believe it had a
+    # guarantee it does not have.
+    opts =
+      case conn.body_params["restart_policy"] do
+        nil ->
+          opts
+
+        "always" ->
+          Keyword.put(opts, :restart_policy, :always)
+
+        "never" ->
+          Keyword.put(opts, :restart_policy, :never)
+
+        _ ->
+          Keyword.put(opts, :_validation_error, "restart_policy must be 'always' or 'never'")
+      end
+
+    opts =
+      case conn.body_params["extra_mounts"] do
+        nil ->
+          opts
+
+        mounts when is_list(mounts) ->
+          parsed =
+            Enum.reduce_while(mounts, {:ok, []}, fn mount, {:ok, acc} ->
+              with tag when is_binary(tag) and tag != "" <- Map.get(mount, "tag"),
+                   path when is_binary(path) and path != "" <- Map.get(mount, "path"),
+                   {:ok, safe_tag} <- Validation.validate_safe_name(tag, "extra_mounts tag"),
+                   {:ok, safe_path} <- validate_mount_path(path) do
+                entry = %{
+                  tag: safe_tag,
+                  shared_dir: safe_path,
+                  opts: []
+                }
+
+                {:cont, {:ok, [entry | acc]}}
+              else
+                _ ->
+                  {:halt,
+                   {:error, "extra_mounts entries must have string 'tag' and 'path' fields"}}
+              end
+            end)
+
+          case parsed do
+            {:ok, entries} -> Keyword.put(opts, :extra_mounts, Enum.reverse(entries))
+            {:error, msg} -> Keyword.put(opts, :_validation_error, msg)
+          end
+
+        _ ->
+          Keyword.put(opts, :_validation_error, "extra_mounts must be an array")
+      end
+
+    # Shape only. Range, reserved ports and conflicts are decided in
+    # Mjolnir.VM.spawn/1 by Mjolnir.PublishedPorts.check/2. Like
+    # extra_mounts, the operator's config is the permission; any caller
+    # with vms:spawn may publish inside it.
+    opts =
+      case Mjolnir.PublishedPorts.parse(conn.body_params["published_ports"]) do
+        {:ok, []} ->
+          opts
+
+        {:ok, ports} ->
+          Keyword.put(opts, :published_ports, ports)
+
+        {:error, {:too_many_published_ports, max}} ->
+          Keyword.put(opts, :_validation_error, "published_ports allows at most #{max} entries")
+
+        {:error, {:duplicate_host_port, port}} ->
+          Keyword.put(opts, :_validation_error, "published_ports repeats host_port #{port}")
+
+        {:error, _} ->
+          Keyword.put(
+            opts,
+            :_validation_error,
+            "published_ports must be an array of {host_port, guest_port} with ports in 1..65535 (protocol udp)"
+          )
+      end
+
+    # Buzz agent identity (nsec + relay). Stored in SecretStore, never on the
+    # VM record. Independent of secrets_mode — this is not LUKS material.
+    opts =
+      case Mjolnir.Identity.parse_params(conn.body_params["identity"]) do
+        :absent ->
+          opts
+
+        {:ok, identity} ->
+          Keyword.put(opts, :identity, identity)
+
+        {:error, msg} ->
+          Keyword.put(opts, :_validation_error, msg)
+      end
+
+    # Optional secret material delivered into the LUKS volume on first boot
+    # (managed mode only). Held transiently; ends up encrypted in the volume.
+    opts =
+      case conn.body_params["secrets"] do
+        nil ->
+          opts
+
+        secrets when is_map(secrets) and map_size(secrets) > 0 ->
+          cond do
+            opts[:secrets_mode] != :managed ->
+              Keyword.put(
+                opts,
+                :_validation_error,
+                "secrets may only be provided with secrets_mode 'managed'"
+              )
+
+            not Enum.all?(secrets, fn {k, v} -> is_binary(k) and is_binary(v) end) ->
+              Keyword.put(
+                opts,
+                :_validation_error,
+                "secrets must be a flat object of string keys to string values"
+              )
+
+            true ->
+              Keyword.put(opts, :secrets, secrets)
+          end
+
+        secrets when is_map(secrets) ->
+          # empty object — nothing to inject
+          opts
+
+        _ ->
+          Keyword.put(opts, :_validation_error, "secrets must be a JSON object")
+      end
+
+    # Short-circuit on any validation error (base_image, snapshot, etc.)
+    if opts[:_validation_error] do
+      json(conn, 400, %{error: opts[:_validation_error]})
+    else
+      # The operator principal is "localhost", which list/info then hide
+      # from every real account. Resolve the same way deploy does.
+      case Mjolnir.Deploy.Owner.resolve(
+             conn.assigns[:user_id],
+             conn |> get_req_header("x-owner-id") |> List.first()
+           ) do
+        {:error, reason} ->
+          json(conn, 400, %{error: Atom.to_string(reason)})
+
+        {:ok, owner_id} ->
+          opts =
+            opts
+            |> Keyword.put(:owner_id, owner_id)
+            |> Keyword.delete(:_validation_error)
+            |> Map.new()
+
+          try do
+            case spawn_rejecting_memory_snapshot(opts) do
+              {:error, {:memory_snapshot_requires_thaw, name}} ->
+                json(conn, 400, %{
+                  error: "memory_snapshot_requires_thaw",
+                  snapshot: name,
+                  hint: "mj thaw #{name}"
+                })
+
+              {:ok, vm} ->
+                json(conn, 201, Views.render_vm(vm))
+
+              {:error, {:iroh_identity_in_use, id, ticket}} ->
+                json(conn, 409, %{
+                  error: "iroh_identity_in_use",
+                  vm_id: id,
+                  ticket: ticket,
+                  hint: "that snapshot's Iroh key is already live; reuse this VM"
+                })
+
+              {:error, reason} ->
+                Logger.error("VM spawn failed: #{inspect(reason)}")
+                spawn_failure(conn, reason)
+            end
+          catch
+            :exit, reason ->
+              Logger.error("VM spawn crashed: #{inspect(reason)}")
+              spawn_failure(conn, reason)
+          end
+      end
+    end
+  end
+
+  # A base of kind bun-microkernel: the request carries the command, the
+  # selected files as a gzipped tar, and an env map held outside body_params
+  # (scrub_spawn_env/1). Env values never reach a response or a log line.
+  defp spawn_bun_microkernel(conn, base) do
+    env =
+      case conn.private[:spawn_env] do
+        nil -> nil
+        fun when is_function(fun, 0) -> fun.()
+        :invalid -> :invalid
+      end
+
+    case Mjolnir.Deploy.Owner.resolve(
+           conn.assigns[:user_id],
+           conn |> get_req_header("x-owner-id") |> List.first()
+         ) do
+      {:error, reason} ->
+        json(conn, 400, %{error: Atom.to_string(reason)})
+
+      {:ok, owner_id} ->
+        try do
+          case Mjolnir.BunMicrokernel.Spawn.run(conn.body_params, base, env, owner_id) do
+            {:ok, :dry_run, body} ->
+              json(conn, 200, body)
+
+            {:ok, vm} ->
+              json(conn, 201, Views.render_vm(vm))
+
+            {:error, :spawn, reason} ->
+              Logger.error("bun-microkernel spawn failed: #{inspect(reason)}")
+              spawn_failure(conn, reason)
+
+            {:error, status, body} ->
+              json(conn, status, body)
+          end
+        catch
+          :exit, reason ->
+            Logger.error("bun-microkernel spawn crashed: #{inspect(reason)}")
+            spawn_failure(conn, reason)
+        end
     end
   end
 

@@ -119,7 +119,16 @@ defmodule Mjolnir.MCP.ServerTest do
       assert message["program_b64"]["type"] == "string"
       assert message["budget"]["maximum"] == 100_000_000
       spawn = Enum.find(tools, &(&1["name"] == "spawn_vm"))["inputSchema"]["properties"]
-      assert spawn["kind"]["enum"] == ["linux", "unikernel"]
+      assert spawn["kind"]["enum"] == ["linux", "unikernel", "bun-microkernel"]
+      assert spawn["runtime"]["type"] == "string"
+      assert spawn["command"]["type"] == "string"
+      assert spawn["files"]["type"] == "array"
+      assert spawn["port"]["maximum"] == 65_535
+      assert spawn["env"]["type"] == "object"
+      assert spawn["env"]["additionalProperties"]["type"] == "string"
+      assert spawn["dry_run"]["type"] == "boolean"
+      assert spawn["app_tar_gz_b64"]["type"] == "string"
+      assert spawn["memory_mb"]["minimum"] == 64
       assert spawn["kernel"]["type"] == "string"
       assert spawn["entity_key"]["type"] == "string"
       assert spawn["allow"]["type"] == "array"
