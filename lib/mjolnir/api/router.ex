@@ -786,6 +786,9 @@ defmodule Mjolnir.API.Router do
             {:error, :unikernel_unsupported} ->
               json(conn, 409, %{error: "unikernel_unsupported"})
 
+            {:error, :unsupported_guest_kind} ->
+              json(conn, 409, %{error: "unsupported_guest_kind"})
+
             {:error, reason} ->
               Logger.error("VM exec failed for #{id}: #{inspect(reason)}")
               json(conn, 500, %{error: "exec_failed"})
@@ -842,6 +845,9 @@ defmodule Mjolnir.API.Router do
 
               {:error, :not_found} ->
                 json(conn, 404, %{error: "not_found"})
+
+              {:error, :unsupported_guest_kind} ->
+                json(conn, 409, %{error: "unsupported_guest_kind"})
 
               {:error, reason} ->
                 Logger.error("Terminal open failed for #{id}: #{inspect(reason)}")
@@ -1348,6 +1354,9 @@ defmodule Mjolnir.API.Router do
                     "snapshot created, but the live guest did not recover; try `mj reboot #{id}`"
                 })
 
+              {:error, :unsupported_guest_kind} ->
+                json(conn, 409, %{error: "unsupported_guest_kind"})
+
               {:error, reason} ->
                 Logger.error("Snapshot create failed for #{id}: #{inspect(reason)}")
                 json(conn, 500, %{error: "snapshot_failed"})
@@ -1385,6 +1394,9 @@ defmodule Mjolnir.API.Router do
 
               {:error, {:secrets_quiesce_required, mode}} ->
                 json(conn, 409, %{error: "secrets_quiesce_required", secrets_mode: mode})
+
+              {:error, :unsupported_guest_kind} ->
+                json(conn, 409, %{error: "unsupported_guest_kind"})
 
               {:error, reason} ->
                 Logger.error("Freeze failed for #{id}: #{inspect(reason)}")
@@ -2005,6 +2017,10 @@ defmodule Mjolnir.API.Router do
     end
   end
 
+  defp not_ready_cause(cause) when is_atom(cause), do: Atom.to_string(cause)
+  defp not_ready_cause({tag, _}) when is_atom(tag), do: Atom.to_string(tag)
+  defp not_ready_cause(_), do: "not_ready"
+
   defp spawn_failure(conn, :boot_timeout) do
     json(conn, 500, %{
       error: "spawn_failed",
@@ -2029,6 +2045,30 @@ defmodule Mjolnir.API.Router do
               :unikernel_unsupported
             ] do
     json(conn, 400, %{error: Atom.to_string(reason)})
+  end
+
+  # A bun-microkernel guest that never became ready. The serial tail is the
+  # app's own console output (never the delivered environment).
+  defp spawn_failure(conn, {:not_ready, cause, info}) when is_map(info) do
+    json(conn, 503, %{
+      error: "not_ready",
+      reason: not_ready_cause(cause),
+      exit_code: info[:exit_code],
+      serial_tail: info[:serial_tail]
+    })
+  end
+
+  defp spawn_failure(conn, :image_missing),
+    do: json(conn, 409, %{error: "image_missing"})
+
+  defp spawn_failure(conn, :unsupported_guest_kind),
+    do: json(conn, 409, %{error: "unsupported_guest_kind"})
+
+  defp spawn_failure(conn, {:invalid_guest_options, field}),
+    do: json(conn, 400, %{error: "invalid_guest_options", field: to_string(field)})
+
+  defp spawn_failure(conn, {tag, _}) when tag in [:env_invalid, :env_escrow] do
+    json(conn, 400, %{error: Atom.to_string(tag)})
   end
 
   defp spawn_failure(conn, :published_ports_disabled) do
