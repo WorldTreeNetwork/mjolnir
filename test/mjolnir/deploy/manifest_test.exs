@@ -71,8 +71,15 @@ defmodule Mjolnir.Deploy.ManifestTest do
     test "the declared runtime gets a mise install prepended", %{dir: dir} do
       # Without this the toolchain is declared but never installed, and the
       # build silently runs against whatever the base image ships.
-      assert {:ok, %BuildPlan{steps: ["mise install", "cargo build --release"]}} =
-               Manifest.load(dir)
+      assert {:ok, %BuildPlan{steps: [step, "cargo build --release"]}} = Manifest.load(dir)
+      assert step == Manifest.runtime_step("rust@1.83")
+      assert step =~ "mise use -g --yes rust@1.83"
+      assert step =~ "/usr/local/bin/"
+    end
+
+    test "a runtime that is not tool@version keeps a plain mise install" do
+      assert Manifest.runtime_step("rust@1.83; rm -rf /") == "mise install"
+      assert Manifest.runtime_step("latest") == "mise install"
     end
   end
 

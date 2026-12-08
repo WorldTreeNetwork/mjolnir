@@ -682,11 +682,29 @@ defmodule Mjolnir.Deploy.Manifest do
 
   defp with_runtime_step(steps, ""), do: steps
 
-  defp with_runtime_step(steps, _runtime) do
+  defp with_runtime_step(steps, runtime) do
     if Enum.any?(steps, &(step_command(&1) |> String.starts_with?("mise"))) do
       steps
     else
-      ["mise install" | steps]
+      [runtime_step(runtime) | steps]
+    end
+  end
+
+  @doc """
+  The build step that installs the declared `runtime`.
+
+  Steps run as a bare, non-login shell, so mise's shims are not on `PATH` (see
+  `scripts/lib/mise.sh`). The step pins the exact runtime globally and links
+  its real binaries into `/usr/local/bin`. A runtime that is not a plain
+  `tool@version` falls back to `mise install`, which reads the app's own mise
+  config.
+  """
+  def runtime_step(runtime) when is_binary(runtime) do
+    if Regex.match?(~r/\A[a-z0-9][a-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9._-]*\z/, runtime) do
+      "export HOME=/root; mise use -g --yes #{runtime} && " <>
+        "for f in \"$(mise where #{runtime})\"/bin/*; do ln -sf \"$f\" /usr/local/bin/; done"
+    else
+      "mise install"
     end
   end
 
