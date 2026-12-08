@@ -5,9 +5,17 @@ defmodule Mjolnir.BaseImages do
   Declared v1 names are the closed catalog in ADR 0009. A pin produced by
   a declared alias (`<alias>-<rest>`) is `archived`. Any other directory
   under `@base/` is `unmanaged`. This module never deletes a subvolume.
+
+  Each entry carries its guest `kind` (`"linux"` unless a `guest.json` beside the
+  tree says otherwise, see `Mjolnir.BunMicrokernel.Catalog`) and, for an alias
+  that is a symlink to a pin, `target` (the pin name).
   """
 
-  @declared ~w(ubuntu-24.04 ci-ubuntu-24.04 buzz-agent arch)
+  alias Mjolnir.BunMicrokernel.Catalog
+
+  @declared ~w(ubuntu-24.04 ci-ubuntu-24.04 buzz-agent arch bun-microkernel)
+  # Kind of a declared name when nothing on disk says otherwise.
+  @declared_kinds %{"bun-microkernel" => "bun-microkernel"}
   @default "ubuntu-24.04"
 
   @doc "Catalog v1 names, in display order."
@@ -18,8 +26,11 @@ defmodule Mjolnir.BaseImages do
 
   Declared names are always returned, with `present: false` when the
   subvolume is missing. Extra names on disk follow, sorted.
+
+  `info` maps a name to `%{kind: String.t(), target: String.t() | nil}` read
+  from disk; names without info get the declared kind (or `"linux"`).
   """
-  def list(present) when is_list(present) do
+  def list(present, info \\ %{}) when is_list(present) do
     names =
       present
       |> Enum.map(&to_string/1)
@@ -30,7 +41,7 @@ defmodule Mjolnir.BaseImages do
 
     declared =
       Enum.map(@declared, fn name ->
-        entry(name, "declared", MapSet.member?(present_set, name))
+        entry(name, "declared", MapSet.member?(present_set, name), info)
       end)
 
     extras =
@@ -39,7 +50,7 @@ defmodule Mjolnir.BaseImages do
       |> Enum.sort()
       |> Enum.map(fn name ->
         status = if archived_pin?(name), do: "archived", else: "unmanaged"
-        entry(name, status, true)
+        entry(name, status, true, info)
       end)
 
     declared ++ extras
@@ -71,7 +82,9 @@ defmodule Mjolnir.BaseImages do
               File.dir?(Path.join(dir, name))
           end)
 
-        {:ok, list(dirs)}
+        root = Path.dirname(dir)
+        info = Map.new(dirs, &{&1, disk_info(&1, root)})
+        {:ok, list(dirs, info)}
 
       {:error, :enoent} ->
         {:ok, list([])}
@@ -88,12 +101,33 @@ defmodule Mjolnir.BaseImages do
     end)
   end
 
-  defp entry(name, status, present) do
+  defp disk_info(name, root) do
+    %{kind: Catalog.kind_string(name, root), target: Catalog.alias_target(name, root)}
+  end
+
+  defp entry(name, status, present, info) do
+    disk = Map.get(info, name, %{})
+    kind = disk[:kind] || declared_kind(name)
+
     %{
       name: name,
       status: status,
       present: present,
-      default: name == @default
+      default: name == @default,
+      kind: kind,
+      target: disk[:target]
     }
+  end
+
+  defp declared_kind(name) do
+    case Map.fetch(@declared_kinds, name) do
+      {:ok, kind} ->
+        kind
+
+      :error ->
+        Enum.find_value(@declared_kinds, "linux", fn {alias_name, kind} ->
+          if String.starts_with?(name, alias_name <> "-"), do: kind
+        end)
+    end
   end
 end

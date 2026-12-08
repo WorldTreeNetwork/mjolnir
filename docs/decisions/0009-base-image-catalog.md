@@ -16,7 +16,8 @@ Full argument:
    `deploy-node-bun` is retired. Do not grow a replacement. The activated `bun-microkernel` design adds an opt-in OS root with its own static init, boot agent and pinned service runtime. Its recipe validates those executables. Moving its pin alias preserves Linux build layers.
 2. **Catalog v1 (closed list):** `ubuntu-24.04` (spawn **and**
    deploy default), `ci-ubuntu-24.04` (Forgejo runner; `@base/dev`
-   later), `buzz-agent` (bodies), `arch` (optional, not default).
+   later), `buzz-agent` (bodies), `arch` (optional, not default),
+   `bun-microkernel` (opt-in, not default; amendment 2026-12-08 below).
    Undeclared subvolumes are unmanaged, never auto-deleted. A pin
    produced by a declared alias's recipe is declared (archived),
    not unmanaged; unmanaged is a name with no recipe in this repo.
@@ -64,3 +65,28 @@ deploy uses ubuntu+mise, recipes SHALL NOT produce
 `mjolnir-8vo`) — listing surfaces; `add-base-image-health`
 (`mjolnir-b0gb.4` / `mjolnir-pj6t` / `mjolnir-hjnz`); then
 `add-base-image-pins` (`mjolnir-b0gb.6`) — D6 pin/alias resolver.
+
+## Amendment 2026-12-08 — `bun-microkernel`
+
+**Change:** [`add-bun-microkernel-guest`](../../openspec/changes/add-bun-microkernel-guest/proposal.md)
+
+1. **Declared name `bun-microkernel`.** Recipe
+   `scripts/build-bun-microkernel.sh` (`just build-bun-microkernel`). It is an
+   OS root with a static `/init`, `mjolnir-boot-agent` and a pinned Bun release,
+   not a toolchain image (D1 still holds): it is never cloned and booted, and it
+   is never a Linux build base. The deploy builder and `mj spawn` pack its tree
+   with an app into an ext4 image.
+2. **Catalog entries may declare a guest kind.** A regular file
+   `@base/<name>.guest.json` beside the subvolume records the kind
+   (`"kind": "bun-microkernel"`) and the pin's facts: Bun version and
+   release SHA-256, bun-microkernel commit, guest-agent revision, kernel
+   command line. An entry without `guest.json` is kind `linux`, so every
+   existing base is unchanged. `mj bases` shows each entry's kind.
+3. **Pins from the first build (D6 for this name).** The recipe writes one
+   pin per Bun version in its hand-edited list,
+   `bun-microkernel-<bun>-<YYYYMMDD>`, read-only, never overwritten. The alias
+   `bun-microkernel` is a symlink moved atomically to the pin with the newest
+   listed Bun (`bun-microkernel.guest.json` follows it). Pins are declared
+   (archived). Moving the alias touches no Linux deploy layer and no pin a
+   release records. The v0 in-place rebuild (D5) does not apply to this name.
+

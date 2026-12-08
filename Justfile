@@ -154,6 +154,12 @@ deploy-rootfs distro="ubuntu-24.04": _require-host
         AGENT_BIN=native/target/x86_64-unknown-linux-musl/release/mjolnir-agent \
         bash scripts/build-rootfs-{{distro}}.sh /var/lib/mjolnir/btrfs/@base/{{distro}}"
 
+# Build the bun-microkernel catalog base: one immutable pin per Bun release listed in
+# scripts/build-bun-microkernel.sh, then move the alias. Never overwrites a pin.
+# Runs on MJOLNIR_HOST when set, else locally with sudo.
+build-bun-microkernel:
+    {{ if host != "" { "ssh " + host + " 'cd /opt/mjolnir && export PATH=/root/.cargo/bin:$PATH && eval \"$($HOME/.local/bin/mise activate bash 2>/dev/null || true)\" && bash scripts/build-bun-microkernel.sh'" } else { "sudo bash scripts/build-bun-microkernel.sh" } }}
+
 # Compile Ghostty's xterm-ghostty terminfo into /etc/terminfo on the host
 # and every @base image. New VM clones pick it up without a full rootfs
 # rebuild. Running guests do not — they cloned @base at spawn; respawn

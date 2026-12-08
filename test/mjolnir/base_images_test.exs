@@ -66,4 +66,47 @@ defmodule Mjolnir.BaseImagesTest do
     assert {:ok, images} = BaseImages.list_host(root)
     assert Enum.all?(images, &(&1.status == "declared" and &1.present == false))
   end
+
+  test "bun-microkernel is declared, its pins are archived, entries carry kind" do
+    images = BaseImages.list(["bun-microkernel-1.4.5-20261208", "ubuntu-24.04"])
+    by_name = Map.new(images, &{&1.name, &1})
+
+    assert "bun-microkernel" in BaseImages.declared()
+    assert by_name["bun-microkernel"].status == "declared"
+    assert by_name["bun-microkernel"].default == false
+    assert by_name["bun-microkernel"].kind == "bun-microkernel"
+    assert by_name["bun-microkernel-1.4.5-20261208"].status == "archived"
+    assert by_name["bun-microkernel-1.4.5-20261208"].kind == "bun-microkernel"
+    assert by_name["ubuntu-24.04"].kind == "linux"
+    assert by_name["ubuntu-24.04"].target == nil
+  end
+
+  test "list_host reads guest.json kind and the alias target" do
+    root = Path.join(System.tmp_dir!(), "mj-bases-bmk-#{System.unique_integer([:positive])}")
+    base = Path.join(root, "@base")
+    pin = "bun-microkernel-1.4.5-20261208"
+    File.mkdir_p!(Path.join(base, pin))
+    File.mkdir_p!(Path.join(base, "ubuntu-24.04"))
+
+    File.write!(
+      Path.join(base, pin <> ".guest.json"),
+      Jason.encode!(%{"kind" => "bun-microkernel", "bun_version" => "1.4.5", "cmdline" => "x"})
+    )
+
+    File.ln_s!(pin, Path.join(base, "bun-microkernel"))
+    File.ln_s!(pin <> ".guest.json", Path.join(base, "bun-microkernel.guest.json"))
+    on_exit(fn -> File.rm_rf!(root) end)
+
+    assert {:ok, images} = BaseImages.list_host(root)
+    by_name = Map.new(images, &{&1.name, &1})
+
+    assert by_name["bun-microkernel"].present == true
+    assert by_name["bun-microkernel"].kind == "bun-microkernel"
+    assert by_name["bun-microkernel"].target == pin
+    assert by_name[pin].status == "archived"
+    assert by_name[pin].kind == "bun-microkernel"
+    assert by_name[pin].target == nil
+    assert by_name["ubuntu-24.04"].kind == "linux"
+    refute Map.has_key?(by_name, pin <> ".guest.json")
+  end
 end
