@@ -25,6 +25,7 @@ mod entity;
 mod forge;
 mod forge_tui;
 mod mcp;
+mod microkernel;
 mod relay;
 mod secrets;
 mod server;
@@ -73,7 +74,7 @@ enum Command {
         /// Required when `MJOLNIR_OPERATOR_SOCKET` is set.
         #[arg(long)]
         owner: Option<String>,
-        /// Memory allocation in MB (default: 512)
+        /// Memory allocation in MB (default: 512; 128 for bun-microkernel, at least 64)
         #[arg(long)]
         memory: Option<u32>,
         /// Spawn from a snapshot instead of base image (mutually exclusive with --base)
@@ -85,15 +86,33 @@ enum Command {
         /// Read `[targets.NAME]` from mjolnir.toml and spawn that VM
         #[arg(long, value_name = "NAME")]
         target: Option<String>,
-        /// Directory containing mjolnir.toml (only with --target; default: .)
+        /// Directory holding mjolnir.toml (--target) and, for bun-microkernel,
+        /// the files to pack (default: .)
         #[arg(long, default_value = ".")]
         path: String,
-        /// With --target, print the start script and do not spawn
+        /// With --target, print the start script and do not spawn. For
+        /// bun-microkernel, print the image's file list and kernel command line.
         #[arg(long)]
         dry_run: bool,
         /// Guest kind. `unikernel` boots an ELF with no rootfs and no agent.
+        /// `bun-microkernel` needs a base of that kind (the default base then).
         #[arg(long)]
         kind: Option<String>,
+        /// bun-microkernel: exact Bun version, bun@X.Y.Z (newest pin with it)
+        #[arg(long)]
+        runtime: Option<String>,
+        /// bun-microkernel: entry command, `bun <file>` or `bun run <file>`
+        #[arg(long)]
+        command: Option<String>,
+        /// bun-microkernel: extra files to pack, a glob relative to --path (repeatable)
+        #[arg(long = "files", value_name = "GLOB")]
+        files: Vec<String>,
+        /// bun-microkernel: the port the app listens on (default 3000)
+        #[arg(long)]
+        port: Option<u16>,
+        /// bun-microkernel: app environment, KEY=VALUE (repeatable). Values are never printed.
+        #[arg(long = "env", value_name = "KEY=VALUE")]
+        env: Vec<String>,
         /// Host path of the unikernel ELF. Required with --kind unikernel.
         #[arg(long)]
         kernel: Option<String>,
@@ -1022,7 +1041,23 @@ async fn main() {
             allow,
             space,
             publish_udp,
+            runtime,
+            command,
+            files,
+            port,
+            env,
         } => {
+            let mk = microkernel::MkFlags {
+                base: None,
+                kind: kind.as_deref(),
+                runtime: runtime.as_deref(),
+                command: command.as_deref(),
+                files: &files,
+                port,
+                memory_mb: None,
+                env: &env,
+                path: &path,
+            };
             api::cmd_spawn(
                 &profile,
                 &api,
@@ -1041,6 +1076,7 @@ async fn main() {
                 &allow,
                 space,
                 &publish_udp,
+                &mk,
             )
             .await
         }

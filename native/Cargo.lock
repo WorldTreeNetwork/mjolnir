@@ -3578,6 +3578,7 @@ dependencies = [
  "ed25519-dalek 3.0.0-rc.0",
  "flate2",
  "futures-util",
+ "globset",
  "hex",
  "hmac",
  "ignore",

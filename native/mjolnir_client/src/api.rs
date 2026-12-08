@@ -41,9 +41,49 @@ pub async fn cmd_spawn(
     allow: &[String],
     space: Option<u64>,
     publish_udp: &[PublishUdp],
+    mk: &crate::microkernel::MkFlags<'_>,
 ) -> Result<()> {
     if target.is_some() && !publish_udp.is_empty() {
         anyhow::bail!("--publish-udp is not available with --target");
+    }
+    // bun-microkernel: a target that is one, or any flag only it takes.
+    if let Some(name) = target {
+        let toml_path = std::path::Path::new(manifest_path).join("mjolnir.toml");
+        let raw = std::fs::read_to_string(&toml_path)
+            .with_context(|| format!("read {}", toml_path.display()))?;
+        if mk.wants_microkernel() || crate::microkernel::is_microkernel_target(&raw, name)? {
+            if snapshot.is_some() {
+                anyhow::bail!("--snapshot is not available for a bun-microkernel target");
+            }
+            let spec = crate::microkernel::from_target(
+                &raw,
+                name,
+                std::path::Path::new(manifest_path),
+                &crate::microkernel::MkFlags {
+                    base: base_image.as_deref(),
+                    memory_mb: *memory_mb,
+                    ..*mk
+                },
+            )?;
+            return cmd_spawn_microkernel(profile, api_flag, token, owner, &spec, dry_run, connect)
+                .await;
+        }
+    } else if mk.wants_microkernel() {
+        if snapshot.is_some() || kernel.is_some() || entity_key_file.is_some() {
+            anyhow::bail!("--snapshot, --kernel and --entity-key-file are not available for a bun-microkernel spawn");
+        }
+        if !publish_udp.is_empty() || !allow.is_empty() || space.is_some() {
+            anyhow::bail!(
+                "--publish-udp, --allow and --space are not available for a bun-microkernel spawn"
+            );
+        }
+        let spec = crate::microkernel::from_flags(&crate::microkernel::MkFlags {
+            base: base_image.as_deref(),
+            memory_mb: *memory_mb,
+            ..*mk
+        })?;
+        return cmd_spawn_microkernel(profile, api_flag, token, owner, &spec, dry_run, connect)
+            .await;
     }
     if let Some(name) = target {
         return cmd_spawn_target(
@@ -61,7 +101,7 @@ pub async fn cmd_spawn(
         .await;
     }
     if dry_run {
-        anyhow::bail!("--dry-run is only valid with --target");
+        anyhow::bail!("--dry-run is only valid with --target or a bun-microkernel spawn");
     }
     if snapshot.is_some() && base_image.is_some() {
         anyhow::bail!("--snapshot and --base are mutually exclusive; pass at most one");
@@ -191,6 +231,69 @@ pub async fn cmd_spawn(
         crate::connect::connect_to_vm(addr, None).await?;
     }
 
+    Ok(())
+}
+
+/// `mj spawn` for a base of kind bun-microkernel: select and pack the files
+/// locally, then `POST /api/vms` with the upload. `--dry-run` prints the
+/// image's file list and kernel command line. Env values are never printed.
+async fn cmd_spawn_microkernel(
+    profile: &Profile,
+    api_flag: &Option<String>,
+    token: &Option<String>,
+    owner: &Option<String>,
+    spec: &crate::microkernel::MkSpawn,
+    dry_run: bool,
+    connect: bool,
+) -> Result<()> {
+    if connect {
+        anyhow::bail!("--connect is not available for a bun-microkernel guest (it has no shell)");
+    }
+    let (files, body) = crate::microkernel::prepare(spec, dry_run)?;
+    if !dry_run {
+        eprintln!(
+            "Packing {} file(s) from {} for {}...",
+            files.len(),
+            spec.path.display(),
+            spec.base
+        );
+    }
+
+    let text = if let Some(sock) = operator_socket() {
+        let owner_id = owner.as_deref().context(
+            "operator spawn requires --owner (canonical base58 XID). The operator principal is not an account",
+        )?;
+        curl_operator(&sock, "POST", "/api/vms", owner_id, Some(&body)).await?
+    } else {
+        let client = api_client(token).await;
+        let api = crate::config::resolve_api(api_flag, profile);
+        let base = api.trim_end_matches('/');
+        let mut req = client.post(format!("{}/api/vms", base)).json(&body);
+        if let Some(owner_id) = owner {
+            req = req.header("X-Owner-Id", owner_id);
+        }
+        send_text(req, "spawn").await?
+    };
+    let resp: serde_json::Value =
+        serde_json::from_str(&text).context("failed to parse spawn response")?;
+
+    if dry_run {
+        print!("{}", crate::microkernel::format_dry_run(&resp));
+        return Ok(());
+    }
+    let id = resp["id"].as_str().unwrap_or("?");
+    eprintln!("\x1b[1;32mVM:\x1b[0m           {}", id);
+    if let Some(pin) = resp["guest_pin"].as_str() {
+        eprintln!("Guest:        bun-microkernel → {pin}");
+    }
+    if let Some(ip) = resp["guest_ip"].as_str() {
+        let port = resp["port"]
+            .as_u64()
+            .or(spec.port.map(u64::from))
+            .unwrap_or(3000);
+        eprintln!("App:          http://{ip}:{port}");
+    }
+    println!("{id}");
     Ok(())
 }
 
@@ -908,6 +1011,41 @@ struct BaseImageEntry {
     status: String,
     present: bool,
     default: bool,
+    /// Guest kind from the entry's guest.json; older servers omit it.
+    #[serde(default)]
+    kind: Option<String>,
+    /// For an alias that is a symlink to a pin: the pin name.
+    #[serde(default)]
+    target: Option<String>,
+}
+
+/// NAME column for `mj bases`: an alias shows `alias -> pin`.
+fn base_display_name(image: &BaseImageEntry) -> String {
+    match &image.target {
+        Some(pin) => format!("{} -> {}", image.name, pin),
+        None => image.name.clone(),
+    }
+}
+
+fn format_bases(images: &[BaseImageEntry]) -> String {
+    let rows: Vec<(String, &BaseImageEntry)> =
+        images.iter().map(|i| (base_display_name(i), i)).collect();
+    let width = rows.iter().map(|(n, _)| n.len()).max().unwrap_or(0).max(28);
+    let mut out = format!(
+        "{:<width$} {:<16} {:<12} {:<8} {}\n",
+        "NAME", "KIND", "STATUS", "PRESENT", "DEFAULT"
+    );
+    for (name, image) in rows {
+        out.push_str(&format!(
+            "{:<width$} {:<16} {:<12} {:<8} {}\n",
+            name,
+            image.kind.as_deref().unwrap_or("linux"),
+            image.status,
+            image.present,
+            if image.default { "yes" } else { "" }
+        ));
+    }
+    out
 }
 
 #[derive(Deserialize)]
@@ -937,19 +1075,7 @@ pub async fn cmd_bases(
     let resp: BaseImagesResponse =
         serde_json::from_str(&body).context("failed to parse base images response")?;
 
-    println!(
-        "{:<28} {:<12} {:<8} {}",
-        "NAME", "STATUS", "PRESENT", "DEFAULT"
-    );
-    for image in &resp.base_images {
-        println!(
-            "{:<28} {:<12} {:<8} {}",
-            image.name,
-            image.status,
-            image.present,
-            if image.default { "yes" } else { "" }
-        );
-    }
+    print!("{}", format_bases(&resp.base_images));
     Ok(())
 }
 
@@ -1975,6 +2101,17 @@ mod tests {
             &[],
             None,
             &[],
+            &crate::microkernel::MkFlags {
+                base: None,
+                kind: None,
+                runtime: None,
+                command: None,
+                files: &[],
+                port: None,
+                memory_mb: None,
+                env: &[],
+                path: ".",
+            },
         )
         .await;
         assert!(result.is_err());
@@ -2138,5 +2275,29 @@ mod tests {
         let lines = super::kill_target_lines(&info);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0], "Killing 3f9e2b1c-0000-0000-0000-000000000001");
+    }
+
+    #[test]
+    fn bases_show_kind_and_alias_pin() {
+        let body = r#"{"base_images":[
+            {"name":"ubuntu-24.04","status":"declared","present":true,"default":true,"kind":"linux","target":null},
+            {"name":"bun-microkernel","status":"declared","present":true,"default":false,"kind":"bun-microkernel","target":"bun-microkernel-1.4.5-20261208"},
+            {"name":"bun-microkernel-1.4.5-20261208","status":"archived","present":true,"default":false,"kind":"bun-microkernel"},
+            {"name":"old","status":"unmanaged","present":true,"default":false}
+        ]}"#;
+        let resp: super::BaseImagesResponse = serde_json::from_str(body).unwrap();
+        let out = super::format_bases(&resp.base_images);
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(lines[0].starts_with("NAME"));
+        assert!(lines[0].contains("KIND"));
+        assert!(lines[1].starts_with("ubuntu-24.04 "));
+        assert!(lines[1].contains(" linux "));
+        assert!(lines[1].trim_end().ends_with("yes"));
+        assert!(lines[2].starts_with("bun-microkernel -> bun-microkernel-1.4.5-20261208 "));
+        assert!(lines[2].contains(" bun-microkernel "));
+        assert!(lines[3].contains("archived"));
+        // An older server without kind is linux.
+        assert!(lines[4].starts_with("old "));
+        assert!(lines[4].contains(" linux "));
     }
 }

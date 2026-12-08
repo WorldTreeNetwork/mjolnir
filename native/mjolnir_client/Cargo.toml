@@ -43,6 +43,7 @@ crossterm = { version = "0.28", features = ["event-stream"] }
 similar = "2"
 # Deploy: gitignore-aware walk + gzipped tar of the app source tree.
 ignore = "0.4"
+globset = "0.4"
 tar = "0.4"
 flate2 = "1"
 rpassword = "7"

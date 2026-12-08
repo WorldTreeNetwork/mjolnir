@@ -62,6 +62,43 @@ pub struct SpawnVmParams {
         description = "UDP ports of the host to publish to the guest by kernel DNAT, e.g. [{\"host_port\": 20001, \"guest_port\": 4433}]. guest_port defaults to host_port. The host must allow the port (published_port_range)."
     )]
     pub published_ports: Option<Vec<PublishedPortParam>>,
+    #[schemars(
+        description = "bun-microkernel only: exact Bun version, bun@X.Y.Z. Picks the newest pin with it."
+    )]
+    pub runtime: Option<String>,
+    #[schemars(
+        description = "bun-microkernel only, required for that kind: `bun <file>` or `bun run <file>`; <file> is the entry."
+    )]
+    pub command: Option<String>,
+    #[schemars(description = "bun-microkernel only: extra file globs relative to `path`.")]
+    pub files: Option<Vec<String>>,
+    #[schemars(description = "bun-microkernel only: the app port. Default 3000.")]
+    pub port: Option<u16>,
+    #[schemars(
+        description = "bun-microkernel only: app environment as KEY=VALUE strings. Values are never returned."
+    )]
+    pub env: Option<Vec<SecretEnvPair>>,
+    #[schemars(
+        description = "bun-microkernel only: local directory holding the entry and files. Default '.'."
+    )]
+    pub path: Option<String>,
+    #[schemars(
+        description = "bun-microkernel only: return the image's file list and kernel command line without spawning."
+    )]
+    pub dry_run: Option<bool>,
+}
+
+/// One `KEY=VALUE` env pair. Its `Debug` shows the key only.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(transparent)]
+#[schemars(transparent)]
+pub struct SecretEnvPair(pub String);
+
+impl std::fmt::Debug for SecretEnvPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let key = self.0.split_once('=').map(|(k, _)| k).unwrap_or("?");
+        write!(f, "SecretEnvPair({key}=<redacted>)")
+    }
 }
 
 /// An entity key as base58 text. Its `Debug` never shows it.
@@ -358,6 +395,33 @@ impl MjolnirMcpService {
         &self,
         Parameters(p): Parameters<SpawnVmParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let env: Vec<String> = p
+            .env
+            .as_ref()
+            .map(|e| e.iter().map(|SecretEnvPair(s)| s.clone()).collect())
+            .unwrap_or_default();
+        let files = p.files.clone().unwrap_or_default();
+        let path = p.path.clone().unwrap_or_else(|| ".".to_string());
+        let mk = crate::microkernel::MkFlags {
+            base: p.base_image.as_deref(),
+            kind: p.kind.as_deref(),
+            runtime: p.runtime.as_deref(),
+            command: p.command.as_deref(),
+            files: &files,
+            port: p.port,
+            memory_mb: p.memory_mb.and_then(|m| u32::try_from(m).ok()),
+            env: &env,
+            path: &path,
+        };
+        if mk.wants_microkernel() || p.path.is_some() || p.dry_run.is_some() {
+            let dry_run = p.dry_run.unwrap_or(false);
+            let body = crate::microkernel::from_flags(&mk)
+                .and_then(|spec| crate::microkernel::prepare(&spec, dry_run))
+                .map_err(|e| mcp_err(e.to_string()))?
+                .1;
+            return self.api_post("/api/vms", &body).await;
+        }
+
         let mut body = serde_json::Map::new();
         if let Some(v) = p.base_image {
             body.insert("base_image".into(), serde_json::Value::String(v));
