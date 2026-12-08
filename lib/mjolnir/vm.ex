@@ -2942,6 +2942,7 @@ defmodule Mjolnir.VM do
     vsock_path = Boot.vsock_path(socket_dir, state.id)
     serial_path = Boot.serial_path(socket_dir, state.id)
     Process.put(:boot_partial, %{})
+    Process.put(:mk_marks, [{:start, System.monotonic_time(:microsecond)}])
 
     with :ok <- confirm_previous_vmm_dead(state.id),
          # The old VMM is dead, so a TAP left under this id (a VMM that died
@@ -2954,6 +2955,7 @@ defmodule Mjolnir.VM do
          state = put_env_ref(state, env_ref, "armed"),
          # Durable before the listener is bound; a failure aborts the boot.
          :ok <- persist_armed(state),
+         _ = mk_mark(:escrow),
          _ = discard_snapshot(cfg.env_source, old_ref, env_ref),
          {:ok, frame} <- encode_env(EnvFrame, env),
          :ok <- Boot.reset_private_dir(private_dir),
@@ -2961,11 +2963,13 @@ defmodule Mjolnir.VM do
          _ = keep_previous_serial(serial_path),
          _ = File.rm(socket_path),
          {:ok, net_config} <- Mjolnir.Network.create_tap(state.id),
+         _ = mk_mark(:tap),
          _ = boot_partial_put(:net_config, net_config),
          :ok <- publish_ports(state, net_config),
          {:ok, hv_port} <- start_hypervisor(hypervisor, state.id, socket_path, serial_path, []),
          _ = boot_partial_put(:hv_port, hv_port),
          :ok <- wait_for_socket(socket_path),
+         _ = mk_mark(:vmm_up),
          boot_args = Boot.cmdline(cfg.boot_cmdline, net_config, cfg.entry),
          :ok <-
            configure_vm(
@@ -2979,6 +2983,7 @@ defmodule Mjolnir.VM do
                pmem_path: cfg.image_path
              })
            ),
+         _ = mk_mark(:configured),
          {slice, _prefix} = Mjolnir.VmmScope.namespace(),
          {:ok, handoff} <-
            EnvHandoff.arm(
@@ -2990,8 +2995,11 @@ defmodule Mjolnir.VM do
              frame: frame
            ),
          _ = boot_partial_put(:env_handoff, handoff),
+         _ = mk_mark(:armed),
          :ok <- hypervisor.start_instance(socket_path),
+         _ = mk_mark(:booted),
          :ok <- EnvHandoff.await(handoff),
+         _ = mk_mark(:handoff),
          _ = boot_partial_put(:env_handoff, nil),
          state = put_env_ref(state, env_ref, "delivered"),
          _ = mark_env_delivered(state),
@@ -3006,6 +3014,8 @@ defmodule Mjolnir.VM do
              deadline
            ) do
       Process.delete(:boot_partial)
+      mk_mark(:ready)
+      Logger.info("bun-microkernel #{state.id} " <> mk_timing())
       ready = put_env_ref(state, env_ref, "ready")
 
       {:ok,
@@ -3032,6 +3042,33 @@ defmodule Mjolnir.VM do
         nil,
         nil
       )
+  end
+
+  defp mk_mark(label) do
+    Process.put(:mk_marks, [
+      {label, System.monotonic_time(:microsecond)} | Process.get(:mk_marks, [])
+    ])
+
+    :ok
+  end
+
+  # "ready in N ms (escrow a, tap b, ...)": each phase's duration in ms.
+  defp mk_timing do
+    marks = Process.get(:mk_marks, []) |> Enum.reverse()
+    Process.delete(:mk_marks)
+
+    case marks do
+      [{:start, t0} | rest] ->
+        {phases, last} =
+          Enum.map_reduce(rest, t0, fn {label, t}, prev ->
+            {"#{label} #{Float.round((t - prev) / 1000, 1)}", t}
+          end)
+
+        "ready in #{Float.round((last - t0) / 1000, 1)} ms (#{Enum.join(phases, ", ")})"
+
+      _ ->
+        "ready"
+    end
   end
 
   # The frame binary never goes into an error: only the validator's reason.
