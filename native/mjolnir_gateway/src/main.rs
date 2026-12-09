@@ -8,11 +8,15 @@
 //!    from the TLS listener when `require_tls = true`; the plain listener
 //!    returns a fixed 404 and does not dial. Either way the handoff is
 //!    `run_proxy_local`: the first header block may have `X-Forwarded-Proto`
-//!    rewritten, and every later byte is copied raw. Host is preserved.
-//!    `X-Forwarded-Proto` is set to `https` only when the TLS ClientHello
-//!    carried SNI (and `http` otherwise) so backends that emit `Secure`
-//!    session cookies (Medusa, Rails, …) actually `Set-Cookie`. That rewrite
-//!    is not a per-request authority check.
+//!    and `X-Forwarded-For` rewritten, and every later byte is copied raw.
+//!    Host is preserved. `X-Forwarded-Proto` is set to `https` only when the
+//!    TLS ClientHello carried SNI (and `http` otherwise) so backends that emit
+//!    `Secure` session cookies (Medusa, Rails, …) actually `Set-Cookie`.
+//!    `X-Forwarded-For` is replaced with this connection's peer address
+//!    (client-supplied values are dropped; this hop does not append). Both
+//!    rewrites cover the first request only, so a backend that enforces on
+//!    the address must not treat a later keep-alive request's header as the
+//!    gateway's.
 //!
 //! 2. **Iroh fallthrough**: apex declared `fallthrough = "iroh"`, no local
 //!    route hit. The subdomain is z32-decoded into a node ID and forwarded
@@ -705,7 +709,7 @@ fn host_without_port(host: &str) -> &str {
 /// the body is copied through unchanged.
 ///
 /// Existing headers matching `name` (case-insensitive) are dropped so a client
-/// cannot spoof `X-Forwarded-Proto`.
+/// cannot spoof `X-Forwarded-Proto` or `X-Forwarded-For` on the first request.
 fn set_or_replace_header(header_bytes: &[u8], name: &str, value: &str) -> Vec<u8> {
     let end = header_bytes
         .windows(4)
@@ -1296,13 +1300,16 @@ async fn handle_connection<S>(
     // TLS terminator: the backend sees HTTP. Without this, express-session
     // (Medusa) and friends skip Set-Cookie when cookie.secure is true.
     // Stamped only when SNI was present, matching the historical TCP/TLS path.
-    // This rewrites the first header block only. Later requests are raw.
+    // This rewrites the first header block only. Later requests are raw, so a
+    // keep-alive client can put any address in a second X-Forwarded-For.
+    // Replace, do not append: this process is the outermost hop.
     let proto = if provenance.sni().is_some() {
         "https"
     } else {
         "http"
     };
     let header_buf = set_or_replace_header(&header_buf, "X-Forwarded-Proto", proto);
+    let header_buf = set_or_replace_header(&header_buf, "X-Forwarded-For", &peer.ip().to_string());
 
     match classify(&table, &host) {
         Disposition::Local(apex, subdomain, backend, fallback) => {
@@ -2423,12 +2430,17 @@ mod tests {
 
     #[test]
     fn set_or_replace_header_overwrites_client_spoof() {
-        let req = b"GET / HTTP/1.1\r\nHost: x\r\nX-Forwarded-Proto: http\r\n\r\n";
+        let req = b"GET / HTTP/1.1\r\nHost: x\r\nX-Forwarded-Proto: http\r\nX-Forwarded-For: 203.0.113.9\r\nX-Forwarded-For: 198.51.100.1\r\n\r\n";
         let out = set_or_replace_header(req, "X-Forwarded-Proto", "https");
+        let out = set_or_replace_header(&out, "X-Forwarded-For", "192.0.2.10");
         let text = String::from_utf8_lossy(&out).to_ascii_lowercase();
         assert_eq!(text.matches("x-forwarded-proto:").count(), 1);
         assert!(text.contains("x-forwarded-proto: https"));
         assert!(!text.contains("x-forwarded-proto: http\r\n"));
+        assert_eq!(text.matches("x-forwarded-for:").count(), 1);
+        assert!(text.contains("x-forwarded-for: 192.0.2.10"));
+        assert!(!text.contains("203.0.113.9"));
+        assert!(!text.contains("198.51.100.1"));
     }
 
     #[test]
@@ -3081,8 +3093,10 @@ mod tests {
             Some("git.worldtree.network")
         );
 
-        // handle_connection injects proto after Host is parsed (TLS → https).
+        // handle_connection stamps both after Host is parsed. Peer here is the
+        // address handle_connection would pass as peer.ip().
         let header_buf = set_or_replace_header(&header_buf, "X-Forwarded-Proto", "https");
+        let header_buf = set_or_replace_header(&header_buf, "X-Forwarded-For", "192.0.2.10");
 
         let backend_stream = dial_local(backend_addr, Duration::from_secs(2))
             .await
@@ -3106,9 +3120,15 @@ mod tests {
             "TLS terminator must tell the backend the client used https, got: {:?}",
             got_str
         );
-        assert!(!got_str.to_ascii_lowercase().contains("x-forwarded-for"));
-        assert!(!got_str.to_ascii_lowercase().contains("x-forwarded-host"));
-        assert!(!got_str.to_ascii_lowercase().contains("x-real-ip"));
+        let got_lower = got_str.to_ascii_lowercase();
+        assert_eq!(got_lower.matches("x-forwarded-for:").count(), 1);
+        assert!(
+            got_lower.contains("x-forwarded-for: 192.0.2.10"),
+            "gateway must replace X-Forwarded-For with the peer, got: {:?}",
+            got_str
+        );
+        assert!(!got_lower.contains("x-forwarded-host"));
+        assert!(!got_lower.contains("x-real-ip"));
     }
 
     /// Spec AC 4: fallthrough="none" request for an unknown subdomain yields
