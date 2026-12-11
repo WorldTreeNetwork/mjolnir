@@ -1,0 +1,30 @@
+{
+  "decision": {
+    "choice": "read-again",
+    "reason": "lead",
+    "lead": 0.9199999999999999,
+    "confidence": 0.92,
+    "probabilities": {
+      "roll-forward": 0.04,
+      "read-again": 0.96
+    }
+  },
+  "response": {
+    "model": "jev-1.13.0",
+    "answers": {
+      "residue": {
+        "type": "choice",
+        "choice": "read-again",
+        "confidence": 0.92,
+        "probabilities": {
+          "roll-forward": 0.04,
+          "read-again": 0.96
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 542,
+      "output_tokens": 37
+    }
+  }
+}
