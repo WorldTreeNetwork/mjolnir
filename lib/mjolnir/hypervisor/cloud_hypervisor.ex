@@ -42,10 +42,7 @@ defmodule Mjolnir.Hypervisor.CloudHypervisor do
     ch_config = struct!(Config, filtered)
     payload = Config.vm_create_payload(ch_config, nil)
 
-    case Client.create_vm(socket_path, payload) do
-      :ok -> :ok
-      {:error, reason} -> {:error, reason}
-    end
+    with :ok <- validate_kernel(config, payload), do: Client.create_vm(socket_path, payload)
   end
 
   def configure_vm(socket_path, config) do
@@ -80,6 +77,20 @@ defmodule Mjolnir.Hypervisor.CloudHypervisor do
         {:error, reason}
     end
   end
+
+  defp validate_kernel(%{guest_kind: :bun_microkernel, kernel_sha256: sha} = config, payload)
+       when is_binary(sha) do
+    script = Application.app_dir(:mjolnir, "priv/bun_kernel_check.py")
+    root = Path.dirname(Mjolnir.BunMicrokernel.Catalog.base_dir())
+    args = ["-I", "-B", script, root, config.guest_pin, sha, Jason.encode!(payload)]
+
+    case System.cmd("python3", args, stderr_to_stdout: true) do
+      {_, 0} -> :ok
+      {reason, _} -> {:error, {:invalid_kernel_pin, String.trim(reason)}}
+    end
+  end
+
+  defp validate_kernel(_, _), do: :ok
 
   @impl true
   def start_instance(socket_path) do

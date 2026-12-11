@@ -332,9 +332,11 @@ You lose the layer cache, not the model, and it upgrades in place once `Builder`
 
 A Bun service that is one bundled entry file can run on the `bun-microkernel` guest
 instead of a Linux service VM. That guest has no systemd, shell or full guest agent. It
-runs Mjolnir's kernel with a pmem root holding a 70 KB static `/init`, a pinned Bun, a
+runs Linux with a pmem root holding a static `/init`, a pinned Bun, a
 small boot agent and your files. It boots in a few hundred milliseconds and defaults to
-128 MB. Ask for it in `mjolnir.toml`:
+128 MB. New catalog pins ship their own minimal kernel. Format 1 pins use the host's
+configured kernel. Select the guest in `mjolnir.toml` using the same base name for
+either format.
 
 ```toml
 name = "deploy-hello"
@@ -357,6 +359,13 @@ and every `files` match out of `/app` and packs them with the pin's guest tree i
 read-only ext4 image. The release records the pin. `mj bases` lists the alias and its
 pins. Reference app and acceptance check: `bun-microkernel/examples/deploy-hello`
 (`sh test.sh deploy bun-microkernel`).
+
+Operators build a new pin with `just build-bun-microkernel`. Keep its
+`@base/<pin>.guest.json`, guest tree and host-only `@kernels/<pin>/` directory
+together when moving a pin between hosts. The metadata records the kernel SHA-256,
+the pmem command line, the allowed devices and the vCPU limit. Mjolnir checks the
+kernel bytes and the final VM configuration on each boot. The on-host validator
+requires Python 3.11 or newer.
 
 | Option | `mjolnir.toml` | `[targets.<name>]` | `mj spawn` |
 | --- | --- | --- | --- |

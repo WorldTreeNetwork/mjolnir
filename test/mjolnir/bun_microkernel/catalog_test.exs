@@ -59,7 +59,101 @@ defmodule Mjolnir.BunMicrokernel.CatalogTest do
     end
   end
 
+  test "kernel validation refuses drift in the bytes, device set, vCPUs or final command line",
+       %{root: root, base: base} do
+    pin = "bun-microkernel-test"
+    dir = Path.join([root, "@kernels", pin])
+    File.mkdir_p!(dir)
+    path = Path.join(dir, "vmlinux-min")
+    File.write!(path, "test kernel")
+    sha = :crypto.hash(:sha256, "test kernel") |> Base.encode16(case: :lower)
+
+    manifest = %{
+      "kernel" => %{"file" => "vmlinux-min", "format" => "elf-pvh", "sha256" => sha},
+      "features" => %{
+        "pmem" => %{"device" => "pmem", "group" => "root", "cmdline" => ["root=/dev/pmem0"]},
+        "entropy" => %{"device" => "rng"}
+      },
+      "max_vcpus" => 2,
+      "initcall_blacklist" => "allowed"
+    }
+
+    File.write!(
+      Path.join(base, pin <> ".guest.json"),
+      Jason.encode!(%{"format" => 2, "pin" => pin, "kernel_manifest" => manifest})
+    )
+
+    boot = %{
+      "cpus" => %{"boot_vcpus" => 2, "max_vcpus" => 2},
+      "pmem" => [%{"file" => "/image"}],
+      "payload" => %{"kernel" => path, "cmdline" => "root=/dev/pmem0"}
+    }
+
+    check = fn payload ->
+      System.cmd(
+        "python3",
+        [
+          "-I",
+          "-B",
+          Application.app_dir(:mjolnir, "priv/bun_kernel_check.py"),
+          root,
+          pin,
+          sha,
+          Jason.encode!(payload)
+        ], stderr_to_stdout: true)
+    end
+
+    assert {"", 0} = check.(boot)
+
+    for {changed, expected} <- [
+          {Map.put(boot, "fs", [%{}]), "device fs"},
+          {put_in(boot, ["cpus", "max_vcpus"], 3), "vCPU"},
+          {put_in(boot, ["payload", "cmdline"], "root=/dev/pmem0 root=/dev/vda"), "replaces"},
+          {put_in(boot, ["payload", "cmdline"], "root=/dev/pmem0 initcall_blacklist=stale"),
+           "stale"}
+        ] do
+      assert {message, 1} = check.(changed)
+      assert message =~ expected
+    end
+
+    File.write!(path, "different kernel")
+    assert {message, 1} = check.(boot)
+    assert message =~ "kernel digest"
+  end
+
   describe "resolve/3" do
+    test "format 2 derives the pmem line and kernel identity from its manifest", %{
+      root: root,
+      base: base
+    } do
+      pin = "bun-microkernel-test"
+      make_pin(base, pin, "1.4.5", "today")
+      path = Path.join(base, pin <> ".guest.json")
+      sha = String.duplicate("a", 64)
+
+      manifest = %{
+        "kernel" => %{"file" => "vmlinux-min", "format" => "elf-pvh", "sha256" => sha},
+        "cmdline" => %{"pmem" => "root=/dev/pmem0"},
+        "initcall_blacklist" => "param_sysfs_builtin_init"
+      }
+
+      guest =
+        File.read!(path)
+        |> Jason.decode!()
+        |> Map.merge(%{"format" => 2, "kernel_manifest" => manifest})
+
+      File.write!(path, Jason.encode!(guest))
+
+      assert {:ok,
+              %{
+                kernel_sha256: ^sha,
+                cmdline: "root=/dev/pmem0 initcall_blacklist=param_sysfs_builtin_init"
+              }} = Catalog.resolve(pin, nil, root)
+
+      File.write!(path, Jason.encode!(Map.delete(guest, "kernel_manifest")))
+      assert {:error, {:invalid_guest_json, ^pin, _}} = Catalog.resolve(pin, nil, root)
+    end
+
     test "alias without runtime is the alias's pin", %{root: root, base: base} do
       catalog(base)
       assert {:ok, pin} = Catalog.resolve("bun-microkernel", nil, root)

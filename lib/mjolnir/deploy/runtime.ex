@@ -192,6 +192,7 @@ defmodule Mjolnir.Deploy.Runtime do
           image_path: image.path,
           guest_pin: pin.pin,
           boot_cmdline: pin.cmdline,
+          kernel_sha256: Map.get(pin, :kernel_sha256),
           entry: Map.fetch!(guest, :entry),
           port: port,
           env_source: {:deploy, owner_id_opt, Map.fetch!(guest, :app_slug), %{}}

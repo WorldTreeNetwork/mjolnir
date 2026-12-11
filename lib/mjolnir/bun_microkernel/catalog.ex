@@ -27,6 +27,7 @@ defmodule Mjolnir.BunMicrokernel.Catalog do
           pin: String.t(),
           bun_version: String.t(),
           cmdline: String.t(),
+          kernel_sha256: String.t() | nil,
           tree: String.t(),
           guest: map()
         }
@@ -248,7 +249,7 @@ defmodule Mjolnir.BunMicrokernel.Catalog do
     tree = Path.join(dir, name)
 
     with version when is_binary(version) <- guest["bun_version"],
-         cmdline when is_binary(cmdline) <- guest["cmdline"],
+         {:ok, cmdline, digest} <- kernel_settings(guest),
          true <- File.dir?(tree) do
       {:ok,
        %{
@@ -256,6 +257,7 @@ defmodule Mjolnir.BunMicrokernel.Catalog do
          pin: name,
          bun_version: version,
          cmdline: cmdline,
+         kernel_sha256: digest,
          tree: tree,
          guest: guest
        }}
@@ -264,6 +266,29 @@ defmodule Mjolnir.BunMicrokernel.Catalog do
       _ -> {:error, {:invalid_guest_json, name, :missing_fields}}
     end
   end
+
+  defp kernel_settings(%{"format" => 2, "kernel_manifest" => manifest}) do
+    with %{
+           "kernel" => %{"file" => "vmlinux-min", "format" => "elf-pvh", "sha256" => sha},
+           "cmdline" => %{"pmem" => line},
+           "initcall_blacklist" => blacklist
+         } <- manifest,
+         true <- is_binary(line) and is_binary(blacklist) and is_binary(sha),
+         true <- Regex.match?(~r/\A[a-f0-9]{64}\z/, sha) do
+      cmdline = if blacklist == "", do: line, else: line <> " initcall_blacklist=" <> blacklist
+      {:ok, cmdline, sha}
+    else
+      _ -> :invalid
+    end
+  end
+
+  defp kernel_settings(%{"cmdline" => line} = guest) when is_binary(line) do
+    if Map.get(guest, "format", 1) == 1 and not Map.has_key?(guest, "kernel_manifest"),
+      do: {:ok, line, nil},
+      else: :invalid
+  end
+
+  defp kernel_settings(_), do: :invalid
 
   defp guest_kind(_base, %{"kind" => @kind_name}), do: {:ok, :bun_microkernel}
   defp guest_kind(_base, %{"kind" => "linux"}), do: {:ok, :linux}

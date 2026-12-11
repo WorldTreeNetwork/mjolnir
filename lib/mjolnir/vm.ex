@@ -1415,6 +1415,7 @@ defmodule Mjolnir.VM do
       image_path: cfg["image_path"],
       guest_pin: cfg["guest_pin"],
       boot_cmdline: cfg["boot_cmdline"],
+      kernel_sha256: cfg["kernel_sha256"],
       entry: cfg["entry"],
       port: cfg["port"],
       env_source: cfg["env_source"],
@@ -2752,10 +2753,21 @@ defmodule Mjolnir.VM do
       vm_id: opts.id,
       guest_kind: kind,
       kernel_path:
-        if(kind == :unikernel,
-          do: opts[:kernel],
-          else: Application.get_env(:mjolnir, :ch_kernel_path)
-        ),
+        cond do
+          kind == :unikernel ->
+            opts[:kernel]
+
+          kind == :bun_microkernel && opts[:kernel_sha256] ->
+            Path.join([
+              Path.dirname(Mjolnir.BunMicrokernel.Catalog.base_dir()),
+              "@kernels",
+              opts[:guest_pin],
+              "vmlinux-min"
+            ])
+
+          true ->
+            Application.get_env(:mjolnir, :ch_kernel_path)
+        end,
       # Unikernel: the entity key as a closure (never printed, never stored),
       # dropped once the guest is booted; the caller's extra allowed names;
       # and the guest's name, set during boot.
@@ -2791,6 +2803,7 @@ defmodule Mjolnir.VM do
       image_path: opts[:image_path],
       guest_pin: opts[:guest_pin],
       boot_cmdline: opts[:boot_cmdline],
+      kernel_sha256: opts[:kernel_sha256],
       entry: opts[:entry],
       port: opts[:port],
       env_source: opts[:env_source],
@@ -5216,6 +5229,7 @@ defmodule Mjolnir.VM do
       "image_sha256" => image_digest(c.image_path),
       "guest_pin" => c.guest_pin,
       "boot_cmdline" => c.boot_cmdline,
+      "kernel_sha256" => Map.get(c, :kernel_sha256),
       "entry" => c.entry,
       "port" => c.port,
       "env_ref" => c.env_ref,

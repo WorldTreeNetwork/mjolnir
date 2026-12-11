@@ -5,8 +5,13 @@ defmodule Mjolnir.Deploy.RuntimeGuestTest do
 
   @plan %{start_command: "bun dist/server.js", port: 3000}
   @owner "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi"
+  @kernel_sha String.duplicate("a", 64)
   @guest %{
-    pin: %{pin: "bun-microkernel-1.4.5-20261207", cmdline: "console=ttyS0 init=/init"},
+    pin: %{
+      pin: "bun-microkernel-1.4.5-20261207",
+      cmdline: "console=ttyS0 init=/init",
+      kernel_sha256: @kernel_sha
+    },
     entry: "dist/server.js",
     image: %{path: "/images/d1.ext4", digest: "d1", size: 1, entry: "dist/server.js", files: []},
     app_slug: "deploy-hello"
@@ -83,6 +88,7 @@ defmodule Mjolnir.Deploy.RuntimeGuestTest do
              kind: :bun_microkernel,
              image_path: "/images/d1.ext4",
              guest_pin: "bun-microkernel-1.4.5-20261207",
+             kernel_sha256: @kernel_sha,
              boot_cmdline: "console=ttyS0 init=/init",
              entry: "dist/server.js",
              port: 3000,

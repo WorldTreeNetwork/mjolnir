@@ -23,9 +23,9 @@ defmodule Mjolnir.BunMicrokernel.Boot do
 
   import Bitwise
 
-  alias Mjolnir.BunMicrokernel.{EnvEscrow, EnvFrame}
+  alias Mjolnir.BunMicrokernel.{Catalog, EnvEscrow, EnvFrame}
 
-  @consumed ~w(kind image_path guest_pin boot_cmdline entry port env_source memory_mb vcpus
+  @consumed ~w(kind image_path guest_pin kernel_sha256 boot_cmdline entry port env_source memory_mb vcpus
                base_image snapshot secrets secrets_mode entity_key allow space env)a
 
   @default_memory_mb 128
@@ -103,7 +103,8 @@ defmodule Mjolnir.BunMicrokernel.Boot do
         check_entry(get.(:entry))
 
       true ->
-        with {:ok, source} <- check_source(get.(:env_source), get.(:owner_id)),
+        with {:ok, digest} <- kernel_digest(get.(:guest_pin), get.(:kernel_sha256)),
+             {:ok, source} <- check_source(get.(:env_source), get.(:owner_id)),
              {:ok, stored} <- EnvEscrow.store_source(source) do
           owner = elem(source, 1)
 
@@ -114,6 +115,7 @@ defmodule Mjolnir.BunMicrokernel.Boot do
              kind: :bun_microkernel,
              image_path: Path.expand(get.(:image_path)),
              guest_pin: get.(:guest_pin),
+             kernel_sha256: digest,
              base_image: get.(:guest_pin),
              boot_cmdline: get.(:boot_cmdline),
              entry: get.(:entry),
@@ -126,6 +128,24 @@ defmodule Mjolnir.BunMicrokernel.Boot do
              secrets_mode: :none
            })}
         end
+    end
+  end
+
+  # Direct VM.spawn callers may supply only the immutable pin name. Older
+  # callers can also boot a standalone release image without a catalog entry.
+  defp kernel_digest(pin, expected) do
+    case Catalog.resolve(pin, nil) do
+      {:ok, %{pin: ^pin, kernel_sha256: digest}} when expected in [nil, digest] ->
+        {:ok, digest}
+
+      {:error, {:base_not_in_catalog, ^pin}} when is_nil(expected) ->
+        {:ok, nil}
+
+      {:error, _} = error ->
+        error
+
+      _ ->
+        {:error, :kernel_pin_mismatch}
     end
   end
 

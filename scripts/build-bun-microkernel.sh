@@ -8,10 +8,12 @@ set -euo pipefail
 #
 # Output, under <btrfs root>/@base/ (default /var/lib/mjolnir/btrfs/@base):
 #   bun-microkernel-<bun>-<YYYYMMDD>/             read-only btrfs subvolume, the guest tree
-#   bun-microkernel-<bun>-<YYYYMMDD>.guest.json   kind, versions, commit, kernel command line
+#   bun-microkernel-<bun>-<YYYYMMDD>.guest.json   kind, versions, commit, kernel manifest
 #   bun-microkernel -> <newest pin>               alias (symlink, moved atomically)
 #   bun-microkernel.guest.json -> <pin>.guest.json
 #
+# The host kernel lives in <btrfs root>/@kernels/<pin>/.
+# The host needs Python 3.11+; the builder also needs the upstream Linux build tools.
 # The tree is never booted directly: the deploy builder and `mj spawn` pack it with an
 # app into an ext4 image (Mjolnir.BunMicrokernel.Image). See ADR 0009 and
 # openspec/changes/add-bun-microkernel-guest/interfaces.md.
@@ -27,6 +29,7 @@ set -euo pipefail
 #   MJOLNIR_BTRFS_ROOT  btrfs root (default /var/lib/mjolnir/btrfs)
 #   BUN_MK_REPO         bun-microkernel git repo: a local checkout or a URL. Default: the
 #                       sibling checkout ../bun-microkernel when present, else GitHub.
+#   BUN_MK_LINUX_REPO   optional git mirror containing the pinned Linux source
 #   BUN_MK_PIN_SUFFIX   appended to every pin name built by this run, e.g. -r2
 #   BUN_CACHE_DIR       download cache (default /var/cache/mjolnir-bun-microkernel)
 #   CARGO_TARGET_DIR    honoured for the boot-agent build
@@ -38,7 +41,7 @@ set -euo pipefail
 # --- Pins (edit by hand) -----------------------------------------------------------
 
 # bun-microkernel commit: /init source and the kernel initcall_blacklist.
-BUN_MK_COMMIT="0c480a05bfff96b8bad0eb22482d00bf4d3afa97"
+BUN_MK_COMMIT="a669167087fe1d950176a054dd88e5e6b8991aef"
 
 # Bun releases, one pin per entry: "<version> <sha256 of bun-linux-x64.zip>".
 # Add a version only after it passes bun-microkernel's loop; remove it when no
@@ -48,9 +51,8 @@ BUN_RELEASES=(
     "1.4.5 94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb"
 )
 
-# Kernel command line without ip=, MJ_ENV= and BUN_APP= (the host appends those).
-# initcall_blacklist comes from scripts/defaults.sh at BUN_MK_COMMIT.
-CMDLINE_BASE="console=ttyS0 reboot=k panic=1 quiet root=/dev/pmem0 rw rootfstype=ext4 rootflags=dax init=/init"
+# Cloud Hypervisor kernel source used by the upstream minimal kernel build.
+LINUX_COMMIT="46b5aab6f24a7e31a861d66dfe9b559b310a6c2d"
 
 ALIAS="bun-microkernel"
 
@@ -135,12 +137,30 @@ else
 fi
 mkdir -p "$WORK/mk"
 [[ -z "$BUILD_USER" ]] || chown "$BUILD_USER" "$WORK/mk"
-as_builder "${MK_GIT[@]}" archive "$BUN_MK_COMMIT" guest scripts/defaults.sh | tar -x -C "$WORK/mk"
+as_builder "${MK_GIT[@]}" archive "$BUN_MK_COMMIT" guest kernel scripts | as_builder tar -x -C "$WORK/mk"
 
-BLACKLIST="$(sed -n 's/^INITCALL_BLACKLIST_DEFAULT=//p' "$WORK/mk/scripts/defaults.sh" | head -n1)"
-[[ "$BLACKLIST" =~ ^[A-Za-z0-9_,]*$ ]] || die "unexpected INITCALL_BLACKLIST_DEFAULT: $BLACKLIST"
-CMDLINE="$CMDLINE_BASE"
-[[ -z "$BLACKLIST" ]] || CMDLINE="$CMDLINE initcall_blacklist=$BLACKLIST"
+build_kernel() {
+    local src="$WORK/mk/out/kernel/linux"
+    [[ ! -f "$WORK/mk/out/kernel/vmlinux-min.features.json" ]] || return 0
+    as_builder mkdir -p "$src"
+    as_builder git -C "$src" init -q
+    as_builder git -C "$src" fetch --quiet --depth 1 "${BUN_MK_LINUX_REPO:-https://github.com/cloud-hypervisor/linux.git}" "$LINUX_COMMIT"
+    as_builder git -C "$src" checkout --quiet --detach FETCH_HEAD
+    # CH v54 always creates virtio-rng, including when vm.create omits rng.
+    cat >>"$WORK/mk/kernel/features.toml" <<'TOML'
+
+[entropy]
+note = "Cloud Hypervisor exposes a virtio RNG backed by host entropy."
+device = "rng"
+kernel = ["HW_RANDOM", "HW_RANDOM_VIRTIO"]
+TOML
+    as_builder sh "$WORK/mk/scripts/build-kernel.sh"
+    # Check the generated blacklist against this build's actual symbol map.
+    (cd "$WORK/mk" && as_builder bash -ec 'source scripts/features.sh; source scripts/defaults.sh;
+        python3 -I scripts/features.py validate --devices "serial rng pmem net vsock" \
+            --vcpus "$MAX_VCPUS" --map out/kernel/vmlinux-min.map \
+            "$CMDLINE_PMEM initcall_blacklist=$INITCALL_BLACKLIST_DEFAULT"')
+}
 
 log "building /init (musl, static)"
 as_builder musl-gcc -static -Os -s -Wall -Wextra -I "$WORK/mk/guest" -o "$WORK/init" "$WORK/mk/guest/init.c"
@@ -262,17 +282,25 @@ build_pin() {
         [[ -f "$t$f" && -x "$t$f" ]] || die "$pin: $f missing or not executable"
     done
 
-    python3 -I - "$BASE_DIR/.building-$pin.guest.json" <<PY
+    build_kernel
+    local artifacts="$WORK/mk/out/kernel"
+    local kernels="$BTRFS_ROOT/@kernels"
+    mkdir -p "$kernels"
+    # Publish host-only artifacts before guest.json makes the pin discoverable.
+    local kernel_dir="$kernels/$pin"
+    mkdir -p "$kernel_dir"
+    install -m 0444 "$artifacts/vmlinux-min" "$kernel_dir/vmlinux-min"
+    python3 -I - "$BASE_DIR/.building-$pin.guest.json" "$artifacts/vmlinux-min.features.json" <<PY
 import json, sys
 doc = {
-    "format": 1,
+    "format": 2,
     "kind": "bun-microkernel",
     "pin": "$pin",
     "bun_version": "$version",
     "bun_sha256": "$sha",
     "bun_microkernel_commit": "$BUN_MK_COMMIT",
     "agent_revision": "$AGENT_REVISION",
-    "cmdline": "$CMDLINE",
+    "kernel_manifest": json.load(open(sys.argv[2])),
     "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
 }
 with open(sys.argv[1], "w") as f:
@@ -282,9 +310,9 @@ PY
     chmod 0444 "$BASE_DIR/.building-$pin.guest.json"
 
     # The subvolume first, then guest.json: a pin is complete when its guest.json exists.
+    btrfs property set -ts "$BUILDING" ro true
     mv -T "$BUILDING" "$target"
     BUILDING=""
-    btrfs property set -ts "$target" ro true
     mv -T "$BASE_DIR/.building-$pin.guest.json" "$BASE_DIR/$pin.guest.json"
     sync -f "$BASE_DIR"
     echo "built $target ($(du -sh "$target" | cut -f1))"
@@ -298,6 +326,10 @@ for entry in "${BUN_RELEASES[@]}"; do
     pin="$ALIAS-$version-$DATE$PIN_SUFFIX"
     if [[ -e "$BASE_DIR/$pin" || -e "$BASE_DIR/$pin.guest.json" ]]; then
         if [[ -d "$BASE_DIR/$pin" && -f "$BASE_DIR/$pin.guest.json" ]]; then
+            python3 -I -c 'import json, sys; sys.exit(json.load(open(sys.argv[1])).get("format") != 2)' \
+                "$BASE_DIR/$pin.guest.json" || die "$pin has legacy metadata; use BUN_MK_PIN_SUFFIX to build a new pin"
+            [[ -f "$BTRFS_ROOT/@kernels/$pin/vmlinux-min" ]] ||
+                die "$pin lacks kernel artifacts"
             echo "pin $pin exists; not overwriting it (set BUN_MK_PIN_SUFFIX, or delete the pin by hand)"
         else
             die "$pin is incomplete (subvolume or guest.json missing); remove it by hand"
