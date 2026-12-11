@@ -642,6 +642,7 @@ defmodule Mjolnir.BunMicrokernel.Spawn do
             image_path: packed.path,
             guest_pin: pin.pin,
             boot_cmdline: pin.cmdline,
+            kernel_sha256: Map.get(pin, :kernel_sha256),
             entry: req.entry,
             port: req.port,
             memory_mb: req.memory_mb,

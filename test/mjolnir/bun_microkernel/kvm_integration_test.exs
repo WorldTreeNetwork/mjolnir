@@ -8,7 +8,9 @@ defmodule Mjolnir.BunMicrokernel.KvmIntegrationTest do
   `{digest, keys}` over its non-system env and `GET /exit` with exit 3, on
   port 3000) and `/app/fail.js` (exits 1). `MJ_BUN_TEST_CMDLINE` is the
   pin command line (defaults to bun-microkernel's). Without the image the
-  module is skipped.
+  module is skipped. Set MJ_BUN_TEST_PIN to an immutable catalog pin to
+  exercise its recorded kernel and command line. MJ_BUN_TEST_ROOT can
+  select a disposable btrfs catalog for this run.
   """
   use ExUnit.Case, async: false
 
@@ -36,8 +38,11 @@ defmodule Mjolnir.BunMicrokernel.KvmIntegrationTest do
     File.mkdir_p!(tmp)
 
     saved =
-      for k <- [:bun_env_escrow_dir, :deploy_secrets_dir, :bun_microkernel_stable_ms],
+      for k <- [:bun_env_escrow_dir, :deploy_secrets_dir, :bun_microkernel_stable_ms, :btrfs_root],
           do: {k, Application.get_env(:mjolnir, k)}
+
+    if root = System.get_env("MJ_BUN_TEST_ROOT"),
+      do: Application.put_env(:mjolnir, :btrfs_root, root)
 
     Application.put_env(:mjolnir, :bun_env_escrow_dir, Path.join(tmp, "escrow"))
     Application.put_env(:mjolnir, :deploy_secrets_dir, Path.join(tmp, "secrets"))
@@ -57,12 +62,20 @@ defmodule Mjolnir.BunMicrokernel.KvmIntegrationTest do
   end
 
   defp spawn_opts(source, extra \\ %{}) do
+    {name, line} =
+      if pin = System.get_env("MJ_BUN_TEST_PIN") do
+        {:ok, %{pin: ^pin, cmdline: line}} = Mjolnir.BunMicrokernel.Catalog.resolve(pin, nil)
+        {pin, line}
+      else
+        {"bun-microkernel-test", @cmdline}
+      end
+
     Map.merge(
       %{
         kind: :bun_microkernel,
         image_path: @image,
-        guest_pin: "bun-microkernel-test",
-        boot_cmdline: @cmdline,
+        guest_pin: name,
+        boot_cmdline: line,
         entry: "server.js",
         port: 3000,
         env_source: source
@@ -179,7 +192,20 @@ defmodule Mjolnir.BunMicrokernel.KvmIntegrationTest do
   end
 
   test "the empty environment boots", _ctx do
-    assert {:ok, vm} = VM.spawn(spawn_opts({:static, @owner, %{}}))
+    assert {:ok, vm} = VM.spawn(spawn_opts({:static, @owner, %{}}, %{vcpus: 2}))
+
+    if pin = System.get_env("MJ_BUN_TEST_PIN") do
+      {:ok, %{kernel_sha256: sha}} = Mjolnir.BunMicrokernel.Catalog.resolve(pin, nil)
+      assert is_binary(sha)
+      assert {:ok, record} = StateStore.get(vm.id)
+      assert record.spawn_config["kernel_sha256"] == sha
+
+      assert vm.config.kernel_path
+             |> File.read!()
+             |> then(&:crypto.hash(:sha256, &1))
+             |> Base.encode16(case: :lower) == sha
+    end
+
     reply = Jason.decode!(get(vm.net_config.guest_ip, "/"))
     assert reply["keys"] == ["BUN_APP", "HOME", "PATH"]
     :ok = VM.stop(vm.id)
