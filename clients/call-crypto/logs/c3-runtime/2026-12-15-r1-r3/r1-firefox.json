@@ -1,0 +1,62 @@
+{
+ "packet": "C3 R1",
+ "browser": "firefox",
+ "origin": "https://call.example.test:18443",
+ "relay": "127.0.0.1:50930",
+ "observation": "instrumented-realm",
+ "media": "synthetic (fake devices)",
+ "negatives": "test-only TLS proxy in front of the real gateway; one altered response per case",
+ "trust": {
+  "page": "normal: private CA trusted in the disposable profile; DNS mapped to 127.0.0.1",
+  "relay": "failed",
+  "attempts": [
+   {
+    "relay": "normal",
+    "pageLoaded": true,
+    "hostState": "reconnect_failed",
+    "console": [
+     {
+      "who": "host",
+      "type": "warning",
+      "text": "call: relay connect failed"
+     }
+    ]
+   },
+   {
+    "relay": "PREF",
+    "pageLoaded": true,
+    "hostState": "reconnect_failed",
+    "console": [
+     {
+      "who": "host",
+      "type": "warning",
+      "text": "call: relay connect failed"
+     }
+    ]
+   }
+  ]
+ },
+ "version": "157.0",
+ "results": [
+  {
+   "pass": "P1",
+   "name": "page trust: the staged shell loads over the gateway's TLS with the private CA as anchor",
+   "ok": true,
+   "state": "invite_needed"
+  },
+  {
+   "pass": "P1",
+   "name": "relay trust: owner connects (failed)",
+   "ok": false,
+   "attempts": [
+    "normal:reconnect_failed",
+    "PREF:reconnect_failed"
+   ]
+  }
+ ],
+ "summary": {
+  "pass": 1,
+  "fail": 1,
+  "note": 0
+ }
+}

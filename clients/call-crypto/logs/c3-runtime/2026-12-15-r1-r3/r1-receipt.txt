@@ -1,0 +1,9 @@
+gateway_sha256=393a22fe8d72d0eade7e30f91b65b004dd47f755b9fcb563153a1e0d9e0dd329
+harness_sha256=a13cb7141a36a4e9d710bf34bb39a7b131fd958702225bf812fb36de937c9d15
+page_manifest_sha256=0b70b363c9dd260036b5b88b034318cedc81b698616252025399601b76120a33
+page_build=6f148e2777fde335c73b
+playwright=1.64.1
+chromium=Chromium 158.0.8127.107 Arch Linux
+node=v26.14.0 (/usr/bin/node)
+kernel=7.3.6-arch1-2
+source=d53c86166c8d4aefd4d49a0b2d262599785e85eb dirty=0

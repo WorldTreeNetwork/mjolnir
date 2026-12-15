@@ -1,0 +1,11 @@
+rev=b2916b5086bd3479c42c117beec11dcae1db05dc
+gateway_tree=d14eac00f68692fdfe6cdfd3002f8ee59878d349
+cargo_lock=7c465016e061004daf0583f2b15fb011d887bca5
+gateway_ingress_tests_blob=3639bfb6d730be84f8946fcc8567a0a486060a7c
+release_binary_sha256=393a22fe8d72d0eade7e30f91b65b004dd47f755b9fcb563153a1e0d9e0dd329
+test_binary_bin_sha256= (mjolnir-gateway)
+test_binary_bin_sha256= (mjolnir_gateway-82cf3cc7289893ee)
+build rc=0
+test --no-run rc=0
+lib unix_ rc=0
+bin gateway_ingress rc=0
