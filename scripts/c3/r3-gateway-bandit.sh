@@ -11,7 +11,7 @@
 #   release binary and the crate's test binaries with --locked, runs the accepted crate evidence
 #   (`--lib unix_` and the `gateway_ingress` bin tests), and writes OUT/receipt.txt with every hash.
 # run (Linux, root): re-hashes the binary against the receipt; makes a private tree under /var/tmp;
-#   creates a one-day self-signed pair for call.example.test; then in a NEW mount + network
+#   creates a seven-day private CA and a leaf pair for call.example.test; then in a NEW mount + network
 #   namespace (loopback only, so the gateway's Iroh endpoint cannot reach the internet; tmpfs over
 #   /tmp so the test app's fixed /tmp/mjolnir-test paths are private) runs
 #   test/mjolnir/call_ingress_gateway_test.exs with the gateway as numeric uid/gid R3_GW_UID
@@ -114,14 +114,25 @@ chmod 0755 "$WORK"
 mkdir -m 0755 "$WORK/bin" "$WORK/tls" "$WORK/cases" "$WORK/_build" "$WORK/home"
 install -m 0755 "$OUT/mjolnir-gateway" "$WORK/bin/mjolnir-gateway"
 [ -d "$REPO/_build/test" ] && cp -a "$REPO/_build/test" "$WORK/_build/"
-timeout 30 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+# A private CA signs the leaf. Erlang's ssl rejects a lone self-signed peer (selfsigned_peer)
+# even when that certificate is the cacertfile, so the verifying client needs a real chain.
+# Seven days, not one: the gateway refuses every handshake (TLS alert access_denied) once the
+# certificate is within tls_expiry_fail_secs of expiry, and that default is 86400.
+timeout 30 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 \
+  -subj "/CN=c3-r3 test CA" -addext basicConstraints=critical,CA:TRUE \
+  -addext keyUsage=critical,keyCertSign \
+  -keyout "$WORK/tls/ca-key.pem" -out "$WORK/tls/ca.pem" 2> /dev/null
+timeout 30 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 \
+  -CA "$WORK/tls/ca.pem" -CAkey "$WORK/tls/ca-key.pem" \
   -subj /CN=call.example.test -addext subjectAltName=DNS:call.example.test \
+  -addext basicConstraints=critical,CA:FALSE \
   -keyout "$WORK/tls/key.pem" -out "$WORK/tls/cert.pem" 2> /dev/null
-# Ephemeral one-day key for a fake name, deleted at exit; readable by the gateway uid.
-chmod 0644 "$WORK/tls/key.pem" "$WORK/tls/cert.pem"
+rm -f "$WORK/tls/ca-key.pem"
+# Ephemeral key for a fake name, deleted at exit; readable by the gateway uid.
+chmod 0644 "$WORK/tls/key.pem" "$WORK/tls/cert.pem" "$WORK/tls/ca.pem"
 
 export R3_GATEWAY_BIN="$WORK/bin/mjolnir-gateway" R3_WORK="$WORK/cases" \
-  R3_CERT="$WORK/tls/cert.pem" R3_KEY="$WORK/tls/key.pem" R3_TLS_PORT=18443 R3_PLAIN_PORT=18080 \
+  R3_CERT="$WORK/tls/cert.pem" R3_KEY="$WORK/tls/key.pem" R3_CA="$WORK/tls/ca.pem" R3_TLS_PORT=18443 R3_PLAIN_PORT=18080 \
   R3_GATEWAY_PREFIX="$(command -v setpriv) --reuid=$GW_UID --regid=$GW_GID --clear-groups --" \
   R3_GW_UID="$GW_UID" R3_SOCKET_GID="$GW_GID" MIX_BUILD_ROOT="$WORK/_build" MIX_ENV=test \
   HOME="$WORK/home" REPO

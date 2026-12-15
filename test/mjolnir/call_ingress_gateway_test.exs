@@ -9,7 +9,8 @@ defmodule Mjolnir.CallIngressGatewayTest do
   # namespace so the gateway's Iroh endpoint cannot reach the internet. Environment:
   #   R3_GATEWAY_BIN   gateway binary (its sha256 is recorded by the runner)
   #   R3_WORK          temp tree (root or runner owned, not group/world writable)
-  #   R3_CERT/R3_KEY   self-signed TLS pair for call.example.test (SAN), readable by the gateway
+  #   R3_CERT/R3_KEY   TLS leaf pair for call.example.test (SAN), readable by the gateway
+  #   R3_CA            the private CA that signed it; the only trust anchor of the verifying client
   #   R3_TLS_PORT, R3_PLAIN_PORT  loopback ports for the gateway listeners
   #   R3_GATEWAY_PREFIX  optional argv prefix, e.g. "setpriv --reuid=61001 --regid=61001 --clear-groups --"
   #   R3_SOCKET_GID    gid that may connect to the ingress socket (the gateway's; default: ours)
@@ -58,6 +59,7 @@ defmodule Mjolnir.CallIngressGatewayTest do
      sgid: sgid,
      uid: String.to_integer(String.trim(uid)),
      cert: env!("R3_CERT"),
+     ca: env!("R3_CA"),
      key: env!("R3_KEY"),
      authority: "#{@host}:#{tls}"}
   end
@@ -108,7 +110,9 @@ defmodule Mjolnir.CallIngressGatewayTest do
           Path.join(dir, "home")
         ] do
       File.mkdir_p!(d)
-      File.chmod!(d, 0o755)
+      # The gateway process is a numeric uid that does not own these root-created
+      # directories. It must create STATE_DIRECTORY/acme and write under home.
+      File.chmod!(d, 0o777)
     end
 
     toml = """
@@ -177,7 +181,8 @@ defmodule Mjolnir.CallIngressGatewayTest do
         assert File.read_link!("/proc/#{child}/exe") |> Path.basename() == "mjolnir-gateway"
         [_, r, e, _, _] = Regex.run(~r/^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/m, status)
         assert {r, e} == {want, want}, "gateway runs as uid #{r}/#{e}, wanted #{want}"
-        assert Regex.run(~r/^Groups:\s*(.*)$/m, status) |> List.last() |> String.trim() == ""
+        # \s would consume the newline and capture the next field (NStgid) when Groups is empty.
+        assert Regex.run(~r/^Groups:[^\S\n]*([^\n]*)$/m, status) |> List.last() |> String.trim() == ""
     end
   end
 
@@ -222,14 +227,14 @@ defmodule Mjolnir.CallIngressGatewayTest do
 
   # ── clients ────────────────────────────────────────────────────────────────────────────────
 
-  # Verified TLS: the self-signed pair is the only trust anchor and SNI is the call host.
+  # Verified TLS: the private CA is the only trust anchor and SNI is the call host.
   defp tls!(ctx, sni \\ @host) do
     opts = [
       :binary,
       active: false,
       packet: :raw,
       verify: :verify_peer,
-      cacertfile: ~c"#{ctx.cert}",
+      cacertfile: ~c"#{ctx.ca}",
       server_name_indication: ~c"#{sni}",
       customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
     ]
