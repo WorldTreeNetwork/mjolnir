@@ -16,6 +16,12 @@ defmodule Mjolnir.CallIngressGatewayTest do
   #   R3_SOCKET_GID    gid that may connect to the ingress socket (the gateway's; default: ours)
   #   R3_PAGE_DIR      optional staged page dir (default: the unit fixture page)
   #
+  # R1 hold (scripts/c3/r1-browser-exec.sh only). When R1_HOLD_DIR is set, one more test is
+  # compiled: it starts the phase B stack, proves one verified request, writes R1_HOLD_DIR/ready
+  # and keeps the stack up until R1_HOLD_DIR/stop appears or R1_HOLD_MS passes. R1_RELAYS replaces
+  # the placeholder relay list, and R1_GATEWAY_LIMIT_S the gateway's outer `timeout`. An R3 run
+  # sets none of them, so its six tests and their limits are unchanged.
+  #
   # Phase A ("never dials"): the route points at a RECORDING unix listener that counts accepted
   # connections. A positive control proves the recorder sees a dial. Phase B: the route points at
   # the real CallIngress socket; host / body / pipeline matrix with the terminal plug deciding
@@ -81,7 +87,8 @@ defmodule Mjolnir.CallIngressGatewayTest do
 
     saved = Map.new([:call_page_dir, :call_relays], &{&1, Application.get_env(:mjolnir, &1)})
     Application.put_env(:mjolnir, :call_page_dir, page)
-    Application.put_env(:mjolnir, :call_relays, @relays)
+    relays = System.get_env("R1_RELAYS") || @relays
+    Application.put_env(:mjolnir, :call_relays, relays)
     CallPage.forget(page)
 
     on_exit(fn ->
@@ -93,7 +100,7 @@ defmodule Mjolnir.CallIngressGatewayTest do
       end)
     end)
 
-    {:ok, case_dir: case_dir, shell: String.replace(shell, "__MJOLNIR_CALL_RELAYS__", @relays)}
+    {:ok, case_dir: case_dir, shell: String.replace(shell, "__MJOLNIR_CALL_RELAYS__", relays)}
   end
 
   # ── gateway process (bounded start, bounded stop, full log kept) ────────────────────────────
@@ -149,7 +156,7 @@ defmodule Mjolnir.CallIngressGatewayTest do
     ]
 
     # Outer bound: `timeout` kills the gateway even if this BEAM dies first.
-    argv = ["-k", "5", "300"] ++ ctx.prefix ++ [ctx.bin]
+    argv = ["-k", "5", System.get_env("R1_GATEWAY_LIMIT_S") || "300"] ++ ctx.prefix ++ [ctx.bin]
 
     port =
       Port.open({:spawn_executable, System.find_executable("timeout")}, [
@@ -182,7 +189,8 @@ defmodule Mjolnir.CallIngressGatewayTest do
         [_, r, e, _, _] = Regex.run(~r/^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/m, status)
         assert {r, e} == {want, want}, "gateway runs as uid #{r}/#{e}, wanted #{want}"
         # \s would consume the newline and capture the next field (NStgid) when Groups is empty.
-        assert Regex.run(~r/^Groups:[^\S\n]*([^\n]*)$/m, status) |> List.last() |> String.trim() == ""
+        assert Regex.run(~r/^Groups:[^\S\n]*([^\n]*)$/m, status) |> List.last() |> String.trim() ==
+                 ""
     end
   end
 
@@ -469,5 +477,46 @@ defmodule Mjolnir.CallIngressGatewayTest do
     [via] = exchange(tls!(ctx), req("GET", "/call", ctx.authority), ["GET"])
     [direct] = exchange(unix!(cfg.path), req("GET", "/call", ctx.authority), ["GET"])
     assert {via.status, no_date(via), via.body} == {direct.status, no_date(direct), direct.body}
+  end
+
+  # ── R1 hold: the same stack, kept up for a browser (compiled only when R1_HOLD_DIR is set) ──
+
+  if System.get_env("R1_HOLD_DIR") do
+    @tag :gateway_hold
+    @tag timeout: 3_600_000
+    test "R1 hold: real gateway TLS → CallIngress stays up until the stop file",
+         %{shell: shell} = ctx do
+      hold = env!("R1_HOLD_DIR")
+      limit = String.to_integer(System.get_env("R1_HOLD_MS") || "1800000")
+      cfg = ingress!(ctx)
+      gateway!(ctx, cfg.path)
+
+      # Positive control before any browser: a verified client gets the staged shell.
+      assert [r] = exchange(tls!(ctx), req("GET", "/call", ctx.authority), ["GET"])
+      assert r.status == 200 and r.body == shell
+
+      File.write!(Path.join(hold, "ready"), "https://#{ctx.authority}\n")
+      stop = Path.join(hold, "stop")
+      deadline = System.monotonic_time(:millisecond) + limit
+
+      wait = fn wait ->
+        cond do
+          File.exists?(stop) ->
+            :ok
+
+          System.monotonic_time(:millisecond) >= deadline ->
+            flunk("R1 hold: no stop file in #{limit} ms")
+
+          true ->
+            Process.sleep(250) && wait.(wait)
+        end
+      end
+
+      wait.(wait)
+
+      # The stack still answers after the browser run.
+      assert [r] = exchange(tls!(ctx), req("GET", "/call", ctx.authority), ["GET"])
+      assert r.status == 200 and r.body == shell
+    end
   end
 end
