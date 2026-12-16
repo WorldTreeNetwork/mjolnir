@@ -16,7 +16,11 @@
 // Trust is reported as two fields and never folded together:
 //   page   normal: the private CA is a trust anchor in the disposable profile. DNS is mapped to
 //          127.0.0.1 (resolver rule / localDomains); that changes name resolution, not trust.
-//   relay  normal first: the harness leaf is a trusted peer in the same profile, no flags.
+//   relay  normal first, no flags. What "normal" rests on is R1_RELAY_KIND, reported as relayAnchor:
+//            leaf    the harness's self-signed leaf is a trusted peer in the same profile
+//            ca      a second run-local CA is a trust anchor; the relay serves a leaf it signed
+//            public  nothing is imported: the relay serves a chain from a public CA
+//          R1_RELAY_HOST is mapped to 127.0.0.1 the same way as the page host.
 //          Fallbacks, tried only if normal fails to connect, and labelled:
 //            chromium BYPASS = --ignore-certificate-errors-spki-list=<run key> + developer mode
 //            firefox  PREF   = network.http.http3.disable_when_third_party_roots_found=false
@@ -50,7 +54,10 @@ const PROXY_PORT = Number(new URL(ORIGIN).port) + 1;
 const PROXY = `https://${new URL(ORIGIN).hostname}:${PROXY_PORT}`;
 const pw = await import(`${need("R1_PW")}/node_modules/playwright/index.mjs`);
 const origin = new URL(ORIGIN);
-const relayPem = `${RELAY_DIR}/relay.pem`;
+const RELAY_KIND = process.env.R1_RELAY_KIND || "leaf";
+const RELAY_HOST = process.env.R1_RELAY_HOST || "localhost";
+const RELAY_ANCHOR = { leaf: "self-signed harness leaf trusted as a peer in the disposable profile", ca: "run-local relay CA trusted in the disposable profile; leaf signed by it", public: "public CA chain; nothing imported for the relay" }[RELAY_KIND] ?? (console.error(`R1: unknown R1_RELAY_KIND ${RELAY_KIND}`), process.exit(2));
+const relayPem = process.env.R1_RELAY_LEAF || `${RELAY_DIR}/relay.pem`;
 const relayAddr = fs.readFileSync(`${RELAY_DIR}/relay.txt`, "utf8").trim();
 const spki = crypto.createHash("sha256")
   .update(new crypto.X509Certificate(fs.readFileSync(relayPem)).publicKey.export({ type: "spki", format: "der" }))
@@ -161,7 +168,8 @@ function nssdb(db) {
   fs.mkdirSync(db, { recursive: true });
   certutil(db, ["-N", "--empty-password"]);
   certutil(db, ["-A", "-t", "C,,", "-n", "r1-page-ca", "-i", PAGE_CA]);
-  certutil(db, ["-A", "-t", "P,,", "-n", "r1-relay", "-i", relayPem]);
+  if (RELAY_KIND === "leaf") certutil(db, ["-A", "-t", "P,,", "-n", "r1-relay", "-i", relayPem]);
+  if (RELAY_KIND === "ca") certutil(db, ["-A", "-t", "C,,", "-n", "r1-relay-ca", "-i", need("R1_RELAY_CA")]);
 }
 
 let launches = 0;
@@ -174,14 +182,14 @@ async function launch(relayTrust, { hooks, base = ORIGIN }) {
     // Chromium reads the user NSS database; which of the two paths depends on the version.
     nssdb(`${home}/.pki/nssdb`);
     nssdb(`${home}/.local/share/pki/nssdb`);
-    const args = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", `--host-resolver-rules=MAP ${origin.hostname} 127.0.0.1, MAP localhost 127.0.0.1`];
+    const args = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", `--host-resolver-rules=MAP ${origin.hostname} 127.0.0.1, MAP ${RELAY_HOST} 127.0.0.1`];
     if (relayTrust === "BYPASS") args.push(`--ignore-certificate-errors-spki-list=${spki}`, "--webtransport-developer-mode");
     ctx = await pw.chromium.launchPersistentContext(`${home}/profile`, { executablePath: process.env.CHROMIUM_BIN || "/usr/bin/chromium", headless: true, args, permissions: ["camera", "microphone"], env: { ...process.env, HOME: home } });
   } else {
     nssdb(`${home}/profile`);
     // DNS and API prefs only, none of them trust: the call host maps to loopback; IPv6 is off
     // because Firefox may resolve `localhost` to ::1 and the relay binds 127.0.0.1 only.
-    const prefs = { "network.dns.localDomains": origin.hostname, "network.dns.disableIPv6": true, "network.webtransport.enabled": true, "network.webtransport.datagrams.enabled": true, "media.navigator.streams.fake": true, "media.navigator.permission.disabled": true, "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0 };
+    const prefs = { "network.dns.localDomains": [...new Set([origin.hostname, RELAY_HOST])].join(","), "network.dns.disableIPv6": true, "network.webtransport.enabled": true, "network.webtransport.datagrams.enabled": true, "media.navigator.streams.fake": true, "media.navigator.permission.disabled": true, "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0 };
     if (relayTrust === "PREF") prefs["network.http.http3.disable_when_third_party_roots_found"] = false;
     ctx = await pw.firefox.launchPersistentContext(`${home}/profile`, { headless: true, firefoxUserPrefs: prefs, env: { ...process.env, HOME: home } });
   }
@@ -279,7 +287,7 @@ const dom = (r) => ({ loaded: r.loaded, hostState: r.hostState ?? null, guestSta
 const hostedUrl = (h) => h.endsWith(".js") && HOSTED.find((n) => new URL(h, ORIGIN).pathname.endsWith(`/${n}`));
 const find = (list, name) => (list ?? []).filter((x) => hostedUrl(x.url) === name);
 
-const out = { packet: "C3 R1", browser: KIND, origin: ORIGIN, relay: relayAddr, observation: "instrumented-realm", media: "synthetic (fake devices)", negatives: "test-only TLS proxy in front of the real gateway; one altered response per case", trust: { page: "normal: private CA trusted in the disposable profile; DNS mapped to 127.0.0.1", relay: null, attempts: [] } };
+const out = { packet: "C3 R1", browser: KIND, origin: ORIGIN, relay: relayAddr.replace("127.0.0.1", RELAY_HOST), observation: "instrumented-realm", media: "synthetic (fake devices)", negatives: "test-only TLS proxy in front of the real gateway; one altered response per case", trust: { page: "normal: private CA trusted in the disposable profile; DNS mapped to 127.0.0.1", relay: null, relayAnchor: RELAY_ANCHOR, attempts: [] } };
 
 try {
   // ── P1: instrumented, normal relay trust first ──────────────────────────────────────────
@@ -299,7 +307,7 @@ try {
   out.trust.relay = relayTrust ?? "failed";
   const P = "P1";
   record(P, "page trust: the staged shell loads over the gateway's TLS with the private CA as anchor", r.loaded === "invite_needed", { state: r.loaded });
-  record(P, `relay trust: owner connects (${out.trust.relay})`, relayTrust !== null, { attempts: out.trust.attempts.map((a) => `${a.relay}:${a.hostState}`) });
+  record(P, `relay trust: owner connects (${out.trust.relay}; ${RELAY_KIND})`, relayTrust !== null, { attempts: out.trust.attempts.map((a) => `${a.relay}:${a.hostState}`) });
   if (relayTrust !== null && b) {
     record(P, "DOM: both parties connected and both decode the other's video", r.guestState === "connected" && r.guestSees > 10 && r.hostSees > 10, dom(r));
     record(P, "DOM: capture is live on both sides", r.hostMedia?.video === "video_live" && r.hostMedia?.audio === "audio_live" && r.guestMedia?.video === "video_live" && r.guestMedia?.audio === "audio_live", { host: r.hostMedia, guest: r.guestMedia });
@@ -344,8 +352,12 @@ try {
     record(P, "DELIVERY only (not execution): the hosted URLs the page used answer 200 text/javascript with the manifest's bytes", delivered.filter((d) => d.requested).length >= 2 && delivered.every((d) => !d.requested || (d.status === 200 && /^text\/javascript/.test(d.type ?? "") && d.sha256_matches_manifest)), { delivered });
     const notFound = b.log.responses.filter((q) => q.status >= 400).map((q) => `${q.status} ${new URL(q.url).pathname}`);
     record(P, "observation: error responses seen by the page", null, { responses: [...new Set(notFound)] });
-    const foreign = b.log.requests.filter((q) => !q.url.startsWith(`${ORIGIN}/`) && !q.url.startsWith("blob:") && !q.url.startsWith("data:"));
-    record(P, "every HTTP request went to the call origin", foreign.length === 0, { foreign: foreign.slice(0, 3).map((q) => q.url.slice(0, 80)) });
+    // Firefox reports the WebTransport session itself as a request; Chromium does not. It goes to
+    // the one policy relay and is counted apart. Query strings (the token) are never recorded.
+    const relayOrigin = `https://${relayAddr.replace("127.0.0.1", RELAY_HOST)}/`;
+    const off = b.log.requests.filter((q) => !q.url.startsWith(`${ORIGIN}/`) && !q.url.startsWith("blob:") && !q.url.startsWith("data:"));
+    const foreign = off.filter((q) => !q.url.startsWith(relayOrigin));
+    record(P, "every request went to the call origin or the policy relay", foreign.length === 0, { foreign: foreign.slice(0, 3).map((q) => q.url.split("?")[0].slice(0, 80)), relaySessions: off.length - foreign.length });
     const p1 = dom(r);
     await b.ctx.close();
 

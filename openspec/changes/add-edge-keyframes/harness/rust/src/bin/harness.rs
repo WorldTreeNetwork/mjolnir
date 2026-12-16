@@ -2,6 +2,7 @@
 //!
 //!   harness relay <priv>                         in-process moq-relay + Mjolnir WebTransport decider;
 //!                                                writes <priv>/relay.txt, verify.json, private.json (0600)
+//!                                                HARNESS_TLS_CERT + HARNESS_TLS_KEY serve a given pair
 //!   harness mint <priv> <room> <participant> <seconds> [owner-byte]
 //!                                                a token shaped as Mjolnir.Relay.Mint signs it
 //!   harness publish <url-with-jwt> <broadcast>   fMP4 on stdin -> MoQ broadcast (hang catalog)
@@ -21,6 +22,14 @@ use moq_mux::catalog::Stream as _;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn cert_pair(dir: &Path) -> (PathBuf, PathBuf) {
+    // HARNESS_TLS_CERT + HARNESS_TLS_KEY: serve a pair issued elsewhere (a run-local CA, or a
+    // public CA for a throwaway name) instead of minting one. Both or neither. With neither set
+    // the behaviour is the self-minted pair below, unchanged.
+    match (std::env::var_os("HARNESS_TLS_CERT"), std::env::var_os("HARNESS_TLS_KEY")) {
+        (Some(cert), Some(key)) => return (cert.into(), key.into()),
+        (None, None) => {}
+        _ => panic!("set both HARNESS_TLS_CERT and HARNESS_TLS_KEY, or neither"),
+    }
     let key = rcgen::KeyPair::generate().unwrap();
     let mut params = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap();
     params.subject_alt_names.push(rcgen::SanType::IpAddress(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
