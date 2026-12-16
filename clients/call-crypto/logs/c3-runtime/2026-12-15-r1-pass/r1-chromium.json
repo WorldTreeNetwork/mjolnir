@@ -1,0 +1,504 @@
+{
+ "packet": "C3 R1",
+ "browser": "chromium",
+ "origin": "https://call.example.test:18443",
+ "relay": "c3-r1-relay.vm.worldtree.network:37727",
+ "observation": "instrumented-realm",
+ "media": "synthetic (fake devices)",
+ "audioOutput": "private PipeWire null sink inside the run",
+ "negatives": "test-only TLS proxy in front of the real gateway; one altered response per case",
+ "trust": {
+  "page": "normal: private CA trusted in the disposable profile; DNS mapped to 127.0.0.1",
+  "relay": "normal",
+  "relayAnchor": "public CA chain; nothing imported for the relay",
+  "attempts": [
+   {
+    "relay": "normal",
+    "pageLoaded": true,
+    "hostState": "connected",
+    "console": [
+     {
+      "who": "host",
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)"
+     },
+     {
+      "who": "host",
+      "type": "warning",
+      "text": "You should append .hang to broadcast name \"local\" to make the catalog format explicit."
+     },
+     {
+      "who": "guest",
+      "type": "warning",
+      "text": "You should append .hang to broadcast name \"local\" to make the catalog format explicit."
+     },
+     {
+      "who": "host",
+      "type": "warning",
+      "text": "fetch error: broadcast=host-2Pfwi4QZ/_jJvoDpgeiSbWVqZpmpAww/01a27c85-078a-75a4-ae11-7473c3886560 track=OWu5-p9UEEOkZhcjUmi-kpIw0M0C4QvibcQavZoFRl9jH7ozQbAx9InAJBY group=1078466 error=not found: group 1078466"
+     },
+     {
+      "who": "host",
+      "type": "warning",
+      "text": "fetch error: broadcast=host-2Pfwi4QZ/_jJvoDpgeiSbWVqZpmpAww/01a27c85-078a-75a4-ae11-7473c3886560 track=OWu5-p9UEEOkZhcjUmi-kpIw0M0C4QvibcQavZoFRl9jH7ozQbAx9InAJBY group=1078465 error=not found: group 1078465"
+     },
+     {
+      "who": "host",
+      "type": "warning",
+      "text": "fetch error: broadcast=host-2Pfwi4QZ/_jJvoDpgeiSbWVqZpmpAww/01a27c85-078a-75a4-ae11-7473c3886560 track=OWu5-p9UEEOkZhcjUmi-kpIw0M0C4QvibcQavZoFRl9jH7ozQbAx9InAJBY group=1078464 error=not found: group 1078464"
+     },
+     {
+      "who": "guest",
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)"
+     },
+     {
+      "who": "host",
+      "type": "warning",
+      "text": "fetch error: broadcast=host-2Pfwi4QZ/_jJvoDpgeiSbWVqZpmpAww/01a27c85-078a-75a4-ae11-7473c3886560 track=OWu5-p9UEEOkZhcjUmi-kpIw0M0C4QvibcQavZoFRl9jH7ozQbAx9InAJBY group=1078463 error=not found: group 1078463"
+     }
+    ]
+   }
+  ]
+ },
+ "version": "158.0.8127.107",
+ "results": [
+  {
+   "pass": "P1",
+   "name": "page trust: the staged shell loads over the gateway's TLS with the private CA as anchor",
+   "ok": true,
+   "state": "invite_needed"
+  },
+  {
+   "pass": "P1",
+   "name": "relay trust: owner connects (normal; public)",
+   "ok": true,
+   "attempts": [
+    "normal:connected"
+   ]
+  },
+  {
+   "pass": "P1",
+   "name": "DOM: both parties connected and both decode the other's video",
+   "ok": true,
+   "loaded": "invite_needed",
+   "hostState": "connected",
+   "guestState": "connected",
+   "hostMedia": {
+    "video": "video_live",
+    "audio": "audio_live",
+    "codec": "avc1.640028"
+   },
+   "guestMedia": {
+    "video": "video_live",
+    "audio": "audio_live",
+    "codec": "avc1.640028"
+   },
+   "guestSees": 20,
+   "hostSees": 19
+  },
+  {
+   "pass": "P1",
+   "name": "DOM: capture is live on both sides",
+   "ok": true,
+   "host": {
+    "video": "video_live",
+    "audio": "audio_live",
+    "codec": "avc1.640028"
+   },
+   "guest": {
+    "video": "video_live",
+    "audio": "audio_live",
+    "codec": "avc1.640028"
+   }
+  },
+  {
+   "pass": "P1",
+   "name": "host: addModule(capture-worklet.js) resolved (module fetched and evaluated)",
+   "ok": true,
+   "calls": [
+    "resolved"
+   ]
+  },
+  {
+   "pass": "P1",
+   "name": "host: AudioWorkletNode(\"capture\") constructed (registerProcessor ran)",
+   "ok": true,
+   "nodes": 1,
+   "errors": []
+  },
+  {
+   "pass": "P1",
+   "name": "host: \"capture\" processor posted from process() (audio thread ran it)",
+   "ok": true,
+   "messages": [
+    611
+   ]
+  },
+  {
+   "pass": "P1",
+   "name": "host: addModule(render-worklet.js) resolved (module fetched and evaluated)",
+   "ok": true,
+   "calls": [
+    "resolved"
+   ]
+  },
+  {
+   "pass": "P1",
+   "name": "host: AudioWorkletNode(\"render\") constructed (registerProcessor ran)",
+   "ok": true,
+   "nodes": 1,
+   "errors": []
+  },
+  {
+   "pass": "P1",
+   "name": "host: \"render\" processor posted from process() (audio thread ran it)",
+   "ok": true,
+   "messages": [
+    76
+   ]
+  },
+  {
+   "pass": "P1",
+   "name": "host: capture worker not constructed by this engine",
+   "ok": null,
+   "otherWorkers": []
+  },
+  {
+   "pass": "P1",
+   "name": "host: no worker from a non-hosted URL",
+   "ok": true,
+   "other": []
+  },
+  {
+   "pass": "P1",
+   "name": "host: zero CSP violations",
+   "ok": true,
+   "csp": []
+  },
+  {
+   "pass": "P1",
+   "name": "host: engine (CDP WebAudio) saw AudioWorklet nodes",
+   "ok": true,
+   "nodes": {
+    "host:AudioDestination": 2,
+    "host:MediaStreamAudioSource": 1,
+    "host:AudioWorklet": 2,
+    "host:Gain": 1
+   }
+  },
+  {
+   "pass": "P1",
+   "name": "guest: addModule(capture-worklet.js) resolved (module fetched and evaluated)",
+   "ok": true,
+   "calls": [
+    "resolved"
+   ]
+  },
+  {
+   "pass": "P1",
+   "name": "guest: AudioWorkletNode(\"capture\") constructed (registerProcessor ran)",
+   "ok": true,
+   "nodes": 1,
+   "errors": []
+  },
+  {
+   "pass": "P1",
+   "name": "guest: \"capture\" processor posted from process() (audio thread ran it)",
+   "ok": true,
+   "messages": [
+    412
+   ]
+  },
+  {
+   "pass": "P1",
+   "name": "guest: addModule(render-worklet.js) resolved (module fetched and evaluated)",
+   "ok": true,
+   "calls": [
+    "resolved"
+   ]
+  },
+  {
+   "pass": "P1",
+   "name": "guest: AudioWorkletNode(\"render\") constructed (registerProcessor ran)",
+   "ok": true,
+   "nodes": 1,
+   "errors": []
+  },
+  {
+   "pass": "P1",
+   "name": "guest: \"render\" processor posted from process() (audio thread ran it)",
+   "ok": true,
+   "messages": [
+    72
+   ]
+  },
+  {
+   "pass": "P1",
+   "name": "guest: capture worker not constructed by this engine",
+   "ok": null,
+   "otherWorkers": []
+  },
+  {
+   "pass": "P1",
+   "name": "guest: no worker from a non-hosted URL",
+   "ok": true,
+   "other": []
+  },
+  {
+   "pass": "P1",
+   "name": "guest: zero CSP violations",
+   "ok": true,
+   "csp": []
+  },
+  {
+   "pass": "P1",
+   "name": "guest: engine (CDP WebAudio) saw AudioWorklet nodes",
+   "ok": true,
+   "nodes": {
+    "guest:AudioDestination": 2,
+    "guest:MediaStreamAudioSource": 1,
+    "guest:AudioWorklet": 2,
+    "guest:Gain": 1
+   }
+  },
+  {
+   "pass": "P1",
+   "name": "no CSP message on any console",
+   "ok": true,
+   "sample": []
+  },
+  {
+   "pass": "P1",
+   "name": "engine (CDP Audits) filed no CSP issue",
+   "ok": true,
+   "issues": []
+  },
+  {
+   "pass": "P1",
+   "name": "DELIVERY only (not execution): the hosted URLs the page used answer 200 text/javascript with the manifest's bytes",
+   "ok": true,
+   "delivered": [
+    {
+     "name": "capture-worker.js",
+     "requested": false
+    },
+    {
+     "name": "capture-worklet.js",
+     "requested": true,
+     "path": "/call/assets/6f148e2777fde335c73b/capture-worklet.js",
+     "status": 200,
+     "type": "text/javascript; charset=utf-8",
+     "sha256_matches_manifest": true
+    },
+    {
+     "name": "render-worklet.js",
+     "requested": true,
+     "path": "/call/assets/6f148e2777fde335c73b/render-worklet.js",
+     "status": 200,
+     "type": "text/javascript; charset=utf-8",
+     "sha256_matches_manifest": true
+    }
+   ]
+  },
+  {
+   "pass": "P1",
+   "name": "observation: error responses seen by the page",
+   "ok": null,
+   "responses": []
+  },
+  {
+   "pass": "P1",
+   "name": "every request went to the call origin or the policy relay",
+   "ok": true,
+   "foreign": [],
+   "relaySessions": 0
+  },
+  {
+   "pass": "P2",
+   "name": "uninstrumented control: the hook object is absent",
+   "ok": true
+  },
+  {
+   "pass": "P2",
+   "name": "uninstrumented DOM contract agrees with the instrumented pass",
+   "ok": true,
+   "instrumented": {
+    "loaded": "invite_needed",
+    "hostState": "connected",
+    "guestState": "connected",
+    "hostMedia": {
+     "video": "video_live",
+     "audio": "audio_live",
+     "codec": "avc1.640028"
+    },
+    "guestMedia": {
+     "video": "video_live",
+     "audio": "audio_live",
+     "codec": "avc1.640028"
+    },
+    "guestSees": 20,
+    "hostSees": 19
+   },
+   "uninstrumented": {
+    "loaded": "invite_needed",
+    "hostState": "connected",
+    "guestState": "connected",
+    "hostMedia": {
+     "video": "video_live",
+     "audio": "audio_live",
+     "codec": "avc1.640028"
+    },
+    "guestMedia": {
+     "video": "video_live",
+     "audio": "audio_live",
+     "codec": "avc1.640028"
+    },
+    "guestSees": 20,
+    "hostSees": 19
+   }
+  },
+  {
+   "pass": "N:control",
+   "name": "positive control: through the unaltered proxy the call and both worklets behave as on the direct path",
+   "ok": true,
+   "dom": {
+    "loaded": "invite_needed",
+    "hostState": "connected",
+    "guestState": "connected",
+    "hostMedia": {
+     "video": "video_live",
+     "audio": "audio_live",
+     "codec": "avc1.640028"
+    },
+    "guestMedia": {
+     "video": "video_live",
+     "audio": "audio_live",
+     "codec": "avc1.640028"
+    },
+    "guestSees": 20,
+    "hostSees": 20
+   },
+   "nodes": "capture,render",
+   "proxied": 12
+  },
+  {
+   "pass": "N:capture-worker.js:404",
+   "name": "not exercised: this engine never requested the file",
+   "ok": null,
+   "dom": {
+    "loaded": "invite_needed",
+    "hostState": "connected",
+    "guestState": null,
+    "hostMedia": {
+     "video": "video_live",
+     "audio": "audio_live",
+     "codec": "avc1.640028"
+    },
+    "guestMedia": null,
+    "guestSees": null,
+    "hostSees": null
+   }
+  },
+  {
+   "pass": "N:capture-worker.js:wrong-type",
+   "name": "not exercised: this engine never requested the file",
+   "ok": null,
+   "dom": {
+    "loaded": "invite_needed",
+    "hostState": "connected",
+    "guestState": null,
+    "hostMedia": {
+     "video": "video_live",
+     "audio": "audio_live",
+     "codec": "avc1.640028"
+    },
+    "guestMedia": null,
+    "guestSees": null,
+    "hostSees": null
+   }
+  },
+  {
+   "pass": "N:capture-worklet.js:404",
+   "name": "addModule rejects; no \"capture\" node is constructed; no other URL is tried",
+   "ok": true,
+   "hits": 1,
+   "tried": [],
+   "calls": [
+    "rejected (AbortError: Failed to load worklet module script: https://call.example.test:1844)"
+   ],
+   "nodes": 0,
+   "audio": "audio_idle",
+   "state": "connected"
+  },
+  {
+   "pass": "N:capture-worklet.js:wrong-type",
+   "name": "addModule rejects; no \"capture\" node is constructed; no other URL is tried",
+   "ok": true,
+   "hits": 1,
+   "tried": [],
+   "calls": [
+    "rejected (AbortError: Failed to load worklet module script: https://call.example.test:1844)"
+   ],
+   "nodes": 0,
+   "audio": "audio_idle",
+   "state": "connected"
+  },
+  {
+   "pass": "N:render-worklet.js:404",
+   "name": "addModule rejects; no \"render\" node is constructed; no other URL is tried",
+   "ok": true,
+   "hits": 2,
+   "tried": [],
+   "calls": [
+    "rejected (AbortError: Failed to load worklet module script: https://call.example.test:1844)"
+   ],
+   "nodes": 0,
+   "audio": "audio_live",
+   "state": "connected"
+  },
+  {
+   "pass": "N:render-worklet.js:wrong-type",
+   "name": "addModule rejects; no \"render\" node is constructed; no other URL is tried",
+   "ok": true,
+   "hits": 1,
+   "tried": [],
+   "calls": [
+    "rejected (AbortError: Failed to load worklet module script: https://call.example.test:1844)"
+   ],
+   "nodes": 0,
+   "audio": "audio_live",
+   "state": "connected"
+  },
+  {
+   "pass": "N:csp:worker-src-none",
+   "name": "not exercised: this engine constructs no worker (AudioWorklet modules are governed by script-src)",
+   "ok": null,
+   "video": "video_live",
+   "audio": "audio_live"
+  },
+  {
+   "pass": "N:csp:script-src-excludes-worklets",
+   "name": "addModule rejects and the worklet module is never requested from the server",
+   "ok": true,
+   "calls": [
+    "rejected (AbortError: Failed to load worklet module script: https://call.example.test:1844)"
+   ],
+   "requestsForModule": 0,
+   "audio": "audio_idle"
+  },
+  {
+   "pass": "N:csp:script-src-excludes-worklets",
+   "name": "observation: this engine reports the refusal nowhere (no violation event, console message or CDP Audits issue)",
+   "ok": null,
+   "violationEvents": [],
+   "console": [],
+   "engineIssues": []
+  }
+ ],
+ "summary": {
+  "pass": 34,
+  "fail": 0,
+  "note": 7
+ }
+}

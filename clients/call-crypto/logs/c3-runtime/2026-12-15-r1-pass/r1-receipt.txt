@@ -1,0 +1,13 @@
+gateway_sha256=393a22fe8d72d0eade7e30f91b65b004dd47f755b9fcb563153a1e0d9e0dd329
+harness_sha256=b6fcba5d180fdd98ce3975750e8c1dfe6b9a40a5a1b42df7168a8f5ccd63d5d5 (PATCHED: serves a given TLS pair; not the accepted C2 bytes)
+relay_kind=public relay_host=c3-r1-relay.vm.worldtree.network
+audio_output=null-sink (private 1.6.12, null sink only)
+relay_leaf_issuer=C=US, O=Let's Encrypt, CN=YE1
+relay_leaf_not_after=Mar 15 23:53:35 2027 GMT
+page_manifest_sha256=0b70b363c9dd260036b5b88b034318cedc81b698616252025399601b76120a33
+page_build=6f148e2777fde335c73b
+playwright=1.64.1
+chromium=Chromium 158.0.8127.107 Arch Linux
+node=v26.14.0 (/usr/bin/node)
+kernel=7.3.6-arch1-2
+source=f043050cfe6afe9a95a40092b6c7f76af0e5a796 dirty=0
