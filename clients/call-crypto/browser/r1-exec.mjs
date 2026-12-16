@@ -195,7 +195,7 @@ async function launch(relayTrust, { hooks, base = ORIGIN }) {
   }
   version = ctx.browser()?.version() ?? version;
   if (hooks) await ctx.addInitScript(HOOKS);
-  const log = { requests: [], responses: [], console: [], audioNodes: {} };
+  const log = { requests: [], responses: [], console: [], audioNodes: {}, cspIssues: [] };
   const open = async (who) => {
     const page = await ctx.newPage();
     page.on("request", (r) => log.requests.push({ who, url: r.url(), type: r.resourceType() }));
@@ -207,6 +207,10 @@ async function launch(relayTrust, { hooks, base = ORIGIN }) {
       const cdp = await ctx.newCDPSession(page);
       cdp.on("WebAudio.audioNodeCreated", (e) => { const k = `${who}:${e.node.nodeType}`; log.audioNodes[k] = (log.audioNodes[k] || 0) + 1; });
       await cdp.send("WebAudio.enable");
+      // Engine-side policy reports. Chromium raises no securitypolicyviolation event in the page and
+      // prints nothing to its console when a worklet module is refused; it files an Audits issue.
+      cdp.on("Audits.issueAdded", (e) => { const d = e.issue?.details?.contentSecurityPolicyIssueDetails; if (d) log.cspIssues.push({ who, directive: d.violatedDirective, blocked: (d.blockedURL ?? "").split("?")[0], kind: d.contentSecurityPolicyViolationType }); });
+      await cdp.send("Audits.enable");
     }
     return page;
   };
@@ -287,7 +291,7 @@ const dom = (r) => ({ loaded: r.loaded, hostState: r.hostState ?? null, guestSta
 const hostedUrl = (h) => h.endsWith(".js") && HOSTED.find((n) => new URL(h, ORIGIN).pathname.endsWith(`/${n}`));
 const find = (list, name) => (list ?? []).filter((x) => hostedUrl(x.url) === name);
 
-const out = { packet: "C3 R1", browser: KIND, origin: ORIGIN, relay: relayAddr.replace("127.0.0.1", RELAY_HOST), observation: "instrumented-realm", media: "synthetic (fake devices)", negatives: "test-only TLS proxy in front of the real gateway; one altered response per case", trust: { page: "normal: private CA trusted in the disposable profile; DNS mapped to 127.0.0.1", relay: null, relayAnchor: RELAY_ANCHOR, attempts: [] } };
+const out = { packet: "C3 R1", browser: KIND, origin: ORIGIN, relay: relayAddr.replace("127.0.0.1", RELAY_HOST), observation: "instrumented-realm", media: "synthetic (fake devices)", audioOutput: process.env.R1_AUDIO === "null-sink" ? "private PipeWire null sink inside the run" : "none reachable", negatives: "test-only TLS proxy in front of the real gateway; one altered response per case", trust: { page: "normal: private CA trusted in the disposable profile; DNS mapped to 127.0.0.1", relay: null, relayAnchor: RELAY_ANCHOR, attempts: [] } };
 
 try {
   // ── P1: instrumented, normal relay trust first ──────────────────────────────────────────
@@ -339,6 +343,9 @@ try {
     }
     const cspConsole = b.log.console.filter((c) => /content security policy|csp/i.test(c.text));
     record(P, "no CSP message on any console", cspConsole.length === 0, { sample: cspConsole.slice(0, 3) });
+    // The page-side signals above are blind to a refused worklet module in Chromium (see the
+    // script-src negative), so the engine's own issue list is the check that covers worklets there.
+    if (KIND === "chromium") record(P, "engine (CDP Audits) filed no CSP issue", b.log.cspIssues.length === 0, { issues: b.log.cspIssues.slice(0, 4) });
     // DELIVERY, from node with verified TLS, for the URLs the page itself asked for. Not execution.
     const hooked = await readHooks(r.host);
     const urls = Object.fromEntries(HOSTED.map((n) => [n, [...(hooked?.addModule ?? []), ...(hooked?.workers ?? [])].find((x) => hostedUrl(x.url) === n)?.url ?? null]));
@@ -454,8 +461,17 @@ try {
       const mods = find(h?.addModule, "capture-worklet.js");
       const viol = (h?.csp ?? []).filter((c) => /script-src/.test(c.directive));
       const cons = nb.log.console.filter((c) => /content security policy|script-src/i.test(c.text)).map((c) => c.text.slice(0, 160));
+      const issues = nb.log.cspIssues.filter((c) => /script-src/.test(c.directive) && hostedUrl(c.blocked) === "capture-worklet.js");
       if (px.hits() === 0 || !had || nr.loaded !== "invite_needed") record(N, "not exercised: the shell was not altered, or the page did not start under the narrowed policy", null, { hits: px.hits(), had, loaded: nr.loaded });
-      else record(N, "the refusal is reported (violation event or console) and addModule rejects", viol.length + cons.length >= 1 && mods.length > 0 && mods.every((m) => m.state === "rejected"), { violationEvents: viol.slice(0, 3), console: cons.slice(0, 2), calls: mods.map((m) => `${m.state}${m.error ? ` (${m.error.slice(0, 80)})` : ""}`), audio: nr.hostMedia?.audio ?? null });
+      else {
+        // Refusal = the promise rejects AND the module never reaches the network: the proxy, which
+        // sees every request of this run, has none for the file (the control case has one).
+        const fetched = px.seen.filter((u) => hostedUrl(u) === "capture-worklet.js");
+        record(N, "addModule rejects and the worklet module is never requested from the server", mods.length > 0 && mods.every((m) => m.state === "rejected") && fetched.length === 0, { calls: mods.map((m) => `${m.state}${m.error ? ` (${m.error.slice(0, 80)})` : ""}`), requestsForModule: fetched.length, audio: nr.hostMedia?.audio ?? null });
+        // Whether the engine also REPORTS the refusal is an observation, not a requirement of the packet.
+        const reported = viol.length + cons.length + issues.length >= 1;
+        record(N, reported ? "observation: the refusal is reported" : "observation: this engine reports the refusal nowhere (no violation event, console message or CDP Audits issue)", null, { violationEvents: viol.slice(0, 3), console: cons.slice(0, 2), engineIssues: issues.slice(0, 2) });
+      }
       await nb.ctx.close();
       await px.close();
     }

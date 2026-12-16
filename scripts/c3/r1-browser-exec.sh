@@ -21,6 +21,12 @@
 #   Browsers never run as root. No account, service, firewall, DNS or certificate store on the
 #   host is touched: trust lives in disposable profiles inside the private tree.
 #
+# Audio output: Firefox keeps every AudioContext suspended when it reaches no audio server, so no
+#   AudioWorkletNode is ever built. The run starts a private PipeWire (with wireplumber and
+#   pipewire-pulse) as the invoking user in its own XDG_RUNTIME_DIR inside the private tree. Its
+#   hardware monitors are disabled and its only device is a null sink; the host's audio session
+#   is not contacted. Both browsers get it. R1_AUDIO=none skips it.
+#
 # Relay certificate, R1_RELAY_KIND:
 #   leaf    (default) the accepted C2 harness mints its own self-signed leaf for localhost.
 #   ca      a second run-local CA signs a leaf for relay.example.test; the CA is a trust anchor in
@@ -62,6 +68,12 @@ PW="${R1_PW:?R1_PW (dir with node_modules/playwright) required}"
 BROWSERS="${R1_BROWSERS:-chromium firefox}"
 # A real node binary: a version-manager shim may try to download inside the offline namespace.
 NODE="${R1_NODE:-$(command -v node)}"
+AUDIO="${R1_AUDIO:-null-sink}"
+case "$AUDIO" in
+  null-sink) for t in pipewire wireplumber pipewire-pulse pw-cli; do command -v "$t" > /dev/null || { echo "missing tool: $t (or set R1_AUDIO=none)"; exit 2; }; done ;;
+  none) ;;
+  *) echo "unknown R1_AUDIO $AUDIO"; exit 2 ;;
+esac
 RELAY_KIND="${R1_RELAY_KIND:-leaf}"
 case "$RELAY_KIND" in
   leaf) RELAY_HOST=localhost ;;
@@ -153,6 +165,7 @@ if [ -f "$WORK/tls/relay-key.pem" ]; then chgrp "$RUN_GID" "$WORK/tls/relay-key.
   echo "gateway_sha256=$want"
   echo "harness_sha256=$HARNESS_SHA$([ "$HARNESS_SHA" = "$ACCEPTED_HARNESS" ] && echo " (accepted C2 bytes)" || echo " (PATCHED: serves a given TLS pair; not the accepted C2 bytes)")"
   echo "relay_kind=$RELAY_KIND relay_host=$RELAY_HOST"
+  echo "audio_output=$AUDIO$([ "$AUDIO" = null-sink ] && echo " (private $(pipewire --version | sed -n 's/^Compiled with libpipewire //p'), null sink only)")"
   if [ -f "$WORK/tls/relay-cert.pem" ]; then
     echo "relay_leaf_issuer=$(openssl x509 -in "$WORK/tls/relay-cert.pem" -noout -issuer | sed 's/^issuer=//')"
     echo "relay_leaf_not_after=$(openssl x509 -in "$WORK/tls/relay-cert.pem" -noout -enddate | sed 's/^notAfter=//')"
@@ -172,7 +185,7 @@ export R3_GATEWAY_BIN="$WORK/bin/mjolnir-gateway" R3_WORK="$WORK/cases" \
   R3_GATEWAY_PREFIX="$(command -v setpriv) --reuid=$GW_UID --regid=$GW_GID --clear-groups --" \
   R3_GW_UID="$GW_UID" R3_SOCKET_GID="$GW_GID" MIX_BUILD_ROOT="$WORK/_build" MIX_ENV=test \
   R1_HOLD_DIR="$WORK/hold" R1_HOLD_MS=2700000 R1_GATEWAY_LIMIT_S=3000 \
-  HOME="$WORK/home" REPO WORK RUN_UID RUN_GID BROWSERS PW NODE RELAY_KIND RELAY_HOST
+  HOME="$WORK/home" REPO WORK RUN_UID RUN_GID BROWSERS PW NODE RELAY_KIND RELAY_HOST AUDIO
 
 cat > "$WORK/inner.sh" << 'INNER'
 set -euo pipefail
@@ -185,6 +198,46 @@ U="$WORK/u"
 asuser() { setpriv --reuid="$RUN_UID" --regid="$RUN_GID" --init-groups -- env HOME="$U/home" "$@"; }
 asuser mkdir -p "$U/home" "$U/relay" "$U/profiles"
 
+xdg=()
+audio_pids=()
+trap 'for p in "${audio_pids[@]}"; do kill "$p" 2> /dev/null || true; done' EXIT
+if [ "$AUDIO" = null-sink ]; then
+  A="$U/audio"
+  asuser mkdir -p -m 0700 "$A" "$A/xdg" "$A/home/.config/wireplumber/wireplumber.conf.d"
+  # No hardware: the private session manager must not open the host's sound cards or Bluetooth.
+  asuser tee "$A/home/.config/wireplumber/wireplumber.conf.d/10-r1.conf" > /dev/null << 'WP'
+wireplumber.profiles = {
+  main = {
+    monitor.alsa = disabled
+    monitor.alsa-midi = disabled
+    monitor.bluez = disabled
+    monitor.bluez-midi = disabled
+    monitor.v4l2 = disabled
+    monitor.libcamera = disabled
+    hardware.audio = disabled
+    hardware.bluetooth = disabled
+    hardware.video-capture = disabled
+  }
+}
+WP
+  aenv() { setpriv --reuid="$RUN_UID" --regid="$RUN_GID" --init-groups -- env -u DBUS_SESSION_BUS_ADDRESS -u PULSE_SERVER HOME="$A/home" XDG_RUNTIME_DIR="$A/xdg" "$@"; }
+  aenv pipewire > "$A/pipewire.log" 2>&1 &
+  audio_pids+=($!)
+  for _ in $(seq 1 40); do [ -S "$A/xdg/pipewire-0" ] && break; sleep 0.25; done
+  aenv wireplumber > "$A/wireplumber.log" 2>&1 &
+  audio_pids+=($!)
+  aenv pipewire-pulse > "$A/pipewire-pulse.log" 2>&1 &
+  audio_pids+=($!)
+  for _ in $(seq 1 40); do [ -S "$A/xdg/pulse/native" ] && break; sleep 0.25; done
+  [ -S "$A/xdg/pulse/native" ] || { tail -5 "$A"/*.log; echo "private audio server not up within 10 s"; exit 5; }
+  aenv timeout 10 pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=r1-null media.class=Audio/Sink object.linger=true audio.position=[FL FR] }' > /dev/null
+  sleep 1
+  sinks="$(aenv timeout 10 pw-cli ls Node | grep -c 'media.class = "Audio/Sink"' || true)"
+  names="$(aenv timeout 10 pw-cli ls Node | sed -n 's/.*node.name = "\(.*\)"/\1/p' | tr '\n' ' ')"
+  echo "audio: private PipeWire, $sinks sink(s); nodes: $names"
+  [ "$sinks" = 1 ] || { echo "REFUSED: the private audio server has $sinks sinks, expected only the null sink"; exit 5; }
+  xdg=(XDG_RUNTIME_DIR="$A/xdg")
+fi
 relay_leaf="$U/relay/relay.pem"
 relay_env=()
 if [ "$RELAY_KIND" != leaf ]; then
@@ -218,7 +271,7 @@ rc=0
 for b in $BROWSERS; do
   echo "== $b =="
   brc=0
-  asuser PLAYWRIGHT_BROWSERS_PATH="$PW/browsers" R1_BROWSER="$b" R1_ORIGIN="$origin" \
+  asuser "${xdg[@]}" R1_AUDIO="$AUDIO" PLAYWRIGHT_BROWSERS_PATH="$PW/browsers" R1_BROWSER="$b" R1_ORIGIN="$origin" \
     R1_PAGE_CA="$R3_CA" R1_RELAY_DIR="$U/relay" R1_HARNESS="$WORK/bin/harness" R1_PW="$PW" \
     R1_WORK="$U/profiles" R1_OUT="$U/r1-$b.json" R1_PAGE_CERT="$R3_CERT" R1_PAGE_KEY="$R3_KEY" \
     R1_MANIFEST="$WORK/page/manifest.json" R1_RELAY_KIND="$RELAY_KIND" R1_RELAY_HOST="$RELAY_HOST" \
