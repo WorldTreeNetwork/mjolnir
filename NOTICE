@@ -37,8 +37,9 @@ MIT crates (the usual direction). That cut is load-bearing: if protocol or
 api were AGPL, the CLI could not be MIT.
 
 The standalone verified download client crates in native/mjolnir_blob_transfer,
-native/mjolnir_blob_http, native/mjolnir_blob_sink, native/mjolnir_blob_cli and
-native/mjolnir_blob_publication are offered under MIT OR Apache-2.0. See their LICENSE-MIT and LICENSE-APACHE files.
+native/mjolnir_blob_http, native/mjolnir_blob_sink, native/mjolnir_blob_cli,
+native/mjolnir_blob_publication and native/mjolnir_blob_resolver are offered
+under MIT OR Apache-2.0. See their LICENSE-MIT and LICENSE-APACHE files.
 This exception does not cover the host door or its conformance harness.
 
 The rest of this repository — Elixir orchestrator (`lib/`), guest agent,

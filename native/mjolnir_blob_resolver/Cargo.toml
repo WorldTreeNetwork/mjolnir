@@ -1,0 +1,22 @@
+[package]
+name = "mjolnir-blob-resolver"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+publish = false
+authors = ["World Tree Network Foundation"]
+description = "Resolve a trusted blob publication and pin it for resume"
+readme = "README.md"
+
+[dependencies]
+mjolnir-blob-publication = { path = "../mjolnir_blob_publication" }
+thiserror = "2"
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
+
+[workspace]
+resolver = "2"
+members = ["."]
+
+[lints.rust]
+unsafe_code = "forbid"

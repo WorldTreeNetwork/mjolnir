@@ -74,6 +74,11 @@ impl Verifier {
         Self { namespace, policy }
     }
 
+    /// The caller-provided trust anchor.
+    pub const fn namespace(&self) -> NamespaceId {
+        self.namespace
+    }
+
     /// Accept `authority` as this namespace's authority at `now`.
     ///
     /// This does not know whether a newer one exists. Use [`check_advance`] in
