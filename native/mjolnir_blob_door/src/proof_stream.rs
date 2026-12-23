@@ -298,11 +298,7 @@ impl Body {
                 .finalize_non_root()
         };
         if actual != frame.hash {
-            tracing::warn!(
-                hash = %crate::hash_to_base58(&self.data.root),
-                group = frame.group,
-                "stored group does not match its proof"
-            );
+            tracing::warn!("stored group does not match its proof");
             return Err(ProofError::Origin);
         }
         self.sent_pairs = frame.pairs_end;
@@ -321,7 +317,7 @@ enum Fault {
     Timeout,
     Missing,
     Backend,
-    Failed(String),
+    Failed(&'static str),
 }
 
 /// Sequential reader over one origin span. A failed read resumes once, from
@@ -379,13 +375,11 @@ impl SpanReader {
                 Fault::LengthMismatch => ("length mismatch", false),
                 Fault::Missing => ("not found", false),
                 Fault::Backend => ("origin failure", true),
-                Fault::Failed(detail) => (detail.as_str(), true),
+                Fault::Failed(detail) => (*detail, true),
             };
             let retry = transient && !self.retried;
             tracing::warn!(
-                hash = %crate::hash_to_base58(&self.root),
                 kind = ?self.kind,
-                range = ?self.range,
                 retry,
                 error = detail,
                 "proof origin read failed"
@@ -412,7 +406,7 @@ impl SpanReader {
                 self.pending = self
                     .next_chunk()
                     .await?
-                    .ok_or_else(|| Fault::Failed("body truncated".into()))?;
+                    .ok_or(Fault::Failed("body truncated"))?;
             }
             let take = missing.min(self.pending.len());
             out.extend_from_slice(&self.pending[..take]);
@@ -421,7 +415,7 @@ impl SpanReader {
         }
         let last = size as u64 == self.range.end - self.range.start;
         if last && (!self.pending.is_empty() || self.next_chunk().await?.is_some()) {
-            return Err(Fault::Failed("body too long".into()));
+            return Err(Fault::Failed("body too long"));
         }
         Ok(())
     }
@@ -451,7 +445,7 @@ impl SpanReader {
                 }
             };
             while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|err| Fault::Failed(err.to_string()))?;
+                let chunk = chunk.map_err(|_| Fault::Failed("stream error"))?;
                 if !chunk.is_empty() {
                     return Ok(Some(chunk));
                 }

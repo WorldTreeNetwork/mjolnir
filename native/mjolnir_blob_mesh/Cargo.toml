@@ -24,6 +24,7 @@ tokio-util = { version = "0.7", features = ["rt"] }
 [dev-dependencies]
 blake3 = "1"
 bs58 = "0.5"
+iroh-relay = { version = "=1.4.1", default-features = false, features = ["server", "test-utils"] }
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "sync"] }
 

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{net::SocketAddr, time::Duration};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use bao_tree::{
     io::{outboard::PostOrderMemOutboard, sync::encode_ranges_validated},
@@ -9,12 +14,16 @@ use bao_tree::{
 use iroh::{
     endpoint::{presets, NetReportConfig, PortmapperConfig},
     protocol::Router,
-    Endpoint, RelayMode,
+    Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode,
 };
 use iroh_blobs::{store::mem::MemStore, BlobsProtocol};
+use iroh_relay::server::{
+    Access as Admission, AccessControl, ClientRequest, ConnectionId, RelayConfig as RelayServer,
+    Server, ServerConfig,
+};
 use mjolnir_blob_mesh::{
-    Access, CancellationToken, Error, Interval, Limits, Location, Network, Pin, ProviderConfig,
-    Session,
+    Access, ApprovedRelay, CancellationToken, Error, Interval, Limits, Location, Network, Pin,
+    ProviderConfig, Session,
 };
 use mjolnir_blob_sink::{Options, SparseSink};
 use mjolnir_blob_transfer::{BudgetError, GROUP};
@@ -435,6 +444,34 @@ fn a_release_bound_session_never_falls_back_to_another_policy() {
             release,
         },
     };
+    let raw_iroh = |location| ProviderConfig {
+        id: 2,
+        domain: "test-2".into(),
+        location,
+    };
+    let peer = iroh::SecretKey::generate().public();
+    for location in [
+        Location::Iroh {
+            peer,
+            advertised: "127.0.0.1:1".parse().unwrap(),
+        },
+        Location::IrohRelay {
+            peer,
+            relay: "http://127.0.0.1:1".into(),
+        },
+    ] {
+        assert!(matches!(
+            Session::with_relays(
+                Access::Public,
+                pin,
+                Network::Loopback,
+                Limits::default(),
+                vec![approve("http://127.0.0.1:1")],
+                vec![provider(1, Some([1; 32])), raw_iroh(location)]
+            ),
+            Err(Error::Directory)
+        ));
+    }
     for second in [None, Some([2; 32])] {
         assert!(matches!(
             Session::new(
@@ -500,4 +537,478 @@ async fn direct_private_interface_requires_opt_in() {
     assert_eq!(std::fs::read(dest).unwrap(), data);
     assert_eq!(session.reserved(), 0);
     router.shutdown().await.unwrap();
+}
+
+const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+fn approve(url: &str) -> ApprovedRelay {
+    ApprovedRelay {
+        url: url.into(),
+        ip: LOCALHOST,
+    }
+}
+
+/// Records every relay connection and admits `only`, or everyone.
+#[derive(Debug, Clone, Default)]
+struct Ledger {
+    only: Option<EndpointId>,
+    seen: Arc<Mutex<HashMap<ConnectionId, (EndpointId, bool)>>>,
+}
+
+impl Ledger {
+    fn clients(&self, provider: EndpointId) -> Vec<bool> {
+        let seen = self.seen.lock().unwrap();
+        let clients = seen.values().filter(|(id, _)| *id != provider);
+        clients.map(|(_, open)| *open).collect()
+    }
+
+    async fn clients_gone(&self, provider: EndpointId) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while self.clients(provider).contains(&true) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the client left a relay connection open");
+    }
+}
+
+impl AccessControl for Ledger {
+    async fn on_connect(&self, request: &ClientRequest) -> Admission {
+        let id = request.endpoint_id();
+        let allow = self.only.is_none_or(|only| only == id);
+        let mut seen = self.seen.lock().unwrap();
+        seen.insert(request.connection_id(), (id, allow));
+        if allow {
+            Admission::Allow
+        } else {
+            Admission::Deny { reason: None }
+        }
+    }
+
+    fn on_disconnect(&self, _: EndpointId, id: ConnectionId) {
+        self.seen.lock().unwrap().get_mut(&id).unwrap().1 = false;
+    }
+}
+
+async fn relay_server(ledger: &Ledger) -> (Server, String) {
+    let mut relay = RelayServer::new((LOCALHOST, 0));
+    relay.access = Arc::new(ledger.clone());
+    let mut config = ServerConfig::default();
+    config.relay = Some(relay);
+    let server = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", server.http_addr().unwrap());
+    (server, url)
+}
+
+/// A provider that is reachable on loopback UDP as well as through `relay`.
+async fn dual_provider(relay: &str, key: iroh::SecretKey) -> Endpoint {
+    let relay = RelayConfig::new(relay.parse().unwrap(), None);
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .secret_key(key)
+        .relay_mode(RelayMode::Custom(RelayMap::from_iter([relay])))
+        .clear_address_lookup()
+        .clear_ip_transports()
+        .portmapper_config(PortmapperConfig::Disabled)
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .alpns(vec![iroh_blobs::ALPN.to_vec()])
+        .bind()
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), endpoint.online())
+        .await
+        .unwrap();
+    assert_eq!(endpoint.bound_sockets().len(), 1);
+    endpoint
+}
+
+fn relay_session(pin: Pin, relay: &str, peer: EndpointId, limits: Limits) -> Session {
+    Session::with_relays(
+        Access::Public,
+        pin,
+        Network::Loopback,
+        limits,
+        vec![approve(relay)],
+        vec![entry(
+            1,
+            Location::IrohRelay {
+                peer,
+                relay: relay.into(),
+            },
+        )],
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn relay_provider_loss_falls_back_only_to_the_configured_http_provider() {
+    let (data, pin) = fixture();
+    let ledger = Ledger::default();
+    let (server, url) = relay_server(&ledger).await;
+    let endpoint = dual_provider(&url, iroh::SecretKey::generate()).await;
+    let peer = endpoint.id();
+    let store = MemStore::new();
+    store.blobs().add_bytes(data.clone()).await.unwrap();
+    let router = Router::builder(endpoint)
+        .accept(iroh_blobs::ALPN, BlobsProtocol::new(&store, None))
+        .spawn();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut session = Session::with_relays(
+        Access::Public,
+        pin,
+        Network::Loopback,
+        limits(),
+        vec![approve(&url)],
+        vec![
+            entry(
+                1,
+                Location::IrohRelay {
+                    peer,
+                    relay: url.clone(),
+                },
+            ),
+            entry(2, http_provider(&listener)),
+        ],
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("result");
+    let cancel = CancellationToken::new();
+    let (sink, _) = SparseSink::open(&dest, pin, Options::default()).unwrap();
+    session.download(&sink, FIRST, &cancel).await.unwrap();
+    let relayed = session.charged();
+    assert!(relayed > proof(&data, FIRST).len() as u64 + 8);
+    assert_eq!(session.reserved(), 0);
+    assert_eq!(ledger.clients(peer).len(), 1);
+    ledger.clients_gone(peer).await;
+
+    // The provider stays up and reachable by UDP. Only its relay is lost.
+    server.shutdown().await.unwrap();
+    let body = proof(&data, SECOND);
+    let http = tokio::spawn(http_once(listener, pin, SECOND, body.clone()));
+    session.download(&sink, SECOND, &cancel).await.unwrap();
+    http.await.unwrap();
+    assert_eq!(session.charged(), relayed + body.len() as u64);
+    assert_eq!(session.reserved(), 0);
+    sink.publish().unwrap();
+    assert_eq!(std::fs::read(dest).unwrap(), data);
+    router.shutdown().await.unwrap();
+}
+
+/// Answer one request, holding it for `hold` or until an IP path opens.
+async fn serve_and_watch_for_ip(endpoint: Endpoint, reply: Vec<u8>, hold: Duration) -> bool {
+    let conn = endpoint.accept().await.unwrap().await.unwrap();
+    let (mut send, mut recv) = conn.accept_bi().await.unwrap();
+    recv.read_to_end(1024).await.unwrap();
+    let direct = tokio::time::timeout(hold, async {
+        while !conn.paths().iter().any(|path| path.is_ip()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .is_ok();
+    send.write_all(&reply).await.unwrap();
+    send.finish().unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(1), conn.closed()).await;
+    direct
+}
+
+#[tokio::test]
+async fn relay_route_never_upgrades_to_an_observed_ip_path() {
+    let (data, pin) = fixture();
+    let hold = Duration::from_secs(3);
+    let (_server, url) = relay_server(&Ledger::default()).await;
+    let endpoint = dual_provider(&url, iroh::SecretKey::generate()).await;
+    let mut reply = pin.len.to_le_bytes().to_vec();
+    reply.extend(proof(&data, FIRST));
+
+    // Control: a stock client given the same relay address does upgrade.
+    let provider = tokio::spawn(serve_and_watch_for_ip(
+        endpoint.clone(),
+        reply.clone(),
+        hold,
+    ));
+    let stock = dual_provider(&url, iroh::SecretKey::generate()).await;
+    let addr = EndpointAddr::new(endpoint.id()).with_relay_url(url.parse().unwrap());
+    let conn = stock.connect(addr, iroh_blobs::ALPN).await.unwrap();
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    send.write_all(b"control").await.unwrap();
+    send.finish().unwrap();
+    recv.read_to_end(1 << 20).await.unwrap();
+    conn.close(0u32.into(), b"");
+    assert!(
+        provider.await.unwrap(),
+        "the control never found an IP path"
+    );
+    stock.close().await;
+
+    let limits = Limits {
+        attempt_timeout: Duration::from_secs(10),
+        ..Limits::default()
+    };
+    let mut session = relay_session(pin, &url, endpoint.id(), limits);
+    let provider = tokio::spawn(serve_and_watch_for_ip(endpoint, reply, hold));
+    let dir = tempfile::tempdir().unwrap();
+    let (sink, _) = SparseSink::open(dir.path().join("result"), pin, Options::default()).unwrap();
+    session
+        .download(&sink, FIRST, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(!provider.await.unwrap(), "the relay route used an IP path");
+}
+
+#[tokio::test]
+async fn denied_and_redirecting_relays_fail_without_another_route() {
+    let (_, pin) = fixture();
+    let key = iroh::SecretKey::generate();
+    let peer = key.public();
+    let ledger = Ledger {
+        only: Some(peer),
+        ..Ledger::default()
+    };
+    let (_server, denying) = relay_server(&ledger).await;
+    let endpoint = dual_provider(&denying, key).await;
+    let reached = tokio::spawn(async move { endpoint.accept().await.is_some() });
+
+    let redirecting = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let redirect_url = format!("http://{}", redirecting.local_addr().unwrap());
+    let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let response = format!(
+        "HTTP/1.1 302 Found\r\nLocation: http://{}/relay\r\nContent-Length: 0\r\n\r\n",
+        target.local_addr().unwrap()
+    );
+    let (asked, was_asked) = oneshot::channel();
+    let redirects = tokio::spawn(async move {
+        let mut asked = Some(asked);
+        loop {
+            let (socket, _) = redirecting.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            socket
+                .get_mut()
+                .write_all(response.as_bytes())
+                .await
+                .unwrap();
+            if let Some(asked) = asked.take() {
+                asked.send(line).unwrap();
+            }
+        }
+    });
+
+    for url in [&denying, &redirect_url] {
+        let mut session = relay_session(pin, url, peer, limits());
+        let dir = tempfile::tempdir().unwrap();
+        let (sink, _) =
+            SparseSink::open(dir.path().join("result"), pin, Options::default()).unwrap();
+        let result = session
+            .download(&sink, FIRST, &CancellationToken::new())
+            .await;
+        assert!(matches!(result, Err(Error::Incomplete { last, .. })
+            if matches!(*last, Error::Timeout | Error::Iroh)));
+        assert_eq!(session.charged(), 0);
+        assert_eq!(session.reserved(), 0);
+        assert_eq!(
+            sink.missing(FIRST.start, FIRST.end, 1).unwrap().extents,
+            [FIRST]
+        );
+    }
+    assert!(
+        !ledger.clients(peer).is_empty(),
+        "the relay was never asked"
+    );
+    assert!(was_asked.await.unwrap().starts_with("GET /relay "));
+    let followed = tokio::time::timeout(Duration::from_millis(200), target.accept()).await;
+    assert!(followed.is_err(), "the client followed a relay redirect");
+    assert!(!reached.is_finished(), "the provider was reached directly");
+    reached.abort();
+    redirects.abort();
+}
+
+#[tokio::test]
+async fn cancelling_a_relayed_window_settles_and_leaves_the_relay() {
+    let (_, pin) = fixture();
+    let ledger = Ledger::default();
+    let (_server, url) = relay_server(&ledger).await;
+    let endpoint = dual_provider(&url, iroh::SecretKey::generate()).await;
+    let peer = endpoint.id();
+    let mut session = relay_session(pin, &url, peer, Limits::default());
+    let cancel = CancellationToken::new();
+    let dir = tempfile::tempdir().unwrap();
+    let (sink, _) = SparseSink::open(dir.path().join("result"), pin, Options::default()).unwrap();
+    let (result, frame) = tokio::join!(session.download(&sink, FIRST, &cancel), async {
+        let conn = endpoint.accept().await.unwrap().await.unwrap();
+        let (_send, mut recv) = conn.accept_bi().await.unwrap();
+        let frame = recv.read_to_end(1024).await.unwrap();
+        cancel.cancel();
+        frame.len()
+    });
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert_eq!(session.charged(), frame as u64);
+    assert_eq!(session.reserved(), 0);
+    assert_eq!(ledger.clients(peer).len(), 1);
+    ledger.clients_gone(peer).await;
+}
+
+#[test]
+fn relay_routes_need_an_exact_approval_and_one_route_per_peer() {
+    let (_, pin) = fixture();
+    let peer = iroh::SecretKey::generate().public();
+    let public: IpAddr = "192.0.2.1".parse().unwrap();
+    let direct = || Network::Direct {
+        bind: "192.0.2.2:0".parse().unwrap(),
+    };
+    let via = |id, relay: &str| {
+        entry(
+            id,
+            Location::IrohRelay {
+                peer,
+                relay: relay.into(),
+            },
+        )
+    };
+    let open = |access, network, relays: Vec<(&str, IpAddr)>, directory| {
+        let relays = relays
+            .into_iter()
+            .map(|(url, ip)| ApprovedRelay {
+                url: url.into(),
+                ip,
+            })
+            .collect();
+        Session::with_relays(access, pin, network, limits(), relays, directory).map(|_| ())
+    };
+    const LOCAL: &str = "http://127.0.0.1:7";
+    const REMOTE: &str = "https://relay.example";
+
+    let accepted = [
+        (Network::Loopback, LOCAL, LOCALHOST),
+        (Network::Loopback, "https://localhost:7", LOCALHOST),
+        (direct(), REMOTE, public),
+        (direct(), "https://192.0.2.1", public),
+    ];
+    for (network, url, ip) in accepted {
+        open(Access::Public, network, vec![(url, ip)], vec![via(1, url)]).unwrap();
+    }
+
+    // Approvals that are invalid for the network, even when nothing uses them.
+    let unused = || vec![entry(1, iroh_at("127.0.0.1:7"))];
+    let invalid = [
+        (Network::Loopback, REMOTE, public),
+        (Network::Loopback, "https://192.0.2.1", LOCALHOST),
+        (Network::Loopback, "http://localhost:7", LOCALHOST),
+        (Network::Loopback, "ws://127.0.0.1:7", LOCALHOST),
+        (Network::Loopback, "http://127.0.0.1:0", LOCALHOST),
+        (Network::Loopback, "https://[::1]", LOCALHOST),
+        (direct(), "http://192.0.2.1", public),
+        (direct(), "https://192.0.2.9", public),
+        (direct(), REMOTE, "0.0.0.0".parse().unwrap()),
+        (direct(), "https://user@relay.example", public),
+        (direct(), "https://:secret@relay.example", public),
+        (direct(), "https://relay.example/path", public),
+        (direct(), "https://relay.example/?token=x", public),
+        (direct(), "https://relay.example/#x", public),
+        (direct(), "relay.example", public),
+    ];
+    for (network, url, ip) in invalid {
+        let directory = match network {
+            Network::Loopback => unused(),
+            Network::Direct { .. } => vec![entry(1, iroh_at("192.0.2.3:7"))],
+        };
+        let result = open(Access::Public, network, vec![(url, ip)], directory);
+        assert!(matches!(result, Err(Error::Directory)), "{url} at {ip}");
+    }
+
+    let denied = |relays, directory| {
+        assert!(matches!(
+            open(Access::Public, Network::Loopback, relays, directory),
+            Err(Error::Directory)
+        ));
+    };
+    let local = || vec![(LOCAL, LOCALHOST)];
+    denied(vec![], vec![via(1, LOCAL)]);
+    denied(local(), vec![via(1, "http://127.0.0.1:8")]);
+    denied(local(), vec![via(1, "https://127.0.0.1:7")]);
+    denied(local(), vec![via(1, "not a url")]);
+    denied(vec![local()[0], local()[0]], vec![via(1, LOCAL)]);
+    let same_peer = || {
+        entry(
+            2,
+            Location::Iroh {
+                peer,
+                advertised: "127.0.0.1:7".parse().unwrap(),
+            },
+        )
+    };
+    denied(local(), vec![via(1, LOCAL), same_peer()]);
+    denied(local(), vec![same_peer(), via(1, LOCAL)]);
+    denied(local(), vec![via(1, LOCAL), via(2, LOCAL)]);
+    assert!(matches!(
+        Session::new(
+            Access::Public,
+            pin,
+            Network::Loopback,
+            limits(),
+            vec![via(1, LOCAL)]
+        ),
+        Err(Error::Directory)
+    ));
+    assert!(matches!(
+        open(
+            Access::HolderBound,
+            Network::Loopback,
+            local(),
+            vec![via(1, LOCAL)]
+        ),
+        Err(Error::HolderBound)
+    ));
+}
+
+fn iroh_at(advertised: &str) -> Location {
+    Location::Iroh {
+        peer: iroh::SecretKey::generate().public(),
+        advertised: advertised.parse().unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn one_connection_carries_multiple_windows_and_closes_promptly() {
+    let (data, pin) = fixture();
+    let peer = provider_endpoint().await;
+    let mut session = Session::new(
+        Access::Public,
+        pin,
+        Network::Loopback,
+        limits(),
+        vec![entry(1, iroh_provider(&peer))],
+    )
+    .unwrap();
+    let provider = tokio::spawn(async move {
+        let conn = peer.accept().await.unwrap().await.unwrap();
+        for span in [FIRST, SECOND] {
+            let (mut send, mut recv) = conn.accept_bi().await.unwrap();
+            recv.read_to_end(1024).await.unwrap();
+            send.write_all(&pin.len.to_le_bytes()).await.unwrap();
+            send.write_all(&proof(&data, span)).await.unwrap();
+            send.finish().unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(3), conn.closed())
+            .await
+            .expect("provider retained completed connection");
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (sink, _) = SparseSink::open(dir.path().join("object"), pin, Options::default()).unwrap();
+    session
+        .download(
+            &sink,
+            Interval {
+                start: 0,
+                end: pin.len,
+            },
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    sink.publish().unwrap();
+    provider.await.unwrap();
 }

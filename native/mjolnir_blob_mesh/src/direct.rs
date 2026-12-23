@@ -8,12 +8,8 @@ use std::{
 };
 
 use iroh::{
-    endpoint::{
-        presets,
-        transports::{CustomEndpoint, CustomSender, CustomTransport, RecvInfo, Transmit},
-        NetReportConfig, PortmapperConfig, QuicTransportConfig,
-    },
-    Endpoint, EndpointAddr, EndpointId, RelayMode, TransportAddr,
+    endpoint::transports::{CustomEndpoint, CustomSender, CustomTransport, RecvInfo, Transmit},
+    Endpoint, EndpointAddr, EndpointId, TransportAddr,
 };
 use iroh_base::CustomAddr;
 use n0_watcher::{Direct, Watchable};
@@ -115,21 +111,7 @@ pub(crate) async fn endpoint(
     peer: EndpointId,
     remote: SocketAddr,
 ) -> Result<(Endpoint, EndpointAddr), crate::Error> {
-    let endpoint = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .clear_address_lookup()
-        .clear_ip_transports()
-        .net_report_config(NetReportConfig::minimal())
-        .portmapper_config(PortmapperConfig::Disabled)
-        .transport_config(
-            QuicTransportConfig::builder()
-                .max_concurrent_bidi_streams(0u32.into())
-                .max_concurrent_uni_streams(0u32.into())
-                .datagram_receive_buffer_size(None)
-                .send_observed_address_reports(false)
-                .receive_observed_address_reports(false)
-                .build(),
-        )
+    let endpoint = crate::iroh_source::builder()
         .add_custom_transport(Arc::new(Route { bind, remote }))
         .bind()
         .await

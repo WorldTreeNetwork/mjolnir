@@ -3,25 +3,64 @@
 use std::net::SocketAddr;
 
 use bao_tree::{ChunkNum, ChunkRanges};
-use iroh::{endpoint::Connection, EndpointId};
+use iroh::{
+    endpoint::{
+        presets, Builder, Connection, NetReportConfig, PortmapperConfig, QuicTransportConfig,
+    },
+    Endpoint, EndpointId, RelayMode,
+};
 use iroh_blobs::protocol::{GetRequest, Request as BlobRequest};
 use mjolnir_blob_transfer::{
     decode_range, strip_iroh_prefix, wire_upper_bound, DecodeError, GroupSink, Reservation,
     WireBudget,
 };
 
-use crate::{direct, Error, Interval, Pin};
+use crate::{direct, relay::Relay, Error, Interval, Pin};
+
+/// The one path an attempt can use. There is no fallback between variants.
+#[derive(Debug, Clone)]
+pub(crate) enum Route {
+    Direct {
+        bind: SocketAddr,
+        remote: SocketAddr,
+    },
+    Relay(Relay),
+}
+
+/// An endpoint with no transport, lookup service, probe or inbound stream.
+/// Each route adds exactly one transport.
+pub(crate) fn builder() -> Builder {
+    Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .clear_address_lookup()
+        .clear_ip_transports()
+        .net_report_config(NetReportConfig::minimal())
+        .portmapper_config(PortmapperConfig::Disabled)
+        .transport_config(
+            QuicTransportConfig::builder()
+                .max_concurrent_bidi_streams(0u32.into())
+                .max_concurrent_uni_streams(0u32.into())
+                .datagram_receive_buffer_size(None)
+                .send_observed_address_reports(false)
+                .receive_observed_address_reports(false)
+                .build(),
+        )
+}
 
 pub(crate) struct Request {
-    pub bind: SocketAddr,
     pub peer: EndpointId,
-    pub remote: SocketAddr,
+    pub route: Route,
     pub pin: Pin,
     pub interval: Interval,
 }
 
 impl Request {
-    pub async fn fetch(&self, budget: &WireBudget, sink: &mut impl GroupSink) -> Result<(), Error> {
+    pub async fn fetch(
+        &self,
+        budget: &WireBudget,
+        sink: &mut impl GroupSink,
+        active: &mut Option<Active>,
+    ) -> Result<(), Error> {
         let Interval { start, end } = self.interval;
         let bound = wire_upper_bound(self.pin.len, start, end).map_err(|_| Error::Scope)?;
         let proof_cap = bound + 1; // one trailing byte
@@ -37,13 +76,33 @@ impl Request {
                 .map_err(Error::Budget)?,
             charged: 0,
         };
-        let (endpoint, addr) = direct::endpoint(self.bind, self.peer, self.remote).await?;
-        let conn = endpoint
-            .connect(addr, iroh_blobs::ALPN)
-            .await
-            .map_err(|_| Error::Iroh)?;
-        let conn = Close(conn);
-        let (mut send, mut recv) = conn.0.open_bi().await.map_err(|_| Error::Iroh)?;
+        // The immutable directory permits one route per peer. Never
+        // reuse a connection across peers, sessions or policy changes.
+        if active
+            .as_ref()
+            .is_some_and(|a| a.peer != self.peer || a.conn.close_reason().is_some())
+        {
+            active.take();
+        }
+        if active.is_none() {
+            let (endpoint, addr) = match &self.route {
+                Route::Direct { bind, remote } => {
+                    direct::endpoint(*bind, self.peer, *remote).await?
+                }
+                Route::Relay(relay) => relay.endpoint(self.peer).await?,
+            };
+            let conn = endpoint
+                .connect(addr, iroh_blobs::ALPN)
+                .await
+                .map_err(|_| Error::Iroh)?;
+            *active = Some(Active {
+                peer: self.peer,
+                endpoint,
+                conn,
+            });
+        }
+        let conn = &active.as_ref().ok_or(Error::Iroh)?.conn;
+        let (mut send, mut recv) = conn.open_bi().await.map_err(|_| Error::Iroh)?;
         // A failed or cancelled write can have sent part of the frame.
         meter.charged = frame.len() as u64;
         send.write_all(&frame).await.map_err(|_| Error::Iroh)?;
@@ -95,11 +154,24 @@ impl Drop for Meter<'_> {
     }
 }
 
-struct Close(Connection);
+pub(crate) struct Active {
+    peer: EndpointId,
+    endpoint: Endpoint,
+    conn: Connection,
+}
 
-impl Drop for Close {
+impl Drop for Active {
     fn drop(&mut self) {
-        self.0.close(0u32.into(), b"");
+        self.conn.close(0u32.into(), b"");
+        // A dropped download must not keep any data streams alive. Give
+        // the endpoint a short opportunity to transmit the connection close.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let endpoint = self.endpoint.clone();
+            runtime.spawn(async move {
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_secs(2), endpoint.close()).await;
+            });
+        }
     }
 }
 
@@ -111,9 +183,11 @@ mod tests {
     #[tokio::test]
     async fn outstanding_reservation_blocks_a_new_iroh_attempt() {
         let req = Request {
-            bind: "127.0.0.1:0".parse().unwrap(),
             peer: iroh::SecretKey::generate().public(),
-            remote: "127.0.0.1:9".parse().unwrap(),
+            route: Route::Direct {
+                bind: "127.0.0.1:0".parse().unwrap(),
+                remote: "127.0.0.1:9".parse().unwrap(),
+            },
             pin: Pin {
                 root: [0; 32],
                 len: GROUP,
@@ -136,7 +210,7 @@ mod tests {
             }
         }
         assert!(matches!(
-            req.fetch(&budget, &mut Reject).await,
+            req.fetch(&budget, &mut Reject, &mut None).await,
             Err(Error::Budget(BudgetError::Exhausted))
         ));
         assert_eq!(budget.charged(), 0);

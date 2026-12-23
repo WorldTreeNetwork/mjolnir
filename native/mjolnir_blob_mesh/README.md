@@ -47,13 +47,15 @@ Configure the client Iroh bind address separately from each peer's advertised
 socket and expected endpoint identity. The client bind can use port zero.
 The client publishes no service address. For Iroh, a connected UDP socket
 enforces the exact configured remote IP and port for each attempt. Iroh
-authenticates the endpoint over that route. Relay transport, address lookup,
-port mapping and optional network probes are disabled. The client exposes
+authenticates the endpoint over that route. Address lookup, port mapping and
+optional network probes are disabled. Relay transport is off unless a provider
+uses the [relay-only route](#relay-only-providers). The client exposes
 no provider handler, ticket parser, push path or mechanism for consuming
 route hints. The HTTP source uses a fixed origin, rejects redirects and can
 bind requests to a specific release ID. All providers must agree on the
-same release binding. A withdrawal stops retries. Iroh Get is only eligible
-for public hash-only sessions because it cannot carry a release ID. HTTPS uses the origin's DNS name
+same release binding. A withdrawal stops retries. Iroh Get, direct or relayed,
+is only eligible for public hash-only sessions because it cannot carry a
+release ID. HTTPS uses the origin's DNS name
 and Web PKI validation. Deployment IP egress policy for HTTPS belongs
 outside this client.
 
@@ -65,6 +67,43 @@ restriction, holder checks, limits and signed qualification gate remain
 independent. The 1 GiB object and 2 GiB cumulative limits here are defaults
 for this client.
 
+## Relay-only providers
+
+`Session::with_relays` takes a list of `ApprovedRelay` values, separate from the
+provider directory. A `Location::IrohRelay` entry names a peer and a relay URL
+that must match an approval. `Session::new` approves no relays. There is no
+default relay.
+
+- An approval is an HTTPS origin and one IP address. The client dials that
+  address and validates the certificate for the URL's host with Web PKI roots.
+  It does not query DNS for the relay. An address change needs a new approval.
+- `Network::Loopback` accepts only loopback relay addresses. Other addresses
+  need `Network::Direct`. Its `bind` applies to direct UDP, not to the relay's
+  TCP connection, whose source address the operating system selects.
+- Plain HTTP is accepted only for a literal loopback address, for fixtures.
+- URLs with credentials, a path, a query or a fragment are rejected. Relay
+  authentication tokens are not supported.
+- A peer can appear once in the directory, so a relay route cannot have a direct
+  route as its fallback. Provider fallback follows the directory as before.
+
+Iroh 1.4.1 does not treat its relay map as an allowlist. An endpoint given
+another relay URL dials it. Each attempt here therefore creates an endpoint with
+a single relay URL, a resolver that knows only that host, no IP transport and no
+address lookup. Without an IP transport the client has no socket for hole
+punching and cannot use addresses the provider or relay reports. QUIC address
+discovery, HTTPS probes, captive portal checks and proxies are off. The
+WebSocket client does not follow redirects.
+
+Do not build these endpoints with `mjolnir_protocol::relay::bind`, which
+switches to the public n0 relays when its primary is lost, or with Lightning
+Mesh's `build_endpoint`, which enables discovery and IP transports. A deployment
+can approve the same WorldTree Edge relay those use, by URL and address.
+
+The relay operator sees the provider's endpoint ID, a new client endpoint ID for
+each attempt, the client's address, and traffic timing and volume. Iroh encrypts
+the content end to end. An unreachable or refusing relay uses the full attempt
+timeout before the next provider is tried.
+
 ## Verification and qualification
 
 From this crate, run:
@@ -75,8 +114,8 @@ cargo clippy --offline --locked --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-Seven tests passed on Apple silicon macOS. The mixed-source test downloaded
-a group from the stock iroh-blobs memory-store provider, shut down that
+Fifteen tests passed on Apple silicon macOS on 2026-12-23.
+The mixed-source test downloaded a group from the stock iroh-blobs memory-store provider, shut down that
 provider, reopened the sink and requested only the final missing window
 from two HTTP fixtures. The first HTTP proof was corrupt. The second completed
 the file. The test checks the HTTP intervals, cumulative charge, released
@@ -85,6 +124,14 @@ Iroh cancellation with a live request, HTTP cancellation with a stalled
 response, an outstanding reservation, a retry blocked by the cumulative
 ceiling, and fail-closed route and holder selection. All test sockets use
 loopback.
+
+Relay tests run an iroh-relay 1.4.1 server on loopback. They cover a relayed
+download with relay loss and HTTP fallback, cancellation, a relay that refuses
+the client, a relay that answers with a redirect, a private-CA HTTPS relay with
+the wrong trust roots or pinned address, and rejected approvals. In the
+refusal and redirect tests the provider also listens on loopback UDP and is
+never contacted there. For observed routes, a stock Iroh client given the same relay address opens a direct
+path to the provider. This client stays on the relay.
 
 The resolved host dependency tree contains no AGPL license and has no
 dependency on API Proxy, BEAM or the Mjolnir service runtime. The cross-target
@@ -97,16 +144,25 @@ The server and client used separate ports on the same private IPv4
 interface. The loopback policy denied this peer. Explicit direct mode
 verified the file. Run only on an isolated network with
 `MESH_FIXTURE_IP` set to its assigned private address and
-`cargo test --locked --offline -- --include-ignored`. All nine tests passed.
+`cargo test --locked --offline -- --include-ignored`. All nine tests
+that existed then passed. The relay tests have not run on Linux.
 This checks interface binding, not cross-host routing.
 
 Network qualification still needs cross-host direct and denied-route
 measurements, live HTTPS interoperability, operation
 of the peer directory and egress controls, and memory, latency and throughput
-measurements on production-sized objects. Relay support requires a reviewed
-relay policy and a relayed acceptance run. Private authorization and the API
+measurements on production-sized objects. Before a deployment approves a relay,
+it needs a reviewed relay policy and a cross-host relayed acceptance run. Private authorization and the API
 Proxy release gate require separate evidence. The crate is unwired and
 enables no deployed listener or routing.
+
+A download reuses a successful Iroh connection for consecutive windows to
+one configured peer. Failure drops the connection before trying another
+provider. Successful failover changes the preferred provider. On drop the
+client closes QUIC and gives the endpoint up to two seconds to flush the
+close frame. The direct-route test checks two windows on one connection
+and a provider-observed close within three seconds. Delivery of a close
+frame is best effort if the runtime or network goes away.
 
 [ADR 0023]: ../../docs/decisions/0023-verified-blob-downloads.md
 [verified download contract]: ../../openspec/changes/add-verified-blob-downloads/specs/blob-store/spec.md

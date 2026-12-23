@@ -3,11 +3,12 @@
 
 mod direct;
 mod iroh_source;
+mod relay;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -18,6 +19,9 @@ use mjolnir_blob_transfer::{
     empty_root, wire_upper_bound, BudgetError, DecodeError, GroupSink, Poll, Provider, Scheduler,
     SinkReject, WireBudget, GROUP, MAX_INTERVAL,
 };
+
+use iroh_source::Route;
+use relay::Relay;
 
 pub use iroh::EndpointId;
 pub use mjolnir_blob_transfer::{Interval, Pin};
@@ -41,6 +45,15 @@ pub enum Network {
     },
 }
 
+/// A relay the operator permits, approved separately from the provider directory.
+pub struct ApprovedRelay {
+    /// Origin only, such as `https://relay.example`. Plain HTTP is accepted for
+    /// a literal loopback address.
+    pub url: String,
+    /// The only address this client dials for the relay. DNS is not consulted.
+    pub ip: IpAddr,
+}
+
 /// Trusted configuration. Neither tickets nor response hints are accepted here.
 pub struct ProviderConfig {
     pub id: u64,
@@ -53,6 +66,9 @@ pub enum Location {
         peer: EndpointId,
         advertised: SocketAddr,
     },
+    /// Reach the peer only through this relay, which must match an
+    /// [`ApprovedRelay`] passed to [`Session::with_relays`].
+    IrohRelay { peer: EndpointId, relay: String },
     LoopbackHttp {
         origin: String,
         release: Option<[u8; 32]>,
@@ -119,7 +135,7 @@ pub enum Error {
 }
 
 enum Source {
-    Iroh { peer: EndpointId, addr: SocketAddr },
+    Iroh { peer: EndpointId, route: Route },
     Http(Arc<HttpSource>),
 }
 
@@ -127,7 +143,6 @@ enum Source {
 /// resumed calls. One window is in flight at a time.
 pub struct Session {
     pin: Pin,
-    bind: SocketAddr,
     limits: Limits,
     budget: Arc<WireBudget>,
     providers: Vec<Provider>,
@@ -136,11 +151,25 @@ pub struct Session {
 }
 
 impl Session {
+    /// A session with no approved relays. Any relay provider is rejected.
     pub fn new(
         access: Access,
         pin: Pin,
         network: Network,
         limits: Limits,
+        directory: Vec<ProviderConfig>,
+    ) -> Result<Self, Error> {
+        Self::with_relays(access, pin, network, limits, Vec::new(), directory)
+    }
+
+    /// Permit relay-only providers through an explicit relay allowlist.
+    /// [`Network::Loopback`] still limits relays to loopback addresses.
+    pub fn with_relays(
+        access: Access,
+        pin: Pin,
+        network: Network,
+        limits: Limits,
+        relays: Vec<ApprovedRelay>,
         directory: Vec<ProviderConfig>,
     ) -> Result<Self, Error> {
         if access != Access::Public {
@@ -157,13 +186,13 @@ impl Session {
         {
             return Err(Error::Limits);
         }
-        if directory.is_empty() || directory.len() > 32 {
+        if directory.is_empty() || directory.len() > 32 || relays.len() > 32 {
             return Err(Error::Directory);
         }
         // A release is one policy across every retry. Raw Iroh Get has
         // no way to carry a release constraint, so it cannot be a fallback.
         let binding = |entry: &ProviderConfig| match &entry.location {
-            Location::Iroh { .. } => None,
+            Location::Iroh { .. } | Location::IrohRelay { .. } => None,
             Location::LoopbackHttp { release, .. } | Location::Https { release, .. } => *release,
         };
         let release = binding(&directory[0]);
@@ -173,8 +202,22 @@ impl Session {
         let loopback = matches!(network, Network::Loopback);
         let bind = match network {
             Network::Loopback => SocketAddr::from(([127, 0, 0, 1], 0)),
-            Network::Direct { bind } if valid_ip(bind) => bind,
+            Network::Direct { bind } if valid_ip(bind.ip()) => bind,
             Network::Direct { .. } => return Err(Error::Directory),
+        };
+        let mut approved: Vec<Relay> = Vec::with_capacity(relays.len());
+        for relay in relays {
+            let relay = Relay::approve(relay, loopback)?;
+            if approved.iter().any(|existing| existing.url == relay.url) {
+                return Err(Error::Directory);
+            }
+            approved.push(relay);
+        }
+        // One route per peer, so a relay entry never gains a direct fallback.
+        let known = |sources: &[Source], peer: EndpointId| {
+            sources
+                .iter()
+                .any(|source| matches!(source, Source::Iroh { peer: p, .. } if *p == peer))
         };
         let mut providers: Vec<Provider> = Vec::with_capacity(directory.len());
         let mut sources = Vec::with_capacity(directory.len());
@@ -186,16 +229,26 @@ impl Session {
                 Location::Iroh { peer, advertised }
                     if advertised.port() != 0
                         && advertised.is_ipv4() == bind.is_ipv4()
-                        && valid_ip(advertised)
+                        && valid_ip(advertised.ip())
                         && (!loopback || advertised.ip().is_loopback())
-                        && !sources.iter().any(|source| {
-                            matches!(source,
-                            Source::Iroh { peer: existing, .. } if *existing == peer)
-                        }) =>
+                        && !known(&sources, peer) =>
                 {
                     Source::Iroh {
                         peer,
-                        addr: advertised,
+                        route: Route::Direct {
+                            bind,
+                            remote: advertised,
+                        },
+                    }
+                }
+                Location::IrohRelay { peer, relay } if !known(&sources, peer) => {
+                    let relay = approved
+                        .iter()
+                        .find(|approved| relay.parse().is_ok_and(|url| approved.url == url))
+                        .ok_or(Error::Directory)?;
+                    Source::Iroh {
+                        peer,
+                        route: Route::Relay(relay.clone()),
                     }
                 }
                 Location::LoopbackHttp { origin, release } => Source::Http(http(
@@ -216,7 +269,6 @@ impl Session {
         }
         Ok(Self {
             pin,
-            bind,
             providers,
             sources,
             budget: Arc::new(WireBudget::new(limits.wire_bytes)),
@@ -254,6 +306,7 @@ impl Session {
                 .then_some(())
                 .ok_or(Error::Decode(DecodeError::EmptyRoot));
         }
+        let mut active = None;
         let mut cursor = interval.start;
         while cursor < interval.end {
             check_cancel(cancel)?;
@@ -267,7 +320,7 @@ impl Session {
                     start: cursor,
                     end: gap.end.min(cursor.saturating_add(self.limits.window_bytes)),
                 };
-                self.fill(sink, window, cancel).await?;
+                self.fill(sink, window, cancel, &mut active).await?;
                 cursor = window.end;
             }
         }
@@ -275,10 +328,11 @@ impl Session {
     }
 
     async fn fill(
-        &self,
+        &mut self,
         sink: &SparseSink,
         interval: Interval,
         cancel: &CancellationToken,
+        active: &mut Option<iroh_source::Active>,
     ) -> Result<(), Error> {
         let mut scheduler = Scheduler::new(vec![interval], self.limits.attempts_per_window);
         let mut last = Error::Directory;
@@ -298,11 +352,10 @@ impl Session {
             };
             let mut window = sink.begin(interval.start, interval.end)?;
             let result = match &self.sources[index] {
-                Source::Iroh { peer, addr } => {
+                Source::Iroh { peer, route } => {
                     let request = iroh_source::Request {
-                        bind: self.bind,
                         peer: *peer,
-                        remote: *addr,
+                        route: route.clone(),
                         pin: self.pin,
                         interval,
                     };
@@ -311,7 +364,7 @@ impl Session {
                         _ = cancel.cancelled() => return Err(Error::Cancelled),
                         result = tokio::time::timeout(
                             self.limits.attempt_timeout,
-                            request.fetch(&self.budget, &mut window),
+                            request.fetch(&self.budget, &mut window,active),
                         ) => result.unwrap_or(Err(Error::Timeout)),
                     }
                 }
@@ -334,11 +387,15 @@ impl Session {
             match result {
                 Ok(()) => {
                     window.finish(Ok(()))?;
+                    // Prefer the successful source for the next window.
+                    self.providers.rotate_left(index);
+                    self.sources.rotate_left(index);
                     scheduler.succeed(&assignment);
                     return Ok(());
                 }
                 Err(error @ Error::Http(FetchError::Status(410))) => return Err(error),
                 Err(error) => {
+                    active.take();
                     scheduler.corrupt(&assignment);
                     last = error;
                 }
@@ -351,8 +408,7 @@ impl Session {
     }
 }
 
-fn valid_ip(addr: SocketAddr) -> bool {
-    let ip = addr.ip();
+fn valid_ip(ip: IpAddr) -> bool {
     !ip.is_unspecified()
         && !ip.is_multicast()
         && !matches!(ip, std::net::IpAddr::V4(ip) if ip.is_broadcast())
