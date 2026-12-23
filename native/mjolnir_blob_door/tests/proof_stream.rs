@@ -649,6 +649,20 @@ async fn origin_stalls_hit_the_first_byte_and_idle_limits() {
     assert_eq!(late.blob_reads().len(), 1, "a timeout is not retried");
 }
 
+use mjolnir_blob_door::gateway::{Grant, Policy, PolicyError, PolicyRequest};
+struct Pinned([u8; 32], u64);
+#[async_trait]
+impl Policy for Pinned {
+    async fn authorize(&self, request: PolicyRequest<'_>) -> Result<Option<Grant>, PolicyError> {
+        Ok((request.root == self.0).then(|| Grant {
+            length: self.1,
+            intervals: std::iter::once(0..self.1).collect(),
+            principal: "fixture".into(),
+            expires_at: tokio::time::Instant::now() + Duration::from_secs(10),
+        }))
+    }
+}
+
 #[tokio::test]
 async fn http_proofs_match_the_full_matrix() {
     use axum::{body::Body, http::Request};
@@ -662,21 +676,6 @@ async fn http_proofs_match_the_full_matrix() {
             assert_eq!(offset, self.0 + self.1.len() as u64);
             self.1.extend_from_slice(data);
             Ok(())
-        }
-    }
-    struct Pinned([u8; 32], u64);
-    #[async_trait]
-    impl Policy for Pinned {
-        async fn authorize(
-            &self,
-            request: PolicyRequest<'_>,
-        ) -> Result<Option<Grant>, PolicyError> {
-            Ok((request.root == self.0).then(|| Grant {
-                length: self.1,
-                intervals: std::iter::once(0..self.1).collect(),
-                principal: "fixture".into(),
-                expires_at: tokio::time::Instant::now() + Duration::from_secs(10),
-            }))
         }
     }
     for v in positive_vectors() {
@@ -768,4 +767,77 @@ async fn http_proofs_match_the_full_matrix() {
         .unwrap();
         server.abort();
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires MJOLNIR_BLOB_CLI pointing to a built command"]
+async fn real_cli_across_gateway() {
+    use axum::serve::Listener;
+    use mjolnir_blob_door::{
+        gateway::{router, VerifiedProofs},
+        gateway_listener::GatewayListener,
+        hash_to_base58,
+    };
+    let exe = std::env::var_os("MJOLNIR_BLOB_CLI").expect("set MJOLNIR_BLOB_CLI");
+    let bytes = object_bytes(MAX_INTERVAL as usize + 789);
+    let derived = derive(&bytes);
+    let source = Origin::of(bytes.clone(), derived.index);
+    let app = router(
+        source.clone(),
+        Arc::new(VerifiedProofs),
+        Some(Arc::new(Pinned(derived.root, bytes.len() as u64))),
+    );
+    let listener = GatewayListener::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let dir = tempfile::tempdir().unwrap();
+    for partial in [false, true] {
+        let dest = dir.path().join(if partial { "slice" } else { "full" });
+        let mut command = std::process::Command::new(&exe);
+        command
+            .args([
+                "fetch",
+                "--root",
+                &hash_to_base58(&derived.root),
+                "--length",
+                &bytes.len().to_string(),
+                "--origin",
+                &origin,
+                "--allow-loopback-fixture",
+                "--wire-budget",
+                "40000000",
+                "--output",
+            ])
+            .arg(&dest);
+        if partial {
+            command.args(["--range", "16384:32768"]);
+        }
+        let result = tokio::task::spawn_blocking(move || command.output().unwrap())
+            .await
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            std::fs::read(dest).unwrap().as_slice(),
+            if partial {
+                &bytes[16384..32768]
+            } else {
+                &bytes[..]
+            }
+        );
+    }
+    assert_eq!(
+        source.blob_reads(),
+        vec![
+            0..MAX_INTERVAL,
+            MAX_INTERVAL..bytes.len() as u64,
+            16384..32768
+        ]
+    );
+    server.abort();
 }

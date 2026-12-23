@@ -1,0 +1,32 @@
+[package]
+name = "mjolnir-blob-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Download and verify pinned Mjolnir blobs"
+readme = "README.md"
+
+[[bin]]
+name = "mjolnir-blob"
+path = "src/main.rs"
+
+[dependencies]
+bs58 = "0.5.1"
+clap = { version = "4.5", features = ["derive"] }
+mjolnir-blob-http = { path = "../mjolnir_blob_http" }
+mjolnir-blob-sink = { path = "../mjolnir_blob_sink" }
+mjolnir-blob-transfer = { path = "../mjolnir_blob_transfer" }
+signal-hook = "0.3"
+tempfile = "3"
+thiserror = "2"
+
+[dev-dependencies]
+bao-tree = { version = "=0.16.1", default-features = false }
+
+[workspace]
+resolver = "2"
+
+[lints.rust]
+unsafe_code = "forbid"
