@@ -23,6 +23,7 @@ exclude = [
     "mjolnir_blob_managed",
     "mjolnir_blob_ledger",
     "mjolnir_blob_share",
+    "mjolnir_blob_private",
     "mjolnir_blob_publication",
     "mjolnir_blob_resolver",
     "mjolnir_blob_catalog",

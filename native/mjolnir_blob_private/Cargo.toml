@@ -1,0 +1,49 @@
+[package]
+name = "mjolnir-blob-private"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "AGPL-3.0-or-later"
+publish = false
+authors = ["World Tree Network Foundation"]
+description = "Holder-bound private blob reads for the unadopted blob-use profile"
+readme = "README.md"
+repository = "https://github.com/Identikey/mjolnir"
+
+[dependencies]
+async-stream = "0.3"
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+bytes = "1"
+futures-util = "0.3"
+hex = "=0.4.3"
+mjolnir-blob-auth = { path = "../mjolnir_blob_auth" }
+mjolnir-blob-door = { path = "../mjolnir_blob_door" }
+mjolnir-blob-ledger = { path = "../mjolnir_blob_ledger" }
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+tokio-util = "0.7"
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+
+[dev-dependencies]
+biscuit-auth = "=6.0.0"
+bs58 = "=0.5.1"
+http-body-util = "0.1"
+identikey-auth = "=0.1.0"
+identikey-capability = "=0.1.0"
+# Test builds only. A normal build has no way to construct an adopted verifier.
+mjolnir-blob-auth = { path = "../mjolnir_blob_auth", features = ["qualification"] }
+mjolnir-blob-conformance = { path = "../blob_conformance" }
+mjolnir-blob-transfer = { path = "../mjolnir_blob_transfer" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread"] }
+tracing-subscriber = "0.3"
+
+# Independent workspace. Host-side AGPL. Not a member of native/.
+[workspace]
+resolver = "2"
+members = ["."]
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -117,7 +117,9 @@ Issue a complete canonical auth-challenge v1 Challenge at the proposed
 loopback challenge endpoint, never just a nonce. Use a 32-byte random
 nonce, expiry within 30 seconds and an audience specific to the service
 instance. Limit outstanding challenges to 64 per verifier and rate-limit
-issuance without storage lookup. Return the challenge bytes and a random
+issuance without storage lookup. The local router caps each binding at eight
+challenges per second, with a global limit of 64 per second in addition to the
+outstanding challenge limit. Return the challenge bytes and a random
 32-byte session identifier in a dCBOR pair. Bind the pair to the authenticated
 transport session at issuance and verify that binding again on presentation.
 A peer IP alone is insufficient. No real grants until that binding exists.

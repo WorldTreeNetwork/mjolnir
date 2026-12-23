@@ -12,7 +12,7 @@ unset B2_APPLICATION_KEY B2_KEY_ID B2_ENDPOINT B2_BUCKET B2_REGION
 
 # A command-line list is useful for iterating on one workspace.
 if (( $# == 0 )); then
-  set -- blob_conformance mjolnir_blob_{transfer,sink,http,publication,resolver,cli,door,catalog,public_read,managed,publish,auth,ledger,mesh,erasure,share}
+  set -- blob_conformance mjolnir_blob_{transfer,sink,http,publication,resolver,cli,door,catalog,public_read,managed,publish,auth,ledger,mesh,erasure,share,private}
 fi
 for crate in "$@"; do
   case "$crate" in
