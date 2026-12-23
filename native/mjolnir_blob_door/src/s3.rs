@@ -24,6 +24,11 @@ pub struct S3Canonical {
 }
 
 impl S3Canonical {
+    /// Hand the read gateway a narrow interface without exposing the SDK client.
+    pub fn ranges(&self) -> crate::store::S3RangeReader {
+        crate::store::S3RangeReader::new(self.client.clone(), self.bucket.clone())
+    }
+
     pub async fn from_env() -> Result<Self, StoreError> {
         let endpoint = required("B2_ENDPOINT")?;
         let region = std::env::var("B2_REGION").unwrap_or_else(|_| "us-west-004".into());
