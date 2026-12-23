@@ -77,7 +77,37 @@ impl S3Canonical {
         Ok(())
     }
 
-    async fn put_multipart(&self, key: &str, path: &Path, len: u64) -> Result<(), StoreError> {
+    /// Stream an anonymous, hash-checked spool using an explicitly supplied
+    /// managed-bucket client. Never consult legacy credentials or cache paths.
+    pub async fn put_spooled_multipart(
+        client: Client,
+        bucket: String,
+        key: &str,
+        file: tokio::fs::File,
+        len: u64,
+    ) -> Result<(), StoreError> {
+        if len == 0
+            || len > crate::DEFAULT_MAX_BYTES
+            || file
+                .metadata()
+                .await
+                .map_err(|e| StoreError::Backend(e.to_string()))?
+                .len()
+                != len
+        {
+            return Err(StoreError::LengthMismatch);
+        }
+        Self { client, bucket }
+            .put_multipart(key, PartSource::Spool(file), len)
+            .await
+    }
+
+    async fn put_multipart(
+        &self,
+        key: &str,
+        source: PartSource<'_>,
+        len: u64,
+    ) -> Result<(), StoreError> {
         let part_size = part_size_for(len);
         let created = self
             .client
@@ -105,7 +135,7 @@ impl S3Canonical {
 
         while offset < len {
             let this = (len - offset).min(part_size);
-            let body = file_part(path, offset, this).await?;
+            let body = source.part(offset, this).await?;
             let resp = self
                 .client
                 .upload_part()
@@ -134,6 +164,7 @@ impl S3Canonical {
 
         self.client
             .complete_multipart_upload()
+            .set_if_none_match(matches!(source, PartSource::Spool(_)).then(|| "*".to_owned()))
             .bucket(&self.bucket)
             .key(key)
             .upload_id(&upload_id)
@@ -174,15 +205,39 @@ impl Drop for MultipartCleanup {
     }
 }
 
-async fn file_part(path: &Path, offset: u64, length: u64) -> Result<ByteStream, StoreError> {
-    ByteStream::read_from()
-        .path(path)
-        .offset(offset)
-        .length(aws_sdk_s3::primitives::Length::Exact(length))
-        .buffer_size(64 * 1024)
-        .build()
-        .await
-        .map_err(|e| StoreError::Backend(e.to_string()))
+enum PartSource<'a> {
+    Path(&'a Path),
+    Spool(tokio::fs::File),
+}
+
+impl PartSource<'_> {
+    async fn part(&self, offset: u64, length: u64) -> Result<ByteStream, StoreError> {
+        let builder = ByteStream::read_from()
+            .offset(offset)
+            .length(aws_sdk_s3::primitives::Length::Exact(length))
+            .buffer_size(64 * 1024);
+        let builder = match self {
+            Self::Path(path) => builder.path(path),
+            Self::Spool(file) => {
+                // Duplicated descriptors share a cursor. Consume parts serially.
+                let mut part = file
+                    .try_clone()
+                    .await
+                    .map_err(|e| StoreError::Backend(e.to_string()))?;
+                if offset == 0 {
+                    use tokio::io::AsyncSeekExt;
+                    part.rewind()
+                        .await
+                        .map_err(|e| StoreError::Backend(e.to_string()))?;
+                }
+                builder.file(part)
+            }
+        };
+        builder
+            .build()
+            .await
+            .map_err(|e| StoreError::Backend(e.to_string()))
+    }
 }
 
 fn part_size_for(len: u64) -> u64 {
@@ -260,7 +315,7 @@ impl CanonicalStore for S3Canonical {
         if len <= MULTIPART_THRESHOLD {
             self.put_simple(key, path, len).await
         } else {
-            self.put_multipart(key, path, len).await
+            self.put_multipart(key, PartSource::Path(path), len).await
         }
     }
 }
@@ -280,11 +335,34 @@ fn classify_missing(typed: Option<bool>, err: &impl std::fmt::Debug) -> StoreErr
 #[cfg(test)]
 mod part_size_tests {
     #[tokio::test]
+    async fn anonymous_spool_parts_seek_and_rewind() {
+        use std::io::Write;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"abcdefghij").unwrap();
+        let source = super::PartSource::Spool(tokio::fs::File::from_std(file));
+        for (offset, expected) in [(0, "abc"), (3, "def"), (6, "ghi"), (0, "abc")] {
+            let body = source
+                .part(offset, 3)
+                .await
+                .unwrap()
+                .collect()
+                .await
+                .unwrap()
+                .into_bytes();
+            assert_eq!(&body[..], expected.as_bytes());
+        }
+        assert!(source.part(9, 2).await.is_err());
+    }
+
+    #[tokio::test]
     async fn file_parts_are_bounded_and_exact() {
         let file = tempfile::NamedTempFile::new().unwrap();
         let data: Vec<_> = (0..300_000).map(|n| (n % 251) as u8).collect();
         std::fs::write(file.path(), &data).unwrap();
-        let mut part = super::file_part(file.path(), 555, 170_000).await.unwrap();
+        let mut part = super::PartSource::Path(file.path())
+            .part(555, 170_000)
+            .await
+            .unwrap();
         let mut bytes = Vec::new();
         while let Some(chunk) = part.next().await {
             let chunk = chunk.unwrap();
@@ -292,7 +370,10 @@ mod part_size_tests {
             bytes.extend_from_slice(&chunk);
         }
         assert_eq!(bytes, &data[555..170_555]);
-        assert!(super::file_part(file.path(), 299_999, 2).await.is_err());
+        assert!(super::PartSource::Path(file.path())
+            .part(299_999, 2)
+            .await
+            .is_err());
     }
 
     use super::{part_size_for, MAX_PARTS, MIN_PART, MULTIPART_THRESHOLD};

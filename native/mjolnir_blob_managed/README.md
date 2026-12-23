@@ -1,7 +1,7 @@
 # Managed blob isolation foundation
 
 This standalone AGPL workspace initializes a private managed cache, validates
-a separate metadata directory and builds a range-only B2 client. The binary
+a separate metadata directory and builds an isolated B2 client. The binary
 initializes offline and handles SIGTERM. Both listener addresses are checked
 at startup. The binary opens no sockets for reads or ingest.
 
@@ -66,9 +66,60 @@ systemd version. Qualify list, read and write refusals in both directions
 with separate test bucket keys before any production rollout.
 
 The parent integration needs to connect the separate authenticated ingest
-and read-only routers, wire the managed canonical writer and publication
-metadata, and gate listener startup on that policy and storage readiness.
+and read-only routers, wire the publication catalog, and gate listener startup
+on policy and storage readiness.
 Update the offline unit network sandbox only during that integration. Verify
 assigned overlay and loopback addresses, host gateway routing, and listener
 role restrictions on the fixture. The live legacy unit and native workspace
 manifests require any integration edits separately.
+
+### Signed ingest API
+
+Construct one shared `ingest::Ingest` with an audience, explicit object,
+scratch and request-time limits, `ManagedStorage::writer()`, and the parent
+publication catalog. Use the private managed state directory for anonymous
+scratch files. Budget the configured spool limit on its filesystem. The
+flight limits are four uploads overall and two per namespace. Anonymous
+files disappear on process exit, including after an interrupted upload.
+
+Implement `ingest::Catalog` with the latest trusted authority, namespace
+quota and a reclaim fence held by the admission guard. Persist the
+`VerifiedReceipt` transactionally before returning success. Check live
+authority, intent expiry and quota in that transaction. Recovery looks up
+that durable catalog record, so a restart requires a fresh challenge but
+preserves committed receipts. The in-process root locks assume a single
+writer service for the managed bucket. Coordinate any additional writers
+and reclamation through the catalog before running them.
+
+Mount `ingest::router` only on the managed ingest listener, using
+`into_make_service_with_connect_info::<SocketAddr>()`. The router uses the
+actual peer address for challenge limits. Its request and response contract:
+
+- `POST /ingest/v1/challenges` returns JSON with a base58 32-byte `nonce`
+  and epoch-second `expires`.
+- `PUT /ingest/v1/objects/{root}` takes raw bytes, `Content-Length`, and
+  `Mjolnir-Upload-Intent: b64:…`. Sign the publication crate's
+  `UploadIntent` with the exact namespace, name, audience, nonce, root,
+  length and expiry. A new or deduplicated upload returns 201 and JSON
+  containing `intent_id`.
+- For recovery, request `POST /ingest/v1/challenges?receipt={intent-id}`.
+  Sign a new `UploadIntent` with the recovery nonce and the original scope,
+  root and length, then send it as `Mjolnir-Receipt-Proof: b64:…` to
+  `GET /ingest/v1/receipts/{intent-id}`. The challenge is scoped to that
+  receipt and cannot authorize a PUT. The signer must still have live
+  upload authority for the exact name. The response is the committed receipt
+  as JSON with base58 IDs and root, hex SHA-256, and an epoch-second expiry.
+
+The writer uses single PUTs through 64 MiB and sequential multipart uploads
+above that size, with a 64 KiB file buffer. Both request create-only semantics
+on the final write. Verify that the target enforces this precondition on
+both operations. An unsupported precondition must never trigger a fallback
+to an unconditional write. Configure incomplete multipart cleanup.
+The configured object cap can reach 1 TiB, subject to spool capacity and
+the signed intent expiry. This is not resumable upload. For now the entire
+spool, durable write and read-back must finish before the five-minute
+challenge expires. Restrict admitted sizes to measured throughput. It reads existing data and indexes before deciding to write and
+confirms both from B2 before issuing a receipt. Corrupt existing bytes fail
+closed and are left for a separately authorized repair. A lost origin write
+response is ambiguous on a versioned bucket, so single PUT retries are disabled.
+Qualify this writer against a managed B2 fixture before enabling the listener.
