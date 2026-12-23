@@ -11,6 +11,7 @@ pub mod cache;
 pub mod http;
 pub mod memory;
 pub mod pump;
+pub mod proof;
 pub mod put;
 pub mod s3;
 pub mod store;

@@ -667,3 +667,45 @@ fn resolved_cache_root_rejects_symlink_dotdot_and_unsafe_fallbacks() {
         std::fs::canonicalize(&safe).unwrap().join("cache")
     );
 }
+
+#[tokio::test]
+async fn generated_index_survives_legacy_writes_and_repairs_only_from_verified_bytes() {
+    use mjolnir_blob_door::proof::{index_key, repair};
+    let bytes = vec![7; 32769];
+    let root = blake3_bytes(&bytes);
+    let h = hash_to_base58(&root);
+    let uri = format!("/storage/blob/b3/{h}");
+    let key = index_key(&root);
+    let store = Arc::new(MemoryStore::new());
+    let (_dir, state) = state_shared(store.clone(), 1 << 20, 1 << 20).await;
+    let cache = state.cache.clone();
+    let app = router(state);
+    assert_eq!(
+        call(app.clone(), "PUT", &uri, bytes.clone()).await.0,
+        StatusCode::CREATED
+    );
+    let expected = store.get(&key).await.unwrap();
+    assert_eq!(expected.len(), 128);
+    assert_eq!(
+        call(app.clone(), "PUT", &uri, bytes.clone()).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(store.version_count(&key), 1);
+    assert_eq!(
+        call(app, "PUT", &format!("{uri}.obao"), vec![0; 128])
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    assert_eq!(store.get(&key).await.unwrap(), expected);
+    store.put(&key, vec![0; 128]).await.unwrap();
+    assert!(repair(&*store, &cache, root, 32768).await.is_err());
+    repair(&*store, &cache, root, 32769).await.unwrap();
+    assert_eq!(store.get(&key).await.unwrap(), expected);
+    store
+        .put(&format!("blob/b3/{h}"), vec![8; bytes.len()])
+        .await
+        .unwrap();
+    assert!(repair(&*store, &cache, root, 32769).await.is_err());
+    assert_eq!(store.version_count(&key), 3);
+}

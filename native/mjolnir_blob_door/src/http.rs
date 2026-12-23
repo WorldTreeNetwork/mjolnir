@@ -126,6 +126,20 @@ async fn put_one<S: CanonicalStore>(
     let result = put_file(state.store.as_ref(), hash, &incoming.path, len, obao).await;
     match result {
         Ok(outcome) => {
+            // Preserve legacy acceptance even if proof generation needs repair.
+            if !obao && matches!(outcome, PutOutcome::Created) {
+                if let Err(e) = crate::proof::ingest(
+                    state.store.as_ref(),
+                    &state.cache,
+                    &incoming.path,
+                    claimed,
+                    len,
+                )
+                .await
+                {
+                    tracing::warn!(error = %e, hash, "proof index requires repair");
+                }
+            }
             if let Err(e) = state.cache.promote(&mut incoming, hash, obao, len).await {
                 tracing::warn!(error = %e, "cache promote");
             }

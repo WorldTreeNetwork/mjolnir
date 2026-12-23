@@ -87,3 +87,19 @@ in `/etc/mjolnir/env`, then restart Elixir (bounces VMs). Default
 without that env is still local BTRFS. Do not send chunks through
 recrypt-server `POST /files`. Already-published sites keep serving
 from materialized plaintext until republished.
+
+## Repair a verified download index
+
+The door derives a private postorder index at `proof/v1/b3/{hash}.obao`
+after confirming a new object larger than 16 KiB. Legacy guest sidecars are
+independent. Check that the door credential can access the proof prefix
+before rollout. A failed build logs `proof index requires repair` and leaves
+legacy acceptance intact. A duplicate PUT does not rebuild an index.
+
+Run `mjolnir-blob-repair <base58-root>` once per affected object under the
+door's B2 environment. Each invocation streams the full canonical object and
+writes only the derived index after root verification. Use a private TMPDIR
+with space for roughly 0.4% of the object and run one repair at a time.
+A nonzero exit means the repair did not confirm success. Retry only after
+checking credentials, storage health and source integrity. Never substitute
+a guest-supplied sidecar.
