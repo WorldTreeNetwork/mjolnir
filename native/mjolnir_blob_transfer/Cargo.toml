@@ -1,0 +1,21 @@
+[package]
+name = "mjolnir-blob-transfer"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+authors = ["World Tree Network Foundation"]
+description = "Standalone consumer for bao-g16-v1 verified blob ranges"
+readme = "README.md"
+
+[dependencies]
+bao-tree = { version = "=0.16.1", default-features = false }
+blake3 = "1.8"
+
+# Independent workspace. Not a member of native/: that workspace is AGPL.
+[workspace]
+resolver = "2"
+members = ["."]
+
+[lints.rust]
+unsafe_code = "forbid"

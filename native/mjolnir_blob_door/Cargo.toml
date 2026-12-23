@@ -29,6 +29,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+mjolnir-blob-transfer = { path = "../mjolnir_blob_transfer" }
 mjolnir-blob-conformance = { path = "../blob_conformance" }
 async-trait = "0.1"
 http-body-util = "0.1"

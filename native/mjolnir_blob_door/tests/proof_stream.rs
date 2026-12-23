@@ -654,7 +654,16 @@ async fn http_proofs_match_the_full_matrix() {
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
     use mjolnir_blob_door::{gateway::*, hash_to_base58};
+    use mjolnir_blob_transfer::{decode_range, GroupSink, Pin, SinkReject};
     use tower::ServiceExt;
+    struct Sink(u64, Vec<u8>);
+    impl GroupSink for Sink {
+        fn write_group(&mut self, offset: u64, data: &[u8]) -> Result<(), SinkReject> {
+            assert_eq!(offset, self.0 + self.1.len() as u64);
+            self.1.extend_from_slice(data);
+            Ok(())
+        }
+    }
     struct Pinned([u8; 32], u64);
     #[async_trait]
     impl Policy for Pinned {
@@ -674,7 +683,7 @@ async fn http_proofs_match_the_full_matrix() {
         let data = object_bytes(v.len);
         let expected = encode_proof(&data, v.start, v.end).unwrap();
         let index = derive(&data).index;
-        let source = Origin::of(data, index);
+        let source = Origin::of(data.clone(), index);
         let app = router(
             source.clone(),
             Arc::new(VerifiedProofs),
@@ -710,6 +719,24 @@ async fn http_proofs_match_the_full_matrix() {
                 assert!(source.blob_reads().is_empty());
             } else {
                 assert_eq!(body.as_ref(), expected.body.as_slice(), "{}", v.name);
+                let mut sink = Sink(v.start, Vec::new());
+                decode_range(
+                    &Pin {
+                        root: expected.root,
+                        len: v.len as u64,
+                    },
+                    v.start,
+                    v.end,
+                    body.as_ref(),
+                    &mut sink,
+                )
+                .unwrap();
+                assert_eq!(
+                    sink.1,
+                    &data[v.start as usize..v.len.min(v.end as usize)],
+                    "{}",
+                    v.name
+                );
             }
         }
     }
