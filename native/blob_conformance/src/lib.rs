@@ -77,10 +77,10 @@ pub fn effective_interval(len: u64, start: u64, end: u64) -> Result<(u64, u64), 
             Err(IntervalError::NotTheEmptyInterval)
         };
     }
-    if start % GROUP != 0 {
+    if !start.is_multiple_of(GROUP) {
         return Err(IntervalError::MisalignedStart);
     }
-    if end != len && end % GROUP != 0 {
+    if end != len && !end.is_multiple_of(GROUP) {
         return Err(IntervalError::MisalignedEnd);
     }
     if start >= len {
