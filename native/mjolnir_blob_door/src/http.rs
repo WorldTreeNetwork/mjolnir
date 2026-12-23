@@ -174,6 +174,7 @@ async fn get_one<S: CanonicalStore>(state: Arc<AppState<S>>, hash: &str, obao: b
         Ok((len, upstream)) => {
             tee_and_cache(state.cache.clone(), hash.to_string(), obao, len, upstream).await
         }
+        Err(StoreError::LengthMismatch) => StatusCode::BAD_GATEWAY.into_response(),
         Err(StoreError::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Err(StoreError::Backend(s)) => (StatusCode::BAD_GATEWAY, s).into_response(),
     }
@@ -195,6 +196,7 @@ async fn head_one<S: CanonicalStore>(state: Arc<AppState<S>>, hash: &str) -> Res
             .header(CONTENT_LENGTH, len)
             .body(Body::empty())
             .unwrap_or_else(|_| StatusCode::OK.into_response()),
+        Err(StoreError::LengthMismatch) => StatusCode::BAD_GATEWAY.into_response(),
         Err(StoreError::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Err(StoreError::Backend(s)) => (StatusCode::BAD_GATEWAY, s).into_response(),
     }

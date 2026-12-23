@@ -61,7 +61,7 @@ async fn oversize_object_is_not_retained() {
     let cache = DiskCache::open(dir.path().to_path_buf(), 100)
         .await
         .unwrap();
-    put_named(&cache, "big", &vec![9u8; 200]).await;
+    put_named(&cache, "big", &[9u8; 200]).await;
     assert_eq!(common::object_count(dir.path()), 0);
     assert_eq!(cache.used(), 0);
 }

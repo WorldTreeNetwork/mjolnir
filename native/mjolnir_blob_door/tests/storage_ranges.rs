@@ -209,3 +209,30 @@ async fn missing_origin_is_distinct_from_transport_failure() {
         Err(mjolnir_blob_door::StoreError::NotFound)
     ));
 }
+
+#[tokio::test]
+async fn changed_length_is_distinct_from_invalid_range_metadata() {
+    for status in [
+        "206 Partial Content\r\nContent-Range: bytes 0-2/4",
+        "416 Range Not Satisfiable\r\nContent-Range: bytes */2",
+    ] {
+        let (reader, listener) = mock_origin().await;
+        let serve = async {
+            let mut socket = request(
+                listener,
+                &format!("blob/b3/{}", mjolnir_blob_door::hash_to_base58(&ROOT)),
+                "bytes=0-2",
+            )
+            .await;
+            socket
+                .write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+        };
+        let ((), result) = tokio::join!(serve, reader.read_blob(&ROOT, 3, 0..3));
+        assert!(matches!(
+            result,
+            Err(mjolnir_blob_door::StoreError::LengthMismatch)
+        ));
+    }
+}

@@ -7,6 +7,8 @@ use futures_util::Stream;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    #[error("origin length differs from the pinned length")]
+    LengthMismatch,
     #[error("not found")]
     NotFound,
     #[error("backend: {0}")]
@@ -168,11 +170,26 @@ impl S3RangeReader {
             .send()
             .await
             .map_err(|err| {
-                if err
-                    .raw_response()
-                    .is_some_and(|r| r.status().as_u16() == 404)
-                {
-                    return StoreError::NotFound;
+                if let Some(response) = err.raw_response() {
+                    let expected = match response.status().as_u16() {
+                        404 => return StoreError::NotFound,
+                        206 => Some(format!("bytes {start}-{last}")),
+                        416 => Some("bytes *".to_owned()),
+                        _ => None,
+                    };
+                    let mut values = response.headers().get_all("content-range");
+                    if let (Some(expected), Some(value), None) =
+                        (expected, values.next(), values.next())
+                    {
+                        if let Some((span, size)) = value.rsplit_once('/') {
+                            if span.eq_ignore_ascii_case(&expected)
+                                && size.bytes().all(|b| b.is_ascii_digit())
+                                && size.parse::<u64>().is_ok_and(|n| n != total)
+                            {
+                                return StoreError::LengthMismatch;
+                            }
+                        }
+                    }
                 }
                 let details = aws_sdk_s3::error::DisplayErrorContext(&err);
                 StoreError::Backend(format!("storage range GET: {details}"))

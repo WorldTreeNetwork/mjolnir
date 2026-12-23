@@ -8,11 +8,12 @@
 //! Host disk is a write-through cache, not the archive.
 
 pub mod cache;
+pub mod gateway;
 pub mod http;
 pub mod memory;
-pub mod pump;
 pub mod proof;
 pub mod proof_stream;
+pub mod pump;
 pub mod put;
 pub mod s3;
 pub mod selection;

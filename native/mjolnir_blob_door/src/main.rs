@@ -1,13 +1,22 @@
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::serve::Listener;
+use futures_util::FutureExt;
+use mjolnir_blob_door::gateway;
 use mjolnir_blob_door::s3::S3Canonical;
 use mjolnir_blob_door::{
     resolve_cache_dir, router, AppState, DiskCache, MemoryStore, DEFAULT_BIND, DEFAULT_BTRFS_ROOT,
     DEFAULT_CACHE_BYTES, DEFAULT_CACHE_DIR, DEFAULT_MAX_BYTES,
 };
 use tokio::net::TcpListener;
+
+#[path = "bin_support/gateway_listener.rs"]
+mod gateway_listener;
+
+use gateway_listener::GatewayListener;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -35,6 +44,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .unwrap_or(DEFAULT_CACHE_BYTES);
 
     let backend = std::env::var("BLOB_DOOR_BACKEND").unwrap_or_else(|_| "b2".into());
+    let gateway_bind = gateway_listener::configured_bind()?;
+    if gateway_bind.is_some() && backend != "b2" {
+        return Err("BLOB_DOOR_GATEWAY_BIND requires BLOB_DOOR_BACKEND=b2".into());
+    }
     let requested_cache_dir = std::env::var("BLOB_DOOR_CACHE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
@@ -67,11 +80,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     cache: Arc::new(cache),
                     max_bytes,
                 },
+                None,
             )
             .await
         }
         "b2" => {
             let store = S3Canonical::from_env().await?;
+            let gateway = match gateway_bind {
+                Some(addr) => Some((
+                    GatewayListener::bind(addr).await?,
+                    gateway::router(
+                        Arc::new(store.ranges()),
+                        Arc::new(gateway::VerifiedProofs),
+                        None,
+                    ),
+                )),
+                None => None,
+            };
             serve(
                 bind,
                 AppState {
@@ -79,6 +104,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     cache: Arc::new(cache),
                     max_bytes,
                 },
+                gateway,
             )
             .await
         }
@@ -89,12 +115,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 async fn serve<S: mjolnir_blob_door::CanonicalStore + 'static>(
     bind: SocketAddr,
     state: AppState<S>,
+    gateway: Option<(GatewayListener, axum::Router)>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = TcpListener::bind(bind).await?;
     tracing::info!(%bind, "blob door listening");
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(shutdown())
-        .await?;
+    let shutdown = shutdown().shared();
+    let overlay = axum::serve(listener, router(state)).with_graceful_shutdown(shutdown.clone());
+    if let Some((listener, app)) = gateway {
+        tracing::info!(bind = %listener.local_addr()?, "blob read gateway listening");
+        let gateway = axum::serve(listener, app).with_graceful_shutdown(shutdown);
+        tokio::try_join!(overlay.into_future(), gateway.into_future())?;
+    } else {
+        overlay.await?;
+    }
     Ok(())
 }
 

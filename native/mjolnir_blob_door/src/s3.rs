@@ -251,6 +251,18 @@ impl CanonicalStore for S3Canonical {
     }
 }
 
+fn classify_missing(typed: Option<bool>, err: &impl std::fmt::Debug) -> StoreError {
+    if typed == Some(true) {
+        return StoreError::NotFound;
+    }
+    let debug = format!("{err:?}");
+    if debug.contains("404") || debug.contains("NoSuchKey") || debug.contains("NotFound") {
+        StoreError::NotFound
+    } else {
+        StoreError::Backend(debug)
+    }
+}
+
 #[cfg(test)]
 mod part_size_tests {
     use super::{part_size_for, MAX_PARTS, MIN_PART, MULTIPART_THRESHOLD};
@@ -268,17 +280,5 @@ mod part_size_tests {
         let parts = tib.div_ceil(part);
         assert!(parts <= MAX_PARTS, "parts={parts} part={part}");
         assert!(part >= MIN_PART);
-    }
-}
-
-fn classify_missing(typed: Option<bool>, err: &impl std::fmt::Debug) -> StoreError {
-    if typed == Some(true) {
-        return StoreError::NotFound;
-    }
-    let debug = format!("{err:?}");
-    if debug.contains("404") || debug.contains("NoSuchKey") || debug.contains("NotFound") {
-        StoreError::NotFound
-    } else {
-        StoreError::Backend(debug)
     }
 }

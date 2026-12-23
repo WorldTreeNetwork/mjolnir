@@ -648,3 +648,69 @@ async fn origin_stalls_hit_the_first_byte_and_idle_limits() {
     assert_eq!(body.1.unwrap().kind(), std::io::ErrorKind::TimedOut);
     assert_eq!(late.blob_reads().len(), 1, "a timeout is not retried");
 }
+
+#[tokio::test]
+async fn http_proofs_match_the_full_matrix() {
+    use axum::{body::Body, http::Request};
+    use http_body_util::BodyExt;
+    use mjolnir_blob_door::{gateway::*, hash_to_base58};
+    use tower::ServiceExt;
+    struct Pinned([u8; 32], u64);
+    #[async_trait]
+    impl Policy for Pinned {
+        async fn authorize(
+            &self,
+            request: PolicyRequest<'_>,
+        ) -> Result<Option<Grant>, PolicyError> {
+            Ok((request.root == self.0).then(|| Grant {
+                length: self.1,
+                intervals: std::iter::once(0..self.1).collect(),
+                principal: "fixture".into(),
+                expires_at: tokio::time::Instant::now() + Duration::from_secs(10),
+            }))
+        }
+    }
+    for v in positive_vectors() {
+        let data = object_bytes(v.len);
+        let expected = encode_proof(&data, v.start, v.end).unwrap();
+        let index = derive(&data).index;
+        let source = Origin::of(data, index);
+        let app = router(
+            source.clone(),
+            Arc::new(VerifiedProofs),
+            Some(Arc::new(Pinned(expected.root, v.len as u64))),
+        );
+        let url = format!(
+            "/storage/proof/v1/b3/{}?length={}&start={}&end={}",
+            hash_to_base58(&expected.root),
+            v.len,
+            v.start,
+            v.end
+        );
+        for method in ["HEAD", "GET"] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(&url)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200, "{}", v.name);
+            assert_eq!(
+                response.headers()["content-length"],
+                expected.body.len().to_string()
+            );
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            if method == "HEAD" {
+                assert!(body.is_empty());
+                assert!(source.blob_reads().is_empty());
+            } else {
+                assert_eq!(body.as_ref(), expected.body.as_slice(), "{}", v.name);
+            }
+        }
+    }
+}

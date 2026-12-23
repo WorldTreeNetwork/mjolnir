@@ -15,7 +15,7 @@ pub enum PutError {
 impl From<StoreError> for PutError {
     fn from(err: StoreError) -> Self {
         match err {
-            StoreError::NotFound => PutError::NotConfirmed,
+            StoreError::LengthMismatch | StoreError::NotFound => PutError::NotConfirmed,
             StoreError::Backend(s) => PutError::Backend(s),
         }
     }

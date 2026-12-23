@@ -103,3 +103,31 @@ with space for roughly 0.4% of the object and run one repair at a time.
 A nonzero exit means the repair did not confirm success. Retry only after
 checking credentials, storage health and source integrity. Never substitute
 a guest-supplied sidecar.
+
+## Read gateway qualification
+
+Leave `BLOB_DOOR_GATEWAY_BIND` unset for normal operation. To test the
+listener on a B2 fixture host, use a separate loopback address such as
+`127.0.0.1:7223`. A non-loopback address fails startup even when the legacy
+overlay flag is set. The gateway does not support the memory backend.
+The binary installs a deny-all policy. All well-formed reads return 404
+until an approved provider of grants is configured in code. Do not proxy
+this port or the overlay port to the Internet.
+
+The gateway only handles GET and HEAD. Raw bytes use
+`/storage/blob/b3/{hash}`. Proofs use
+`/storage/proof/v1/b3/{hash}?length=L&start=S&end=E`. The half-open interval
+must align to 16 KiB groups except at EOF. Use a trusted root and length.
+HEAD can rely on the policy's evidence of existence. It does not download
+data to check that B2 still has the bytes.
+
+A 404 covers both missing objects and denied access. A 409 calls for
+checking the pinned length against the publication and origin. A 413 means
+split the proof into intervals of at most 16 MiB. A 416 means check raw
+range bounds. On 502 check origin responses. On 503 distinguish busy from
+proof-unavailable before scheduling repair. A 504 indicates an origin
+timeout. A stalled socket write is cut off after 30 seconds. Resume a
+truncated response only from independently verified groups.
+
+Unset the gateway variable and restart to disable the listener. No migration
+or change to the guest URL is required.

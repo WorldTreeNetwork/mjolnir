@@ -25,8 +25,7 @@ pub async fn pump_body(
     let mut written = 0u64;
     let mut stream = body.into_data_stream();
     while let Some(next) = stream.next().await {
-        let chunk =
-            next.map_err(|e| PumpError::Io(std::io::Error::new(std::io::ErrorKind::Other, e)))?;
+        let chunk = next.map_err(|e| PumpError::Io(std::io::Error::other(e)))?;
         let add = chunk.len() as u64;
         if written.saturating_add(add) > max_bytes {
             return Err(PumpError::TooLarge);

@@ -29,6 +29,8 @@ pub enum ProofError {
     /// The index could not be read, or does not lead to the pinned root.
     #[error("proof unavailable")]
     Unavailable,
+    #[error("object length mismatch")]
+    LengthMismatch,
     #[error("object not found")]
     NotFound,
     /// Object bytes could not be read, or do not match the index.
@@ -297,6 +299,7 @@ enum Kind {
 }
 
 enum Fault {
+    LengthMismatch,
     Timeout,
     Missing,
     Backend,
@@ -355,6 +358,7 @@ impl SpanReader {
 
             let (detail, transient) = match &fault {
                 Fault::Timeout => ("timed out", false),
+                Fault::LengthMismatch => ("length mismatch", false),
                 Fault::Missing => ("not found", false),
                 Fault::Backend => ("origin failure", true),
                 Fault::Failed(detail) => (detail.as_str(), true),
@@ -375,6 +379,7 @@ impl SpanReader {
             return Err(match (fault, self.kind) {
                 (Fault::Timeout, _) => ProofError::Timeout,
                 (Fault::Backend, _) => ProofError::Origin,
+                (Fault::LengthMismatch, Kind::Blob) => ProofError::LengthMismatch,
                 (Fault::Missing, Kind::Blob) => ProofError::NotFound,
                 (_, Kind::Index) => ProofError::Unavailable,
                 (_, Kind::Blob) => ProofError::Origin,
@@ -421,6 +426,7 @@ impl SpanReader {
                         Kind::Index => self.source.read_index(&self.root, self.len, range).await,
                     };
                     self.stream.insert(opened.map_err(|err| match err {
+                        StoreError::LengthMismatch => Fault::LengthMismatch,
                         StoreError::NotFound => Fault::Missing,
                         StoreError::Backend(_) => Fault::Backend,
                     })?)
@@ -483,7 +489,7 @@ mod tests {
         for shift in 1..=50 {
             for groups in [(1u64 << shift) - 1, 1 << shift, (1 << shift) + 1] {
                 // u64::MAX bytes is exactly 2^50 groups.
-                if groups < 2 || groups > 1 << 50 {
+                if !(2..=1 << 50).contains(&groups) {
                     continue;
                 }
                 for size in [1, 2, window - 1, window] {
@@ -504,7 +510,10 @@ mod tests {
 
     #[test]
     fn gaps_merge_only_up_to_the_limit() {
-        assert_eq!(coalesce([0, PAIR + MERGE_GAP]), [0..2 * PAIR + MERGE_GAP]);
+        assert_eq!(
+            coalesce([0, PAIR + MERGE_GAP]),
+            std::iter::once(0..2 * PAIR + MERGE_GAP).collect::<Vec<_>>()
+        );
         assert_eq!(coalesce([0, 2 * PAIR + MERGE_GAP]).len(), 2);
         assert!(coalesce([]).is_empty());
     }

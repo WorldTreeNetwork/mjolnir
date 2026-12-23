@@ -25,30 +25,30 @@ See reviews/2026-12-23-contract.md and native/blob_conformance for review eviden
 
 ## `mjolnir-weew.3`: cold ranges
 
-- [ ] Add a ranged read to `CanonicalStore` that returns the total length and rejects `200`, a wrong `Content-Range` and a short or long body.
-- [ ] Interval and index planner with checked 64-bit offsets, merging gaps of at most 64 KiB. Test it against brute force on small trees and at 1 TiB offsets without 1 TiB of data.
-- [ ] Validate index nodes and groups before release, with the empty object handled outside bao-tree.
+- [x] Use a read-only `RangeSource` that validates the pinned total length and rejects `200`, a wrong `Content-Range` and a short or long body.
+- [x] Interval and index planner with checked 64-bit offsets, merging gaps of at most 64 KiB. Test it against brute force on small trees and at 1 TiB offsets without 1 TiB of data.
+- [x] Validate index nodes and groups before release, with the empty object handled outside bao-tree.
 - [ ] Stream with backpressure inside the buffer budgets. One retry per span.
-- [ ] Scripted origin tests: ignored `Range`, truncation, stall, disconnect, slow reader, changed total length.
+- [x] Scripted origin tests: ignored `Range`, truncation, stall, disconnect, slow reader, changed total length.
 - [ ] Range reads leave `objects/` unchanged. A damaged cached group is evicted and read once from B2.
 - [ ] B2 fixture run: request counts, bytes and RSS for a cold middle range of an object of at least 1 GiB. Record under `evidence/`.
 
 ## `mjolnir-weew.4`: gateway
 
-- [ ] Policy interface and a default that denies everything. Test with a counting store that a denial touches no cache, index or B2.
-- [ ] Read-only router and separate listener. Refuse any non-loopback bind, including with `BLOB_DOOR_ALLOW_NONLOCAL=1`.
-- [ ] Raw `GET` and `HEAD` for every row of `design.md` D11, plus `If-Match` and `If-None-Match` after authorization.
-- [ ] Proof endpoint: parameters, headers, status codes, and a cut-off response on late corruption.
+- [x] Policy interface and a default that denies everything. Test with a counting store that a denial touches no cache, index or B2.
+- [x] Read-only router and separate listener. Refuse any non-loopback bind, including with `BLOB_DOOR_ALLOW_NONLOCAL=1`.
+- [x] Raw `GET` and `HEAD` for every row of `design.md` D11, plus `If-Match` and `If-None-Match` after authorization.
+- [x] Proof endpoint: parameters, headers, status codes, and a cut-off response on late corruption.
 - [ ] Compare denial responses byte for byte across present, cached, unindexed and absent objects.
 - [ ] Concurrency limits, deadlines and slot release on every exit path.
 - [ ] RSS with 32 stalled readers against the 128 MiB budget. Record under `evidence/`.
-- [ ] Runbook: gateway settings, status codes, and that exposure stays disabled.
+- [x] Runbook: gateway settings, status codes, and that exposure stays disabled.
 
 ## Gates
 
-- [ ] `cargo test -p mjolnir-blob-door`, clippy and fmt
+- [x] `cargo test -p mjolnir-blob-door`, clippy and fmt
 - [ ] License check over the new dependencies. `native/deny.toml` has to be repaired first (`design.md` § Licensing inventory).
-- [ ] Overlay regression: existing door tests pass unchanged
+- [x] Overlay regression: existing door tests pass unchanged
 
 ## Handed on
 
