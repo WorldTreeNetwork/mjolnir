@@ -1,0 +1,30 @@
+[package]
+name = "mjolnir-blob-publication"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+publish = false
+authors = ["World Tree Network Foundation"]
+description = "Signed canonical dCBOR records for managed Mjolnir blob publications"
+readme = "README.md"
+
+[dependencies]
+base64 = "0.22"
+blake3 = "1.8"
+bs58 = "0.5.1"
+dcbor = "=0.25.2"
+identikey-auth = "=0.1.0"
+thiserror = "2"
+
+[dev-dependencies]
+hex = "0.4"
+serde_json = "1"
+
+# Independent workspace. Not a member of native/: that workspace is AGPL.
+[workspace]
+resolver = "2"
+members = ["."]
+
+[lints.rust]
+unsafe_code = "forbid"

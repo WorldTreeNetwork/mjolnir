@@ -194,6 +194,17 @@ release. `?` marks a field that is absent at sequence 1 or when unknown.
 - `media` is a lowercase `type/subtype` with no parameters.
 - `upload` is an intent, not a publication. It is never stored on B2 or served.
 
+The v1 codec and independent vectors in
+[`mjolnir_blob_publication`](../../../native/mjolnir_blob_publication/README.md#wire-format)
+fix field encodings for local qualification. Delegate keys are 32 bytes,
+names and operations are unique and sorted by bytes, and each delegate
+appears once. Source commit IDs are 20 or 32 raw bytes. The encryption
+descriptor is a scheme and optional opaque parameters up to 1024 bytes.
+Private publication stays disabled. The resolve response is one canonical
+dCBOR array of three byte strings containing the exact signed authority,
+head and release envelopes in that order. Reject trailing input, wrong
+types and oversized envelopes before attempting verification.
+
 Only `upload` names a service audience, because mirrors must be able to serve the
 other records unchanged. Use a different owner key for each test deployment, or its
 records would also be valid in production.
