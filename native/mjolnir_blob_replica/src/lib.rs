@@ -37,3 +37,8 @@ pub use policy::{
 
 #[cfg(test)]
 mod crash_tests;
+
+#[cfg(feature = "http")]
+mod http;
+#[cfg(feature = "http")]
+pub use http::GatewaySource;

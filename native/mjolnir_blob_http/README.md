@@ -49,3 +49,12 @@ Run from this crate with:
 
     cargo test --offline --locked
     cargo clippy --offline --locked --all-targets -- -D warnings
+
+## External verification
+
+Use `fetch` for verified downloads. The replica fleet uses
+`unverified_proof` because it already owns a decoder and a single wire
+budget across local and HTTP sources. This lower-level method checks
+response metadata and enforces HTTP framing. Its reader yields untrusted
+proof bytes. A caller must reserve, meter, decode and validate through EOF
+before committing any window.

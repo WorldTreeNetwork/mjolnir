@@ -29,11 +29,16 @@ for crate in "$@"; do
     case "$crate" in
       mjolnir_blob_share|mjolnir_blob_private|mjolnir_blob_auth) feature=qualification ;;
       mjolnir_blob_cli) feature=mesh ;;
+      mjolnir_blob_replica) feature=http ;;
       *) feature= ;;
     esac
     if [[ -n "$feature" ]]; then
       cargo clippy --locked --offline --features "$feature" --all-targets -- -D warnings
-      cargo test --locked --offline --features "$feature"
+      if [[ $crate == mjolnir_blob_replica ]]; then
+        cargo test --locked --offline --features http --test http
+      else
+        cargo test --locked --offline --features "$feature"
+      fi
     fi
   )
 done

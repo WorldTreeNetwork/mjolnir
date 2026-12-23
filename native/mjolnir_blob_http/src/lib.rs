@@ -116,6 +116,45 @@ impl HttpSource {
         budget: &WireBudget,
         sink: &mut S,
     ) -> Result<(), FetchError> {
+        let started = Instant::now();
+        let (reader, length) = self.request(pin, interval)?;
+        let reservation = budget.reserve(length).map_err(FetchError::Budget)?;
+        let mut body = MeteredBody {
+            reader,
+            budget,
+            reservation,
+            consumed: 0,
+            timed_out: false,
+        };
+        let decoded = decode_range(pin, interval.start, interval.end, &mut body, sink);
+        if body.timed_out || started.elapsed() >= self.timeout {
+            return Err(FetchError::Timeout);
+        }
+        decoded.map_err(FetchError::Decode)?;
+        if body.consumed != length {
+            return Err(FetchError::Metadata("content-length"));
+        }
+        Ok(())
+    }
+
+    /// Open one metadata-checked but UNVERIFIED proof for an external decoder.
+    /// The caller must reserve the wire bound plus a trailing-byte probe,
+    /// count actual reads including failures and validate the entire proof
+    /// against the pin before committing any group. Prefer `fetch` otherwise.
+    pub fn unverified_proof(
+        &self,
+        pin: &Pin,
+        interval: Interval,
+    ) -> Result<impl Read + 'static, FetchError> {
+        let (reader, remaining) = self.request(pin, interval)?;
+        Ok(FramedProof { reader, remaining })
+    }
+
+    fn request(
+        &self,
+        pin: &Pin,
+        interval: Interval,
+    ) -> Result<(impl Read + 'static, u64), FetchError> {
         let start = interval.start;
         let end = interval.end;
         let bound = wire_upper_bound(pin.len, start, end).map_err(FetchError::Interval)?;
@@ -132,12 +171,11 @@ impl HttpSource {
             self.origin
         );
 
-        let started = Instant::now();
         let mut request = self.agent.get(&url);
         if let Some(id) = &self.release_id {
             request = request.header("Mjolnir-Release-Id", id.as_str());
         }
-        let mut response = request
+        let response = request
             .header("connection", "close")
             .header("accept", MEDIA_TYPE)
             .header("accept-encoding", "identity")
@@ -178,23 +216,30 @@ impl HttpSource {
             .filter(|n| *n <= bound.saturating_add(1))
             .ok_or(FetchError::Metadata("content-length"))?;
 
-        let reservation = budget.reserve(length).map_err(FetchError::Budget)?;
-        let mut body = MeteredBody {
-            reader: response.body_mut().as_reader(),
-            budget,
-            reservation,
-            consumed: 0,
-            timed_out: false,
-        };
-        let decoded = decode_range(pin, start, end, &mut body, sink);
-        if body.timed_out || started.elapsed() >= self.timeout {
-            return Err(FetchError::Timeout);
+        Ok((response.into_body().into_reader(), length))
+    }
+}
+
+// A short HTTP frame must never look like clean EOF to a proof decoder.
+struct FramedProof<R> {
+    reader: R,
+    remaining: u64,
+}
+
+impl<R: Read> Read for FramedProof<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() || self.remaining == 0 {
+            return Ok(0);
         }
-        decoded.map_err(FetchError::Decode)?;
-        if body.consumed != length {
-            return Err(FetchError::Metadata("content-length"));
+        let n = self.reader.read(buf)?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        Ok(())
+        self.remaining = self
+            .remaining
+            .checked_sub(n as u64)
+            .ok_or(io::ErrorKind::InvalidData)?;
+        Ok(n)
     }
 }
 

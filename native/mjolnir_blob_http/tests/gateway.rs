@@ -388,3 +388,20 @@ fn release_withdrawal_has_no_root_only_fallback() {
         .collect();
     assert_eq!(values, [id.as_str()]);
 }
+
+#[test]
+fn external_decoder_receives_a_complete_proof_or_a_frame_error() {
+    use std::io::Read;
+    let proof = Proof::new(2 * GROUP, GROUP, 2 * GROUP);
+    for extra in [0, 1] {
+        let (source, task) = response(
+            head(200, &proof.headers(proof.encoded.len() + extra)),
+            proof.encoded.clone(),
+        );
+        let mut reader = source.unverified_proof(&proof.pin, proof.window).unwrap();
+        let mut bytes = Vec::new();
+        assert_eq!(reader.read_to_end(&mut bytes).is_ok(), extra == 0);
+        assert_eq!(bytes, proof.encoded);
+        task.join().unwrap();
+    }
+}

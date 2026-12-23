@@ -2,7 +2,7 @@
 
 AGPL-3.0-or-later host library. It keeps pinned copies of opaque blobs in
 several SSD directories, checks them and repairs them. Own workspace, no
-socket, no keys. This is the local part of `mjolnir-weew.16` under
+listener or decryption keys. Outbound HTTP is opt-in. This is the local part of `mjolnir-weew.16` under
 [ADR 0023](../../docs/decisions/0023-verified-blob-downloads.md).
 
 **This is not a durability promise.** Every node here is a directory opened by
@@ -117,7 +117,7 @@ cargo run --release --example measure -- NEW_DIR 1073741824 1048576
 cargo test --locked --manifest-path native/mjolnir_blob_replica/Cargo.toml
 ```
 
-All tests use temporary directories and in-process sources. They cover node
+Default tests use temporary directories and in-process sources. They cover node
 loss, domain counting, process kills at nine steps, eight kinds of local
 damage, bad and revoked sources, revoked and offline nodes, quota, deletion and
 resume.
@@ -153,5 +153,24 @@ Known gaps:
   behind the node's. After that, a lost revocation goes unnoticed. Lost
   deletions stay erased on nodes that applied them.
 - Extra copies are not removed when a lost node returns or `copies` is lowered.
-- `mjolnir-blob-http` decodes internally and returns no raw body, so an HTTP
-  `Source` needs a small addition there. The Iroh adapter was not tried.
+- Cross-host transport and Iroh replica repair remain unqualified.
+
+## Optional HTTP source
+
+Enable `--features http` to use `GatewaySource { member, gateway }`. Map an
+approved source member to one fixed `mjolnir_blob_http::HttpSource` in trusted
+configuration. Use `HttpSource::new` with HTTPS and a finite timeout. Reserve
+`loopback_fixture` for local tests. No credentials are sent. Only use this
+adapter for objects approved for anonymous retrieval. The origin learns the
+root and requested intervals. The placement policy remains responsible for
+eligibility and deletion. A publication withdrawal is not a replica tombstone.
+
+The fleet reserves the proof bound before opening the request, counts
+consumed proof bytes even on decode failure, and verifies the proof against
+the pin before committing the window. The optional socket test seeds two
+windows from a loopback HTTP fixture, damages the tail and checks that the
+gateway supplies only that window for repair.
+
+```sh
+cargo test --locked --features http --test http
+```
