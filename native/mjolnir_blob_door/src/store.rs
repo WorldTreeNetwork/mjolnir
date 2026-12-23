@@ -168,6 +168,12 @@ impl S3RangeReader {
             .send()
             .await
             .map_err(|err| {
+                if err
+                    .raw_response()
+                    .is_some_and(|r| r.status().as_u16() == 404)
+                {
+                    return StoreError::NotFound;
+                }
                 let details = aws_sdk_s3::error::DisplayErrorContext(&err);
                 StoreError::Backend(format!("storage range GET: {details}"))
             })?;

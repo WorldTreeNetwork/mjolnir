@@ -187,3 +187,25 @@ async fn rejects_invalid_or_oversized_spans_without_origin_access() {
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn missing_origin_is_distinct_from_transport_failure() {
+    let (reader, listener) = mock_origin().await;
+    let serve = async {
+        let mut socket = request(
+            listener,
+            &format!("blob/b3/{}", mjolnir_blob_door::hash_to_base58(&ROOT)),
+            "bytes=0-2",
+        )
+        .await;
+        socket
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+    };
+    let ((), result) = tokio::join!(serve, reader.read_blob(&ROOT, 3, 0..3));
+    assert!(matches!(
+        result,
+        Err(mjolnir_blob_door::StoreError::NotFound)
+    ));
+}
