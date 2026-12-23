@@ -3571,6 +3571,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mjolnir-blob-conformance"
+version = "0.1.0"
+dependencies = [
+ "bao-tree",
+ "blake3",
+]
+
+[[package]]
 name = "mjolnir-blob-door"
 version = "0.1.0"
 dependencies = [
@@ -3585,6 +3593,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "http-body-util",
+ "mjolnir-blob-conformance",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",

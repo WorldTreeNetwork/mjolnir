@@ -1,0 +1,16 @@
+[package]
+name = "mjolnir-blob-conformance"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "Executable bao-g16-v1 fixtures for verified blob downloads"
+
+[dependencies]
+bao-tree = { version = "=0.16.1", default-features = false }
+blake3 = "1.8"
+
+# Own workspace so this crate is not a member of native/.
+[workspace]
+resolver = "2"
+members = ["."]

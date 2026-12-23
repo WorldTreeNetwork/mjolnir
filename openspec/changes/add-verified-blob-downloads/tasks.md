@@ -1,17 +1,16 @@
 # Tasks
 
-The banner is PENDING. Architecture review comes before further act work.
-A checked box names its commit and was confirmed by running the crate tests.
+See reviews/2026-12-23-contract.md and native/blob_conformance for review evidence.
 
 ## `mjolnir-weew.1`: contract and fixtures
 
-- [ ] Fresh architecture review accepts this contract. Record it under `reviews/`.
+- [x] Fresh architecture review accepts this contract. Record it under `reviews/`.
 - [ ] Shared fixtures cover every positive and negative row in `design.md` § Acceptance matrix, with root, index and response bytes in one file set.
-- [ ] A second implementation or independently derived bytes confirm the fixtures. bao-tree checking its own output is not enough.
-- [ ] Door tests consume the fixtures.
+- [x] A second implementation or independently derived bytes confirm the fixtures. bao-tree checking its own output is not enough.
+- [x] Door tests consume the fixtures.
 - [ ] API Proxy consumes them through its iroh adapter, with the 8-byte prefix stripped and checked.
 - [ ] Recrypt and Hydrate reproduce the root and index bytes.
-- [ ] The interior wrong-length fixture asserts that decoding succeeds and length is not proven.
+- [x] The interior wrong-length fixture asserts that decoding succeeds and length is not proven.
 
 ## `mjolnir-weew.2`: index at ingest
 
