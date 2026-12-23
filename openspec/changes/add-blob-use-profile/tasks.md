@@ -8,7 +8,7 @@ Track implementation against the two Beads below. Checked items have local quali
 - [x] `token_identity` uses domain `mjolnir/blob-use/v1` over the exact decoded bearer bytes.
 - [x] Holder check is a check, never a token fact. The injected fingerprint is auth-challenge v1 §5 via `holder_fingerprint`.
 - [x] Auth-challenge `Response` and the D5 profile-tuple signature both verify, same Ed25519 key, same 32-byte nonce. Nonce is single-use, 30 seconds, no object lookup.
-- [ ] HTTP accepts only `Authorization: Bearer biscuit:<standard-base64>` on audience `mjolnir-blob-holder`. Query, cookie, and a second header are denial.
+- [x] HTTP accepts only `Authorization: Bearer biscuit:<standard-base64>` on audience `mjolnir-blob-holder`. Query, cookie, and a second header are denial.
 - [x] Release configuration has no `synthetic-blob-use-only` issuer and does not treat `identikey/blob-use/v1\0` as this domain.
 - [x] `mjolnir_biscuit` gains no HTTP server and no second mint path.
 - [ ] Deterministic tests for every profile scenario that is a credential, audience, or proof failure, with fixed keys, fixed nonce, and a fixed clock. Each denial performs zero reads on a counting `RangeSource`.

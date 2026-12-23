@@ -368,11 +368,17 @@ fn proof_alignment_overhead_and_empty_objects() {
 fn live_epoch_parent_transport_deadline_and_missing_state() {
     let f = Fixture::new(1, 0..1, 100);
     let h = headers(&f.mint());
-    let short = f.reopen(Duration::from_millis(100));
+    // The timer includes the durable SQLite reservation. Allow time for
+    // sync under load while keeping the session shorter than its 5 s lease.
+    let timeout = Duration::from_secs(2);
+    let short = f.reopen(timeout);
+    let started = std::time::Instant::now();
     let mut session = short
         .authorize(&f.exchange, &Method::GET, &h, false, ROOT, Read::Raw)
         .unwrap();
     session.begin().unwrap();
+    assert!(session.deadline() <= std::time::Instant::now() + timeout);
+    assert!(session.deadline() >= started + timeout);
     std::thread::sleep(
         session
             .deadline()

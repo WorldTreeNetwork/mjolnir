@@ -174,6 +174,18 @@ async fn serve(
     binding: Option<Extension<SessionBinding>>,
     request: Request,
 ) -> Response {
+    // Reject alternate credential channels even alongside a valid proof.
+    // Blob Door remains responsible for numeric bounds and duplicate keys.
+    if request.headers().contains_key(header::COOKIE)
+        || request.uri().query().is_some_and(|query| {
+            !request.uri().path().starts_with("/storage/proof/v1/b3/")
+                || query.split('&').any(|field| {
+                    !matches!(field.split_once('='), Some(("length" | "start" | "end", _)))
+                })
+        })
+    {
+        return missing();
+    }
     let mut response = match binding {
         Some(Extension(binding)) => flight::run(app, binding, request).await,
         None => missing(),

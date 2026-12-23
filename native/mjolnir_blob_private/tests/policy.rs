@@ -224,6 +224,24 @@ async fn credentials_and_sessions_that_do_not_match_look_like_a_missing_object()
     *in_url.uri_mut() = uri.parse().unwrap();
     assert_missing(&world, in_url).await;
 
+    let mut cookie = world.request(&call);
+    cookie
+        .headers_mut()
+        .insert("cookie", "session=extra".parse().unwrap());
+    assert_missing(&world, cookie).await;
+
+    let mut alternate = world.request(&call);
+    *alternate.uri_mut() = format!("{}?access_token=extra", alternate.uri())
+        .parse()
+        .unwrap();
+    assert_missing(&world, alternate).await;
+
+    let mut proof = world.request(&world.proof(&token, 0..GROUP));
+    *proof.uri_mut() = format!("{}&access_token=extra", proof.uri())
+        .parse()
+        .unwrap();
+    assert_missing(&world, proof).await;
+
     let mut twice = world.request(&call);
     let credential = twice.headers()["authorization"].clone();
     twice.headers_mut().append("authorization", credential);
