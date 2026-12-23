@@ -14,6 +14,8 @@ use bao_tree::io::{outboard::PostOrderMemOutboard, sync::encode_ranges_validated
 use bao_tree::{BlockSize, ChunkNum, ChunkRanges};
 use mjolnir_blob_transfer::{Interval, GROUP, MAX_INTERVAL};
 
+#[cfg(feature = "mesh")]
+mod mesh;
 mod publication;
 
 struct Blob {
@@ -434,4 +436,12 @@ fn small_windows_cover_the_tail_without_widening() {
     assert!(result.status.success(), "{}", stderr(&result));
     server.join().unwrap();
     assert_eq!(std::fs::read(path).unwrap(), blob.bytes);
+}
+
+#[cfg(not(feature = "mesh"))]
+#[test]
+fn mesh_command_is_absent_from_default_build() {
+    let help = cli().arg("--help").output().unwrap();
+    assert!(help.status.success());
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("fetch-mesh"));
 }

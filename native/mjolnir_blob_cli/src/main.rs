@@ -17,6 +17,8 @@ use mjolnir_blob_transfer::{
 };
 use tempfile::NamedTempFile;
 
+#[cfg(feature = "mesh")]
+mod mesh;
 mod publication;
 
 #[derive(Parser)]
@@ -30,6 +32,9 @@ struct Cli {
 enum Command {
     /// Fetch a pinned whole blob or a fresh proof-verified slice.
     Fetch(Fetch),
+    /// Fetch a whole public blob from an approved provider directory.
+    #[cfg(feature = "mesh")]
+    FetchMesh(mesh::FetchMesh),
     /// Fetch a public artifact using a trusted namespace and a durable release pin.
     FetchPublication(publication::FetchPublication),
     /// Remove a publication pin while retaining rollback checkpoints.
@@ -124,6 +129,9 @@ enum Error {
     Resolve(#[from] mjolnir_blob_resolver::Error),
     #[error("file does not match the signed SHA-256 digest")]
     Sha256Mismatch,
+    #[cfg(feature = "mesh")]
+    #[error(transparent)]
+    Mesh(#[from] mjolnir_blob_mesh::Error),
     #[error("cancelled")]
     Cancelled,
 }
@@ -430,6 +438,8 @@ fn run(command: Command) -> Result<(), Error> {
     }
     match command {
         Command::Fetch(args) => fetch(args, &cancelled),
+        #[cfg(feature = "mesh")]
+        Command::FetchMesh(args) => mesh::fetch(args, &cancelled),
         Command::FetchPublication(args) => publication::fetch(args, &cancelled),
         Command::AbandonPin(args) => publication::abandon(args),
         Command::Verify { pinned, file } => {

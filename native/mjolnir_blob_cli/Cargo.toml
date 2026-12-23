@@ -12,10 +12,19 @@ readme = "README.md"
 name = "mjolnir-blob"
 path = "src/main.rs"
 
+[features]
+default = []
+mesh = ["dep:mjolnir-blob-mesh", "dep:tokio", "dep:iroh", "dep:iroh-blobs"]
+
 [dependencies]
 blake3 = "1"
 bs58 = "0.5.1"
 clap = { version = "4.5", features = ["derive"] }
+# The optional integration tests use the same Iroh versions as the mesh adapter.
+iroh = { version = "=1.4.1", default-features = false, optional = true }
+iroh-blobs = { version = "=0.103.1", default-features = false, optional = true }
+mjolnir-blob-mesh = { path = "../mjolnir_blob_mesh", optional = true }
+tokio = { version = "1", features = ["macros", "rt", "time"], optional = true }
 mjolnir-blob-http = { path = "../mjolnir_blob_http" }
 mjolnir-blob-resolver = { path = "../mjolnir_blob_resolver" }
 mjolnir-blob-sink = { path = "../mjolnir_blob_sink" }

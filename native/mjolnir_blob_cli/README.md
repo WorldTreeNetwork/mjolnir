@@ -52,6 +52,70 @@ A process killed outright can leave a temporary range file. Range staging
 files are never used as resume input. Keep the destination directory under
 the downloading user's control.
 
+## Fetch a public hash over Iroh and HTTP
+
+From a full repository checkout, build the standalone CLI workspace with the
+optional mesh feature. The path dependencies live alongside the CLI under
+`native/`. Mesh builds require Rust 1.91 or later.
+
+```sh
+cargo build --locked --release --features mesh \
+  --manifest-path native/mjolnir_blob_cli/Cargo.toml
+```
+
+Omit `--features mesh` for the default HTTP-only CLI. Set `CARGO_TARGET_DIR`
+to a separate directory if you want to keep the two builds side by side.
+
+Use `fetch-mesh` for a whole object that an authorized operator has classified
+as public. Supply the trusted root and length and pass `--public` explicitly.
+Build the approved provider directory from trusted configuration and supply
+entries in preference order with repeated `--provider` flags.
+
+```sh
+mjolnir-blob fetch-mesh --public --root "$ROOT" --length "$LENGTH" \
+  --provider "direct,$ENDPOINT_ID,127.0.0.1:4444" \
+  --provider 'http-fixture,http://127.0.0.1:7222' \
+  --output image.bin
+```
+
+| Entry | Approved route |
+| --- | --- |
+| `direct,PEER,IP:PORT` | Iroh endpoint ID and exact advertised UDP socket. The default accepts IPv4 loopback. |
+| `relay,PEER,ORIGIN` | Iroh endpoint ID reachable only through this relay origin. Also supply `--approved-relay ORIGIN,IP` with the permitted relay IP. A literal loopback HTTP origin is supported for fixtures. |
+| `https,ORIGIN` | HTTPS origin serving Mjolnir proof requests. Requires `--allow-external-network` and uses DNS and Web PKI. |
+| `http-fixture,ORIGIN` | Cleartext proof requests to a literal loopback IP. |
+
+Use up to 32 providers and 32 relay approvals. Supply bare origins and
+literal IP addresses for direct sockets and relay pins. Loopback is the
+default outbound policy. External addresses require `--allow-external-network`.
+For a non-loopback direct peer, also supply `--bind IP:PORT` with an assigned
+local IP in the same address family. Port zero selects an ephemeral port.
+The bind applies to direct Iroh sockets. Relay transport uses the independently
+approved origin and IP. The CLI accepts no tickets, discovery or route hints.
+Use `fetch-publication` for signed release policy and a separate authorized
+adapter for holder-bound downloads. Those paths never fall back to
+`fetch-mesh`.
+
+- `--object-limit` caps the pinned file length and defaults to 1 GiB.
+- `--wire-budget` caps the cumulative application bytes charged per invocation
+  and defaults to 2 GiB. Iroh charges the request frame, response length prefix,
+  and proof bytes consumed. HTTP charges proof body bytes consumed. The budget
+  includes failed attempts and excludes transport overhead and HTTP headers.
+- `--window-bytes` defaults to 16 KiB and accepts multiples of 16 KiB up to 16 MiB.
+- `--attempts-per-window` defaults to 3 and accepts 1–32. Each provider is
+  tried at most once per window. The next window prefers the last successful
+  provider.
+- `--timeout-seconds` defaults to 15 and accepts 1–60 per attempt.
+
+The CLI resumes verified whole-object extents and verifies the complete file
+before publishing to `--output`. SIGINT and SIGTERM cancel Iroh I/O
+cooperatively. A blocked HTTP attempt can delay cancellation to its deadline.
+A durable write already in progress can finish. Restarting resets the
+invocation's wire budget and rechecks the local journal.
+
+Run the subprocess tests with `cargo test --locked --features mesh` from
+`native/mjolnir_blob_cli`. The fixtures bind to loopback.
+
 ## Fetch a signed publication
 
 Use a namespace fingerprint obtained from a trusted source and a dedicated
