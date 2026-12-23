@@ -1,6 +1,6 @@
 # Consumer qualification — `mjolnir-weew.1`
 
-Recorded 2026-12-23. No sibling repository was edited. No consumer source was copied.
+Recorded 2026-12-23. Initial inspection used the revisions below. Integration runs follow at the end.
 
 ## Revisions read
 
@@ -56,8 +56,35 @@ HTTP source against a real loopback GatewayListener with a synthetic grant.
 All vectors round-trip and consume the expected body byte counts. This test
 covers the gateway protocol independently of the Iroh FSM.
 
-## Still needed on the consumer side
+## Linked consumer runs, 2026-12-23
 
-- **Hydrate.** Emit the outboard bytes from `hydrate hash` (they are already computed and then skipped by serde), or expose `hash_bytes` outside `cfg(test)`, so a later run can compare the index without a second Bao implementation.
-- **Recrypt.** Add a function that returns the postorder outboard of stored bytes with the same `<= 16 KiB` empty rule, without encryption. Partial reads stay in `mjolnir-weew.15`.
-- **API Proxy.** Before this profile is accepted: compare the 8-byte length and then hand the remainder to a postorder decoder; stop rounding a grant outward; do not copy an iroh preorder file to `proof/v1/`. Their iroh adapter and `ikproxy-gwk.13` limits stay in that repository.
+From the Mjolnir root with the two source checkouts above, run
+
+```sh
+HYDRATE_DIR="$HOME/work/WorldTree/hydrate" RECRYPT_DIR="$HOME/work/IdentiKey/recrypt" \
+  native/blob_conformance/interop/check.sh
+```
+
+All 15 cases passed with bao-tree 0.16.1. The temporary harness imports
+Hydrate's hash module and calls hash_path on a real file. Both base58 roots
+and raw outboard bytes matched. Recrypt-core ran encrypt_streaming with
+default features off and MockBackend for key wrapping. Its ciphertext
+root and index matched the independent group tree derived from each actual
+ciphertext. Random nonces mean ciphertext differs between runs. This checks
+storage compatibility, not the production key backend or range decryption.
+
+For the API Proxy integration on base f01a0bb with the transfer adapter
+changes in the shared checkout, export vectors and run on Linux.
+
+```sh
+out="$(mktemp -d)/vectors"
+cargo run --locked --manifest-path native/blob_conformance/Cargo.toml --example export -- "$out"
+MJOLNIR_BLOB_VECTORS="$out" cargo test --locked --manifest-path ../api-proxy/crates/blob-transfer/Cargo.toml -- --include-ignored
+```
+
+All 40 tests passed on aarch64 Linux with network access disabled except
+loopback. The new adapter pins Mjolnir 8de6a044, checks the prefix and
+uses the shared decoder. For all 14 nonempty cases the real Iroh provider
+returned exactly the exported proof after the length prefix. Empty content
+used the known empty root locally. The 768 KiB paced loopback transfer passed
+across renewal. This evidence does not qualify network deployment.

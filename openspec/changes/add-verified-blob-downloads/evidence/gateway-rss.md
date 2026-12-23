@@ -89,3 +89,18 @@ All origin streams were dropped 33.99 seconds after the stall check, before
 the 60-second fixture grants expired. A second wave of 32 stalled clients
 succeeded. This measures time until the last stream dropped across all
 connections, not the duration of one blocked write.
+
+## Linux rerun
+
+On 2026-12-23 all four production listener cases passed on aarch64 Linux
+in an isolated container with Rust 1.95, two Tokio workers, debug profile
+and debug symbols disabled. The maximum RSS growth was 16,060 KiB. The
+timeout case released 32 streams 28.98 seconds after the stall check.
+The fixture and scope limitations above still apply.
+
+| Scenario | Baseline KiB | Peak KiB | Growth KiB |
+|---|---:|---:|---:|
+| Raw | 4628 | 20688 | 16060 |
+| Proof | 4644 | 14740 | 10096 |
+| Mixed | 4640 | 17564 | 12924 |
+| Socket timeout | 4640 | 17604 | 12964 |

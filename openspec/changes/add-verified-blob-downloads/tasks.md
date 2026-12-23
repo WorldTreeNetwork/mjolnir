@@ -5,11 +5,11 @@ See reviews/2026-12-23-contract.md and native/blob_conformance for review eviden
 ## `mjolnir-weew.1`: contract and fixtures
 
 - [x] Fresh architecture review accepts this contract. Record it under `reviews/`.
-- [ ] Shared fixtures cover every positive and negative row in `design.md` § Acceptance matrix, with root, index and response bytes in one file set.
+- [x] Shared fixtures cover every positive and negative row in `design.md` § Acceptance matrix, with root, index and response bytes in one file set.
 - [x] A second implementation or independently derived bytes confirm the fixtures. bao-tree checking its own output is not enough.
 - [x] Door tests consume the fixtures.
-- [ ] API Proxy consumes them through its iroh adapter, with the 8-byte prefix stripped and checked.
-- [ ] Recrypt and Hydrate reproduce the root and index bytes.
+- [x] API Proxy consumes them through its iroh adapter, with the 8-byte prefix stripped and checked.
+- [x] Recrypt and Hydrate reproduce the root and index bytes.
 - [x] The interior wrong-length fixture asserts that decoding succeeds and length is not proven.
 
 ## `mjolnir-weew.2`: index at ingest

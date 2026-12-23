@@ -133,3 +133,13 @@ cargo test --locked --release -p mjolnir-blob-door --test index_build --no-run
 BLOB_DOOR_RSS_MODE=repair BLOB_DOOR_RSS_BYTES=1073741824 /usr/bin/time -l \
   target/release/deps/index_build-<hash> --exact builder_memory --ignored --nocapture
 ```
+
+## Linux rerun
+
+On 2026-12-23 the four default index build tests and the 1 GiB repair
+case passed on aarch64 Linux in an offline container. Rust 1.95 debug test
+profile with debug symbols disabled, generated source, 4,194,240 index
+bytes. The process baseline was 5,648 KiB and the sampled peak was 6,204 KiB
+(556 KiB growth over 1,428 samples). The repair took 10.482 seconds.
+Live B2, multipart transfer memory and production disk reservation remain
+unmeasured.
