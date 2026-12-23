@@ -1,0 +1,23 @@
+[package]
+name = "mjolnir-blob-http"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Blocking HTTP source for verified Mjolnir blob proof windows"
+readme = "README.md"
+
+[dependencies]
+bs58 = "0.5.1"
+mjolnir-blob-transfer = { path = "../mjolnir_blob_transfer" }
+thiserror = "2"
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+bao-tree = { version = "=0.16.1", default-features = false }
+
+[workspace]
+resolver = "2"
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -739,5 +739,33 @@ async fn http_proofs_match_the_full_matrix() {
                 );
             }
         }
+        // Cross a real HTTP/1.1 socket with the standalone consumer. This
+        // catches header, status and framing drift that body comparison misses.
+        use axum::serve::Listener;
+        use mjolnir_blob_door::gateway_listener::GatewayListener;
+        use mjolnir_blob_http::HttpSource;
+        use mjolnir_blob_transfer::{Interval, WireBudget};
+        let listener = GatewayListener::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        tokio::task::spawn_blocking(move || {
+            let client = HttpSource::loopback_fixture(&origin, Duration::from_secs(5)).unwrap();
+            let pin = Pin {
+                root: expected.root,
+                len: v.len as u64,
+            };
+            let window = Interval::new(v.start, v.end.min(pin.len)).unwrap();
+            let budget = WireBudget::new(expected.body.len() as u64);
+            let mut sink = Sink(v.start, Vec::new());
+            client.fetch(&pin, window, &budget, &mut sink).unwrap();
+            assert_eq!(budget.charged(), expected.body.len() as u64);
+            assert_eq!(budget.reserved(), 0);
+            assert_eq!(sink.1, &data[v.start as usize..window.end as usize]);
+        })
+        .await
+        .unwrap();
+        server.abort();
     }
 }
