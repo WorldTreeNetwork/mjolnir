@@ -22,8 +22,8 @@ use mjolnir_blob_door::{
     store::{object_key, BlobStream},
 };
 use mjolnir_blob_managed::ingest::{
-    router, Admission, Catalog, Ingest, IngestError, Limits, ManagedWriter, Receipt,
-    VerifiedReceipt,
+    router, Admission, Catalog, Ingest, IngestError, Limits, ManagedWriter, PublishError,
+    Published, Receipt, VerifiedReceipt,
 };
 use mjolnir_blob_publication::*;
 use sha2::{Digest, Sha256};
@@ -111,8 +111,12 @@ impl Catalog for TestCatalog {
         Ok(())
     }
 
-    async fn receipt(&self, id: RecordId) -> Result<Option<Receipt>, IngestError> {
+    async fn receipt(&self, _: NamespaceId, id: RecordId) -> Result<Option<Receipt>, IngestError> {
         Ok(self.receipts.lock().unwrap().get(&id).cloned())
+    }
+
+    async fn publish(&self, _: Vec<u8>) -> Result<Published, PublishError> {
+        unreachable!("these tests publish no records")
     }
 }
 

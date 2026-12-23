@@ -11,10 +11,10 @@ use axum::{
     Json, Router,
 };
 use futures_util::StreamExt;
-use mjolnir_blob_publication::{Signed, UploadIntent};
+use mjolnir_blob_publication::{Signed, UploadIntent, MAX_ENVELOPE_BYTES};
 use serde::{Deserialize, Serialize};
 
-use super::{Ingest, IngestError};
+use super::{Ingest, IngestError, PublishError};
 
 /// Mount on a dedicated ingest listener with Axum socket ConnectInfo.
 /// Forwarded headers are ignored.
@@ -26,6 +26,7 @@ pub fn router(ingest: Arc<Ingest>) -> Router {
             "/ingest/v1/receipts/{id}",
             get(recover).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
         )
+        .route("/ingest/v1/records", post(publish))
         .with_state(ingest)
 }
 
@@ -55,6 +56,20 @@ struct RecoveredReceipt {
     length: u64,
     sha256: String,
     expires: u64,
+}
+
+#[derive(Serialize)]
+struct PublishResponse {
+    id: String,
+}
+
+#[derive(Serialize)]
+struct PublishRefusal {
+    error: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_id: Option<String>,
 }
 
 async fn challenge(
@@ -130,6 +145,45 @@ async fn recover(
     ))
 }
 
+/// The body is the exact envelope. 201 for a new record, 200 for a repeat.
+async fn publish(
+    State(ingest): State<Arc<Ingest>>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Response> {
+    if headers.contains_key(header::CONTENT_ENCODING) {
+        return Err(PublishError::Invalid.into_response());
+    }
+    let envelope = tokio::time::timeout(ingest.limits.timeout, read_envelope(body))
+        .await
+        .map_err(|_| IngestError::Timeout.into_response())?
+        .map_err(IntoResponse::into_response)?;
+    let published = ingest
+        .publish(envelope)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let status = if published.new {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    let id = published.id.to_string();
+    Ok((status, no_store(), Json(PublishResponse { id })).into_response())
+}
+
+async fn read_envelope(body: Body) -> Result<Vec<u8>, PublishError> {
+    let mut body = body.into_data_stream();
+    let mut envelope = Vec::new();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(|_| PublishError::Invalid)?;
+        if chunk.len() > MAX_ENVELOPE_BYTES - envelope.len() {
+            return Err(PublishError::TooLarge);
+        }
+        envelope.extend_from_slice(&chunk);
+    }
+    Ok(envelope)
+}
+
 fn one_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let mut values = headers.get_all(name).iter();
     let value = values.next()?.to_str().ok()?;
@@ -158,5 +212,33 @@ impl IntoResponse for IngestError {
             }
         };
         (status, no_store()).into_response()
+    }
+}
+
+impl IntoResponse for PublishError {
+    fn into_response(self) -> Response {
+        let (status, error) = match self {
+            Self::Invalid => (StatusCode::BAD_REQUEST, "invalid-record"),
+            Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too-large"),
+            Self::Unauthorized => (StatusCode::FORBIDDEN, "unauthorized"),
+            Self::Refused(code) => (StatusCode::CONFLICT, code),
+            Self::Sequence { .. } => (StatusCode::CONFLICT, "sequence-conflict"),
+            Self::Capacity => (StatusCode::SERVICE_UNAVAILABLE, "capacity"),
+            Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+            Self::OutcomeUnknown => (StatusCode::SERVICE_UNAVAILABLE, "outcome-unknown"),
+        };
+        let (current_seq, current_id) = match self {
+            Self::Sequence {
+                current_seq,
+                current_id,
+            } => (Some(current_seq), Some(current_id.to_string())),
+            _ => (None, None),
+        };
+        let body = PublishRefusal {
+            error,
+            current_seq,
+            current_id,
+        };
+        (status, no_store(), Json(body)).into_response()
     }
 }

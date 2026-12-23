@@ -65,9 +65,10 @@ removing the managed service. Verify the unit and drop-in with the fixture's
 systemd version. Qualify list, read and write refusals in both directions
 with separate test bucket keys before any production rollout.
 
-The parent integration needs to connect the separate authenticated ingest
-and read-only routers, wire the publication catalog, and gate listener startup
-on policy and storage readiness.
+PublicationCatalog implements the authenticated ingest catalog and public
+read lookup. Local integration tests mount them on separate loopback ports.
+The binary keeps both disabled pending journal fencing, production policy,
+key isolation and storage qualification.
 Update the offline unit network sandbox only during that integration. Verify
 assigned overlay and loopback addresses, host gateway routing, and listener
 role restrictions on the fixture. The live legacy unit and native workspace
@@ -82,10 +83,13 @@ scratch files. Budget the configured spool limit on its filesystem. The
 flight limits are four uploads overall and two per namespace. Anonymous
 files disappear on process exit, including after an interrupted upload.
 
-Implement `ingest::Catalog` with the latest trusted authority, namespace
-quota and a reclaim fence held by the admission guard. Persist the
-`VerifiedReceipt` transactionally before returning success. Check live
-authority, intent expiry and quota in that transaction. Recovery looks up
+`ingest::PublicationCatalog` implements `ingest::Catalog` over
+`mjolnir_blob_catalog`, with one durable catalog per accepted namespace. Open
+and reconcile each one on a blocking thread, in a private directory of its own,
+before enabling the listener. An unreconciled catalog answers 503. Use one
+clock source for ingest and the catalogs. Catalog calls run on blocking threads
+and keep the upload's admission until they end, even if the request is
+cancelled. At most four record commits per namespace may wait. Recovery looks up
 that durable catalog record, so a restart requires a fresh challenge but
 preserves committed receipts. The in-process root locks assume a single
 writer service for the managed bucket. Coordinate any additional writers
@@ -109,6 +113,23 @@ actual peer address for challenge limits. Its request and response contract:
   receipt and cannot authorize a PUT. The signer must still have live
   upload authority for the exact name. The response is the committed receipt
   as JSON with base58 IDs and root, hex SHA-256, and an epoch-second expiry.
+- `POST /ingest/v1/records` takes the exact dCBOR envelope of one signed
+  authority, release, head or withdrawal as its raw body. A new record returns
+  201 and a repeat of the same bytes 200, both with the record ID as JSON `id`. A refusal
+  has a JSON `error` code:
+
+  | Status | `error` |
+  |---|---|
+  | 400 | `invalid-record` |
+  | 403 | `unauthorized`, with no detail |
+  | 409 | `sequence-conflict`, with `current_seq` and `current_id` |
+  | 409 | `not-first`, `wrong-predecessor`, `replacement-signature`, `validity`, `no-receipt`, `evidence-mismatch`, `unknown-release`, `withdrawn`, `not-live`, `restricted` |
+  | 413 | `too-large` |
+  | 503 | `capacity`, `unavailable`, `outcome-unknown` |
+
+  A slow body gets 408 with no JSON. Sending the same bytes again is always
+  safe, and it settles `outcome-unknown`. A commit goes on after its client
+  leaves or times out.
 
 The writer uses single PUTs through 64 MiB and sequential multipart uploads
 above that size, with a 64 KiB file buffer. Both request create-only semantics
@@ -123,3 +144,23 @@ confirms both from B2 before issuing a receipt. Corrupt existing bytes fail
 closed and are left for a separately authorized repair. A lost origin write
 response is ambiguous on a versioned bucket, so single PUT retries are disabled.
 Qualify this writer against a managed B2 fixture before enabling the listener.
+
+## End-to-end fixture
+
+From `native/`, build both binaries and run the signed release checks.
+The test uses throwaway keys, a local journal and a memory object store.
+
+```sh
+for crate in mjolnir_blob_publish mjolnir_blob_cli; do
+  cargo build --release --locked --manifest-path "$crate/Cargo.toml" || exit 1
+done
+MJOLNIR_BLOB_PUBLISH="$PWD/mjolnir_blob_publish/target/release/mjolnir-blob-publish" \
+MJOLNIR_BLOB_CLI="$PWD/mjolnir_blob_cli/target/release/mjolnir-blob" \
+  cargo test --locked --manifest-path mjolnir_blob_managed/Cargo.toml \
+    --test publication -- --include-ignored
+```
+
+The 17 MiB fixture exercises both proof windows, all three release roles
+and the publication CLI. The restart case separately checks withdrawal.
+The service is not ready to expose until a journal backend satisfies
+the fencing contract even for writes already in flight.

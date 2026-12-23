@@ -2,9 +2,11 @@
 
 //! Signed managed ingest. Construct one service per managed bucket writer.
 
+mod catalog;
 mod http;
 mod storage;
 
+pub use catalog::PublicationCatalog;
 pub use http::router;
 pub use storage::{B2Writer, ManagedWriter};
 
@@ -54,6 +56,40 @@ pub enum IngestError {
     Spool(#[from] io::Error),
 }
 
+/// Why a signed record was not committed. Only `OutcomeUnknown` leaves the
+/// result open. Sending the same bytes again is always safe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PublishError {
+    #[error("not a publication record")]
+    Invalid,
+    #[error("record exceeds the size limit")]
+    TooLarge,
+    #[error("record authorization failed")]
+    Unauthorized,
+    /// The signer is authorized, but the record cannot follow the current
+    /// state. The code is stable and part of the HTTP contract.
+    #[error("record refused: {0}")]
+    Refused(&'static str),
+    #[error("record does not follow the current sequence")]
+    Sequence {
+        current_seq: u64,
+        current_id: RecordId,
+    },
+    #[error("publication capacity exhausted")]
+    Capacity,
+    #[error("publication dependency unavailable")]
+    Unavailable,
+    #[error("the outcome of the commit is unknown")]
+    OutcomeUnknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Published {
+    pub id: RecordId,
+    /// False if these exact bytes were already committed.
+    pub new: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub namespace: NamespaceId,
@@ -100,7 +136,16 @@ pub trait Catalog: Send + Sync {
         admission: &Admission,
     ) -> Result<(), IngestError>;
 
-    async fn receipt(&self, id: RecordId) -> Result<Option<Receipt>, IngestError>;
+    async fn receipt(
+        &self,
+        namespace: NamespaceId,
+        id: RecordId,
+    ) -> Result<Option<Receipt>, IngestError>;
+
+    /// Commit one signed authority, release, head or withdrawal, given as its
+    /// exact envelope. Return success only once it is durable. The commit may
+    /// go on after the returned future is dropped.
+    async fn publish(&self, envelope: Vec<u8>) -> Result<Published, PublishError>;
 }
 
 #[derive(Clone, Copy)]
@@ -308,7 +353,7 @@ impl Ingest {
         let record = proof.record();
         self.authorize(proof, record.root, record.length).await?;
         self.check_nonce(record, Purpose(Some(id)), true)?;
-        let receipt = self.catalog.receipt(id).await?;
+        let receipt = self.catalog.receipt(record.ns, id).await?;
         let now = self.authorize(proof, record.root, record.length).await?;
         receipt
             .filter(|r| {
@@ -320,6 +365,14 @@ impl Ingest {
                     && now < r.expires
             })
             .ok_or(IngestError::MissingReceipt)
+    }
+
+    /// Commit one signed record. The signature is the only credential: a record
+    /// names no audience and spends no nonce, and repeating it changes nothing.
+    pub async fn publish(&self, envelope: Vec<u8>) -> Result<Published, PublishError> {
+        timeout(self.limits.timeout, self.catalog.publish(envelope))
+            .await
+            .map_err(|_| PublishError::OutcomeUnknown)?
     }
 
     async fn authorize(

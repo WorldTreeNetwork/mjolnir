@@ -9,12 +9,14 @@ publish = false
 resolver = "2"
 
 [dependencies]
+mjolnir-blob-public-read = { path = "../mjolnir_blob_public_read" }
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["json", "query"] }
 bao-tree = "0.16"
 blake3 = "1"
 futures-util = "0.3"
 getrandom = "0.4"
+mjolnir-blob-catalog = { path = "../mjolnir_blob_catalog" }
 mjolnir-blob-publication = { path = "../mjolnir_blob_publication" }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
