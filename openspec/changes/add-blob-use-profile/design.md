@@ -124,7 +124,11 @@ A peer IP alone is insufficient. No real grants until that binding exists.
 Restart discards outstanding challenges.
 
 Require the exact issued Challenge inside the Response. Verify with
-identikey-auth v1 and PqOptional, including every present signature. Require
+identikey-auth v1. The current qualification implementation rejects
+any presentation carrying an ML-DSA signature before library verification
+because identikey-auth 0.1.0 pins fips204 0.4 (RUSTSEC-2026-0682).
+Never strip a signature. A patched profile may adopt PqOptional after
+testing every present signature. Require
 Ed25519 explicitly before calling holder_fingerprint. Inject the resulting
 lowercase hex only after both signatures verify under that same classical
 key. The profile signature covers the deterministic dCBOR array

@@ -1,0 +1,36 @@
+[package]
+name = "mjolnir-blob-auth"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+authors = ["World Tree Network Foundation"]
+description = "Holder proof and Biscuit grant verification for the unadopted blob-use profile"
+readme = "README.md"
+repository = "https://github.com/Identikey/mjolnir"
+
+[features]
+default = []
+# Lets a caller construct `Adoption::qualification()`. Without it no code path
+# can return an allow. Never enable this in a release build.
+qualification = []
+
+[dependencies]
+base64 = "=0.22.1"
+biscuit-auth = "=6.0.0"
+blake3 = "=1.8.2"
+bs58 = "=0.5.1"
+dcbor = "=0.25.2"
+hex = "=0.4.3"
+identikey-auth = "=0.1.0"
+identikey-capability = "=0.1.0"
+rand_core = { version = "=0.6.4", features = ["getrandom"] }
+thiserror = "2"
+
+# Independent workspace. Host-side AGPL. Not a member of native/.
+[workspace]
+resolver = "2"
+members = ["."]
+
+[lints.rust]
+unsafe_code = "forbid"
