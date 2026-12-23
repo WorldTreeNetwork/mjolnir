@@ -14,6 +14,7 @@ pub mod pump;
 pub mod proof;
 pub mod put;
 pub mod s3;
+pub mod selection;
 pub mod store;
 
 pub use cache::DiskCache;
