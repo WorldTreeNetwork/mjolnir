@@ -41,7 +41,7 @@ See reviews/2026-12-23-contract.md and native/blob_conformance for review eviden
 - [x] Proof endpoint: parameters, headers, status codes, and a cut-off response on late corruption.
 - [ ] Compare denial responses byte for byte across present, cached, unindexed and absent objects.
 - [ ] Concurrency limits, deadlines and slot release on every exit path.
-- [ ] RSS with 32 stalled readers against the 128 MiB budget. Record under `evidence/`.
+- [x] RSS with 32 stalled readers against the 128 MiB budget. Record under `evidence/`.
 - [x] Runbook: gateway settings, status codes, and that exposure stays disabled.
 
 ## Gates

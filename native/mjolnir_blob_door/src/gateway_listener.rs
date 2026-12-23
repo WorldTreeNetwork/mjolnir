@@ -12,7 +12,7 @@ use tokio::time::{sleep, Sleep};
 
 const WRITE_IDLE: Duration = Duration::from_secs(30);
 
-pub(crate) fn configured_bind() -> io::Result<Option<SocketAddr>> {
+pub fn configured_bind() -> io::Result<Option<SocketAddr>> {
     let value = match std::env::var("BLOB_DOOR_GATEWAY_BIND") {
         Ok(value) => value,
         Err(std::env::VarError::NotPresent) => return Ok(None),
@@ -38,10 +38,10 @@ fn require_loopback(addr: SocketAddr) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) struct GatewayListener(TcpListener);
+pub struct GatewayListener(TcpListener);
 
 impl GatewayListener {
-    pub(crate) async fn bind(addr: SocketAddr) -> io::Result<Self> {
+    pub async fn bind(addr: SocketAddr) -> io::Result<Self> {
         require_loopback(addr)?;
         Ok(Self(TcpListener::bind(addr).await?))
     }
@@ -61,7 +61,7 @@ impl Listener for GatewayListener {
     }
 }
 
-pub(crate) struct WriteDeadline<T> {
+pub struct WriteDeadline<T> {
     stream: T,
     idle: Duration,
     deadline: Option<Pin<Box<Sleep>>>,

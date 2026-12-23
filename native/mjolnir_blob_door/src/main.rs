@@ -13,10 +13,7 @@ use mjolnir_blob_door::{
 };
 use tokio::net::TcpListener;
 
-#[path = "bin_support/gateway_listener.rs"]
-mod gateway_listener;
-
-use gateway_listener::GatewayListener;
+use mjolnir_blob_door::gateway_listener::{self, GatewayListener};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

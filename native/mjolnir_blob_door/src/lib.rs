@@ -9,6 +9,7 @@
 
 pub mod cache;
 pub mod gateway;
+pub mod gateway_listener;
 pub mod http;
 pub mod memory;
 pub mod proof;
