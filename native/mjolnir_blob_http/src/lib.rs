@@ -40,6 +40,7 @@ pub enum FetchError {
 
 /// A fixed gateway origin that streams one proof window per fetch.
 pub struct HttpSource {
+    release_id: Option<String>,
     origin: String,
     agent: ureq::Agent,
     timeout: Duration,
@@ -91,10 +92,18 @@ impl HttpSource {
             .timeout_global(Some(timeout))
             .build();
         Ok(Self {
+            release_id: None,
             origin: format!("{scheme}://{authority}"),
             agent: config.into(),
             timeout,
         })
+    }
+
+    /// Bind all requests to a verified release. Never retry a withdrawal
+    /// as an unrestricted read of the same content hash.
+    pub fn for_release(mut self, release_id: &[u8; 32]) -> Self {
+        self.release_id = Some(bs58::encode(release_id).into_string());
+        self
     }
 
     /// Fetch exactly the given half-open interval, already clipped to the
@@ -124,9 +133,11 @@ impl HttpSource {
         );
 
         let started = Instant::now();
-        let mut response = self
-            .agent
-            .get(&url)
+        let mut request = self.agent.get(&url);
+        if let Some(id) = &self.release_id {
+            request = request.header("Mjolnir-Release-Id", id.as_str());
+        }
+        let mut response = request
             .header("connection", "close")
             .header("accept", MEDIA_TYPE)
             .header("accept-encoding", "identity")

@@ -363,3 +363,28 @@ fn gives_sink_first_group_before_the_gateway_sends_the_second() {
     assert_eq!(sink.offsets, vec![0, GROUP]);
     assert_eq!(budget.charged(), length as u64);
 }
+
+#[test]
+fn release_withdrawal_has_no_root_only_fallback() {
+    let proof = Proof::new(32, 0, 32);
+    let (source, task) = response(head(410, "Content-Length: 0\r\n"), vec![]);
+    let release = [42; 32];
+    let mut sink = Sink::default();
+    let result = source.for_release(&release).fetch(
+        &proof.pin,
+        proof.window,
+        &WireBudget::new(32),
+        &mut sink,
+    );
+    assert!(matches!(result, Err(FetchError::Status(410))));
+    assert!(sink.groups.is_empty());
+    let request = task.join().unwrap();
+    let id = bs58::encode(release).into_string();
+    let values: Vec<_> = request
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("Mjolnir-Release-Id"))
+        .map(|(_, v)| v.trim())
+        .collect();
+    assert_eq!(values, [id.as_str()]);
+}
