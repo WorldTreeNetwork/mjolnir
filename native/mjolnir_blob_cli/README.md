@@ -31,7 +31,8 @@ whole-object resume is useful. An existing range destination is refused.
 Only configured origins are contacted. Origins cannot contain a path, query,
 credentials, or fragment. HTTPS certificate validation applies by default.
 `--allow-loopback-fixture` permits HTTP to explicitly supplied literal loopback
-IPs. Redirects, proxies, alias resolution and discovery are disabled.
+IPs. Raw fetch uses only the supplied root and length. Redirects, proxies and
+discovery are disabled.
 The CLI fetches one window at a time. For slow links or limited RAM, use
 `--window-bytes 1048576` for 1 MiB windows. The default is 16 MiB. Each
 window must finish within the per-attempt timeout, including its proof.
@@ -50,6 +51,39 @@ filesystem operations and the final whole-file hash run synchronously.
 A process killed outright can leave a temporary range file. Range staging
 files are never used as resume input. Keep the destination directory under
 the downloading user's control.
+
+## Fetch a signed publication
+
+Use a namespace fingerprint obtained from a trusted source and a dedicated
+state directory under your control. Its parent must already exist. Use
+`--minimum-head-seq` to require a minimum head sequence when establishing
+a new pin.
+
+```sh
+mjolnir-blob fetch-publication --namespace "$NAMESPACE" --name edgebox-image \
+  --role image --origin https://gateway.example --state-dir "$STATE_DIR" \
+  --minimum-head-seq 8 --wire-budget "$PROOF_BYTE_LIMIT" --output edgebox.img.xz
+```
+
+Run the same command after interruption. It checks the pinned release by ID
+before downloading and binds every proof to that release. It checks length,
+BLAKE3, and the signed SHA-256 before confirming the release again and
+publishing the file. A withdrawn or mismatched release fails with the pin
+still in place. Keep the state directory to preserve rollback protection
+across invocations. The pin is per namespace and name, so changing the
+artifact role also requires explicitly abandoning the pin.
+
+```sh
+mjolnir-blob abandon-pin --namespace "$NAMESPACE" --name edgebox-image \
+  --origin https://gateway.example --state-dir "$STATE_DIR"
+```
+
+Abandoning is local and preserves the authority and head checkpoints. The
+next fetch can resolve a new pin. Use a fresh output path for a different
+artifact. Publication finalization hashes the working file once for both
+BLAKE3 and SHA-256, checks that the release remains available, and renames
+the verified file without making a second copy. A failed check leaves the
+working file and journal available for recovery.
 
 ## Local interoperability check
 

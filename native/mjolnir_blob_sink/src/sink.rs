@@ -264,7 +264,20 @@ impl SparseSink {
     /// After `Mutated` or `RootMismatch` the sink stays usable: fetch what is
     /// missing and publish again.
     pub fn publish(&self) -> Result<Published, SinkError> {
-        self.shared.publish()
+        self.publish_checked((), |_, _| Ok(()), |_| Ok(()))
+    }
+
+    /// Feed the final BLAKE3 pass into a caller-owned verifier. The final
+    /// check runs once before publication while the working file is locked.
+    /// An error leaves the verified extents available for a later attempt.
+    /// Callbacks must not re-enter this sink.
+    pub fn publish_checked<T, E: From<SinkError>>(
+        &self,
+        state: T,
+        observe: impl FnMut(&mut T, &[u8]) -> Result<(), E>,
+        check: impl FnOnce(T) -> Result<(), E>,
+    ) -> Result<Published, E> {
+        self.shared.publish_checked(state, observe, check)
     }
 
     /// Delete the working files.
@@ -458,27 +471,40 @@ impl Shared {
         Ok(found)
     }
 
-    fn publish(&self) -> Result<Published, SinkError> {
+    fn publish_checked<T, E: From<SinkError>>(
+        &self,
+        mut observer: T,
+        mut observe: impl FnMut(&mut T, &[u8]) -> Result<(), E>,
+        check: impl FnOnce(T) -> Result<(), E>,
+    ) -> Result<Published, E> {
         let mut state = self.idle_state()?;
         if self.pin.len > 0 {
             if let Some(gap) = self.gaps(0, self.pin.len, 1)?.extents.first() {
-                return Err(SinkError::Incomplete(*gap));
+                return Err(SinkError::Incomplete(*gap).into());
             }
         }
         let before = stamp(&self.part)?;
-        let root = hash_file(&self.part, self.pin.len)?;
+        let root = hash_file(&self.part, self.pin.len, |bytes| {
+            observe(&mut observer, bytes)
+        })?;
         let steady = before == stamp(&self.part)? && before.0 == self.pin.len;
         if root != Some(self.pin.root) || !steady {
             let discarded = self.recheck()?.discarded;
             if discarded == 0 && steady {
-                self.journal.reset(&self.bind, &self.disk)?;
-                return Err(SinkError::RootMismatch);
+                self.journal
+                    .reset(&self.bind, &self.disk)
+                    .map_err(SinkError::from)?;
+                return Err(SinkError::RootMismatch.into());
             }
-            return Err(SinkError::Mutated { discarded });
+            return Err(SinkError::Mutated { discarded }.into());
         }
 
+        check(observer)?;
+        if stamp(&self.part)? != before {
+            return Err(SinkError::Mutated { discarded: 0 }.into());
+        }
         if !self.dir.is(&self.part_name, &self.part)? {
-            return Err(SinkError::PartReplaced);
+            return Err(SinkError::PartReplaced.into());
         }
         place::chmod(&self.part, self.opts.publish_mode).map_err(io_at("set mode"))?;
         self.disk
@@ -488,7 +514,7 @@ impl Shared {
         self.dir.publish(&self.part_name, &self.name)?;
         state.closed = true;
         if !self.dir.is(&self.name, &self.part)? {
-            return Err(SinkError::PartReplaced);
+            return Err(SinkError::PartReplaced.into());
         }
         self.disk
             .sync(Step::DirSync, &self.dir.handle)
@@ -523,7 +549,11 @@ fn stamp(file: &File) -> Result<(u64, i64, i64), SinkError> {
 }
 
 /// BLAKE3 of exactly `len` bytes, or `None` if the file is shorter.
-fn hash_file(file: &File, len: u64) -> Result<Option<[u8; 32]>, SinkError> {
+fn hash_file<E: From<SinkError>>(
+    file: &File,
+    len: u64,
+    mut observe: impl FnMut(&[u8]) -> Result<(), E>,
+) -> Result<Option<[u8; 32]>, E> {
     let mut hasher = blake3::Hasher::new();
     let mut buf = vec![0; HASH_BUFFER.min(usize::try_from(len).unwrap_or(HASH_BUFFER))];
     let mut at = 0;
@@ -532,8 +562,9 @@ fn hash_file(file: &File, len: u64) -> Result<Option<[u8; 32]>, SinkError> {
         match file.read_exact_at(&mut buf[..n], at) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(SinkError::Io("read data", e)),
+            Err(e) => return Err(SinkError::Io("read data", e).into()),
         }
+        observe(&buf[..n])?;
         hasher.update(&buf[..n]);
         at += n as u64;
     }
@@ -551,5 +582,5 @@ pub fn verify_file(path: impl AsRef<Path>, pin: Pin) -> Result<bool, SinkError> 
     if place::meta(&file)?.len() != pin.len {
         return Ok(false);
     }
-    Ok(hash_file(&file, pin.len)? == Some(pin.root))
+    Ok(hash_file(&file, pin.len, |_| Ok::<_, SinkError>(()))? == Some(pin.root))
 }

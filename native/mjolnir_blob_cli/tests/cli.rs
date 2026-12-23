@@ -14,6 +14,8 @@ use bao_tree::io::{outboard::PostOrderMemOutboard, sync::encode_ranges_validated
 use bao_tree::{BlockSize, ChunkNum, ChunkRanges};
 use mjolnir_blob_transfer::{Interval, GROUP, MAX_INTERVAL};
 
+mod publication;
+
 struct Blob {
     bytes: Vec<u8>,
     board: PostOrderMemOutboard,
@@ -97,6 +99,11 @@ fn listener() -> (TcpListener, String) {
 }
 
 fn accept(listener: &TcpListener) -> (TcpStream, String) {
+    let (stream, request, _) = accept_with_headers(listener);
+    (stream, request)
+}
+
+fn accept_with_headers(listener: &TcpListener) -> (TcpStream, String, Vec<String>) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut stream = loop {
         match listener.accept() {
@@ -119,14 +126,16 @@ fn accept(listener: &TcpListener) -> (TcpStream, String) {
     let mut reader = BufReader::new(&mut stream);
     let mut request = String::new();
     reader.read_line(&mut request).unwrap();
+    let mut headers = Vec::new();
     loop {
         let mut header = String::new();
         assert_ne!(reader.read_line(&mut header).unwrap(), 0);
         if header == "\r\n" {
             break;
         }
+        headers.push(header.trim_end().to_owned());
     }
-    (stream, request.trim_end().to_owned())
+    (stream, request.trim_end().to_owned(), headers)
 }
 
 fn proof(blob: Arc<Blob>, ranges: Vec<(Interval, bool)>) -> (String, thread::JoinHandle<()>) {

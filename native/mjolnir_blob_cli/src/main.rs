@@ -17,6 +17,8 @@ use mjolnir_blob_transfer::{
 };
 use tempfile::NamedTempFile;
 
+mod publication;
+
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
@@ -28,6 +30,10 @@ struct Cli {
 enum Command {
     /// Fetch a pinned whole blob or a fresh proof-verified slice.
     Fetch(Fetch),
+    /// Fetch a public artifact using a trusted namespace and a durable release pin.
+    FetchPublication(publication::FetchPublication),
+    /// Remove a publication pin while retaining rollback checkpoints.
+    AbandonPin(publication::PublicationOrigin),
     /// Verify a local whole file against its pinned length and root.
     Verify {
         #[command(flatten)]
@@ -114,6 +120,10 @@ enum Error {
     },
     #[error("file does not match the pinned length and root")]
     Mismatch,
+    #[error(transparent)]
+    Resolve(#[from] mjolnir_blob_resolver::Error),
+    #[error("file does not match the signed SHA-256 digest")]
+    Sha256Mismatch,
     #[error("cancelled")]
     Cancelled,
 }
@@ -159,6 +169,7 @@ struct Download<'a> {
     retries: u8,
     budget: WireBudget,
     cancelled: &'a AtomicBool,
+    release_bound: bool,
 }
 
 impl Download<'_> {
@@ -194,9 +205,14 @@ impl Download<'_> {
                         interval.start,
                         interval.end
                     ));
-                    let exhausted = matches!(cause, FetchError::Budget(_));
+                    let transient = matches!(
+                        cause,
+                        FetchError::Transport | FetchError::Timeout | FetchError::Status(500..=599)
+                    );
+                    let stop = matches!(cause, FetchError::Budget(_))
+                        || (self.release_bound && !transient);
                     last_error = Some(cause);
-                    if exhausted {
+                    if stop {
                         break;
                     }
                 }
@@ -217,7 +233,6 @@ impl Download<'_> {
     }
 
     fn whole(&mut self, output: &Path) -> Result<(), Error> {
-        let len = self.pin.len;
         let options = Options {
             max_windows: 1,
             ..Options::default()
@@ -231,6 +246,22 @@ impl Download<'_> {
             }
             result => result?,
         };
+        self.fill(&sink, recovery)?;
+        check_cancel(self.cancelled)?;
+        let published = sink.publish()?;
+        diagnostic(format_args!("published verified whole file"));
+        if !published.journal_removed {
+            diagnostic(format_args!("resume journal cleanup is pending"));
+        }
+        Ok(())
+    }
+
+    fn fill(
+        &mut self,
+        sink: &SparseSink,
+        recovery: mjolnir_blob_sink::Recovery,
+    ) -> Result<(), Error> {
+        let len = self.pin.len;
         diagnostic(format_args!(
             "resume found {} bytes matching journal records and discarded {} groups",
             recovery.verified, recovery.discarded
@@ -251,12 +282,6 @@ impl Download<'_> {
             }
             let Some(next) = missing.next else { break };
             cursor = next;
-        }
-        check_cancel(self.cancelled)?;
-        let published = sink.publish()?;
-        diagnostic(format_args!("published verified whole file"));
-        if !published.journal_removed {
-            diagnostic(format_args!("resume journal cleanup is pending"));
         }
         Ok(())
     }
@@ -331,18 +356,21 @@ fn windows(interval: Interval, size: u64) -> impl Iterator<Item = Interval> {
         })
 }
 
-fn fetch(args: Fetch, cancelled: &AtomicBool) -> Result<(), Error> {
-    let pin = args.pinned.pin()?;
-    if args.window_bytes == 0
-        || args.window_bytes > MAX_INTERVAL
-        || !args
-            .window_bytes
-            .is_multiple_of(mjolnir_blob_transfer::GROUP)
+fn validate_window(window_bytes: u64) -> Result<(), Error> {
+    if window_bytes == 0
+        || window_bytes > MAX_INTERVAL
+        || !window_bytes.is_multiple_of(mjolnir_blob_transfer::GROUP)
     {
         return Err(Error::Input(
             "window size must be a multiple of 16384 bytes from 16 KiB to 16 MiB",
         ));
     }
+    Ok(())
+}
+
+fn fetch(args: Fetch, cancelled: &AtomicBool) -> Result<(), Error> {
+    let pin = args.pinned.pin()?;
+    validate_window(args.window_bytes)?;
     if args.origin.len() > 16 {
         return Err(Error::Input("at most 16 origins may be configured"));
     }
@@ -382,6 +410,7 @@ fn fetch(args: Fetch, cancelled: &AtomicBool) -> Result<(), Error> {
         retries: args.retries,
         budget: WireBudget::new(args.wire_budget),
         cancelled,
+        release_bound: false,
     };
     match interval {
         Some(range) => download.slice(&args.output, range),
@@ -401,6 +430,8 @@ fn run(command: Command) -> Result<(), Error> {
     }
     match command {
         Command::Fetch(args) => fetch(args, &cancelled),
+        Command::FetchPublication(args) => publication::fetch(args, &cancelled),
+        Command::AbandonPin(args) => publication::abandon(args),
         Command::Verify { pinned, file } => {
             let valid = verify_file(file, pinned.pin()?)?;
             check_cancel(&cancelled)?;

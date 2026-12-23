@@ -13,11 +13,15 @@ name = "mjolnir-blob"
 path = "src/main.rs"
 
 [dependencies]
+blake3 = "1"
 bs58 = "0.5.1"
 clap = { version = "4.5", features = ["derive"] }
 mjolnir-blob-http = { path = "../mjolnir_blob_http" }
+mjolnir-blob-resolver = { path = "../mjolnir_blob_resolver" }
 mjolnir-blob-sink = { path = "../mjolnir_blob_sink" }
 mjolnir-blob-transfer = { path = "../mjolnir_blob_transfer" }
+rustix = { version = "1", features = ["fs", "process"] }
+sha2 = "0.10"
 signal-hook = "0.3"
 tempfile = "3"
 thiserror = "2"
