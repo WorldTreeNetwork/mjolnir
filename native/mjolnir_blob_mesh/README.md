@@ -166,3 +166,14 @@ frame is best effort if the runtime or network goes away.
 
 [ADR 0023]: ../../docs/decisions/0023-verified-blob-downloads.md
 [verified download contract]: ../../openspec/changes/add-verified-blob-downloads/specs/blob-store/spec.md
+
+## Direct and relay qualification, 2026-12-23
+
+All 17 tests passed on aarch64 Linux with Rust 1.95 in a Docker internal
+network, including the private-address opt-in case. All 16 default tests
+passed on macOS. The relay tests use local fixtures and pinned addresses.
+One direct connection served two consecutive windows and closed at the
+provider within three seconds. The suite also exercised relay loss with
+HTTP failover, denial, a redirect, TLS trust and prevention of direct path
+upgrade. No live relay was contacted. The private interface belongs to
+one container. Cross-host routing and production policy remain unqualified.
