@@ -17,7 +17,7 @@ pub const MAX_RESOLVE_BODY: usize = 1 + 3 * (5 + MAX_ENVELOPE_BYTES);
 /// A release route returns one envelope and nothing else.
 pub const MAX_RELEASE_BODY: usize = MAX_ENVELOPE_BYTES;
 
-pub(crate) fn decode_resolve(data: &[u8]) -> Result<[Vec<u8>; 3], Error> {
+pub fn decode_resolve(data: &[u8]) -> Result<[Vec<u8>; 3], Error> {
     if data.len() > MAX_RESOLVE_BODY {
         return Err(Error::OverLimit);
     }

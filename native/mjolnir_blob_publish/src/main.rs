@@ -1,0 +1,207 @@
+//! Edgebox publication publisher.
+//!
+//! `plan` never opens a socket. `publish`, `renew` and `rollback` send bytes
+//! only with `--execute` and only to the origins on that command.
+//!
+//! SPDX-License-Identifier: MIT OR Apache-2.0
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use clap::{Parser, Subcommand};
+use mjolnir_blob_publish::{
+    execute, Command, Inputs, DEFAULT_MAX_ARTIFACT, DEFAULT_NAME, DEFAULT_WIRE_BUDGET,
+};
+
+#[derive(Parser)]
+#[command(
+    version,
+    about = "Sign and upload an Edgebox publication. The default does not use the network."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Hash the three artifacts and sign a release. Does not sign a head.
+    Plan(Job),
+    /// Upload, commit the release, verify it, then move the head if this build is newer.
+    Publish(Job),
+    /// Sign a new head for the release that is already current.
+    Renew(Job),
+    /// Operator only. Point the head at an older committed release.
+    Rollback(Rollback),
+}
+
+#[derive(Parser)]
+struct Job {
+    #[command(flatten)]
+    shared: Shared,
+    /// Report head lifetime and exit 2 when fewer than 30 days remain.
+    #[arg(long)]
+    check: bool,
+}
+
+#[derive(Parser)]
+struct Rollback {
+    #[command(flatten)]
+    shared: Shared,
+    /// Release id to make current. Must have a lower build number.
+    #[arg(long)]
+    release_id: String,
+    /// Required. CI publish must not set this.
+    #[arg(long)]
+    confirm_lower_build: bool,
+}
+
+#[derive(Parser)]
+struct Shared {
+    /// Regular file, mode 0600, owned by this user. Never pass the seed itself.
+    #[arg(long)]
+    key_file: PathBuf,
+    /// Signed authority envelope. This command does not create one.
+    #[arg(long)]
+    authority: PathBuf,
+    /// Owner namespace fingerprint, checked against the authority.
+    #[arg(long)]
+    namespace: String,
+    #[arg(long, default_value = DEFAULT_NAME)]
+    name: String,
+    #[arg(long)]
+    version: String,
+    /// Workflow run number. Zero is refused.
+    #[arg(long)]
+    build: u64,
+    /// Full git commit. Must match the build record.
+    #[arg(long)]
+    commit: String,
+    #[arg(long)]
+    image: PathBuf,
+    #[arg(long)]
+    checksum: PathBuf,
+    #[arg(long)]
+    record: PathBuf,
+    /// Ingest audience. Compared exactly. Unused while planning.
+    #[arg(long, default_value = "blob-ingest")]
+    audience: String,
+    /// Epoch seconds. Defaults to the clock. Tests set it.
+    #[arg(long)]
+    now: Option<u64>,
+    #[arg(long, default_value_t = DEFAULT_MAX_ARTIFACT)]
+    max_artifact_bytes: u64,
+    #[arg(long, default_value_t = DEFAULT_WIRE_BUDGET)]
+    wire_budget: u64,
+    #[arg(long, default_value_t = 180, value_parser = clap::value_parser!(u64).range(1..=240))]
+    timeout_seconds: u64,
+    /// Send to the origins below. Without this, origins are refused.
+    #[arg(long)]
+    execute: bool,
+    /// Cleartext HTTP, and only to literal 127.0.0.1 or ::1.
+    #[arg(long)]
+    loopback: bool,
+    /// Ingest origin, for example https://ingest.example.
+    #[arg(long)]
+    ingest: Option<String>,
+    /// Public read origin, for example https://downloads.example.
+    #[arg(long)]
+    public: Option<String>,
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            if error.to_string() == "fewer than 30 days remain on the current head" {
+                eprintln!("{error}");
+                ExitCode::from(2)
+            } else {
+                eprintln!("{error}");
+                ExitCode::from(1)
+            }
+        }
+    }
+}
+
+fn run() -> Result<String, mjolnir_blob_publish::RunError> {
+    let cli = Cli::parse();
+    let (command, shared, allow_lower) = match cli.command {
+        Cmd::Plan(job) => {
+            if job.check {
+                return Err(mjolnir_blob_publish::RunError::Input(
+                    "plan has no head to check",
+                ));
+            }
+            (Command::Plan, job.shared, false)
+        }
+        Cmd::Publish(job) => {
+            if job.check {
+                return Err(mjolnir_blob_publish::RunError::Input(
+                    "publish does not check renewal; use renew --check",
+                ));
+            }
+            (Command::Publish, job.shared, false)
+        }
+        Cmd::Renew(job) => (
+            Command::Renew {
+                check_only: job.check,
+            },
+            job.shared,
+            false,
+        ),
+        Cmd::Rollback(job) => {
+            let id = job
+                .release_id
+                .parse()
+                .map_err(|_| mjolnir_blob_publish::RunError::Input("release id is not base58"))?;
+            (
+                Command::Rollback { release_id: id },
+                job.shared,
+                job.confirm_lower_build,
+            )
+        }
+    };
+    if shared.execute && shared.now.is_some() && !shared.loopback {
+        return Err(mjolnir_blob_publish::RunError::Input(
+            "clock override requires offline or loopback mode",
+        ));
+    }
+    let now = shared.now.unwrap_or(clock()?);
+    let inputs = Inputs {
+        key_file: &shared.key_file,
+        authority: &shared.authority,
+        namespace: &shared.namespace,
+        name: &shared.name,
+        version: &shared.version,
+        build: shared.build,
+        commit: &shared.commit,
+        image: &shared.image,
+        checksum: &shared.checksum,
+        record: &shared.record,
+        audience: &shared.audience,
+        now,
+        max_artifact: shared.max_artifact_bytes,
+        wire_budget: shared.wire_budget,
+        timeout: Duration::from_secs(shared.timeout_seconds),
+        loopback: shared.loopback,
+        execute: shared.execute,
+        allow_lower_build: allow_lower,
+        ingest: shared.ingest.as_deref(),
+        public: shared.public.as_deref(),
+    };
+    let outcome = execute(command, &inputs)?;
+    Ok(serde_json::to_string(&outcome.summary()).expect("summary is json"))
+}
+
+fn clock() -> Result<u64, mjolnir_blob_publish::RunError> {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| mjolnir_blob_publish::RunError::Input("the clock is before the epoch"))?
+        .as_secs();
+    Ok(seconds)
+}

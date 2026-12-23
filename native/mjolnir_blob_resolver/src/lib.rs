@@ -18,7 +18,7 @@ mod http;
 mod store;
 
 pub use error::Error;
-pub use frame::{MAX_RELEASE_BODY, MAX_RESOLVE_BODY};
+pub use frame::{decode_resolve, MAX_RELEASE_BODY, MAX_RESOLVE_BODY};
 pub use mjolnir_blob_publication::{self as publication, NamespaceId, Verifier};
 pub use store::PinnedArtifact;
 
