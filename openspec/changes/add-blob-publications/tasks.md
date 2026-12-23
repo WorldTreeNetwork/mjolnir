@@ -6,7 +6,8 @@ Production needs an isolated bucket, release credentials and cutover evidence.
 ## Gate 0: review
 
 - [x] Fresh security and architecture review recorded under `reviews/`
-- [ ] Answers recorded for the three decisions in `proposal.md`
+- [x] Record the offline Edgebox owner, delegated CI key and weekly 90-day renewal policy in `proposal.md`
+- [ ] Qualify the isolated signing job before provisioning the CI key
 - [ ] `add-verified-blob-downloads` accepted, and `mjolnir-weew.6` and `.7` landed
 - [ ] Rebase the two `blob-store` MODIFIED blocks if the living text changed
 

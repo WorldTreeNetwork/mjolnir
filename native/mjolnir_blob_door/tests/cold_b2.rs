@@ -1,13 +1,16 @@
 //! Run from native/ with the existing B2_* configuration supplied by the operator.
-//! Use a dedicated fixture bucket with exclusive write access during seeding.
+//! Prefer a dedicated bucket. Live seeding requires explicit approval for both fixture keys.
+//! If conditional PUT returns 501, an exclusive fixture writer may also set
+//! MJOLNIR_COLD_B2_AFTER_404=1 for this deterministic pair only. A standard
+//! PUT after a typed 404 is not atomic. Never run competing seed jobs.
 //! Allow about 1 GiB of temporary disk space for seed. Run each command separately.
 //!
 //! cargo test --offline -p mjolnir-blob-door --test cold_b2 offline_fixture
 //! MJOLNIR_COLD_B2_SEED=1 cargo test -p mjolnir-blob-door --test cold_b2 seed_cold_b2 -- --ignored --exact --nocapture
 //! MJOLNIR_COLD_B2_READ=1 cargo test -p mjolnir-blob-door --test cold_b2 read_cold_b2 -- --ignored --exact --nocapture
 //!
-//! "Cold" means a fresh process with no door cache. Logical range counts exclude
-//! SDK-internal retries. Linux RSS is process-wide (VmRSS baseline, VmHWM peak).
+//! "Cold" means a fresh process with no door cache. SDK retries are disabled so
+//! every range attempt is counted. Linux RSS is process-wide (VmRSS baseline, VmHWM peak).
 
 use std::io::{self, Read, Seek};
 use std::ops::Range;
@@ -71,8 +74,8 @@ fn require_opt_in(name: &str) {
 }
 
 // S3Canonical's public write methods are unconditional. Use a harness-local
-// client for typed absence checks and create-only puts against the same target.
-fn seed_client() -> (Client, String) {
+// client for typed absence checks and fixture puts against the same target.
+fn fixture_client() -> (Client, String) {
     let required = |name| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
     let config = aws_sdk_s3::Config::builder()
         .endpoint_url(required("B2_ENDPOINT"))
@@ -87,6 +90,8 @@ fn seed_client() -> (Client, String) {
             "cold-b2",
         ))
         .force_path_style(true)
+        .request_checksum_calculation(aws_sdk_s3::config::RequestChecksumCalculation::WhenRequired)
+        .retry_config(aws_sdk_s3::config::retry::RetryConfig::disabled())
         .behavior_version(BehaviorVersion::latest())
         .build();
     (Client::from_conf(config), required("B2_BUCKET"))
@@ -110,16 +115,23 @@ async fn seed_if_missing(
                         .is_some_and(|r| r.status().as_u16() == 404),
                 "could not confirm absence of {key}"
             );
+            eprintln!("confirmed absent, creating {key} length={len}");
+            let after_404 = std::env::var("MJOLNIR_COLD_B2_AFTER_404").as_deref() == Ok("1");
             client
                 .put_object()
                 .bucket(bucket)
                 .key(key)
-                .if_none_match("*")
+                .set_if_none_match((!after_404).then(|| "*".to_owned()))
                 .content_length(len as i64)
                 .body(ByteStream::from_path(path).await.unwrap())
                 .send()
                 .await
-                .unwrap_or_else(|_| panic!("conditional PUT failed for {key}"));
+                .unwrap_or_else(|err| {
+                    use aws_sdk_s3::error::ProvideErrorMetadata;
+                    let status = err.raw_response().map(|r| r.status().as_u16());
+                    let code = err.as_service_error().and_then(|e| e.code());
+                    panic!("fixture PUT failed for {key}: {status:?} {code:?}");
+                });
         }
     }
     assert_eq!(canonical.head(key).await.ok(), Some(len), "{key}");
@@ -127,7 +139,7 @@ async fn seed_if_missing(
 }
 
 #[tokio::test]
-#[ignore = "seeds a dedicated B2 fixture bucket; requires MJOLNIR_COLD_B2_SEED=1"]
+#[ignore = "seeds two deterministic B2 fixture keys; requires MJOLNIR_COLD_B2_SEED=1"]
 async fn seed_cold_b2() {
     require_opt_in("MJOLNIR_COLD_B2_SEED");
     let root = pattern_root(LEN);
@@ -142,7 +154,7 @@ async fn seed_cold_b2() {
     io::copy(&mut index.as_slice(), &mut index_file).unwrap();
 
     let canonical = S3Canonical::from_env().await.expect("B2 configuration");
-    let (client, bucket) = seed_client();
+    let (client, bucket) = fixture_client();
     for (key, len, path) in [
         (object_key(&hash_to_base58(&root)), LEN, object.path()),
         (index_key(&root), index.len() as u64, index_file.path()),
@@ -277,8 +289,8 @@ async fn read_cold_b2() {
     require_opt_in("MJOLNIR_COLD_B2_READ");
     let root = pattern_root(LEN);
     let baseline = rss_kib();
-    let canonical = S3Canonical::from_env().await.expect("B2 configuration");
-    let source: S3RangeReader = canonical.ranges();
+    let (client, bucket) = fixture_client();
+    let source = S3RangeReader::new(client, bucket);
     let origin = Arc::new(Counted {
         source,
         counts: Counts::default(),

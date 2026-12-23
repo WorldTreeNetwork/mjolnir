@@ -479,8 +479,10 @@ two builds have the same filename. Changes:
 5. Move the head only if the current release has a lower `build`. An older job
    that finishes late then keeps its release but does not become `latest`. On a
    sequence conflict, resolve again and repeat this check.
-6. A weekly job renews the head for the same release. Alert when fewer than 30
-   days remain.
+6. Renew the same release weekly with a 90-day head capped by authority
+   expiry. Alert when fewer than 30 days remain. An expired head returns
+   `503` for mutable aliases and requires owner recovery. Never extend it
+   based on the last successful build time.
 
 A signed rollback may name a lower `build`. That is an operator command. The next
 CI build moves forward again, so pause the workflow if that is not wanted.

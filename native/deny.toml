@@ -8,10 +8,50 @@ confidence-threshold = 0.9
 # First-party host crates are AGPL. Do not add AGPL to `allow` — that would
 # also bless AGPL third-party deps into the MIT CLI graph.
 exceptions = [
+    # Unicode tables, TLS trust anchors and deterministic CBOR in the signed CLI.
+    { crate = "unicode-ident", allow = ["Unicode-3.0"] },
+    { crate = "unicode-normalization", allow = ["Unicode-3.0"] },
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+    { crate = "dcbor", allow = ["BSD-2-Clause-Patent"] },
+    # ICU text handling in URL and IDNA dependencies
+    { crate = "icu_collections", allow = ["Unicode-3.0"] },
+    { crate = "icu_locale_core", allow = ["Unicode-3.0"] },
+    { crate = "icu_normalizer", allow = ["Unicode-3.0"] },
+    { crate = "icu_normalizer_data", allow = ["Unicode-3.0"] },
+    { crate = "icu_properties", allow = ["Unicode-3.0"] },
+    { crate = "icu_properties_data", allow = ["Unicode-3.0"] },
+    { crate = "icu_provider", allow = ["Unicode-3.0"] },
+    { crate = "litemap", allow = ["Unicode-3.0"] },
+    { crate = "potential_utf", allow = ["Unicode-3.0"] },
+    { crate = "tinystr", allow = ["Unicode-3.0"] },
+    { crate = "writeable", allow = ["Unicode-3.0"] },
+    { crate = "yoke", allow = ["Unicode-3.0"] },
+    { crate = "yoke-derive", allow = ["Unicode-3.0"] },
+    { crate = "zerofrom", allow = ["Unicode-3.0"] },
+    { crate = "zerofrom-derive", allow = ["Unicode-3.0"] },
+    { crate = "zerotrie", allow = ["Unicode-3.0"] },
+    { crate = "zerovec", allow = ["Unicode-3.0"] },
+    { crate = "zerovec-derive", allow = ["Unicode-3.0"] },
+    # TLS roots for the mesh transport
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+    # Wasm WebSocket adapters in the cross-target mesh graph
+    { crate = "async_io_stream", allow = ["Unlicense"] },
+    { crate = "pharos", allow = ["Unlicense"] },
+    { crate = "ws_stream_wasm", allow = ["Unlicense"] },
     { crate = "mjolnir-guest-agent", allow = ["AGPL-3.0-or-later"] },
     { crate = "mjolnir-gateway", allow = ["AGPL-3.0-or-later"] },
     { crate = "mjolnir-blob-door", allow = ["AGPL-3.0-or-later"] },
     { crate = "mjolnir-blob-conformance", allow = ["AGPL-3.0-or-later"] },
+    { crate = "mjolnir-blob-erasure", allow = ["AGPL-3.0-or-later"] },
+    { crate = "mjolnir-blob-auth", allow = ["AGPL-3.0-or-later"] },
+    { crate = "mjolnir-blob-catalog", allow = ["AGPL-3.0-or-later"] },
+    { crate = "mjolnir-blob-ledger", allow = ["AGPL-3.0-or-later"] },
+    { crate = "mjolnir-blob-managed", allow = ["AGPL-3.0-or-later"] },
+    { crate = "mjolnir-blob-private", allow = ["AGPL-3.0-or-later"] },
+    { crate = "mjolnir-blob-public-read", allow = ["AGPL-3.0-or-later"] },
+    { crate = "mjolnir-blob-reclaim", allow = ["AGPL-3.0-or-later"] },
+    { crate = "mjolnir-blob-replica", allow = ["AGPL-3.0-or-later"] },
+    { crate = "mjolnir-blob-share", allow = ["AGPL-3.0-or-later"] },
     { crate = "mjolnir-biscuit", allow = ["AGPL-3.0-or-later"] },
 ]
 

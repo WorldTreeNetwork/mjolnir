@@ -95,12 +95,17 @@ No new UI because the surfaces are HTTP routes and the CLI.
 - Listing or search of publications
 - Changing how the Edgebox image is built
 
-## Decisions needed at review
+## Edgebox release decisions
 
-1. **Expired heads.** Recommended: `latest` answers `503` once its head expires,
-   with 90-day heads renewed weekly. The alternative keeps the URL up
-   indefinitely but serves a policy its owner no longer vouches for.
-2. **Signing key location.** Recommended: a separate CI job that runs no build
-   code. The current single job would expose the key to the image build.
-3. **Owner key custody.** The Edgebox namespace key must stay off CI and off the
-   Mjolnir host. Losing it means a new namespace and a new client pin.
+The owner selected a dedicated offline Edgebox release identity and a
+delegated CI signing key. Keep the owner key off CI and the Mjolnir host.
+Pin its public fingerprint independently. The owner authorizes and revokes
+CI keys. Losing the owner key means a new namespace and client pin.
+
+Renew the signed head weekly for 90 days. Never exceed the authority expiry.
+Once the signed head expires, return `503` for mutable aliases until recovery.
+Permanent releases retain their own retention and withdrawal rules.
+
+The proposed signing job runs no build code. Confirm that the runner can
+transfer the image to this isolated job before installing the delegate.
+No production key or namespace has been provisioned by this decision.
