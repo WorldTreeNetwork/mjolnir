@@ -47,7 +47,7 @@ fn content_length(headers: &HeaderMap) -> Option<u64> {
         .and_then(|s| s.parse().ok())
 }
 
-async fn object<S: CanonicalStore>(
+async fn object<S: CanonicalStore + 'static>(
     State(state): State<Arc<AppState<S>>>,
     Path(hash): Path<String>,
     req: Request,
@@ -68,7 +68,7 @@ async fn object<S: CanonicalStore>(
     }
 }
 
-async fn put_one<S: CanonicalStore>(
+async fn put_one<S: CanonicalStore + 'static>(
     state: Arc<AppState<S>>,
     hash: &str,
     obao: bool,
@@ -129,8 +129,8 @@ async fn put_one<S: CanonicalStore>(
             // Preserve legacy acceptance even if proof generation needs repair.
             if !obao && matches!(outcome, PutOutcome::Created) {
                 if let Err(e) = crate::proof::ingest(
-                    state.store.as_ref(),
-                    &state.cache,
+                    state.store.clone(),
+                    state.cache.clone(),
                     &incoming.path,
                     claimed,
                     len,

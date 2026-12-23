@@ -684,7 +684,16 @@ async fn generated_index_survives_legacy_writes_and_repairs_only_from_verified_b
         call(app.clone(), "PUT", &uri, bytes.clone()).await.0,
         StatusCode::CREATED
     );
-    let expected = store.get(&key).await.unwrap();
+    let expected = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Ok(index) = store.get(&key).await {
+                break index;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("generated index");
     assert_eq!(expected.len(), 128);
     assert_eq!(
         call(app.clone(), "PUT", &uri, bytes.clone()).await.0,

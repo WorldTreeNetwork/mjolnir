@@ -66,7 +66,7 @@ pub fn select(headers: &HeaderMap, length: u64, etag: &str, head: bool) -> Selec
         return match decimal(last) {
             None => Full,
             Some(0) => Unsatisfiable,
-            Some(_) if length == 0 => Unsatisfiable,
+            Some(_) if length == 0 => Full,
             Some(n) => Partial(length.saturating_sub(n)..length),
         };
     }
@@ -122,6 +122,8 @@ mod tests {
         assert!(select(&h, 10, "\"a\"", false).within(10, 2..5));
         assert!(!select(&h, 10, "\"b\"", false).within(10, 2..5));
         assert_eq!(select(&h, 0, "\"a\"", false), Unsatisfiable);
+        h.insert(RANGE, "bytes=-1".parse().unwrap());
+        assert_eq!(select(&h, 0, "\"a\"", false), Full);
         h.append(RANGE, "bytes=7-9".parse().unwrap());
         assert!(!select(&h, 10, "\"a\"", false).within(10, 2..5));
     }

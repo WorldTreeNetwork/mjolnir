@@ -36,9 +36,9 @@ pub async fn repair<S: CanonicalStore>(
 }
 
 /// Called only on the closed, hash-checked incoming file after B2 confirmation.
-pub(crate) async fn ingest<S: CanonicalStore>(
-    store: &S,
-    cache: &DiskCache,
+pub(crate) async fn ingest<S: CanonicalStore + 'static>(
+    store: std::sync::Arc<S>,
+    cache: std::sync::Arc<DiskCache>,
     path: &std::path::Path,
     root: [u8; 32],
     len: u64,
@@ -46,13 +46,19 @@ pub(crate) async fn ingest<S: CanonicalStore>(
     if len <= GROUP {
         return Ok(());
     }
-    let permit = BUILDERS.acquire().await.map_err(failure)?;
+    let permit = BUILDERS.try_acquire().map_err(failure)?;
     let reader = tokio::fs::File::open(path)
         .await
         .map_err(failure)?
         .into_std()
         .await;
-    build(store, cache, reader, root, len, permit).await
+    // An open descriptor survives promotion or eviction of the incoming path.
+    tokio::spawn(async move {
+        if let Err(e) = build(&*store, &cache, reader, root, len, permit).await {
+            tracing::warn!(error = %e, hash = %hash_to_base58(&root), "proof index requires repair");
+        }
+    });
+    Ok(())
 }
 
 async fn build<S: CanonicalStore>(
