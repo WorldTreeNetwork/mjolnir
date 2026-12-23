@@ -231,7 +231,7 @@ impl World {
 
 pub fn config(
     state: &Path,
-    store: Arc<LocalStore>,
+    store: Arc<dyn JournalStore>,
     clock: impl Fn() -> u64 + Send + Sync + 'static,
 ) -> Config {
     Config {

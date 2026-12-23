@@ -3,8 +3,9 @@
 
 //! Durable publication state for one managed blob namespace.
 //!
-//! The ordered commit journal in managed B2 decides what is published. SQLite
-//! holds a rebuildable copy of it, plus receipts and at most one reservation.
+//! The ordered commit journal decides what is published. In production that is a
+//! [`Sequencer`], one durable file on one host. The catalog database holds a
+//! rebuildable copy of it, plus receipts and at most one reservation.
 //! See `README.md` for the contract, and `openspec/changes/add-blob-publications`
 //! (D8 to D14) for the design.
 //!
@@ -16,6 +17,7 @@ mod error;
 pub mod local;
 mod marker;
 mod rules;
+mod sequencer;
 mod store;
 
 pub use catalog::{
@@ -24,6 +26,7 @@ pub use catalog::{
 };
 pub use error::{Error, Quarantine, ReadError, Refusal, Unready};
 pub use marker::{Marker, MAX_MARKER_BYTES};
+pub use sequencer::{CurrentFrontier, Frontier, Sequencer, SequencerError, SnapshotManifest};
 pub use store::{
     commit_key, commit_prefix, envelope_key, Created, JournalStore, StoreError, WriterEpoch,
 };

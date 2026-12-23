@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The ordered commit journal, as the catalog needs it from managed B2.
+//! The ordered commit journal, as the catalog needs it from its store.
 
 use mjolnir_blob_publication::{BlobRoot, NamespaceId};
 
@@ -33,7 +33,7 @@ pub enum StoreError {
     Conflicting,
 }
 
-/// Object storage with create-only keys and writer fencing.
+/// Storage with create-only keys and writer fencing.
 ///
 /// Safety depends on every rule here. An adapter that cannot keep one must
 /// return an error instead of guessing.

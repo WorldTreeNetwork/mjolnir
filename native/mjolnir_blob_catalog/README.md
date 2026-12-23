@@ -5,8 +5,9 @@ heads, withdrawals, pins and upload receipts. It implements D9 to D12 and the
 snapshots of D14 in `openspec/changes/add-blob-publications`, on the signed types of
 [`mjolnir_blob_publication`](../mjolnir_blob_publication/README.md).
 
-It is a library. It opens no socket, reads no system clock and loads no key. The only
-store included is a local directory for tests. AGPL-3.0-or-later, in its own workspace.
+It is a library. It opens no socket, reads no system clock and loads no key. The
+production store is [the sequencer](#the-sequencer), one durable SQLite file on one
+host. `local::LocalStore` is for tests. AGPL-3.0-or-later, in its own workspace.
 
 ```sh
 cargo test --locked --manifest-path native/mjolnir_blob_catalog/Cargo.toml
@@ -114,6 +115,75 @@ Anything else quarantines the namespace: gaps, foreign keys, changed content, in
 history, or a journal that is behind the local checkpoint. The catalog never picks a
 side. `reconcile` works again after a repair.
 
+## The sequencer
+
+`Sequencer` is the journal's authority: `journal.sqlite` holds the writer epoch and
+every envelope and marker. One transaction checks the epoch and inserts the key, and it
+is on disk before the call returns. The file is bound to one namespace. **Nothing can
+rebuild it.** Keep it apart from the catalog's `state_dir`, on a local disk.
+
+```rust
+use std::{path::Path, sync::Arc};
+use mjolnir_blob_catalog::{Sequencer, SequencerError, SnapshotManifest};
+use mjolnir_blob_publication::NamespaceId;
+
+/// Once, by an operator. Never from a service start.
+fn set_up(dir: &Path, ns: NamespaceId) -> Result<(), SequencerError> {
+    Sequencer::provision(dir, ns).map(drop)
+}
+
+/// At every start. Give the result to `Config::store`, then reconcile.
+fn start(dir: &Path, ns: NamespaceId) -> Result<Arc<Sequencer>, SequencerError> {
+    Sequencer::open(dir, ns).map(Arc::new)
+}
+
+/// While serving. `file` must not exist. Creates wait during the copy.
+fn back_up(journal: &Sequencer, file: &Path) -> Result<SnapshotManifest, SequencerError> {
+    journal.export_snapshot(file)
+}
+```
+
+| Call | Use |
+|---|---|
+| `provision(dir, ns)` | Create an empty journal. Refuses a directory that ever held one |
+| `open(dir, ns)` | Open an existing one and check every entry. Never creates |
+| `frontier()` | Namespace, journal ID, epoch, entry count and history digest |
+| `export_snapshot(file)` | A consistent, checked, flushed copy, and its manifest |
+| `restore(dir, ns, file, digest, current)` | Install a snapshot, or refuse. No override |
+
+### Ownership
+
+A sequencer holds `sequencer.lock` until it is dropped, and a catalog keeps its store
+alive. So another process cannot open the journal while an old catalog could still
+serve. A second catalog on the same handle is `Fenced` and the first goes on. To replace
+a catalog, drop it and every copy of the `Arc`, then `open` again. Never delete the lock
+file. The lock covers one directory on one host. It cannot see a copy elsewhere.
+
+If a commit to the file fails, its result is unknown. The handle then answers
+`Unavailable` to everything. Restart the service: `open` finds out what is on disk.
+Calls have no deadline of their own, so a hung disk hangs them.
+
+### Backup and recovery
+
+Export, send the file, and store the manifest's `digest` where someone who can replace
+the file cannot change it. Then delete the local copy. Snapshots contain every signed
+record, but no keys or receipts.
+
+A snapshot is only as new as its export. A later commit may be a withdrawal, so
+`restore` also needs `CurrentFrontier::attested(..)`: where the lost journal **ended**,
+from a source other than the snapshot. The manifest's own frontier is not that. Every
+create and every writer claim, so also every service start, moves the frontier.
+
+| Situation | Recovery |
+|---|---|
+| Crash or restart, disk intact | `open`, `reconcile` |
+| Catalog database lost | `open`, `reconcile` with a new `state_dir` |
+| Planned move | Stop the catalog, export and read `frontier()` from the still open sequencer, stop it for good, `restore` |
+| Journal lost, last frontier known independently, matching snapshot | Exclude the old host, `restore` |
+| Journal lost, anything less | Stay out of service. Accepting lost commits is an owner's decision, and there is no call for it |
+
+After any restore, hold reclamation for 24 hours.
+
 ## Pins
 
 A release is live until the latest of these, or until it is withdrawn:
@@ -153,10 +223,10 @@ The design leaves these open or can be read two ways:
 
 ## Not here yet
 
-- **A B2 adapter.** `JournalStore` needs create-only keys, and a writer epoch that stops
-  writes already in flight. Plain S3 calls give neither. Whoever writes the adapter must
-  prove both against B2, or supply them another way, before deployment. If a store
-  breaks the fencing rule, a commit reported as absent could still appear.
+- Moving snapshots to B2, their schedule and retention, and any record of the frontier
+  outside the host. The caller does this. See [the sequencer](#the-sequencer).
+- Failover to another host. It needs a separate strongly consistent authority. Plain B2
+  calls give neither create-only keys nor a fence for writes already in flight.
 - Ingest and HTTP adapters, nonces, and the audience check.
 - Several namespaces. Open one catalog each. Combine `live_root` and `root_reference`
   over all of them. Byte quotas count an object once per namespace.
@@ -166,10 +236,11 @@ The design leaves these open or can be read two ways:
 - An old database restored with no newer commits in the journal looks current, so
   receipts lost that way are not detected. Hold reclamation for 24 hours after any
   restore.
-- A lost database trusts the bucket for complete history. A bucket cut short to a valid
-  shorter journal cannot be detected without a local checkpoint.
+- A lost catalog database trusts the journal for complete history. A journal cut short
+  to a valid shorter one cannot be detected without a local checkpoint. The same goes
+  for a host disk put back from an old image, so treat that as a restore too.
 - Journal checks list every commit key at each reconciliation. Not measured beyond
-  small journals.
+  small journals. Opening a sequencer also reads the whole file.
 - A signer cannot cancel a record whose outcome is unknown. Recovery may still commit
   it while it is valid.
 - Crash tests kill the process. They do not cut power or test the disk's flush.
