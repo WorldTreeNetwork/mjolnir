@@ -1,0 +1,27 @@
+[package]
+name = "mjolnir-blob-reclaim"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "AGPL-3.0-or-later"
+publish = false
+authors = ["World Tree Network Foundation"]
+description = "Read-only local planner for managed blob reclamation (D12)"
+readme = "README.md"
+repository = "https://github.com/Identikey/mjolnir"
+
+[dependencies]
+mjolnir-blob-catalog = { path = "../mjolnir_blob_catalog" }
+mjolnir-blob-publication = { path = "../mjolnir_blob_publication" }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+# Independent workspace. Host-side AGPL. Not a member of native/.
+[workspace]
+resolver = "2"
+members = ["."]
+
+[lints.rust]
+unsafe_code = "forbid"
