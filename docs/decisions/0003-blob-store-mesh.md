@@ -11,6 +11,9 @@ Full argument: [`openspec/changes/archive/2026-08-17-add-blob-store/design.md`](
 Advise send-back: [`reviews/2026-08-17-advise.md`](../../openspec/changes/archive/2026-08-17-add-blob-store/reviews/2026-08-17-advise.md).
 Re-advise: [`reviews/2026-08-17-readvise.md`](../../openspec/changes/archive/2026-08-17-add-blob-store/reviews/2026-08-17-readvise.md).
 
+[ADR 0023](0023-verified-blob-downloads.md) extends this decision with verified
+downloads, publication policy and the rollout to distributed providers.
+
 ## One screen
 
 1. **Three layers.** Address / layout; canonical durability; working
