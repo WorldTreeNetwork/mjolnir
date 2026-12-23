@@ -47,7 +47,30 @@ cargo test --locked --manifest-path native/mjolnir_blob_publish/Cargo.toml
   the signed intent lifetime, including the service's durable verification.
 - The checksum line must use the image basename. The manifest must use
   Edgebox format_version=1 and bind git_commit, image and image_sha256.
-- Renewal and rollback currently take the same input bundle as publishing.
-  Renewal alerts are reported through exit status, not sent externally.
-- The default head lifetime is a draft maximum, subject to delegate expiry.
-  Rotation and the deployment schedule are operator decisions.
+- Renewal and rollback do not read the image bundle and do not sign a release.
+  They require the build and commit of the release the new head will name.
+  Rollback also requires `--confirm-lower-build`. A sequence conflict does not
+  sign another rollback. Renewal alerts are reported through exit status, not sent.
+- `--head-ttl-days` defaults to 90 and cannot exceed 90. A signed head must
+  still have 30 days left after authority and delegate caps. The default is a
+  draft maximum. Rotation and the deployment schedule are operator decisions.
+
+## Maintenance commands
+
+Use the trusted authority and delegate files with the exact namespace,
+origins and target build provenance. The key file contains a raw 32-byte
+test or delegate seed, or `ed25519-seed:` followed by 64 lowercase hex
+digits. Keep it outside the workspace. Use a protected runner for live use.
+
+```sh
+mjolnir-blob-publish renew --execute --check \
+  --key-file "$KEY_FILE" --authority "$AUTHORITY_FILE" --namespace "$NAMESPACE" \
+  --ingest "$INGEST_ORIGIN" --public "$PUBLIC_ORIGIN" \
+  --build "$CURRENT_BUILD" --commit "$CURRENT_COMMIT"
+```
+
+Omit `--check` to sign a renewal for the same retained release. For an
+operator rollback, use `rollback --execute --confirm-lower-build` and
+`--release-id` with the older release's `--build` and `--commit`. Recheck
+the target after any conflict. The operator must use a fresh authority
+file after a rotation. Expired current heads require owner recovery.

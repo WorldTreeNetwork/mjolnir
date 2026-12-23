@@ -16,7 +16,7 @@ use mjolnir_blob_publication::{
     PublicKey, PublicationName, Release, ReleaseVersion, Role, Sha256Digest, Signed, Signer,
     SoftwareSigner, SourceCommit, Visibility,
 };
-use mjolnir_blob_publish::{execute, Command, Inputs, RunError};
+use mjolnir_blob_publish::{execute, Command, Inputs, RunError, HEAD_LIFETIME};
 use sha2::{Digest, Sha256};
 
 const NOW: u64 = 1_800_000_000;
@@ -33,6 +33,9 @@ struct World {
     release_posts: u32,
     head_posts: u32,
     corrupt: bool,
+    lose_put: bool,
+    wrong_receipt: bool,
+    lost_id: Option<String>,
 }
 
 fn seed(label: &str) -> [u8; 32] {
@@ -213,7 +216,7 @@ fn route(
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let mut world = world.lock().unwrap();
     if method == "POST" && path == "/ingest/v1/challenges" {
-        let nonce = bs58::encode([7u8; 32]).into_string();
+        let nonce = bs58::encode([if query.is_empty() { 7u8 } else { 8u8 }; 32]).into_string();
         return json(
             200,
             &format!(r#"{{"nonce":"{nonce}","expires":{}}}"#, NOW + 300),
@@ -231,8 +234,31 @@ fn route(
             assert_eq!(signed.record().length, body.len() as u64);
             world.puts += 1;
             world.objects.insert(root.to_string(), body.to_vec());
+            if world.lose_put {
+                world.lose_put = false;
+                world.lost_id = Some(signed.id().to_string());
+                return vec![];
+            }
             return json(201, &format!(r#"{{"intent_id":"{}"}}"#, signed.id()));
         }
+    }
+    if let Some(id) = path.strip_prefix("/ingest/v1/receipts/") {
+        assert_eq!(method, "GET");
+        assert_eq!(world.lost_id.as_deref(), Some(id));
+        let proof = Signed::<mjolnir_blob_publication::UploadIntent>::from_text(
+            &headers["mjolnir-receipt-proof"],
+        )
+        .unwrap();
+        assert_eq!(proof.record().nonce.as_bytes(), &[8u8; 32]);
+        let root = proof.record().root.to_string();
+        let data = &world.objects[&root];
+        let name = if world.wrong_receipt {
+            "other"
+        } else {
+            proof.record().name.as_str()
+        };
+        let response = serde_json::json!({"namespace":proof.record().ns.to_string(),"name":name,"intent_id":id,"expires":NOW+86400,"root":root,"length":data.len(),"sha256":hex_sha(data)});
+        return json(200, &response.to_string());
     }
     if method == "POST" && path == "/ingest/v1/records" {
         if let Ok(release) = Signed::<Release>::open(body) {
@@ -415,6 +441,9 @@ fn fixture(withdraw: bool) -> Fixture {
         release_posts: 0,
         head_posts: 0,
         corrupt: false,
+        lose_put: false,
+        wrong_receipt: false,
+        lost_id: None,
     }));
     let origin = serve(Arc::clone(&world));
     Fixture {
@@ -475,6 +504,7 @@ fn inputs<'a>(fix: &'a Fixture, execute: bool, build: u64) -> Inputs<'a> {
         loopback: true,
         execute,
         allow_lower_build: false,
+        head_ttl: HEAD_LIFETIME,
         ingest: origin,
         public: origin,
     }
@@ -496,8 +526,18 @@ fn plan_does_not_accept_origins() {
     let outcome = execute(Command::Plan, &inputs(&fix, false, 4)).unwrap();
     assert!(!outcome.network);
     assert!(!outcome.head_moved);
-    assert_eq!(outcome.plan.release.record().build, 4);
-    assert_eq!(outcome.plan.release.record().artifacts.len(), 3);
+    assert_eq!(outcome.plan.as_ref().unwrap().release.record().build, 4);
+    assert_eq!(
+        outcome
+            .plan
+            .as_ref()
+            .unwrap()
+            .release
+            .record()
+            .artifacts
+            .len(),
+        3
+    );
     let _ = std::fs::remove_dir_all(&fix.dir);
 }
 
@@ -593,4 +633,196 @@ fn withdraw_right_and_bad_checksum_are_refused() {
     assert!(!Path::new(&shown).exists());
     let _ = std::fs::remove_dir_all(&fix.dir);
     let _ = std::fs::remove_dir_all(&narrow.dir);
+}
+
+fn forget_bundle(fix: &Fixture) {
+    for name in [
+        "edgebox.img.xz",
+        "edgebox.img.xz.sha256",
+        "edgebox.img.xz.manifest",
+    ] {
+        std::fs::remove_file(fix.dir.join(name)).unwrap();
+    }
+}
+
+fn renew(fix: &Fixture, build: u64) -> Result<mjolnir_blob_publish::Outcome, RunError> {
+    let mut job = inputs(fix, true, build);
+    job.image = Path::new("/no/such/image");
+    job.checksum = Path::new("/no/such/checksum");
+    job.record = Path::new("/no/such/record");
+    execute(Command::Renew { check_only: false }, &job)
+}
+
+#[test]
+fn renewal_without_the_old_files_does_not_sign_a_release() {
+    let fix = fixture(false);
+    let first = publish(&fix, 41).unwrap();
+    let release_id = first.plan.as_ref().unwrap().release.id().to_string();
+    forget_bundle(&fix);
+    let before = fix.world.lock().unwrap().release_posts;
+    let outcome = renew(&fix, 41).unwrap();
+    assert!(outcome.network && outcome.head_moved);
+    assert_eq!(
+        outcome.plan.as_ref().unwrap().release.id().to_string(),
+        release_id
+    );
+    assert!(outcome.summary()["release_id"].as_str().unwrap() == release_id);
+    let world = fix.world.lock().unwrap();
+    assert_eq!(world.release_posts, before);
+    assert_eq!(world.head_posts, 2);
+    assert_eq!(world.puts, 3);
+    let _ = std::fs::remove_dir_all(&fix.dir);
+}
+
+#[test]
+fn renew_without_execute_signs_nothing_and_shows_no_release() {
+    let fix = fixture(false);
+    publish(&fix, 41).unwrap();
+    forget_bundle(&fix);
+    let mut job = inputs(&fix, false, 41);
+    job.ingest = None;
+    job.public = None;
+    let outcome = execute(Command::Renew { check_only: false }, &job).unwrap();
+    assert!(!outcome.network);
+    assert!(outcome.plan.is_none());
+    assert!(outcome.summary()["release_id"].is_null());
+    assert_eq!(outcome.summary()["network"], "not contacted");
+    let world = fix.world.lock().unwrap();
+    assert_eq!(
+        (world.puts, world.release_posts, world.head_posts),
+        (3, 1, 1)
+    );
+    let _ = std::fs::remove_dir_all(&fix.dir);
+}
+
+#[test]
+fn expired_or_wrong_authority_does_not_move_the_head() {
+    let fix = fixture(false);
+    publish(&fix, 41).unwrap();
+    forget_bundle(&fix);
+    let mut later = inputs(&fix, true, 41);
+    later.now = NOW + 91 * 86_400;
+    let error = execute(Command::Renew { check_only: false }, &later).unwrap_err();
+    assert!(matches!(error, RunError::Delegate | RunError::Input(_)));
+    let owner = SoftwareSigner::from_ed25519_seed(seed("other-owner"));
+    let owner_pub = PublicKey::from_identikey(&owner.classical_public_key()).unwrap();
+    let other = Signed::sign(
+        &Authority::first(
+            &owner_pub,
+            NOW,
+            NOW + 400 * 86_400,
+            vec![Delegate {
+                key: fix.keys.ci_pub,
+                names: [PublicationName::new("edgebox-image").unwrap()].into(),
+                ops: [Operation::Upload, Operation::Release, Operation::Head]
+                    .into_iter()
+                    .collect(),
+                nbf: NOW,
+                exp: NOW + 90 * 86_400,
+            }],
+        ),
+        &owner,
+    )
+    .unwrap();
+    fix.world.lock().unwrap().authority = other.envelope().to_vec();
+    let error = renew(&fix, 41).unwrap_err();
+    assert!(matches!(error, RunError::Input(_) | RunError::Record));
+    assert_eq!(fix.world.lock().unwrap().head_posts, 1);
+    let _ = std::fs::remove_dir_all(&fix.dir);
+}
+
+#[test]
+fn lower_build_rollback_needs_confirmation_and_uses_no_local_image() {
+    let fix = fixture(false);
+    let older = publish(&fix, 41).unwrap();
+    let older_id = older.plan.as_ref().unwrap().release.id();
+    publish(&fix, 90).unwrap();
+    forget_bundle(&fix);
+    let mut job = inputs(&fix, true, 41);
+    let refused = execute(
+        Command::Rollback {
+            release_id: older_id,
+        },
+        &job,
+    )
+    .unwrap_err();
+    assert!(matches!(refused, RunError::Input(_)));
+    assert_eq!(fix.world.lock().unwrap().head_posts, 2);
+    job.allow_lower_build = true;
+    let outcome = execute(
+        Command::Rollback {
+            release_id: older_id,
+        },
+        &job,
+    )
+    .unwrap();
+    assert!(outcome.head_moved);
+    assert_eq!(outcome.plan.as_ref().unwrap().release.id(), older_id);
+    assert_eq!(outcome.plan.as_ref().unwrap().release.record().build, 41);
+    assert_eq!(fix.world.lock().unwrap().release_posts, 2);
+    assert_eq!(fix.world.lock().unwrap().head_posts, 3);
+    let repeated = execute(
+        Command::Rollback {
+            release_id: older_id,
+        },
+        &job,
+    )
+    .unwrap();
+    assert!(!repeated.head_moved);
+    assert_eq!(fix.world.lock().unwrap().head_posts, 3);
+    let _ = std::fs::remove_dir_all(&fix.dir);
+}
+
+#[test]
+fn rollback_conflict_does_not_sign_a_second_head() {
+    let fix = fixture(false);
+    let older = publish(&fix, 41).unwrap();
+    let older_id = older.plan.as_ref().unwrap().release.id();
+    publish(&fix, 90).unwrap();
+    let image = b"newer-still".to_vec();
+    let (release, _, _) = sample_release(&fix.keys, 120, &image);
+    let head = Signed::sign(&Head::first(&release, NOW, NOW + 60 * 86_400), &fix.keys.ci).unwrap();
+    {
+        let mut world = fix.world.lock().unwrap();
+        world.planted_head = Some(head.envelope().to_vec());
+        world.planted_release = Some((release.id().to_string(), release.envelope().to_vec()));
+    }
+    let mut job = inputs(&fix, true, 41);
+    job.allow_lower_build = true;
+    let error = execute(
+        Command::Rollback {
+            release_id: older_id,
+        },
+        &job,
+    )
+    .unwrap_err();
+    assert!(matches!(error, RunError::Input(_)));
+    let world = fix.world.lock().unwrap();
+    assert_eq!(world.head_posts, 3);
+    let current = Signed::<Head>::open(world.head.as_ref().unwrap()).unwrap();
+    assert_eq!(current.record().release, release.id());
+    let _ = std::fs::remove_dir_all(&fix.dir);
+}
+
+#[test]
+fn lost_put_requires_matching_recovered_receipt_before_commit() {
+    for wrong in [true, false] {
+        let fix = fixture(false);
+        {
+            let mut world = fix.world.lock().unwrap();
+            world.lose_put = true;
+            world.wrong_receipt = wrong;
+        }
+        let result = publish(&fix, 41);
+        let world = fix.world.lock().unwrap();
+        if wrong {
+            assert!(matches!(result, Err(RunError::Mismatch)));
+            assert_eq!(world.release_posts, 0);
+            assert_eq!(world.head_posts, 0);
+        } else {
+            assert!(result.unwrap().head_moved);
+            assert_eq!(world.puts, 3);
+        }
+        let _ = std::fs::remove_dir_all(&fix.dir);
+    }
 }

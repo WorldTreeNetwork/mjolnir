@@ -817,7 +817,7 @@ async fn edgebox_publish_then_fetch_multiwindow() {
     let (public_url, r) = serve(read).await;
     let (ingest_url, w) = serve(service.app).await;
     let ns = key.namespace().to_string();
-    let result = Command::new(publisher)
+    let result = Command::new(&publisher)
         .current_dir(dir)
         .args([
             "publish",
@@ -857,6 +857,43 @@ async fn edgebox_publish_then_fetch_multiwindow() {
         "publisher: {}",
         String::from_utf8_lossy(&result.stderr)
     );
+    let before = service.catalog.resolve(&name).unwrap();
+    for member in &before.release.record().artifacts {
+        fs::remove_file(dir.join(member.filename.as_str())).unwrap();
+    }
+    let renewed = Command::new(&publisher)
+        .current_dir(dir)
+        .args([
+            "renew",
+            "--execute",
+            "--loopback",
+            "--authority",
+            "auth",
+            "--key-file",
+            "test-seed",
+            "--namespace",
+            &ns,
+            "--build",
+            "1",
+            "--commit",
+            &commit,
+            "--ingest",
+            &ingest_url,
+            "--public",
+            &public_url,
+            "--head-ttl-days",
+            "60",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        renewed.status.success(),
+        "renewal: {}",
+        String::from_utf8_lossy(&renewed.stderr)
+    );
+    let after = service.catalog.resolve(&name).unwrap();
+    assert_eq!(before.release.id(), after.release.id());
+    assert_eq!(before.head.record().seq + 1, after.head.record().seq);
     let result = Command::new(downloader)
         .current_dir(dir)
         .args([

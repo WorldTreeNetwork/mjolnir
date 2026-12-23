@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use mjolnir_blob_http::HttpSource;
 use mjolnir_blob_publication::{
-    check_head_target, Artifact, Audience, Authority, Head, NamespaceId, Nonce, Operation, Policy,
-    PublicKey, PublicationName, RecordId, Release, ReleaseVersion, Role, Signed, Signer,
-    SoftwareSigner, SourceCommit, UploadIntent, UploadRequest, Verifier, Visibility,
+    check_head_target, check_pinned_release, Artifact, Audience, Authority, Head, NamespaceId,
+    Nonce, Operation, Policy, PublicKey, PublicationName, RecordId, Release, ReleaseVersion, Role,
+    Signed, Signer, SoftwareSigner, SourceCommit, UploadIntent, UploadRequest, Verifier,
+    Visibility,
 };
 use mjolnir_blob_transfer::{
     wire_upper_bound, GroupSink, Interval, Pin, SinkReject, WireBudget, MAX_INTERVAL,
@@ -15,7 +16,7 @@ use mjolnir_blob_transfer::{
 use serde_json::{json, Value};
 use std::io::{Read, Seek};
 
-use crate::artifacts::{load_three, ArtifactBytes};
+use crate::artifacts::{load_three, ArtifactBytes, Digests, RoleKind};
 use crate::decide::{decide_head, HeadMove, ALERT_WINDOW, HEAD_LIFETIME, RETAIN};
 use crate::http::{object_path, receipt_path, Origin};
 use crate::key::load_seed;
@@ -65,38 +66,38 @@ pub struct Plan {
 
 #[derive(Debug)]
 pub struct Outcome {
-    pub plan: Plan,
+    /// A release this process signed, or the release a head command resolved.
+    /// Absent when renew or rollback did not contact the service.
+    pub plan: Option<Plan>,
+    pub namespace: String,
+    pub name: String,
+    pub requested_build: u64,
     pub head_moved: bool,
     pub stale: bool,
     pub network: bool,
+    head: &'static str,
+    renewal_warning: Option<&'static str>,
 }
 
 impl Outcome {
     pub fn summary(&self) -> Value {
-        json!({
+        let release = self.plan.as_ref();
+        let mut body = json!({
             "network": if self.network { "executed" } else { "not contacted" },
-            "namespace": self.plan.namespace.to_string(),
-            "name": self.plan.name.as_str(),
-            "release_id": self.plan.release.id().to_string(),
-            "build": self.plan.release.record().build,
-            "commit": self.plan.release.record().commit.as_ref().map(|c| c.to_string()),
-            "image_sha256": self.plan.image_sha256,
-            "artifacts": self.plan.artifacts.iter().map(|item| json!({
-                "role": item.kind.tag(),
-                "filename": item.filename.as_str(),
-                "length": item.digests.length,
-                "root": item.digests.root.to_string(),
-                "sha256": item.digests.sha256.to_string(),
-            })).collect::<Vec<_>>(),
-            "head": if !self.network {
-                "not signed; advance only after the current build is lower"
-            } else if self.stale {
-                "kept; this build is not newer"
-            } else if self.head_moved {
-                "advanced"
-            } else {
-                "unchanged"
-            },
+            "namespace": release.map(|item| item.namespace.to_string()).unwrap_or_else(|| self.namespace.clone()),
+            "name": release.map(|item| item.name.as_str().to_string()).unwrap_or_else(|| self.name.clone()),
+            "release_id": release.map(|item| item.release.id().to_string()),
+            "build": release.map(|item| item.release.record().build).unwrap_or(self.requested_build),
+            "commit": release.and_then(|item| item.release.record().commit.as_ref().map(|c| c.to_string())),
+            "image_sha256": release.map(|item| item.image_sha256.clone()),
+            "artifacts": release.map(|item| item.artifacts.iter().map(|artifact| json!({
+                "role": artifact.kind.tag(),
+                "filename": artifact.filename.as_str(),
+                "length": artifact.digests.length,
+                "root": artifact.digests.root.to_string(),
+                "sha256": artifact.digests.sha256.to_string(),
+            })).collect::<Vec<_>>()).unwrap_or_default(),
+            "head": self.head,
             "gates": {
                 "offline_by_default": !self.network,
                 "record_commit_route": "POST /ingest/v1/records",
@@ -105,7 +106,11 @@ impl Outcome {
                 "edgebox_ci": "not modified",
                 "restricted_and_withdraw": "refused"
             }
-        })
+        });
+        if let Some(warning) = self.renewal_warning {
+            body["renewal_warning"] = json!(warning);
+        }
+        body
     }
 }
 
@@ -128,11 +133,13 @@ pub struct Inputs<'a> {
     pub loopback: bool,
     pub execute: bool,
     pub allow_lower_build: bool,
+    /// Requested head lifetime. Capped at 90 days and at authority expiry.
+    pub head_ttl: u64,
     pub ingest: Option<&'a str>,
     pub public: Option<&'a str>,
 }
 
-pub fn plan(inputs: &Inputs<'_>) -> Result<Plan, RunError> {
+fn check_origins(inputs: &Inputs<'_>) -> Result<(), RunError> {
     if inputs.execute && (inputs.ingest.is_none() || inputs.public.is_none()) {
         return Err(RunError::Input(
             "execute needs both --ingest and --public origins",
@@ -143,6 +150,11 @@ pub fn plan(inputs: &Inputs<'_>) -> Result<Plan, RunError> {
             "origins are refused without --execute, so a plan cannot look connected",
         ));
     }
+    Ok(())
+}
+
+pub fn plan(inputs: &Inputs<'_>) -> Result<Plan, RunError> {
+    check_origins(inputs)?;
     if inputs.build == 0 {
         return Err(RunError::Input("build must be positive"));
     }
@@ -211,14 +223,57 @@ pub fn plan(inputs: &Inputs<'_>) -> Result<Plan, RunError> {
 }
 
 pub fn execute(command: Command, inputs: &Inputs<'_>) -> Result<Outcome, RunError> {
+    check_origins(inputs)?;
+    if matches!(command, Command::Rollback { .. }) && !inputs.allow_lower_build {
+        return Err(RunError::Input(
+            "rollback needs --confirm-lower-build; CI must not set it",
+        ));
+    }
+    if matches!(command, Command::Renew { check_only: true }) && !inputs.execute {
+        return Err(RunError::Input(
+            "renew --check needs --execute to read the current head",
+        ));
+    }
+    if matches!(command, Command::Renew { .. } | Command::Rollback { .. }) {
+        if !inputs.execute {
+            return Ok(maintenance_offline(inputs));
+        }
+        let ingest = Origin::new(
+            inputs.ingest.expect("checked"),
+            inputs.timeout,
+            inputs.loopback,
+        )?;
+        let public = Origin::new(
+            inputs.public.expect("checked"),
+            inputs.timeout,
+            inputs.loopback,
+        )?;
+        let (signer, key) = open_signer(inputs.key_file)?;
+        let namespace: NamespaceId = inputs
+            .namespace
+            .parse()
+            .map_err(|_| RunError::Input("namespace is not a fingerprint"))?;
+        let name = PublicationName::new(inputs.name)
+            .map_err(|_| RunError::Input("publication name is not allowed"))?;
+        let authority = read_authority(inputs.authority, &namespace, &name, &key, inputs.now)?;
+        let live = Live {
+            public: &public,
+            ingest: &ingest,
+            signer: &signer,
+            inputs,
+            namespace: &namespace,
+            name: &name,
+            authority: &authority,
+        };
+        return match command {
+            Command::Renew { check_only } => renew(live, check_only),
+            Command::Rollback { release_id } => rollback(live, release_id),
+            Command::Plan | Command::Publish => unreachable!("handled below"),
+        };
+    }
     let planned = plan(inputs)?;
     if !inputs.execute || matches!(command, Command::Plan) {
-        return Ok(Outcome {
-            plan: planned,
-            head_moved: false,
-            stale: false,
-            network: false,
-        });
+        return Ok(offline(planned));
     }
     let ingest = Origin::new(
         inputs.ingest.expect("checked"),
@@ -235,23 +290,42 @@ pub fn execute(command: Command, inputs: &Inputs<'_>) -> Result<Outcome, RunErro
         return Err(RunError::Delegate);
     }
     match command {
-        Command::Plan => unreachable!("returned above"),
         Command::Publish => {
             let audience = Audience::new(inputs.audience)
                 .map_err(|_| RunError::Input("audience is not allowed"))?;
             publish(&planned, &ingest, &public, &signer, &audience, inputs)
         }
-        Command::Renew { check_only } => {
-            renew(&planned, &public, &ingest, &signer, inputs, check_only)
+        Command::Plan | Command::Renew { .. } | Command::Rollback { .. } => {
+            unreachable!("returned above")
         }
-        Command::Rollback { release_id } => {
-            if !inputs.allow_lower_build {
-                return Err(RunError::Input(
-                    "rollback needs --confirm-lower-build; CI must not set it",
-                ));
-            }
-            rollback(&planned, &public, &ingest, &signer, inputs, release_id)
-        }
+    }
+}
+
+fn offline(plan: Plan) -> Outcome {
+    Outcome {
+        namespace: plan.namespace.to_string(),
+        name: plan.name.as_str().to_string(),
+        requested_build: plan.release.record().build,
+        plan: Some(plan),
+        head_moved: false,
+        stale: false,
+        network: false,
+        head: "not signed; advance only after the current build is lower",
+        renewal_warning: None,
+    }
+}
+
+fn maintenance_offline(inputs: &Inputs<'_>) -> Outcome {
+    Outcome {
+        plan: None,
+        namespace: inputs.namespace.to_string(),
+        name: inputs.name.to_string(),
+        requested_build: inputs.build,
+        head_moved: false,
+        stale: false,
+        network: false,
+        head: "not signed",
+        renewal_warning: None,
     }
 }
 
@@ -269,63 +343,218 @@ fn publish(
     post_record(ingest, plan.release.envelope(), &plan.release.id())?;
     verify_public(plan, public, inputs)?;
     match move_ci_head(plan, inputs, ingest, public, signer)? {
-        Move::Advanced => Ok(done(plan, true, false)),
-        Move::Stale => Ok(done(plan, false, true)),
+        Move::Advanced => Ok(finished(plan, true, false, "advanced", None)),
+        Move::Stale => Ok(finished(
+            plan,
+            false,
+            true,
+            "kept; this build is not newer",
+            None,
+        )),
     }
 }
 
-fn renew(
-    plan: &Plan,
-    public: &Origin,
-    ingest: &Origin,
-    signer: &SoftwareSigner,
-    inputs: &Inputs<'_>,
-    check_only: bool,
-) -> Result<Outcome, RunError> {
-    let snapshot = resolve(public, plan)?.ok_or(RunError::Input("nothing to renew"))?;
+#[derive(Clone, Copy)]
+struct Live<'a> {
+    public: &'a Origin,
+    ingest: &'a Origin,
+    signer: &'a SoftwareSigner,
+    inputs: &'a Inputs<'a>,
+    namespace: &'a NamespaceId,
+    name: &'a PublicationName,
+    authority: &'a Signed<Authority>,
+}
+
+fn renew(live: Live<'_>, check_only: bool) -> Result<Outcome, RunError> {
+    let Live {
+        public,
+        signer,
+        inputs,
+        namespace,
+        name,
+        authority,
+        ..
+    } = live;
+    let view = bind(namespace, name, inputs.now);
+    let snapshot = resolve(public, &view)?.ok_or(RunError::Input("nothing to renew"))?;
+    accept_snapshot(&snapshot, authority, namespace, name, inputs.now)?;
+    guard_release(
+        &snapshot.release,
+        inputs,
+        true,
+        snapshot.release.record().build,
+    )?;
     let remaining = snapshot.head.record().expires.saturating_sub(inputs.now);
+    let described = describe(&snapshot.release, inputs.now, signer_key(signer)?)?;
     if check_only {
         return if remaining < ALERT_WINDOW {
             Err(RunError::Alert)
         } else {
-            Ok(done(plan, false, false))
+            Ok(finished(&described, false, false, "unchanged", None))
         };
     }
-    let expiry = head_expiry(inputs.now, &snapshot.authority, plan.signer)?;
-    let head = Head::following(&snapshot.head, &snapshot.release, inputs.now, expiry)
-        .map_err(|_| RunError::Record)?;
-    let signed = Signed::sign(&head, signer).map_err(|_| RunError::Sign)?;
-    post_record(ingest, signed.envelope(), &signed.id())?;
-    Ok(done(plan, true, false))
+    let warning =
+        (remaining < ALERT_WINDOW).then_some("fewer than 30 days remain on the current head");
+    let (expiry, capped) = head_expiry(inputs.now, inputs.head_ttl, authority, described.signer)?;
+    let warning = if capped {
+        Some("head lifetime was limited by authority expiry")
+    } else {
+        warning
+    };
+    move_existing(live, snapshot.release.id(), described.signer, expiry, false)?;
+    Ok(finished(&described, true, false, "renewed", warning))
 }
 
-fn rollback(
-    plan: &Plan,
-    public: &Origin,
-    ingest: &Origin,
-    signer: &SoftwareSigner,
-    inputs: &Inputs<'_>,
-    release_id: RecordId,
-) -> Result<Outcome, RunError> {
-    let snapshot = resolve(public, plan)?.ok_or(RunError::Input("no current head"))?;
+fn rollback(live: Live<'_>, release_id: RecordId) -> Result<Outcome, RunError> {
+    let Live {
+        public,
+        signer,
+        inputs,
+        namespace,
+        name,
+        authority,
+        ..
+    } = live;
+    let view = bind(namespace, name, inputs.now);
+    let snapshot = resolve(public, &view)?.ok_or(RunError::Input("no current head"))?;
+    accept_snapshot(&snapshot, authority, namespace, name, inputs.now)?;
     if snapshot.release.id() == release_id {
-        return Ok(done(plan, false, false));
+        guard_release(
+            &snapshot.release,
+            inputs,
+            true,
+            snapshot.release.record().build,
+        )?;
+        let described = describe(&snapshot.release, inputs.now, signer_key(signer)?)?;
+        return Ok(finished(&described, false, false, "unchanged", None));
     }
-    let older = fetch_release(public, plan, &release_id)?;
+    let older = fetch_release(public, &view, &release_id)?;
+    guard_release(&older, inputs, false, snapshot.release.record().build)?;
     if older.record().build >= snapshot.release.record().build {
         return Err(RunError::Input("rollback target is not an older build"));
     }
-    let expiry = head_expiry(inputs.now, &snapshot.authority, plan.signer)?;
-    let head = Head::following(&snapshot.head, &older, inputs.now, expiry)
-        .map_err(|_| RunError::Record)?;
-    let signed = Signed::sign(&head, signer).map_err(|_| RunError::Sign)?;
-    post_record(ingest, signed.envelope(), &signed.id())?;
-    Ok(done(plan, true, false))
+    let (expiry, _) = head_expiry(inputs.now, inputs.head_ttl, authority, signer_key(signer)?)?;
+    move_existing(live, older.id(), signer_key(signer)?, expiry, true)?;
+    let described = describe(&older, inputs.now, signer_key(signer)?)?;
+    Ok(finished(&described, true, false, "rolled back", None))
 }
 
-fn done(plan: &Plan, head_moved: bool, stale: bool) -> Outcome {
+/// Sign the next head only while the resolved release is still the one named.
+/// A conflict on rollback is not signed again.
+fn move_existing(
+    live: Live<'_>,
+    target: RecordId,
+    key: PublicKey,
+    expiry: u64,
+    rollback: bool,
+) -> Result<(), RunError> {
+    let Live {
+        public,
+        ingest,
+        signer,
+        inputs,
+        namespace,
+        name,
+        authority,
+    } = live;
+    let view = bind(namespace, name, inputs.now);
+    for _ in 0..ATTEMPTS {
+        let snapshot = resolve(public, &view)?.ok_or(RunError::Input("no current head"))?;
+        accept_snapshot(
+            &snapshot,
+            authority,
+            &view.namespace,
+            &view.name,
+            inputs.now,
+        )?;
+        let release = if snapshot.release.id() == target {
+            snapshot.release.clone()
+        } else if rollback {
+            fetch_release(public, &view, &target)?
+        } else {
+            return Err(RunError::Input(
+                "the current release changed; the head was not moved",
+            ));
+        };
+        if rollback && snapshot.release.record().build <= release.record().build {
+            return Err(RunError::Input("rollback target is not an older build"));
+        }
+        if !rollback && snapshot.release.id() != target {
+            return Err(RunError::Input(
+                "the current release changed; the head was not moved",
+            ));
+        }
+        check_head_target(&snapshot.head, &snapshot.release).map_err(|_| RunError::Record)?;
+        let head = Head::following(&snapshot.head, &release, inputs.now, expiry)
+            .map_err(|_| RunError::Record)?;
+        let signed = Signed::sign(&head, signer).map_err(|_| RunError::Sign)?;
+        authorize_signed_head(
+            authority,
+            &view.namespace,
+            &signed,
+            &release,
+            inputs.now,
+            key,
+        )?;
+        let again = resolve(public, &view)?.ok_or(RunError::Input("no current head"))?;
+        accept_snapshot(&again, authority, &view.namespace, &view.name, inputs.now)?;
+        if again.head.id() != snapshot.head.id() || again.release.id() != snapshot.release.id() {
+            if rollback {
+                return Err(RunError::Input(
+                    "the head changed; rollback was not signed again",
+                ));
+            }
+            continue;
+        }
+        check_head_target(&again.head, &again.release).map_err(|_| RunError::Record)?;
+        match post_record(ingest, signed.envelope(), &signed.id()) {
+            Ok(()) => return Ok(()),
+            Err(RunError::Status(409)) if rollback => {
+                return Err(RunError::Input(
+                    "the head changed; rollback was not signed again",
+                ));
+            }
+            Err(RunError::Status(409)) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(RunError::Input("the head changed; it was not moved again"))
+}
+
+struct PlanView {
+    namespace: NamespaceId,
+    name: PublicationName,
+    now: u64,
+}
+
+fn view_of(plan: &Plan) -> PlanView {
+    PlanView {
+        namespace: plan.namespace,
+        name: plan.name.clone(),
+        now: plan.now,
+    }
+}
+
+fn bind(namespace: &NamespaceId, name: &PublicationName, now: u64) -> PlanView {
+    PlanView {
+        namespace: *namespace,
+        name: name.clone(),
+        now,
+    }
+}
+
+fn finished(
+    plan: &Plan,
+    head_moved: bool,
+    stale: bool,
+    head: &'static str,
+    renewal_warning: Option<&'static str>,
+) -> Outcome {
     Outcome {
-        plan: Plan {
+        namespace: plan.namespace.to_string(),
+        name: plan.name.as_str().to_string(),
+        requested_build: plan.release.record().build,
+        plan: Some(Plan {
             namespace: plan.namespace,
             name: plan.name.clone(),
             release: plan.release.clone(),
@@ -333,10 +562,12 @@ fn done(plan: &Plan, head_moved: bool, stale: bool) -> Outcome {
             artifacts: plan.artifacts.clone(),
             now: plan.now,
             signer: plan.signer,
-        },
+        }),
         head_moved,
         stale,
         network: true,
+        head,
+        renewal_warning,
     }
 }
 
@@ -356,7 +587,16 @@ fn move_ci_head(
 ) -> Result<Move, RunError> {
     let file_authority = read_signed(inputs.authority)?;
     for _ in 0..ATTEMPTS {
-        let snapshot = resolve(public, plan)?;
+        let snapshot = resolve(public, &view_of(plan))?;
+        if let Some(current) = &snapshot {
+            accept_snapshot(
+                current,
+                &file_authority,
+                &plan.namespace,
+                &plan.name,
+                inputs.now,
+            )?;
+        }
         let decision = decide_head(
             snapshot.as_ref().map(|item| item.release.record().build),
             plan.release.record().build,
@@ -369,13 +609,21 @@ fn move_ci_head(
             Some(item) => &item.authority,
             None => &file_authority,
         };
-        let expiry = head_expiry(inputs.now, authority, plan.signer)?;
+        let expiry = head_expiry(inputs.now, inputs.head_ttl, authority, plan.signer)?.0;
         let head = match &snapshot {
             None => Head::first(&plan.release, inputs.now, expiry),
             Some(item) => Head::following(&item.head, &plan.release, inputs.now, expiry)
                 .map_err(|_| RunError::Record)?,
         };
         let signed = Signed::sign(&head, signer).map_err(|_| RunError::Sign)?;
+        authorize_signed_head(
+            authority,
+            &plan.namespace,
+            &signed,
+            &plan.release,
+            inputs.now,
+            plan.signer,
+        )?;
         match post_record(ingest, signed.envelope(), &signed.id()) {
             Ok(()) => return Ok(Move::Advanced),
             Err(RunError::Status(409)) => continue,
@@ -391,7 +639,7 @@ struct Snapshot {
     release: Signed<Release>,
 }
 
-fn resolve(origin: &Origin, plan: &Plan) -> Result<Option<Snapshot>, RunError> {
+fn resolve(origin: &Origin, plan: &PlanView) -> Result<Option<Snapshot>, RunError> {
     let path = format!("/publications/v1/{}/{}/resolve", plan.namespace, plan.name);
     let response = origin.get(&path)?;
     if response.status == 404 {
@@ -427,7 +675,11 @@ fn resolve(origin: &Origin, plan: &Plan) -> Result<Option<Snapshot>, RunError> {
     }))
 }
 
-fn fetch_release(origin: &Origin, plan: &Plan, id: &RecordId) -> Result<Signed<Release>, RunError> {
+fn fetch_release(
+    origin: &Origin,
+    plan: &PlanView,
+    id: &RecordId,
+) -> Result<Signed<Release>, RunError> {
     let path = format!(
         "/publications/v1/{}/{}/releases/{id}",
         plan.namespace, plan.name
@@ -437,10 +689,136 @@ fn fetch_release(origin: &Origin, plan: &Plan, id: &RecordId) -> Result<Signed<R
         return Err(RunError::Status(response.status));
     }
     let release = Signed::<Release>::open(&response.bytes).map_err(|_| RunError::Record)?;
-    if &release.id() != id {
-        return Err(RunError::Mismatch);
+    check_pinned_release(&release, plan.namespace, &plan.name, *id)
+        .map_err(|_| RunError::Record)?;
+    if release.record().visibility != Visibility::Public {
+        return Err(RunError::Record);
     }
     Ok(release)
+}
+
+fn accept_snapshot(
+    snapshot: &Snapshot,
+    authority: &Signed<Authority>,
+    namespace: &NamespaceId,
+    name: &PublicationName,
+    now: u64,
+) -> Result<(), RunError> {
+    if snapshot.authority.id() != authority.id()
+        || snapshot.authority.envelope() != authority.envelope()
+    {
+        return Err(RunError::Input(
+            "resolved authority does not match the authority file",
+        ));
+    }
+    if &snapshot.head.record().ns != namespace || &snapshot.release.record().ns != namespace {
+        return Err(RunError::Input("publication is for a different namespace"));
+    }
+    if &snapshot.head.record().name != name || &snapshot.release.record().name != name {
+        return Err(RunError::Input("publication name does not match"));
+    }
+    if now >= snapshot.authority.record().expires || now >= snapshot.head.record().expires {
+        return Err(RunError::Input("the current publication has expired"));
+    }
+    check_head_target(&snapshot.head, &snapshot.release).map_err(|_| RunError::Record)?;
+    check_pinned_release(
+        &snapshot.release,
+        *namespace,
+        name,
+        snapshot.head.record().release,
+    )
+    .map_err(|_| RunError::Record)
+}
+
+fn guard_release(
+    release: &Signed<Release>,
+    inputs: &Inputs<'_>,
+    exact_current: bool,
+    current_build: u64,
+) -> Result<(), RunError> {
+    if release.record().build != inputs.build {
+        return Err(RunError::Input(if exact_current {
+            "build does not match the current release"
+        } else {
+            "build does not match the rollback target"
+        }));
+    }
+    let commit = release
+        .record()
+        .commit
+        .as_ref()
+        .map(|item| item.to_string())
+        .unwrap_or_default();
+    if commit != inputs.commit {
+        return Err(RunError::Input("commit does not match the pinned release"));
+    }
+    if !exact_current && inputs.build >= current_build {
+        return Err(RunError::Input("rollback target is not an older build"));
+    }
+    Ok(())
+}
+
+fn authorize_signed_head(
+    authority: &Signed<Authority>,
+    namespace: &NamespaceId,
+    head: &Signed<Head>,
+    release: &Signed<Release>,
+    now: u64,
+    signer: PublicKey,
+) -> Result<(), RunError> {
+    if head.signer() != signer {
+        return Err(RunError::Delegate);
+    }
+    check_head_target(head, release).map_err(|_| RunError::Record)?;
+    Verifier::new(*namespace, Policy::default())
+        .authority(authority.clone(), now)
+        .map_err(|_| RunError::Record)?
+        .authorize_head(head, now)
+        .map_err(|_| RunError::Record)?;
+    Ok(())
+}
+
+fn describe(release: &Signed<Release>, now: u64, signer: PublicKey) -> Result<Plan, RunError> {
+    let mut artifacts = Vec::new();
+    let mut image_sha256 = None;
+    for artifact in &release.record().artifacts {
+        let kind = match artifact.role.as_str() {
+            "image" => RoleKind::Image,
+            "checksum" => RoleKind::Checksum,
+            "manifest" => RoleKind::Record,
+            _ => return Err(RunError::Record),
+        };
+        if kind == RoleKind::Image {
+            image_sha256 = Some(artifact.sha256.to_string());
+        }
+        artifacts.push(ArtifactBytes {
+            kind,
+            filename: artifact.filename.clone(),
+            media: artifact.media.clone(),
+            file: None,
+            digests: Digests {
+                root: artifact.root,
+                sha256: artifact.sha256,
+                length: artifact.length,
+            },
+        });
+    }
+    if artifacts.len() != 3 || image_sha256.is_none() {
+        return Err(RunError::Record);
+    }
+    Ok(Plan {
+        namespace: release.record().ns,
+        name: release.record().name.clone(),
+        release: release.clone(),
+        image_sha256: image_sha256.expect("checked"),
+        artifacts,
+        now,
+        signer,
+    })
+}
+
+fn signer_key(signer: &SoftwareSigner) -> Result<PublicKey, RunError> {
+    PublicKey::from_identikey(&signer.classical_public_key()).ok_or(RunError::Sign)
 }
 
 fn verify_public(plan: &Plan, origin: &Origin, inputs: &Inputs<'_>) -> Result<(), RunError> {
@@ -510,7 +888,10 @@ fn upload_one(
         return Err(RunError::Status(challenge.status));
     }
     let signed = sign_intent(plan, inputs, signer, audience, artifact, &challenge.json()?)?;
-    let mut file = &*artifact.file;
+    let Some(file) = artifact.file.as_ref() else {
+        return Err(RunError::Input("release bytes are not on disk"));
+    };
+    let mut file = &**file;
     file.rewind()
         .map_err(|_| RunError::Input("cannot rewind upload"))?;
     if file
@@ -670,26 +1051,30 @@ fn post_record(ingest: &Origin, envelope: &[u8], id: &RecordId) -> Result<(), Ru
 
 fn head_expiry(
     now: u64,
+    ttl: u64,
     authority: &Signed<Authority>,
     signer: PublicKey,
-) -> Result<u64, RunError> {
+) -> Result<(u64, bool), RunError> {
+    if ttl == 0 || ttl > HEAD_LIFETIME {
+        return Err(RunError::Input(
+            "head ttl must be from 1 second through 90 days",
+        ));
+    }
     let delegate = authority
         .record()
         .delegates
         .iter()
         .find(|item| item.key == signer)
         .ok_or(RunError::Delegate)?;
-    let mut expires = now.saturating_add(HEAD_LIFETIME);
+    let requested = now.saturating_add(ttl);
     let cap = authority.record().expires.min(delegate.exp);
-    if expires > cap {
-        expires = cap;
-    }
+    let expires = requested.min(cap);
     if expires <= now || expires - now < ALERT_WINDOW {
         return Err(RunError::Input(
             "the delegate cannot sign a head that stays valid for 30 days",
         ));
     }
-    Ok(expires)
+    Ok((expires, expires < requested))
 }
 
 fn read_authority(

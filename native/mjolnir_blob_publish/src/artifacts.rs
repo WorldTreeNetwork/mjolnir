@@ -48,7 +48,8 @@ pub struct ArtifactBytes {
     pub kind: RoleKind,
     pub filename: FileName,
     pub media: MediaType,
-    pub(crate) file: std::sync::Arc<File>,
+    /// Present only when this process opened the local artifact.
+    pub(crate) file: Option<std::sync::Arc<File>>,
     pub digests: Digests,
 }
 
@@ -106,7 +107,7 @@ pub fn load_three(
             kind,
             filename: FileName::new(name).map_err(|_| RunError::Input("invalid filename"))?,
             media: MediaType::new(kind.media()).expect("fixed media"),
-            file: std::sync::Arc::new(file),
+            file: Some(std::sync::Arc::new(file)),
             digests,
         });
     }
