@@ -62,7 +62,17 @@ pub(crate) enum Restriction {
     Budget(u64),
 }
 
-pub(crate) fn interpret(token: &Biscuit) -> Result<(Authority, Vec<Restriction>), Denial> {
+/// A signature-checked token, read as a grant.
+pub(crate) struct Grant {
+    pub authority: Authority,
+    /// Every check in the later blocks.
+    pub restrictions: Vec<Restriction>,
+    /// The same checks as signed, so that a regrant can carry them unchanged.
+    #[cfg(any(test, feature = "qualification"))]
+    pub checks: Vec<Check>,
+}
+
+pub(crate) fn interpret(token: &Biscuit) -> Result<Grant, Denial> {
     if token.block_count() > MAX_BLOCKS {
         return Err(Denial::UnsupportedRestriction);
     }
@@ -89,6 +99,8 @@ pub(crate) fn interpret(token: &Biscuit) -> Result<(Authority, Vec<Restriction>)
     let authority = authority(facts, holder).ok_or(Denial::Grant)?;
 
     let mut restrictions = Vec::new();
+    #[cfg(any(test, feature = "qualification"))]
+    let mut signed = Vec::new();
     for block in rest {
         let (facts, checks) = open(block, &symbols).ok_or(Denial::UnsupportedRestriction)?;
         if !facts.is_empty() {
@@ -97,8 +109,15 @@ pub(crate) fn interpret(token: &Biscuit) -> Result<(Authority, Vec<Restriction>)
         for check in &checks {
             restrictions.push(restriction(check).ok_or(Denial::UnsupportedRestriction)?);
         }
+        #[cfg(any(test, feature = "qualification"))]
+        signed.extend(checks);
     }
-    Ok((authority, restrictions))
+    Ok(Grant {
+        authority,
+        restrictions,
+        #[cfg(any(test, feature = "qualification"))]
+        checks: signed,
+    })
 }
 
 /// Facts and checks only. Rules, scopes, contexts and external keys can all

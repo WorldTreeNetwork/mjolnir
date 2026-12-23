@@ -194,13 +194,21 @@ Only the issuer may replace the holder binding. Narrow the child to the
 approved resource, interval, time and budget with delegation disabled.
 Register the child and its ancestor linkage atomically before returning
 the signed root. Deny on missing lineage, cycles or depleted capacity.
-The issuer records the exact parent presentation for audit. The parent
-remains valid within its shared balance. A child consumes the same ancestor pool. Replace only the authority holder
-check. Evaluate later holder checks against both parent and recipient and
-reject a conflicting key. Preserve all other checks or refuse issuance.
-Bind the exact child scope and recipient in D5. Issuance is idempotent by
-parent id and consumed request nonce. Never use raw token identity as a
-separate spending account.
+The audit record binds the parent token identity, session, nonce, holder,
+recipient, child scope digest, effective parent ceiling and expiry. Do not
+persist bearer credentials. Parent and child spend from the same ancestor
+pool. Apply the attenuated parent ceiling even when its original registration
+allows more. Replace only the authority holder check. Reject later holder
+or operation checks that cannot survive the handoff. Carry all other checks
+unchanged or refuse issuance. Carried target checks can disclose other
+roots to the recipient. Do not approve such a transfer across a boundary
+that forbids that disclosure.
+
+For D5 the scope digest is the child's. The parent token identity binds the
+exact parent presentation. Idempotence means at most one child per issuer,
+namespace, parent grant id and request nonce, including across restart.
+Do not resend a lost token. Require a fresh challenge and issuer decision.
+Never use raw token identity as a separate spending account.
 
 ## D8. Revocation and renewal
 

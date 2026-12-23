@@ -71,6 +71,22 @@ pub struct ReadProof<'a> {
 
 impl ReadProof<'_> {
     pub fn signing_bytes(&self) -> Vec<u8> {
+        self.tuple(
+            "read",
+            self.method.as_str(),
+            self.representation.as_str(),
+            dcbor::CBOR::null(),
+        )
+    }
+
+    /// The one D5 array. Reads and regrants differ only in these four slots.
+    pub(crate) fn tuple(
+        &self,
+        action: &str,
+        method: &str,
+        representation: &str,
+        recipient: dcbor::CBOR,
+    ) -> Vec<u8> {
         cbor::array(vec![
             PROFILE.into(),
             "proof".into(),
@@ -80,9 +96,9 @@ impl ReadProof<'_> {
             self.service_id.into(),
             cbor::bytes(&self.session_id),
             cbor::bytes(&self.scope_digest),
-            "read".into(),
-            self.method.as_str().into(),
-            self.representation.as_str().into(),
+            action.into(),
+            method.into(),
+            representation.into(),
             cbor::bytes(&self.root),
             self.length.into(),
             self.interval.start.into(),
@@ -90,7 +106,7 @@ impl ReadProof<'_> {
             self.budget.into(),
             self.expires_at.into(),
             self.epoch.into(),
-            dcbor::CBOR::null(),
+            recipient,
         ])
         .to_cbor_data()
     }

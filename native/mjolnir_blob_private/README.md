@@ -6,8 +6,9 @@ reads under the proposed `mjolnir/blob-use/v1` profile. It joins
 cryptography, listener, token minting or storage of its own.
 
 **The profile is not adopted, so every request is denied.** An adopted verifier
-needs the `qualification` feature of `mjolnir_blob_auth`. Only this crate's
-tests enable it. There is no feature here that turns it on.
+needs the `qualification` feature of `mjolnir_blob_auth`. The default build denies access. The explicit
+`qualification` feature includes an issuer adapter for local tests.
+It does not configure a trusted issuer or enable a production listener.
 
 Design: `openspec/changes/add-blob-use-profile/design.md` D4-D10.
 
@@ -75,7 +76,7 @@ dies, the row stays outstanding, still counts against every ceiling, and
 - An origin failure after the reservation spends budget, because the ledger
   has no refund.
 - Leases and settled reservations are never deleted from the ledger.
-- Regrant is not implemented by this router. Share handles live in
+- Regrant is an issuer operation outside the read router. Share handles live in
   `mjolnir_blob_share`, and this crate refuses them.
 - One SQLite connection serves all requests in the process.
 
@@ -87,3 +88,12 @@ cargo test --locked --manifest-path native/mjolnir_blob_private/Cargo.toml
 
 This directory is its own workspace. Tests take about seven seconds because
 the lease tests wait on real time.
+
+## Regrant qualification
+
+With `--features qualification`, `issuer::IssuerState` implements
+`RegrantHost` against a schema 2 ledger. It takes an independently opened
+connection to the same provisioned file, a trusted clock and an authenticated
+manifest source. Run it on a blocking worker. It never stores issuer keys.
+A second submission of the same nonce cannot return a child, including
+after reopening the database. Test keys are throwaway values.

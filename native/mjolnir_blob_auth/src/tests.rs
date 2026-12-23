@@ -14,6 +14,8 @@ use identikey_capability::{encode_bearer, holder_fingerprint, keypair_from_priva
 
 use crate::*;
 
+mod regrant;
+
 const NOW: u64 = 1_000_000;
 const EXP: u64 = 2_000_000;
 const BUDGET: u64 = 1_000_000;

@@ -12,10 +12,12 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{
+    params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
+};
 
-/// Schema written by `migrations/0001_shared_ledger.sql`.
-pub const MIGRATION_VERSION: i32 = 1;
+/// Current on-disk schema version.
+pub const MIGRATION_VERSION: i32 = 2;
 
 /// A lease lasts at most this many seconds and never past grant expiry.
 pub const MAX_LEASE_SECS: i64 = 5;
@@ -23,7 +25,8 @@ pub const MAX_LEASE_SECS: i64 = 5;
 /// Ancestor walk bound. A longer chain fails closed.
 const MAX_CHAIN: usize = 32;
 
-const MIGRATION_SQL: &str = include_str!("../migrations/0001_shared_ledger.sql");
+const MIGRATION_V1: &str = include_str!("../migrations/0001_shared_ledger.sql");
+const MIGRATION_V2: &str = include_str!("../migrations/0002_regrant_registrations.sql");
 
 /// Opaque issuer label. Not a public key and not a secret.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -72,6 +75,22 @@ pub struct GrantRegistration {
     pub expires_at: i64,
     /// Caller clock, Unix seconds.
     pub now: i64,
+}
+
+/// Verified regrant facts supplied by the issuer's authorization layer.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RegrantRegistration {
+    pub child: GrantRegistration,
+    /// The immediate parent's own parent, as signed in its token.
+    pub signed_parent_grant_id: Option<GrantId>,
+    pub parent_ceiling: i64,
+    pub parent_expires_at: i64,
+    pub holder_fingerprint: [u8; 32],
+    pub recipient_fingerprint: [u8; 32],
+    pub session_id: [u8; 32],
+    pub nonce: [u8; 32],
+    pub parent_token_identity: [u8; 32],
+    pub scope_digest: [u8; 32],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +192,10 @@ pub enum Error {
     ParentMissing,
     #[error("signed parent differs from registered parent")]
     ParentMismatch,
+    #[error("child grant id already exists")]
+    GrantConflict,
+    #[error("parent nonce has already registered a child")]
+    RegrantReplay,
     #[error("parent issuer does not match")]
     WrongIssuer,
     #[error("parent namespace does not match")]
@@ -221,6 +244,7 @@ struct GrantRow {
     epoch: i64,
     expires_at: i64,
     revoked: bool,
+    parent_ceiling: Option<i64>,
 }
 
 /// Open ledger. One connection. Share the path across processes.
@@ -229,30 +253,24 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    /// Open or create `path`, apply migration 1, and use WAL.
+    /// Open or create `path`, apply pending migrations, and use WAL.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let conn = Connection::open(path).map_err(unavailable)?;
+        let mut conn = Connection::open(path).map_err(unavailable)?;
         configure(&conn)?;
-        migrate(&conn)?;
+        migrate(&mut conn, true)?;
         Ok(Self { conn })
     }
 
     /// Open a provisioned ledger without recreating lost accounting state.
     /// Use this path when serving reads. Bootstrap is a separate operation.
     pub fn open_existing(path: &Path) -> Result<Self, Error> {
-        use rusqlite::OpenFlags;
-        let conn = Connection::open_with_flags(
+        let mut conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(unavailable)?;
-        let version: i32 = conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(unavailable)?;
-        if version != MIGRATION_VERSION {
-            return Err(Error::UnsupportedSchema(version));
-        }
         configure(&conn)?;
+        migrate(&mut conn, false)?;
         Ok(Self { conn })
     }
 
@@ -293,6 +311,56 @@ impl Ledger {
 
     /// Register a grant and a zero counter. Parent linkage is atomic.
     pub fn register_grant(&mut self, reg: &GrantRegistration) -> Result<(), Error> {
+        let tx = immediate(&mut self.conn)?;
+        Self::insert_grant(&tx, reg, None)?;
+        tx.commit().map_err(unavailable)
+    }
+
+    /// Atomically register a new child, its zero counter and verified lineage.
+    pub fn register_child(&mut self, registration: &RegrantRegistration) -> Result<(), Error> {
+        let reg = &registration.child;
+        let parent = reg.parent.as_ref().ok_or(Error::ParentMissing)?;
+        let tx = immediate(&mut self.conn)?;
+        Self::insert_grant(&tx, reg, Some(registration))?;
+        let inserted = tx
+            .execute(
+                "INSERT INTO regrant_registrations (
+                issuer, namespace, grant_id, parent_grant_id, signed_parent_grant_id,
+                parent_ceiling, parent_expires_at, holder_fingerprint, recipient_fingerprint,
+                session_id, nonce, parent_token_identity, scope_digest
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             ON CONFLICT (issuer, namespace, parent_grant_id, nonce) DO NOTHING",
+                params![
+                    reg.key.issuer.as_str(),
+                    reg.key.namespace.as_str(),
+                    reg.key.grant_id.as_str(),
+                    parent.grant_id.as_str(),
+                    registration
+                        .signed_parent_grant_id
+                        .as_ref()
+                        .map(GrantId::as_str),
+                    registration.parent_ceiling,
+                    registration.parent_expires_at,
+                    &registration.holder_fingerprint[..],
+                    &registration.recipient_fingerprint[..],
+                    &registration.session_id[..],
+                    &registration.nonce[..],
+                    &registration.parent_token_identity[..],
+                    &registration.scope_digest[..],
+                ],
+            )
+            .map_err(unavailable)?;
+        if inserted != 1 {
+            return Err(Error::RegrantReplay);
+        }
+        tx.commit().map_err(unavailable)
+    }
+
+    fn insert_grant(
+        tx: &Transaction<'_>,
+        reg: &GrantRegistration,
+        regrant: Option<&RegrantRegistration>,
+    ) -> Result<(), Error> {
         if reg.ceiling <= 0 {
             return Err(Error::InvalidId("ceiling"));
         }
@@ -319,15 +387,14 @@ impl Ledger {
             }
         }
 
-        let tx = immediate(&mut self.conn)?;
-        let live = live_epoch(&tx, &reg.key.issuer, &reg.key.namespace)?;
+        let live = live_epoch(tx, &reg.key.issuer, &reg.key.namespace)?;
         if live != reg.epoch {
             return Err(Error::EpochMismatch {
                 grant_id: reg.key.grant_id.as_str().to_owned(),
             });
         }
         if let Some(parent) = &reg.parent {
-            let row = load_grant(&tx, parent)?.ok_or(Error::ParentMissing)?;
+            let row = load_grant(tx, parent)?.ok_or(Error::ParentMissing)?;
             if reg.ceiling > row.ceiling {
                 return Err(Error::ChildCeiling);
             }
@@ -340,18 +407,39 @@ impl Ledger {
                 });
             }
             // Fail closed if the parent chain is already cyclic or too deep.
-            let ancestry = chain(&tx, parent)?;
+            let ancestry = chain(tx, parent)?;
             if ancestry.len() >= MAX_CHAIN {
                 return Err(Error::ChainTooDeep);
             }
-            ensure_active(&tx, &ancestry, reg.now)?;
-            for ancestor in ancestry {
-                let (charged, pending) = counters(&tx, &ancestor.key)?;
+            ensure_active(tx, &ancestry, reg.now)?;
+            let effective_ceiling = if let Some(regrant) = regrant {
+                if row.parent.as_ref().map(|p| &p.grant_id)
+                    != regrant.signed_parent_grant_id.as_ref()
+                {
+                    return Err(Error::ParentMismatch);
+                }
+                if regrant.parent_ceiling <= 0 || regrant.parent_ceiling > row.ceiling {
+                    return Err(Error::ChildCeiling);
+                }
+                if regrant.parent_expires_at > row.expires_at
+                    || reg.expires_at > regrant.parent_expires_at
+                {
+                    return Err(Error::ChildExpiry);
+                }
+                regrant.parent_ceiling
+            } else {
+                row.ceiling
+            };
+            for (ancestor, limit) in spend_limits(&ancestry, effective_ceiling) {
+                let (charged, pending) = counters(tx, &ancestor.key)?;
                 let used = charged.checked_add(pending).ok_or(Error::Overflow)?;
-                if reg.ceiling > ancestor.ceiling.checked_sub(used).ok_or(Error::Overflow)? {
+                if reg.ceiling > limit.checked_sub(used).ok_or(Error::Overflow)? {
                     return Err(Error::ChildCeiling);
                 }
             }
+        }
+        if regrant.is_some() && load_grant(tx, &reg.key)?.is_some() {
+            return Err(Error::GrantConflict);
         }
         tx.execute(
             "INSERT INTO grants (
@@ -383,7 +471,6 @@ impl Ledger {
             ],
         )
         .map_err(unavailable)?;
-        tx.commit().map_err(unavailable)?;
         Ok(())
     }
 
@@ -493,11 +580,11 @@ impl Ledger {
         }
         let rows = chain(&tx, &req.key)?;
         ensure_active(&tx, &rows, req.now)?;
-        for row in &rows {
+        for (row, limit) in spend_limits(&rows, effective_ceiling) {
             let (charged, outstanding) = counters(&tx, &row.key)?;
             let next = outstanding.checked_add(req.bytes).ok_or(Error::Overflow)?;
             let used = next.checked_add(charged).ok_or(Error::Overflow)?;
-            if used > row.ceiling || (row.key == req.key && used > effective_ceiling) {
+            if used > limit {
                 return Err(Error::CeilingExceeded {
                     grant_id: row.key.grant_id.as_str().to_owned(),
                 });
@@ -590,23 +677,27 @@ impl Ledger {
     /// Call this once when a process starts, before new reserves. A crash
     /// cannot refund bytes that might already have left the host.
     pub fn recover_ambiguous(&mut self, now: i64) -> Result<u64, Error> {
-        let ids: Vec<String> = self
-            .conn
-            .prepare("SELECT reservation_id FROM reservations WHERE state = 'reserved' ORDER BY reservation_id")
-            .map_err(unavailable)?
-            .query_map([], |row| row.get(0))
-            .map_err(unavailable)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(unavailable)?;
+        // Query only open rows via reservations_open. Fully settled pages
+        // leave that index prefix, so no cursor or growing offset is needed.
         let mut charged = 0u64;
-        for id in ids {
-            let id = ReservationId::parse(&id)?;
-            let before = load_reservation_conn(&self.conn, &id)?;
-            if before.settled {
-                continue;
+        loop {
+            let ids: Vec<String> = self
+                .conn
+                .prepare_cached(
+                    "SELECT reservation_id FROM reservations WHERE state = 'reserved' LIMIT 64",
+                )
+                .map_err(unavailable)?
+                .query_map([], |row| row.get(0))
+                .map_err(unavailable)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(unavailable)?;
+            if ids.is_empty() {
+                break;
             }
-            self.settle(&id, Completion::Ambiguous, now)?;
-            charged += 1;
+            for id in ids {
+                self.settle(&ReservationId::parse(&id)?, Completion::Ambiguous, now)?;
+                charged += 1;
+            }
         }
         Ok(charged)
     }
@@ -677,31 +768,32 @@ impl Ledger {
 }
 
 fn configure(conn: &Connection) -> Result<(), Error> {
+    conn.busy_timeout(std::time::Duration::from_secs(1))
+        .map_err(unavailable)?;
     conn.pragma_update(None, "journal_mode", "WAL")
         .map_err(unavailable)?;
     conn.pragma_update(None, "synchronous", "FULL")
         .map_err(unavailable)?;
     conn.pragma_update(None, "foreign_keys", "ON")
         .map_err(unavailable)?;
-    conn.pragma_update(None, "busy_timeout", 1_000)
-        .map_err(unavailable)?;
     Ok(())
 }
 
-fn migrate(conn: &Connection) -> Result<(), Error> {
-    let version: i32 = conn
+fn migrate(conn: &mut Connection, provision: bool) -> Result<(), Error> {
+    let tx = immediate(conn)?;
+    let version: i32 = tx
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(unavailable)?;
-    if version == 0 {
-        let tx = conn.unchecked_transaction().map_err(unavailable)?;
-        tx.execute_batch(MIGRATION_SQL).map_err(unavailable)?;
-        tx.execute_batch(&format!("PRAGMA user_version = {MIGRATION_VERSION}"))
-            .map_err(unavailable)?;
-        tx.commit().map_err(unavailable)?;
-    } else if version != MIGRATION_VERSION {
-        return Err(Error::UnsupportedSchema(version));
+    match version {
+        0 if provision => tx.execute_batch(MIGRATION_V1).map_err(unavailable)?,
+        1 => {}
+        MIGRATION_VERSION => return Ok(()),
+        _ => return Err(Error::UnsupportedSchema(version)),
     }
-    Ok(())
+    tx.execute_batch(MIGRATION_V2).map_err(unavailable)?;
+    tx.pragma_update(None, "user_version", MIGRATION_VERSION)
+        .map_err(unavailable)?;
+    tx.commit().map_err(unavailable)
 }
 
 fn immediate(conn: &mut Connection) -> Result<Transaction<'_>, Error> {
@@ -731,9 +823,15 @@ fn live_epoch(
 fn load_grant(tx: &Transaction<'_>, key: &GrantKey) -> Result<Option<GrantRow>, Error> {
     let row = tx
         .query_row(
-            "SELECT parent_issuer, parent_namespace, parent_grant_id, ceiling, epoch, expires_at, revoked
-             FROM grants WHERE issuer = ?1 AND namespace = ?2 AND grant_id = ?3",
-            params![key.issuer.as_str(), key.namespace.as_str(), key.grant_id.as_str()],
+            "SELECT g.parent_issuer, g.parent_namespace, g.parent_grant_id,
+                    g.ceiling, g.epoch, g.expires_at, g.revoked, r.parent_ceiling
+             FROM grants g LEFT JOIN regrant_registrations r USING (issuer, namespace, grant_id)
+             WHERE g.issuer = ?1 AND g.namespace = ?2 AND g.grant_id = ?3",
+            params![
+                key.issuer.as_str(),
+                key.namespace.as_str(),
+                key.grant_id.as_str()
+            ],
             |row| {
                 Ok((
                     row.get::<_, Option<String>>(0)?,
@@ -743,12 +841,13 @@ fn load_grant(tx: &Transaction<'_>, key: &GrantKey) -> Result<Option<GrantRow>, 
                     row.get::<_, i64>(4)?,
                     row.get::<_, i64>(5)?,
                     row.get::<_, i64>(6)?,
+                    row.get::<_, Option<i64>>(7)?,
                 ))
             },
         )
         .optional()
         .map_err(unavailable)?;
-    let Some((pi, pn, pg, ceiling, epoch, expires_at, revoked)) = row else {
+    let Some((pi, pn, pg, ceiling, epoch, expires_at, revoked, parent_ceiling)) = row else {
         return Ok(None);
     };
     let parent = match (pi, pn, pg) {
@@ -767,6 +866,7 @@ fn load_grant(tx: &Transaction<'_>, key: &GrantKey) -> Result<Option<GrantRow>, 
         epoch,
         expires_at,
         revoked: revoked != 0,
+        parent_ceiling,
     }))
 }
 
@@ -782,10 +882,27 @@ fn chain(tx: &Transaction<'_>, key: &GrantKey) -> Result<Vec<GrantRow>, Error> {
             return Err(Error::ChainTooDeep);
         }
         let row = load_grant(tx, &current)?.ok_or(Error::GrantMissing)?;
+        if let Some(parent) = &row.parent {
+            if parent.issuer != key.issuer {
+                return Err(Error::WrongIssuer);
+            }
+            if parent.namespace != key.namespace {
+                return Err(Error::WrongNamespace);
+            }
+        }
         cursor = row.parent.clone();
         out.push(row);
     }
     Ok(out)
+}
+
+// Each link can tighten the total spend on its immediate parent's account.
+fn spend_limits(rows: &[GrantRow], first_ceiling: i64) -> impl Iterator<Item = (&GrantRow, i64)> {
+    let link_ceilings =
+        std::iter::once(Some(first_ceiling)).chain(rows.iter().map(|row| row.parent_ceiling));
+    rows.iter()
+        .zip(link_ceilings)
+        .map(|(row, ceiling)| (row, row.ceiling.min(ceiling.unwrap_or(i64::MAX))))
 }
 
 fn ensure_active(tx: &Transaction<'_>, rows: &[GrantRow], now: i64) -> Result<(), Error> {
@@ -853,10 +970,6 @@ fn load_reservation(
     id: &ReservationId,
 ) -> Result<Option<Reservation>, Error> {
     reservation_from(tx, id)
-}
-
-fn load_reservation_conn(conn: &Connection, id: &ReservationId) -> Result<Reservation, Error> {
-    reservation_from(conn, id)?.ok_or(Error::ReservationMissing)
 }
 
 fn reservation_from(conn: &Connection, id: &ReservationId) -> Result<Option<Reservation>, Error> {

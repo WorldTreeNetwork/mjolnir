@@ -16,7 +16,7 @@ use identikey_capability::{holder_fingerprint, parse};
 use crate::{
     cbor,
     challenge::{Challenges, Consumed},
-    grant::{self, Authority, Restriction, SignedResource},
+    grant::{self, Authority, Grant, Restriction, SignedResource},
     proof::{token_identity, Method, ReadProof, Representation},
     scope::{Manifest, Member, Resource, Scope},
     ConfigError, Denial, IssuedChallenge, Presentation, SessionBinding, GROUP, HOLDER_AUDIENCE,
@@ -118,15 +118,27 @@ impl fmt::Debug for VerifiedRead {
     }
 }
 
-struct Issuer {
+pub(crate) struct Issuer {
     namespace: String,
-    label: String,
-    key: PublicKey,
+    pub(crate) label: String,
+    pub(crate) key: PublicKey,
+}
+
+/// A holder proved possession on this session, and a configured issuer signed
+/// the token. Whether the token allows anything is still open.
+pub(crate) struct Authenticated<'a> {
+    pub nonce: [u8; 32],
+    pub session_id: [u8; 32],
+    pub key: ClassicalPublicKey,
+    /// Lowercase hex fingerprint of `key`.
+    pub holder: String,
+    pub issuer: &'a Issuer,
+    pub token: Biscuit,
 }
 
 pub struct Verifier {
     adoption: Adoption,
-    service_id: String,
+    pub(crate) service_id: String,
     issuers: Vec<Issuer>,
     challenges: Challenges,
 }
@@ -198,29 +210,27 @@ impl Verifier {
         presentation: &Presentation,
         host: &dyn Host,
     ) -> Result<VerifiedRead, Denial> {
-        self.adopted()?;
-        i64::try_from(request.now).map_err(|_| Denial::Clock)?;
-
-        // 1. Possession of an Ed25519 key, on this session, once.
-        if presentation.response.public_key.alg != ClassicalAlg::Ed25519 {
-            return Err(Denial::HolderKey);
-        }
-        let Consumed {
+        // 1. Possession, once, and a configured issuer's signature.
+        let Authenticated {
             nonce,
             session_id,
-            verified,
-        } = self
-            .challenges
-            .answer(&presentation.response, request.binding, request.now)?;
-        let key = verified.public_key;
-        let holder = hex::encode(holder_fingerprint(&key.bytes).map_err(|_| Denial::HolderKey)?);
+            key,
+            holder,
+            issuer,
+            token,
+        } = self.authenticate(
+            presentation,
+            request.namespace,
+            request.binding,
+            request.now,
+        )?;
 
-        // 2. A configured issuer signed a grant with only known terms.
-        let (issuer, token) = self.issuer(request.namespace, &presentation.token)?;
-        let (authority, restrictions) = grant::interpret(&token)?;
-        if authority.service_id != self.service_id || authority.namespace != request.namespace {
-            return Err(Denial::Realm);
-        }
+        // 2. A grant for this realm, with only known terms.
+        let Grant {
+            authority,
+            restrictions,
+            ..
+        } = self.grant(&token, request.namespace)?;
 
         // 3. Restrictions that need no lookup.
         let limits = Limits::new(&authority, &restrictions, &holder)?;
@@ -235,7 +245,9 @@ impl Verifier {
         let scope = Scope {
             service_id: authority.service_id,
             namespace: authority.namespace,
-            resource: effective_resource(authority.resource, &restrictions, host)?,
+            resource: effective_resource(authority.resource, &restrictions, |digest| {
+                host.manifest(digest)
+            })?,
             budget: limits.budget,
             epoch: authority.epoch,
             expires_at: limits.expires_at,
@@ -268,17 +280,21 @@ impl Verifier {
             expires_at: scope.expires_at,
             epoch: scope.epoch,
         };
-        verify_profile_signature(&key, &proof, &presentation.signature)?;
+        verify_profile_signature(&key, &proof.signing_bytes(), &presentation.signature)?;
 
         // 6. Only now does the verifier assert the holder and evaluate every
         //    block. Steps 2 to 5 already decided. Both must agree.
         evaluate(
             &token,
-            &scope,
-            &authority.grant_id,
-            &proof,
-            &holder,
-            request.now,
+            &Question {
+                operation: Operation::Read,
+                scope: &scope,
+                grant_id: &authority.grant_id,
+                holder: &holder,
+                root: &proof.root,
+                interval: &proof.interval,
+                now: request.now,
+            },
         )?;
 
         Ok(VerifiedRead {
@@ -301,6 +317,48 @@ impl Verifier {
         })
     }
 
+    /// Spends the challenge, then checks the issuer signature chain.
+    pub(crate) fn authenticate(
+        &self,
+        presentation: &Presentation,
+        namespace: &str,
+        binding: &SessionBinding,
+        now: u64,
+    ) -> Result<Authenticated<'_>, Denial> {
+        self.adopted()?;
+        i64::try_from(now).map_err(|_| Denial::Clock)?;
+        if presentation.response.public_key.alg != ClassicalAlg::Ed25519 {
+            return Err(Denial::HolderKey);
+        }
+        let Consumed {
+            nonce,
+            session_id,
+            verified,
+        } = self
+            .challenges
+            .answer(&presentation.response, binding, now)?;
+        let key = verified.public_key;
+        let holder = hex::encode(holder_fingerprint(&key.bytes).map_err(|_| Denial::HolderKey)?);
+        let (issuer, token) = self.issuer(namespace, &presentation.token)?;
+        Ok(Authenticated {
+            nonce,
+            session_id,
+            key,
+            holder,
+            issuer,
+            token,
+        })
+    }
+
+    /// Read the token as a grant for this service and `namespace`.
+    pub(crate) fn grant(&self, token: &Biscuit, namespace: &str) -> Result<Grant, Denial> {
+        let grant = grant::interpret(token)?;
+        if grant.authority.service_id != self.service_id || grant.authority.namespace != namespace {
+            return Err(Denial::Realm);
+        }
+        Ok(grant)
+    }
+
     fn issuer(&self, namespace: &str, token: &[u8]) -> Result<(&Issuer, Biscuit), Denial> {
         self.issuers
             .iter()
@@ -317,14 +375,14 @@ fn name(what: &'static str, value: &str) -> Result<(), ConfigError> {
 }
 
 /// Effective ceilings: the least of what every block allows.
-struct Limits {
-    budget: u64,
-    expires_at: u64,
-    may_delegate: bool,
+pub(crate) struct Limits {
+    pub budget: u64,
+    pub expires_at: u64,
+    pub may_delegate: bool,
 }
 
 impl Limits {
-    fn new(
+    pub(crate) fn new(
         authority: &Authority,
         restrictions: &[Restriction],
         holder: &str,
@@ -340,6 +398,8 @@ impl Limits {
         for restriction in restrictions {
             match restriction {
                 Restriction::Holder(other) if other != holder => return Err(Denial::Holder),
+                // It cannot read. It cannot regrant either, because the child
+                // could then read what this token cannot.
                 Restriction::Regrant => return Err(Denial::Operation),
                 // A read-only presentation can no longer ask for a regrant.
                 Restriction::Read => limits.may_delegate = false,
@@ -352,15 +412,14 @@ impl Limits {
     }
 }
 
-fn effective_resource(
+pub(crate) fn effective_resource(
     signed: SignedResource,
     restrictions: &[Restriction],
-    host: &dyn Host,
+    manifest: impl FnOnce(&[u8; 32]) -> Option<Vec<u8>>,
 ) -> Result<Resource, Denial> {
     let resource = match signed {
         SignedResource::Object(member) => Resource::Object(member),
-        SignedResource::Manifest(digest) => host
-            .manifest(&digest)
+        SignedResource::Manifest(digest) => manifest(&digest)
             .filter(|bytes| blake3::hash(bytes) == blake3::Hash::from_bytes(digest))
             .and_then(|bytes| Manifest::from_bytes(&bytes))
             .map(Resource::Manifest)
@@ -387,31 +446,48 @@ fn provable(representation: Representation, member: &Member, interval: &Range<u6
             && interval.end - interval.start <= MAX_PROOF_INTERVAL)
 }
 
-fn verify_profile_signature(
+pub(crate) fn verify_profile_signature(
     key: &ClassicalPublicKey,
-    proof: &ReadProof<'_>,
+    message: &[u8],
     signature: &[u8; 64],
 ) -> Result<(), Denial> {
     let signature = ClassicalSignature {
         alg: ClassicalAlg::Ed25519,
         bytes: signature.to_vec(),
     };
-    verify_classical(key, &proof.signing_bytes(), &signature).map_err(|_| Denial::Signature)
+    verify_classical(key, message, &signature).map_err(|_| Denial::Signature)
 }
 
-fn evaluate(
-    token: &Biscuit,
-    scope: &Scope,
-    grant_id: &str,
-    proof: &ReadProof<'_>,
-    holder: &str,
-    now: u64,
-) -> Result<(), Denial> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Operation {
+    Read,
+    #[cfg(any(test, feature = "qualification"))]
+    Regrant,
+}
+
+/// Verified facts that the token's checks run against.
+pub(crate) struct Question<'a> {
+    pub operation: Operation,
+    pub scope: &'a Scope,
+    pub grant_id: &'a str,
+    pub holder: &'a str,
+    pub root: &'a [u8; 32],
+    pub interval: &'a Range<u64>,
+    pub now: u64,
+}
+
+pub(crate) fn evaluate(token: &Biscuit, question: &Question<'_>) -> Result<(), Denial> {
+    let scope = question.scope;
+    let operation = match question.operation {
+        Operation::Read => "read",
+        #[cfg(any(test, feature = "qualification"))]
+        Operation::Regrant => "regrant",
+    };
     let int = |value: u64| i64::try_from(value).map_err(|_| Denial::Policy);
     let policy: AuthorizerBuilder = authorizer!(
         r#"
         holder({holder});
-        request_op("read");
+        request_op({operation});
         request_target({target});
         request_interval({start}, {end});
         request_time({now});
@@ -424,26 +500,37 @@ fn evaluate(
             blob_ns({namespace}),
             blob_grant({grant}),
             blob_op("read"),
-            request_op("read"),
+            request_op({operation}),
             blob_epoch($epoch),
             request_epoch($epoch),
             blob_exp($exp),
             request_time($now),
             $now < $exp;
         "#,
-        holder = holder,
-        target = bs58::encode(proof.root).into_string(),
-        start = int(proof.interval.start)?,
-        end = int(proof.interval.end)?,
-        now = int(now)?,
+        operation = operation,
+        holder = question.holder,
+        target = bs58::encode(question.root).into_string(),
+        start = int(question.interval.start)?,
+        end = int(question.interval.end)?,
+        now = int(question.now)?,
         epoch = int(scope.epoch)?,
         budget = int(scope.budget)?,
         profile = PROFILE,
         audience = HOLDER_AUDIENCE,
         service = scope.service_id.as_str(),
         namespace = scope.namespace.as_str(),
-        grant = grant_id,
+        grant = question.grant_id,
     );
+    #[cfg(any(test, feature = "qualification"))]
+    let policy = if question.operation == Operation::Regrant {
+        policy
+            .check(biscuit_auth::macros::check!(
+                r#"check if blob_delegate("1")"#
+            ))
+            .map_err(|_| Denial::Policy)?
+    } else {
+        policy
+    };
     policy
         .set_limits(AuthorizerLimits {
             max_facts: 256,

@@ -47,6 +47,10 @@ pub enum Denial {
     Manifest,
     #[error("target or interval is outside the grant")]
     Scope,
+    #[error("regrant recipient is the current holder")]
+    Recipient,
+    #[error("ledger refused the child grant")]
+    Lineage,
     #[error("profile signature did not verify")]
     Signature,
     #[error("policy evaluation refused the token")]

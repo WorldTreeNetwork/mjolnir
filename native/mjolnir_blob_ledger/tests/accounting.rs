@@ -597,3 +597,22 @@ fn metadata_requires_exact_registered_ancestry_and_live_epoch() {
         Err(Error::Revoked { .. })
     ));
 }
+
+#[test]
+fn crash_recovery_charges_more_than_one_page() {
+    let (_file, mut ledger, key) = open_ready();
+    for i in 0..90 {
+        ledger
+            .reserve(&Reserve {
+                key: key.clone(),
+                reservation_id: ReservationId::parse(&format!("page-{i}")).unwrap(),
+                bytes: 1,
+                now: 1100,
+            })
+            .unwrap();
+    }
+    assert_eq!(ledger.recover_ambiguous(1200).unwrap(), 90);
+    assert_eq!(ledger.recover_ambiguous(1201).unwrap(), 0);
+    let account = ledger.account(&key).unwrap();
+    assert_eq!((account.charged, account.outstanding), (90, 0));
+}

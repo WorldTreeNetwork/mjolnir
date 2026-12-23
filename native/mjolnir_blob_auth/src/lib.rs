@@ -5,19 +5,29 @@
 //!
 //! It checks a holder's proof of possession, a Biscuit from a configured
 //! issuer, and the one interval a response would disclose. It opens no socket,
-//! mints nothing, holds no private key and touches no object storage.
+//! holds no private key and touches no object storage.
 //!
 //! The profile is not adopted. [`Adoption`] defaults to denial, and only the
 //! `qualification` feature can construct anything else.
 //!
+//! That feature also adds the issuer side of a regrant. Without it, this crate
+//! contains no code that mints.
+//!
 //! A [`VerifiedRead`] is not permission to send bytes. The host must still
 //! check revocation and ancestry, and reserve bytes, in the shared ledger.
+
+#![cfg_attr(
+    not(feature = "qualification"),
+    doc = "\n```compile_fail,E0432\nuse mjolnir_blob_auth::RegrantRequest;\n```"
+)]
 
 mod cbor;
 mod challenge;
 mod error;
 mod grant;
 mod proof;
+#[cfg(any(test, feature = "qualification"))]
+mod regrant;
 mod scope;
 mod transport;
 mod verifier;
@@ -28,6 +38,10 @@ mod tests;
 pub use challenge::{IssuedChallenge, SessionBinding};
 pub use error::{ConfigError, Denial};
 pub use proof::{token_identity, Method, ReadProof, Representation};
+#[cfg(any(test, feature = "qualification"))]
+pub use regrant::{
+    ChildRegistration, ParentPresentation, Regrant, RegrantHost, RegrantProof, RegrantRequest,
+};
 pub use scope::{Manifest, Member, Resource, Scope};
 pub use transport::Presentation;
 pub use verifier::{Adoption, Config, Host, ReadRequest, TrustedIssuer, VerifiedRead, Verifier};

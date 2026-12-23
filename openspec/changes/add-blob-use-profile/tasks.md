@@ -16,7 +16,7 @@ Track implementation against the two Beads below. Checked items have local quali
 ## `mjolnir-weew.12`: attenuation, regrant, revocation, budget
 
 - [x] Attenuation is evaluated intact. A different holder key is denial.
-- [ ] Issuer regrant mints a new root token only when the old token authorizes `regrant`, copies every constraint, sets `blob_budget` to the parent remainder, and records the stable parent grant id in `blob_parent`. Otherwise it mints nothing.
+- [x] Issuer regrant mints a new root token only when the old token authorizes `regrant`, copies every constraint, caps `blob_budget` at the shared unspent parent remainder, and records the stable parent grant id in `blob_parent`. Otherwise it mints nothing.
 - [x] One ledger reserves and charges disclosed raw and proof bytes, including retries and descendants. A race of two reserves that do not both fit allows exactly one.
 - [x] Epoch mismatch, revoked stable grant id (and its children), and an unreadable epoch or revocation set are denial. Leases last at most five seconds. Apply the five-minute adapter deadline only in API Proxy.
 - [x] Share audience accepts only a 32-byte opaque handle, stored as a domain-separated Blake3, revocable, and rejected on the holder audience.

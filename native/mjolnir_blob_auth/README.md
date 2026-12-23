@@ -1,8 +1,9 @@
 # mjolnir-blob-auth
 
 AGPL-3.0-or-later host library. It verifies one holder-bound private read under
-the proposed `mjolnir/blob-use/v1` profile. It opens no socket, mints nothing,
-holds no private key and reads no object storage.
+the proposed `mjolnir/blob-use/v1` profile. It opens no socket, holds no
+private key and reads no object storage. A release build contains no code that
+mints. The `qualification` feature adds the issuer side of a regrant.
 
 **The profile is not adopted.** `Config::default()` denies every request with
 `Denial::Unadopted`, before it parses a token or calls the host. The only
@@ -68,6 +69,50 @@ check if request_budget($b), $b <= BYTES
 `request_op("regrant")` is recognized and denies a read. `request_budget` is
 the ceiling the verifier will enforce, not the amount already spent.
 
+`request_op("regrant")` also denies a regrant: the child could read, which that
+token cannot.
+
+## Regrant, for qualification
+
+`Verifier::qualify_regrant` lets the current holder hand a narrower grant to
+another key (design D7). It exists only under the `qualification` feature, and
+it still needs an adopted `Config`. The caller lends the issuer key per call.
+
+1. The holder answers a fresh challenge. The issuer that signed the parent must
+   be the lent key.
+2. The parent has `blob_delegate("1")`, no operation check, a live epoch and
+   the presenting holder. The recipient is a different key.
+3. An appended holder check refuses the handoff. It would exclude either the
+   parent or the recipient.
+4. The child is one interval of one object, inside the narrowed parent. A
+   budget or expiry above the parent's effective one is refused, not clipped.
+5. The holder signed the D5 tuple below.
+6. The child is signed, read back through the ordinary read path and compared
+   with the signed scope.
+7. `RegrantHost::register_child` records it. Only then is the token returned.
+
+```
+["mjolnir/blob-use/v1", "proof", parent_token_identity, nonce,
+ "mjolnir-blob-holder", service_id, session_id, child_scope_digest,
+ "regrant", "ISSUER", "grant", root, length, start, end,
+ child_budget, child_expiry, epoch, recipient_fingerprint]
+```
+
+The child has a new random grant id, `blob_parent`, a holder check for the
+recipient and no delegation. Every other parent check travels unchanged in a
+second block, so a target check also shows the recipient the other roots it
+lists.
+
+### What blocks a production issuer
+
+- **Adoption.** `identikey-protocol` and API Proxy have not adopted the profile.
+- **The ledger.** The qualification-only bridge in
+  [mjolnir_blob_private](../mjolnir_blob_private/README.md) uses a schema 2
+  ledger for durable lineage, nonce replay and shared parent ceilings.
+  Production needs a trusted issuer process and exclusive recovery fencing.
+- **The session.** `SessionBinding` still has no real transport behind it.
+- **The issuer key.** Where it lives, and who may call the issuer, is undecided.
+
 ## Choices the design leaves open
 
 Another implementation must make the same ones, so adoption has to settle them:
@@ -78,15 +123,22 @@ Another implementation must make the same ones, so adoption has to settle them:
   filtered, encoded again and then hashed.
 - `may_delegate` is a CBOR boolean. A `request_op("read")` check makes it false.
 - `blob_interval` facts must appear in ascending order.
+- A regrant signs the child's scope digest, budget and expiry. The parent is
+  bound through its token identity.
+- "Idempotent" issuance means at most one child per parent and nonce. A lost
+  child token is not sent again. The holder repeats the request with a new
+  challenge, and the lost child stays registered until it expires or is revoked.
 
 ## Not here
 
-Regrant, share handles, leases, revocation, accounting and any HTTP route.
+A production issuer, share handles, leases, revocation, accounting and any HTTP
+route.
 
 ## Test
 
 ```
 cargo test --locked --manifest-path native/mjolnir_blob_auth/Cargo.toml
+cargo test --locked --manifest-path native/mjolnir_blob_auth/Cargo.toml --features qualification
 ```
 
 This directory is its own workspace.

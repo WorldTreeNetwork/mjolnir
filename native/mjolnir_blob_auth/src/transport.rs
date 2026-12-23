@@ -9,7 +9,7 @@ use identikey_capability::{decode_bearer, encode_bearer};
 
 use crate::{cbor, Denial};
 
-const MAX_AUTHORIZATION: usize = 8192;
+pub(crate) const MAX_AUTHORIZATION: usize = 8192;
 const MAX_PROOF: usize = 32 * 1024;
 
 /// One decoded holder credential. Nothing in it has been verified.

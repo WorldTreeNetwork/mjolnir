@@ -2,7 +2,7 @@
 
 AGPL-3.0-or-later host library. One SQLite file accounts blob-use bytes
 across processes. It does not mint biscuits, store secrets, share handles,
-or open a socket. The door integration is pending.
+or open a socket. The private read qualification router uses this ledger.
 
 Design notes: `openspec/changes/add-blob-use-profile/design.md` D7–D10.
 The door still owns verification. The ledger owns shared counters.
@@ -13,13 +13,16 @@ The door still owns verification. The ledger owns shared counters.
 let mut ledger = mjolnir_blob_ledger::Ledger::open_existing(path)?;
 ```
 
-`open` sets WAL, full synchronous writes, a one-second busy timeout, foreign keys, and applies
-`migrations/0001_shared_ledger.sql` when `PRAGMA user_version` is 0.
-It then sets `user_version` to `MIGRATION_VERSION` (1). A different
-version returns `Error::UnsupportedSchema`. Use `open` only for explicit provisioning. The serving path `open_existing` refuses a missing or uninitialized ledger. Do not serve grants when open fails.
+`open` and `open_existing` use WAL, full synchronous writes, a one-second
+busy timeout, and foreign keys. Use `open` for explicit provisioning.
+`open_existing` requires a provisioned, non-symlink path and upgrades a
+version 1 ledger to version 2 in a transaction. The migration preserves
+grants, epochs, counters, reservations, and leases. Missing databases are
+never created by this entry point. Uninitialized and unsupported versions
+return `Error::UnsupportedSchema`.
 
 Call `recover_ambiguous(now)` under exclusive startup fencing, before admitting any workers.
-Every row still in `reserved` is settled as `Completion::Ambiguous` and
+Recovery reads at most 64 outstanding IDs per page. Every row still in `reserved` is settled as `Completion::Ambiguous` and
 the full byte count moves from outstanding to charged. A second call
 changes nothing. There is no automatic refund.
 
@@ -45,6 +48,31 @@ transaction.
 
 Share-handle traffic uses the same parent grant id. The digest of the
 handle stays in the door.
+
+## Regrant host mapping
+
+After verification, the host maps `ChildRegistration` to
+`RegrantRegistration` and calls `Ledger::register_child`.
+
+| Ledger field | Verified auth input |
+|---|---|
+| `child.key` | Child issuer, namespace, and grant ID |
+| `child.parent` | Same issuer and namespace with `parent.grant_id` |
+| `child.ceiling`, `epoch`, `expires_at`, `now` | Child budget, epoch, expiry, and caller clock |
+| `signed_parent_grant_id` | Optional `parent.parent_grant_id` |
+| `parent_ceiling`, `parent_expires_at` | Effective `parent.ceiling` and `parent.expires_at` |
+| `holder_fingerprint`, `recipient_fingerprint` | Decode `parent.holder` and child `holder` from lowercase hex to 32 bytes |
+| `session_id`, `nonce`, `parent_token_identity` | `parent.session_id`, `parent.nonce`, `parent.token_identity` |
+| `scope_digest` | Child scope digest |
+
+Use checked conversions for unsigned values and the ledger ID parsers.
+Return `Some(())` only after a successful commit. Conversion failures and
+ledger errors return `None`. The host supplies verified identities and scope.
+Use `register_child` for regrants to commit the child, empty counter, and proof
+metadata together. Each nonce is single-use for its parent grant key.
+Issuance checks available budget without reserving bytes. Later descendant
+reservations enforce the effective ceiling against the immediate parent's
+total charged and outstanding bytes, including spends from other paths.
 
 ## Epoch, revocation, expiry
 

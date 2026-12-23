@@ -204,7 +204,7 @@ pub struct World {
     pub dir: tempfile::TempDir,
 }
 
-fn keys(seed: u8) -> KeyPair {
+pub fn keys(seed: u8) -> KeyPair {
     keypair_from_private_hex(&hex::encode([seed; 32])).unwrap()
 }
 
@@ -326,6 +326,14 @@ impl World {
         spec: &Spec,
         manifest: Option<mjolnir_blob_auth::Manifest>,
     ) -> Token {
+        self.build_token(spec, manifest, false)
+    }
+    pub fn build_token(
+        &self,
+        spec: &Spec,
+        manifest: Option<mjolnir_blob_auth::Manifest>,
+        delegate: bool,
+    ) -> Token {
         let mut lines = vec![
             r#"blob_profile("mjolnir/blob-use/v1")"#.into(),
             r#"blob_aud("mjolnir-blob-holder")"#.into(),
@@ -346,6 +354,9 @@ impl World {
             ),
             format!("blob_len({})", self.len()),
         ];
+        if delegate {
+            lines.push(r#"blob_delegate("1")"#.into());
+        }
         if let Some(parent) = spec.parent {
             lines.push(format!(r#"blob_parent("{}")"#, hex::encode([parent; 32])));
         }
@@ -378,7 +389,7 @@ impl World {
                 budget: spec.budget,
                 epoch: EPOCH,
                 expires_at: spec.expires_at,
-                may_delegate: false,
+                may_delegate: delegate,
             },
         }
     }

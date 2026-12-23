@@ -14,6 +14,8 @@
 mod admit;
 mod books;
 mod flight;
+#[cfg(feature = "qualification")]
+pub mod issuer;
 mod session;
 mod slots;
 

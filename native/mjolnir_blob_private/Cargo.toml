@@ -10,6 +10,10 @@ description = "Holder-bound private blob reads for the unadopted blob-use profil
 readme = "README.md"
 repository = "https://github.com/Identikey/mjolnir"
 
+[features]
+default = []
+qualification = ["mjolnir-blob-auth/qualification"]
+
 [dependencies]
 async-stream = "0.3"
 async-trait = "0.1"
