@@ -13,4 +13,4 @@ resolver = "2"
 
 # This optional guest executable requires pinned sibling source checkouts.
 # Its standalone workspace must not block core host/agent/gateway builds.
-exclude = ["mjolnir_lan_files", "blob_conformance", "mjolnir_blob_transfer", "mjolnir_blob_http"]
+exclude = ["mjolnir_lan_files", "blob_conformance", "mjolnir_blob_transfer", "mjolnir_blob_http", "mjolnir_blob_cli", "mjolnir_blob_sink", "mjolnir_blob_managed", "mjolnir_blob_ledger"]

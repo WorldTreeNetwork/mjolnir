@@ -1,0 +1,28 @@
+[package]
+name = "mjolnir-blob-managed"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace]
+resolver = "2"
+
+[dependencies]
+aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "rustls"] }
+mjolnir-blob-door = { path = "../mjolnir_blob_door" }
+rustix = { version = "1", features = ["process"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+
+[dev-dependencies]
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false }
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
