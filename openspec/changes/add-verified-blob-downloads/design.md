@@ -356,11 +356,13 @@ library and preserve existing notices. This authorization does not cover
 other proprietary code or change third-party dependency licenses. Keep
 AGPL-specific door integration outside the permissive CLI dependency graph.
 
-`native/deny.toml` does not parse with cargo-deny 0.20.2: `unmaintained = "warn"`
-is no longer a valid value. The license gate therefore does not run as
-committed. With that one line removed it still fails, on crates that were
-already in the lock file (`Unicode-3.0` and similar). None of the crates listed
-above fail. The gate needs its own fix.
+The 2026-12-23 review updated the cargo-deny 0.20.2 advisory setting
+and scoped the first-party conformance crate exception explicitly. The
+workspace audit now runs and still rejects existing dependency licenses.
+Run `cargo deny --locked --config ../deny.toml check licenses` from each
+standalone crate as well. The CLI graph flags unicode-ident (Unicode-3.0)
+and webpki-roots (CDLA-Permissive-2.0). Extraction rights do not override
+the repository dependency policy.
 
 ## Acceptance matrix
 

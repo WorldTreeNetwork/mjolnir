@@ -36,6 +36,11 @@ The MIT crates do not depend on AGPL crates. AGPL crates may depend on the
 MIT crates (the usual direction). That cut is load-bearing: if protocol or
 api were AGPL, the CLI could not be MIT.
 
+The standalone verified download client crates in native/mjolnir_blob_transfer,
+native/mjolnir_blob_http and native/mjolnir_blob_sink are offered under
+MIT OR Apache-2.0. See their LICENSE-MIT and LICENSE-APACHE files.
+This exception does not cover the host door or its conformance harness.
+
 The rest of this repository — Elixir orchestrator (`lib/`), guest agent,
 gateway, blob door, bootstrap/install scripts, systemd units, Forge — is
 AGPL-3.0-or-later.

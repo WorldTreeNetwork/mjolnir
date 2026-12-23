@@ -1,6 +1,6 @@
 [advisories]
 yanked = "deny"
-unmaintained = "warn"
+unmaintained = "all"
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-DFS-2016", "CC0-1.0", "Zlib", "MPL-2.0"]
@@ -11,6 +11,7 @@ exceptions = [
     { crate = "mjolnir-guest-agent", allow = ["AGPL-3.0-or-later"] },
     { crate = "mjolnir-gateway", allow = ["AGPL-3.0-or-later"] },
     { crate = "mjolnir-blob-door", allow = ["AGPL-3.0-or-later"] },
+    { crate = "mjolnir-blob-conformance", allow = ["AGPL-3.0-or-later"] },
     { crate = "mjolnir-biscuit", allow = ["AGPL-3.0-or-later"] },
 ]
 
