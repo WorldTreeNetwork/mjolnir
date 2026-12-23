@@ -3,7 +3,7 @@
 This standalone AGPL workspace initializes a private managed cache, validates
 a separate metadata directory and builds an isolated B2 client. The binary
 initializes offline and handles SIGTERM. Both listener addresses are checked
-at startup. The binary opens no sockets for reads or ingest.
+at startup. With no arguments the binary opens no sockets for reads or ingest.
 
 ## Configuration contract
 
@@ -65,14 +65,57 @@ removing the managed service. Verify the unit and drop-in with the fixture's
 systemd version. Qualify list, read and write refusals in both directions
 with separate test bucket keys before any production rollout.
 
-PublicationCatalog implements the authenticated ingest catalog and public
-read lookup. Local integration tests mount them on separate loopback ports.
-The binary keeps both disabled pending journal fencing, production policy,
-key isolation and storage qualification.
-Update the offline unit network sandbox only during that integration. Verify
-assigned overlay and loopback addresses, host gateway routing, and listener
-role restrictions on the fixture. The live legacy unit and native workspace
-manifests require any integration edits separately.
+## Single-host publication commands
+
+The supplied systemd unit remains offline. The commands below are for an
+isolated managed deployment after the preceding checks. Never point these
+commands at the guest bucket. The live guest fixture returned HTTP 501 on
+conditional PUT. Qualify the managed writer separately before enabling CI.
+
+Set `MANAGED_NAMESPACE` to the trusted base58 fingerprint of the dedicated
+offline Edgebox owner. Under the private state directory, prepare private
+directories named `sequencer`, `projection` and `spool` with mode 0700.
+Run the binary as the managed user with umask 0077. Keep the sequencer on
+durable local storage that supports SQLite locks, sync and atomic rename.
+
+- **provision** creates the sequencer for a new namespace once. Never use it
+  for recovery. The first record must be an owner-signed authority. Only
+  the scoped CI delegate should reach the signing job.
+- **serve** opens the existing journal exclusively and reconciles before
+  binding both listeners. Use loopback addresses on ports 7224 for public
+  reads and 7225 for signed ingest. The runtime rejects overlay binds.
+  Supply positive decimal `MANAGED_NAMESPACE_BYTES`, `MANAGED_OBJECT_BYTES`
+  and `MANAGED_SPOOL_BYTES`, the HTTPS `MANAGED_PUBLIC_ORIGIN` and the exact
+  signed `MANAGED_INGEST_AUDIENCE`. The request limit is 300 seconds.
+  Route only public reads through the public gateway. Overwrite forwarded
+  addresses there. SIGTERM stops admission and allows 30 seconds to drain.
+- **backup** requires a stopped host. Export a consistent SQLite snapshot,
+  upload to a random key below `managed/backups/journal/v1/`, then read back
+  the exact stored version and verify length and digest. Capture the JSON
+  receipt on stdout in trusted storage outside the managed host. A missing
+  version or lost acknowledgement fails the command and may leave an orphan.
+  The single PUT limit is 5,000,000,000 bytes. The library also provides
+  `Archive::create` for an online snapshot. No backup timer is installed.
+- **frontier** reads the intact stopped sequencer and emits its position.
+  For a planned migration, keep the host stopped after backup and collect
+  this independent evidence before decommissioning it. Each new writer
+  changes the epoch. An earlier export cannot prove the journal did not
+  advance. Never derive this evidence from the backup receipt.
+- **stage-restore** requires the former primary to be excluded, the operator
+  assertion `MANAGED_FORMER_PRIMARY_EXCLUDED=1`, an empty private
+  `recovery-stage` directory under state, and separate systemd credentials
+  `backup-receipt` and `current-frontier` containing the trusted JSON records.
+  The command checks their agreement before download and verifies the staged
+  file and journal chain. It cannot promote the staged database or start a
+  listener. The operator must independently establish currentness. If that
+  is impossible after loss, stay offline.
+
+Replay the restored journal with a fresh isolated projection and verify
+authority, withdrawals, heads, pins and release contents before switching
+service paths. Keep the old directories for investigation. Hold reclamation
+for at least 24 hours after any restore and require new proof for lost
+receipts. Never restore a VM snapshot in place and assume the journal is
+current. See [sequencer recovery](../mjolnir_blob_catalog/README.md#the-sequencer).
 
 ### Signed ingest API
 
@@ -162,5 +205,5 @@ MJOLNIR_BLOB_CLI="$PWD/mjolnir_blob_cli/target/release/mjolnir-blob" \
 
 The 17 MiB fixture exercises both proof windows, all three release roles
 and the publication CLI. The restart case separately checks withdrawal.
-The service is not ready to expose until a journal backend satisfies
-the fencing contract even for writes already in flight.
+The host and backup suites exercise the durable sequencer separately.
+Live B2 backup and restore qualification remains outstanding.

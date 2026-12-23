@@ -85,6 +85,16 @@ on a dedup hit, or require an explicit publishing delegation from an owner.
 A legacy PUT, HEAD or known hash supplies no such receipt. Unpublish one
 reference independently of others. Account for pins, in-flight retention and backup before reclamation.
 
+Use a single durable host sequencer for publication order. B2 holds canonical
+blob bytes and version-pinned journal backups. If the primary is lost, require
+independent evidence of the last committed state and exclusion of the old
+host before restoring. Stay offline while either remains uncertain.
+
+A dedicated offline Edgebox identity authorizes the CI key for upload, release
+and head updates only. Renew the signed head weekly for up to 90 days. On
+expiry, mutable aliases return 503. Permanent URLs follow release retention
+and withdrawal independently.
+
 The legacy overlay allows cross-guest reads by hash. Give managed objects a
 separate B2 security boundary (for example a dedicated bucket with the same
 key layout), credentials and cache namespace from the first publication.

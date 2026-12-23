@@ -9,6 +9,8 @@ publish = false
 resolver = "2"
 
 [dependencies]
+serde_json = "1"
+tower = { version = "0.5", features = ["util"] }
 mjolnir-blob-public-read = { path = "../mjolnir_blob_public_read" }
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["json", "query"] }
@@ -29,8 +31,6 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "fs", "io-util", "sync", "time"] }
 
 [dev-dependencies]
-serde_json = "1"
-tower = { version = "0.5", features = ["util"] }
 
 [profile.dev]
 debug = 0

@@ -31,7 +31,7 @@ Production needs an isolated bucket, release credentials and cutover evidence.
 - [x] Vectors for all five kinds, plus negatives for each rejection rule. Generate them once and confirm them with a second implementation
 - [x] Authority, release, head and withdrawal commits with compare-and-advance under concurrency
 - [ ] Kill the process at every step in design D10, with B2 up and down
-- [ ] Old-database restore, empty rebuild, gap and conflict on B2
+- [ ] Projection rebuild and sequencer loss with complete, stale and conflicting B2 archives
 - [x] Pin query tests: shared roots, last 3 targets, `retain_until`, withdrawal
 - [ ] Reclaim command: dry run, grace, race with upload, recovery of a hidden version
 - [x] Publication policy and presentation for the gateway. Existing gateway tests pass unchanged

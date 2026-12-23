@@ -321,7 +321,7 @@ each start, resume and final publication it SHALL check that release by ID. Ever
 ### Requirement: Commits survive crashes
 
 The service SHALL follow D10 and D11. Reserve locally, confirm immutable
-bytes, revalidate and commit via the ordered B2 marker before local visibility
+bytes, revalidate and commit via the durable host sequencer marker before local visibility
 and acknowledgement. Replay only confirmed markers. An envelope alone SHALL
 NOT authorize replay. Refuse replacement signatures for a committed ID.
 
@@ -334,49 +334,57 @@ NOT authorize replay. Refuse replacement signatures for a committed ID.
 #### Scenario: Killed at each step
 
 - GIVEN a release or head commit
-- WHEN the process is killed before the reservation, after it, after the B2 write,
+- WHEN the process is killed before the reservation, after it, after writing the envelope,
   after local commit, or before the acknowledgement
 - THEN after restart the record is either absent or fully committed with its pins
 - AND the client's identical retry succeeds
-- AND B2 holds at most one distinct record for that sequence
+- AND the host sequencer holds at most one distinct record for that sequence
 
-#### Scenario: B2 is down during a commit
+#### Scenario: The sequencer cannot confirm a commit
 
 - GIVEN a reserved head
-- WHEN B2 cannot confirm the record
-- THEN the commit is not acknowledged
-- AND readers still get the previous head
+- WHEN its marker write has an uncertain outcome
+- THEN no success is reported and new mutations wait for reconciliation
 
-### Requirement: Publication state can be rebuilt from B2
+#### Scenario: A delayed writer loses its epoch
 
-Before it serves publications after a start, the service SHALL compare local state
-with the commit markers on B2, and import valid newer ones. It SHALL answer `503` until
-that succeeds. With no local state it SHALL rebuild authority, releases, heads,
-withdrawals and pins from B2, verifying every envelope. A gap or two different
-records at one sequence SHALL disable that namespace and be reported. The service SHALL
-NOT choose between them.
+- GIVEN an earlier writer prepared a create
+- WHEN another writer claims a new epoch before the create transaction
+- THEN the earlier writer cannot insert the key or replace its contents
 
-#### Scenario: An old database is restored
+### Requirement: Recover from a proven journal frontier
 
-- GIVEN head 9 and a withdrawal on B2
-- AND a restored database that knows only head 7
-- WHEN the service starts
-- THEN it serves head 9 and applies the withdrawal
-- AND it never serves head 7
+The host SHALL serialize metadata in one durable sequencer. The catalog SHALL
+replay only contiguous markers and verify historical authority before serving.
+Backups SHALL use unique keys, exact B2 versions and verified readback. Restore
+SHALL require exclusion of the old host and an independent trustworthy latest
+commit position and digest. Missing or conflicting evidence SHALL prevent
+serving and publishing. Never infer completeness from an archive alone.
 
-#### Scenario: The database is lost
+#### Scenario: Projection loss
 
-- GIVEN an empty state directory and an intact bucket
-- WHEN the service rebuilds
-- THEN every head, release, withdrawal and pin matches the state before the loss
-- AND unfinished uploads need a new upload
+- GIVEN head 9 and a withdrawal in the intact sequencer
+- WHEN the projection is missing or knows only head 7
+- THEN the service replays through head 9 and the withdrawal before serving
+- AND lost receipts require new upload proof and a 24-hour reclamation hold
 
-#### Scenario: Conflicting records on B2
+#### Scenario: An authentic backup is stale
+
+- GIVEN a backup at commit J followed by a withdrawal at J+1
+- WHEN the sequencer is lost and only the earlier backup survives
+- THEN the service stays offline even if all backup signatures verify
+
+#### Scenario: Recovery with complete evidence
+
+- GIVEN the old service is fenced and the latest commit independently established
+- WHEN the exact version, length, digest, namespace and complete history verify
+- THEN the operator may promote the restored journal after successful replay
+
+#### Scenario: Conflicting journal records
 
 - GIVEN two different valid heads at one sequence for one name
 - WHEN the service rebuilds
-- THEN that name answers `503` and is reported
-- AND other healthy namespaces are served
+- THEN the affected namespace is quarantined and reported
 
 ### Requirement: Pins are finite
 

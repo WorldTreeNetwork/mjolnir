@@ -2,7 +2,9 @@
 
 //! Offline startup and storage separation for the managed blob service.
 
+pub mod backup;
 mod config;
+pub mod host;
 pub mod ingest;
 mod paths;
 
@@ -14,7 +16,8 @@ use std::{io, path::Path};
 
 pub struct ManagedStorage {
     cache: DiskCache,
-    ranges: S3RangeReader,
+    ranges: std::sync::Arc<S3RangeReader>,
+    backups: backup::BackupStore,
     writer: std::sync::Arc<ingest::B2Writer>,
     config: Config,
 }
@@ -43,14 +46,20 @@ impl ManagedStorage {
         let cache = DiskCache::open(config.cache_dir.clone(), config.cache_bytes)
             .await
             .map_err(StartupError::Cache)?;
-        let ranges = S3RangeReader::new(client.clone(), config.bucket.clone());
+        let ranges = std::sync::Arc::new(S3RangeReader::new(client.clone(), config.bucket.clone()));
+        let backups = backup::BackupStore::new(client.clone(), config.bucket.clone());
         let writer = std::sync::Arc::new(ingest::B2Writer::new(client, config.bucket.clone()));
         Ok(Self {
             cache,
             ranges,
+            backups,
             writer,
             config,
         })
+    }
+
+    pub fn backups(&self) -> &backup::BackupStore {
+        &self.backups
     }
 
     pub fn cache(&self) -> &DiskCache {

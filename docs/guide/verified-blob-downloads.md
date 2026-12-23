@@ -107,7 +107,9 @@ reports holds across namespaces and cannot remove data. Both run under
   and qualify two-way bucket denials. Never forward the legacy guest listener.
 - The [journal review](../../openspec/changes/add-blob-publications/reviews/2026-12-23-journal-options.md)
   explains why a successful object PUT cannot establish exclusive writer
-  takeover. Local replay and process-death tests cannot qualify B2 fencing.
+  takeover. The [single-host sequencer](../../native/mjolnir_blob_managed/README.md#single-host-publication-commands)
+  owns publication order. Keep B2 snapshots and independent recovery evidence.
+  Without proof of the latest committed state, keep the host offline.
 - Keep owner credentials offline. Give the isolated signing job only
   upload, release and head rights for the selected name. Never share its
   workspace with image build code. Validate artifact transfer first.

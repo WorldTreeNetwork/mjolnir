@@ -38,8 +38,9 @@ it keeps no earlier release, and it cannot resume a download.
   withdrawal. A release pins 1 to 16 objects. A head names one release with a
   sequence number, a link to its predecessor and an expiry.
 - **Retention and recovery, `mjolnir-weew.9`.** Pins are counted rows with a
-  stated end condition. Records reach B2 before they take effect, and the local
-  database can be rebuilt from them.
+  stated end condition. A single durable host sequencer orders records.
+  B2 stores blob bytes and version-pinned journal backups. Loss of the
+  sequencer stops service until recovery can prove completeness.
 - **Resolver, `mjolnir-weew.9`.** The CLI checks the chain from a pinned
   namespace, remembers the highest sequence it accepted, and pins one release
   for the whole download.

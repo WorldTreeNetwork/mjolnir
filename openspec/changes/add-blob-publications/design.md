@@ -230,12 +230,19 @@ withdraw what that key published.
 
 ### D10. Commit order
 
-SQLite in WAL mode with `synchronous=FULL`. One process holds an exclusive lock.
+The owner selected a single durable host sequencer, with separate SQLite
+catalog projection and B2 snapshot backups. See the [failure analysis](reviews/2026-12-23-journal-options.md).
+One host has serving authority. The sequencer stores writer epochs and
+immutable journal entries together. Epoch validation and create-only insertion
+run in the same durable transaction. A previous writer cannot commit a
+delayed request after takeover. A database epoch does not fence stale readers
+on a different host. Exclude the former service before any replacement.
+The catalog uses SQLite WAL with `synchronous=FULL`.
 
 ```
 1. Serialize namespace mutations. Validate, stage original signed bytes in
    SQLite and reserve sequence, quota and pins in one transaction.
-2. Write the immutable envelope under its digest in managed B2. Read back.
+2. Write the immutable envelope under its digest in the sequencer. Read back.
 3. Revalidate authority, expiry, quotas and references. Append a create-only
    commit marker to the namespace journal. Confirm by exact read-back.
 4. Apply the marker atomically in SQLite, expose the record and acknowledge.
@@ -261,13 +268,25 @@ it. The ingest endpoint is `POST /ingest/v1/records`.
 ### D11. Startup and rebuild
 
 Serve 503 during reconciliation. Replay only contiguous confirmed markers in
-order, comparing the local checkpoint with B2. Reject gaps, conflicting records,
+order, comparing the projection checkpoint with the sequencer. Reject gaps, conflicting records,
 missing envelopes, invalid historical authority and rollback below a known
 checkpoint. Quarantine the affected namespace. Rebuild withdrawals, heads,
 releases and pins before access. Recheck current authority for serving heads.
 A missing database cannot recover uncommitted receipts. Require re-upload and
-suspend reclamation until any lost receipt could have expired. With no trusted
-checkpoint, recovery assumes the managed bucket supplies its complete history.
+suspend reclamation until any lost receipt could have expired.
+Backups are asynchronous. Export a consistent snapshot to a new private file,
+upload under a fresh backup ID, read back the exact B2 version and check
+length and BLAKE3. Preserve namespace, version locator, snapshot identity and
+journal position in independent trusted storage. Never use object listing
+order or bucket timestamps to pick a winner. A backup receipt proves what
+was archived, not that nothing committed later.
+
+On loss or possible rollback of the sequencer, isolate the old host, stop
+serving and require independently established evidence of the latest durable
+commit. Verify a matching archive into a fresh path and replay the full chain
+before promotion. A missing, stale, conflicting or unverifiable frontier
+keeps service offline. Never auto-provision an empty journal. After restore
+hold reclamation for at least 24 hours and re-establish receipt coverage.
 
 ### D12. Pins and retention
 
@@ -513,8 +532,9 @@ publication database from B2 on another path.
 |---|---|---|
 | Bad image | Sign head N+1 naming an earlier release. During dual publishing also repost the old pointer | None lost |
 | Bad gateway, stages 3 and 4 | Point the route back at `127.0.0.1:8094` and reload | None lost. The pointer is current because CI writes both |
-| Bad service binary | Install the previous binary. It must refuse a newer database schema | Records on B2 |
-| Lost or corrupt database | Rebuild from B2 | Receipts only |
+| Bad service binary | Install the previous binary. It must refuse a newer database schema | Keep the sequencer intact |
+| Lost projection | Rebuild from the intact sequencer | Re-upload lost receipts |
+| Lost sequencer | Follow D11 with independent evidence of the latest commit | Stay offline if proof is incomplete |
 | Stolen CI key | New authority without the key, withdraw its releases, sign a new head | Permanent record of both |
 | After stage 5 | Restore the managed service. Bringing back `image-http` needs the archived unit, a new token and a pointer built from the current release | None lost |
 
@@ -528,7 +548,7 @@ its shutdown code cannot be reused as it is.
 ## Unverified
 
 - The exact B2 capabilities needed to hide a version through the S3 API, and
-  whether B2 reports overwritten record versions the way D11 needs.
+  whether managed B2 supports exact backup version readback. Legacy B2 returned 501 on conditional fixture PUTs.
 - Which bucket and key the production door uses. The installer suggests a bucket
   shared with backups.
 - Whether the Forgejo runner can pass a multi-hundred-megabyte artifact.
