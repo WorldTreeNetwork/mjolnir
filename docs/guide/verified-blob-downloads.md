@@ -78,6 +78,29 @@ For ordinary HTTP clients, resume using a permanent artifact URL. A mutable
 alias ignores a bare Range because the previous bytes may belong to a
 different release. The signed CLI addresses this by pinning once.
 
+## Recover from provider loss
+
+For a public object with a trusted root and length, build the CLI with
+`--features mesh` and follow the [provider syntax](../../native/mjolnir_blob_cli/README.md#fetch-a-public-hash-over-iroh-and-http).
+Use `fetch-mesh --public` only when every provider may learn which object
+you want. Supply approved addresses in preference order. External routes
+require explicit opt-in. Direct UDP needs a local bind for external peers.
+A relay needs separate approval of its URL and IP. A failed proof consumes
+budget. The next provider can supply the missing window without replacing
+verified windows. Resume by repeating the command with the same pin and
+destination. The wire limit starts again on a new invocation.
+
+Keep using `fetch-publication` for signed releases. Hash-only providers
+cannot enforce a release withdrawal. Private holder credentials and opaque
+share handles have no mesh fallback.
+
+## Check replica repair locally
+
+The [replica pilot](../../native/mjolnir_blob_replica/) uses directories and
+an explicit placement policy. The [reclamation planner](../../native/mjolnir_blob_reclaim/)
+reports holds across namespaces and cannot remove data. Both run under
+`./scripts/check-blob-downloads.sh`. Neither needs a storage key.
+
 ## Deployment gates
 
 - Use the [managed isolation instructions](../../native/mjolnir_blob_managed/README.md)

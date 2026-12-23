@@ -25,3 +25,43 @@ publication wire vectors were also checked on macOS via
 
 These runs do not cover live B2, production TLS, the deployed service
 manager, or authorization by an actual IdentiKey issuer.
+
+## Additional qualification on 2026-12-23
+
+A second offline ARM64 Linux container with four CPUs, 5 GiB memory and
+an isolated 24 MiB tmpfs mounted at `/small` ran the following suites.
+Run each command from its respective crate under `native/`. The full-disk
+test writes until the volume is full. Supply only an empty, disposable,
+size-limited mount separate from the normal temporary directory.
+
+```sh
+export CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu
+# mjolnir_blob_replica
+MJ_REPLICA_SMALL_FS=/small cargo test --offline --locked -- --include-ignored
+# mjolnir_blob_ledger
+cargo test --offline --locked
+# mjolnir_blob_reclaim
+cargo test --offline --locked
+# mjolnir_blob_private
+cargo test --offline --locked --features qualification --test regrant
+```
+
+All 31 replica tests passed, including ENOSPC after admission and process
+death during repair and deletion. The schema 2 ledger passed 24 tests,
+the reporting-only planner passed 13, and the signed regrant integration
+test passed across a SQLite reopen and parent revocation. These tests use
+temporary keys and local storage. Filesystem isolation does not establish
+physical failure independence.
+
+For a separate macOS measurement, from `native/mjolnir_blob_replica`:
+
+```sh
+cargo build --locked --offline --release --example measure
+work=$(mktemp -d)
+/usr/bin/time -l target/release/examples/measure "$work/run" 67108864 1048576
+```
+
+The two simulated copies of a 64 MiB object consumed 134,782,976 proof
+body bytes. A one-byte mutation required 1,052,992 bytes to repair with
+1 MiB windows. The process peaked at 9,256,960 resident bytes. This is one
+local sample, including the source. The example leaves the files in `$work`.

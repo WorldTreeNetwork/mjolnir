@@ -27,6 +27,8 @@ exclude = [
     "mjolnir_blob_publication",
     "mjolnir_blob_resolver",
     "mjolnir_blob_catalog",
+    "mjolnir_blob_reclaim",
+    "mjolnir_blob_replica",
     "mjolnir_blob_public_read",
     "mjolnir_blob_auth",
     "mjolnir_blob_publish",

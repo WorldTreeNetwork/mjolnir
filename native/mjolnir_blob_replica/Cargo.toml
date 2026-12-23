@@ -1,0 +1,32 @@
+[package]
+name = "mjolnir-blob-replica"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "AGPL-3.0-or-later"
+publish = false
+authors = ["World Tree Network Foundation"]
+description = "Local qualification of pinned ciphertext replicas, scrub and repair"
+readme = "README.md"
+repository = "https://github.com/Identikey/mjolnir"
+
+[dependencies]
+bao-tree = { version = "=0.16.1", default-features = false }
+bs58 = "0.5"
+mjolnir-blob-sink = { version = "0.1.0", path = "../mjolnir_blob_sink" }
+mjolnir-blob-transfer = { version = "0.1.0", path = "../mjolnir_blob_transfer" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+rustix = { version = "1.1", features = ["fs"] }
+thiserror = "2"
+
+[dev-dependencies]
+blake3 = "1.8"
+tempfile = "3"
+
+# Independent workspace. Host-side AGPL. Not a member of native/.
+[workspace]
+resolver = "2"
+members = ["."]
+
+[lints.rust]
+unsafe_code = "forbid"

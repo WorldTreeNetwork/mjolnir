@@ -12,7 +12,7 @@ unset B2_APPLICATION_KEY B2_KEY_ID B2_ENDPOINT B2_BUCKET B2_REGION
 
 # A command-line list is useful for iterating on one workspace.
 if (( $# == 0 )); then
-  set -- blob_conformance mjolnir_blob_{transfer,sink,http,publication,resolver,cli,door,catalog,public_read,managed,publish,auth,ledger,mesh,erasure,share,private}
+  set -- blob_conformance mjolnir_blob_{transfer,sink,http,publication,resolver,cli,door,catalog,public_read,managed,publish,auth,ledger,mesh,erasure,share,private,reclaim,replica}
 fi
 for crate in "$@"; do
   case "$crate" in
@@ -26,9 +26,14 @@ for crate in "$@"; do
     cargo fmt --check
     cargo clippy --locked --offline --all-targets -- -D warnings
     cargo test --locked --offline
-    if [[ $crate == mjolnir_blob_share ]]; then
-      cargo clippy --locked --offline --features qualification --all-targets -- -D warnings
-      cargo test --locked --offline --features qualification
+    case "$crate" in
+      mjolnir_blob_share|mjolnir_blob_private|mjolnir_blob_auth) feature=qualification ;;
+      mjolnir_blob_cli) feature=mesh ;;
+      *) feature= ;;
+    esac
+    if [[ -n "$feature" ]]; then
+      cargo clippy --locked --offline --features "$feature" --all-targets -- -D warnings
+      cargo test --locked --offline --features "$feature"
     fi
   )
 done
