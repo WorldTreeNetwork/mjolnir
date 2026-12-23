@@ -6,8 +6,6 @@ use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 use aws_sdk_s3::Client;
 use futures_util::StreamExt;
-use tokio::fs::File;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
 use crate::store::{BlobStream, CanonicalStore, StoreError};
@@ -94,35 +92,21 @@ impl S3Canonical {
             .ok_or_else(|| StoreError::Backend("multipart upload id missing".into()))?
             .to_string();
 
-        let abort = async {
-            let _ = self
-                .client
+        let mut cleanup = MultipartCleanup(Some(
+            self.client
                 .abort_multipart_upload()
                 .bucket(&self.bucket)
                 .key(key)
-                .upload_id(&upload_id)
-                .send()
-                .await;
-        };
-
-        let mut file = File::open(path)
-            .await
-            .map_err(|e| StoreError::Backend(e.to_string()))?;
+                .upload_id(&upload_id),
+        ));
         let mut offset = 0u64;
         let mut part_number = 1i32;
         let mut parts: Vec<CompletedPart> = Vec::new();
 
         while offset < len {
             let this = (len - offset).min(part_size);
-            file.seek(std::io::SeekFrom::Start(offset))
-                .await
-                .map_err(|e| StoreError::Backend(e.to_string()))?;
-            let mut buf = vec![0u8; this as usize];
-            file.read_exact(&mut buf)
-                .await
-                .map_err(|e| StoreError::Backend(e.to_string()))?;
-
-            let resp = match self
+            let body = file_part(path, offset, this).await?;
+            let resp = self
                 .client
                 .upload_part()
                 .bucket(&self.bucket)
@@ -130,16 +114,10 @@ impl S3Canonical {
                 .upload_id(&upload_id)
                 .part_number(part_number)
                 .content_length(this as i64)
-                .body(ByteStream::from(buf))
+                .body(body)
                 .send()
                 .await
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    abort.await;
-                    return Err(StoreError::Backend(e.to_string()));
-                }
-            };
+                .map_err(|e| StoreError::Backend(e.to_string()))?;
             let etag = resp
                 .e_tag()
                 .ok_or_else(|| StoreError::Backend("part etag missing".into()))?
@@ -167,8 +145,44 @@ impl S3Canonical {
             .send()
             .await
             .map_err(|e| StoreError::Backend(e.to_string()))?;
+        cleanup.0.take();
         Ok(())
     }
+}
+
+// On cancellation the failed upload must not keep a whole part in memory.
+// Abort is best effort. Bucket lifecycle cleanup still covers process death.
+struct MultipartCleanup(
+    Option<
+        aws_sdk_s3::operation::abort_multipart_upload::builders::AbortMultipartUploadFluentBuilder,
+    >,
+);
+
+impl Drop for MultipartCleanup {
+    fn drop(&mut self) {
+        if let (Some(request), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current())
+        {
+            runtime.spawn(async move {
+                if !matches!(
+                    tokio::time::timeout(std::time::Duration::from_secs(30), request.send()).await,
+                    Ok(Ok(_))
+                ) {
+                    tracing::warn!("multipart cleanup could not be confirmed");
+                }
+            });
+        }
+    }
+}
+
+async fn file_part(path: &Path, offset: u64, length: u64) -> Result<ByteStream, StoreError> {
+    ByteStream::read_from()
+        .path(path)
+        .offset(offset)
+        .length(aws_sdk_s3::primitives::Length::Exact(length))
+        .buffer_size(64 * 1024)
+        .build()
+        .await
+        .map_err(|e| StoreError::Backend(e.to_string()))
 }
 
 fn part_size_for(len: u64) -> u64 {
@@ -265,6 +279,22 @@ fn classify_missing(typed: Option<bool>, err: &impl std::fmt::Debug) -> StoreErr
 
 #[cfg(test)]
 mod part_size_tests {
+    #[tokio::test]
+    async fn file_parts_are_bounded_and_exact() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let data: Vec<_> = (0..300_000).map(|n| (n % 251) as u8).collect();
+        std::fs::write(file.path(), &data).unwrap();
+        let mut part = super::file_part(file.path(), 555, 170_000).await.unwrap();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = part.next().await {
+            let chunk = chunk.unwrap();
+            assert!(chunk.len() <= 64 * 1024);
+            bytes.extend_from_slice(&chunk);
+        }
+        assert_eq!(bytes, &data[555..170_555]);
+        assert!(super::file_part(file.path(), 299_999, 2).await.is_err());
+    }
+
     use super::{part_size_for, MAX_PARTS, MIN_PART, MULTIPART_THRESHOLD};
 
     #[test]

@@ -18,10 +18,10 @@ See reviews/2026-12-23-contract.md and native/blob_conformance for review eviden
 - [x] Legacy `.obao` writes do not change it, and a duplicate `PUT` adds no index version (`5f45b113`)
 - [x] `mjolnir-blob-repair` rebuilds one index from canonical bytes and refuses an oversize or corrupt object (`5f45b113`)
 - [x] Return the `PUT` response without waiting for a builder permit.
-- [ ] Reserve index scratch before building, and test disk full during a build: object accepted, index absent, scratch removed.
-- [ ] Fault-inject a stop between object confirmation and index write, and a failed index write. Both leave the object readable and the proof unavailable.
-- [ ] Race identical `PUT`s and compare every index version written.
-- [ ] Measure builder memory on an object of at least 1 GiB against the 8 MiB budget.
+- [x] Reserve index scratch before building, and test disk full during a build: object accepted, index absent, scratch removed.
+- [x] Fault-inject a stop between object confirmation and index write, and a failed index write. Both leave the object readable and the proof unavailable.
+- [x] Race identical `PUT`s and compare every index version written.
+- [x] Measure builder memory on an object of at least 1 GiB against the 8 MiB budget.
 
 ## `mjolnir-weew.3`: cold ranges
 
