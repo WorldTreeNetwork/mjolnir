@@ -14,10 +14,12 @@ Production needs an isolated bucket, release credentials and cutover evidence.
 ## `mjolnir-weew.8`: isolation and upload proof
 
 - [ ] Before any code, record guest door behaviour as a regression test: two guests, `.obao`, HEAD, re-PUT, status codes
-- [ ] Operator creates the bucket, versioning, service key and reclaim key. Record capabilities, not values
-- [ ] Managed binary, unit, user, environment, paths and startup refusals, including symlinks and a shared key ID
-- [ ] `InaccessiblePaths=` on the guest unit. Check as root inside its namespace
-- [ ] Cross-bucket test on B2: each key against the other bucket
+- [x] Create a private managed bucket and service key. Verify separate version reads and record capabilities.
+- [ ] Provision a separate operator reclaim key before any reclamation.
+- [x] Managed binary, unit, user, environment, paths and startup refusals, including symlinks and a shared key ID
+- [x] `InaccessiblePaths=` on the guest unit. Check as root inside its namespace
+- [x] Verify cross-bucket read and list denials in both directions.
+- [ ] Verify cross-bucket write denials in an isolated test environment.
 - [x] Counting-store test: guest GET, HEAD, PUT and `.obao` for a managed root, cold and cached, cause no managed access
 - [ ] Nonce, intent, whole-body hashing, SHA-256 and receipt. Cover every upload and receipt scenario
 - [x] Index confirmed before a receipt. Inject index build and write failures

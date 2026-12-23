@@ -5,11 +5,16 @@ Description=Mjolnir managed blob isolation foundation
 Type=exec
 User=mjolnir-blob-managed
 Group=mjolnir-blob-managed
-ExecStart=/opt/mjolnir-blob-managed/current/mjolnir-blob-managed
-EnvironmentFile=/etc/mjolnir/blob-managed.env
-EnvironmentFile=/etc/mjolnir/blob-managed/legacy-reference.env
-LoadCredential=b2-application-key:/etc/mjolnir/blob-managed/b2-application-key
-ReadWritePaths=/var/lib/mjolnir/blob-managed/cache /var/lib/mjolnir/blob-managed/state
+# Systemd can supply a root-owned ACL credential with mode 0440.
+# Give the strict loader a service-owned 0400 copy on /run tmpfs.
+RuntimeDirectory=mjolnir-blob-managed
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/bin/install -m 0400 %d/b2-application-key %t/mjolnir-blob-managed/b2-application-key
+ExecStart=/usr/bin/env CREDENTIALS_DIRECTORY=%t/mjolnir-blob-managed /opt/mjolnir-blob-managed/current/mjolnir-blob-managed
+EnvironmentFile=/etc/mjolnir-blob-managed/service.env
+EnvironmentFile=/etc/mjolnir-blob-managed/legacy-reference.env
+LoadCredential=b2-application-key:/etc/mjolnir-blob-managed/b2-application-key
+ReadWritePaths=/var/lib/mjolnir-blob-managed/cache /var/lib/mjolnir-blob-managed/state
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=

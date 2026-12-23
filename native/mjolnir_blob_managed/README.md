@@ -9,11 +9,21 @@ at startup. With no arguments the binary opens no sockets for reads or ingest.
 
 The unit template uses a dedicated, unprivileged service account. Its
 configuration supplies the managed bucket and service key ID through
-`blob-managed.env`, and the application key through systemd's
+`/etc/mjolnir-blob-managed/service.env`, and the application key through systemd's
 `LoadCredential=`. B2 endpoints are derived from the configured B2 region.
 The SDK receives explicit credentials. Provision a dedicated, private,
 versioned bucket with a bucket-scoped list/read/write service key. Keep the
 separate list/delete key in operator custody for the future reclaim command.
+
+Keep the configuration directory root-owned (0700), and the service
+credential and environment files root-owned (0600). Install the reference
+as `legacy-reference.env` in that directory. The offline unit copies the
+credential into a private service-owned runtime directory on tmpfs with
+mode 0400 because systemd may present a root-owned ACL file with mode 0440.
+Keep the parent of cache and state root-owned with group traverse for
+the managed user. Never place either tree under a service-writable parent.
+For restore operations, separately supply the two trusted JSON records
+in the credential directory visible to the recovery command.
 
 The managed process receives a root-controlled reference file containing
 the current guest bucket name, key ID, cache path, overlay IP and Btrfs root.

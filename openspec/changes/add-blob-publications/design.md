@@ -36,10 +36,10 @@ assessed.
 |---|---|---|
 | Unit | `mjolnir-blob-door`, runs as root | `mjolnir-blob-managed`, own unprivileged user |
 | Bucket | `B2_BUCKET` in `blob-door.env` | A new dedicated bucket, same `blob/b3/` and `proof/v1/b3/` keys |
-| Environment | `/etc/mjolnir/blob-door.env` | `/etc/mjolnir/blob-managed.env`, `MANAGED_` prefix |
-| Cache | `/var/lib/mjolnir/blobs` | `/var/lib/mjolnir/blob-managed/cache`, own budget |
-| State | none | `/var/lib/mjolnir/blob-managed/state`, SQLite |
-| Write listener | `10.200.0.1:7222` | `10.200.0.1:7225` |
+| Environment | `/etc/mjolnir/blob-door.env` | `/etc/mjolnir-blob-managed/service.env`, `MANAGED_` prefix |
+| Cache | `/var/lib/mjolnir/blobs` | `/var/lib/mjolnir-blob-managed/cache`, own budget |
+| State | none | `/var/lib/mjolnir-blob-managed/state`, SQLite |
+| Write listener | `10.200.0.1:7222` | `127.0.0.1:7225` |
 | Read listener | same | `127.0.0.1:7224`, behind `mjolnir-gateway` |
 
 Two routers in one process would share an address space, an environment and a
