@@ -88,3 +88,14 @@ uses the shared decoder. For all 14 nonempty cases the real Iroh provider
 returned exactly the exported proof after the length prefix. Empty content
 used the known empty root locally. The 768 KiB paced loopback transfer passed
 across renewal. This evidence does not qualify network deployment.
+
+## Recrypt proof-window integration
+
+Recrypt d9e288d adds decrypt_proof_window. The same check.sh now produces
+a Bao response from Mjolnir's conformance encoder for each real ciphertext
+and passes only the authorized window into Recrypt. Every selected plaintext
+slice matched across all 15 vectors. Empty content, unaligned requested
+slices inside authorized groups and the final short group were included.
+Key wrapping used MockBackend and trusted metadata was carried directly
+from encryption. This is a local data-path test. It does not qualify a
+remote key grant or the production PRE backend.

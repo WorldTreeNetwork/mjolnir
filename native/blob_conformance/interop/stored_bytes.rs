@@ -23,6 +23,34 @@ async fn main() {
         let reference = derive(&ct);
         assert_eq!(result.bao_hash, reference.root);
         assert_eq!(result.outboard, reference.index);
+        let proof = mjolnir_blob_conformance::encode_proof(&ct, v.start, v.end).unwrap();
+        let mut decoded = Vec::new();
+        let authorized = proof.start..proof.end;
+        let requested = if authorized.end - authorized.start > 2 {
+            authorized.start + 1..authorized.end - 1
+        } else {
+            authorized.clone()
+        };
+        enc.decrypt_proof_window(
+            &kp.secret,
+            &result.wrapped_key,
+            &recrypt_core::StoredRootTrust::ExternallyVerified {
+                bao_hash: result.bao_hash,
+                ciphertext_len: ct.len() as u64,
+            },
+            proof.body.as_slice(),
+            recrypt_core::ProofWindow {
+                authorized,
+                requested: requested.clone(),
+            },
+            &mut decoded,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            decoded,
+            &bytes[requested.start as usize..requested.end as usize]
+        );
         println!("{} {} {}", v.name, ct.len(), reference.index.len());
     }
 }

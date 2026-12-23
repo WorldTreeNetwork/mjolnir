@@ -1,0 +1,33 @@
+[package]
+name = "mjolnir-blob-mesh"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Client-only Iroh and HTTP adapter for verified Mjolnir blob downloads"
+
+[dependencies]
+bao-tree = { version = "=0.16.1", default-features = false }
+iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring", "unstable-custom-transports"] }
+iroh-base = "=1.4.1"
+iroh-blobs = { version = "=0.103.1", default-features = false }
+mjolnir-blob-http = { path = "../mjolnir_blob_http" }
+mjolnir-blob-sink = { path = "../mjolnir_blob_sink" }
+mjolnir-blob-transfer = { path = "../mjolnir_blob_transfer" }
+n0-watcher = "1"
+noq-udp = "1.4"
+postcard = { version = "1", features = ["alloc"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+
+[dev-dependencies]
+blake3 = "1"
+bs58 = "0.5"
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "sync"] }
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"

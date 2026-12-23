@@ -28,4 +28,5 @@ exclude = [
     "mjolnir_blob_public_read",
     "mjolnir_blob_auth",
     "mjolnir_blob_publish",
+    "mjolnir_blob_mesh",
 ]
