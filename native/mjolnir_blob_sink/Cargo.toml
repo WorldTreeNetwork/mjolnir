@@ -1,0 +1,23 @@
+[package]
+name = "mjolnir-blob-sink"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+publish = false
+authors = ["World Tree Network Foundation"]
+description = "Durable sparse sink and resume journal for bao-g16-v1 verified blob ranges"
+readme = "README.md"
+
+[dependencies]
+blake3 = "1.8"
+mjolnir-blob-transfer = { version = "0.1.0", path = "../mjolnir_blob_transfer" }
+rustix = { version = "1.1", features = ["fs", "process"] }
+
+# Independent workspace. Not a member of native/: that workspace is AGPL.
+[workspace]
+resolver = "2"
+members = ["."]
+
+[lints.rust]
+unsafe_code = "forbid"
