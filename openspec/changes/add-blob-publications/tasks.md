@@ -17,9 +17,9 @@ Production needs an isolated bucket, release credentials and cutover evidence.
 - [ ] Managed binary, unit, user, environment, paths and startup refusals, including symlinks and a shared key ID
 - [ ] `InaccessiblePaths=` on the guest unit. Check as root inside its namespace
 - [ ] Cross-bucket test on B2: each key against the other bucket
-- [ ] Counting-store test: guest GET, HEAD, PUT and `.obao` for a managed root, cold and cached, cause no managed access
+- [x] Counting-store test: guest GET, HEAD, PUT and `.obao` for a managed root, cold and cached, cause no managed access
 - [ ] Nonce, intent, whole-body hashing, SHA-256 and receipt. Cover every upload and receipt scenario
-- [ ] Index confirmed before a receipt. Inject index build and write failures
+- [x] Index confirmed before a receipt. Inject index build and write failures
 - [ ] Deny restricted releases by default. Pilot client encrypts before hashing
 - [ ] Import the guest inventory. Restricted releases of those roots are refused
 - [ ] Uninstall the managed service on a test host and rerun the guest regression
@@ -27,16 +27,16 @@ Production needs an isolated bucket, release credentials and cutover evidence.
 ## `mjolnir-weew.9`: records, retention, resolver
 
 - [ ] Record crate, MIT OR Apache-2.0, with `identikey-auth` =0.1.0 and `dcbor`. License check
-- [ ] Vectors for all five kinds, plus negatives for each rejection rule. Generate them once and confirm them with a second implementation
-- [ ] Authority, release, head and withdrawal commits with compare-and-advance under concurrency
+- [x] Vectors for all five kinds, plus negatives for each rejection rule. Generate them once and confirm them with a second implementation
+- [x] Authority, release, head and withdrawal commits with compare-and-advance under concurrency
 - [ ] Kill the process at every step in design D10, with B2 up and down
 - [ ] Old-database restore, empty rebuild, gap and conflict on B2
-- [ ] Pin query tests: shared roots, last 3 targets, `retain_until`, withdrawal
+- [x] Pin query tests: shared roots, last 3 targets, `retain_until`, withdrawal
 - [ ] Reclaim command: dry run, grace, race with upload, recovery of a hidden version
-- [ ] Publication policy and presentation for the gateway. Existing gateway tests pass unchanged
+- [x] Publication policy and presentation for the gateway. Existing gateway tests pass unchanged
 - [ ] Slot identity, `Connection: close` and forged `X-Forwarded-For` through a real `mjolnir-gateway`
 - [ ] CLI resolver and saved state. Test rollback, conflict, expiry, first contact, minimum sequence and a crash while saving
-- [ ] Resume across a head change and a withdrawal, with the process killed
+- [x] Resume across a head change and a withdrawal, with the process killed
 - [ ] `SIGTERM` drain
 - [ ] Runbook: provisioning, authority rotation, stolen key, withdrawal, rebuild, reclaim
 
@@ -59,4 +59,4 @@ Production needs an isolated bucket, release credentials and cutover evidence.
 
 - [ ] `cargo test`, clippy and fmt for each touched crate
 - [ ] Guest door tests pass without edits
-- [ ] `openspec validate add-blob-publications --strict`
+- [x] `openspec validate add-blob-publications --strict`

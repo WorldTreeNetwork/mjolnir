@@ -40,6 +40,24 @@ pub enum ProofError {
     Timeout,
 }
 
+/// Exact body reservation for a validated proof interval. Performs no
+/// storage accesses. Authorization must precede any call to prepare.
+pub fn encoded_length(len: u64, interval: Range<u64>) -> Result<u64, ProofError> {
+    let interval = effective(len, interval)?;
+    if len == 0 {
+        return Ok(0);
+    }
+    let nodes = plan(
+        len.div_ceil(GROUP),
+        interval.start / GROUP..interval.end.div_ceil(GROUP),
+    );
+    let parents = nodes
+        .iter()
+        .filter(|step| matches!(step, Step::Parent { .. }))
+        .count() as u64;
+    Ok(interval.end - interval.start + parents * PAIR)
+}
+
 /// Validate the index path and the first group, then return the exact encoded
 /// length and the body. `head` checks the index only and returns no body.
 ///

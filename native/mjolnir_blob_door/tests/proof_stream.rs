@@ -681,6 +681,10 @@ async fn http_proofs_match_the_full_matrix() {
     for v in positive_vectors() {
         let data = object_bytes(v.len);
         let expected = encode_proof(&data, v.start, v.end).unwrap();
+        assert_eq!(
+            mjolnir_blob_door::proof_stream::encoded_length(v.len as u64, v.start..v.end).unwrap(),
+            expected.body.len() as u64
+        );
         let index = derive(&data).index;
         let source = Origin::of(data.clone(), index);
         let app = router(

@@ -572,3 +572,28 @@ fn serving_cannot_reinitialize_a_lost_ledger() {
     drop(Ledger::open(&path).unwrap());
     Ledger::open_existing(&path).unwrap();
 }
+
+#[test]
+fn metadata_requires_exact_registered_ancestry_and_live_epoch() {
+    let (_file, mut ledger, parent) = open_ready();
+    let child = key(ISSUER, NS, 7);
+    ledger
+        .register_grant(&reg(child.clone(), Some(parent.clone()), 50, 2000))
+        .unwrap();
+    ledger
+        .check_grant(&child, Some(&parent.grant_id), 1, 1100)
+        .unwrap();
+    assert_eq!(
+        ledger.check_grant(&child, None, 1, 1100),
+        Err(Error::ParentMismatch)
+    );
+    assert!(matches!(
+        ledger.check_grant(&child, Some(&parent.grant_id), 2, 1100),
+        Err(Error::EpochMismatch { .. })
+    ));
+    ledger.revoke(&parent).unwrap();
+    assert!(matches!(
+        ledger.check_grant(&child, Some(&parent.grant_id), 1, 1100),
+        Err(Error::Revoked { .. })
+    ));
+}

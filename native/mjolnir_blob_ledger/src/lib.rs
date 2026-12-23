@@ -171,6 +171,8 @@ pub enum Error {
     GrantMissing,
     #[error("parent grant is not registered")]
     ParentMissing,
+    #[error("signed parent differs from registered parent")]
+    ParentMismatch,
     #[error("parent issuer does not match")]
     WrongIssuer,
     #[error("parent namespace does not match")]
@@ -442,6 +444,30 @@ impl Ledger {
             charged,
             outstanding,
         })
+    }
+
+    /// Compare issuer-authenticated lineage with the immutable registration.
+    /// This is also required on metadata-only requests. Spending and renewal
+    /// check the live chain again in their own transactions.
+    pub fn check_grant(
+        &mut self,
+        key: &GrantKey,
+        parent: Option<&GrantId>,
+        epoch: i64,
+        now: i64,
+    ) -> Result<(), Error> {
+        let tx = immediate(&mut self.conn)?;
+        let rows = chain(&tx, key)?;
+        ensure_active(&tx, &rows, now)?;
+        if rows[0].epoch != epoch {
+            return Err(Error::EpochMismatch {
+                grant_id: key.grant_id.as_str().to_owned(),
+            });
+        }
+        if rows[0].parent.as_ref().map(|p| &p.grant_id) != parent {
+            return Err(Error::ParentMismatch);
+        }
+        Ok(())
     }
 
     /// Reserve `bytes` against the grant and every ancestor.
