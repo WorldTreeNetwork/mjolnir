@@ -809,6 +809,7 @@ dependencies = [
  "bs58",
  "clap",
  "dcbor",
+ "getrandom 0.2.17",
  "mjolnir-blob-http",
  "mjolnir-blob-publication",
  "mjolnir-blob-resolver",
@@ -818,6 +819,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "ureq",
+ "zeroize",
 ]
 
 [[package]]

@@ -24,6 +24,12 @@ argument. Tests generate their own seeds.
 cargo test --locked --manifest-path native/mjolnir_blob_publish/Cargo.toml
 ```
 
+## Owner tool
+
+`mjolnir-blob-authority` creates keys and signs authority, withdrawal and
+recovery records on an offline machine. It is a separate binary so that CI
+never installs it. Follow [OFFLINE.md](OFFLINE.md).
+
 ## Safe defaults
 
 - No `--execute`: origins are refused, so a plan cannot look connected.
@@ -73,4 +79,5 @@ Omit `--check` to sign a renewal for the same retained release. For an
 operator rollback, use `rollback --execute --confirm-lower-build` and
 `--release-id` with the older release's `--build` and `--commit`. Recheck
 the target after any conflict. The operator must use a fresh authority
-file after a rotation. Expired current heads require owner recovery.
+file after a rotation. Expired current heads require
+[owner recovery](OFFLINE.md#recover-a-head).

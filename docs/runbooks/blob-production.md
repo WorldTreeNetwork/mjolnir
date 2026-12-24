@@ -36,3 +36,81 @@ unit runs offline. The existing public route uses the compatibility service.
 See the [managed runbook](../../native/mjolnir_blob_managed/README.md),
 [verified download guide](../guide/verified-blob-downloads.md) and
 [prior qualification](../../openspec/changes/add-blob-publications/evidence/2026-12-23-local.md).
+
+## Checkpoint after software qualification
+
+The compatibility host still serves the existing image. The managed unit is
+deliberately offline, with no production keys for signing, no provisioned
+namespace and no public listener. Its scoped B2 storage credential is
+separate from signing. Treat the following as release gates.
+
+| Area | Verified | Required before promotion |
+|---|---|---|
+| Storage | Fresh names, exact-version reads, small live multipart and journal restore | Run a full-size signed image through the managed service, measure end-to-end time against the five-minute upload intent and verify cleanup of abandoned multipart uploads |
+| Authority | Throwaway owner and CI rotation, revocation, restart, inventory and head recovery tests | Offline ceremony, independent public pin, isolated job and tested key recovery |
+| Dependencies | Locked license checks and compatible h2 and rustix patches | Resolve or formally disposition applicable [advisory findings](../../openspec/changes/add-blob-use-profile/dependency-review.md) on actual release graphs |
+| Service | Separated loopback roles, credential isolation, durable journal, rollback rehearsal on local fixtures | Qualify the production proxy, signing runner, fail-closed backup policy and cutover drill |
+| Private sharing | Qualification tests only | Adopt the profile and authenticated session binding separately |
+
+### Repeat local verification
+
+From the Mjolnir root as a non-root user with free loopback ports 7224 and
+7225 and dependencies cached, run the following. The second command uses
+throwaway credentials and no remote service.
+
+```sh
+./scripts/check-blob-downloads.sh
+python3 scripts/check-blob-ceremony.py
+```
+
+### Live storage evidence
+
+The operator-approved small fixture used the real scoped managed key in a
+short-lived isolated test process. The production unit stayed offline. The
+Rust adapter completed these checks on the x86_64 Linux host.
+
+- 32,775 data bytes and 128 outboard bytes were stored under one fresh
+  attempt prefix. Exact-version GETs verified the data and index. Raw,
+  proof-data and index ranges matched. A reopened disposable journal
+  reused the pair with one mapping.
+- A separate 32,775-byte multipart object returned a usable version on
+  completion. This exercised one final part. Multiple parts were tested
+  locally, not in the bucket.
+- A synthetic journal snapshot was archived, read back by exact version
+  and restored in a fresh directory with the independently captured
+  position. Neither a production backup nor a recovery schedule was created.
+
+The fixture objects remain private. The temporary journals were discarded.
+No guest-bucket writes were needed. Live tests are opt-in in
+[versions.rs](../../native/mjolnir_blob_managed/tests/versions.rs).
+Each repetition creates new objects. Never give the public service a
+delete key. No reclaim operation is enabled.
+
+### Steps for the operator
+
+1. Follow [offline owner operations](../../native/mjolnir_blob_publish/OFFLINE.md).
+   Publish only the verified owner fingerprint and public records. Retain
+   the exact committed authority chain. The example key lifetimes are
+   illustrative. The owner remains offline at all times.
+2. Use the [managed startup procedure](../../native/mjolnir_blob_managed/README.md#single-host-publication-commands)
+   to provision a fresh namespace once. Never provision on restart or
+   restore. The staged systemd unit has a private network and Unix sockets
+   only. Use a reviewed network-enabled configuration with trusted TLS
+   termination and a private path to ingest for the isolated pilot.
+3. Post the signed authority locally. Run a protected publishing job
+   with no build code. Verify permanent URLs and signed retrieval before
+   switching the alias. Keep the independent compatibility endpoint on
+   port 8094 until rollback and soak are complete. The current workflow
+   probe in Edgebox tests artifact handoff only.
+4. Schedule weekly renewals when the signing job is trusted. Alert below
+   30 days. Mutable aliases expire to 503 after 90 days at most. Preserve
+   every resolve response for recovery. Test a rollback using an older
+   retained image signed under a newer head.
+5. Establish independent storage for verified backup receipts. Stop the
+   writer for CLI backup and frontier collection. A receipt alone cannot
+   prove the latest position after disk loss. Fence the old machine first,
+   stage restoration only with independent evidence, reconcile and hold
+   reclamation for at least 24 hours. Stay offline if uncertain.
+6. Follow [D21 and D22](../../openspec/changes/add-blob-publications/design.md#d21-cutover)
+   for dual publishing, cutover and rollback. Never make a mutable range
+   resume cross versions. Keep the guest implementation unchanged.

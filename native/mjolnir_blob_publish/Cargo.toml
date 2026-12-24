@@ -8,10 +8,16 @@ publish = false
 authors = ["World Tree Network Foundation"]
 description = "Offline planner and bounded uploader for signed Edgebox blob publications"
 readme = "README.md"
+default-run = "mjolnir-blob-publish"
 
 [[bin]]
 name = "mjolnir-blob-publish"
 path = "src/main.rs"
+
+# Owner tool for an offline machine. Kept apart so CI never installs it.
+[[bin]]
+name = "mjolnir-blob-authority"
+path = "src/bin/mjolnir-blob-authority.rs"
 
 [dependencies]
 mjolnir-blob-resolver = {path="../mjolnir_blob_resolver"}
@@ -19,6 +25,7 @@ blake3 = "1.8"
 bs58 = "0.5.1"
 clap = { version = "4.5", features = ["derive"] }
 dcbor = "=0.25.2"
+getrandom = "0.2"
 mjolnir-blob-http = { path = "../mjolnir_blob_http" }
 mjolnir-blob-publication = { path = "../mjolnir_blob_publication" }
 mjolnir-blob-transfer = { path = "../mjolnir_blob_transfer" }
@@ -26,6 +33,7 @@ rustix = { version = "1", features = ["process", "fs"] }
 serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
+zeroize = "1"
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]

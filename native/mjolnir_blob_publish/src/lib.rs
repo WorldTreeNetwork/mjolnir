@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 mod artifacts;
+pub mod authority;
 mod decide;
 mod http;
 mod key;

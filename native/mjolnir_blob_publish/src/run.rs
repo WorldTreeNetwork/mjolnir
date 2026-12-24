@@ -1156,7 +1156,7 @@ fn decode_nonce(text: &str) -> Result<Nonce, RunError> {
     Ok(Nonce::from_bytes(bytes))
 }
 
-fn open_signer(path: &Path) -> Result<(SoftwareSigner, PublicKey), RunError> {
+pub(crate) fn open_signer(path: &Path) -> Result<(SoftwareSigner, PublicKey), RunError> {
     let mut seed = load_seed(path).map_err(|_| RunError::Input("signing key file was refused"))?;
     let signer = SoftwareSigner::from_ed25519_seed(seed);
     seed.fill(0);
