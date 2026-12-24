@@ -39,6 +39,15 @@ See the [managed runbook](../../native/mjolnir_blob_managed/README.md),
 
 ## Checkpoint after software qualification
 
+Release `69e0af60` is staged at `/opt/mjolnir-blob-managed/69e0af60`. The
+x86_64 Linux binary SHA-256 is
+`bc1848adab5a2d719578d15aabc4b33ae9283be29c3a41d113472c904899a707`.
+The service ran two isolated smoke cycles before switching the offline
+unit. Its network namespace had no listening TCP sockets after restart.
+The prior binary `5d0aeba9` is for offline rollback only. It cannot read the
+new storage mappings. Never start old code against a provisioned journal.
+The compatibility image was unchanged and returned HTTP 200.
+
 The compatibility host still serves the existing image. The managed unit is
 deliberately offline, with no production keys for signing, no provisioned
 namespace and no public listener. Its scoped B2 storage credential is

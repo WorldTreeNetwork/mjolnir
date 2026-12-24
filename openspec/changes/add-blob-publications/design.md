@@ -573,10 +573,11 @@ its shutdown code cannot be reused as it is.
 
 ## Unverified
 
-- The exact B2 capabilities needed to hide a version through the S3 API, and
-  whether managed B2 supports exact backup version readback. Legacy B2 returned 501 on conditional fixture PUTs.
-- Which bucket and key the production door uses. The installer suggests a bucket
-  shared with backups.
+- The exact B2 capabilities needed to hide and restore a version, and the
+  safe retirement of journal mappings before reclamation. Version-pinned
+  backup readback passed on the managed bucket.
+- A full-size release and production-scale recovery exercise. The guest
+  and managed credentials were verified to have distinct bucket scopes.
 - Whether the Forgejo runner can pass a multi-hundred-megabyte artifact.
 - Browser resume with `If-Range` against this gateway.
 - The live `downloads.vm` route, unit and firewall state.
