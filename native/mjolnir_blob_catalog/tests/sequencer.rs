@@ -553,3 +553,16 @@ fn the_stored_history_cannot_be_edited_in_place() {
         assert!(conn.execute_batch(edit).is_err(), "{edit}");
     }
 }
+
+#[test]
+fn audit_only_returns_committed_history() {
+    let host = Host::new();
+    let catalog = host.catalog(Arc::new(host.provision()), "state");
+    assert!(catalog.audit_record(1).is_err());
+    let (release, _) = publish(&catalog);
+    assert_eq!(
+        catalog.audit_record(2).unwrap(),
+        AnySigned::Release(release)
+    );
+    assert!(catalog.audit_record(4).is_err());
+}

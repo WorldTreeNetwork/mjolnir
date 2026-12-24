@@ -145,6 +145,18 @@ impl S3RangeReader {
         range: std::ops::Range<u64>,
         limit: u64,
     ) -> Result<BlobStream, StoreError> {
+        self.read_version_span(key, None, total, range, limit).await
+    }
+
+    /// Managed readers supply a journal-pinned physical key and version.
+    pub async fn read_version_span(
+        &self,
+        key: String,
+        version: Option<&str>,
+        total: u64,
+        range: std::ops::Range<u64>,
+        limit: u64,
+    ) -> Result<BlobStream, StoreError> {
         let len = range
             .end
             .checked_sub(range.start)
@@ -157,6 +169,7 @@ impl S3RangeReader {
             .get_object()
             .bucket(&self.bucket)
             .key(key)
+            .set_version_id(version.map(str::to_owned))
             .range(format!("bytes={start}-{last}"))
             .customize()
             .interceptor(ExpectPartial {
@@ -194,6 +207,9 @@ impl S3RangeReader {
                 let details = aws_sdk_s3::error::DisplayErrorContext(&err);
                 StoreError::Backend(format!("storage range GET: {details}"))
             })?;
+        if version.is_some() && output.version_id() != version {
+            return Err(StoreError::Backend("unexpected storage version".into()));
+        }
         Ok(exact_body(
             tokio_util::io::ReaderStream::with_capacity(output.body.into_async_read(), 64 * 1024),
             len,

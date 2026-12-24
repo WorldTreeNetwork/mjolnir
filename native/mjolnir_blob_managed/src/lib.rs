@@ -11,14 +11,13 @@ mod paths;
 pub use config::{Config, ConfigError, ListenerRoles};
 
 use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
-use mjolnir_blob_door::{store::S3RangeReader, DiskCache};
+use mjolnir_blob_door::DiskCache;
 use std::{io, path::Path};
 
 pub struct ManagedStorage {
     cache: DiskCache,
-    ranges: std::sync::Arc<S3RangeReader>,
     backups: backup::BackupStore,
-    writer: std::sync::Arc<ingest::B2Writer>,
+    client: aws_sdk_s3::Client,
     config: Config,
 }
 
@@ -39,6 +38,10 @@ impl ManagedStorage {
                     None,
                     "blob-managed",
                 ))
+                .retry_config(aws_sdk_s3::config::retry::RetryConfig::disabled())
+                .request_checksum_calculation(
+                    aws_sdk_s3::config::RequestChecksumCalculation::WhenRequired,
+                )
                 .force_path_style(true)
                 .behavior_version(BehaviorVersion::latest())
                 .build(),
@@ -46,14 +49,13 @@ impl ManagedStorage {
         let cache = DiskCache::open(config.cache_dir.clone(), config.cache_bytes)
             .await
             .map_err(StartupError::Cache)?;
-        let ranges = std::sync::Arc::new(S3RangeReader::new(client.clone(), config.bucket.clone()));
+
         let backups = backup::BackupStore::new(client.clone(), config.bucket.clone());
-        let writer = std::sync::Arc::new(ingest::B2Writer::new(client, config.bucket.clone()));
+
         Ok(Self {
             cache,
-            ranges,
             backups,
-            writer,
+            client,
             config,
         })
     }
@@ -64,14 +66,6 @@ impl ManagedStorage {
 
     pub fn cache(&self) -> &DiskCache {
         &self.cache
-    }
-
-    pub fn ranges(&self) -> &S3RangeReader {
-        &self.ranges
-    }
-
-    pub fn writer(&self) -> std::sync::Arc<ingest::B2Writer> {
-        self.writer.clone()
     }
 
     pub fn state_dir(&self) -> &Path {

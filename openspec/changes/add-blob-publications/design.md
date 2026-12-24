@@ -35,7 +35,7 @@ assessed.
 | | Legacy door | Managed service |
 |---|---|---|
 | Unit | `mjolnir-blob-door`, runs as root | `mjolnir-blob-managed`, own unprivileged user |
-| Bucket | `B2_BUCKET` in `blob-door.env` | A new dedicated bucket, same `blob/b3/` and `proof/v1/b3/` keys |
+| Bucket | `B2_BUCKET` in `blob-door.env` | A dedicated bucket with version-pinned pairs under `managed/uploads/v1/` |
 | Environment | `/etc/mjolnir/blob-door.env` | `/etc/mjolnir-blob-managed/service.env`, `MANAGED_` prefix |
 | Cache | `/var/lib/mjolnir/blobs` | `/var/lib/mjolnir-blob-managed/cache`, own budget |
 | State | none | `/var/lib/mjolnir-blob-managed/state`, SQLite |
@@ -67,7 +67,7 @@ Neither service asks the other whether a root exists. A root in both stores is
 two objects. Guests may still `PUT` bytes that are also a public release. That
 creates a legacy object and changes nothing in managed storage.
 
-Within managed storage, objects are deduplicated across namespaces. An upload
+The first managed host has one namespace. Deduplicate within that namespace. Cross-namespace reuse requires a shared durable mapping and combined retention evidence. An upload
 response is the same for a new and a stored object. **Residual:** a dedup hit
 skips the B2 write and is faster, so an authenticated publisher could time it.
 That matters for restricted objects, which stay disabled until `mjolnir-weew.12`
@@ -121,6 +121,32 @@ republishing does not upload again. No other name or namespace can use it.
 On every ingest including dedup, verify persisted content and the derived
 index by streaming both back against the submitted digests and canonical
 postorder bytes. A length check alone never earns a receipt.
+
+### D5a. Managed physical storage
+
+Keep the guest layout unchanged. Managed HTTP and signed records still use the
+BLAKE3 root. Derive the physical data and index locations from one random
+128-bit attempt ID, encoded as 32 lower-case hexadecimal digits. Each upload
+uses a fresh prefix `managed/uploads/v1/{attempt}/` with children `data` and
+`index`. An object of at most 16 KiB omits the index.
+
+After full upload verification, look up
+`publication/v1/{ns}/storage-v1/{root}` in the fenced journal. Only local
+confirmed absence permits a new attempt. Never infer absence from HTTP.
+Write to fresh names without conditional PUT. Require non-null version IDs
+and verified exact-version GETs. Persist an immutable JSON record with
+`attempt` (16 byte values), `len`, `data` (version string) and `index`
+(version string or null) in a single fenced create before granting a receipt.
+The journal chain and snapshot cover the mapping. A losing create fails
+the request. A later authenticated request verifies the winning versions.
+
+An incomplete attempt may leave orphaned objects. Never select an orphan
+or automatically hide one. Every managed range, including a raw download,
+addresses the pinned version and checks the returned ID. Failure to read
+the mapping or named version stops delivery. The mapping provides storage
+location only. Publication eligibility continues to require D10.
+Reclamation must account for these immutable mappings before enabling
+deletion or re-publication of previously reclaimed bytes.
 
 The overlay is cleartext HTTP. The signed root protects the body and no secret
 crosses the link. Today's pointer update sends a reusable bearer token over it.

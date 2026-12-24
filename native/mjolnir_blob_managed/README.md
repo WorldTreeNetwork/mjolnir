@@ -30,8 +30,8 @@ the current guest bucket name, key ID, cache path, overlay IP and Btrfs root.
 Refresh this file in the same deployment step as guest configuration or
 credential changes. The process relies on this operator-supplied reference
 and B2's key scope. An offline comparison of IDs can't establish B2 grants
-or detect a stale reference. Both services use the existing object and proof
-key layouts in their respective buckets.
+or detect a stale reference. The managed service resolves the same logical roots through its own
+version mappings. The guest key layout stays unchanged.
 
 The path checks assume systemd and the host operator control ancestor
 directories and mounts. Provision both managed roots as separate, private
@@ -79,8 +79,8 @@ with separate test bucket keys before any production rollout.
 
 The supplied systemd unit remains offline. The commands below are for an
 isolated managed deployment after the preceding checks. Never point these
-commands at the guest bucket. The live guest fixture returned HTTP 501 on
-conditional PUT. Qualify the managed writer separately before enabling CI.
+commands at the guest bucket. Both buckets rejected conditional PUT. The managed writer uses fresh
+physical names with journal-pinned versions. Test a representative image before CI.
 
 Set `MANAGED_NAMESPACE` to the trusted base58 fingerprint of the dedicated
 offline Edgebox owner. Under the private state directory, prepare private
@@ -130,7 +130,7 @@ current. See [sequencer recovery](../mjolnir_blob_catalog/README.md#the-sequence
 ### Signed ingest API
 
 Construct one shared `ingest::Ingest` with an audience, explicit object,
-scratch and request-time limits, `ManagedStorage::writer()`, and the parent
+scratch and request-time limits, a sequencer-backed `ingest::VersionStore`, and the parent
 publication catalog. Use the private managed state directory for anonymous
 scratch files. Budget the configured spool limit on its filesystem. The
 flight limits are four uploads overall and two per namespace. Anonymous
@@ -184,19 +184,17 @@ actual peer address for challenge limits. Its request and response contract:
   safe, and it settles `outcome-unknown`. A commit goes on after its client
   leaves or times out.
 
-The writer uses single PUTs through 64 MiB and sequential multipart uploads
-above that size, with a 64 KiB file buffer. Both request create-only semantics
-on the final write. Verify that the target enforces this precondition on
-both operations. An unsupported precondition must never trigger a fallback
-to an unconditional write. Configure incomplete multipart cleanup.
-The configured object cap can reach 1 TiB, subject to spool capacity and
-the signed intent expiry. This is not resumable upload. For now the entire
-spool, durable write and read-back must finish before the five-minute
-challenge expires. Restrict admitted sizes to measured throughput. It reads existing data and indexes before deciding to write and
-confirms both from B2 before issuing a receipt. Corrupt existing bytes fail
-closed and are left for a separately authorized repair. A lost origin write
-response is ambiguous on a versioned bucket, so single PUT retries are disabled.
-Qualify this writer against a managed B2 fixture before enabling the listener.
+The host verifies the complete incoming bytes, builds a canonical index and
+uses the sequencer to locate existing versions. A new root gets random,
+attempt-specific names. Single PUTs cover up to 64 MiB. Larger uploads use
+sequential multipart writes. Both require a version ID and full exact-version
+readback before the pair is committed. Never substitute latest, infer absence
+from 403, or automatically delete an incomplete attempt.
+
+The challenge lasts five minutes including spooling, indexing, uploads and
+readback. Limit admitted sizes to measured throughput. Reclamation remains
+disabled. See [D5a](../../openspec/changes/add-blob-publications/design.md#d5a-managed-physical-storage)
+for the journal format and recovery rules.
 
 ## End-to-end fixture
 
@@ -216,4 +214,4 @@ MJOLNIR_BLOB_CLI="$PWD/mjolnir_blob_cli/target/release/mjolnir-blob" \
 The 17 MiB fixture exercises both proof windows, all three release roles
 and the publication CLI. The restart case separately checks withdrawal.
 The host and backup suites exercise the durable sequencer separately.
-Live B2 backup and restore qualification remains outstanding.
+A small synthetic journal passed live B2 backup and restore. A production-scale disaster drill remains outstanding.

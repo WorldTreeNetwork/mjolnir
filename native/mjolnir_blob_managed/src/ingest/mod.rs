@@ -8,7 +8,9 @@ mod storage;
 
 pub use catalog::PublicationCatalog;
 pub use http::router;
-pub use storage::{B2Writer, ManagedWriter};
+pub use storage::{DurableWriter, ManagedWriter};
+mod versions;
+pub use versions::VersionStore;
 
 use std::{
     any::Any,
@@ -183,7 +185,7 @@ pub struct Ingest {
     audience: Audience,
     spool_dir: PathBuf,
     limits: Limits,
-    writer: Arc<dyn ManagedWriter>,
+    writer: Arc<dyn DurableWriter>,
     catalog: Arc<dyn Catalog>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     state: Arc<Mutex<State>>,
@@ -197,7 +199,7 @@ impl Ingest {
         audience: Audience,
         spool_dir: PathBuf,
         limits: Limits,
-        writer: Arc<dyn ManagedWriter>,
+        writer: Arc<dyn DurableWriter>,
         catalog: Arc<dyn Catalog>,
     ) -> Result<Self, IngestError> {
         if limits.object_bytes == 0
@@ -316,7 +318,9 @@ impl Ingest {
         // root. A bounded stripe table needs no per-root cleanup.
         let _root_guard = self.roots[root.as_bytes()[0] as usize].lock().await;
         self.authorize(intent, root, length).await?;
-        storage::verify_durable(&*self.writer, root, length, sha256, &data, &index).await?;
+        self.writer
+            .persist(root, length, sha256, &data, &index)
+            .await?;
         let now = self.authorize(intent, root, length).await?;
         let receipt = Receipt {
             namespace: record.ns,

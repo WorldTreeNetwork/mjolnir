@@ -98,8 +98,36 @@ impl S3Canonical {
             return Err(StoreError::LengthMismatch);
         }
         Self { client, bucket }
-            .put_multipart(key, PartSource::Spool(file), len)
+            .put_multipart(key, PartSource::Spool(file), len, true)
             .await
+            .map(|_| ())
+    }
+
+    /// Only for fresh, random managed upload names. Never target a logical key.
+    pub async fn put_versioned_spool(
+        client: Client,
+        bucket: String,
+        key: &str,
+        file: tokio::fs::File,
+        len: u64,
+    ) -> Result<String, StoreError> {
+        if !key.starts_with("managed/uploads/v1/")
+            || len == 0
+            || len > crate::DEFAULT_MAX_BYTES
+            || file
+                .metadata()
+                .await
+                .map_err(|e| StoreError::Backend(e.to_string()))?
+                .len()
+                != len
+        {
+            return Err(StoreError::LengthMismatch);
+        }
+        Self { client, bucket }
+            .put_multipart(key, PartSource::Spool(file), len, false)
+            .await?
+            .filter(|v| !v.is_empty() && v != "null")
+            .ok_or_else(|| StoreError::Backend("missing upload version".into()))
     }
 
     async fn put_multipart(
@@ -107,7 +135,8 @@ impl S3Canonical {
         key: &str,
         source: PartSource<'_>,
         len: u64,
-    ) -> Result<(), StoreError> {
+        conditional: bool,
+    ) -> Result<Option<String>, StoreError> {
         let part_size = part_size_for(len);
         let created = self
             .client
@@ -162,9 +191,10 @@ impl S3Canonical {
             part_number += 1;
         }
 
-        self.client
+        let result = self
+            .client
             .complete_multipart_upload()
-            .set_if_none_match(matches!(source, PartSource::Spool(_)).then(|| "*".to_owned()))
+            .set_if_none_match(conditional.then(|| "*".to_owned()))
             .bucket(&self.bucket)
             .key(key)
             .upload_id(&upload_id)
@@ -177,7 +207,7 @@ impl S3Canonical {
             .await
             .map_err(|e| StoreError::Backend(e.to_string()))?;
         cleanup.0.take();
-        Ok(())
+        Ok(result.version_id().map(str::to_owned))
     }
 }
 
@@ -315,7 +345,9 @@ impl CanonicalStore for S3Canonical {
         if len <= MULTIPART_THRESHOLD {
             self.put_simple(key, path, len).await
         } else {
-            self.put_multipart(key, PartSource::Path(path), len).await
+            self.put_multipart(key, PartSource::Path(path), len, false)
+                .await
+                .map(|_| ())
         }
     }
 }

@@ -96,8 +96,8 @@ expiry, mutable aliases return 503. Permanent URLs follow release retention
 and withdrawal independently.
 
 The legacy overlay allows cross-guest reads by hash. Give managed objects a
-separate B2 security boundary (for example a dedicated bucket with the same
-key layout), credentials and cache namespace from the first publication.
+dedicated B2 bucket, journal-pinned data and proof versions, separate
+credentials and cache namespace from the first publication.
 Legacy GET, HEAD, PUT and .obao paths must never reach managed state. Preserve
 existing cross-guest behavior for legacy objects. Migration cannot make
 previously exposed bytes secret. Encrypt personal and guild data above storage

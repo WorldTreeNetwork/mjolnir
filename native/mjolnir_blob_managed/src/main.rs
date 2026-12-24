@@ -22,11 +22,12 @@ async fn main() -> Result<(), Error> {
     if args.next().is_some()
         || !matches!(
             command.as_str(),
-            "" | "provision" | "backup" | "serve" | "frontier" | "stage-restore"
+            "" | "provision" | "backup" | "serve" | "inventory" | "frontier" | "stage-restore"
         )
     {
         return Err(
-            "expected no arguments, provision, backup, frontier, stage-restore or serve".into(),
+            "expected no arguments, provision, backup, inventory, frontier, stage-restore or serve"
+                .into(),
         );
     }
     let config = Config::from_env()?;
@@ -52,8 +53,10 @@ async fn main() -> Result<(), Error> {
     let namespace = var("MANAGED_NAMESPACE")?.parse()?;
     let dir = storage.state_dir().join("sequencer");
     // Refuse before creating a writer lock in a never-provisioned directory.
-    if matches!(command.as_str(), "serve" | "frontier" | "backup")
-        && !dir.join("journal.sqlite").is_file()
+    if matches!(
+        command.as_str(),
+        "serve" | "inventory" | "frontier" | "backup"
+    ) && !dir.join("journal.sqlite").is_file()
     {
         return Err("missing authority journal".into());
     }
@@ -70,6 +73,34 @@ async fn main() -> Result<(), Error> {
                 return Err("provision requires fresh sequencer and projection directories".into());
             }
             Sequencer::provision(&dir, namespace)?;
+        }
+        "inventory" => {
+            // This claims a new writer epoch. Use the real projection so
+            // interrupted reservations are reconciled before the report.
+            let journal = Arc::new(Sequencer::open(&dir, namespace)?);
+            let catalog = mjolnir_blob_managed::host::open_catalog(
+                storage.state_dir(),
+                journal,
+                var("MANAGED_NAMESPACE_BYTES")?.parse()?,
+            )?;
+            let count = catalog.reconcile()?.commits;
+            for index in 1..=count {
+                use mjolnir_blob_publication::AnySigned;
+                let item = match catalog.audit_record(index)? {
+                    AnySigned::Release(r) => {
+                        serde_json::json!({"kind":"release","index":index,"signer":r.signer().to_string(),"id":r.id().to_string(),"name":r.record().name.as_str(),"build":r.record().build,"commit":r.record().commit.as_ref().map(ToString::to_string),"envelope":r.envelope()})
+                    }
+                    AnySigned::Withdrawal(w) => {
+                        serde_json::json!({"kind":"withdrawal","index":index,"release":w.record().release.to_string()})
+                    }
+                    _ => continue,
+                };
+                println!("{item}");
+            }
+            println!(
+                "{}",
+                serde_json::json!({"kind":"complete","commits":count,"namespace":namespace.to_string()})
+            );
         }
         "backup" => {
             let journal = Arc::new(Sequencer::open(&dir, namespace)?);

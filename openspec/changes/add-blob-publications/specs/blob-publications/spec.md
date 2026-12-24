@@ -3,8 +3,8 @@
 ### Requirement: Managed storage is isolated from guest storage
 
 Managed objects SHALL be held by a separate process with its own OS user, B2
-bucket, credentials, proof indexes, cache, cache budget and state, using the same
-object key layout. The service SHALL refuse to start if any of these overlaps guest
+bucket, credentials, proof indexes, cache, cache budget and state. The managed
+service SHALL resolve logical roots using the pinned versions in D5a. The service SHALL refuse to start if any of these overlaps guest
 storage or `btrfs_root`. The guest door SHALL be unable to open managed state, cache
 or credentials.
 
@@ -92,11 +92,11 @@ upload.
 - THEN the commit is refused as `no-receipt`
 - AND a guest-door PUT, HEAD or GET of the same root does not change that
 
-#### Scenario: Deduplicated upload by a second owner
+#### Scenario: Deduplicated upload by a second authorized publisher
 
 - GIVEN a root already stored for namespace A
-- WHEN namespace B uploads the complete bytes with a valid intent
-- THEN B receives a receipt of its own
+- WHEN another authorized publisher in A uploads the complete bytes with a valid intent
+- THEN that publisher receives a receipt of its own
 - AND the bucket gains no second object version
 - AND the status, headers and body fields match those for a new object
 
@@ -675,3 +675,27 @@ namespace and name. A release-bound request SHALL enforce its release independen
 - GIVEN releases A and B sharing one object
 - WHEN A is withdrawn before the next proof request bound to A
 - THEN the request fails without falling back to B
+
+### Requirement: Managed storage pins verified versions
+
+The host SHALL bind each logical root to one verified pair of physical
+versions through the sequencer. It SHALL never fall back to the current
+version, and SHALL reject unavailable or inconsistent mappings.
+
+#### Scenario: Lost completion response
+
+- GIVEN the object is stored but the index response was lost
+- WHEN the upload ends without verified versions
+- THEN no mapping or receipt is issued and an authenticated retry uses fresh keys
+
+#### Scenario: Conflicting readback
+
+- GIVEN a pinned object and proof index
+- WHEN a range returns a different version or storage denies access
+- THEN the request fails without replacing either version
+
+#### Scenario: Restart
+
+- GIVEN a verified mapping stored in the sequencer
+- WHEN the service restarts and an upload for the same root arrives
+- THEN it verifies both pinned versions again without a new PUT

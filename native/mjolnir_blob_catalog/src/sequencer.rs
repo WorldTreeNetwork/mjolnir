@@ -498,6 +498,13 @@ fn max_bytes(ns: NamespaceId, key: &str) -> Option<usize> {
         let index = index.len() == 20 && index.bytes().all(|b| b.is_ascii_digit());
         return index.then_some(MAX_MARKER_BYTES);
     }
+    if let Some(name) = key.strip_prefix(&format!("{}storage-v1/", root(ns))) {
+        return name
+            .parse::<BlobRoot>()
+            .ok()
+            .filter(|id| id.to_string() == name)
+            .map(|_| 4096);
+    }
     let name = key.strip_prefix(&format!("{}envelopes/", root(ns)))?;
     let canonical = name
         .parse::<BlobRoot>()

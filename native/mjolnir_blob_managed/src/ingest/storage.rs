@@ -8,11 +8,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use aws_sdk_s3::{
-    config::{retry::RetryConfig, RequestChecksumCalculation},
-    primitives::{ByteStream, Length},
-    Client,
-};
 use bao_tree::{io::sync::outboard_post_order, BaoTree, BlockSize};
 use futures_util::StreamExt;
 use mjolnir_blob_door::{
@@ -22,7 +17,7 @@ use mjolnir_blob_door::{
 use mjolnir_blob_publication::{BlobRoot, Sha256Digest};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
-use tokio_util::{io::ReaderStream, sync::CancellationToken};
+use tokio_util::sync::CancellationToken;
 
 use super::{index_bytes, IngestError, Reservation};
 
@@ -36,86 +31,28 @@ pub trait ManagedWriter: Send + Sync {
         -> Result<(), IngestError>;
 }
 
-/// Uses the explicit, bucket-scoped client created by ManagedStorage.
-pub struct B2Writer {
-    client: Client,
-    bucket: String,
-}
-
-impl B2Writer {
-    pub(crate) fn new(client: Client, bucket: String) -> Self {
-        Self { client, bucket }
-    }
-}
-
 #[async_trait]
-impl ManagedWriter for B2Writer {
-    async fn read(&self, key: &str) -> Result<Option<(u64, BlobStream)>, IngestError> {
-        let output = match self
-            .client
-            .get_object()
-            .bucket(&self.bucket)
-            .key(key)
-            .send()
-            .await
-        {
-            Ok(output) => output,
-            Err(error) if error.as_service_error().is_some_and(|e| e.is_no_such_key()) => {
-                return Ok(None);
-            }
-            Err(_) => return Err(IngestError::Unavailable),
-        };
-        let length = output
-            .content_length()
-            .and_then(|n| u64::try_from(n).ok())
-            .ok_or(IngestError::Durable)?;
-        let stream = ReaderStream::with_capacity(output.body.into_async_read(), 64 * 1024);
-        Ok(Some((length, Box::pin(stream))))
-    }
-
-    async fn write(
+pub trait DurableWriter: Send + Sync {
+    async fn persist(
         &self,
-        key: &str,
-        file: tokio::fs::File,
+        root: BlobRoot,
         length: u64,
+        sha256: Sha256Digest,
+        data: &File,
+        index: &File,
+    ) -> Result<(), IngestError>;
+}
+#[async_trait]
+impl<W: ManagedWriter> DurableWriter for W {
+    async fn persist(
+        &self,
+        root: BlobRoot,
+        length: u64,
+        sha256: Sha256Digest,
+        data: &File,
+        index: &File,
     ) -> Result<(), IngestError> {
-        if length > mjolnir_blob_door::s3::MULTIPART_THRESHOLD {
-            return mjolnir_blob_door::s3::S3Canonical::put_spooled_multipart(
-                self.client.clone(),
-                self.bucket.clone(),
-                key,
-                file,
-                length,
-            )
-            .await
-            .map_err(|_| IngestError::Unavailable);
-        }
-        let body = ByteStream::read_from()
-            .file(file)
-            .length(Length::Exact(length))
-            .buffer_size(64 * 1024)
-            .build()
-            .await
-            .map_err(|_| IngestError::Unavailable)?;
-        self.client
-            .put_object()
-            .if_none_match("*")
-            .bucket(&self.bucket)
-            .key(key)
-            .content_length(i64::try_from(length).map_err(|_| IngestError::TooLarge)?)
-            .body(body)
-            .customize()
-            // A lost PUT response is ambiguous on a versioned bucket. The
-            // next authenticated request reads before trying another write.
-            .config_override(
-                aws_sdk_s3::Config::builder()
-                    .retry_config(RetryConfig::disabled())
-                    .request_checksum_calculation(RequestChecksumCalculation::WhenRequired),
-            )
-            .send()
-            .await
-            .map_err(|_| IngestError::Unavailable)?;
-        Ok(())
+        verify_durable(self, root, length, sha256, data, index).await
     }
 }
 

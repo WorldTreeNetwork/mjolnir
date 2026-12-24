@@ -105,29 +105,20 @@ impl ManagedStorage {
         let aliases = EdgeboxAliases::new(ns, "edgebox-image".parse()?, settings.origin)
             .ok_or("invalid public origin")?;
         let journal = Arc::new(Sequencer::open(&state.join("sequencer"), ns)?);
-        let catalog = Arc::new(Catalog::open(Config {
-            state_dir: state.join("projection"),
-            namespace: ns,
-            policy: Policy::default(),
-            history_policy: Policy::default(),
-            limits: mjolnir_blob_catalog::Limits::with_bytes(settings.namespace_bytes),
-            store: journal.clone(),
-            clock: Arc::new(|| {
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(u64::MAX, |v| v.as_secs())
-            }),
-            on_step: None,
-        })?);
+        let catalog = open_catalog(state, journal.clone(), settings.namespace_bytes)?;
         catalog.reconcile()?;
         let lookup = Arc::new(PublicationCatalog::new([catalog])?);
-        let read =
-            mjolnir_blob_public_read::router(lookup.clone(), self.ranges.clone(), Some(aliases));
+        let store = Arc::new(ingest::VersionStore::new(
+            self.client.clone(),
+            self.config.bucket.clone(),
+            journal.clone(),
+        ));
+        let read = mjolnir_blob_public_read::router(lookup.clone(), store.clone(), Some(aliases));
         let ingest = ingest::router(Arc::new(Ingest::new(
             settings.audience,
             spool,
             settings.limits,
-            self.writer(),
+            store,
             lookup,
         )?));
         Ok(Host {
@@ -179,4 +170,29 @@ impl Host {
             ()=shutdown=>{stop.cancel(); tokio::time::timeout(Duration::from_secs(30),both).await??; Ok(())}
         }
     }
+}
+
+/// Open without serving. Caller must reconcile before use.
+pub fn open_catalog(
+    state: &Path,
+    journal: Arc<Sequencer>,
+    quota: u64,
+) -> Result<Arc<Catalog>, Error> {
+    if quota == 0 {
+        return Err("invalid namespace quota".into());
+    }
+    Ok(Arc::new(Catalog::open(Config {
+        state_dir: state.join("projection"),
+        namespace: journal.namespace(),
+        policy: Policy::default(),
+        history_policy: Policy::default(),
+        limits: mjolnir_blob_catalog::Limits::with_bytes(quota),
+        store: journal.clone(),
+        clock: Arc::new(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(u64::MAX, |v| v.as_secs())
+        }),
+        on_step: None,
+    })?))
 }

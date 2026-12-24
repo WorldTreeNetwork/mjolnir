@@ -720,6 +720,20 @@ impl Catalog {
         }
     }
 
+    /// Offline incident inventory only. Includes expired and withdrawn records.
+    /// Never treat this as serving permission. Walk through Reconciled::commits.
+    pub fn audit_record(&self, index: u64) -> Result<AnySigned, Error> {
+        let _turn = self.take_turn()?;
+        {
+            let inner = self.inner()?;
+            inner.ready()?;
+            if index == 0 || index > db::tip(&inner.conn)?.index {
+                return Err(Error::Config("index outside reconciled history"));
+            }
+        }
+        self.load_commit(index).map(|(_, _, record)| record)
+    }
+
     fn load_commit(&self, index: u64) -> Result<(Marker, Vec<u8>, AnySigned), Error> {
         let bytes = self
             .fetch(&commit_key(self.namespace, index), MAX_MARKER_BYTES)?
