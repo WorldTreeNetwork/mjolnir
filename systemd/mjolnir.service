@@ -47,7 +47,8 @@ DeviceAllow=/dev/kvm rw
 DeviceAllow=/dev/net/tun rw
 
 # --- Resource limits ---
-RuntimeDirectory=mjolnir
+# mjolnir-call holds only the call ingress socket (docs/runbooks/call-page-rollout.md).
+RuntimeDirectory=mjolnir mjolnir-call
 RuntimeDirectoryMode=0750
 LimitNOFILE=65536
 
