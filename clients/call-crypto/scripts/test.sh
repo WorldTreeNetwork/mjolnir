@@ -34,6 +34,8 @@ step() {
 step pinned-deps '' scripts/pinned-deps.sh verify
 [ "$(cat "$RAW_DIR/pinned-deps.rc")" = 0 ] || { echo "pinned inputs unverified; stopping" >&2; exit 1; }
 step events '^ℹ (tests|pass|fail)' node --test browser/events.test.mjs
+# C3 R1 harness: its predicates, and its driver against a model browser (no real browser).
+step r1-harness '^ℹ (tests|pass|fail)' node --test browser/r1-checks.test.mjs browser/r1-exec.test.mjs
 step lifecycle '^Ran|^OK|^FAILED' python3 browser/lifecycle.test.py
 echo "# node $(node -v)"
 step node '^ℹ (tests|pass|fail)' node --test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts writable-signal.test.ts call/call.test.ts call/session.test.ts page/ports.test.ts

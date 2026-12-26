@@ -71,19 +71,27 @@ if [ "$mode" = build ]; then
     echo "gateway_tree=$tree"
     echo "cargo_lock=$lock"
     echo "gateway_ingress_tests_blob=$(git -C "$REPO" rev-parse "$REV:$SPIKE")"
+    echo "rustc=$(rustc -V)"
+    echo "cargo=$(cargo -V)"
     echo "release_binary_sha256=$(sha "$OUT/mjolnir-gateway")"
+    # Cargo names each executable by its full path. Where it puts them depends on the cargo version
+    # (deps/ or a build directory), and the library target is spelt mjolnir_gateway.
     python3 -I -c '
 import json, sys
 for line in open(sys.argv[1]):
     m = json.loads(line)
-    if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "mjolnir-gateway":
-        print("test_binary", m["target"]["kind"][0], m["executable"].rsplit("/", 1)[-1])
-' "$OUT/test-artifacts.json" | while read -r _ kind name; do
-      echo "test_binary_${kind}_sha256=$(sha "$OUT/target/debug/deps/$name") ($name)"
+    if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"].replace("-", "_") == "mjolnir_gateway":
+        print("test" if m["profile"]["test"] else "plain", m["target"]["kind"][0], m["executable"])
+' "$OUT/test-artifacts.json" | while read -r profile kind exe; do
+      echo "${profile}_binary_${kind}_sha256=$(sha "$exe") ($(basename "$exe"))"
     done
     grep -E '^(build|test --no-run|lib unix_|bin gateway_ingress) rc=' "$OUT/build.log"
   } > "$OUT/receipt.txt"
   cat "$OUT/receipt.txt"
+  # Both test binaries whose results this receipt reports, each with a real digest.
+  for kind in lib bin; do
+    grep -qE "^test_binary_${kind}_sha256=[0-9a-f]{64} " "$OUT/receipt.txt" || { echo "INCOMPLETE RECEIPT: no $kind test binary digest"; exit 1; }
+  done
   grep -q '^bin gateway_ingress rc=0$' "$OUT/build.log" && grep -q '^lib unix_ rc=0$' "$OUT/build.log"
   exit $?
 fi
@@ -154,4 +162,5 @@ timeout -k 15 900 unshare --mount --net --propagation private bash -euc '
 rc=${PIPESTATUS[0]}
 set -e
 echo "rc=$rc" | tee -a "$OUT/r3-run.log"
+cp "$OUT/r3-run.log" "$OUT/r3-run.txt" # the same sanitized log under a name Git tracks
 exit "$rc"

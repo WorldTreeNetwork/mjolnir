@@ -21,6 +21,22 @@
 #   Browsers never run as root. No account, service, firewall, DNS or certificate store on the
 #   host is touched: trust lives in disposable profiles inside the private tree.
 #
+# Mode, R1_MODE:
+#   acceptance (default) needs both browsers and every required cell of the coverage matrix
+#              (clients/call-crypto/browser/r1-checks.mjs). R1_BROWSERS naming a subset ends in
+#              INCOMPLETE and rc=4 (rc=1 with failures).
+#   diagnostic tolerates unmet cells and a flagged relay connection. It never prints a gate result.
+#   The last lines are the verdict, which always names the OPEN cells: those are not passes.
+#
+# R1_NO_AUDIO_CASE=1 (default in diagnostic mode) also records what Firefox does with no reachable
+#   audio server, in r1-firefox-no-audio.json. An observation: it is not part of any verdict.
+#
+# R1_HARNESS_RECEIPT names the receipt of scripts/c3/build-r1-relay-harness.sh. It must name the
+#   harness bytes in use, and is copied to OUT. Without it the relay bytes are bound to no source.
+#
+# Tracked evidence: r1-run.txt, r1-hold.txt and r1-relay.txt are the sanitized logs under names Git
+#   does not ignore (*.log is ignored); r1-receipt.txt has browser hashes and applied deadlines.
+#
 # Audio output: Firefox keeps every AudioContext suspended when it reaches no audio server, so no
 #   AudioWorkletNode is ever built. The run starts a private PipeWire (with wireplumber and
 #   pipewire-pulse) as the invoking user in its own XDG_RUNTIME_DIR inside the private tree. Its
@@ -35,7 +51,7 @@
 #   public  R1_RELAY_CERT (full chain), R1_RELAY_KEY and R1_RELAY_HOST name a pair issued by a
 #           public CA. Nothing is imported for the relay; the name is mapped to 127.0.0.1. The
 #           key is copied into the private tree (0640 root:<run gid>) and removed with it.
-# Every stage has a deadline. Logs are sanitized (<repo>, <tmp>, <home>) and end in rc=.
+# Every stage has a deadline. Logs are sanitized (<repo>, <tmp>, <home>, tokens) and end in rc=.
 set -euo pipefail
 
 HARNESS_SHA="${R1_EXPECT_HARNESS_SHA256:-a13cb7141a36a4e9d710bf34bb39a7b131fd958702225bf812fb36de937c9d15}"
@@ -48,11 +64,16 @@ WORK=""
 USER_HOME="${R1_USER_HOME:-$(getent passwd "${SUDO_UID:-0}" | cut -d: -f6)}"
 
 sanitize() {
-  local s=(-e "s#${REPO}#<repo>#g" -e "s#${USER_HOME:-/nonexistent}#<home>#g")
+  local s=(-e "s#${REPO}#<repo>#g" -e "s#${USER_HOME:-/nonexistent}#<home>#g"
+    -e 's/eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*/[TOKEN]/g'
+    -e 's/\([#&]k=\)[A-Za-z0-9_-]\{43\}/\1[KEY]/g')
   [ -n "$WORK" ] && s+=(-e "s#${WORK}#<tmp>#g")
   sed "${s[@]}"
 }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
+# One hash over every file of an installation: the launcher alone does not identify a browser.
+tree_sha() { (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
+is_elf() { [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; }
 
 [ "$(uname -s)" = Linux ] || { echo "R1 run needs Linux"; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "R1 run needs root (namespaces + setpriv)"; exit 2; }
@@ -66,6 +87,20 @@ STAGE="${R1_STAGE:?R1_STAGE (staged page dir) required}"
 HARNESS="${R1_HARNESS:?R1_HARNESS (C2 harness binary) required}"
 PW="${R1_PW:?R1_PW (dir with node_modules/playwright) required}"
 BROWSERS="${R1_BROWSERS:-chromium firefox}"
+for b in $BROWSERS; do case "$b" in chromium | firefox) ;; *) echo "unknown browser $b"; exit 2 ;; esac; done
+MODE="${R1_MODE:-acceptance}"
+case "$MODE" in
+  acceptance) NO_AUDIO_CASE="${R1_NO_AUDIO_CASE:-0}" ;;
+  diagnostic) NO_AUDIO_CASE="${R1_NO_AUDIO_CASE:-1}" ;;
+  *) echo "unknown R1_MODE $MODE"; exit 2 ;;
+esac
+# Applied deadlines. The packet's R3 values, which §3.1 asks the hold to share, are 300 s per gateway
+# and 900 s per run; two browsers with every negative do not fit in them. The hold must outlast both
+# browsers and the observation, the gateway the hold, and the namespace everything.
+BROWSER_S=1800 OBSERVE_S=300
+HOLD_S=$((2 * BROWSER_S + OBSERVE_S + 300))
+GATEWAY_S=$((HOLD_S + 300))
+RUN_S=$((GATEWAY_S + 900))
 # A real node binary: a version-manager shim may try to download inside the offline namespace.
 NODE="${R1_NODE:-$(command -v node)}"
 AUDIO="${R1_AUDIO:-null-sink}"
@@ -98,9 +133,28 @@ ACCEPTED_HARNESS=a13cb7141a36a4e9d710bf34bb39a7b131fd958702225bf812fb36de937c9d1
 if [ "$RELAY_KIND" != leaf ] && [ "$HARNESS_SHA" = "$ACCEPTED_HARNESS" ]; then
   echo "REFUSED: the accepted C2 harness always mints its own leaf; R1_RELAY_KIND=$RELAY_KIND needs the patched one"; exit 3
 fi
+HARNESS_RECEIPT="${R1_HARNESS_RECEIPT:-}"
+if [ -n "$HARNESS_RECEIPT" ]; then
+  [ "$(sed -n 's/^output_sha256=//p' "$HARNESS_RECEIPT")" = "$HARNESS_SHA" ] || { echo "REFUSED: $HARNESS_RECEIPT is not the receipt of this harness"; exit 3; }
+fi
 python3 -I "$REPO/clients/call-crypto/scripts/check-page.py" "$STAGE" --require --repo "$REPO" > /dev/null \
   || { echo "REFUSED: staged page fails check-page"; exit 3; }
 [ -f "$PW/node_modules/playwright/package.json" ] || { echo "no playwright under $PW"; exit 2; }
+# The browsers this run will start. A wrapper script (Arch's /usr/bin/chromium) is hashed together
+# with the installation it starts.
+CHROMIUM="$(readlink -f "${CHROMIUM_BIN:-/usr/bin/chromium}" || true)"
+CHROMIUM_DIR="${R1_CHROMIUM_DIR:-/usr/lib/chromium}"
+FIREFOX=""
+case " $BROWSERS " in *" chromium "*)
+  [ -x "$CHROMIUM" ] || { echo "no chromium at ${CHROMIUM_BIN:-/usr/bin/chromium}"; exit 2; }
+  if is_elf "$CHROMIUM"; then CHROMIUM_DIR="$(dirname "$CHROMIUM")"; fi
+  [ -x "$CHROMIUM_DIR/chromium" ] || [ -x "$CHROMIUM_DIR/chrome" ] || { echo "REFUSED: no chromium binary in $CHROMIUM_DIR to hash; set R1_CHROMIUM_DIR"; exit 3; } ;;
+esac
+if [ "$NO_AUDIO_CASE" = 1 ] || [ "$BROWSERS" != "${BROWSERS/firefox/}" ]; then
+  FIREFOX="$(setpriv --reuid="$RUN_UID" --regid="$RUN_GID" --init-groups -- env PLAYWRIGHT_BROWSERS_PATH="$PW/browsers" \
+    "$NODE" --input-type=module -e 'const p = await import(process.argv[1]); process.stdout.write(p.firefox.executablePath());' "$PW/node_modules/playwright/index.mjs")"
+  [ -x "$FIREFOX" ] || { echo "REFUSED: Playwright's firefox is not installed at ${FIREFOX:-<unknown>}"; exit 3; }
+fi
 for b in native/target/debug/mjolnir-b3 native/target/debug/mjolnir-biscuit; do
   [ -x "$REPO/$b" ] || { echo "prebuild $b as the normal user first (test_helper would build it as root)"; exit 2; }
 done
@@ -161,9 +215,18 @@ case "$RELAY_KIND" in
 esac
 if [ -f "$WORK/tls/relay-key.pem" ]; then chgrp "$RUN_GID" "$WORK/tls/relay-key.pem"; chmod 0640 "$WORK/tls/relay-key.pem"; fi
 
+# No result of an earlier run may stand in for one this run does not write.
+rm -f "$OUT"/r1-{chromium,firefox,firefox-no-audio}.json "$OUT"/r1-{run,hold,relay}.{log,txt} "$OUT/r1-harness-receipt.txt" "$OUT/r1-receipt.txt"
 {
+  echo "mode=$MODE browsers=$BROWSERS no_audio_case=$NO_AUDIO_CASE"
   echo "gateway_sha256=$want"
   echo "harness_sha256=$HARNESS_SHA$([ "$HARNESS_SHA" = "$ACCEPTED_HARNESS" ] && echo " (accepted C2 bytes)" || echo " (PATCHED: serves a given TLS pair; not the accepted C2 bytes)")"
+  if [ -n "$HARNESS_RECEIPT" ]; then
+    cp "$HARNESS_RECEIPT" "$OUT/r1-harness-receipt.txt"
+    echo "harness_receipt_sha256=$(sha "$HARNESS_RECEIPT") (r1-harness-receipt.txt)"
+  else
+    echo "harness_receipt=NONE (these relay bytes are bound to no source)"
+  fi
   echo "relay_kind=$RELAY_KIND relay_host=$RELAY_HOST"
   echo "audio_output=$AUDIO$([ "$AUDIO" = null-sink ] && echo " (private $(pipewire --version | sed -n 's/^Compiled with libpipewire //p'), null sink only)")"
   if [ -f "$WORK/tls/relay-cert.pem" ]; then
@@ -173,19 +236,33 @@ if [ -f "$WORK/tls/relay-key.pem" ]; then chgrp "$RUN_GID" "$WORK/tls/relay-key.
   echo "page_manifest_sha256=$(sha "$WORK/page/manifest.json")"
   echo "page_build=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["build_id"])' "$WORK/page/manifest.json")"
   echo "playwright=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$PW/node_modules/playwright/package.json")"
-  echo "chromium=$("${CHROMIUM_BIN:-/usr/bin/chromium}" --version 2> /dev/null || echo unknown)"
+  case " $BROWSERS " in *" chromium "*)
+    echo "chromium=$("$CHROMIUM" --version 2> /dev/null || echo unknown)"
+    echo "chromium_launcher_sha256=$(sha "$CHROMIUM") ($CHROMIUM)"
+    for f in "$CHROMIUM_DIR/chromium" "$CHROMIUM_DIR/chrome"; do if [ -f "$f" ]; then echo "chromium_binary_sha256=$(sha "$f") ($f)"; fi; done
+    echo "chromium_tree_sha256=$(tree_sha "$CHROMIUM_DIR") ($CHROMIUM_DIR)" ;;
+  esac
+  if [ -n "$FIREFOX" ]; then
+    echo "firefox_binary_sha256=$(sha "$FIREFOX") ($FIREFOX)"
+    echo "firefox_tree_sha256=$(tree_sha "$(dirname "$FIREFOX")") (libxul and all; $(basename "$(dirname "$(dirname "$FIREFOX")")"))"
+  fi
+  echo "deadline_gateway_s=$GATEWAY_S (DEVIATION: packet 300)"
+  echo "deadline_run_s=$RUN_S (DEVIATION: packet 900)"
+  echo "deadline_hold_s=$HOLD_S deadline_browser_s=$BROWSER_S (the packet states none)"
+  echo "deadline_gateway_ready_s=30 deadline_gateway_stop_s=10 deadline_wire_read_s=5 (as the packet)"
   echo "node=$("$NODE" --version) ($NODE)"
   echo "kernel=$(uname -r)"
   echo "source=$(git -C "$REPO" rev-parse HEAD 2> /dev/null || echo unknown) dirty=$(git -C "$REPO" status --porcelain 2> /dev/null | wc -l)"
-} > "$OUT/r1-receipt.txt"
+} | sanitize > "$OUT/r1-receipt.txt"
 
 export R3_GATEWAY_BIN="$WORK/bin/mjolnir-gateway" R3_WORK="$WORK/cases" \
   R3_CERT="$WORK/tls/cert.pem" R3_KEY="$WORK/tls/key.pem" R3_CA="$WORK/tls/ca.pem" \
   R3_TLS_PORT=18443 R3_PLAIN_PORT=18080 R3_PAGE_DIR="$WORK/page" \
   R3_GATEWAY_PREFIX="$(command -v setpriv) --reuid=$GW_UID --regid=$GW_GID --clear-groups --" \
   R3_GW_UID="$GW_UID" R3_SOCKET_GID="$GW_GID" MIX_BUILD_ROOT="$WORK/_build" MIX_ENV=test \
-  R1_HOLD_DIR="$WORK/hold" R1_HOLD_MS=2700000 R1_GATEWAY_LIMIT_S=3000 \
-  HOME="$WORK/home" REPO WORK RUN_UID RUN_GID BROWSERS PW NODE RELAY_KIND RELAY_HOST AUDIO
+  R1_HOLD_DIR="$WORK/hold" R1_HOLD_MS=$((HOLD_S * 1000)) R1_GATEWAY_LIMIT_S="$GATEWAY_S" \
+  HOME="$WORK/home" REPO WORK RUN_UID RUN_GID BROWSERS PW NODE RELAY_KIND RELAY_HOST AUDIO \
+  MODE NO_AUDIO_CASE BROWSER_S OBSERVE_S
 
 cat > "$WORK/inner.sh" << 'INNER'
 set -euo pipefail
@@ -267,19 +344,46 @@ done
 origin="$(cat "$WORK/hold/ready")"
 echo "page held at $origin (real gateway TLS -> unix socket -> CallIngress; staged page)"
 
-rc=0
-for b in $BROWSERS; do
-  echo "== $b =="
-  brc=0
-  asuser "${xdg[@]}" R1_AUDIO="$AUDIO" PLAYWRIGHT_BROWSERS_PATH="$PW/browsers" R1_BROWSER="$b" R1_ORIGIN="$origin" \
+# The executables that really ran: every browser process of this network namespace, by /proc/exe.
+self_net="$(readlink /proc/self/ns/net)"
+watch_exes() {
+  while sleep 2; do
+    for p in /proc/[0-9]*; do
+      [ "$(readlink "$p/ns/net" 2> /dev/null)" = "$self_net" ] || continue
+      readlink "$p/exe" 2> /dev/null || true
+    done | grep -Ei 'chrom|firefox' | sort -u >> "$WORK/exes.txt" || true
+  done
+}
+watch_exes &
+audio_pids+=($!)
+
+# drive BROWSER RESULT LIMIT_S [ENV=VALUE ...]
+drive() {
+  local b="$1" result="$2" limit="$3"
+  shift 3
+  asuser PLAYWRIGHT_BROWSERS_PATH="$PW/browsers" R1_BROWSER="$b" R1_ORIGIN="$origin" R1_MODE="$MODE" \
     R1_PAGE_CA="$R3_CA" R1_RELAY_DIR="$U/relay" R1_HARNESS="$WORK/bin/harness" R1_PW="$PW" \
-    R1_WORK="$U/profiles" R1_OUT="$U/r1-$b.json" R1_PAGE_CERT="$R3_CERT" R1_PAGE_KEY="$R3_KEY" \
+    R1_WORK="$U/profiles" R1_OUT="$U/$result" R1_PAGE_CERT="$R3_CERT" R1_PAGE_KEY="$R3_KEY" \
     R1_MANIFEST="$WORK/page/manifest.json" R1_RELAY_KIND="$RELAY_KIND" R1_RELAY_HOST="$RELAY_HOST" \
-    R1_RELAY_LEAF="$relay_leaf" R1_RELAY_CA="$WORK/tls/relay-ca.pem" \
-    timeout -k 15 1200 "$NODE" "$REPO/clients/call-crypto/browser/r1-exec.mjs" || brc=$?
+    R1_RELAY_LEAF="$relay_leaf" R1_RELAY_CA="$WORK/tls/relay-ca.pem" "$@" \
+    timeout -k 15 "$limit" "$NODE" "$REPO/clients/call-crypto/browser/r1-exec.mjs"
+}
+rc=0 # the stack and the drivers; the verdict reads failed cells from the results themselves
+for b in $BROWSERS; do
+  echo "== $b ($MODE) =="
+  brc=0
+  drive "$b" "r1-$b.json" "$BROWSER_S" "${xdg[@]}" R1_AUDIO="$AUDIO" || brc=$?
   echo "$b rc=$brc"
-  [ "$brc" = 0 ] || rc=1
+  case "$brc" in 0 | 1) ;; *) rc=1 ;; esac
 done
+if [ "$NO_AUDIO_CASE" = 1 ]; then
+  echo "== firefox with no reachable audio server (observation, never a gate cell) =="
+  asuser mkdir -p -m 0700 "$U/no-audio"
+  orc=0
+  drive firefox r1-firefox-no-audio.json "$OBSERVE_S" R1_CASE=no-audio R1_AUDIO=none \
+    XDG_RUNTIME_DIR="$U/no-audio" PULSE_SERVER="unix:$U/no-audio/none" PIPEWIRE_REMOTE=none || orc=$?
+  echo "no-audio observation rc=$orc (not counted)"
+fi
 
 touch "$WORK/hold/stop"
 hrc=0
@@ -291,18 +395,30 @@ grep -E "^\s+\* test|tests?, |Result:|\*\* \(" "$WORK/hold.log" || true
 kill -0 "$relay" 2> /dev/null || { echo "relay died during the run"; rc=1; }
 touch "$U/relay/stop"
 timeout 30 tail --pid="$relay" -f /dev/null || kill -KILL "$relay" 2> /dev/null || true
-exit "$rc"
+vrc=0
+asuser "$NODE" "$REPO/clients/call-crypto/browser/r1-verdict.mjs" "$MODE" "$BROWSERS" "$rc" "$U" || vrc=$?
+exit "$vrc"
 INNER
 
 set +e
-timeout -k 15 3300 unshare --mount --net --propagation private bash "$WORK/inner.sh" 2>&1 | sanitize | tee "$OUT/r1-run.log"
+timeout -k 15 "$RUN_S" unshare --mount --net --propagation private bash "$WORK/inner.sh" 2>&1 | sanitize | tee "$OUT/r1-run.log"
 rc=${PIPESTATUS[0]}
 set -e
 for f in "$WORK"/u/r1-*.json; do
   if [ -f "$f" ]; then sanitize < "$f" > "$OUT/$(basename "$f")"; fi
 done
 if [ -f "$WORK/hold.log" ]; then sanitize < "$WORK/hold.log" > "$OUT/r1-hold.log"; fi
-if [ -f "$WORK/u/relay.log" ]; then tail -200 "$WORK/u/relay.log" | sanitize > "$OUT/r1-relay.log"; fi
-if [ -n "${SUDO_UID:-}" ]; then chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$OUT"/r1-* 2> /dev/null || true; fi
+if [ -f "$WORK/u/relay.log" ]; then { echo "# last 200 of $(wc -l < "$WORK/u/relay.log") lines"; tail -200 "$WORK/u/relay.log"; } | sanitize > "$OUT/r1-relay.log"; fi
+{
+  if [ -s "$WORK/exes.txt" ]; then
+    sort -u "$WORK/exes.txt" | while read -r exe; do echo "observed_executable_sha256=$(sha "$exe" 2> /dev/null || echo unreadable) ($exe)"; done
+  else
+    echo "observed_executable=NONE (no browser process was seen in the namespace)"
+  fi
+} | sanitize >> "$OUT/r1-receipt.txt"
+grep -qE '^R1 (ACCEPTANCE RUN|DIAGNOSTIC)' "$OUT/r1-run.log" || echo "R1: NO VERDICT: the run ended before the browsers' results were judged" | tee -a "$OUT/r1-run.log"
 echo "rc=$rc" | tee -a "$OUT/r1-run.log"
+# The same sanitized logs under names Git tracks.
+for n in run hold relay; do if [ -f "$OUT/r1-$n.log" ]; then cp "$OUT/r1-$n.log" "$OUT/r1-$n.txt"; fi; done
+if [ -n "${SUDO_UID:-}" ]; then chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$OUT"/r1-* 2> /dev/null || true; fi
 exit "$rc"

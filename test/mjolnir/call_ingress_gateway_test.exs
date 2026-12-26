@@ -483,7 +483,8 @@ defmodule Mjolnir.CallIngressGatewayTest do
 
   if System.get_env("R1_HOLD_DIR") do
     @tag :gateway_hold
-    @tag timeout: 3_600_000
+    # Outlasts any R1_HOLD_MS the runner sets (4200 s now), so the hold's own deadline decides.
+    @tag timeout: 5_400_000
     test "R1 hold: real gateway TLS → CallIngress stays up until the stop file",
          %{shell: shell} = ctx do
       hold = env!("R1_HOLD_DIR")
