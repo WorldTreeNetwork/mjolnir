@@ -14,7 +14,7 @@
 import type { Broadcast as NetBroadcast, Track as NetTrack } from "@moq/net";
 import { Broadcast, type Generation } from "@moq/e2ee";
 
-export type RefusalCode = "busy" | "closed" | "cancelled" | "association" | "cap" | "fail_closed";
+export type RefusalCode = "busy" | "closed" | "cancelled" | "association" | "cap" | "fail_closed" | "start";
 export class ReadRefused extends Error {
   readonly code: RefusalCode;
   constructor(code: RefusalCode) {
@@ -163,6 +163,8 @@ export class OwnedTrack {
   #started = false;
   #floor = 0n;
   #cap: number;
+  #room: Promise<void> | undefined;
+  #freed: (() => void) | undefined;
   #parent: ProtectedReader;
   readonly live = new Set<OwnedGroup>();
 
@@ -182,6 +184,30 @@ export class OwnedTrack {
   /** Relay-supplied TRACK_INFO, compared only, never substituted. */
   info(): Promise<NetTrack.Info> {
     return this.#raw.info();
+  }
+
+  /** True once the first receive has passed the wait for SUBSCRIBE_START. */
+  get started(): boolean {
+    return this.#started;
+  }
+
+  /**
+   * Resolves once the pinned subscriber knows a group of this track: SUBSCRIBE_START named one or
+   * the feed delivered one. Nothing is read. A track with no group yet stays pending; a track that
+   * ends first resolves too, so check `closed` and `started` afterwards.
+   */
+  async arrived(): Promise<void> {
+    await this.#raw.largest();
+  }
+
+  /**
+   * Resolves once another group may be received: at once while fewer than the cap are live, else
+   * when a live group is released or the track closes. Groups not yet received stay buffered in
+   * the pinned subscriber, in key order.
+   */
+  room(): Promise<void> {
+    if (this.#closed || this.live.size < this.#cap) return Promise.resolve();
+    return (this.#room ??= new Promise((r) => (this.#freed = r)));
   }
 
   /**
@@ -262,11 +288,18 @@ export class OwnedTrack {
     this.#t.close();
     this.#raw.close();
     this.#parent.release(this);
+    this.#open();
   }
 
   /** @internal to this module */
   release(g: OwnedGroup): void {
     this.live.delete(g);
+    this.#open();
+  }
+
+  #open(): void {
+    this.#freed?.();
+    this.#room = this.#freed = undefined;
   }
 }
 

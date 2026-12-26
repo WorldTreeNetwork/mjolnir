@@ -286,6 +286,32 @@ test("P10 live-group cap and concurrent recvGroup are refused without dropping g
   r.close();
 });
 
+test("P10b room(): open below the live-group cap, pending at it, opened by a released group and by close", async () => {
+  const s = await fixture([2000, 4000, 6000]);
+  const r = new ProtectedReader(s.net.consume(), s.consuming, 2);
+  const t = await r.open("video", SUB);
+  const state = (p: Promise<void>) => Promise.race([p.then(() => "open"), new Promise((res) => setTimeout(() => res("pending"), 20))]);
+  assert.equal(await state(t.room()), "open");
+  const x = (await t.recvGroup())!;
+  assert.equal(await state(t.room()), "open");
+  const y = (await t.recvGroup())!;
+  const full = t.room();
+  assert.equal(t.room(), full, "one wait, however often it is asked");
+  assert.equal(await state(full), "pending");
+  x.close();
+  assert.equal(await state(full), "open");
+  // The third group was never dropped: it is received once there is room.
+  const z = (await t.recvGroup())!;
+  assert.equal(z.start, 6000n);
+  const again = t.room();
+  assert.equal(await state(again), "pending");
+  t.close();
+  assert.equal(await state(again), "open", "close ends the wait");
+  assert.equal(await state(t.room()), "open");
+  assert.ok(y.closed && z.closed);
+  r.close();
+});
+
 test("P11 same consuming generation across close and resubscribe; old handles stay dead", async () => {
   const s = await fixture();
   const r1 = new ProtectedReader(s.net.consume(), s.consuming);

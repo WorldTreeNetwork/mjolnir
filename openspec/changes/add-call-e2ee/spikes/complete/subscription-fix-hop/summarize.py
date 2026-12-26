@@ -9,7 +9,7 @@ for path in sorted(glob.glob(os.path.join(d, "*.jsonl"))):
     label = os.path.basename(path)[:-6]
     ok = [r for r in rows if "error" not in r]
     print(f"\n## {label}: {len(rows)} joins, {len(rows) - len(ok)} errored, browser {sorted({r.get('browserVersion') for r in ok})}")
-    print("| # | reader sent | relay received | relay opened | publisher received | catalog | video | audio | manifest | group before START (fixed build only) | oldest group delivered c/v/a | hold |")
+    print("| # | reader sent | relay received | relay opened | publisher received | catalog | video | audio | manifest | group callback before start() callback (fixed build only) | oldest group delivered c/v/a | hold |")
     print("|---|---|---|---|---|---|---|---|---|---|---|---|")
     walked = 0
     for r in rows:
@@ -28,7 +28,7 @@ for path in sorted(glob.glob(os.path.join(d, "*.jsonl"))):
     print(f"joins with at least one FETCH: {walked} of {len(ok)}; total FETCH sent by the reader: {sum(sent)}; relay received {sum(r['relay']['received'] for r in ok)}, opened {sum(r['relay']['opened'] for r in ok)}; publisher received {sum(sum(r['publisherReceived'].values()) for r in ok)}")
     if ok and ok[0]["variant"] == "after":
         n = sum(1 for r in ok if any(g.get("groupFirst") for g in r.get("gated", [])))
-        print(f"joins where at least one subscription's first group reached the reader before its START was processed: {n} of {len(ok)}")
+        print(f"joins where, on at least one subscription, runGroup was entered for the first group before the start() promise resolved (observed callback order, whole ms, equal times count as no): {n} of {len(ok)}")
     errs = [e for r in ok for e in r.get("errors", [])]
     refused = {}
     for r in ok:

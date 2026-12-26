@@ -27,17 +27,29 @@ A join: start the relay, open the publisher, wait for two groups, open the reade
 - **Reader sent:** `Fetch.prototype.encode` in the reader page, one per FETCH stream.
 - **Relay received / opened:** lines `lite::publisher: fetch started` and `lite::subscriber: fetch started` in the relay log.
 - **Publisher received:** `Publisher.prototype.runFetch` in the publisher page.
-- **Group before START** (after build only): the fixed bridge calls `Track.Subscriber.start()`. A wrap records when it resolves. A wrap of the reader's `runGroup` records when the first group of that subscription was handled. "Yes" when the group came first. The unchanged bridge never calls `start()`, so there the walk itself is the sign.
-- **held:** every `SUBSCRIBE_START` is kept back in the reader page after it is decoded, until a group of its subscription has arrived. The release is that arrival, never a delay.
+- **Group callback before `start()` callback** (after build only; the summary's column of that name): the fixed bridge calls `Track.Subscriber.start()`. A wrap records when its promise resolves. A wrap of the reader's `runGroup` records when it was entered for the first group of that subscription. Both times are `performance.now()` rounded to whole milliseconds. "Yes" when the `runGroup` time is the smaller one; equal times count as "no". This is an observed order of two callbacks. It is not the order in which the library processed the group and `SUBSCRIBE_START`: `runGroup` can be entered before the subscription's TRACK_INFO is processed and before the group is registered, and in `results/natural-brave-after.jsonl` line 6 video's `runGroup` was entered at 73 ms while `start()` was first called at 74 ms. The unchanged bridge never calls `start()`, so there the walk itself is the sign.
+- **held:** every `SUBSCRIBE_START` is kept back in the reader page after it is decoded. The hold is released in two steps: once a group of the first subscription has arrived, and again once a group of each of the four has arrived. Each step then waits a fixed 40 ms before it releases (`hop.ts:210` and `hop.ts:215`, the two `await sleep(40)`), so a release is an arrival plus 40 ms, twice in a join.
 
 ## Files
 
 - `hop.ts`, `drive.mjs`, `batch.sh`, `summarize.py`: the page, the driver, the run list and the table maker. `drive.mjs` expects, beside its own directory, `before/www` and `after/www` (the two bundles) and `target/debug/harness`. `PW` names a `playwright-core` directory.
-- `results/*.jsonl`: one line per join, all 62 joins that were counted (40 natural, 12 held, 10 quiet). Nine earlier trial joins, made while the page and driver were being written, are not kept. No token is in them.
+- `results/*.jsonl`: one line per join. 62 joins of the first run (40 natural, 12 held, 10 quiet); nine earlier trial joins, made while the page and driver were being written, are not kept. 16 joins of the repair run (`repair-*`, below); one trial join before them is not kept. No token is in them.
 - `results/summary.md`: `summarize.py` over those files.
 
 The two `quiet2` runs were made after the others with a rebuilt page (one more publisher plan). The reader code is the same.
 
+## Repair run
+
+After the review, the repaired reader (room under the reader cap, quiet rule, START deadline; design note §2.3 to §2.5) was run the same way on the same day: 5 natural joins and 3 held joins in each of Brave and Firefox, alternating, files `results/repair-natural-*.jsonl` and `results/repair-held-*.jsonl`. Differences from the table above:
+
+| Item | Value |
+|---|---|
+| Mjolnir revision | `f975da28` plus the working tree of the repair |
+| Page | `hop.ts` bundled against the working-tree `bridge.ts` and `owned-reader.ts`; bundle sha256 `94d1eaf3d5af2fc715d0b4bcf0fb7549b49bd8b992bfa63209e8ac4db1c3fe69`. In these files `variant` is `after`, which here means the repaired build |
+| Binary | An existing `harness`, not rebuilt: 127 270 856 bytes, sha256 `f89697ddb89d54a8685684cf5bd059e0d1f9c7c59f286d9eba6a399ec2c7eda6`, the hash recorded in `c4-sm-prep.md`. That build was made offline, with the caveat stated there |
+
+All 16 joins: 0 FETCHes at the reader, the relay (both hops) and the publisher; no page error; every track's mark at the last group written. The 6 s observation is shorter than the repair's two 10 s timers, so these joins do not exercise the quiet rule or the START deadline. They show that a join through the relay is unchanged by the repair.
+
 ## Not done
 
-No fault was injected, so no lost group. No instrumented relay: request totals only, as §3 of `c4-sm-prep.md` allows with the stock log. Safari was not tried. This is not slice S-M and no S-M cell is scored by it.
+No fault was injected, so no lost group, no delayed first frame, no backlog behind a late START and no missing START. No instrumented relay: request totals only, as §3 of `c4-sm-prep.md` allows with the stock log. Safari was not tried. This is not slice S-M and no S-M cell is scored by it.

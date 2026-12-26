@@ -77,6 +77,19 @@ export const BRIDGE_LIMITS = Object.freeze({
   manifestInFlight: 1,
   /** Rounds of settling owned tasks on retire/close before reporting a leak. */
   settleRounds: 64,
+  /**
+   * Quiet rule: a media name with no delivered frame for this long reads nothing below its mark
+   * (its read floor rises from `mark - window` to the mark). It must stay below 30 s, the least
+   * time the pinned reader lets pass before it asks a fill for a gap between two groups it
+   * received (its cache's idle window, and the grace a 30 s max age gives the live feed).
+   */
+  quietFloorMs: 10_000,
+  /**
+   * A subscription that has a group and still no SUBSCRIBE_START after this long is failed and
+   * replaced through C1. `windowMs / resubscribesPerTrack`, so that this failure, repeated, never
+   * spends the name's resubscription budget by itself.
+   */
+  startWaitMs: LIMITS.windowMs / LIMITS.resubscribesPerTrack,
 });
 
 export type BridgeEvent =
@@ -506,6 +519,8 @@ type Media = {
   handle: TrackHandle;
   track: OwnedTrack | undefined;
   parked: boolean;
+  /** Policy clock at the newest delivered frame of this name (at admission before any). */
+  delivered: number;
 };
 type Session = {
   sub: Subscription;
@@ -902,7 +917,7 @@ export class DecryptBridge {
       // Admitted: only now allocate metadata and the mirror track.
       this.#updateMeta(es, name, meta);
       this.#mirror(es, name);
-      const media: Media = { handle: r, track: undefined, parked: false };
+      const media: Media = { handle: r, track: undefined, parked: false, delivered: this.#now() };
       session.media.set(name, media);
       this.#tasks.spawn(this.#runTrack(session, name, media));
     }
@@ -1031,9 +1046,33 @@ export class DecryptBridge {
     }
     if (session.ended || !h.current || m.parked || m.handle !== h) return track.close();
     m.track = track;
+    const current = () => !session.ended && h.current && m.track === track && !track.closed;
     // A resubscription keeps the mark: C1 refuses every group below its window, so none is read.
     const mark = h.mark;
     if (mark) track.floor(mark.group - h.window);
+    // The quiet rule, checked when it falls due for as long as this subscription is current.
+    const quiet = () => {
+      if (!current()) return;
+      const left = this.#quietFloor(m, track);
+      this.#later(session, quiet, left > 0 ? left + 1 : BRIDGE_LIMITS.quietFloorMs);
+    };
+    quiet();
+    // Nothing is read before SUBSCRIBE_START (OwnedTrack.recvGroup). A relay that sends a group
+    // and no START would hold this name silent for good: once a group is known, START gets
+    // `startWaitMs`, then the subscription fails like any other and C1 decides its replacement.
+    // A track with no group yet is not timed: its START may rightly wait for a first group.
+    this.#tasks.spawn(
+      track.arrived().then(() => {
+        if (!current() || track.started) return;
+        this.#later(
+          session,
+          () => {
+            if (current() && !track.started) this.#trackFailed(session, h, name, new ReadRefused("start"));
+          },
+          BRIDGE_LIMITS.startWaitMs,
+        );
+      }),
+    );
     this.#tasks.spawn(
       track.info().then((i) => {
         const d = metadataDifference(name, meta, {
@@ -1045,13 +1084,44 @@ export class DecryptBridge {
       }),
     );
     try {
-      for (let g = await track.recvGroup(); g; g = await track.recvGroup()) {
+      for (;;) {
+        // No more groups are taken than the reader cap admits. A backlog (a late START can
+        // leave hundreds of complete groups) stays buffered in the pinned subscriber, in key
+        // order, and drains as reads finish, instead of failing the track at the cap.
+        await track.room();
+        const g = await track.recvGroup();
+        if (!g) break;
         if (session.ended || !h.current || m.track !== track) return g.close();
+        // The pinned reader asks its fills on the next receive: apply the quiet rule first, in
+        // case the timer that would have applied it is late (a throttled page).
+        this.#quietFloor(m, track);
         this.#tasks.spawn(this.#readGroup(session, h, name, track, g));
       }
     } catch (e) {
       if (!session.ended && !ownCancel(e) && h.current && m.track === track) this.#trackFailed(session, h, name, e);
     }
+  }
+
+  /**
+   * Quiet rule (`BRIDGE_LIMITS.quietFloorMs`): once no frame of the name was delivered for that
+   * long, raise the read floor to the mark's group. Only authenticated state and the policy
+   * clock decide it; no received key does. What it gives up: a group below the mark that arrives
+   * more than `quietFloorMs` after the newest delivered frame. Returns the time left, in ms.
+   */
+  #quietFloor(m: Media, track: OwnedTrack): number {
+    const left = m.delivered + BRIDGE_LIMITS.quietFloorMs - this.#now();
+    const mark = m.handle.mark;
+    if (left <= 0 && mark) track.floor(mark.group);
+    return left;
+  }
+
+  /** A session-owned timer: cleared when the session's transport work is torn down. */
+  #later(session: Session, fn: () => void, ms: number): void {
+    const id = this.#timers.set(() => {
+      session.retries.delete(id);
+      if (!session.ended && !this.#closed) fn();
+    }, ms);
+    session.retries.add(id);
   }
 
   async #readGroup(session: Session, h: TrackHandle, name: string, track: OwnedTrack, g: OwnedGroup): Promise<void> {
@@ -1076,6 +1146,8 @@ export class DecryptBridge {
         const r = h.frame({ group: f.group, index: f.index, authenticated: true });
         if (r === "deliver") {
           this.#write(lg, f, timestamp);
+          const m = session.media.get(name);
+          if (m) m.delivered = this.#now();
           // The mark is at or above this group, and C1 now refuses every group below the mark's
           // window as `too_old`. The transport stops reading there, so the pinned reader asks no
           // fill for the keys of an old gap when a later group makes that gap look fresh again.
