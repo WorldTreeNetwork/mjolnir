@@ -1,0 +1,750 @@
+{
+ "startedAt": "2026-12-26T18:55:36.491Z",
+ "page": "https://call.worldtree.network/call",
+ "owner": {
+  "engine": "brave",
+  "version": "158.0.8127.108",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+ },
+ "guest": {
+  "engine": "firefox",
+  "version": "161.0.1",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0"
+ },
+ "steps": [
+  {
+   "at": 3931,
+   "name": "mint host",
+   "detail": {
+    "exit": 0,
+    "kind": "protected",
+    "fields": [
+     "expires",
+     "kind",
+     "publish",
+     "relay_host",
+     "root",
+     "subscribe",
+     "token"
+    ],
+    "expiresInSeconds": 3600,
+    "relayHost": "media-relay.worldtree.network"
+   }
+  },
+  {
+   "at": 4001,
+   "name": "owner: Use my admission",
+   "detail": {
+    "state": "owner_ready",
+    "code": "owner_ready",
+    "text": "Ready. Invite guests now or from inside the call."
+   }
+  },
+  {
+   "at": 4568,
+   "name": "mint guest",
+   "detail": {
+    "exit": 0,
+    "kind": "protected",
+    "fields": [
+     "expires",
+     "kind",
+     "publish",
+     "relay_host",
+     "root",
+     "subscribe",
+     "token"
+    ],
+    "expiresInSeconds": 3600,
+    "relayHost": "media-relay.worldtree.network"
+   }
+  },
+  {
+   "at": 4616,
+   "name": "owner: Create invite link",
+   "detail": {
+    "made": true,
+    "status": {
+     "state": "owner_ready",
+     "code": "owner_ready",
+     "text": "Ready. Invite guests now or from inside the call."
+    }
+   }
+  },
+  {
+   "at": 4854,
+   "name": "owner: Join call",
+   "detail": {
+    "state": "reconnect_failed",
+    "code": "reconnect_failed",
+    "text": "Lost the connection to the relay."
+   }
+  },
+  {
+   "at": 8838,
+   "name": "guest: opened the link",
+   "detail": {
+    "state": "guest_ready",
+    "code": "guest_ready",
+    "text": "guest_ready",
+    "addressBarCleared": true
+   }
+  },
+  {
+   "at": 9827,
+   "name": "guest: Join call",
+   "detail": {
+    "state": "connected",
+    "code": "connected",
+    "text": "In the call."
+   }
+  },
+  {
+   "at": 39942,
+   "name": "media seen on both sides",
+   "detail": {
+    "owner": {
+     "frames": [],
+     "loudWindows": []
+    },
+    "guest": {
+     "frames": [],
+     "loudWindows": []
+    }
+   }
+  },
+  {
+   "at": 60100,
+   "name": "observation ended",
+   "detail": {
+    "seconds": 20,
+    "owner": {
+     "state": "reconnect_failed",
+     "code": "reconnect_failed",
+     "text": "Lost the connection to the relay."
+    },
+    "guest": {
+     "state": "connected",
+     "code": "connected",
+     "text": "In the call."
+    }
+   }
+  },
+  {
+   "at": 91310,
+   "name": "mute check: owner microphone, heard by guest",
+   "detail": {
+    "pageSaysAfterMute": "audio_disabled",
+    "wentSilent": false,
+    "lastSoundMsAfterMute": 0,
+    "decodedAtClick": 0,
+    "decodedAt1s": 0,
+    "decodedAtEnd": 0,
+    "soundAgainMsAfterUnmute": null
+   }
+  },
+  {
+   "at": 122501,
+   "name": "mute check: guest microphone, heard by owner",
+   "detail": {
+    "pageSaysAfterMute": "audio_disabled",
+    "wentSilent": false,
+    "lastSoundMsAfterMute": 0,
+    "decodedAtClick": 0,
+    "decodedAt1s": 0,
+    "decodedAtEnd": 0,
+    "soundAgainMsAfterUnmute": null
+   }
+  },
+  {
+   "at": 122561,
+   "name": "guest: Leave",
+   "detail": {
+    "state": "left",
+    "code": "left",
+    "text": "You left the call. Reloading or reopening needs the invite again."
+   }
+  },
+  {
+   "at": 122589,
+   "name": "owner: Leave",
+   "detail": {
+    "state": "left",
+    "code": "left",
+    "text": "You left the call. Reloading or reopening needs the invite again."
+   }
+  }
+ ],
+ "samples": [
+  {
+   "at": 5006,
+   "owner": {
+    "state": "reconnect_failed",
+    "status": "Lost the connection to the relay.",
+    "video": {
+     "code": "video_idle",
+     "codec": null,
+     "text": "Camera off."
+    },
+    "microphone": "audio_idle",
+    "audioReceive": "",
+    "peers": [],
+    "peerStates": [],
+    "canvas": [],
+    "audio": [],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     }
+    },
+    "streams": {},
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "failed: WebTransportError",
+      "closed": {
+       "error": "WebTransportError"
+      }
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [],
+    "peerStates": [],
+    "canvas": [],
+    "audio": [],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 10014,
+   "owner": {
+    "state": "reconnect_failed",
+    "status": "Lost the connection to the relay.",
+    "video": {
+     "code": "video_idle",
+     "codec": null,
+     "text": "Camera off."
+    },
+    "microphone": "audio_idle",
+    "audioReceive": "",
+    "peers": [],
+    "peerStates": [],
+    "canvas": [],
+    "audio": [],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     }
+    },
+    "streams": {},
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "failed: WebTransportError",
+      "closed": {
+       "error": "WebTransportError"
+      }
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [],
+    "peerStates": [],
+    "canvas": [],
+    "audio": [],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 15140,
+   "owner": {
+    "state": "reconnect_failed",
+    "status": "Lost the connection to the relay.",
+    "video": {
+     "code": "video_idle",
+     "codec": null,
+     "text": "Camera off."
+    },
+    "microphone": "audio_idle",
+    "audioReceive": "",
+    "peers": [],
+    "peerStates": [],
+    "canvas": [],
+    "audio": [],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     }
+    },
+    "streams": {},
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "failed: WebTransportError",
+      "closed": {
+       "error": "WebTransportError"
+      }
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [],
+    "peerStates": [],
+    "canvas": [],
+    "audio": [],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": [
+     {
+      "directive": "style-src-elem",
+      "blocked": "inline"
+     }
+    ]
+   }
+  },
+  {
+   "at": 20145,
+   "owner": {
+    "state": "reconnect_failed",
+    "status": "Lost the connection to the relay.",
+    "video": {
+     "code": "video_idle",
+     "codec": null,
+     "text": "Camera off."
+    },
+    "microphone": "audio_idle",
+    "audioReceive": "",
+    "peers": [],
+    "peerStates": [],
+    "canvas": [],
+    "audio": [],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     }
+    },
+    "streams": {},
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "failed: WebTransportError",
+      "closed": {
+       "error": "WebTransportError"
+      }
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [],
+    "peerStates": [],
+    "canvas": [],
+    "audio": [],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": [
+     {
+      "directive": "style-src-elem",
+      "blocked": "inline"
+     }
+    ]
+   }
+  }
+ ],
+ "log": [
+  {
+   "at": 2175,
+   "last": 2175,
+   "count": 1,
+   "who": "owner",
+   "type": "console.error",
+   "text": "Failed to load resource: the server responded with a status of 404 (Not Found) @ /favicon.ico"
+  },
+  {
+   "at": 4648,
+   "last": 4648,
+   "count": 1,
+   "who": "owner",
+   "type": "console.error",
+   "text": "Failed to establish a connection to https://media-relay.worldtree.network/?jwt=[SECRET] net::ERR_CONNECTION_RESET."
+  },
+  {
+   "at": 4657,
+   "last": 4657,
+   "count": 1,
+   "who": "owner",
+   "type": "console.warning",
+   "text": "call: relay connect failed @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 9107,
+   "last": 9107,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "https://media-relay.worldtree.network:# connected via WebTransport @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 9107,
+   "last": 9107,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "https://media-relay.worldtree.network:# negotiated ALPN: moq-lite-06 @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 9108,
+   "last": 9108,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announced: prefix= @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 9110,
+   "last": 9110,
+   "count": 1,
+   "who": "guest",
+   "type": "console.warning",
+   "text": "You should append .hang to broadcast name \"local\" to make the catalog format explicit. @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 9225,
+   "last": 9225,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announce: prefix= @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 9225,
+   "last": 9225,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announce: broadcast=… active=true instance=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 9881,
+   "last": 9881,
+   "count": 1,
+   "who": "guest",
+   "type": "console.warning",
+   "text": "Using MediaStreamTrackProcessor polyfill; performance might suffer. @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 10005,
+   "last": 10005,
+   "count": 1,
+   "who": "guest",
+   "type": "console.error",
+   "text": "spawn error Error @ app-C0yrdbeF.js Error:  Error:"
+  },
+  {
+   "at": 10007,
+   "last": 93057,
+   "count": 2,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "encoding audio {codec: opus, sampleRate: #, numberOfChannels: #, bitrate: #, opus: Object} @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 50020,
+   "last": 50020,
+   "count": 1,
+   "who": "guest",
+   "type": "pageerror",
+   "text": "Content-Security-Policy: The page’s settings blocked an inline style (style-src-elem) from being applied because it violates the following directive: “style-src 'self'”. Consider using a hash ('sha256-YjaKGiklmzC6wjXA513HAMmzus8VE61XCOT+SmwNZWA=', requires 'unsafe-hashes' for style attributes) or a nonce.\nundefined"
+  },
+  {
+   "at": 122543,
+   "last": 122543,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announce: broadcast=… active=false @ app-C0yrdbeF.js"
+  }
+ ],
+ "braveForwarder": null,
+ "assets": [
+  "/call/assets/97c932fb005241886828/index.js"
+ ],
+ "muteTraces": {
+  "owner muted, heard by guest": [
+   {
+    "ms": 0,
+    "loud": 0,
+    "frozen": 0,
+    "context": "",
+    "rms": 0,
+    "hz": "",
+    "decoded": 0
+   },
+   {
+    "ms": 1005,
+    "loud": 0,
+    "frozen": 0,
+    "context": "",
+    "rms": 0,
+    "hz": "",
+    "decoded": 0
+   }
+  ],
+  "guest muted, heard by owner": [
+   {
+    "ms": 0,
+    "loud": 0,
+    "frozen": 0,
+    "context": "",
+    "rms": 0,
+    "hz": "",
+    "decoded": 0
+   },
+   {
+    "ms": 1008,
+    "loud": 0,
+    "frozen": 0,
+    "context": "",
+    "rms": 0,
+    "hz": "",
+    "decoded": 0
+   }
+  ]
+ },
+ "final": {
+  "owner": {
+   "state": "reconnect_failed",
+   "status": "Lost the connection to the relay.",
+   "video": {
+    "code": "video_idle",
+    "codec": null,
+    "text": "Camera off."
+   },
+   "microphone": "audio_disabled",
+   "audioReceive": "",
+   "peers": [],
+   "peerStates": [],
+   "canvas": [],
+   "audio": [],
+   "decoders": {
+    "VideoDecoder": {
+     "made": 0,
+     "outputs": 0,
+     "errors": []
+    },
+    "AudioDecoder": {
+     "made": 0,
+     "outputs": 0,
+     "errors": []
+    }
+   },
+   "streams": {},
+   "transports": [
+    {
+     "origin": "https://media-relay.worldtree.network",
+     "state": "failed: WebTransportError",
+     "closed": {
+      "error": "WebTransportError"
+     }
+    }
+   ],
+   "csp": []
+  },
+  "guest": {
+   "state": "connected",
+   "status": "In the call.",
+   "video": {
+    "code": "video_unavailable",
+    "codec": null,
+    "text": "Video is not available right now. It did not start within 10 seconds."
+   },
+   "microphone": "audio_live",
+   "audioReceive": "audio_receive_ok",
+   "peers": [],
+   "peerStates": [],
+   "canvas": [],
+   "audio": [],
+   "decoders": {
+    "VideoDecoder": {
+     "made": 0,
+     "outputs": 0,
+     "errors": []
+    },
+    "AudioDecoder": {
+     "made": 0,
+     "outputs": 0,
+     "errors": []
+    }
+   },
+   "streams": {
+    "Announce": 1
+   },
+   "transports": [
+    {
+     "origin": "https://media-relay.worldtree.network",
+     "state": "ready",
+     "closed": null
+    }
+   ],
+   "csp": [
+    {
+     "directive": "style-src-elem",
+     "blocked": "inline"
+    }
+   ]
+  }
+ },
+ "endedAt": "2026-12-26T18:57:39.531Z"
+}

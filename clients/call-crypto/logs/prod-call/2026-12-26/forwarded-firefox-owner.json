@@ -1,0 +1,2872 @@
+{
+ "startedAt": "2026-12-26T19:01:56.462Z",
+ "page": "https://call.worldtree.network/call",
+ "owner": {
+  "engine": "firefox",
+  "version": "161.0.1",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0"
+ },
+ "guest": {
+  "engine": "brave",
+  "version": "158.0.8127.108",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+ },
+ "steps": [
+  {
+   "at": 3610,
+   "name": "mint host",
+   "detail": {
+    "exit": 0,
+    "kind": "protected",
+    "fields": [
+     "expires",
+     "kind",
+     "publish",
+     "relay_host",
+     "root",
+     "subscribe",
+     "token"
+    ],
+    "expiresInSeconds": 3600,
+    "relayHost": "media-relay.worldtree.network"
+   }
+  },
+  {
+   "at": 3916,
+   "name": "owner: Use my admission",
+   "detail": {
+    "state": "owner_ready",
+    "code": "owner_ready",
+    "text": "Ready. Invite guests now or from inside the call."
+   }
+  },
+  {
+   "at": 4158,
+   "name": "mint guest",
+   "detail": {
+    "exit": 0,
+    "kind": "protected",
+    "fields": [
+     "expires",
+     "kind",
+     "publish",
+     "relay_host",
+     "root",
+     "subscribe",
+     "token"
+    ],
+    "expiresInSeconds": 3600,
+    "relayHost": "media-relay.worldtree.network"
+   }
+  },
+  {
+   "at": 4452,
+   "name": "owner: Create invite link",
+   "detail": {
+    "made": true,
+    "status": {
+     "state": "owner_ready",
+     "code": "owner_ready",
+     "text": "Ready. Invite guests now or from inside the call."
+    }
+   }
+  },
+  {
+   "at": 5474,
+   "name": "owner: Join call",
+   "detail": {
+    "state": "connected",
+    "code": "connected",
+    "text": "In the call."
+   }
+  },
+  {
+   "at": 7487,
+   "name": "guest: opened the link",
+   "detail": {
+    "state": "guest_ready",
+    "code": "guest_ready",
+    "text": "guest_ready",
+    "addressBarCleared": true
+   }
+  },
+  {
+   "at": 7768,
+   "name": "guest: Join call",
+   "detail": {
+    "state": "connected",
+    "code": "connected",
+    "text": "In the call."
+   }
+  },
+  {
+   "at": 37889,
+   "name": "media seen on both sides",
+   "detail": {
+    "owner": {
+     "frames": [
+      486
+     ],
+     "loudWindows": [
+      0
+     ]
+    },
+    "guest": {
+     "frames": [
+      0
+     ],
+     "loudWindows": [
+      0
+     ]
+    }
+   }
+  },
+  {
+   "at": 113291,
+   "name": "observation ended",
+   "detail": {
+    "seconds": 75,
+    "owner": {
+     "state": "connected",
+     "code": "connected",
+     "text": "In the call."
+    },
+    "guest": {
+     "state": "connected",
+     "code": "connected",
+     "text": "In the call."
+    }
+   }
+  },
+  {
+   "at": 122631,
+   "name": "mute check: owner microphone, heard by guest",
+   "detail": {
+    "pageSaysAfterMute": "audio_disabled",
+    "wentSilent": true,
+    "lastSoundMsAfterMute": 1008,
+    "decodedAtClick": 5209,
+    "decodedAt1s": 5209,
+    "decodedAtEnd": 5209,
+    "soundAgainMsAfterUnmute": 211
+   }
+  },
+  {
+   "at": 131871,
+   "name": "mute check: guest microphone, heard by owner",
+   "detail": {
+    "pageSaysAfterMute": "audio_disabled",
+    "wentSilent": true,
+    "lastSoundMsAfterMute": 0,
+    "decodedAtClick": 5615,
+    "decodedAt1s": 5615,
+    "decodedAtEnd": 5615,
+    "soundAgainMsAfterUnmute": 1033
+   }
+  },
+  {
+   "at": 131921,
+   "name": "guest: Leave",
+   "detail": {
+    "state": "left",
+    "code": "left",
+    "text": "You left the call. Reloading or reopening needs the invite again."
+   }
+  },
+  {
+   "at": 132053,
+   "name": "owner: Leave",
+   "detail": {
+    "state": "left",
+    "code": "left",
+    "text": "You left the call. Reloading or reopening needs the invite again."
+   }
+  }
+ ],
+ "samples": [
+  {
+   "at": 5008,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 580
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 1.06
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 34,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 26,
+      "maxRms": 0.174,
+      "peakHz": 64
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 587,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 1650,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 34.1,
+      "windows": 52,
+      "frozenWindows": 0,
+      "loudWindows": 42,
+      "maxRms": 0.0709,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 1653,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 10018,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 679
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 3.75
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 39,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 31,
+      "maxRms": 0.1766,
+      "peakHz": 398
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 687,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 1893,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 39.1,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 50,
+      "maxRms": 0.071,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 1901,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 15023,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 776
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 5.76
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 44,
+      "windows": 49,
+      "frozenWindows": 0,
+      "loudWindows": 28,
+      "maxRms": 0.1743,
+      "peakHz": 64
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 790,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 2150,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 44.2,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 49,
+      "maxRms": 0.0713,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 2163,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 20028,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 881
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 2.84
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 49,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 27,
+      "maxRms": 0.1778,
+      "peakHz": 398
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 888,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 2396,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 49.2,
+      "windows": 51,
+      "frozenWindows": 0,
+      "loudWindows": 51,
+      "maxRms": 0.0711,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 2409,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 25035,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 981
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 2.83
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 54,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 30,
+      "maxRms": 0.1778,
+      "peakHz": 398
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 990,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 2651,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 54.2,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 50,
+      "maxRms": 0.0711,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 2661,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 30047,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 1077
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 6.28
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 59,
+      "windows": 49,
+      "frozenWindows": 0,
+      "loudWindows": 29,
+      "maxRms": 0.1778,
+      "peakHz": 64
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 1087,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 2894,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 59.2,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 50,
+      "maxRms": 0.071,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 2910,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 35055,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 1181
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 2.85
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 64,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 30,
+      "maxRms": 0.1778,
+      "peakHz": 64
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 1190,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 3152,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 64.2,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 50,
+      "maxRms": 0.0709,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 3169,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 40066,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 1281
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 2.82
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 69,
+      "windows": 49,
+      "frozenWindows": 0,
+      "loudWindows": 29,
+      "maxRms": 0.1778,
+      "peakHz": 398
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 1291,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 3402,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 69.2,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 50,
+      "maxRms": 0.0711,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 3420,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 45315,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 1391
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 3.46
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 74.3,
+      "windows": 46,
+      "frozenWindows": 0,
+      "loudWindows": 21,
+      "maxRms": 0.1778,
+      "peakHz": 398
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 1391,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 3653,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": [
+     {
+      "directive": "style-src-elem",
+      "blocked": "inline"
+     }
+    ]
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 74.4,
+      "windows": 52,
+      "frozenWindows": 0,
+      "loudWindows": 40,
+      "maxRms": 0.0709,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 3670,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 50357,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 1494
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 3.72
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 79.3,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 30,
+      "maxRms": 0.1561,
+      "peakHz": 64
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 1495,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 3913,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": [
+     {
+      "directive": "style-src-elem",
+      "blocked": "inline"
+     }
+    ]
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 79.5,
+      "windows": 51,
+      "frozenWindows": 0,
+      "loudWindows": 50,
+      "maxRms": 0.071,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 3948,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 55364,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 1595
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 6.28
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 84.3,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 30,
+      "maxRms": 0.1561,
+      "peakHz": 59
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 1596,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 4166,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": [
+     {
+      "directive": "style-src-elem",
+      "blocked": "inline"
+     }
+    ]
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 84.5,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 50,
+      "maxRms": 0.071,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 4200,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 60369,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 1694
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 3.72
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 89.3,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 34,
+      "maxRms": 0.1561,
+      "peakHz": 398
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 1696,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 4414,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": [
+     {
+      "directive": "style-src-elem",
+      "blocked": "inline"
+     }
+    ]
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 89.5,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 50,
+      "maxRms": 0.071,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 4449,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 65374,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 1793
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 2.86
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 94.3,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 30,
+      "maxRms": 0.1561,
+      "peakHz": 64
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 1797,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 4670,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": [
+     {
+      "directive": "style-src-elem",
+      "blocked": "inline"
+     }
+    ]
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 94.5,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 49,
+      "maxRms": 0.071,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 4704,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 70381,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 1893
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 5.68
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 99.4,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 30,
+      "maxRms": 0.1561,
+      "peakHz": 59
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 1896,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 4923,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": [
+     {
+      "directive": "style-src-elem",
+      "blocked": "inline"
+     }
+    ]
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 99.5,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 50,
+      "maxRms": 0.0711,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 4954,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 75386,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_unavailable",
+     "codec": null,
+     "text": "Video is not available right now. It did not start within 10 seconds."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 1994
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 2.82
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 104.4,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 29,
+      "maxRms": 0.1571,
+      "peakHz": 398
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 1996,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 5175,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": [
+     {
+      "directive": "style-src-elem",
+      "blocked": "inline"
+     }
+    ]
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "",
+      "frames": 0
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "canvas": [
+     {
+      "width": 300,
+      "height": 150,
+      "delta": 0
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 104.5,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 49,
+      "maxRms": 0.0712,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 0,
+      "outputs": 0,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 5205,
+      "errors": []
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  }
+ ],
+ "log": [
+  {
+   "at": 4773,
+   "last": 4773,
+   "count": 1,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "https://media-relay.worldtree.network:# connected via WebTransport @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 4773,
+   "last": 4773,
+   "count": 1,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "https://media-relay.worldtree.network:# negotiated ALPN: moq-lite-06 @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 4774,
+   "last": 4774,
+   "count": 1,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "announced: prefix= @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 4776,
+   "last": 4776,
+   "count": 1,
+   "who": "owner",
+   "type": "console.warning",
+   "text": "You should append .hang to broadcast name \"local\" to make the catalog format explicit. @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 4885,
+   "last": 4885,
+   "count": 1,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "announce: prefix= @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 4885,
+   "last": 4885,
+   "count": 1,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "announce: broadcast=… active=true instance=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 5513,
+   "last": 5513,
+   "count": 1,
+   "who": "owner",
+   "type": "console.warning",
+   "text": "Using MediaStreamTrackProcessor polyfill; performance might suffer. @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 5633,
+   "last": 5633,
+   "count": 1,
+   "who": "owner",
+   "type": "console.error",
+   "text": "spawn error Error @ app-C0yrdbeF.js Error:  Error:"
+  },
+  {
+   "at": 5641,
+   "last": 122441,
+   "count": 2,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "encoding audio {codec: opus, sampleRate: #, numberOfChannels: #, bitrate: #, opus: Object} @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7062,
+   "last": 8834,
+   "count": 2,
+   "who": "guest",
+   "type": "console.error",
+   "text": "Failed to load resource: the server responded with a status of 404 (Not Found) @ /favicon.ico"
+  },
+  {
+   "at": 7696,
+   "last": 7696,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "https://media-relay.worldtree.network:# connected via WebTransport @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7696,
+   "last": 7696,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "https://media-relay.worldtree.network:# negotiated ALPN: moq-lite-06 @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7700,
+   "last": 7700,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announced: prefix= @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7702,
+   "last": 7702,
+   "count": 1,
+   "who": "guest",
+   "type": "console.warning",
+   "text": "You should append .hang to broadcast name \"local\" to make the catalog format explicit. @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7772,
+   "last": 7772,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announce: prefix= @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7772,
+   "last": 7772,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announce: broadcast=… active=true instance=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7773,
+   "last": 7773,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announced: broadcast=… active=true instance=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7782,
+   "last": 7976,
+   "count": 4,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "subscribe start: id=# broadcast=… track=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7829,
+   "last": 7829,
+   "count": 1,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "announced: broadcast=… active=true instance=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7843,
+   "last": 8351,
+   "count": 4,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "subscribe start: id=# broadcast=… track=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7866,
+   "last": 8115,
+   "count": 4,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "track info: broadcast=… track=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7901,
+   "last": 8415,
+   "count": 4,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "track info: broadcast=… track=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7901,
+   "last": 8415,
+   "count": 4,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "publish ok: broadcast=… track=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7911,
+   "last": 8176,
+   "count": 4,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "subscribe ok: id=# broadcast=… track=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7911,
+   "last": 8300,
+   "count": 4,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "publish ok: broadcast=… track=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 7951,
+   "last": 8469,
+   "count": 4,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "subscribe ok: id=# broadcast=… track=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 8232,
+   "last": 122585,
+   "count": 2,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "received catalog hang mirror/… {audio: Object, sync: Object} @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 8293,
+   "last": 130911,
+   "count": 2,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "encoding audio {codec: opus, sampleRate: #, numberOfChannels: #, bitrate: #, opus: Object} @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 8351,
+   "last": 8351,
+   "count": 1,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "received catalog hang mirror/… {sync: Object} @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 8377,
+   "last": 8377,
+   "count": 1,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "received catalog hang mirror/… {audio: Object, sync: Object} @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 8653,
+   "last": 131364,
+   "count": 25,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "audio underflow: # @ render-worklet.js"
+  },
+  {
+   "at": 8759,
+   "last": 124445,
+   "count": 40,
+   "who": "guest",
+   "type": "console.warning",
+   "text": "skipping missing groups: track=… # -> # @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 8773,
+   "last": 131883,
+   "count": 2712,
+   "who": "guest",
+   "type": "console.warning",
+   "text": "skipping covered group: # -> # @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 11532,
+   "last": 130990,
+   "count": 6,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "received catalog hang mirror/… {video: Object, audio: Object, sync: Object} @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 15401,
+   "last": 131227,
+   "count": 26,
+   "who": "owner",
+   "type": "console.warning",
+   "text": "skipping missing groups: track=… # -> # @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 21808,
+   "last": 119064,
+   "count": 18,
+   "who": "owner",
+   "type": "console.warning",
+   "text": "skipping covered group: # -> # @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 38483,
+   "last": 115424,
+   "count": 6,
+   "who": "guest",
+   "type": "console.warning",
+   "text": "fetch error: broadcast=… track=… group=# error=not found: group # @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 44596,
+   "last": 106697,
+   "count": 2,
+   "who": "owner",
+   "type": "console.warning",
+   "text": "fetch error: broadcast=… track=… group=# error=not found: group # @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 77968,
+   "last": 77968,
+   "count": 1,
+   "who": "owner",
+   "type": "pageerror",
+   "text": "Content-Security-Policy: The page’s settings blocked an inline style (style-src-elem) from being applied because it violates the following directive: “style-src 'self'”. Consider using a hash ('sha256-YjaKGiklmzC6wjXA513HAMmzus8VE61XCOT+SmwNZWA=', requires 'unsafe-hashes' for style attributes) or a nonce.\nundefined"
+  },
+  {
+   "at": 113449,
+   "last": 113449,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "received catalog hang mirror/… {sync: Object} @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 123735,
+   "last": 123735,
+   "count": 1,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "received catalog hang mirror/… {video: Object, sync: Object} @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 123753,
+   "last": 123753,
+   "count": 1,
+   "who": "owner",
+   "type": "console.warning",
+   "text": "skipping slow groups: track=… # -> # count=# @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 131903,
+   "last": 131903,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announce: broadcast=… active=false @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 131903,
+   "last": 131904,
+   "count": 4,
+   "who": "guest",
+   "type": "console.warning",
+   "text": "publish error: broadcast=… track=… error=publisher generation retired @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 131906,
+   "last": 131906,
+   "count": 4,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "subscribe close: id=# broadcast=… track=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 131961,
+   "last": 131961,
+   "count": 1,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "announce: broadcast=… active=false @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 131961,
+   "last": 131962,
+   "count": 4,
+   "who": "owner",
+   "type": "console.warning",
+   "text": "publish error: broadcast=… track=… error=publisher generation retired @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 131962,
+   "last": 131962,
+   "count": 4,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "subscribe close: id=# broadcast=… track=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 131966,
+   "last": 131966,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "fetch unknown: broadcast=… @ app-C0yrdbeF.js"
+  },
+  {
+   "at": 131982,
+   "last": 131982,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "datagram receive stopped: The session is closed. @ app-C0yrdbeF.js"
+  }
+ ],
+ "braveForwarder": "127.0.0.1 UDP forwarder; LocalNetworkAccessChecks off in the test profile",
+ "assets": [
+  "/call/assets/97c932fb005241886828/index.js"
+ ],
+ "muteTraces": {
+  "owner muted, heard by guest": [
+   {
+    "ms": 0,
+    "loud": 1,
+    "frozen": 0,
+    "context": "running",
+    "rms": 0.0708,
+    "hz": "1002",
+    "decoded": 5209
+   },
+   {
+    "ms": 1008,
+    "loud": 3,
+    "frozen": 7,
+    "context": "suspended",
+    "rms": 0.0707,
+    "hz": "1002",
+    "decoded": 5209
+   },
+   {
+    "ms": 2012,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5209
+   },
+   {
+    "ms": 3018,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5209
+   },
+   {
+    "ms": 4024,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5209
+   },
+   {
+    "ms": 5028,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5209
+   },
+   {
+    "ms": 6032,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5209
+   },
+   {
+    "ms": 7036,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5209
+   },
+   {
+    "ms": 8041,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5209
+   },
+   {
+    "ms": 9049,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5209
+   }
+  ],
+  "guest muted, heard by owner": [
+   {
+    "ms": 0,
+    "loud": 48,
+    "frozen": 0,
+    "context": "running",
+    "rms": 0.1571,
+    "hz": "398",
+    "decoded": 5615
+   },
+   {
+    "ms": 2060,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5615
+   },
+   {
+    "ms": 3121,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5615
+   },
+   {
+    "ms": 4128,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5615
+   },
+   {
+    "ms": 5134,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5615
+   },
+   {
+    "ms": 6140,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5615
+   },
+   {
+    "ms": 7143,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5615
+   },
+   {
+    "ms": 8148,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 5615
+   }
+  ]
+ },
+ "final": {
+  "owner": {
+   "state": "connected",
+   "status": "In the call.",
+   "video": {
+    "code": "video_unavailable",
+    "codec": null,
+    "text": "Video is not available right now. It did not start within 10 seconds."
+   },
+   "microphone": "audio_live",
+   "audioReceive": "audio_receive_ok",
+   "peers": [
+    {
+     "codec": "avc1.640028",
+     "frames": 2358
+    }
+   ],
+   "peerStates": [
+    "ready"
+   ],
+   "canvas": [
+    {
+     "width": 640,
+     "height": 480,
+     "delta": 0
+    }
+   ],
+   "audio": [
+    {
+     "context": "running",
+     "currentTime": 115.2,
+     "windows": 1,
+     "frozenWindows": 0,
+     "loudWindows": 1,
+     "maxRms": 0.1658,
+     "peakHz": 398
+    }
+   ],
+   "decoders": {
+    "VideoDecoder": {
+     "made": 1,
+     "outputs": 2360,
+     "errors": []
+    },
+    "AudioDecoder": {
+     "made": 2,
+     "outputs": 5657,
+     "errors": []
+    }
+   },
+   "streams": {
+    "Announce": 1,
+    "Track": 4,
+    "Subscribe": 4
+   },
+   "transports": [
+    {
+     "origin": "https://media-relay.worldtree.network",
+     "state": "ready",
+     "closed": null
+    }
+   ],
+   "csp": [
+    {
+     "directive": "style-src-elem",
+     "blocked": "inline"
+    }
+   ]
+  },
+  "guest": {
+   "state": "connected",
+   "status": "In the call.",
+   "video": {
+    "code": "video_live",
+    "codec": "avc1.640028",
+    "text": "Camera live (H.264)."
+   },
+   "microphone": "audio_live",
+   "audioReceive": "audio_receive_ok",
+   "peers": [
+    {
+     "codec": "",
+     "frames": 0
+    }
+   ],
+   "peerStates": [
+    "ready"
+   ],
+   "canvas": [
+    {
+     "width": 300,
+     "height": 150,
+     "delta": 0
+    }
+   ],
+   "audio": [
+    {
+     "context": "running",
+     "currentTime": 113.8,
+     "windows": 92,
+     "frozenWindows": 3,
+     "loudWindows": 79,
+     "maxRms": 0.071,
+     "peakHz": 1002
+    }
+   ],
+   "decoders": {
+    "VideoDecoder": {
+     "made": 0,
+     "outputs": 0,
+     "errors": []
+    },
+    "AudioDecoder": {
+     "made": 2,
+     "outputs": 5660,
+     "errors": []
+    }
+   },
+   "streams": {
+    "Announce": 1,
+    "Track": 4,
+    "Subscribe": 4
+   },
+   "transports": [
+    {
+     "origin": "https://media-relay.worldtree.network",
+     "state": "ready",
+     "closed": null
+    }
+   ],
+   "csp": []
+  }
+ },
+ "forwarderDatagrams": {
+  "flows": 1,
+  "toRelay": 37840,
+  "fromRelay": 18736,
+  "errors": 0
+ },
+ "endedAt": "2026-12-26T19:04:09.437Z"
+}
