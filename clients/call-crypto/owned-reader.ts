@@ -160,6 +160,8 @@ export class OwnedTrack {
   #fifo: Slot[];
   #receiving = false;
   #closed = false;
+  #started = false;
+  #floor = 0n;
   #cap: number;
   #parent: ProtectedReader;
   readonly live = new Set<OwnedGroup>();
@@ -182,12 +184,42 @@ export class OwnedTrack {
     return this.#raw.info();
   }
 
-  /** Next group. One receive at a time; overlapping is `busy`. Excess live groups: `cap`. */
+  /**
+   * Raise the lowest group this subscription reads to `group`; it is never lowered. A local read
+   * filter of the pinned subscriber (`withRange`): nothing is sent to the publisher, and the
+   * pinned reader stops asking fills (one FETCH per key) for anything below it.
+   */
+  floor(group: bigint): void {
+    if (this.#closed || group <= this.#floor) return;
+    this.#floor = group;
+    this.#raw.withRange({ start: { included: group } });
+  }
+
+  /**
+   * Next group. One receive at a time; overlapping is `busy`. Excess live groups: `cap`.
+   *
+   * The first receive waits until the publisher's SUBSCRIBE_START has been processed. On
+   * moq-lite-06 the pinned reader asks no fill below the start that message names, and until it
+   * is processed a read asks one FETCH for every key below the groups received. START and the
+   * first group travel on separate streams, so their order is not fixed. `info()` resolves in the
+   * step that registers the subscription, after which `start()` stays pending until START is
+   * processed or the track closes. A track with no wire subscription resolves both at once.
+   */
   async recvGroup(): Promise<OwnedGroup | undefined> {
     if (this.#closed) throw new ReadRefused("closed");
     if (this.#receiving) throw new ReadRefused("busy");
     this.#receiving = true;
     try {
+      if (!this.#started) {
+        try {
+          await this.#raw.info();
+          await this.#raw.start();
+        } catch {
+          // A track that closed before its info: the read below reports how it ended.
+        }
+        if (this.#closed) throw new ReadRefused("cancelled");
+        this.#started = true;
+      }
       let p: ProtectedGroup | undefined;
       try {
         p = await this.#t.recvGroup();

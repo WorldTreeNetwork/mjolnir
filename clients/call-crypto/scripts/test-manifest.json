@@ -70,7 +70,7 @@
         "session-close.pinned.test.ts": 9,
         "c5-tamper.pinned.test.ts": 5,
         "c5-order.pinned.test.ts": 16,
-        "c4-backfill.pinned.test.ts": 24,
+        "c4-backfill.pinned.test.ts": 34,
         "writable-signal.test.ts": 2,
         "call/call.test.ts": 93,
         "call/session.test.ts": 56,

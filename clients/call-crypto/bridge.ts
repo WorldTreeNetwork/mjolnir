@@ -1031,6 +1031,9 @@ export class DecryptBridge {
     }
     if (session.ended || !h.current || m.parked || m.handle !== h) return track.close();
     m.track = track;
+    // A resubscription keeps the mark: C1 refuses every group below its window, so none is read.
+    const mark = h.mark;
+    if (mark) track.floor(mark.group - h.window);
     this.#tasks.spawn(
       track.info().then((i) => {
         const d = metadataDifference(name, meta, {
@@ -1071,8 +1074,13 @@ export class DecryptBridge {
           continue;
         }
         const r = h.frame({ group: f.group, index: f.index, authenticated: true });
-        if (r === "deliver") this.#write(lg, f, timestamp);
-        else this.#emit({ kind: "frame_refused", track: name, group: f.group, index: f.index, result: r });
+        if (r === "deliver") {
+          this.#write(lg, f, timestamp);
+          // The mark is at or above this group, and C1 now refuses every group below the mark's
+          // window as `too_old`. The transport stops reading there, so the pinned reader asks no
+          // fill for the keys of an old gap when a later group makes that gap look fresh again.
+          track.floor(f.group - h.window);
+        } else this.#emit({ kind: "frame_refused", track: name, group: f.group, index: f.index, result: r });
       }
       // Clean group end: finish the mirrored group only while this subscription is current.
       if (h.current && !track.closed) {
