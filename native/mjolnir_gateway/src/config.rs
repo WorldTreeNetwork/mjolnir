@@ -641,22 +641,30 @@ pub fn derive_san_list(
 /// Otherwise the env-var fallback path is used (see [`load_from_env`]).
 pub fn load(path: &Path) -> Result<LoadedConfig, ConfigError> {
     if path.exists() {
-        let bytes = std::fs::read(path)?;
-        let text = std::str::from_utf8(&bytes).map_err(|e| {
-            ConfigError::TomlParse(format!("invalid UTF-8 in {}: {}", path.display(), e))
-        })?;
-        let mut file: FileConfig =
-            toml::from_str(text).map_err(|e| ConfigError::TomlParse(e.to_string()))?;
-        merge_dropins(&mut file, &config_d_dir(path))?;
-        validate_and_normalize(file, ConfigSource::Toml)
+        load_toml_file(path, &config_d_dir(path))
     } else {
         load_from_env()
     }
 }
 
+/// The TOML half of [`load`]: parse the base file at `path`, merge the drop-ins
+/// in `dropin_dir`, validate. `load` calls this with [`config_d_dir`]; the
+/// `check-config` command calls it to validate a proposed base file against the
+/// live drop-ins before that file is installed.
+pub fn load_toml_file(path: &Path, dropin_dir: &Path) -> Result<LoadedConfig, ConfigError> {
+    let bytes = std::fs::read(path)?;
+    let text = std::str::from_utf8(&bytes).map_err(|e| {
+        ConfigError::TomlParse(format!("invalid UTF-8 in {}: {}", path.display(), e))
+    })?;
+    let mut file: FileConfig =
+        toml::from_str(text).map_err(|e| ConfigError::TomlParse(e.to_string()))?;
+    merge_dropins(&mut file, dropin_dir)?;
+    validate_and_normalize(file, ConfigSource::Toml)
+}
+
 /// Resolve the drop-in directory: `GATEWAY_CONFIG_D` if set, else
 /// `<parent-of-base>/gateway.d/`.
-fn config_d_dir(base: &Path) -> PathBuf {
+pub fn config_d_dir(base: &Path) -> PathBuf {
     if let Ok(dir) = std::env::var("GATEWAY_CONFIG_D") {
         if !dir.is_empty() {
             return PathBuf::from(dir);
