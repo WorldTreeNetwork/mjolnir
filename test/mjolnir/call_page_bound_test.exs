@@ -9,7 +9,7 @@ defmodule Mjolnir.CallPageBoundTest do
   setup do
     base = Path.join(System.tmp_dir!(), "call-bound-#{System.unique_integer([:positive])}")
     File.mkdir_p!(base)
-    keys = [:call_origin, :call_tls_ingress_socket, :call_page_dir]
+    keys = [:call_origin, :call_tls_ingress_socket, :call_page_dir, :call_relays]
     saved = Map.new(keys, &{&1, Application.get_env(:mjolnir, &1)})
 
     on_exit(fn ->
@@ -149,6 +149,75 @@ defmodule Mjolnir.CallPageBoundTest do
         assert err.message =~ "MJOLNIR_CALL_ARTIFACT"
         assert err.message =~ "manifest_missing"
       end
+    end
+  end
+
+  describe "require_relays!/0 (startup, release-readiness audit G4)" do
+    @signals [
+      call_origin: "https://call.example.test",
+      call_tls_ingress_socket: "/run/x/ingress.sock"
+    ]
+
+    setup do
+      for k <- [:call_origin, :call_tls_ingress_socket, :call_relays],
+          do: Application.delete_env(:mjolnir, k)
+
+      :ok
+    end
+
+    test "off: a missing or invalid relay list changes nothing" do
+      assert CallPage.require_relays!() == :ok
+      Application.put_env(:mjolnir, :call_relays, "nonsense")
+      assert CallPage.require_relays!() == :ok
+    end
+
+    test "enabled with a valid list" do
+      for {k, v} <- @signals,
+          relays <- ["https://r.example.test:443", "https://a:1, https://b:2"] do
+        Application.put_env(:mjolnir, k, v)
+        Application.put_env(:mjolnir, :call_relays, relays)
+        assert CallPage.require_relays!() == :ok
+        Application.delete_env(:mjolnir, k)
+      end
+    end
+
+    test "enabled with a missing or invalid list raises and names the variable" do
+      five = Enum.map_join(1..5, " ", &"https://r#{&1}.example.test:443")
+
+      bad = [
+        {nil, "not set"},
+        {"", "not set"},
+        {" ,", "invalid"},
+        {"https://r.example.test", "invalid"},
+        {"http://r.example.test:443", "invalid"},
+        {"https://r.example.test:70000", "invalid"},
+        {"https://good.example.test:443 bad", "invalid"},
+        {five, "invalid"}
+      ]
+
+      for {k, v} <- @signals, {relays, state} <- bad do
+        Application.put_env(:mjolnir, k, v)
+        Application.put_env(:mjolnir, :call_relays, relays)
+        err = assert_raise ArgumentError, fn -> CallPage.require_relays!() end
+        assert err.message =~ "MJOLNIR_CALL_RELAYS is #{state}", inspect(relays)
+        Application.delete_env(:mjolnir, k)
+      end
+    end
+
+    test "the application refuses to start, before any child", %{base: base} do
+      dir = Path.join(base, "page")
+      Fixture.write!(dir)
+      CallPage.forget(dir)
+      Application.put_env(:mjolnir, :call_page_dir, dir)
+      Application.put_env(:mjolnir, :call_origin, "https://call.example.test")
+
+      # The supervisor name is already taken here, so a start that gets past the check returns
+      # {:error, {:already_started, _}} instead of raising.
+      assert_raise ArgumentError, ~r/MJOLNIR_CALL_RELAYS is not set/, fn ->
+        Mjolnir.Application.start(:normal, [])
+      end
+
+      CallPage.forget(dir)
     end
   end
 end

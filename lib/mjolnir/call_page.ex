@@ -124,7 +124,7 @@ defmodule Mjolnir.CallPage do
       else: :error
   end
 
-  @doc "Trusted relay origins (`MJOLNIR_CALL_RELAYS`), explicit `https://host:port` only; invalid config yields []."
+  @doc "Trusted relay origins (`MJOLNIR_CALL_RELAYS`), explicit `https://host:port` only; invalid config yields [] (refused at startup by `require_relays!/0`)."
   def relays do
     items =
       (Application.get_env(:mjolnir, :call_relays) || "")
@@ -171,11 +171,7 @@ defmodule Mjolnir.CallPage do
   off or the page is present.
   """
   def require_page! do
-    enabled =
-      Application.get_env(:mjolnir, :call_origin) not in [nil, ""] or
-        Application.get_env(:mjolnir, :call_tls_ingress_socket) not in [nil, ""]
-
-    case {enabled, page()} do
+    case {enabled?(), page()} do
       {false, _} ->
         :ok
 
@@ -188,6 +184,34 @@ defmodule Mjolnir.CallPage do
                 "MJOLNIR_CALL_ARTIFACT=<artifact dir from clients/call-crypto/scripts/produce-artifact.sh>, " <>
                 "or unset both."
     end
+  end
+
+  @doc """
+  Startup check (release-readiness audit G4): a configured call origin or call ingress socket
+  requires a valid relay list. Without one the page loads with `connect-src 'none'` and cannot
+  connect. Raises like an invalid ingress configuration does; `:ok` when the call surface is off.
+  """
+  def require_relays! do
+    if enabled?() and relays() == [] do
+      state =
+        if Application.get_env(:mjolnir, :call_relays) in [nil, ""],
+          do: "not set",
+          else: "invalid"
+
+      raise ArgumentError,
+            "call page: MJOLNIR_CALL_ORIGIN or MJOLNIR_CALL_TLS_INGRESS_SOCKET is set, but " <>
+              "MJOLNIR_CALL_RELAYS is #{state}. Set it to one to four relay origins as " <>
+              "https://host:port (port required), separated by spaces or commas, or unset the " <>
+              "call variables."
+    end
+
+    :ok
+  end
+
+  # The same two variables scripts/release_control.py reads (`call_origin_enabled`).
+  defp enabled? do
+    Application.get_env(:mjolnir, :call_origin) not in [nil, ""] or
+      Application.get_env(:mjolnir, :call_tls_ingress_socket) not in [nil, ""]
   end
 
   defp dir_page do
