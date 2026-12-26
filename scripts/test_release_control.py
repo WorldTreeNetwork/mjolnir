@@ -16,13 +16,19 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 class FakeHost:
-    def __init__(self, active, fail=None):
+    def __init__(self, active, fail=None, call_enabled=False):
         self.active = active
+        self.call_enabled = call_enabled
+        self.snapshots = 0
         self.fail = fail
         self.restarts = []
         self.verifies = []
 
+    def call_origin_enabled(self):
+        return self.call_enabled
+
     def snapshot(self):
+        self.snapshots += 1
         if self.fail == 'baseline':
             raise RuntimeError('guest unavailable before activation')
         return {'release': 'old', 'processes': {'guest': 123}, 'guests': {'guest': {'BOOT': 'same'}}}
@@ -110,6 +116,69 @@ class ActivationTests(unittest.TestCase):
             self.activate('rollback')
         self.assertEqual(self.active.resolve(), self.old)
         self.assertEqual(json.loads((self.state / 'activation.json').read_text())['phase'], 'rollback_requested')
+
+    def add_page(self, root):
+        page = root / '_build/prod/rel/mjolnir/lib/mjolnir-0.1.0/priv/call'
+        page.mkdir(parents=True)
+        (page / 'manifest.json').write_text('{}')
+
+    def test_call_origin_enabled_refuses_a_target_without_a_page_before_any_change(self):
+        # Audit G2 (candidate) and G3 (manual rollback is the same activation of an old release;
+        # an automatic rollback would go to the running one).
+        for name, paged in [('candidate', self.old), ('running release', self.new)]:
+            with self.subTest(without_page=name):
+                self.setUp()
+                self.add_page(self.releases / paged.name)
+                host = FakeHost(self.active, call_enabled=True)
+                with self.assertRaisesRegex(ValueError, 'Refused, nothing changed.*no call page.*MJOLNIR_CALL_'):
+                    release.activate(self.new, self.active, self.releases, self.state, host)
+                self.assertEqual(self.active.resolve(), self.old)
+                self.assertEqual((host.snapshots, host.restarts), (0, []))
+                self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_call_origin_enabled_activates_and_rolls_back_between_paged_releases(self):
+        self.add_page(self.old)
+        self.add_page(self.new)
+        host = FakeHost(self.active, call_enabled=True)
+        release.activate(self.new, self.active, self.releases, self.state, host)
+        self.assertEqual(self.active.resolve(), self.new)
+        host = FakeHost(self.active, call_enabled=True)
+        release.activate(self.old, self.active, self.releases, self.state, host)
+        self.assertEqual(self.active.resolve(), self.old)
+
+    def test_call_origin_off_ignores_the_page(self):
+        self.add_page(self.old)
+        self.activate()
+        self.assertEqual(self.active.resolve(), self.new)
+
+    def test_call_origin_state_follows_the_startup_check(self):
+        env = self.base / 'env'
+        self.assertFalse(release.call_origin_enabled(env))
+        origin, sock = 'MJOLNIR_CALL_ORIGIN', 'MJOLNIR_CALL_TLS_INGRESS_SOCKET'
+        for text, enabled in [
+                ('', False), ('OTHER=1\n', False), ('MJOLNIR_CALL_RELAYS=https://r:443\n', False),
+                (origin + '=\n', False), (origin + '=""\n' + sock + "=''\n", False),
+                ('#' + origin + '=https://c\n', False), ('; ' + origin + '=https://c\n', False),
+                ('X' + origin + '=https://c\n', False), (origin + '=https://c\n' + origin + '=\n', False),
+                (origin + '=https://c\n', True), ('A=1\n  ' + origin + ' = "https://c"', True),
+                (sock + '=/run/mjolnir-call/ingress.sock\r\n', True), (origin + '=not-an-origin\n', True),
+                ('export ' + origin + '=https://c\n', True), (origin + '=\n' + origin + '=https://c\n', True),
+                (origin + '=\\\nhttps://c\n', True)]:
+            with self.subTest(text=text):
+                env.write_text(text)
+                self.assertEqual(release.call_origin_enabled(env), enabled)
+
+    def test_call_state_command_reports_the_running_release(self):
+        env = self.base / 'env'
+        def state():
+            return subprocess.run(['python3', '-', 'call-state', str(env), '--active', str(self.active)],
+                                  input=(REPO / 'scripts/release_control.py').read_text(),
+                                  capture_output=True, text=True, check=True).stdout
+        self.assertEqual(state(), 'disabled\n')
+        env.write_text('MJOLNIR_CALL_ORIGIN=https://call.example.test\n')
+        self.assertEqual(state(), 'enabled-without-page\n')
+        self.add_page(self.old)
+        self.assertEqual(state(), 'enabled\n')
 
     def test_refuses_non_versioned_target(self):
         with self.assertRaises(ValueError):
@@ -222,7 +291,7 @@ class ActivationTests(unittest.TestCase):
 
 
 class DeployProcedureTests(unittest.TestCase):
-    def invoke(self, flags=(), failure=''):
+    def invoke(self, flags=(), failure='', call_state='disabled', call_env=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         base = Path(temporary.name)
@@ -237,12 +306,21 @@ fail=os.environ.get('FAIL','')
 if (fail=='layout' and 'test -L /opt/mjolnir' in command) or (fail=='build' and 'scripts/build-release.sh' in command) or (fail=='activation' and 'scripts/cutover-release.sh' in command) or (fail=='native' and 'scripts/build-native.sh' in command):sys.exit(1)
 if os.path.basename(sys.argv[0])=='git':print('0123456789ab')
 if 'python3 - stage' in command:sys.stdin.read()
+if 'python3 - call-state' in command:
+    sys.stdin.read()
+    print(os.environ['CALL_STATE'])
+if '/.call-artifact/' in command and 'cat > ' in command:
+    with open(os.environ['CALLS']+'.sent','ab') as f:f.write(sys.stdin.buffer.read())
 '''
         for name in ['ssh', 'rsync', 'git']:
             path = base / name
             path.write_text(stub)
             path.chmod(0o755)
-        env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ['PATH'], CALLS=str(calls), FAIL=failure)
+        env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ['PATH'], CALLS=str(calls), FAIL=failure, CALL_STATE=call_state)
+        for name in ['MJOLNIR_CALL_ARTIFACT', 'MJOLNIR_CALL_ARTIFACT_SHA256']:
+            env.pop(name, None)
+        env.update(call_env or {})
+        self.sent = Path(str(calls) + '.sent')
         result = subprocess.run(['bash', str(REPO / 'scripts/deploy.sh'), 'fixture', *flags],
                                 env=env, capture_output=True, text=True)
         return result, [json.loads(line) for line in calls.read_text().splitlines()]
@@ -259,6 +337,72 @@ if 'python3 - stage' in command:sys.stdin.read()
         sync = next(call for call in calls if call[0] == 'rsync')
         self.assertIn(':/opt/mjolnir-releases/', sync[-1])
         self.assertNotIn(':/opt/mjolnir/', sync[-1])
+
+    def assert_untouched(self, result, calls, message):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
+        # Only the two read-only questions: the layout and the call origin state.
+        self.assertEqual([call[0] for call in calls], ['ssh', 'ssh'], calls)
+        self.assertIn('call-state /etc/mjolnir/env', calls[1][-1])
+
+    def test_call_origin_enabled_refuses_without_a_verified_page_before_staging(self):
+        digest = 'a' * 64
+        with tempfile.TemporaryDirectory() as empty:
+            for env, message in [
+                    ({}, 'needs the call page'),
+                    ({'MJOLNIR_CALL_ARTIFACT_SHA256': digest}, 'needs the call page'),
+                    ({'MJOLNIR_CALL_ARTIFACT': empty}, 'needs MJOLNIR_CALL_ARTIFACT_SHA256'),
+                    ({'MJOLNIR_CALL_ARTIFACT': empty, 'MJOLNIR_CALL_ARTIFACT_SHA256': 'A' * 64}, '64 lowercase hex'),
+                    ({'MJOLNIR_CALL_ARTIFACT': empty, 'MJOLNIR_CALL_ARTIFACT_SHA256': digest}, 'provenance.json')]:
+                for flags in [[], ['--agent'], ['--app-only'], ['--gateway', '--full']]:
+                    with self.subTest(env=env, flags=flags):
+                        self.assert_untouched(*self.invoke(flags, call_state='enabled', call_env=env), message)
+
+    def test_running_release_without_the_page_or_unknown_state_refuses_before_staging(self):
+        self.assert_untouched(*self.invoke(call_state='enabled-without-page'), 'rollback would not start')
+        self.assert_untouched(*self.invoke(call_state=''), 'could not read the call origin state')
+
+    def test_call_origin_off_builds_exactly_as_before(self):
+        result, calls = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = next(call[-1] for call in calls if 'scripts/build-release.sh' in call[-1])
+        self.assertRegex(build, r"--unit='mjolnir-build-\S+' /bin/bash '\S+/scripts/build-release.sh' '\S+' '\S+'$")
+        self.assertNotIn('MJOLNIR_CALL', str(calls))
+        self.assertNotIn('.call-artifact', str(calls))
+
+    def test_gateway_and_relay_only_deploys_do_not_ask_about_the_call_page(self):
+        for flags in [['--gateway'], ['--relay']]:
+            result, calls = self.invoke(flags, call_state='enabled')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('call-state', str(calls))
+
+    # ARTIFACT_DIR as in test_build_release_call_page.py: a real artifact for this tree's sources.
+    @unittest.skipUnless(os.environ.get('ARTIFACT_DIR'), 'ARTIFACT_DIR not set')
+    def test_verified_page_is_sent_and_required_by_the_build(self):
+        import hashlib
+        artifact = Path(os.environ['ARTIFACT_DIR'])
+        digest = hashlib.sha256((artifact / 'provenance.json').read_bytes()).hexdigest()
+        env = {'MJOLNIR_CALL_ARTIFACT': str(artifact), 'MJOLNIR_CALL_ARTIFACT_SHA256': digest}
+        for state in ['enabled', 'disabled']:  # disabled: the first rollout step, page before enabling
+            with self.subTest(state=state):
+                result, calls = self.invoke(['--agent'], call_state=state, call_env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                commands = [' '.join(call) for call in calls]
+                sync = next(i for i, call in enumerate(calls) if call[0] == 'rsync')
+                sends = [i for i, c in enumerate(commands) if 'cat > ' in c and '.call-artifact' in c]
+                native = next(i for i, c in enumerate(commands) if 'build-native.sh' in c)
+                self.assertEqual(len(sends), 3)
+                self.assertLess(sync, sends[0])
+                self.assertLess(sends[-1], native)
+                tar = next(artifact.glob('call-page-*.tar'))
+                self.assertEqual(self.sent.read_bytes(), b''.join(
+                    path.read_bytes() for path in [artifact / 'SHA256SUMS', artifact / 'provenance.json', tar]))
+                build = next(c for c in commands if 'scripts/build-release.sh' in c)
+                self.assertRegex(build, r"--setenv=MJOLNIR_CALL_ARTIFACT='/opt/mjolnir-releases/\S+/.call-artifact' "
+                                        r"--setenv=MJOLNIR_CALL_ARTIFACT_SHA256=" + digest +
+                                        r" --setenv=MJOLNIR_REQUIRE_CALL_PAGE=1 /bin/bash ")
+        env['MJOLNIR_CALL_ARTIFACT_SHA256'] = 'b' * 64
+        self.assert_untouched(*self.invoke(call_state='enabled', call_env=env), 'not the expected artifact')
 
     def test_gateway_only_never_builds_or_activates_controller_or_sidecars(self):
         result, calls = self.invoke(['--gateway'])

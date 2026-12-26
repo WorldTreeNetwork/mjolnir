@@ -77,6 +77,10 @@ Default full deployments apply host sidecar installations after controller
 verification; failures there report a failed command with the controller already
 updated. `--app-only` provides the isolated controller maintenance path.
 
+On a host with the protected call origin enabled, every deploy must supply the page artifact, and
+activation (including a manual rollback) is refused, before anything changes, unless both the target
+and the running release carry the page: [call page runbook](call-page-ingress.md).
+
 ## Inspect and roll back
 
 ```sh

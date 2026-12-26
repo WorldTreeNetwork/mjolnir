@@ -103,10 +103,62 @@ def stage(releases, active, name):
     return destination
 
 
+ENV_FILE = Path('/etc/mjolnir/env')
+CALL_RUNBOOK = 'docs/runbooks/call-page-ingress.md'
+
+
+def call_origin_enabled(env_file):
+    """Will the next controller start serve the protected call page?
+
+    True when the unit's EnvironmentFile sets MJOLNIR_CALL_ORIGIN or
+    MJOLNIR_CALL_TLS_INGRESS_SOCKET to anything but an empty value: the test
+    Mjolnir.CallPage.require_page!/0 applies at startup. Only the last assignment
+    counts, as in systemd. Any other doubtful spelling reads as enabled, so a
+    mistake refuses a deploy instead of causing an outage.
+    """
+    try:
+        text = Path(env_file).read_text(errors='replace')
+    except FileNotFoundError:
+        return False
+    values = {}
+    for line in text.split('\n'):
+        match = re.match(r'\s*(?:export\s+)?(MJOLNIR_CALL_ORIGIN|MJOLNIR_CALL_TLS_INGRESS_SOCKET)\s*=(.*)', line)
+        if match:
+            values[match[1]] = match[2].strip()
+    return any(value not in ('', '""', "''") for value in values.values())
+
+
+def has_call_page(release):
+    """Was this release packaged with a call page?
+
+    build-release.sh removes priv/call unless it staged a verified artifact, and
+    the page is compiled in from there, so the packaged copy marks its presence.
+    """
+    return any(path.is_file() for path in
+               release.glob('_build/prod/rel/mjolnir/lib/mjolnir-*/priv/call/manifest.json'))
+
+
+def require_call_pages(candidate, previous):
+    """The call origin is on: both activation targets must be able to start (audit G2, G3)."""
+    turn_off = ('turn the call origin off first (remove its gateway route, then unset the '
+                'MJOLNIR_CALL_* variables in ' + str(ENV_FILE) + ') and activate again. See ' + CALL_RUNBOOK)
+    if not has_call_page(candidate):
+        raise ValueError('Refused, nothing changed: the call origin is enabled but ' + candidate.name +
+                         ' has no call page, so it would not start. Activate a release built with '
+                         'MJOLNIR_CALL_ARTIFACT, or ' + turn_off)
+    if not has_call_page(previous):
+        raise ValueError('Refused, nothing changed: the call origin is enabled but the running release ' +
+                         previous.name + ' has no call page, so an automatic rollback to it would not '
+                         'start. To continue, ' + turn_off)
+
+
 class Host:
     def __init__(self, state, active):
         self.state = state
         self.active = active
+
+    def call_origin_enabled(self):
+        return call_origin_enabled(ENV_FILE)
 
     def api(self, method, path, payload=None):
         connection = UnixHTTP('operator', timeout=35)
@@ -283,6 +335,8 @@ def activate(candidate, active, releases, state, host):
     expected = stamp.read_text().strip()
     if not expected:
         raise ValueError('Empty release stamp')
+    if host.call_origin_enabled():
+        require_call_pages(candidate, previous)
     before = host.snapshot()  # Includes working guest exec before stopping anything.
     journal = {'candidate': str(candidate), 'previous': str(previous), 'before': before}
     def record(phase):
@@ -312,8 +366,8 @@ def activate(candidate, active, releases, state, host):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=['stage', 'activate', 'cargo-cache', 'publish'])
-    parser.add_argument('value', help='Release name, candidate directory, native kind, or source file')
+    parser.add_argument('operation', choices=['stage', 'activate', 'cargo-cache', 'publish', 'call-state'])
+    parser.add_argument('value', help='Release name, candidate directory, native kind, source file, or environment file')
     parser.add_argument('destination', nargs='?', help='Destination for publish')
     parser.add_argument('--active', type=Path, default=Path('/opt/mjolnir'))
     parser.add_argument('--releases', type=Path, default=Path('/opt/mjolnir-releases'))
@@ -324,6 +378,12 @@ def main():
         print(stage(args.releases, args.active, args.value))
     elif args.operation == 'cargo-cache':
         print(cargo_cache_dir(args.value))
+    elif args.operation == 'call-state':
+        # deploy.sh asks before it builds; activate() checks again before it changes anything.
+        if not call_origin_enabled(args.value):
+            print('disabled')
+        else:
+            print('enabled' if has_call_page(args.active) else 'enabled-without-page')
     elif args.operation == 'publish':
         if args.destination is None:
             raise SystemExit('publish requires a destination')
