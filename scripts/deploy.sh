@@ -45,6 +45,22 @@ if { $BUILD_GATEWAY || $BUILD_RELAY; } && ! $FULL_DEPLOY; then
     fi
 fi
 
+# Call page (docs/runbooks/call-page-rollout.md). The artifact directory is already on the
+# host. These values are only handed to the build unit; nothing is copied or probed here.
+CALL_BUILD_ENV=""
+if [[ -n "${MJOLNIR_CALL_ARTIFACT:-}${MJOLNIR_CALL_ARTIFACT_SHA256:-}" ]]; then
+    [[ "${MJOLNIR_CALL_ARTIFACT:-}" =~ ^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$ ]] || {
+        echo 'MJOLNIR_CALL_ARTIFACT must be an absolute path on the host' >&2; exit 1; }
+    [[ "${MJOLNIR_CALL_ARTIFACT_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || {
+        echo 'MJOLNIR_CALL_ARTIFACT_SHA256 must be 64 lowercase hex digits' >&2; exit 1; }
+    CALL_BUILD_ENV="--setenv=MJOLNIR_CALL_ARTIFACT=$MJOLNIR_CALL_ARTIFACT --setenv=MJOLNIR_CALL_ARTIFACT_SHA256=$MJOLNIR_CALL_ARTIFACT_SHA256"
+fi
+case "${MJOLNIR_REQUIRE_CALL_PAGE:-}" in
+    '' | 0) ;;
+    1) CALL_BUILD_ENV="$CALL_BUILD_ENV --setenv=MJOLNIR_REQUIRE_CALL_PAGE=1" ;;
+    *) echo 'MJOLNIR_REQUIRE_CALL_PAGE must be 1, 0 or unset' >&2; exit 1 ;;
+esac
+
 # Refuse the old layout before rsync can overwrite any running files.
 remote "test -L $ACTIVE_CODE && test -d $ACTIVE_CODE" || {
     echo 'Migrate the existing installation to the versioned-release symlink first.' >&2; exit 1;
@@ -85,7 +101,7 @@ if $BUILD_GATEWAY; then
     remote "python3 -c 'import tomllib; tomllib.load(open(\"/etc/mjolnir/gateway.toml\", \"rb\"))'"
 fi
 if $BUILD_ELIXIR; then
-    remote "systemd-run --quiet --wait --pipe --collect --property=User=root --property=SetLoginEnvironment=yes --property=CPUQuota=200% --property=MemoryMax=4G --unit='mjolnir-build-$RELEASE_NAME' /bin/bash '$REMOTE_CODE/scripts/build-release.sh' '$REMOTE_CODE' '$RELEASE_NAME'"
+    remote "systemd-run --quiet --wait --pipe --collect --property=User=root --property=SetLoginEnvironment=yes --property=CPUQuota=200% --property=MemoryMax=4G $CALL_BUILD_ENV --unit='mjolnir-build-$RELEASE_NAME' /bin/bash '$REMOTE_CODE/scripts/build-release.sh' '$REMOTE_CODE' '$RELEASE_NAME'"
     if ! $APP_ONLY; then
         # Finish native compilation before changing the running controller.
         native_build blob
