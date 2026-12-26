@@ -53,7 +53,7 @@ Host `root@45.76.77.97`, read 2026-12-26 between 15:40 and 17:00 UTC.
 | Fact | Value | Label |
 |---|---|---|
 | Active controller release | `/opt/mjolnir-releases/79bfc50e07cd-20261206T205410Z-3543440`; the last five activations are all `verified` | read |
-| Controller source | `79bfc50e` is **not on `main`**. It is the tip of `origin/catalog-mount-prefixes`: `801958b5` plus one commit (`MJOLNIR_ALLOWED_MOUNT_PREFIXES`, 16 lines in `config/`). `main` is 284 commits ahead of `801958b5` and does not have that commit. The production release has no call code | run (`git merge-base --is-ancestor`, `git rev-list --count`) |
+| Controller source | `79bfc50e` is **not on `main`**. It is the tip of `origin/catalog-mount-prefixes`: `801958b5` plus one commit (`MJOLNIR_ALLOWED_MOUNT_PREFIXES`, 16 lines in `config/`). `main` is 288 commits ahead of `801958b5` (at `1dbd0c25`) and does not have that commit. The production release has no call code | run (`git merge-base --is-ancestor`, `git rev-list --count`) |
 | Controller unit | Installed unit equals the active release's copy; no drop-ins; `RuntimeDirectory=mjolnir`; `Restart=always`, `RestartSec=5`, start limit 5 in 60 s; `EnvironmentFile=/etc/mjolnir/env` | read |
 | `/etc/mjolnir/env` | `0600 root`, 40 lines, 18 assignments, all plain `NAME=value` (`env_grammar`'s rule matches every line), ends with a newline. No `MJOLNIR_CALL_*`, no `MJOLNIR_TAP_POOL_SIZE`. It sets `MJOLNIR_ALLOWED_MOUNT_PREFIXES` (two entries) | run (names and counts only) |
 | Operator socket | `/run/mjolnir/operator.sock`, `srw------- root`. `/run/mjolnir` is `mjolnir_pg 0750`. `/run/mjolnir-call` does not exist | run |
@@ -75,7 +75,7 @@ Consequences:
 
 1. **No gateway deploy is needed.** The installed binary has the Unix backend and is the `main`
    gateway source. The one step that restarts every site is not part of this procedure.
-2. **Stage 1 is a catch-up of 284 commits**, not a call change, and it would silently drop a
+2. **Stage 1 is a catch-up of about 290 commits**, not a call change, and it would silently drop a
    production setting unless the prerequisite in 4.2 is done first.
 3. **The call name answers today** (a redirect to the parking site). That answer, recorded just
    before the route is published, is what "withdrawn" looks like afterwards. It is not a fixed 400.
@@ -236,7 +236,7 @@ because it is ordinary deploy risk. Each has a way to notice it and a way back.
 | A5 | **Nothing enforces page-bearing deploys while the page is enabled.** A controller deploy without the three variables builds a release that refuses to start; activation then waits up to 300 s and rolls back, with the API and tenant Postgres down meanwhile. `just restart` bypasses activation | The deploy output says `this release embeds no call page`; the deploy exits nonzero | Activation rolls back by itself. Use the procedure in section 8 |
 | A6 | **Two mechanisms run on the host for the first time during the rollout:** the loader check's transient unit (step 4.6c) and the environment validation's transient unit (step 4c). Both were tested here without systemd | Both fail closed: without the exact expected last line they print FAIL and the stage stops | Nothing to undo: neither changes state |
 | A7 | **The page has never met the installed relay.** Same moq pin on both sides is the only prior evidence | Step 6.8 | The page can stay on or be withdrawn; nothing else is affected |
-| A8 | **Stage 1 is a large unrelated change**: 284 commits, new guest and TAP-pool code that has never run on this host, sidecars from 2026-12-06 left as they are | Activation's own guest and site checks; `after_restart` | Automatic rollback; by hand, the guarded activation in step 1e or appendix R |
+| A8 | **Stage 1 is a large unrelated change**: about 290 commits, new guest and TAP-pool code that has never run on this host, sidecars from 2026-12-06 left as they are | Activation's own guest and site checks; `after_restart` | Automatic rollback; by hand, the guarded activation in step 1e or appendix R |
 | A9 | **Same site as other `worldtree.network` content.** Content on a sibling name is same-site to the call page | — | Move to a separate domain before a public announcement |
 | A10 | **Memory.** Swap is full and a build may use 4 GiB | `free -m` before each deploy | Postpone |
 | A11 | **Evidence still owed** from the readiness audit: run R2 has no receipt; run R3 has none for the installed binary; the browser harness review is a send-back (section 9) | — | The owner's decision to deploy before them |
@@ -317,9 +317,23 @@ The artifact is a parameter of this runbook:
   **asset count**.
 
 The artifact is bound to the page sources: `artifact.py stage` refuses unless the provenance
-source digest equals that of the tree being deployed. On `main` today that digest starts
-`6fcc0d65` **[run: `check-page.py --sources .`]**. After a page source change only a new artifact
-is accepted.
+source digest equals that of the tree being deployed. After a page source change only a new
+artifact is accepted.
+
+**The artifact on record today** is build `f7f1e7c9cdaccb98af73`, recorded in
+`clients/call-crypto/logs/artifacts/f7f1e7c9cdaccb98af73.md` (`ab00702a`) **[read]**:
+
+| | |
+|---|---|
+| Build id | `f7f1e7c9cdaccb98af73` |
+| Provenance sha256 | `e510ffd95901cbece2accabf0cdd846ca2ee7d3e1ab79d37c6bcda1bcef20fc5` |
+| Assets | 17 |
+| Source digest | `674f24e3…`, the digest of `main` since the subscription fix `66441396` **[run: `check-page.py --sources .`]** |
+| Bytes | On the Mac that built it, in the directory that record names. No host copy and no off-machine copy yet |
+| Status | **Not acceptance reviewed**; produced for a test deployment. Deploying it is the owner's decision |
+
+The earlier build `6f148e2777fde335c73b` is refused by the build since `66441396`. Take the three
+values from the record file itself when you type them, not from this table.
 
 Producing one (Apple silicon; no production change) is unchanged:
 
@@ -404,8 +418,9 @@ test "$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p["pa
 
 The provenance file is trusted only after its digest matched the separately held one; the other
 values are then read from it. The archive itself is checked against the provenance by the build
-and again by `verify-call-page.py` in steps 4f and 6.1. No real artifact was at hand when this was
-written; the last command was run on a synthetic provenance file only.
+and again by `verify-call-page.py` in steps 4f and 6.1. All four lines pass for the artifact on
+record (`f7f1e7c9cdaccb98af73`) at `main` **[run]**; with another build id the last one refuses
+**[run on a synthetic provenance file]**.
 
 The relay list against the **browser's** parser (the same file the page ships) **[run with node
 26.3.0: prints `BROWSER-PARSER-OK` and exits 0 for the expected list and for a two-relay list;
@@ -1178,9 +1193,12 @@ kernel allows new mount and network namespaces.
   `env_validate`'s transient unit, the timed restore, `upgrades_hold` and `upgrades_release` were
   tested with stubs or not at all. That the installed binary honours `RUST_LOG=mjolnir_gateway=debug`
   is inferred; the script fails if the debug lines are missing.
-- **The verifier never saw a real artifact or the real page**: a synthetic artifact and a local
-  server only. The request through the ingress socket with `http://call.worldtree.network` as the
-  base (step 4f) is taken from the previous version of this runbook.
+- **The verifier never saw the controller serve the page.** It passes 26 of 26 for the artifact
+  on record when the project's reference server (`page/serve-built.mjs`) serves it, but the
+  controller's own plug and the gateway were not in that path. The request through the ingress
+  socket with `http://call.worldtree.network` as the base (step 4f) is taken from the previous
+  version of this runbook.
+- **No release was built with the artifact on record**, and it has no acceptance review.
 - **The certificate was not issued.** `Mjolnir.API.Certs.issue/2` and `Certs.remove/2` were read,
   not run, for this name. Let's Encrypt's limits are quoted from general knowledge.
 - `Custody.prepare` through `rpc` (step 1d), the `setpriv` probes, the `421` for a wrong SNI.
@@ -1590,6 +1608,13 @@ socket) that serves it the way the controller does, with tampered artifacts and 
 | g1 relay `https://127.1:443`; g2 no port; g3 uppercase; g4 empty; g4b port 70000; g5 unknown option; g6 base URL with a path | FAIL | FAIL before any request |
 | s0 the served relay list differs; s1 list not rendered; s2 `connect-src 'none'`; s3 a header twice; s4 `Set-Cookie`; s5 a denied path answers 200; s6 a redirect; s7 one asset byte changed; s8 wrong content type; s9 a denial with another policy | FAIL | FAIL, each naming the path and the header |
 | s10 nothing listening; s11 Unix socket missing | FAIL | FAIL (`curl exit 7`) |
+
+**Against the real artifact [run]**: build `f7f1e7c9cdaccb98af73` (the one on record, 4.3),
+unpacked and served by the project's reference server `clients/call-crypto/page/serve-built.mjs`,
+which applies the same route, header and denial rules as the controller's plug:
+`PASS build f7f1e7c9cdaccb98af73: 26 of 26 checks passed (shell 2, assets 17, denials 7)`, exit 0,
+also under `python3 -O`. With another expected relay than the one served: FAIL, 7 of 26, exit 1.
+With `--assets 16` or the old build id: FAIL before any request.
 
 <!-- file: verify-call-page.py -->
 
