@@ -8,7 +8,7 @@ Contract: `openspec/changes/add-call-e2ee/reviews/2026-12-06-c3-p1-ingress-archi
 [[route]]
 apex = "example.org"
 subdomain = "call"          # empty subdomain is the bare apex host
-backend = "unix:/run/mjolnir/call-ingress.sock"
+backend = "unix:/run/mjolnir-call/ingress.sock"
 require_tls = true
 ```
 

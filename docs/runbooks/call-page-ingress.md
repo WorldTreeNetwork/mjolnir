@@ -1,16 +1,219 @@
-> **Not ready for gateway-backed activation (review 7751cdb2).** The current
-> gateway rewrites X-Forwarded-Proto only on the first HTTP request, then tunnels
-> subsequent bytes. The trusted-ingress assumption below is not established for
-> keep-alive or pipelined requests. Do not enable this arrangement until a
-> request-complete transport boundary is implemented and reviewed. The dedicated
-> call-host routing fence is independent and now denies mismatched origins before
-> normal API/Auth dispatch. No production route has been enabled by this work.
+# Call page origin: rollout and ingress contract
 
-# Call page ingress contract (add-call-e2ee C3, review R1)
+**Status: off everywhere.** No gateway route, DNS name, certificate or host setting exists for a call
+origin, and nothing here authorizes one. An owner approves each rollout. Still open before a first
+release: the runtime evidence and owner decisions in
+`openspec/changes/add-call-e2ee/reviews/2026-12-26-c3-release-readiness-audit.md` section 5, and the
+Linux checks at the end of the rollout section.
 
-**Status: contract and controller enforcement only.** No gateway route, DNS record, certificate or
-host configuration has been created for a call origin. Nothing here is production-route
-compatibility evidence until a deployed route is tested against it.
+The page is reached only through the gateway's TLS listener and a Unix socket (the P1 ingress,
+below). Header-based trust of the gateway hop is withdrawn and unsupported.
+
+## Rollout
+
+### Owner inputs
+
+| Input | Value |
+|---|---|
+| Public hostname | **OWNER INPUT**, written `<call-host>` below. A name outside `*.vm.worldtree.network` does not share a site with guest-hosted pages |
+| DNS record for it, to the gateway | **OWNER INPUT** |
+| Certificate | **OWNER INPUT**: ACME through the route's apex, or a `[[cert]]` entry you supply |
+| Relay list | **OWNER INPUT**. Likely `https://media-relay.worldtree.network:443`. The page has not been tested against the installed relay binary |
+| Where the artifact bytes are kept, and where its digest is kept apart from them | **OWNER INPUT** |
+
+### 1. Artifact and digest
+
+`clients/call-crypto/scripts/produce-artifact.sh <out-dir>` builds the artifact directory
+(`call-page-<build>.tar`, `provenance.json`, `SHA256SUMS`) and prints the sha256 of
+`provenance.json`. It runs on an Apple silicon Mac only, with a `TMPDIR` that contains no symlink.
+The bytes are reproducible; they are never committed.
+
+Accepted artifact: build `6f148e2777fde335c73b`, produced with `MJOLNIR_REV=16983248`.
+
+- provenance: `322beef265c35491540cabc87a156d3e3d3d6f7f8572f1f7d1888c5fd83b8474`
+- tar: `c28b39ab8c261e09113415baa22b5388158852052856a97561b9e8bca557bee5`
+
+An artifact is valid only for a tree with the same page sources. Any edit under
+`clients/call-crypto/page/` or `call/` needs a new artifact and a new review.
+
+`deploy.sh` takes the directory and the digest from the environment. Take the digest from the review
+or the owner's record, never from the artifact directory:
+
+```sh
+export MJOLNIR_CALL_ARTIFACT=/path/to/artifact-dir
+export MJOLNIR_CALL_ARTIFACT_SHA256=322beef265c35491540cabc87a156d3e3d3d6f7f8572f1f7d1888c5fd83b8474
+```
+
+It verifies them locally, copies the three files to `<release>/.call-artifact` on the host, and
+`build-release.sh` verifies them there again before it compiles the page in.
+
+### 2. Gateway
+
+The gateway must contain `6c2c5b80` (Unix routes, and refusal of malformed ones). A controller deploy
+does not update it, and the installed binary does not print its revision, so deploy it from current
+`main` unless you know what is installed. This restarts the gateway for every site:
+
+```sh
+./scripts/deploy.sh <host> --gateway
+```
+
+### 3. Release with the page, feature still off
+
+```sh
+./scripts/deploy.sh <host> --app-only
+ssh <host> 'ls /opt/mjolnir/_build/prod/rel/mjolnir/lib/mjolnir-*/priv/call/manifest.json'
+```
+
+This also installs the unit that provides `/run/mjolnir-call`. One such release is enough: the next
+deploy rolls back to it automatically. Deploy a second one only if you want an older page-bearing
+release to roll back to by hand while the call origin is on.
+
+### 4. Environment
+
+Back up `/etc/mjolnir/env`, then add these lines. Set them only in this file, not in a unit drop-in:
+the deploy and rollback checks read nothing else. Bash also sources the file, so separate relays with
+a comma, not a space.
+
+```sh
+MJOLNIR_CALL_ORIGIN=https://<call-host>
+MJOLNIR_CALL_RELAYS=https://media-relay.worldtree.network:443
+MJOLNIR_CALL_TLS_INGRESS_SOCKET=/run/mjolnir-call/ingress.sock
+MJOLNIR_CALL_TLS_INGRESS_OWNER=0
+MJOLNIR_CALL_TLS_INGRESS_GROUP=<gid from: getent group mjolnir>
+```
+
+Leave `MJOLNIR_CALL_INGRESS_PEERS` unset. A missing page, a missing or invalid relay list, or an
+invalid ingress setting stops the controller from starting, and a plain restart has **no automatic
+rollback**. So ask the installed release first. This starts no controller:
+
+```sh
+bash -c 'set -a; . /etc/mjolnir/env; set +a; unset RELEASE_ROOT
+exec /opt/mjolnir/_build/prod/rel/mjolnir/bin/mjolnir eval "
+Application.load(:mjolnir)
+:ok = Mjolnir.CallPage.require_page!()
+:ok = Mjolnir.CallPage.require_relays!()
+{:ok, ingress} = Mjolnir.CallIngress.Config.load()
+{:ok, page} = Mjolnir.CallPage.page()
+IO.inspect({page.build_id, Mjolnir.CallPage.relays(), ingress})"'
+```
+
+It must print the expected build id, relays, host, path, owner `0` and group. Then:
+
+```sh
+systemctl restart mjolnir
+stat -c '%n %U:%G %a' /run/mjolnir-call /run/mjolnir-call/ingress.sock
+# /run/mjolnir-call root:mjolnir 750 ; ingress.sock root:mjolnir 660
+runuser -u mjolnir -- curl -si --unix-socket /run/mjolnir-call/ingress.sock http://<call-host>/call | head -20
+```
+
+If the controller does not come up, comment the `MJOLNIR_CALL_*` lines out again, restart, and read
+`journalctl -u mjolnir`.
+
+### 5. DNS, certificate, then the route
+
+The route comes last: until then nothing public reaches the page. Its apex must already be a
+`[[domain]]`.
+
+```toml
+[[route]]
+apex = "<apex>"
+subdomain = "<label>"       # "" is the bare apex
+backend = "unix:/run/mjolnir-call/ingress.sock"
+require_tls = true
+```
+
+Under an apex with `fallthrough = "none"` and ACME on, the route also adds the name to the
+certificate request. A `[[cert]]` for the host keeps it out.
+
+**A bad Unix route rejects the whole gateway config, not just itself.** Causes include a missing
+`require_tls = true`, an unknown apex, and any other route or alias on the same name. On reload the
+gateway logs `SIGHUP: config reload failed, keeping previous` and keeps serving the old table, so all
+looks well. But every later reload, including the automatic ones for deployed apps, is ignored too,
+and the next restart exits and **stops every site**. So never leave a rejected file in place, and
+check a copy first. With its listeners removed the gateway parses the config and exits:
+
+```sh
+T=$(mktemp -d); cp -r /etc/mjolnir/gateway.d "$T/"
+# <new-config> is the edited copy of gateway.toml, not yet installed
+grep -vE '^[[:space:]]*(listen|listen_tls)[[:space:]]*=' <new-config> > "$T/gateway.toml"
+env -u GATEWAY_CONFIG_D GATEWAY_CONFIG="$T/gateway.toml" /usr/local/bin/mjolnir-gateway
+# good: "no listeners configured"    bad: "config load failed: ..."
+```
+
+If the config has a `[quic]` table, delete it from the copy too, or the check goes on to start.
+Install the file, then:
+
+```sh
+systemctl reload mjolnir-gateway
+journalctl -u mjolnir-gateway --since -1min | grep -i 'reload failed'    # must print nothing
+```
+
+### 6. Checks after enabling
+
+From another machine, with the artifact at hand:
+
+```sh
+H=<call-host>; BUILD=6f148e2777fde335c73b
+curl -s -D - -o /dev/null "https://$H/call"       # 200, no-store, and connect-src lists exactly the relays
+tar -xOf "$MJOLNIR_CALL_ARTIFACT/call-page-$BUILD.tar" manifest.json |
+  python3 -c 'import json,sys; [print(a["sha256"], a["name"]) for a in json.load(sys.stdin)["assets"]]' |
+  while read -r want name; do
+    got=$(curl -sf "https://$H/call/assets/$BUILD/$name" | shasum -a 256 | cut -d' ' -f1)
+    [ "$got" = "$want" ] && echo "ok $name" || echo "BAD $name"
+  done
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' "http://$H/call"      # 404, no redirect
+for p in / /api/health /api/vms; do curl -s -o /dev/null -w "%{http_code} $p\n" "https://$H$p"; done   # 404
+curl -s -o /dev/null -w '%{http_code}\n' https://api.vm.worldtree.network/api/health   # as before
+```
+
+- Every other site still serves: `just smoke-domains`.
+- Hold a two-person call in each supported browser on separate networks, with real camera and
+  microphone. `mj relay token <room> <label> --json` once per person. A token lasts at most an hour
+  by default, and the call ends with it.
+- Only now add `https://<call-host>/call` to `/etc/mjolnir/release-checks.json`. Earlier, enabling
+  would count as a regression.
+
+### Later deploys
+
+Every controller deploy to a host with the call origin on must carry the page. Keep both variables
+set, for example in the `.env` that `just` loads. `deploy.sh` refuses, before it stages or builds
+anything, when the artifact is absent or does not verify, or when the running release has no page.
+Activation checks the candidate and the running release again before it touches the controller. A host
+with the call origin off is not affected.
+
+### Turning it off, and rolling back
+
+1. Remove the call URL from `/etc/mjolnir/release-checks.json`.
+2. Remove the gateway route (check the copy as above) and reload. The page is now unreachable.
+3. Comment out every `MJOLNIR_CALL_*` line in `/etc/mjolnir/env` and `systemctl restart mjolnir`.
+   systemd removes the socket and empties `/run/mjolnir-call`.
+4. Only then, if needed, activate an older release (`application-releases.md`).
+
+An activation is refused, with nothing changed, while the call origin is on and either the release to
+activate or the running one has no page: a release without a page does not start with these variables
+set, so it would take the control plane down. Rolling back between two page-bearing releases needs no
+change. Turning the page off does not end calls in progress; their media goes through the relay until
+the tokens expire.
+
+### Not yet verified on a real host
+
+- `scripts/test-call-ingress-unit.sh` (needs docker): custody under the shipped unit and a real
+  systemd, in a throwaway container.
+- `scripts/c3/r2-linux-custody.sh` and `scripts/c3/r3-gateway-bandit.sh`: distinct identities, and
+  the real gateway to Bandit.
+- The real release under the real unit with Postgres running: the step 4 `stat` and `curl`, then the
+  same again after `systemctl restart mjolnir`.
+- A real `deploy.sh` with the artifact, and the config check in step 5, which is read from the
+  gateway source and has not been run.
+
+## Socket directory
+
+The unit provides `/run/mjolnir-call` through `RuntimeDirectory=`: root, 0750, recreated on every
+start. Do not put the socket anywhere under `/run/mjolnir`. Postgres takes ownership of that
+directory at each start, so custody refuses the socket there (`dir_unsafe`), and refuses any
+directory below it (`untrusted_ancestor`).
+
+# Ingress contract (add-call-e2ee C3, review R1)
 
 ## What the controller compares
 
@@ -65,14 +268,17 @@ whatever `Host` and `X-Forwarded-Proto` the client wrote, from the loopback peer
 requests also skip the SNI/Host check. This is established from source, not from a live test.
 **Header-based trust of the gateway hop is therefore withdrawn.**
 
-## Proposal (for parent review): a connection-bound scheme, not a header
+## Design record: a connection-bound scheme, not a header
 
-**P1 (recommended): a dedicated call ingress listener that only the gateway's TLS side dials.**
+Accepted and implemented as P1; the sections after this one describe what was built. Kept for the
+reasoning.
+
+**P1 (chosen): a dedicated call ingress listener that only the gateway's TLS side dials.**
 
 *Controller.*
 
 - A second Bandit listener on a Unix socket, `MJOLNIR_CALL_TLS_INGRESS_SOCKET` (for example
-  `/run/mjolnir/call-ingress.sock`, mode 0660, group of the gateway user `mjolnir`; the controller
+  `/run/mjolnir-call/ingress.sock`, mode 0660, group of the gateway user `mjolnir`; the controller
   runs as root).
 - Its plug is terminal and mounts nothing else. Every connection it accepts has the scheme `https`
   and the public port from `MJOLNIR_CALL_ORIGIN`, because of **which listener accepted it**, not
@@ -101,7 +307,9 @@ requests also skip the SNI/Host check. This is established from source, not from
 restrict that to the gateway user, and what they obtain is the public call page. There is no new
 shared secret and no forwarded-header trust.
 
-*Required before activation.* These are regression tests, and none exist yet.
+*Required before activation.* (1) is `test/mjolnir/call_ingress_test.exs`; (2) is the gateway crate's
+`unix_` and `gateway_ingress` tests; (3) is `scripts/c3/r3-gateway-bandit.sh`, whose run on the
+current gateway is still owed.
 
 1. **Controller, a real Bandit on a temporary Unix socket, driven by a raw socket client:**
    - Keep-alive sequence:
@@ -141,9 +349,7 @@ and one route flag.
 ## P1 controller half (implemented, not activated)
 
 Contract: review `2026-12-06-c3-p1-ingress-architecture-advise.md` (accept). Gateway half:
-`openspec/changes/add-call-e2ee/spikes/c3-ingress/GATEWAY-UNIX.md`. Neither is deployed, and
-the warning at the top of this file still applies until the gateway→Bandit integration evidence
-lands.
+`openspec/changes/add-call-e2ee/spikes/c3-ingress/GATEWAY-UNIX.md`. Neither is activated.
 
 | Env | Meaning |
 |---|---|
@@ -151,8 +357,11 @@ lands.
 | `MJOLNIR_CALL_TLS_INGRESS_OWNER` | Numeric uid that owns the directory and socket (the controller's, `0` in production) |
 | `MJOLNIR_CALL_TLS_INGRESS_GROUP` | Numeric gid of the gateway user (`getent group mjolnir`) |
 | `MJOLNIR_CALL_ORIGIN` | Must be canonical `https://`. Its host and port (default 443) are the external authority |
+| `MJOLNIR_CALL_RELAYS` | One to four `https://host:port`, port required, comma-separated. Rendered into the page and its `connect-src` |
 
-If the socket is set and any of these is invalid, startup fails. No TCP fallback.
+If the socket is set and any of the first four is invalid, startup fails. No TCP fallback. If the
+socket or the origin is set, startup also fails without a page in the release, or with a missing or
+invalid relay list.
 
 - **Supervision.** `Mjolnir.CallIngress` runs `Prepare → Bandit → Seal` under `one_for_all`.
   Bandit runs HTTP/1.1 only (HTTP/2 and WebSocket off), with a 15 s read timeout and a 5 s
