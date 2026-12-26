@@ -77,9 +77,15 @@ Default full deployments apply host sidecar installations after controller
 verification; failures there report a failed command with the controller already
 updated. `--app-only` provides the isolated controller maintenance path.
 
-On a host with the protected call origin enabled, every deploy must supply the page artifact, and
-activation (including a manual rollback) is refused, before anything changes, unless both the target
-and the running release carry the page: [call page runbook](call-page-ingress.md).
+Before any cutover step, activation establishes the call origin state: it reads `/etc/mjolnir/env`
+strictly, asks systemd for the unit's effective environment sources, and compares both with the
+running controller. A missing or unreadable settings file, or a `MJOLNIR_CALL_*` variable in any form
+or place other than one plain line in that file, refuses the activation with nothing changed. When a
+call setting is present, the release to activate and the release an automatic rollback would return
+to each run their own startup checks against those settings (`bin/mjolnir eval`, nothing is
+started), and the page compiled into each is compared with its build record. On a host with no call
+setting none of that runs. Change call settings only with `scripts/call-origin.sh`:
+[call page runbook](call-page-ingress.md).
 
 ## Inspect and roll back
 
@@ -87,10 +93,13 @@ and the running release carry the page: [call page runbook](call-page-ingress.md
 readlink -f /opt/mjolnir
 systemctl show mjolnir -p ExecStart -p DropInPaths
 cat /var/lib/mjolnir/releases/<activation>/activation.json
-# Same guarded activation procedure for a retained, compatible older release:
+# Same guarded activation procedure for a retained, compatible older release. Use the newest
+# helper this host has seen: a verified activation keeps a copy outside every release tree, so
+# activating an old release never leaves the next activation to a helper without the guards.
+HELPER=/var/lib/mjolnir/releases/guard/release_control.py
+[ -f "$HELPER" ] || HELPER=/opt/mjolnir/scripts/release_control.py
 systemd-run --wait --pipe --collect --unit=mjolnir-manual-rollback \
-  /bin/bash /opt/mjolnir/scripts/cutover-release.sh \
-  /opt/mjolnir-releases/<previous-release>
+  python3 "$HELPER" activate /opt/mjolnir-releases/<previous-release>
 ```
 
 The canonical unit has no release-specific override. `UnsetEnvironment=RELEASE_ROOT`
