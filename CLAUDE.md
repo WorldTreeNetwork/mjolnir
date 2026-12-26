@@ -21,9 +21,8 @@ VMs are fully functional: spawn, exec, kill lifecycle working end-to-end with Cl
 ### Deployment
 
 - Server: `ssh root@45.76.77.97`
-- Dev laptop: `ssh dorje@10.43.1.243` (Framework5070, Arch). Mjolnir compiles and tests go here, including guest-agent and vsock builds. mise has Elixir 1.20.4 and OTP 27.3.4.19. Checkout `~/work/IdentiKey/mjolnir`. `/opt/mjolnir` is this machine's own install; its VMs are not mission critical and that install may be updated. Production deploys stay on the server above.
-  - Its address depends on the network: `192.168.0.108` on the home LAN (DHCP, check there first), `10.43.1.243` elsewhere, `100.121.90.25` on Tailscale. Root SSH is off, and `scripts/deploy.sh` assumes root, so deploy to it through an `ssh` wrapper on `PATH` that rewrites the host to `dorje@<addr>` and runs the command under `sudo -H bash -c`. Use `--app-only`. `MJOLNIR_PUBLISHED_PORT_RANGE=20000-20099` is set in its `/etc/mjolnir/env`.
-  - Operator calls there: `sudo bash /opt/mjolnir/scripts/operator-curl.sh`. A spawn needs an `x-owner-id` header holding a canonical base58 32-byte id.
+- Linux environment: the server above is the only one (the Framework laptop was sold, 2026-12). Run Linux-only compiles and tests there inside a Mjolnir VM (`mj spawn --base ci-ubuntu-24.04 --memory 4096`), not on the host itself, unless the check needs the host (systemd unit, KVM, gateway). This Mac can drive browsers for end-to-end checks.
+  - Operator calls on a host: `bash /opt/mjolnir/scripts/operator-curl.sh`. A spawn needs an `x-owner-id` header holding a canonical base58 32-byte id.
 - Deploy via Justfile (preferred): `just deploy`, `just deploy-boot`, `just deploy-rootfs`
 - Deploy via script: `./scripts/deploy.sh root@45.76.77.97` (add `--agent` for guest agent rebuild, `--rootfs` for disk image)
 - Guest agent cross-compile target: `x86_64-unknown-linux-musl`
@@ -158,7 +157,7 @@ cd native/mjolnir_guest_agent && cargo build --release    # Build guest agent
 
 The guest agent binary is `mjolnir-agent` and must be cross-compiled for the VM's target architecture (x86_64-unknown-linux-musl for static linking).
 
-**Important: the guest agent does not build on macOS.** It depends on `tokio-vsock`, which is Linux-only — `cargo check` and `cargo build` both fail on macOS. (The `mj` client does build on a Mac: `just build-client`.) Compile and test on the Framework laptop (`ssh dorje@10.43.1.243`). Production deploys still go to the server (`ssh root@45.76.77.97`):
+**Important: the guest agent does not build on macOS.** It depends on `tokio-vsock`, which is Linux-only — `cargo check` and `cargo build` both fail on macOS. (The `mj` client does build on a Mac: `just build-client`.) Compile and test it in a Mjolnir VM on the server (see Deployment). Production deploys go to the server (`ssh root@45.76.77.97`):
 
 ```bash
 just deploy-boot                # Deploy, then cross-compile the boot agent, build the initramfs, copy it to /var/lib/mjolnir/boot/
