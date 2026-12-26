@@ -120,14 +120,62 @@ defmodule Mjolnir.Gateway.Routes do
           ],
           (String.t() -> String.t())
         ) :: [Route.t()]
-  def build_routes(registry_entries, extra_domains, running_vm_ids, apexes, ip_resolver) do
+  def build_routes(
+        registry_entries,
+        extra_domains,
+        running_vm_ids,
+        apexes,
+        ip_resolver,
+        reserved \\ reserved_hosts()
+      ) do
     running = running_set(running_vm_ids)
 
     registry_entries
     |> desired_specs(extra_domains)
+    |> reject_reserved(reserved)
     |> Enum.flat_map(&spec_to_route(&1, running, apexes, ip_resolver))
     |> Enum.sort_by(&{&1.apex, &1.subdomain})
   end
+
+  @doc """
+  Hostnames no generated route may claim: the protected call origin's host, when one is
+  configured.
+
+  The operator's own `unix:` route for that name lives in the base gateway config. The gateway
+  rejects the WHOLE merged configuration when a TCP route has the same key
+  (`native/mjolnir_gateway/src/config.rs`, "conflicts with a unix route"): a reload then keeps the
+  old table and every later reload is ignored, and the next gateway restart serves no site at
+  all. So a deployed app that asks for the call hostname gets no route, and a loud log line,
+  instead of taking the gateway down later (call delivery review 2026-12-26, finding 3).
+  """
+  @spec reserved_hosts() :: [String.t()]
+  def reserved_hosts do
+    case Mjolnir.CallPage.parse_origin(Application.get_env(:mjolnir, :call_origin)) do
+      {_scheme, host, _port} -> [host]
+      nil -> []
+    end
+  end
+
+  defp reject_reserved(specs, reserved) do
+    reserved = MapSet.new(reserved, &normalize_host/1)
+
+    Enum.reject(specs, fn spec ->
+      hit = MapSet.member?(reserved, normalize_host(spec.fqdn))
+
+      if hit do
+        Logger.error(
+          "Gateway.Routes: REFUSING route for #{spec.fqdn} (app #{spec.app_name}, VM " <>
+            "#{spec.vm_id}): that hostname is reserved for the protected call origin " <>
+            "(MJOLNIR_CALL_ORIGIN). No route emitted. Give the app another domain."
+        )
+      end
+
+      hit
+    end)
+  end
+
+  # Hostnames compare case-insensitively, and a trailing dot names the same host.
+  defp normalize_host(host), do: host |> String.downcase() |> String.trim_trailing(".")
 
   @doc """
   Split `fqdn` into `{subdomain, apex}` against `apexes`, matching the **longest**
@@ -189,6 +237,7 @@ defmodule Mjolnir.Gateway.Routes do
     * `:ip_resolver` — `(vm_id -> ip)` (default `Network.allocate_ip/1`)
     * `:path` — drop-in file path (default `:gateway_routes_path` config)
     * `:reload` — `(-> any)` reload effect (default `systemctl reload mjolnir-gateway`)
+    * `:reserved_hosts` — hostnames that get no generated route (default `reserved_hosts/0`)
 
   Returns `{:ok, routes}` or `{:error, reason}` (file write failure).
   """
@@ -213,7 +262,18 @@ defmodule Mjolnir.Gateway.Routes do
 
       {:error, :running_vms_unknown}
     else
-      routes = build_routes(registry_entries, extra_domains, running_vm_ids, apexes, ip_resolver)
+      reserved = Keyword.get_lazy(opts, :reserved_hosts, &reserved_hosts/0)
+
+      routes =
+        build_routes(
+          registry_entries,
+          extra_domains,
+          running_vm_ids,
+          apexes,
+          ip_resolver,
+          reserved
+        )
+
       toml = render_toml(routes)
       warn_on_removed_routes(path, routes)
 
