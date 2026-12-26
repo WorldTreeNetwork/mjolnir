@@ -199,7 +199,8 @@ plus `listen`, `listen_tls`, `connect_timeout_secs = 3`, `[tls] cert/key` and
 
 **Build** (unprivileged, `r3 build <out> [rev]`):
 - `git archive` of `native/` and the spike test file. There is no worktree and no checkout change.
-- It refuses unless the gateway tree is `d14eac00…` and `Cargo.lock` is `7c465016…`.
+- It refuses unless the gateway tree is `03a379bd…` and `Cargo.lock` is `2aefd1bf…` (pins moved
+  2026-12-26 to the gateway on `main`; they were `d14eac00…` and `7c465016…`).
 - `cargo build --locked --release` and `cargo test --no-run`, then the accepted crate evidence:
   `--lib unix_` and `--bin mjolnir-gateway gateway_ingress`.
 - `receipt.txt` records rev, tree, lock, the spike blob, the release binary sha256, each test

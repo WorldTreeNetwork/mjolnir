@@ -19,8 +19,11 @@
 # Every stage has a deadline. Logs are sanitized (<repo>, <tmp>, <home>) and end in rc=.
 set -euo pipefail
 
-EXPECT_TREE="${R3_EXPECT_GATEWAY_TREE:-d14eac00f68692fdfe6cdfd3002f8ee59878d349}"
-EXPECT_LOCK="${R3_EXPECT_CARGO_LOCK:-7c465016e061004daf0583f2b15fb011d887bca5}"
+# Pins moved 2026-12-26 to the gateway on main at dc784196. The tree accepted in review 5c0ab311 was
+# d14eac00 with lock 7c465016 (the 2026-12-15 runs). Since then 7748f64d stamps X-Forwarded-For on
+# the first request of every route, the unix call route included. Moving a pin is not a review.
+EXPECT_TREE="${R3_EXPECT_GATEWAY_TREE:-03a379bd1005bb0a31867ccf8f5594f7ddb0d0c8}"
+EXPECT_LOCK="${R3_EXPECT_CARGO_LOCK:-2aefd1bfe89ee9ee6e6bd3a511399cec9116689c}"
 SPIKE=openspec/changes/add-call-e2ee/spikes/c3-ingress/gateway_ingress_tests.rs
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 mode="${1:?usage: r3-gateway-bandit.sh build|run OUT [REV]}"
