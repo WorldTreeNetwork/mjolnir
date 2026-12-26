@@ -78,25 +78,16 @@ just deploy-gateway   # Gateway ONLY — never touches the Elixir service (see b
 just build-ci-image   # Build CI rootfs on server (@base/ci-ubuntu-24.04)
 ```
 
-`--gateway` is **gateway-only**: it builds, installs, and restarts `mjolnir-gateway` but deliberately does *not* run `mix release` or cut over the `mjolnir` service. The install goes through `release_control.py gateway deploy`: the newly built binary first validates the complete configuration on disk (`mjolnir-gateway check-config`: base file plus drop-ins, no bind) and nothing is installed if it refuses; a gateway that does not stay up gets its previous binary and unit back. A controller deploy activates through `scripts/cutover-release.sh` → `release_control.py activate`, which runs `systemctl restart mjolnir`: the unit is down for about 4 seconds, the hypervisor processes keep running, and Reconcile re-attaches every VM (observed 2026-12-03: 24 of 24 attached, guest uptime unbroken). Guests keep the agent they booted with; a new guest agent reaches a VM only when that VM is recreated or rebooted.
+`--gateway` is **gateway-only**: it builds, installs, and restarts `mjolnir-gateway` but deliberately does *not* run `mix release` or cut over the `mjolnir` service. A controller deploy activates through `scripts/cutover-release.sh` → `release_control.py activate`, which runs `systemctl restart mjolnir`: the unit is down for about 4 seconds, the hypervisor processes keep running, and Reconcile re-attaches every VM (observed 2026-12-03: 24 of 24 attached, guest uptime unbroken). Guests keep the agent they booted with; a new guest agent reaches a VM only when that VM is recreated or rebooted.
 
 Native builds on the host run with `CARGO_BUILD_JOBS=1` under a 200% CPU cap and keep their cargo cache in `/var/cache/mjolnir-cargo/<kind>` (`MJOLNIR_CARGO_CACHE`). A cold `--agent` deploy takes over an hour; with a warm cache it took 26 minutes. Run it in the background with a two-hour limit. Add `--full` when you genuinely want the gateway and the Elixir release:
 
 ```bash
 ./scripts/deploy.sh <host> --gateway          # gateway only, VMs untouched
-./scripts/deploy.sh <host> --gateway --full   # gateway AND the Elixir release: restarts BOTH units (controller down ~4 s, VMs keep running)
+./scripts/deploy.sh <host> --gateway --full   # gateway AND the Elixir release (hot cutover, no unit restart)
 ```
 
 Every other invocation (no flags, `--agent`, `--rootfs`, `--runner`) still builds and restarts Elixir exactly as before.
-
-Call origin (off everywhere; runbook `docs/runbooks/call-page-ingress.md`):
-
-- A host has it on when `/etc/mjolnir/env` sets `MJOLNIR_CALL_ORIGIN` **or** `MJOLNIR_CALL_TLS_INGRESS_SOCKET` (either one alone counts). Controller deploys to such a host need `MJOLNIR_CALL_ARTIFACT` and `MJOLNIR_CALL_ARTIFACT_SHA256` and are refused without them.
-- Never edit `MJOLNIR_CALL_*` by hand or set one in a drop-in. On the host: `/opt/mjolnir/scripts/call-origin.sh check | enable … | disable`. It validates a proposed copy with the installed release's own startup checks, installs it atomically, restarts, waits for real health and restores the previous file if health is not reached. `disable` is also the recovery command when a bad call setting has stopped the controller (it clears a systemd start limit).
-- Deploys and activations refuse, before changing anything, when the call state is unclear: a missing or unreadable env file, a call variable that is not one plain `NAME=value` line, or one coming from anywhere but that file. The deploy probe is bounded by `MJOLNIR_CALL_PROBE_TIMEOUT` (150 s).
-- Gateway config changes: `python3 /opt/mjolnir/scripts/release_control.py gateway check [--proposed FILE]` and `gateway install-config FILE` (checks first, requires the reload to be confirmed, restores the previous file otherwise).
-- Manual rollback: `python3 /var/lib/mjolnir/releases/guard/release_control.py activate /opt/mjolnir-releases/<release>` (the newest guarded helper, kept outside the release trees).
-- Tests: `python3 scripts/test_release_control.py` and `python3 scripts/test_build_release_call_page.py`. Optional inputs: `ARTIFACT_DIR` + `ARTIFACT_REV=HEAD` (a real artifact), `MJOLNIR_GATEWAY_BIN` (a built gateway), `MJOLNIR_PAGED_TREE` (a test build with the page compiled in). The packaged-check tests need `MIX_ENV=test mix compile` first.
 
 **VM Operations** — use the **`mj` binary** (`native/mjolnir_client/`). It talks to the public API with token auth (`mj login` / `mj status`), so it works from anywhere — no SSH tunnel. There are no `just vm-*` recipes; `mj` is the whole VM/snapshot surface.
 

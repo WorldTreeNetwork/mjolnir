@@ -124,54 +124,25 @@ defmodule Mjolnir.CallPage do
       else: :error
   end
 
-  @doc """
-  Trusted relay origins (`MJOLNIR_CALL_RELAYS`), explicit `https://host:port` only; invalid
-  config yields [] (refused at startup by `require_relays!/0`).
-
-  The browser parses the rendered list again (`clients/call-crypto/call/relay-config.ts`
-  `parseRelays`) and refuses the whole page on any item it rejects, so this accepts nothing that
-  parser rejects. Shared cases: `clients/call-crypto/relay-parity-vectors.json`.
-  """
-  def relays, do: parse_relays(Application.get_env(:mjolnir, :call_relays))
-
-  @doc false
-  def parse_relays(text) when is_binary(text) do
-    items = String.split(text, ~r/[\s,]+/, trim: true)
+  @doc "Trusted relay origins (`MJOLNIR_CALL_RELAYS`), explicit `https://host:port` only; invalid config yields []."
+  def relays do
+    items =
+      (Application.get_env(:mjolnir, :call_relays) || "")
+      |> String.split(~r/[\s,]+/, trim: true)
 
     parsed =
       Enum.map(items, fn item ->
-        with [_, host, port] <- Regex.run(@relay, item),
-             host = String.downcase(host),
-             true <- relay_host?(host),
-             p when p <= 65_535 <- String.to_integer(port) do
-          "https://#{host}:#{p}"
-        else
-          _ -> :bad
+        case Regex.run(@relay, item) do
+          [_, host, port] ->
+            p = String.to_integer(port)
+            if p <= 65_535, do: "https://#{String.downcase(host)}:#{p}", else: :bad
+
+          _ ->
+            :bad
         end
       end)
 
     if items == [] or length(items) > 4 or :bad in parsed, do: [], else: Enum.uniq(parsed)
-  end
-
-  def parse_relays(_), do: []
-
-  # The URL parser the browser uses treats a host whose last label is a number (decimal, or 0x
-  # hex) as IPv4 and rewrites it: `127.1` becomes `127.0.0.1`, `999.999.999.999` does not parse.
-  # The page compares the rewritten name with what was configured and refuses a difference. So
-  # such a host must already be a canonical dotted quad. Any other host is lowercase LDH labels;
-  # `xn--` labels are refused because that parser validates their encoding and this does not.
-  @ipv4_part ~r/\A(0|[1-9][0-9]{0,2})\z/
-  @numeric_label ~r/\A([0-9]+|0x[0-9a-f]*)\z/
-
-  defp relay_host?(host) do
-    labels = String.split(host, ".")
-
-    if Regex.match?(@numeric_label, List.last(labels)) do
-      length(labels) == 4 and
-        Enum.all?(labels, &(Regex.match?(@ipv4_part, &1) and String.to_integer(&1) <= 255))
-    else
-      canonical_host?(host) and not Enum.any?(labels, &String.starts_with?(&1, "xn--"))
-    end
   end
 
   def dir do
@@ -200,7 +171,11 @@ defmodule Mjolnir.CallPage do
   off or the page is present.
   """
   def require_page! do
-    case {enabled?(), page()} do
+    enabled =
+      Application.get_env(:mjolnir, :call_origin) not in [nil, ""] or
+        Application.get_env(:mjolnir, :call_tls_ingress_socket) not in [nil, ""]
+
+    case {enabled, page()} do
       {false, _} ->
         :ok
 
@@ -213,37 +188,6 @@ defmodule Mjolnir.CallPage do
                 "MJOLNIR_CALL_ARTIFACT=<artifact dir from clients/call-crypto/scripts/produce-artifact.sh>, " <>
                 "or unset both."
     end
-  end
-
-  @doc """
-  Startup check (release-readiness audit G4): a configured call origin or call ingress socket
-  requires a valid relay list. Without one the page loads with `connect-src 'none'` and cannot
-  connect. Raises like an invalid ingress configuration does; `:ok` when the call surface is off.
-  """
-  def require_relays! do
-    if enabled?() and relays() == [] do
-      state =
-        if Application.get_env(:mjolnir, :call_relays) in [nil, ""],
-          do: "not set",
-          else: "invalid"
-
-      raise ArgumentError,
-            "call page: MJOLNIR_CALL_ORIGIN or MJOLNIR_CALL_TLS_INGRESS_SOCKET is set, but " <>
-              "MJOLNIR_CALL_RELAYS is #{state}. Set it to one to four relay origins as " <>
-              "https://host:port (port required), separated by spaces or commas, or unset the " <>
-              "call variables."
-    end
-
-    :ok
-  end
-
-  @doc """
-  Is the call surface on? The same two variables `scripts/release_control.py` reads
-  (`CallSettings.enabled`).
-  """
-  def enabled? do
-    Application.get_env(:mjolnir, :call_origin) not in [nil, ""] or
-      Application.get_env(:mjolnir, :call_tls_ingress_socket) not in [nil, ""]
   end
 
   defp dir_page do

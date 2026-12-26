@@ -51,8 +51,6 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tracing::{debug, error, info, warn};
 
-mod check_config;
-
 // ── TlsState (unchanged) ─────────────────────────────────────────────────────
 
 /// Hot-reloadable TLS server configuration. The `ServerConfig` (built once with
@@ -1702,21 +1700,6 @@ enum Commands {
         #[command(subcommand)]
         command: CertCommands,
     },
-    /// Validate the complete configuration (base file merged with its
-    /// drop-ins) exactly as a start would, then exit. Binds nothing and serves
-    /// nothing. Exit 0 and a `MJOLNIR_GATEWAY_CONFIG_OK` line on success; exit
-    /// 1 and the reason on stderr when a start would refuse it.
-    CheckConfig {
-        /// Base file to check instead of the one the service would load. Put a
-        /// proposed file beside the live one so the default drop-in directory
-        /// is the live one.
-        #[arg(long)]
-        config: Option<PathBuf>,
-        /// Drop-in directory. Default: `GATEWAY_CONFIG_D`, else `gateway.d`
-        /// beside the base file. Needs `--config`.
-        #[arg(long = "config-d")]
-        config_d: Option<PathBuf>,
-    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1849,18 +1832,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── CLI dispatch ──────────────────────────────────────────────────────────
     // With no subcommand, fall through to the server path (unchanged).
     let cli = Cli::parse();
-    if let Some(Commands::CheckConfig { config, config_d }) = &cli.command {
-        match check_config::run(config.as_deref(), config_d.as_deref()) {
-            Ok(summary) => {
-                println!("{} {}", check_config::OK_MARKER, summary);
-                return Ok(());
-            }
-            Err(reason) => {
-                eprintln!("config check failed: {reason}");
-                std::process::exit(1);
-            }
-        }
-    }
     if let Some(Commands::Cert {
         command:
             CertCommands::Issue {

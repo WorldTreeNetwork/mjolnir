@@ -9,13 +9,9 @@ must stop before `mix compile` (F1); the off build still compiles.
 ARTIFACT_DIR: an artifact produced by clients/call-crypto/scripts/produce-artifact.sh from
 ARTIFACT_REV (a commit). Each case runs the REAL build-release.sh in a fresh release root made by
 `git archive ARTIFACT_REV`, with mise/build helpers stubbed; the stub records whether a staged,
-manifest-bearing priv/call existed when `mix compile` ran. The release scripts themselves
-(build-release.sh, release_control.py, artifact.py: none is a page source) are the working tree's.
-The stub's `mix release` packages priv the way the real one does, so the seal that follows it
-(call delivery review 2026-12-26, findings 4 and 6) checks a real packaged copy.
+manifest-bearing priv/call existed when `mix compile` ran.
 """
 import hashlib
-import json
 import os
 import shutil
 import subprocess
@@ -38,19 +34,6 @@ if 'compile' in args:
 with open(os.environ['BUILD_CALLS'],'a') as f: f.write(line+'\n')
 if 'hex.audit' in args:
     with open('.release-audit.json','w') as f: json.dump({'runs':[{'results':[]}]},f)
-if 'release' in args:
-    import shutil
-    packaged='_build/prod/rel/mjolnir/lib/mjolnir-0.1.0/priv'
-    os.makedirs(packaged)
-    if os.path.isdir('priv/call'):
-        shutil.copytree('priv/call', packaged+'/call')
-        mode=os.environ.get('STUB_PACKAGING','')
-        if mode=='other-page':
-            with open(packaged+'/call/index.html','a') as f: f.write('<!-- not the verified page -->')
-        if mode=='extra-file':
-            with open(packaged+'/call/extra.js','w') as f: f.write('1')
-        if mode=='touch-source':
-            os.chmod('priv/call/index.html', 0o644)
 '''
 
 
@@ -129,8 +112,6 @@ class BuildReleaseCallPage(unittest.TestCase):
         self.root.mkdir()
         tar = subprocess.run(["git", "-C", str(REPO), "archive", REV], capture_output=True, check=True).stdout
         subprocess.run(["tar", "-x", "-C", str(self.root)], input=tar, check=True)
-        for script in ["scripts/build-release.sh", "scripts/release_control.py", "clients/call-crypto/scripts/artifact.py"]:
-            shutil.copy(REPO / script, self.root / script)
         (self.root / ".mise.toml").touch()
         (self.root / "priv").mkdir(exist_ok=True)
         (self.root / "scripts" / "build-reflect-quic.sh").write_text("#!/bin/sh\nexit 0\n")
@@ -177,59 +158,6 @@ class BuildReleaseCallPage(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("check-page: OK", r.stdout)
         self.assertEqual(self.compiled(), ["exec -- mix compile --force [priv/call/manifest.json=True]"])
-
-    def test_release_is_sealed_with_the_verified_page(self):
-        r = self.build(self.art)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        provenance = json.loads((Path(ART) / "provenance.json").read_text())
-        record = json.loads((self.root / ".call-page.json").read_text())
-        self.assertEqual(record["schema"], "mjolnir-call-page-record/1")
-        self.assertEqual(record["build_id"], provenance["page"]["build_id"])
-        self.assertEqual(record["manifest_sha256"], provenance["page"]["manifest_sha256"])
-        self.assertEqual(record["provenance_sha256"], self.expect)
-        self.assertEqual(record["archive_sha256"], provenance["archive"]["sha256"])
-        packaged = self.root / "_build/prod/rel/mjolnir/lib/mjolnir-0.1.0/priv/call"
-        self.assertEqual(record["files"], sum(1 for p in packaged.rglob("*") if p.is_file()))
-        self.assertEqual(hashlib.sha256((packaged / "manifest.json").read_bytes()).hexdigest(), record["manifest_sha256"])
-        self.assertFalse((self.root / ".call-page.stage.json").exists())
-        self.assertIn("call page record: build " + record["build_id"], r.stdout)
-
-    def test_packaged_page_that_is_not_the_verified_page_is_refused(self):
-        for mode, message in [("other-page", "not the verified page"), ("extra-file", "not the verified page"),
-                              ("touch-source", "changed during packaging")]:
-            with self.subTest(mode=mode):
-                r = self.build(self.art, STUB_PACKAGING=mode)
-                self.assertNotEqual(r.returncode, 0, r.stdout)
-                self.assertIn(message, r.stderr)
-                self.assertFalse((self.root / ".call-page.json").exists())
-
-    def test_page_free_build_never_carries_a_record(self):
-        (self.root / ".call-page.json").write_text('{"left": "by an earlier build of this tree"}')
-        (self.root / ".call-page.stage.json").write_text("{}")
-        r = self.build(None)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertFalse((self.root / ".call-page.json").exists())
-        self.assertFalse((self.root / ".call-page.stage.json").exists())
-
-    def test_build_tree_is_taken_from_the_sender_before_the_page_is_staged(self):
-        # rsync -a keeps the sender's modes. Nothing group/other writable survives to the compile.
-        loose = self.root / "lib" / "mjolnir" / "call_page.ex"
-        loose.chmod(0o666)
-        (self.root / "lib").chmod(0o777)
-        r = self.build(self.art)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual((loose.stat().st_mode & 0o022, (self.root / "lib").stat().st_mode & 0o022), (0, 0))
-
-    def test_build_tree_whose_parent_others_can_write_is_refused_before_compile(self):
-        self.tmp.chmod(0o777)
-        try:
-            r = self.build(self.art)
-        finally:
-            self.tmp.chmod(0o700)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("owned by the builder, not group/other writable", r.stderr)
-        self.assertEqual(self.compiled(), [])
-        self.assertFalse((self.root / "priv" / "call").exists())
 
     def test_staged_page_is_private(self):
         r = self.build(self.art)

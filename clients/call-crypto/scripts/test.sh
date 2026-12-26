@@ -38,9 +38,9 @@ step events '^ℹ (tests|pass|fail)' node --test browser/events.test.mjs
 step r1-harness '^ℹ (tests|pass|fail)' node --test browser/r1-checks.test.mjs browser/r1-exec.test.mjs
 step lifecycle '^Ran|^OK|^FAILED' python3 browser/lifecycle.test.py
 echo "# node $(node -v)"
-step node '^ℹ (tests|pass|fail)' node --test manifest.test.ts relay-parity.test.ts reader-policy.test.ts reader-policy.random.test.ts writable-signal.test.ts call/call.test.ts call/session.test.ts page/ports.test.ts
+step node '^ℹ (tests|pass|fail)' node --test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts writable-signal.test.ts call/call.test.ts call/session.test.ts page/ports.test.ts
 echo "# bun $(bun -v)"
-step bun '^ *[0-9]+ (pass|fail)$|^Ran' bun test manifest.test.ts relay-parity.test.ts reader-policy.test.ts reader-policy.random.test.ts owned-reader.pinned.test.ts bridge.pinned.test.ts c2-review.pinned.test.ts lite06.pinned.test.ts c2-errors.pinned.test.ts session-close.pinned.test.ts c5-tamper.pinned.test.ts c5-order.pinned.test.ts writable-signal.test.ts call/call.test.ts call/session.test.ts page/ports.test.ts
+step bun '^ *[0-9]+ (pass|fail)$|^Ran' bun test manifest.test.ts reader-policy.test.ts reader-policy.random.test.ts owned-reader.pinned.test.ts bridge.pinned.test.ts c2-review.pinned.test.ts lite06.pinned.test.ts c2-errors.pinned.test.ts session-close.pinned.test.ts c5-tamper.pinned.test.ts c5-order.pinned.test.ts writable-signal.test.ts call/call.test.ts call/session.test.ts page/ports.test.ts
 # C3 build/serving acceptance over a finalized build (CALL_PAGE_DIR, default <repo>/priv/call); skips without one.
 step page-build '^ℹ (tests|pass|fail|skipped)' node --test page/build.test.mjs
 step vectors '^ *[0-9]+ (pass|fail)$|^Ran|^# shared' scripts/test-vectors.sh

@@ -47,10 +47,7 @@ DeviceAllow=/dev/kvm rw
 DeviceAllow=/dev/net/tun rw
 
 # --- Resource limits ---
-# mjolnir: operator, admit and Postgres sockets; Postgres takes ownership of it.
-# mjolnir-call: only the call ingress socket. It must stay root's (Mjolnir.CallIngress.Custody),
-# so it cannot live under /run/mjolnir. Empty, root 0750, when the call page is off.
-RuntimeDirectory=mjolnir mjolnir-call
+RuntimeDirectory=mjolnir
 RuntimeDirectoryMode=0750
 LimitNOFILE=65536
 
