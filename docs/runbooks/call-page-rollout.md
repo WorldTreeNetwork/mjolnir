@@ -314,20 +314,15 @@ The artifact is bound to the page sources: `artifact.py stage` refuses unless th
 source digest equals that of the tree being deployed. After a page source change only a new
 artifact is accepted.
 
-**The artifact on record today** is build `f7f1e7c9cdaccb98af73`, recorded in
-`clients/call-crypto/logs/artifacts/f7f1e7c9cdaccb98af73.md` (`ab00702a`) **[read]**:
+**The current build is recorded in `clients/call-crypto/logs/artifacts/`**, one file per build, named
+by build id. Each record names the build it replaces; the current one is the record that no other
+record replaces. Take the build id, the provenance sha256 and the asset count from that file. It also
+says where the bytes are and whether the artifact was acceptance reviewed. This runbook does not
+repeat the values, because they change with every page source change.
 
-| | |
-|---|---|
-| Build id | `f7f1e7c9cdaccb98af73` |
-| Provenance sha256 | `e510ffd95901cbece2accabf0cdd846ca2ee7d3e1ab79d37c6bcda1bcef20fc5` |
-| Assets | 17 |
-| Source digest | `674f24e3…`, the digest of `main` since the subscription fix `66441396` **[run: `check-page.py --sources .`]** |
-| Bytes | On the Mac that built it, in the directory that record names. No host copy and no off-machine copy yet |
-| Status | **Not acceptance reviewed**; produced for a test deployment. Deploying it is the owner's decision |
-
-The earlier build `6f148e2777fde335c73b` is refused by the build since `66441396`. Take the three
-values from the record file itself when you type them, not from this table.
+History: production was enabled on 2026-12-26 with build `97c932fb005241886828`. Earlier builds are
+refused by the build step: `6f148e2777fde335c73b` since `66441396`, and
+`f7f1e7c9cdaccb98af73` since `6fc6572a`.
 
 Producing one (Apple silicon; no production change) is unchanged:
 
@@ -412,9 +407,9 @@ test "$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p["pa
 
 The provenance file is trusted only after its digest matched the separately held one; the other
 values are then read from it. The archive itself is checked against the provenance by the build
-and again by `verify-call-page.py` in steps 4f and 6.1. All four lines pass for the artifact on
-record (`f7f1e7c9cdaccb98af73`) at `main` **[run]**; with another build id the last one refuses
-**[run on a synthetic provenance file]**.
+and again by `verify-call-page.py` in steps 4f and 6.1. All four lines passed for build
+`f7f1e7c9cdaccb98af73` while it was the one on record **[run]**; with another build id the last one
+refuses **[run on a synthetic provenance file]**.
 
 The relay list against the **browser's** parser (the same file the page ships) **[run with node
 26.3.0: prints `BROWSER-PARSER-OK` and exits 0 for the expected list and for a two-relay list;
@@ -1031,6 +1026,18 @@ admission flow, not a reason to withdraw.
 
    A token lives at most 3600 s and the call ends when it expires.
 
+   **Testing from a Mac with Private Internet Access installed.** Its split tunnel extension breaks
+   QUIC in Chromium browsers (Brave, Chrome) even while the VPN is disconnected: the page says
+   `Lost the connection to the relay.` and the relay is not at fault. Firefox is not affected. Check
+   the Mac first; this must print `ok`, and `ConnectionResetError` means the extension is in the way:
+
+   ```sh
+   python3 -c 'import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.connect(("1.1.1.1",443));s.setsockopt(0,28,1);print("ok")'
+   ```
+
+   Turn off PIA's split tunnel setting, then check again. Evidence: the addendum in
+   `clients/call-crypto/logs/prod-call/2026-12-26.md`.
+
    If it does not work, say which layer before concluding anything:
 
    | What the page says | Layer | Look at |
@@ -1187,12 +1194,13 @@ kernel allows new mount and network namespaces.
   `env_validate`'s transient unit, the timed restore, `upgrades_hold` and `upgrades_release` were
   tested with stubs or not at all. That the installed binary honours `RUST_LOG=mjolnir_gateway=debug`
   is inferred; the script fails if the debug lines are missing.
-- **The verifier never saw the controller serve the page.** It passes 26 of 26 for the artifact
-  on record when the project's reference server (`page/serve-built.mjs`) serves it, but the
+- **The verifier never saw the controller serve the page.** It passed 26 of 26 for build
+  `f7f1e7c9cdaccb98af73` when the project's reference server (`page/serve-built.mjs`) served it, but the
   controller's own plug and the gateway were not in that path. The request through the ingress
   socket with `http://call.worldtree.network` as the base (step 4f) is taken from the previous
   version of this runbook.
-- **No release was built with the artifact on record**, and it has no acceptance review.
+- **No release was built with the artifact then on record** (`f7f1e7c9cdaccb98af73`), and it had no
+  acceptance review.
 - **The certificate was not issued.** `Mjolnir.API.Certs.issue/2` and `Certs.remove/2` were read,
   not run, for this name. Let's Encrypt's limits are quoted from general knowledge.
 - `Custody.prepare` through `rpc` (step 1d), the `setpriv` probes, the `421` for a wrong SNI.
@@ -1603,7 +1611,7 @@ socket) that serves it the way the controller does, with tampered artifacts and 
 | s0 the served relay list differs; s1 list not rendered; s2 `connect-src 'none'`; s3 a header twice; s4 `Set-Cookie`; s5 a denied path answers 200; s6 a redirect; s7 one asset byte changed; s8 wrong content type; s9 a denial with another policy | FAIL | FAIL, each naming the path and the header |
 | s10 nothing listening; s11 Unix socket missing | FAIL | FAIL (`curl exit 7`) |
 
-**Against the real artifact [run]**: build `f7f1e7c9cdaccb98af73` (the one on record, 4.3),
+**Against the real artifact [run]**: build `f7f1e7c9cdaccb98af73` (the one on record at the time),
 unpacked and served by the project's reference server `clients/call-crypto/page/serve-built.mjs`,
 which applies the same route, header and denial rules as the controller's plug:
 `PASS build f7f1e7c9cdaccb98af73: 26 of 26 checks passed (shell 2, assets 17, denials 7)`, exit 0,
