@@ -1,0 +1,147 @@
+{
+  "about": "Read by scripts/test-manifest.mjs. files: test file -> tests expected to execute (skipped and todo do not count). count: how the step's result is read. needs: inputs without which test.sh reports the step NOT RUN. variants: counts for a named condition.",
+  "steps": {
+    "runner-self": {
+      "count": "junit",
+      "files": {
+        "scripts/test-manifest.test.mjs": 11
+      }
+    },
+    "events": {
+      "count": "junit",
+      "files": {
+        "browser/events.test.mjs": 11
+      }
+    },
+    "r1-harness": {
+      "count": "junit",
+      "files": {
+        "browser/r1-checks.test.mjs": 36,
+        "browser/r1-exec.test.mjs": 11
+      }
+    },
+    "lifecycle": {
+      "count": "unittest",
+      "files": {
+        "browser/lifecycle.test.py": 4
+      }
+    },
+    "runner-probes": {
+      "count": "^PASS ",
+      "files": {
+        "browser/runner.test.sh": 19
+      }
+    },
+    "node": {
+      "count": "junit",
+      "files": {
+        "manifest.test.ts": 15,
+        "reader-policy.test.ts": 98,
+        "reader-policy.random.test.ts": 11,
+        "writable-signal.test.ts": 2,
+        "call/call.test.ts": 93,
+        "call/session.test.ts": 56,
+        "page/ports.test.ts": 19
+      }
+    },
+    "page-policy": {
+      "count": "junit",
+      "files": {
+        "page/policy.test.mjs": 2
+      }
+    },
+    "header-policy": {
+      "count": "unittest",
+      "files": {
+        "scripts/test_header_policy.py": 2
+      }
+    },
+    "bun": {
+      "count": "junit",
+      "files": {
+        "manifest.test.ts": 15,
+        "reader-policy.test.ts": 98,
+        "reader-policy.random.test.ts": 11,
+        "owned-reader.pinned.test.ts": 13,
+        "bridge.pinned.test.ts": 10,
+        "c2-review.pinned.test.ts": 20,
+        "lite06.pinned.test.ts": 4,
+        "c2-errors.pinned.test.ts": 8,
+        "session-close.pinned.test.ts": 9,
+        "c5-tamper.pinned.test.ts": 5,
+        "c5-order.pinned.test.ts": 16,
+        "c4-backfill.pinned.test.ts": 24,
+        "writable-signal.test.ts": 2,
+        "call/call.test.ts": 93,
+        "call/session.test.ts": 56,
+        "page/ports.test.ts": 19
+      }
+    },
+    "probes": {
+      "count": "junit",
+      "files": {
+        "c5/mirror-late.probe.test.ts": 19,
+        "c5/mirror-late-bridge.probe.test.ts": 8
+      }
+    },
+    "lowered-budget": {
+      "count": "bun-text",
+      "files": {
+        "c5/budget.lowered.test.ts": 5
+      }
+    },
+    "page-build": {
+      "count": "junit",
+      "files": {
+        "page/build.test.mjs": 16
+      },
+      "variants": {
+        "no-build": {
+          "page/build.test.mjs": 1
+        }
+      }
+    },
+    "vectors": {
+      "count": "bun-text",
+      "files": {
+        "scripts/test-vectors.sh": 7
+      }
+    },
+    "page-parsers": {
+      "needs": "MOQ_ROOT",
+      "count": "junit",
+      "files": {
+        "page/closure.test.mjs": 149,
+        "page/hosted-loaders.test.mjs": 22
+      }
+    },
+    "watch-pinned": {
+      "needs": "MOQ_ROOT and BUN 1.4.4",
+      "count": "bun-text",
+      "files": {
+        "page/video-player.pinned.test.ts": 5
+      }
+    },
+    "artifact-stage": {
+      "needs": "ARTIFACT_DIR and REPO",
+      "count": "unittest",
+      "files": {
+        "scripts/test_artifact.py": 23
+      }
+    },
+    "artifact-acceptance": {
+      "needs": "MOQ_GIT, BUN_ZIP and PRODUCER_CACHE",
+      "count": "^(P\\d+b?|S): rc=\\d+ \\(",
+      "files": {
+        "scripts/artifact.test.sh": 11
+      }
+    },
+    "pinned-deps-mutants": {
+      "needs": "BUN_CACHE",
+      "count": "^PASS ",
+      "files": {
+        "scripts/pinned-deps.test.sh": 12
+      }
+    }
+  }
+}
