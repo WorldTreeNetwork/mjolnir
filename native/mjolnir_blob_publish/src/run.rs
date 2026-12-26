@@ -19,7 +19,7 @@ use std::io::{Read, Seek};
 use crate::artifacts::{load_three, ArtifactBytes, Digests, RoleKind};
 use crate::decide::{decide_head, HeadMove, ALERT_WINDOW, HEAD_LIFETIME, RETAIN};
 use crate::http::{object_path, receipt_path, Origin};
-use crate::key::load_seed;
+use crate::signer::{SignerError, SignerSource};
 use crate::DEFAULT_MAX_ARTIFACT;
 
 const ATTEMPTS: u8 = 3;
@@ -29,6 +29,8 @@ const UPLOAD_LIFE: u64 = 4 * 60;
 pub enum RunError {
     #[error("{0}")]
     Input(&'static str),
+    #[error("{0}")]
+    Signer(#[from] SignerError),
     #[error("signing failed")]
     Sign,
     #[error("record was rejected")]
@@ -101,7 +103,7 @@ impl Outcome {
             "gates": {
                 "offline_by_default": !self.network,
                 "record_commit_route": "POST /ingest/v1/records",
-                "objects_over_16_mib": "refused until a windowed proof walk is reviewed",
+                "objects_over_16_mib": "verified in windows of up to 16 MiB",
                 "external_alert": "not sent; renew --check exits when under 30 days",
                 "edgebox_ci": "not modified",
                 "restricted_and_withdraw": "refused"
@@ -115,7 +117,7 @@ impl Outcome {
 }
 
 pub struct Inputs<'a> {
-    pub key_file: &'a Path,
+    pub signer: SignerSource<'a>,
     pub authority: &'a Path,
     pub namespace: &'a str,
     pub name: &'a str,
@@ -154,11 +156,17 @@ fn check_origins(inputs: &Inputs<'_>) -> Result<(), RunError> {
 }
 
 pub fn plan(inputs: &Inputs<'_>) -> Result<Plan, RunError> {
+    plan_with_signer(inputs).map(|(plan, _)| plan)
+}
+
+/// Also returns the signer, so one command opens the key only once. A wallet
+/// may ask for a password each time.
+fn plan_with_signer(inputs: &Inputs<'_>) -> Result<(Plan, SoftwareSigner), RunError> {
     check_origins(inputs)?;
     if inputs.build == 0 {
         return Err(RunError::Input("build must be positive"));
     }
-    let (signer, public) = open_signer(inputs.key_file)?;
+    let (signer, public) = inputs.signer.open()?;
     let namespace: NamespaceId = inputs
         .namespace
         .parse()
@@ -211,7 +219,7 @@ pub fn plan(inputs: &Inputs<'_>) -> Result<Plan, RunError> {
         .map_err(|_| RunError::Record)?
         .authorize_release(&release, inputs.now)
         .map_err(|_| RunError::Record)?;
-    Ok(Plan {
+    let plan = Plan {
         namespace,
         name,
         release,
@@ -219,7 +227,8 @@ pub fn plan(inputs: &Inputs<'_>) -> Result<Plan, RunError> {
         artifacts,
         now: inputs.now,
         signer: public,
-    })
+    };
+    Ok((plan, signer))
 }
 
 pub fn execute(command: Command, inputs: &Inputs<'_>) -> Result<Outcome, RunError> {
@@ -248,7 +257,7 @@ pub fn execute(command: Command, inputs: &Inputs<'_>) -> Result<Outcome, RunErro
             inputs.timeout,
             inputs.loopback,
         )?;
-        let (signer, key) = open_signer(inputs.key_file)?;
+        let (signer, key) = inputs.signer.open()?;
         let namespace: NamespaceId = inputs
             .namespace
             .parse()
@@ -271,7 +280,7 @@ pub fn execute(command: Command, inputs: &Inputs<'_>) -> Result<Outcome, RunErro
             Command::Plan | Command::Publish => unreachable!("handled below"),
         };
     }
-    let planned = plan(inputs)?;
+    let (planned, signer) = plan_with_signer(inputs)?;
     if !inputs.execute || matches!(command, Command::Plan) {
         return Ok(offline(planned));
     }
@@ -285,10 +294,6 @@ pub fn execute(command: Command, inputs: &Inputs<'_>) -> Result<Outcome, RunErro
         inputs.timeout,
         inputs.loopback,
     )?;
-    let (signer, key) = open_signer(inputs.key_file)?;
-    if key != planned.signer {
-        return Err(RunError::Delegate);
-    }
     match command {
         Command::Publish => {
             let audience = Audience::new(inputs.audience)
@@ -1154,12 +1159,4 @@ fn decode_nonce(text: &str) -> Result<Nonce, RunError> {
         .map_err(|_| RunError::Record)?;
     let bytes: [u8; 32] = bytes.try_into().map_err(|_| RunError::Record)?;
     Ok(Nonce::from_bytes(bytes))
-}
-
-pub(crate) fn open_signer(path: &Path) -> Result<(SoftwareSigner, PublicKey), RunError> {
-    let mut seed = load_seed(path).map_err(|_| RunError::Input("signing key file was refused"))?;
-    let signer = SoftwareSigner::from_ed25519_seed(seed);
-    seed.fill(0);
-    let public = PublicKey::from_identikey(&signer.classical_public_key()).ok_or(RunError::Sign)?;
-    Ok((signer, public))
 }

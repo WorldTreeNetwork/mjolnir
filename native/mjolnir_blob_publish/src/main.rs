@@ -11,8 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
 use mjolnir_blob_publish::{
-    execute, Command, Inputs, DEFAULT_MAX_ARTIFACT, DEFAULT_NAME, DEFAULT_WIRE_BUDGET,
-    HEAD_LIFETIME,
+    execute, Command, IdentityArgs, Inputs, DEFAULT_MAX_ARTIFACT, DEFAULT_NAME,
+    DEFAULT_WIRE_BUDGET, HEAD_LIFETIME,
 };
 
 #[derive(Parser)]
@@ -105,8 +105,14 @@ struct Pin {
 #[derive(Parser)]
 struct Shared {
     /// Regular file, mode 0600, owned by this user. Never pass the seed itself.
-    #[arg(long)]
-    key_file: PathBuf,
+    #[arg(
+        long,
+        required_unless_present = "identity",
+        conflicts_with_all = ["identity", "wallet"]
+    )]
+    key_file: Option<PathBuf>,
+    #[command(flatten)]
+    identity: IdentityArgs,
     /// Signed authority envelope. This command does not create one.
     #[arg(long)]
     authority: PathBuf,
@@ -231,8 +237,11 @@ fn run() -> Result<String, mjolnir_blob_publish::RunError> {
         .map(|item| item.commit.clone())
         .or_else(|| bundle.as_ref().map(|item| item.commit.clone()))
         .unwrap_or_default();
+    let signer = shared.identity.source(shared.key_file.as_deref()).ok_or(
+        mjolnir_blob_publish::RunError::Input("name one signing key"),
+    )?;
     let inputs = Inputs {
-        key_file: &shared.key_file,
+        signer,
         authority: &shared.authority,
         namespace: &shared.namespace,
         name: &shared.name,

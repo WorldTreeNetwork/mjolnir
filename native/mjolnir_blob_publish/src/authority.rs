@@ -1,9 +1,9 @@
 //! Offline owner operations: keys, authority records, withdrawal and head
 //! recovery.
 //!
-//! Nothing here opens a socket. Secrets come from protected files and are
-//! never returned or printed. Every output file is created new, so a command
-//! cannot replace a key or a signed record.
+//! Nothing here opens a socket. Secrets come from protected files or the ikey
+//! wallet and are never returned or printed. Every output file is created new,
+//! so a command cannot replace a key or a signed record.
 //!
 //! The commands cannot know what the service has committed. Each one signs the
 //! record after the state it was given, and the service refuses it if that
@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use crate::decide::{ALERT_WINDOW, DAY, HEAD_LIFETIME};
-use crate::run::open_signer;
+use crate::signer::{SignerError, SignerSource};
 use crate::DEFAULT_NAME;
 
 const PUBLIC_FORMAT: &str = "mjolnir-blob-public-key/v1";
@@ -39,8 +39,8 @@ const CI_OPS: [Operation; 3] = [Operation::Head, Operation::Release, Operation::
 pub enum AuthorityError {
     #[error("{0}")]
     Input(&'static str),
-    #[error("signing key file was refused")]
-    Key,
+    #[error("{0}")]
+    Key(#[from] SignerError),
     #[error("the system random source failed")]
     Random,
     #[error("output already exists; nothing was overwritten")]
@@ -94,13 +94,13 @@ pub fn keygen(role: KeyRole, out: &Path) -> Result<Value> {
     text.push(b'\n');
     write_new(out, &text, 0o600)?;
     // Read the file back, so the public key printed is the one that was stored.
-    let (_, key) = open_key(out)?;
+    let (_, key) = SignerSource::KeyFile(out).open()?;
     Ok(public_json(role, &key))
 }
 
-/// Write the public half of a key file for transfer to another machine.
-pub fn export_public(role: KeyRole, key_file: &Path, out: &Path) -> Result<Value> {
-    let (_, key) = open_key(key_file)?;
+/// Write the public half of a key for transfer to another machine.
+pub fn export_public(role: KeyRole, source: &SignerSource<'_>, out: &Path) -> Result<Value> {
+    let (_, key) = source.open()?;
     let body = public_json(role, &key);
     write_new(out, format!("{body}\n").as_bytes(), 0o644)?;
     Ok(body)
@@ -131,16 +131,12 @@ fn read_ci_public(path: &Path) -> Result<PublicKey> {
     field("public_key").ok_or(BAD)?.parse().map_err(|_| BAD)
 }
 
-fn open_key(path: &Path) -> Result<(SoftwareSigner, PublicKey)> {
-    open_signer(path).map_err(|_| AuthorityError::Key)
-}
-
 // --- authority ---------------------------------------------------------------
 
 /// The owner key, the namespace it must own, and where the record goes.
 pub struct Owner<'a> {
-    pub key_file: &'a Path,
-    /// From the owner's public export, not from this key file.
+    pub key: SignerSource<'a>,
+    /// From the owner's public export, not from this key.
     pub namespace: NamespaceId,
     pub now: u64,
     pub out: &'a Path,
@@ -148,7 +144,7 @@ pub struct Owner<'a> {
 
 impl Owner<'_> {
     fn signer(&self) -> Result<(SoftwareSigner, PublicKey)> {
-        let (signer, key) = open_key(self.key_file)?;
+        let (signer, key) = self.key.open()?;
         if key.namespace() != self.namespace {
             return refuse("this key does not own the namespace");
         }

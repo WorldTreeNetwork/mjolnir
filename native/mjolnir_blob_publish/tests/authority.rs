@@ -15,7 +15,7 @@ use mjolnir_blob_publish::authority::{
     add_ci, export_public, extend, first, inspect, keygen, recover_head, remove_ci, withdraw,
     AuthorityError, KeyRole, Owner, Previous, Provenance, Removal, Target,
 };
-use mjolnir_blob_publish::load_seed;
+use mjolnir_blob_publish::{load_seed, SignerSource};
 
 const NOW: u64 = 1_800_000_000;
 const DAY: u64 = 86_400;
@@ -41,7 +41,7 @@ fn lab() -> Lab {
         keygen(KeyRole::Ci, &dir.join(format!("{name}.key"))).unwrap();
         export_public(
             KeyRole::Ci,
-            &dir.join(format!("{name}.key")),
+            &SignerSource::KeyFile(&dir.join(format!("{name}.key"))),
             &dir.join(format!("{name}.pub")),
         )
         .unwrap();
@@ -78,7 +78,7 @@ impl Lab {
         run: impl FnOnce(&Owner<'_>) -> Result<T, AuthorityError>,
     ) -> Result<T, AuthorityError> {
         run(&Owner {
-            key_file: &self.path("owner.key"),
+            key: SignerSource::KeyFile(&self.path("owner.key")),
             namespace: self.namespace,
             now,
             out: &self.path(out),
@@ -161,7 +161,11 @@ fn keys_are_private_distinct_and_never_replaced() {
     for role in [KeyRole::Owner, KeyRole::Ci] {
         assert!(matches!(keygen(role, &owner), Err(AuthorityError::Exists)));
     }
-    let export = export_public(KeyRole::Ci, &lab.path("ci-1.key"), &owner);
+    let export = export_public(
+        KeyRole::Ci,
+        &SignerSource::KeyFile(&lab.path("ci-1.key")),
+        &owner,
+    );
     assert!(matches!(export, Err(AuthorityError::Exists)));
     assert_eq!(std::fs::read(&owner).unwrap(), before);
 
@@ -207,7 +211,7 @@ fn wrong_owner_and_wrong_public_file_are_refused() {
     let lab = lab();
     let wrong = first(
         &Owner {
-            key_file: &lab.path("ci-1.key"),
+            key: SignerSource::KeyFile(&lab.path("ci-1.key")),
             namespace: lab.namespace,
             now: NOW,
             out: &lab.path("x"),
@@ -222,7 +226,7 @@ fn wrong_owner_and_wrong_public_file_are_refused() {
     );
     export_public(
         KeyRole::Owner,
-        &lab.path("owner.key"),
+        &SignerSource::KeyFile(&lab.path("owner.key")),
         &lab.path("owner.pub"),
     )
     .unwrap();

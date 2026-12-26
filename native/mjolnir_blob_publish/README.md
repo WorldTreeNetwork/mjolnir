@@ -17,8 +17,12 @@ checks BLAKE3 proofs plus the commit and digest. It moves the head only when
 the current release has a lower build number. On `409` it reads the public
 head again and applies the same rule. An older build keeps the release.
 
-The signing key is a file, mode `0600`, owned by the user. It is not an
-argument. Tests generate their own seeds.
+The signing key is a file, mode `0600`, owned by the user, or a named ikey
+identity. It is not an argument. See [SIGNERS.md](SIGNERS.md). Tests generate
+their own seeds.
+
+The build needs `identikey-protocol` checked out beside this repository until
+its dependency is pinned to a git revision.
 
 ```sh
 cargo test --locked --manifest-path native/mjolnir_blob_publish/Cargo.toml

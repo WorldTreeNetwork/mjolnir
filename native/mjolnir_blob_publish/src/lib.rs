@@ -18,12 +18,14 @@ mod decide;
 mod http;
 mod key;
 mod run;
+mod signer;
 
 pub use artifacts::{ArtifactBytes, Digests, RoleKind, THREE};
 pub use decide::{decide_head, HeadMove, ALERT_WINDOW, HEAD_LIFETIME, RETAIN};
 pub use http::{Endpoint, Origin};
 pub use key::load_seed;
 pub use run::{execute, plan, Command, Inputs, Outcome, Plan, RunError};
+pub use signer::{IdentityArgs, SignerError, SignerSource};
 
 pub const DEFAULT_NAME: &str = "edgebox-image";
 pub const DEFAULT_WIRE_BUDGET: u64 = 2 * 1024 * 1024 * 1024;

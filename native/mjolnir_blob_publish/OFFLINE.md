@@ -13,13 +13,16 @@ connected machine and post them there.
 **Losing the owner seed ends the namespace.** Nothing can replace it, and every
 client then needs a new pin. Anyone who holds it controls the namespace.
 
+The commands below use key files. To use an ikey wallet identity instead, see
+[SIGNERS.md](SIGNERS.md).
+
 The service must be deployed and qualified first. Follow the
 [readiness runbook](../../docs/runbooks/blob-production.md).
 
 ## Rules the tool enforces
 
-- A seed is read from or written to a file, mode 0600. It is never an argument
-  and never printed. A new seed needs a directory of yours with mode 0700.
+- A seed is read from or written to a file, mode 0600, or read from an ikey
+  wallet. It is never an argument and never printed. A new seed needs a directory of yours with mode 0700.
 - No output file is ever replaced. Choose a new name for each record.
 - A CI key gets `upload`, `release` and `head` for `edgebox-image`, and nothing
   else.

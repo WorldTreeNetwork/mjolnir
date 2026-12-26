@@ -123,3 +123,113 @@ delete key. No reclaim operation is enabled.
 6. Follow [D21 and D22](../../openspec/changes/add-blob-publications/design.md#d21-cutover)
    for dual publishing, cutover and rollback. Never make a mutable range
    resume cross versions. Keep the guest implementation unchanged.
+
+## Unified tools before the first owner ceremony
+
+Use [identity management](https://github.com/identikey/identikey-protocol/blob/bf06b8a/ikey/IDENTITY.md)
+and [offline capabilities](https://github.com/identikey/identikey-protocol/blob/bf06b8a/ikey/CAP.md).
+The publisher pins the wallet and signer to the same revision. The
+[authority guide](../../native/mjolnir_blob_publish/OFFLINE.md) describes the
+record lifecycle. Replace the owner binary with `ikey auth` when using the
+owner kit. Replace `--owner-key-file PATH` with `-i wallet:edgebox-owner`
+for a named signer. Use `ikey id public` for public material. Existing
+`ikey id export` scripts now require `--secret` and can expose private keys.
+
+### Build and package
+
+Use trusted, pinned sources. Build for the destination OS and CPU. Run
+from the Mjolnir root alongside the IdentiKey protocol checkout. Build
+the managed host separately on supported Unix targets.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/native/target/blob-checks"
+cargo build --locked --manifest-path ../identikey-protocol/Cargo.toml -p ikey
+cargo build --locked --manifest-path native/Cargo.toml -p mjolnir-client
+cargo build --locked --manifest-path native/mjolnir_blob_cli/Cargo.toml --features mesh
+cargo build --locked --manifest-path native/mjolnir_blob_publish/Cargo.toml --bins
+cargo build --locked --manifest-path native/mjolnir_blob_managed/Cargo.toml
+python3 scripts/check-ikey-ceremony.py --bin-dir "$CARGO_TARGET_DIR/debug"
+```
+
+That rehearsal uses temporary files, an artificial password and loopback
+ports 7224 and 7225. It tests identical signed records from a wallet and a
+file, forged records, CI rotation and removal, restart and named plans.
+Do not use test keys in production. For distribution repeat the builds
+with `--release` and use `release` in place of `debug`. Run
+`scripts/install-blob-tools.sh --help`. Select a fresh trusted directory per
+role and keep each executable set together. For example:
+
+```sh
+bin="$CARGO_TARGET_DIR/release"
+scripts/install-blob-tools.sh owner "$HOME/edgebox-owner-kit" \
+  --mjolnir-dir "$bin" --ikey-dir "$bin"
+```
+
+The owner kit contains ikey and the publication authority companion.
+The client kit provides mj, ikey, downloads and publishing. The CI kit
+excludes the owner helper. The host kit includes the separate managed binary.
+Some commands need a companion even when offline. Never install kits in
+a shared writable directory. Verify binaries before carrying them offline.
+
+### Operator flow
+
+Create the owner only on the offline machine. Keep independent, encrypted
+wallet backups. Record the namespace in the public export. The wallet
+display fingerprint is a different value.
+
+```sh
+ikey id new edgebox-owner --no-pq
+ikey id public edgebox-owner -o owner.pub
+```
+
+Generate a distinct CI file in a private 0700 directory on an isolated
+signer using ikey. Carry only its public export to the owner machine.
+The CI job later needs only the protected key file and signed authority.
+
+```sh
+ikey id new --file keys/ci.key
+ikey id public file:keys/ci.key --role ci -o ci.pub
+```
+
+On the offline owner, use the independently checked namespace. These
+lifetimes are examples. The profile fixes the signed rights and resource.
+
+```sh
+ikey auth new --profile blob-publication -i wallet:edgebox-owner \
+  --namespace "$NS" --ci-public ci.pub --authority-days 365 --ci-days 180 \
+  --out authority-1
+ikey auth inspect --namespace "$NS" --file authority-1
+```
+
+After provisioning the host with the owner pin and starting the isolated
+ingest listener, use `mj server blob apply authority-1` there. Check the
+result before installing the record in the signing job. The client command
+posts only to the local service. See [mj operations](../../native/mjolnir_client/BLOB.md)
+and [named targets](../../native/mjolnir_client/PROJECT-BLOBS.md).
+
+Authority records define durable publication policy. A Biscuit from
+`ikey cap` does not replace an authority record or authorize a publication.
+The offline single-right profile cannot determine revocation or remaining
+budget. Cross-key grants and revocation need a live issuer. Keep the private
+blob profile disabled. General detached file signing, hardware reference
+schemes and live share administration are outside this increment.
+
+### Rehearsal results and outstanding risk
+
+The 2026-12-25 run passed 73 wallet and ikey tests (one fixture generator
+ignored), 115 client tests, 31 publisher tests, the real gateway CLI test
+and eight managed publication integration tests. The disposable ceremony
+passed with the git-pinned signer. Installation was exercised with actual
+macOS binaries for all four roles. No production credentials were used.
+
+The publisher's locked license scan passed with scoped wallet dependency
+exceptions. The advisory scan still fails. Its expanded graph includes
+pqcrypto and RSA dependencies via the wallet. The Ed25519 publication
+tests do not establish that every advisory is unreachable. Review the
+shipping graph before trusting an offline owner or enabling CI signing.
+Reproduce from the Mjolnir root with the following command.
+
+```sh
+cargo deny --locked --manifest-path native/mjolnir_blob_publish/Cargo.toml \
+  --config native/deny.toml check advisories
+```

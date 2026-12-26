@@ -14,6 +14,7 @@
 
 mod api;
 mod auth;
+mod blob;
 mod cert;
 mod compute;
 mod config;
@@ -50,6 +51,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Hash, verify and retrieve pinned blobs
+    Blob {
+        #[command(subcommand)]
+        command: blob::BlobCommand,
+    },
+    /// Plan and manage signed publications
+    Publish {
+        #[command(subcommand)]
+        command: blob::PublishCommand,
+    },
     /// Share VM-being NPU offers and run host-catalog jobs
     Compute {
         #[command(subcommand)]
@@ -1018,10 +1029,31 @@ async fn main() {
         Ok(cli) => cli,
         Err(err) => exit_cli_parse(err),
     };
-    let profile = config::resolve_profile(&cli.profile);
     let json = cli.json;
+    let result = match cli.command {
+        Command::Blob { command } => blob::run_blob(command, json),
+        Command::Publish { command } => blob::run_publish(command, json),
+        Command::Server {
+            action: server::ServerCommand::Blob { command },
+        } => blob::run_server(command, json).await,
+        command => run_control_plane(command, cli.profile, json).await,
+    };
+    if let Err(e) = result {
+        eprintln!("Error: {e:?}");
+        std::process::exit(1);
+    }
+}
 
-    let result: anyhow::Result<()> = match cli.command {
+async fn run_control_plane(
+    command: Command,
+    selected_profile: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let profile = config::resolve_profile(&selected_profile);
+    match command {
+        Command::Blob { .. } | Command::Publish { .. } => {
+            unreachable!("dispatched before profile resolution")
+        }
         Command::Compute { command } => compute::run(command, &profile).await,
         // --- VM Operations ---
         Command::Spawn {
@@ -1409,7 +1441,7 @@ async fn main() {
         // --- Config ---
         Command::Config { action } => match action {
             Some(ConfigAction::Set { key, value }) => {
-                let profile_name = cli.profile.as_deref().unwrap_or("default");
+                let profile_name = selected_profile.as_deref().unwrap_or("default");
                 config::set_in(profile_name, &key, &value)
             }
             Some(ConfigAction::Profiles) => {
@@ -1469,7 +1501,7 @@ async fn main() {
 
         // --- MCP server ---
         Command::McpServe { api } => {
-            let profile_name = cli.profile.as_deref().unwrap_or("default");
+            let profile_name = selected_profile.as_deref().unwrap_or("default");
             mcp::run_mcp_server(profile_name, &profile, &api).await
         }
 
@@ -1538,11 +1570,6 @@ async fn main() {
 
         // --- Server admin (sync — blocks tokio runtime, which is fine for CLI) ---
         Command::Server { action } => server::run(action, &profile),
-    };
-
-    if let Err(e) = result {
-        eprintln!("Error: {:?}", e);
-        std::process::exit(1);
     }
 }
 

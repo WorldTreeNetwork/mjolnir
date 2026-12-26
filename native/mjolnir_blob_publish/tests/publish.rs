@@ -16,7 +16,7 @@ use mjolnir_blob_publication::{
     PublicKey, PublicationName, Release, ReleaseVersion, Role, Sha256Digest, Signed, Signer,
     SoftwareSigner, SourceCommit, Visibility,
 };
-use mjolnir_blob_publish::{execute, Command, Inputs, RunError, HEAD_LIFETIME};
+use mjolnir_blob_publish::{execute, Command, Inputs, RunError, SignerSource, HEAD_LIFETIME};
 use sha2::{Digest, Sha256};
 
 const NOW: u64 = 1_800_000_000;
@@ -486,7 +486,7 @@ fn inputs<'a>(fix: &'a Fixture, execute: bool, build: u64) -> Inputs<'a> {
         None
     };
     Inputs {
-        key_file: &fix.key,
+        signer: SignerSource::KeyFile(&fix.key),
         authority: &fix.authority,
         namespace: &fix.namespace,
         name: "edgebox-image",

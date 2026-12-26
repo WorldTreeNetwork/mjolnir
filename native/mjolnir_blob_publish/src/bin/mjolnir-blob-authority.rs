@@ -1,11 +1,14 @@
 //! Owner tool for the Edgebox publication namespace. Run it offline.
 //!
-//! It opens no sockets. Keys are files, never arguments, and no output file is
-//! ever replaced. See `OFFLINE.md`.
+//! It opens no sockets. Keys are files or ikey identities, never arguments, and
+//! no output file is ever replaced. See `OFFLINE.md` and `SIGNERS.md`.
+//!
+//! `new`, `delegate`, `revoke` and `renew` are the `ikey auth` names of `first`,
+//! `add-ci`, `remove-ci` and `extend`. Same flags, same checks.
 //!
 //! SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,6 +17,7 @@ use mjolnir_blob_publication::{NamespaceId, PublicKey, RecordId};
 use mjolnir_blob_publish::authority::{
     self, AuthorityError, KeyRole, Owner, Previous, Provenance, Removal, Target,
 };
+use mjolnir_blob_publish::{IdentityArgs, SignerSource};
 use serde_json::Value;
 
 #[derive(Parser)]
@@ -22,8 +26,16 @@ use serde_json::Value;
     about = "Offline keys and owner-signed records for edgebox-image. Never uses the network."
 )]
 struct Cli {
+    /// Rules to sign under. This tool has only one set.
+    #[arg(long, global = true, value_enum, default_value_t = Profile::BlobPublication)]
+    profile: Profile,
     #[command(subcommand)]
     command: Cmd,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Profile {
+    BlobPublication,
 }
 
 #[derive(Subcommand)]
@@ -32,15 +44,19 @@ enum Cmd {
     OwnerKeygen(Out),
     /// Create a CI key. It has no rights until the owner lists it.
     CiKeygen(Out),
-    /// Write the public half of a key file.
+    /// Write the public half of a key file or an ikey identity.
     Public(Public),
     /// Sign the first authority of a new namespace, with one CI key.
+    #[command(visible_alias = "new")]
     First(First),
     /// Sign the next authority with one more CI key. First half of a rotation.
+    #[command(visible_alias = "delegate")]
     AddCi(AddCi),
     /// Sign the next authority without one CI key. Second half of a rotation.
+    #[command(visible_alias = "revoke")]
     RemoveCi(RemoveCi),
     /// Sign the next authority with a later expiry and the same CI keys.
+    #[command(visible_alias = "renew")]
     Extend(Extend),
     /// Sign a permanent withdrawal of one release.
     Withdraw(Withdraw),
@@ -68,8 +84,14 @@ struct Public {
     #[arg(long)]
     role: Role,
     /// Seed file, mode 0600. Never pass the seed itself.
-    #[arg(long)]
-    key_file: PathBuf,
+    #[arg(
+        long,
+        required_unless_present = "identity",
+        conflicts_with_all = ["identity", "wallet"]
+    )]
+    key_file: Option<PathBuf>,
+    #[command(flatten)]
+    identity: IdentityArgs,
     #[command(flatten)]
     out: Out,
 }
@@ -77,8 +99,14 @@ struct Public {
 #[derive(Args)]
 struct Signing {
     /// Owner seed file, mode 0600. Never pass the seed itself.
-    #[arg(long)]
-    owner_key_file: PathBuf,
+    #[arg(
+        long,
+        required_unless_present = "identity",
+        conflicts_with_all = ["identity", "wallet"]
+    )]
+    owner_key_file: Option<PathBuf>,
+    #[command(flatten)]
+    identity: IdentityArgs,
     /// Namespace from the owner's public export. The key must own it.
     #[arg(long)]
     namespace: NamespaceId,
@@ -229,7 +257,7 @@ struct Inspect {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse().command) {
+    match run(Cli::parse()) {
         Ok(body) => {
             println!("{body:#}");
             ExitCode::SUCCESS
@@ -241,7 +269,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: Cmd) -> Result<Value, AuthorityError> {
+fn run(cli: Cli) -> Result<Value, AuthorityError> {
+    let Cli {
+        profile: Profile::BlobPublication,
+        command,
+    } = cli;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| AuthorityError::Input("the clock is before the epoch"))?
@@ -254,16 +286,17 @@ fn run(command: Cmd) -> Result<Value, AuthorityError> {
                 Role::Owner => KeyRole::Owner,
                 Role::Ci => KeyRole::Ci,
             };
-            authority::export_public(role, &args.key_file, &args.out.out)
+            let source = source(&args.identity, args.key_file.as_deref())?;
+            authority::export_public(role, &source, &args.out.out)
         }
         Cmd::First(args) => authority::first(
-            &args.signing.owner(now),
+            &args.signing.owner(now)?,
             &args.ci_public,
             args.authority_days,
             args.ci_days,
         ),
         Cmd::AddCi(args) => authority::add_ci(
-            &args.signing.owner(now),
+            &args.signing.owner(now)?,
             &args.current,
             &args.ci_public,
             args.ci_days,
@@ -275,18 +308,20 @@ fn run(command: Cmd) -> Result<Value, AuthorityError> {
                 None => Removal::Emergency,
             };
             authority::remove_ci(
-                &args.signing.owner(now),
+                &args.signing.owner(now)?,
                 &args.current,
                 &args.public_key,
                 &removal,
                 args.authority_days,
             )
         }
-        Cmd::Extend(args) => {
-            authority::extend(&args.signing.owner(now), &args.current, args.authority_days)
-        }
+        Cmd::Extend(args) => authority::extend(
+            &args.signing.owner(now)?,
+            &args.current,
+            args.authority_days,
+        ),
         Cmd::Withdraw(args) => authority::withdraw(
-            &args.signing.owner(now),
+            &args.signing.owner(now)?,
             &args.authority,
             &args.target.target(),
             &args.reason,
@@ -299,7 +334,7 @@ fn run(command: Cmd) -> Result<Value, AuthorityError> {
                 _ => return Err(AuthorityError::Input("name one source for the last head")),
             };
             authority::recover_head(
-                &args.signing.owner(now),
+                &args.signing.owner(now)?,
                 &args.authority,
                 &previous,
                 &args.target.target(),
@@ -316,14 +351,23 @@ fn run(command: Cmd) -> Result<Value, AuthorityError> {
     }
 }
 
+fn source<'a>(
+    identity: &'a IdentityArgs,
+    key_file: Option<&'a Path>,
+) -> Result<SignerSource<'a>, AuthorityError> {
+    identity
+        .source(key_file)
+        .ok_or(AuthorityError::Input("name one signing key"))
+}
+
 impl Signing {
-    fn owner(&self, now: u64) -> Owner<'_> {
-        Owner {
-            key_file: &self.owner_key_file,
+    fn owner(&self, now: u64) -> Result<Owner<'_>, AuthorityError> {
+        Ok(Owner {
+            key: source(&self.identity, self.owner_key_file.as_deref())?,
             namespace: self.namespace,
             now,
             out: &self.out.out,
-        }
+        })
     }
 }
 

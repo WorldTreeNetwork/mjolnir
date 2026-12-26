@@ -8,6 +8,19 @@ confidence-threshold = 0.9
 # First-party host crates are AGPL. Do not add AGPL to `allow` — that would
 # also bless AGPL third-party deps into the MIT CLI graph.
 exceptions = [
+    # Gordian envelope dependencies used by identikey-wallet.
+    { crate = "bc-components", allow = ["BSD-2-Clause-Patent"] },
+    { crate = "bc-crypto", allow = ["BSD-2-Clause-Patent"] },
+    { crate = "bc-envelope", allow = ["BSD-2-Clause-Patent"] },
+    { crate = "bc-rand", allow = ["BSD-2-Clause-Patent"] },
+    { crate = "bc-shamir", allow = ["BSD-2-Clause-Patent"] },
+    { crate = "bc-tags", allow = ["BSD-2-Clause-Patent"] },
+    { crate = "bc-ur", allow = ["BSD-2-Clause-Patent"] },
+    { crate = "bc-xid", allow = ["BSD-2-Clause-Patent"] },
+    { crate = "known-values", allow = ["BSD-2-Clause-Patent"] },
+    { crate = "provenance-mark", allow = ["BSD-2-Clause-Patent"] },
+    { crate = "sskr", allow = ["BSD-2-Clause-Patent"] },
+    { crate = "minicbor", allow = ["BlueOak-1.0.0"] },
     # Unicode tables, TLS trust anchors and deterministic CBOR in the signed CLI.
     { crate = "unicode-ident", allow = ["Unicode-3.0"] },
     { crate = "unicode-normalization", allow = ["Unicode-3.0"] },

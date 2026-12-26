@@ -12,6 +12,11 @@ use crate::config::Profile;
 
 #[derive(Subcommand)]
 pub enum ServerCommand {
+    /// Administer the local managed blob service
+    Blob {
+        #[command(subcommand)]
+        command: crate::blob::ServerBlobCommand,
+    },
     /// Bootstrap a fresh Linux server with Mjolnir
     Setup {
         /// SSH host (user@ip). Uses profile host if not specified.
@@ -63,6 +68,7 @@ pub fn run(cmd: ServerCommand, profile: &Profile) -> Result<()> {
     let host = crate::config::resolve_host(&None, profile)?;
 
     match cmd {
+        ServerCommand::Blob { .. } => unreachable!("dispatched before profile resolution"),
         ServerCommand::Status => ssh(&host, "systemctl status mjolnir --no-pager"),
 
         ServerCommand::Logs { follow, n } => {
