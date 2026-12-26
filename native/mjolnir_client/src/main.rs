@@ -35,7 +35,11 @@ mod sites;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "mjolnir", about = "Mjolnir — VM control plane", version)]
+#[command(
+    name = "mjolnir",
+    about = "Mjolnir — VM control plane",
+    version = env!("MJOLNIR_VERSION")
+)]
 struct Cli {
     /// Profile to use (from ~/.config/mjolnir/profiles.toml)
     #[arg(long, global = true, env = "MJOLNIR_PROFILE")]

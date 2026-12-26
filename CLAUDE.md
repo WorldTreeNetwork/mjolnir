@@ -91,6 +91,8 @@ Every other invocation (no flags, `--agent`, `--rootfs`, `--runner`) still build
 
 **VM Operations** — use the **`mj` binary** (`native/mjolnir_client/`). It talks to the public API with token auth (`mj login` / `mj status`), so it works from anywhere — no SSH tunnel. There are no `just vm-*` recipes; `mj` is the whole VM/snapshot surface.
 
+`mj --version` names the build: `mjolnir 0.1.0 (7bb8fb55 2026-12-26)` is the commit and its date, `7bb8fb55-dirty` means the client's own sources (`mjolnir_client`, `mjolnir_api`, `mjolnir_protocol`, workspace manifest and lock) differed from it. `native/mjolnir_client/build.rs` stamps it. A build without git uses `MJOLNIR_BUILD_COMMIT`, then `unknown`. A bare `mjolnir 0.1.0` is a binary from before 2026-12-26.
+
 `mj login` on a Mac (and on Linux with `DISPLAY` or `WAYLAND_DISPLAY`, and not over SSH) is loopback authorization code + PKCE. `mj login --device`, SSH (`SSH_CONNECTION` or `SSH_TTY`), and a non-macOS session with no display print a device code and do not open a browser. The device request is `client_id` and `scope=openid` only. The OP registration for `mjolnir-cli` has to allow the device grant or that path returns `unauthorized_client`. Offline checks stay the last-known JWKS. A configured `:audience` requires `aud`. `mjolnir-term` stays the browser code flow. Two `mj` processes share the lock beside `token.json` when they refresh.
 
 ```bash
