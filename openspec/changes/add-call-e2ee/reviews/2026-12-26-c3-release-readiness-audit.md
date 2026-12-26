@@ -2,7 +2,7 @@
 
 **Verdict: not ready to ask the owner for a deploy.** The six server findings (R1 to R6) and F1 to F5 are fixed in code and accepted. What is missing is mostly delivery: no script can put the accepted page on a host, the documented socket path cannot work under the shipped systemd unit, and enabling the page makes the next ordinary deploy fail. The browser-run review of 2026-12-26 is a send-back, and Linux socket custody has no committed run.
 
-Audited at `45f1f72b` (origin/main, 2026-12-26). Read-only: no build, host, browser, deploy or tracker action.
+Audited at `45f1f72b` (origin/main, 2026-12-26), then corrected for `ba506c46`, which landed while this was being written. Read-only: no build, host, browser, deploy or tracker action.
 
 Evidence labels used below:
 
@@ -32,8 +32,10 @@ F1, F2, F3 and F5 are closed by `2026-12-06-c3-1577fcdf-review.md`. F4 is closed
 | Run | State | Needed |
 |---|---|---|
 | R2 Linux custody | The harness exists (`scripts/c3/r2-linux-custody.sh`). **No committed receipt.** The 2026-12-15 README says only "R2 was not re-run in this session"; `ingress-custody-gid/README.md` says the run is "still owed" | Run it and commit the output |
-| R3 gateway to Bandit | 6 passed, rc=0 on 2026-12-15, against gateway tree `d14eac00`. Main is `03a379bd`; the difference is `7748f64d`, which adds `X-Forwarded-For` to the first request. The pins moved in `ac4ffa8a`, which itself says "moving a pin is not a review" | Rerun on the current gateway, then review it |
+| R3 gateway to Bandit | 6 passed, rc=0 on 2026-12-15, against gateway tree `d14eac00`. Main is `03a379bd`. Two things differ: `7748f64d` adds `X-Forwarded-For` to the first request, on the call route too, and the lockfile moves the TLS libraries (`rustls` 0.23.36 to 0.23.48, `aws-lc-rs` 1.17.0 to 1.20.0). No run R3 case checks the new header on the Unix route. The pins moved in `ac4ffa8a`, which itself says "moving a pin is not a review" | Rerun on the current gateway, then review it. **Attempted 2026-12-26, not run** (`logs/c3-runtime/2026-12-26-main-gateway/README.md`) |
 | R1 browser | rc=0 in Chromium 158 and Firefox 157 on 2026-12-15. **Independently reviewed 2026-12-26: SEND-BACK** (`2026-12-26-c3-r1-harness-review.md`, `45f1f72b`) | Repair the harness, rerun, re-review |
+
+**The run host is unavailable.** `ba506c46` records that the Framework laptop was unreachable on all three addresses and last seen eight days earlier. The staged page, browsers, relay harness and relay TLS pair for these runs exist only there. All three runs wait for it, or for another Linux host to be set up.
 
 The browser review keeps the execution evidence: both AudioWorklets ran, on both pages, in both engines, under normal page and relay trust. It rejects the harness as a gate. A green exit can hide missing cases, alternative URLs and missing failure signals. The logs that show exit codes are ignored by `.gitignore` (`*.log`) and exist only in the main checkout on this Mac. No product defect was found in that review.
 
@@ -156,14 +158,14 @@ Sizes are planning estimates of effort, not measurements. They exclude waiting f
 | 4 | Add artifact delivery to `deploy.sh`: artifact directory plus separate digest, copy, and pass to the build unit. Refuse **before activation** if the host has the call page enabled and the candidate or rollback target has no page (G2, G3). Tests | a day | Build |
 | 5 | Refuse startup when the call page is enabled with a missing or invalid relay list (G4) | hours | Build |
 | 6 | Independent review of 3 to 5 | hours | Review |
-| 7 | Execute run R2 and rerun run R3 on the current gateway; commit sanitized logs and complete receipts; review both | a day | Build, review |
-| 8 | Repair the browser harness per the 2026-12-26 send-back, rerun in both browsers, re-review | days | Build, review |
+| 7 | Execute run R2 and rerun run R3 on the current gateway; commit sanitized logs and complete receipts; review both, including the gateway delta. **Waits for the Framework laptop** | a day | Build, review |
+| 8 | Repair the browser harness per the 2026-12-26 send-back, rerun in both browsers, re-review. The rerun **waits for the Framework laptop**; the repair does not | days | Build, review |
 | 9 | Finish the C3 product checks: the 60-second leak scan with its deliberate-leak control, Chromium and Firefox profile inspection, and one call with real camera, microphone and separate networks. This also covers the open media acceptance on C2. Include the installed relay binary (G5); testing against the production relay needs owner approval | a day | Build, review |
 | 10 | Store the accepted artifact durably, with its digest held separately | hours | Build; owner picks the place |
 | 11 | Write the rollout, rollback and post-enable procedure; remove the stale banner; refresh `tasks.md` | hours | Build, review |
 | 12 | Choose hostname, DNS and certificate route, and confirm the relay list | hours | Owner decision |
 
-Items 3, 4, 5, 8, 11 and 12 can start now, in parallel. Item 1 comes first for anything that touches the page.
+Items 3, 4, 5, 11 and 12 and the repair half of 8 can start now, in parallel. Bringing the Framework laptop back online is an owner action that unblocks 7 and the rest of 8. Item 1 comes first for anything that touches the page.
 
 After item 12 the owner can be asked to approve a deploy. **The shortest useful next step is items 1 and 3 to 5:** they settle the promise and close the gaps that would cause an outage.
 
