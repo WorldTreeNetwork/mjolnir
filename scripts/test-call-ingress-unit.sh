@@ -56,6 +56,8 @@ result =
        {:ok, _} <- :gen_tcp.listen(0, [:binary, ifaddr: {:local, path}, active: false]),
        {:ok, _} <- Custody.seal(cfg), do: :sealed
 File.write!("/var/lib/mjolnir/result.tmp", inspect(result))
+# Which process produced the result: written first, so a result always has its own pid beside it.
+File.write!("/var/lib/mjolnir/result.pid", System.pid())
 File.rename!("/var/lib/mjolnir/result.tmp", "/var/lib/mjolnir/result")
 Process.sleep(:infinity)
 EX
@@ -92,10 +94,29 @@ check 'gateway uid' "$(connect 991)" connected
 check 'unrelated uid' "$(connect 993)" PermissionError
 start /run/mjolnir-call/ingress.sock
 check 'restart seals again' "$RESULT" ':sealed'
+# A kill: systemd restarts the unit on its own (Restart=always, RestartSec=5). The result checked
+# below has to come from the NEW process, so the old result is removed first and the wait has to
+# see a new result written by another pid. A wait that runs out is a failure, not a pass on
+# whatever is lying around (call delivery review 2026-12-26, finding 11).
+killed="$(cat /var/lib/mjolnir/result.pid)"
+check 'the result before the kill came from the unit main process' "$killed" "$(systemctl show mjolnir -p MainPID --value)"
+rm -f /var/lib/mjolnir/result
 systemctl kill -s KILL mjolnir
-for _ in $(seq 60); do [[ "$(systemctl show mjolnir -p NRestarts --value)" != 0 && -S /run/mjolnir-call/ingress.sock ]] && break; sleep 0.5; done
-sleep 1
-check 'after a kill, systemd restart seals again' "$(cat /var/lib/mjolnir/result) $(stat -c '%u:%g %a' /run/mjolnir-call)" ':sealed 0:991 750'
+waited='timed out'
+for _ in $(seq 120); do
+    if [[ -f /var/lib/mjolnir/result && "$(cat /var/lib/mjolnir/result.pid 2>/dev/null)" != "$killed" \
+          && "$(systemctl show mjolnir -p NRestarts --value)" != 0 && -S /run/mjolnir-call/ingress.sock ]]; then
+        waited='new process'; break
+    fi
+    sleep 0.5
+done
+check 'after a kill, systemd started a new process that reported' "$waited" 'new process'
+check 'after a kill, the new result came from the new main process' "$(cat /var/lib/mjolnir/result.pid 2>/dev/null)" "$(systemctl show mjolnir -p MainPID --value)"
+check 'after a kill, systemd restart seals again' "$(cat /var/lib/mjolnir/result 2>/dev/null) $(stat -c '%u:%g %a' /run/mjolnir-call)" ':sealed 0:991 750'
+check 'after a kill, socket' "$(stat -c '%u:%g %a' /run/mjolnir-call/ingress.sock)" '0:991 660'
+# Fresh connections, made after the restart, to the new listener.
+check 'after a kill, gateway uid connects again' "$(connect 991)" connected
+check 'after a kill, unrelated uid is still refused' "$(connect 993)" PermissionError
 
 # Controls: the paths the runbook used to name are refused, and custody is what refuses them.
 start /run/mjolnir/call-ingress.sock
