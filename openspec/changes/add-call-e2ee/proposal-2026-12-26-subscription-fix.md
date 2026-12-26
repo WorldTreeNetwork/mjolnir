@@ -6,7 +6,7 @@ Date: 2026-12-26. Bead `mjolnir-rurh.9.2`. Status: implemented in `clients/call-
 |---|---|---|
 | First version | `66441396` | §2.1 and §2.2 |
 | Review, SEND BACK | `f975da28` | [`reviews/2026-12-26-subscription-fix-review.md`](reviews/2026-12-26-subscription-fix-review.md) |
-| Repair | this commit | §2.3, §2.4, §2.5, the tests of §5.1 and this text |
+| Repair | `6fc6572a` | §2.3, §2.4, §2.5, the tests of §5.1 and this text |
 
 Measured background: [`c4-s0-backfill-finding.md`](spikes/complete/c4-s0-backfill-finding.md) and [`c4-sm-prep.md`](spikes/complete/c4-sm-prep.md).
 
@@ -299,5 +299,5 @@ The same decision would cover the relay's side, which carries the same library i
 3. **The page does not show a failed or waiting track.** `ReaderFacts` (`cc/call/session.ts:87`) has no per-track fact, and `facts()` (`cc/page/ports.ts:228`) reads only `policy.status`, which describes the accepted instance. So a track that failed for a missing START, for authentication or for an exhausted key leaves the page at "Playing." The failure is in the bridge's reports (`track_failed`) and in `policy.inspect().tracks`. Proposed: add a per-track fact to `ReaderFacts` from a pair of bridge reports (a track waiting, a track playing again), and a line of page copy. That changes the page's state contract and its tests, so it is not part of this repair.
 4. **The manifest of an accepted instance is not timed for START.** A manifest subscription replaced after a failure (`#restart`, `cc/bridge.ts`) waits for START with no deadline. The first manifest read of a probe has its own 1500 ms deadline.
 5. **Timers.** The quiet rule and the START deadline use the bridge's timers. A page that throttles timers applies the quiet rule late, except at a resumption (2.4). The START deadline is then late by the same amount.
-6. **The page artifact.** This edits page source again. The accepted artifact (source digest `6fcc0d65…d018`) does not match, and neither does the digest the first version reported (`674f24e3…a3733`). The digest is now `ccf108aa479160de987ac2916d24f4da55a3f8e74f9cfad31f9a100dc2a644e7` (`python3 clients/call-crypto/scripts/check-page.py --sources .`). Nothing was rebuilt or accepted.
+6. **The page artifact.** This edits page source again. The accepted artifact (source digest `6fcc0d65…d018`) does not match. Neither does artifact `f7f1e7c9cdaccb98af73`, recorded in commit `ab00702a` while this repair was being written (`cc/logs/artifacts/f7f1e7c9cdaccb98af73.md`): its source digest is `674f24e3…a3733`, the first version, so it has the faults of review findings 1 and 2 and the silent wait of §2.5. The digest is now `ccf108aa479160de987ac2916d24f4da55a3f8e74f9cfad31f9a100dc2a644e7` (`python3 clients/call-crypto/scripts/check-page.py --sources .`). Nothing was rebuilt or accepted.
 7. **P4 is not steady.** The pin-only test P4 (no product code in it) asserts that no FETCH is served after a track ends in mid-walk. On this Mac it served one in 2 of 4 runs of the file as it was before this repair, and 0 in the other two and in every run after. It was not changed. A failure of P4 in a later run is this, not the repair.
