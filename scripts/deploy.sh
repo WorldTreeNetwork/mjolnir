@@ -47,19 +47,22 @@ fi
 
 # Call page (docs/runbooks/call-page-rollout.md). The artifact directory is already on the
 # host. These values are only handed to the build unit; nothing is copied or probed here.
+# Only the controller build reads them, so a deploy without one ignores them.
 CALL_BUILD_ENV=""
-if [[ -n "${MJOLNIR_CALL_ARTIFACT:-}${MJOLNIR_CALL_ARTIFACT_SHA256:-}" ]]; then
-    [[ "${MJOLNIR_CALL_ARTIFACT:-}" =~ ^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$ ]] || {
-        echo 'MJOLNIR_CALL_ARTIFACT must be an absolute path on the host' >&2; exit 1; }
-    [[ "${MJOLNIR_CALL_ARTIFACT_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || {
-        echo 'MJOLNIR_CALL_ARTIFACT_SHA256 must be 64 lowercase hex digits' >&2; exit 1; }
-    CALL_BUILD_ENV="--setenv=MJOLNIR_CALL_ARTIFACT=$MJOLNIR_CALL_ARTIFACT --setenv=MJOLNIR_CALL_ARTIFACT_SHA256=$MJOLNIR_CALL_ARTIFACT_SHA256"
+if $BUILD_ELIXIR; then
+    if [[ -n "${MJOLNIR_CALL_ARTIFACT:-}${MJOLNIR_CALL_ARTIFACT_SHA256:-}" ]]; then
+        [[ "${MJOLNIR_CALL_ARTIFACT:-}" =~ ^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$ ]] || {
+            echo 'MJOLNIR_CALL_ARTIFACT must be an absolute path on the host' >&2; exit 1; }
+        [[ "${MJOLNIR_CALL_ARTIFACT_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || {
+            echo 'MJOLNIR_CALL_ARTIFACT_SHA256 must be 64 lowercase hex digits' >&2; exit 1; }
+        CALL_BUILD_ENV="--setenv=MJOLNIR_CALL_ARTIFACT=$MJOLNIR_CALL_ARTIFACT --setenv=MJOLNIR_CALL_ARTIFACT_SHA256=$MJOLNIR_CALL_ARTIFACT_SHA256"
+    fi
+    case "${MJOLNIR_REQUIRE_CALL_PAGE:-}" in
+        '' | 0) ;;
+        1) CALL_BUILD_ENV="$CALL_BUILD_ENV --setenv=MJOLNIR_REQUIRE_CALL_PAGE=1" ;;
+        *) echo 'MJOLNIR_REQUIRE_CALL_PAGE must be 1, 0 or unset' >&2; exit 1 ;;
+    esac
 fi
-case "${MJOLNIR_REQUIRE_CALL_PAGE:-}" in
-    '' | 0) ;;
-    1) CALL_BUILD_ENV="$CALL_BUILD_ENV --setenv=MJOLNIR_REQUIRE_CALL_PAGE=1" ;;
-    *) echo 'MJOLNIR_REQUIRE_CALL_PAGE must be 1, 0 or unset' >&2; exit 1 ;;
-esac
 
 # Refuse the old layout before rsync can overwrite any running files.
 remote "test -L $ACTIVE_CODE && test -d $ACTIVE_CODE" || {

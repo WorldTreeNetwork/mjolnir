@@ -44,7 +44,7 @@ this revision answers (`openspec/changes/add-call-e2ee/reviews/2026-12-26-call-r
 | 12 | The verifier certified wrong evidence | **Fixed** | Appendix B is replaced. The reviewer's false passes now fail, also under `python3 -O` (cases r1–r4b) |
 | 13 | A failed call would be misdiagnosed | **Fixed** | Step 6.8 follows the page's real admission flow; the relay list is checked against the browser parser (4.5) and the controller's parser (`env_validate`, step 4c) |
 | 14 | Withdrawal leaves a different host | **Fixed** | Section 6 is feature withdrawal only and lists what remains. Section 7 is host restoration |
-| 15 | Clean checkout procedure, narrower forwarding scope | **Fixed (described, script not edited)** | 4.2 and 4.5. `deploy.sh` at `83ee570b` validates the call variables for every operation; unrelated operations clear them with `env -u` |
+| 15 | Clean checkout procedure, narrower forwarding scope | **Fixed** | 4.2 and 4.5. `deploy.sh` at `83ee570b` validated the call variables for every operation; it now does so only when it builds the controller (4.2) |
 
 ## 1. What the host looks like today
 
@@ -271,23 +271,17 @@ Landed on `main` **[read: `git log`]**:
   and `MJOLNIR_REQUIRE_CALL_PAGE` to the build unit. `bash scripts/deploy_test.sh -v`: 27 tests
   pass **[run]**.
 
-**Behaviour of `deploy.sh` to know.** Its check of those three variables runs for **every**
-operation, before any connection **[run]**:
+**Behaviour of `deploy.sh` to know.** It checks those three variables, before any connection,
+only when the deploy builds the controller **[run: `scripts/deploy_test.sh`]**:
 
-| Environment | Operation | Result |
+| Operation | Builds the controller | The three variables |
 |---|---|---|
-| only the digest set | `--gateway` | exits 1: `MJOLNIR_CALL_ARTIFACT must be an absolute path on the host` |
-| only the path set | `--relay` | exits 1: `MJOLNIR_CALL_ARTIFACT_SHA256 must be 64 lowercase hex digits` |
-| `MJOLNIR_REQUIRE_CALL_PAGE=yes` | `--gateway` | exits 1: `MJOLNIR_REQUIRE_CALL_PAGE must be 1, 0 or unset` |
+| no flag, `--app-only`, `--agent`, `--rootfs`, `--runner`, anything with `--full` | Yes | Checked: incomplete or invalid values are refused |
+| `--gateway`, `--relay`, or both, without `--full` | No | Ignored |
 
-So if the three variables are exported in a shell or in `.env`, an unrelated gateway, relay or
-runner operation is refused unless they are complete and valid. That is harmless. For an
-operation that has nothing to do with the controller, clear them:
-
-```sh
-env -u MJOLNIR_CALL_ARTIFACT -u MJOLNIR_CALL_ARTIFACT_SHA256 -u MJOLNIR_REQUIRE_CALL_PAGE \
-  ./scripts/deploy.sh "$HOST" --relay
-```
+`--runner` builds and activates the controller too, so on an enabled host it must carry the artifact.
+At `83ee570b` the check ran for every operation, and gateway and relay deploys had to clear the
+variables with `env -u`. That is no longer needed.
 
 **Not landed, and needed before stage 1: `79bfc50e`.** Production runs a commit `main` does not
 have. It makes `MJOLNIR_ALLOWED_MOUNT_PREFIXES` set `:allowed_mount_prefixes` at runtime. On
@@ -395,7 +389,7 @@ git fetch origin && test -z "$(git status --porcelain)" && \
 MIX_ENV=prod mix deps.get --check-locked                      # fetch what the lock names, first
 MIX_ENV=prod mix hex.audit --format sarif --output "$TOOLS/audit.json"; echo "audit rc=$?"   # 0
 python3 -c 'import json,sys; n=sum(len(r.get("results",[])) for r in json.load(open(sys.argv[1])).get("runs",[])); print("findings", n); sys.exit(n != 0)' "$TOOLS/audit.json"
-bash scripts/deploy_test.sh -v                                # 27 tests, OK
+bash scripts/deploy_test.sh -v                                # 29 tests, OK
 grep -c 'RuntimeDirectory=mjolnir mjolnir-call' systemd/mjolnir.service    # 1
 mix test                                                      # the full suite, pinned toolchain (.mise.toml)
 mix test test/mjolnir/call_ingress_test.exs

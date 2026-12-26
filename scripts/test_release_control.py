@@ -222,7 +222,7 @@ class ActivationTests(unittest.TestCase):
 
 
 class DeployProcedureTests(unittest.TestCase):
-    def invoke(self, flags=(), failure=''):
+    def invoke(self, flags=(), failure='', **variables):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         base = Path(temporary.name)
@@ -242,7 +242,8 @@ if 'python3 - stage' in command:sys.stdin.read()
             path = base / name
             path.write_text(stub)
             path.chmod(0o755)
-        env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ['PATH'], CALLS=str(calls), FAIL=failure)
+        env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ['PATH'], CALLS=str(calls), FAIL=failure,
+                   **variables)
         result = subprocess.run(['bash', str(REPO / 'scripts/deploy.sh'), 'fixture', *flags],
                                 env=env, capture_output=True, text=True)
         return result, [json.loads(line) for line in calls.read_text().splitlines()]
@@ -323,6 +324,41 @@ if 'python3 - stage' in command:sys.stdin.read()
             result, calls = self.invoke(flags)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(calls, [])
+
+    BUILDS_CONTROLLER = [[], ['--app-only'], ['--agent'], ['--rootfs'], ['--runner'], ['--full'],
+                         ['--gateway', '--full'], ['--relay', '--full']]
+    NO_CONTROLLER = [['--gateway'], ['--relay'], ['--gateway', '--relay']]
+
+    def test_call_page_variables_are_checked_only_when_the_controller_is_built(self):
+        path, digest = '/var/lib/mjolnir/call-artifacts/abc', 'a' * 64
+        for bad in [{'MJOLNIR_CALL_ARTIFACT': path}, {'MJOLNIR_CALL_ARTIFACT_SHA256': digest},
+                    {'MJOLNIR_CALL_ARTIFACT': 'relative', 'MJOLNIR_CALL_ARTIFACT_SHA256': digest},
+                    {'MJOLNIR_REQUIRE_CALL_PAGE': 'yes'}]:
+            for flags in self.BUILDS_CONTROLLER:
+                with self.subTest(flags=flags, bad=bad):
+                    result, calls = self.invoke(flags, **bad)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('MJOLNIR_', result.stderr)
+                    self.assertEqual(calls, [])
+            for flags in self.NO_CONTROLLER:
+                with self.subTest(flags=flags, bad=bad):
+                    result, calls = self.invoke(flags, **bad)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotIn('build-release.sh', str(calls))
+
+    def test_call_page_variables_reach_the_controller_build_only(self):
+        variables = {'MJOLNIR_CALL_ARTIFACT': '/var/lib/mjolnir/call-artifacts/abc',
+                     'MJOLNIR_CALL_ARTIFACT_SHA256': 'a' * 64, 'MJOLNIR_REQUIRE_CALL_PAGE': '1'}
+        for flags in self.BUILDS_CONTROLLER + self.NO_CONTROLLER:
+            with self.subTest(flags=flags):
+                result, calls = self.invoke(flags, **variables)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                carrying = [c for c in map(' '.join, calls) if 'MJOLNIR_CALL_ARTIFACT' in c]
+                self.assertEqual(len(carrying), 1 if flags in self.BUILDS_CONTROLLER else 0)
+                for command in carrying:
+                    self.assertIn('scripts/build-release.sh', command)
+                    for name, value in variables.items():
+                        self.assertIn(f'--setenv={name}={value}', command)
 
 
 class BuildProcedureTests(unittest.TestCase):
