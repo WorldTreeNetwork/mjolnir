@@ -6,7 +6,7 @@
       Deterministic tar of a finalized page directory: sorted members, regular files and
       directories only, uid/gid 0, mtime 0, modes 0644/0755, no names, PAX format.
 
-  artifact.py stage <artifact-dir> <dest> --expect-provenance-sha256 <hex> --repo <root>
+  artifact.py stage <artifact-dir> <dest> --expect-provenance-sha256 <hex> --repo <root> [--record <file>]
       Verify an artifact produced by scripts/produce-artifact.sh and extract its page into a NEW
       private directory <dest> (which must not exist; directories 0700, files 0600):
         * provenance.json's sha256 equals the EXPECTED digest, which the release caller supplies
@@ -21,6 +21,10 @@
         * the archive matches provenance (name, digest, size); every member is a regular file or
           directory with a safe relative name (no absolute path, `..`, link, device, duplicate);
           the extracted manifest's sha256 and build id equal the provenance.
+      --record writes what was verified (build id, provenance and manifest digests, archive name
+      and digest) to a NEW file as JSON, from the bytes that were checked. A caller that needs the
+      archive name takes it from there, never from a second read of provenance.json (call
+      delivery review 2026-12-26, finding 6).
       Any failure exits 1 and leaves no <dest>. This is not an atomic no-follow ingest: <dest>'s
       parent must be a real directory owned by the caller, and the caller keeps <dest> private
       and unchanged until it is compiled (scripts/build-release.sh compares `digest` around the
@@ -177,7 +181,9 @@ def validate_provenance(prov, repo):
     return pins
 
 
-def stage(art, dest, expect, repo):
+def stage(art, dest, expect, repo, record=None):
+    if record is not None and os.path.lexists(record):
+        die(f"{record} exists; the record needs a new file")
     if not (isinstance(expect, str) and HEX64.match(expect)):
         die("an expected provenance sha256 (64 lowercase hex, supplied by the release caller) is required")
     if os.path.lexists(dest):
@@ -239,7 +245,18 @@ def stage(art, dest, expect, repo):
         graph = man.get("graph") or {}
         if graph.get("sources_sha256") != prov["mjolnir"]["sources_sha256"] or graph.get("moq_pin") != pins["moq"]["pin"]:
             die("manifest sources/moq pin do not match provenance")
-        os.rename(tmp, dest)
+        if record is not None:
+            facts = {"build_id": prov["page"]["build_id"], "provenance_sha256": expect,
+                     "manifest_sha256": prov["page"]["manifest_sha256"], "archive_name": name, "archive_sha256": adigest}
+            fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(facts, f, sort_keys=True)
+        try:
+            os.rename(tmp, dest)
+        except OSError:
+            if record is not None:
+                os.unlink(record)
+            raise
     finally:
         if os.path.lexists(tmp):
             shutil.rmtree(tmp)
@@ -266,11 +283,14 @@ def main(argv):
         pack(argv[1], argv[2])
     elif argv[:1] == ["stage"] and len(argv) == 7 and argv[3] == "--expect-provenance-sha256" and argv[5] == "--repo":
         stage(argv[1], argv[2], argv[4], argv[6])
+    elif (argv[:1] == ["stage"] and len(argv) == 9 and argv[3] == "--expect-provenance-sha256" and argv[5] == "--repo"
+          and argv[7] == "--record"):
+        stage(argv[1], argv[2], argv[4], argv[6], argv[8])
     elif argv[:1] == ["digest"] and len(argv) == 2:
         digest(argv[1])
     else:
         die("usage: artifact.py pack <page-dir> <out.tar> | "
-            "stage <artifact-dir> <dest> --expect-provenance-sha256 <hex> --repo <root> | digest <dir>")
+            "stage <artifact-dir> <dest> --expect-provenance-sha256 <hex> --repo <root> [--record <file>] | digest <dir>")
 
 
 if __name__ == "__main__":
