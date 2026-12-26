@@ -214,7 +214,8 @@ config :mjolnir,
   ecto_repos: [Mjolnir.Repo]
 
 # Allowed host paths for extra_mounts in VM spawn API. Empty = disabled.
-# In prod, set to e.g. ["/var/lib/forgejo/data/repositories"].
+# In prod, set to e.g. ["/var/lib/forgejo/data/repositories"], or at runtime
+# with MJOLNIR_ALLOWED_MOUNT_PREFIXES (comma separated, see runtime.exs).
 config :mjolnir,
   allowed_mount_prefixes: []
 
