@@ -1,6 +1,11 @@
 # Call page rollout on the production host (manual, staged)
 
-**Status: revised after review; nothing in this document has been executed on production.**
+**Status: executed on production on 2026-12-26.** Stages 1 to 5 and Stage 6 steps 1 to 7 passed; the page has been
+enabled at `https://call.worldtree.network/call` since 18:20 UTC. Stage 6 step 8 (the two-person call) has not passed:
+see `clients/call-crypto/logs/prod-call/2026-12-26.md`. Section 1 describes the host as it was before the rollout.
+Differences from the text as run: the first Stage 1 activation hit a `TimeoutError` in its guest check and passed on a
+second attempt; the `fractal1` route and its release check were removed the same day; the open-transaction check in
+Stage 4 did not run because of a quoting error in the operator's shell.
 The host was only read (2026-12-26). This is a hand-run procedure for `call.worldtree.network`
 on `root@45.76.77.97`. It adds no product code and no deploy automation: two automated delivery
 paths were built and reverted (`c843c720`). Three helper scripts live in the appendices; each was
