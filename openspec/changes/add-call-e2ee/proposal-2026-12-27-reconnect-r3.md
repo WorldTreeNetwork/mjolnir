@@ -490,3 +490,23 @@ All in `reviews/`, with one log, `2026-12-27-reconnect-r3-probes.log`. In-proces
 | `2026-12-27-reconnect-r3-probe-start-order.ts` (amendment) | P4a outputs before the bridge; P4b bridge first; P4c fenced attachment | 3 pass (P4a passes by asserting the leak) |
 
 P2 and P3 run from `clients/call-crypto/` with the pinned dependencies. P1 and P4 also need Hang's `publish` sources from the same pin; the harness is in the file's header.
+
+## S1 implementation notes
+
+Added with commit S1 (`C/call/pacing.ts`). Where §4.8 left a choice, the reading taken is the one under which F2's conditions hold. Nothing above is changed.
+
+1. **`n` and the delay after a short connection.** `n` is the number of earlier charges in the outage, so the first delay uses 0; P4's list fixes this. A charge is a round that failed with no connection current, or a connection lost before 30 s. After such a loss the timer runs from the loss, not from the end of the round that installed it.
+2. **Boundaries.** Slow from 120 000 ms into the outage inclusive, decided for the instant the round would start. Stable from 30 000 ms installed inclusive. The stop's window is half-open: an install at 1 799 999 ms is kept, at 1 800 000 ms refused. Times are whole milliseconds, the clock rounded down and a jittered delay up.
+3. **"At once" still obeys the floors.** The first round after a stable loss (P3) starts no sooner than 2 s after the last round started. The first round of a new window (P5, §4.10 `paused`) waits for its trigger's floor: 10 s since the last start for a click, 30 s for visibility. P1 says nothing lowers a floor.
+4. **A new window is the same outage.** Tier and failure count stay (P2: the slow tier ends only with the outage), so a window after the first has at most 60 automatic rounds.
+5. **A typed close.** A connection that ends with `refused` or `incompatible` puts the outage on the slow tier at once, and with `busy` holds the next round 5 s. P2 names only relays in a round; C5 needs it for a close.
+6. **A handoff's connection lost within 30 s** is a charge even when no outage was open. A handoff round that fails while a connection is current is not charged (§4.4).
+7. **A round the owner cancels** (D4) is not charged and is re-armed at the hint floor. Otherwise cancelling would be a faster retry than failing and P4 would not hold.
+8. **Hints by state.** While a round is outstanding a hint or a click is dropped, not remembered. With a connection, `online` and `visible` do nothing and `admission` asks for one handoff round at the hint floor. While paused only a click and `visible` act; a changed admission is ignored (P5: hints ignored). On a call the stop kept, no hint acts and a click starts a new window, which its handoff needs to be installable.
+9. **Counts.** The module can refuse a port call (one per configured address per round, in order) but only counts transport constructors: more than two for one port call are counted as unaccounted.
+
+**The bound, as proved and tested.** In one window at most 83 rounds start without a click, for any order of failures, flaps under 30 s, cancellations, hints, clicks, wake-ups and any jitter: every charge has its own exponent, so the gaps before automatic rounds are at least 2, 2, 2, 2, 4, 5, 5, … s for the first 120 s and 30 s after. Counting click-advanced rounds, at most 228. With the count left unchanged by short losses the flap test gives 116.
+
+**Two limits that follow from the text and are not changed here.** (a) P4 is per window of one outage. A connection that lasts 30 s ends the outage (P3), so a relay that holds each connection for 30 s and then fails 26 rounds gets 27 rounds per 147 s: 334 in half an hour in the test of that name. (b) Requests for an automatic handoff while healthy are held only to the 5 s hint floor; "once per pair of revisions" (A4) is the supervisor's to keep in S7.
+
+**Not in S1.** T15's "sources released, choices kept" and "neither acquires a device" need the session and land with S7; the module only reports `paused`. `C/scripts/check-page.py` hashes every non-test file under `C/call/`, so this commit moves `sources_sha256` although nothing imports the module yet. No artifact was built.
