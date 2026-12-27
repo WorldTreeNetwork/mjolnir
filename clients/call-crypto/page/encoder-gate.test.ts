@@ -23,7 +23,7 @@ const probe = (codec: string, width = 640, height = 480): HangProbe => ({
 });
 
 /** A page with a `VideoEncoder` that encodes in the modes `works` allows, and reports an error in the others. */
-function page(works: (c: Config) => boolean) {
+function page(works: (c: Config) => boolean, supports: (c: Config) => boolean = () => true) {
   const log = { configured: [] as Config[], asked: [] as Config[], frames: 0, warned: [] as string[], instances: 0 };
   const answers: Promise<unknown>[] = [];
   let now = 0;
@@ -41,7 +41,7 @@ function page(works: (c: Config) => boolean) {
       log.asked.push(config);
       // As a browser does: a copy without members it does not know.
       const { codec, width, height, framerate, bitrate, bitrateMode, latencyMode, hardwareAcceleration } = config;
-      const answer = Promise.resolve({ supported: true, config: { codec, width, height, framerate, bitrate, bitrateMode, latencyMode, hardwareAcceleration } });
+      const answer = Promise.resolve({ supported: supports(config), config: { codec, width, height, framerate, bitrate, bitrateMode, latencyMode, hardwareAcceleration } });
       answers.push(answer);
       return answer;
     }
@@ -111,20 +111,53 @@ test("installed class (finding 8): an encoder is configured under the mode that 
   const Gated = p.scope.VideoEncoder as unknown as Installed;
   assert.notEqual(Gated, p.FakeEncoder, "the scope's class was replaced");
   assert.ok(Object.getPrototypeOf(Gated) === p.FakeEncoder, "by a subclass of the browser's own");
-  assert.equal((await p.drive(Gated.isConfigSupported(probe(BASELINE)))).supported, true);
-  // What Hang does next: a live encoder at the measured shape, with its own bitrate.
+  const asked = probe(BASELINE);
+  assert.equal((await p.drive(Gated.isConfigSupported(asked))).supported, true);
+  // What Hang does next: a live encoder from a shallow copy of its probe, with its own bitrate.
   p.log.configured.length = 0;
-  const live = { ...probe(BASELINE), bitrate: 400_000 };
+  const live = { ...asked, bitrate: 400_000 };
   const e = new Gated({ output() {}, error() {} });
   e.configure(live);
   assert.deepEqual(p.log.configured, [{ ...live, latencyMode: "quality" }], "the browser's configure received quality, and everything else as Hang gave it");
   assert.equal(live.latencyMode, "realtime", "Hang's own object is not written to");
   assert.equal(e.marker(), "native", "every other member is the browser's");
-  // A shape with no measured mode reaches the browser's configure as the very object that was passed.
+  // A config that does not come from a measured probe reaches the browser's configure as the very
+  // object that was passed, whatever its shape.
   const other = { ...probe(HIGH), width: 1280, height: 720 };
   new Gated({ output() {}, error() {} }).configure(other);
   assert.equal(p.log.configured[1], other);
+  const equal = probe(BASELINE);
+  new Gated({ output() {}, error() {} }).configure(equal);
+  assert.equal(p.log.configured[2], equal, "equal to the measured probe in every member, and not made from it");
   assert.ok(p.log.warned.some((l) => l.includes("quality latency mode") && l.includes(BASELINE)));
+});
+
+test("installed class (repair review, P1): a working encoder's mode survives another publisher's refusal at the same size", async () => {
+  // The review's Firefox run: the camera at 30 frames per second in quality mode, then every 15
+  // frames per second question answered `supported: false` by the browser.
+  const p = page((c) => c.latencyMode === "quality", (c) => c.framerate !== 15);
+  const gate = installEncoderGate(p.as)!;
+  const Gated = p.scope.VideoEncoder as unknown as Installed;
+  const camera = probe(BASELINE);
+  const cameraRecord = gate.begin();
+  assert.equal((await p.drive(Gated.isConfigSupported(camera))).supported, true);
+  p.log.configured.length = 0;
+  const e = new Gated({ output() {}, error() {} });
+  e.configure({ ...camera, width: 320, height: 240, bitrate: 400_000 });
+  const otherRecord = gate.begin();
+  assert.equal((await p.drive(Gated.isConfigSupported({ ...probe(BASELINE), framerate: 15 }))).supported, false);
+  e.configure({ ...camera, width: 320, height: 240, bitrate: 300_000 });
+  e.configure({ ...camera });
+  new Gated({ output() {}, error() {} }).configure({ ...camera });
+  assert.deepEqual(
+    p.log.configured.map((c) => [c.width, c.latencyMode]),
+    [[320, "quality"], [320, "quality"], [640, "quality"], [640, "quality"]],
+    "live, a new bitrate, resized back, a fresh encoder: all four as the probe encoded",
+  );
+  otherRecord.end();
+  cameraRecord.end();
+  e.configure({ ...camera, bitrate: 200_000 });
+  assert.equal(p.log.configured.at(-1)!.latencyMode, "quality", "and after both records have ended");
 });
 
 test("installed class: where realtime encodes, configure passes the very object it was given", async () => {
@@ -143,11 +176,16 @@ test("installed class (finding 8): the static answer is the browser's: its norma
   const p = page(() => true);
   installEncoderGate(p.as);
   const Gated = p.scope.VideoEncoder as unknown as Installed;
-  const asked = { ...probe(HIGH), unknownMember: 1 };
+  const asked = { ...probe(HIGH), hevc: undefined };
   const a = await p.drive(Gated.isConfigSupported(asked));
   assert.equal(a.supported, true);
-  assert.ok(a.config !== asked && !("unknownMember" in (a.config as object)), "a copy without the unknown member, as the browser's class returns");
+  assert.ok(a.config !== asked && !("hevc" in (a.config as object)), "a copy without what the browser leaves out, as the browser's class returns");
   assert.equal(p.log.asked[0], asked, "asked of the browser with the object Hang passed");
+  // A Hang probe with a member Hang does not send is not Hang's: the browser's own promise.
+  const strange = { ...probe(HIGH), unknownMember: 1 };
+  const at = p.answers.length;
+  assert.equal(Gated.isConfigSupported(strange), p.answers[at]);
+  assert.equal(p.log.instances, 1, "and no throwaway encoder was built for it");
   // Not one of Hang's probes: the promise the browser's class returned, untouched.
   const vp8 = { codec: "vp8", width: 640, height: 480 };
   const before = p.answers.length;
@@ -170,14 +208,15 @@ test("installed class: once per scope; nothing is changed where WebCodecs is mis
   assert.equal(installEncoderGate({ ...noFrame.scope, VideoFrame: undefined } as unknown as GateScope), undefined);
   assert.equal(noFrame.scope.VideoEncoder, Native);
   // A probe encoder is configured with exactly the gate's config: were it the subclass, a second
-  // selection would have its realtime probe rewritten to the remembered quality mode.
+  // measurement of the same probe object would have its realtime probe rewritten to quality mode.
   const q = page((c) => c.latencyMode === "quality");
   installEncoderGate(q.as);
   const G = q.scope.VideoEncoder as unknown as Installed;
-  await q.drive(G.isConfigSupported(probe(BASELINE)));
+  const same = probe(BASELINE);
+  await q.drive(G.isConfigSupported(same));
   q.log.configured.length = 0;
   q.scope.performance.now = () => 1e6;
-  await q.drive(G.isConfigSupported(probe(BASELINE)));
+  await q.drive(G.isConfigSupported(same));
   assert.deepEqual(q.log.configured.map((c) => c.latencyMode), ["realtime", "quality"]);
 });
 
@@ -186,12 +225,22 @@ test("console lines are made of codec strings, sizes and outcome codes only", ()
   assert.equal(decisionLine({ ...base, accepted: "realtime", verified: true, realtime: "prompt" }), undefined);
   assert.equal(
     decisionLine({ ...base, accepted: "quality", verified: true, realtime: "error", quality: "prompt" }),
-    `call: H.264 realtime encoding gave no output here; sending video in quality latency mode (${HIGH} prefer-software 640x480: realtime=error quality=prompt)`,
+    `call: H.264 encoder candidate accepted in quality latency mode; realtime gave no output (${HIGH} prefer-software 640x480: realtime=error quality=prompt)`,
   );
   assert.equal(
     decisionLine({ ...base, accepted: undefined, verified: false, refusal: "no_output", realtime: "empty", quality: "empty" }),
     `call: H.264 encoder candidate refused, no_output (${HIGH} prefer-software 640x480: realtime=empty quality=empty)`,
   );
+  assert.equal(
+    decisionLine({ ...base, accepted: undefined, verified: false, refusal: "no_answer" }),
+    `call: H.264 encoder candidate refused, no_answer (${HIGH} prefer-software 640x480: realtime=not_tried quality=not_tried)`,
+  );
+  // No line says what is being sent: Hang can still pass an accepted candidate over.
+  for (const d of [
+    { ...base, accepted: "quality" as const, verified: true },
+    { ...base, accepted: undefined, verified: false, refusal: "buffers" as const },
+    { ...base, accepted: "realtime" as const, verified: false },
+  ]) assert.ok(!/sending/.test(decisionLine(d) ?? ""));
   assert.equal(
     decisionLine({ ...base, accepted: "realtime", verified: false, realtime: "harness", quality: "harness" }),
     `call: H.264 encoder candidate could not be tested; the browser's own answer is used (${HIGH} prefer-software 640x480: realtime=harness quality=harness)`,

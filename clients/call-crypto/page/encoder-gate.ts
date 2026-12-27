@@ -33,10 +33,14 @@ export interface GateScope {
 const describe = (d: GateDecision) =>
   `${d.probe.codec} ${d.probe.hardwareAcceleration} ${d.probe.width}x${d.probe.height}: realtime=${d.realtime ?? "not_tried"} quality=${d.quality ?? "not_tried"}`;
 
-/** The console line for one answer, or undefined when there is nothing to say. Finite values only. */
+/**
+ * The console line for one answer, or undefined when there is nothing to say. Finite values only.
+ * It reports what the gate answered for one candidate. Hang runs its own probes afterwards and may
+ * still pass the candidate over, so no line says what is being sent.
+ */
 export function decisionLine(d: GateDecision): string | undefined {
   if (d.accepted === "realtime" && d.verified) return undefined;
-  if (d.accepted === "quality") return `call: H.264 realtime encoding gave no output here; sending video in quality latency mode (${describe(d)})`;
+  if (d.accepted === "quality") return `call: H.264 encoder candidate accepted in quality latency mode; realtime gave no output (${describe(d)})`;
   if (d.refusal) return `call: H.264 encoder candidate refused, ${d.refusal} (${describe(d)})`;
   return `call: H.264 encoder candidate could not be tested; the browser's own answer is used (${describe(d)})`;
 }
@@ -76,8 +80,6 @@ export function installEncoderGate(scope: GateScope = globalThis as unknown as G
     frame: gray,
     timers: { set: (fn, ms) => scope.setTimeout(fn, ms), clear: (h) => scope.clearTimeout(h as never) },
     now: () => scope.performance.now(),
-    ambiguous: (c) =>
-      scope.console.warn(`call: H.264 latency mode not applied, measured sizes disagree (${c.codec} ${c.hardwareAcceleration} ${c.width}x${c.height})`),
   });
   gate.onDecision((d) => {
     const line = decisionLine(d);

@@ -32,17 +32,26 @@
 //   4. the encoder failed in every mode the browser says it supports: refused.
 // The codec family never changes: H.264 only (USER decision 2026-12-06, codec-policy.ts).
 //
-// What is remembered, and for whom (finding 3):
-//   * the latency mode belongs to the measured shape: codec, hardware preference, width and height.
-//     A config of another size is never changed by it, except a smaller one that Hang derives from
-//     an accepted probe (its `#runResolved` never exceeds the probe), and then only when every
-//     measured shape that could be its parent agrees;
-//   * a diagnosis belongs to one publishing attempt (`begin`). It is given only when that attempt
-//     was the only one alive from its start, from questions asked after it began, all of one size.
+// What is remembered, and for whom (review of the repair, 2026-12-27, P1):
+//   * the latency mode belongs to the probe that was measured and to the configs Hang derives from
+//     that probe, and to nothing else. Hang makes one `avc` object per candidate and every config
+//     it derives is a shallow copy (pinned publish/src/video/encoder.ts: the quantizer question,
+//     both of its own probes, the live config, a new bitrate, a resize), so that object is the
+//     key. A config is changed only when it carries the measured probe's own `avc` object, has its
+//     codec and hardware preference and is no larger. No other publisher's question, whatever its
+//     size, frame rate or outcome, can change or remove it. A config made any other way is
+//     configured as it was given;
+//   * a diagnosis belongs to one publishing attempt (`begin`). It is given only from questions
+//     asked while that attempt was the only one alive, all of one size, and never once a question
+//     was asked while another attempt was alive too (it may have been this attempt's).
 //
-// Time (finding 6): one absolute budget covers a whole selection, the browser's own support answer
-// and the Baseline comparison included. Identical questions inside a selection are measured once.
-// When the last publishing attempt ends, the probes still running are stopped.
+// Time: one budget covers a run of questions with no pause longer than SELECTION_IDLE_MS, the
+// Baseline comparison included; a later question starts a new run with a new budget. Identical
+// questions inside a run are measured once. The browser's own answer to Hang's question is waited
+// for until the budget ends, and for SUPPORT_GRACE_MS when the budget is already spent; with no
+// answer by then the candidate is refused as `no_answer`, which is no evidence about the codec.
+// When the last publishing attempt ends, every probe still running is stopped, whichever run
+// started it.
 import { classifyH264, isHangProbe, type HangProbe } from "./codec-policy.ts";
 import type { Timers } from "./media-state.ts";
 
@@ -70,12 +79,15 @@ export const PROBE_DEADLINE_MS = 5_000;
 export const SELECTION_BUDGET_MS = 8_000;
 /** A question asked after this long with none running starts a new selection with a new budget. */
 export const SELECTION_IDLE_MS = 1_000;
+/**
+ * How long the browser's own answer to one question is waited for once the budget is spent. Six
+ * candidates past the budget add at most 1.5 s, which still ends before the page's 10 s bound.
+ */
+export const SUPPORT_GRACE_MS = 250;
 /** How long `verdict` waits for Hang's probes before it answers `inconclusive`. */
 export const VERDICT_BOUND_MS = 15_000;
 /** The one H.264 candidate whose encoders hold no frames back in quality mode. */
 export const BASELINE = "avc1.42E01E";
-/** Measured shapes remembered at once; the oldest is dropped first. */
-export const MODE_ENTRIES = 64;
 
 export type LatencyMode = "realtime" | "quality";
 export type ProbeOutcome = "prompt" | "delayed" | "error" | "empty" | "harness" | "timeout" | "cancelled";
@@ -219,8 +231,11 @@ export function probeEncode<C extends { width: number; height: number; framerate
   });
 }
 
-/** Why a candidate was refused. `native`: the browser said no. `buffers`: step 3 above. */
-export type Refusal = "native" | "no_output" | "buffers";
+/**
+ * Why a candidate was refused. `native`: the browser said no. `buffers`: step 3 above.
+ * `no_answer`: the browser did not answer Hang's question in the time there was.
+ */
+export type Refusal = "native" | "no_output" | "buffers" | "no_answer";
 /**
  * What a refusal rests on.
  *   native   the browser's own `isConfigSupported` answered `supported: false` for the candidate in
@@ -258,8 +273,6 @@ export interface GateDeps<F extends { close(): void }> extends ProbeDeps<HangPro
   isConfigSupported(config: unknown): Promise<Support>;
   /** A clock in milliseconds that never goes back. */
   now(): number;
-  /** Told when `effective` left a config alone because measured sizes disagree about its mode. */
-  ambiguous?(config: { codec: string; hardwareAcceleration: string; width: number; height: number }): void;
 }
 
 /** A diagnosis for one publishing attempt. */
@@ -273,7 +286,8 @@ export interface GateAttempt {
    * `encoder_error`  the same coverage, each refused on `native` or `encoder` evidence, at least one
    *                  of them by the encoder.
    * `inconclusive`   anything else by the bound, and always when the answers cannot be shown to be
-   *                  this attempt's: another attempt was alive, or more than one size was asked.
+   *                  this attempt's: a question was asked while another attempt was alive too, or
+   *                  more than one size was asked.
    */
   verdict(boundMs?: number): Promise<Verdict>;
   /** The publisher is gone. Idempotent. */
@@ -281,10 +295,9 @@ export interface GateAttempt {
 }
 
 interface Measured {
-  /** 0 realtime, 1 quality prompt, 2 quality delayed, 3 refused, 4 no claim. */
-  tier: 0 | 1 | 2 | 3 | 4;
-  /** The browser's pending answer to Hang's own question, returned when it did not arrive in time. */
-  asked: Promise<Support>;
+  /** 0 realtime, 1 quality prompt, 2 quality delayed, 3 refused, 4 no claim, 5 the browser did not answer. */
+  tier: 0 | 1 | 2 | 3 | 4 | 5;
+  /** The browser's own answer to Hang's question. Absent only in tier 5. Never handed out: see `fresh`. */
   support?: Support;
   nativeRealtime?: boolean;
   nativeQuality?: boolean;
@@ -299,13 +312,14 @@ interface Selection {
   idleSince: number;
 }
 interface Attempt {
-  since: number;
-  shared: boolean;
+  /** A question was asked while another attempt was alive: it may be this one's, with an answer nobody can assign. */
+  unknown: boolean;
   ended: boolean;
   decisions: GateDecision[];
   wait?: Promise<Verdict>;
   settle?: (v: Verdict) => void;
 }
+/** What was measured for one probe, kept under that probe's own `avc` object. */
 interface Mode {
   codec: string;
   hw: string;
@@ -314,32 +328,47 @@ interface Mode {
   mode: LatencyMode;
 }
 
+/** A copy that shares nothing with `v`: plain objects and arrays all the way down. */
+const fresh = <T>(v: T): T => {
+  if (Array.isArray(v)) return v.map(fresh) as T;
+  if (typeof v !== "object" || v === null) return v;
+  const proto = Object.getPrototypeOf(v);
+  if (proto !== Object.prototype && proto !== null) return v;
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fresh(x)])) as T;
+};
+
 const strict = (v: unknown): boolean | undefined => (v === true ? true : v === false ? false : undefined);
-const shapeKey = (c: { codec: string; hardwareAcceleration?: string; width: number; height: number }) => `${c.codec}/${c.hardwareAcceleration ?? ""}/${c.width}x${c.height}`;
 /** What one mode of a refused candidate rests on. */
 const modeEvidence = (native: boolean | undefined, outcome: ProbeOutcome | undefined): Evidence => (native === false ? "native" : outcome === "error" ? "encoder" : "none");
 
 export class EncoderGate<F extends { close(): void }> {
   readonly #deps: GateDeps<F>;
-  readonly #limits: { promptMs: number; deadlineMs: number; budgetMs: number; idleMs: number };
-  /** The latency mode each measured shape encoded under, oldest first. */
-  readonly #modes = new Map<string, Mode>();
+  readonly #limits: { promptMs: number; deadlineMs: number; budgetMs: number; idleMs: number; graceMs: number };
+  /** The latency mode a verified probe encoded under, by the probe's own `avc` object. */
+  readonly #modes = new WeakMap<object, Mode>();
   readonly #listeners = new Set<(d: GateDecision) => void>();
   readonly #attempts = new Set<Attempt>();
   #seq = 0;
   #selection: Selection | undefined;
+  /** Every selection that may still have a probe or a wait running, the current one included. */
+  readonly #open = new Set<Selection>();
   /** An attempt began since the current selection was opened: the next question opens a new one. */
   #fresh = false;
 
-  constructor(deps: GateDeps<F>, limits: Partial<{ promptMs: number; deadlineMs: number; budgetMs: number; idleMs: number }> = {}) {
+  constructor(deps: GateDeps<F>, limits: Partial<{ promptMs: number; deadlineMs: number; budgetMs: number; idleMs: number; graceMs: number }> = {}) {
     this.#deps = deps;
-    this.#limits = { promptMs: PROMPT_MS, deadlineMs: PROBE_DEADLINE_MS, budgetMs: SELECTION_BUDGET_MS, idleMs: SELECTION_IDLE_MS, ...limits };
+    this.#limits = { promptMs: PROMPT_MS, deadlineMs: PROBE_DEADLINE_MS, budgetMs: SELECTION_BUDGET_MS, idleMs: SELECTION_IDLE_MS, graceMs: SUPPORT_GRACE_MS, ...limits };
   }
 
   /** Every answer to an H.264 capability probe, as it is given. Returns a disposer. */
   onDecision(fn: (d: GateDecision) => void): () => void {
     this.#listeners.add(fn);
     return () => void this.#listeners.delete(fn);
+  }
+
+  /** Diagnostics for tests: selections that may still have work running, the current one included. */
+  get selections(): number {
+    return this.#open.size;
   }
 
   // ---------- time ----------
@@ -350,12 +379,25 @@ export class EncoderGate<F extends { close(): void }> {
     const s = this.#selection;
     if (s && !this.#fresh && !s.cancel.cancelled && (s.running > 0 || now - s.idleSince <= this.#limits.idleMs)) return s;
     this.#fresh = false;
-    return (this.#selection = { deadline: now + this.#limits.budgetMs, cache: new Map(), cancel: new Cancel(), running: 0, idleSince: now });
+    // The one it replaces stays in `#open` while it has work running, so it can still be stopped.
+    if (s && s.running === 0) this.#open.delete(s);
+    const next: Selection = { deadline: now + this.#limits.budgetMs, cache: new Map(), cancel: new Cancel(), running: 0, idleSince: now };
+    this.#open.add(next);
+    return (this.#selection = next);
   }
 
-  /** `p`, or undefined once the selection's budget is spent or it is cancelled. A rejection is passed on. */
-  #within<T>(p: Promise<T>, sel: Selection): Promise<T | undefined> {
-    const left = sel.deadline - this.#deps.now();
+  /** Stop every probe and wait still running, whichever selection started it. */
+  #stopAll(): void {
+    for (const s of [...this.#open]) s.cancel.fire();
+    this.#open.clear();
+  }
+
+  /**
+   * `p`, or undefined once the selection's budget is spent or it is cancelled. `graceMs` is waited
+   * even when the budget is spent. A rejection is passed on.
+   */
+  #within<T>(p: Promise<T>, sel: Selection, graceMs = 0): Promise<T | undefined> {
+    const left = Math.max(sel.deadline - this.#deps.now(), graceMs);
     if (left <= 0 || sel.cancel.cancelled) {
       p.catch(() => {});
       return Promise.resolve(undefined);
@@ -404,6 +446,7 @@ export class EncoderGate<F extends { close(): void }> {
       m = this.#measure(probe, sel).finally(() => {
         sel.running -= 1;
         sel.idleSince = this.#deps.now();
+        if (sel.running === 0 && sel !== this.#selection) this.#open.delete(sel);
       });
       sel.cache.set(key, m);
     }
@@ -411,12 +454,11 @@ export class EncoderGate<F extends { close(): void }> {
   }
 
   async #measure(probe: HangProbe, sel: Selection): Promise<Measured> {
-    const asked = this.#deps.isConfigSupported(probe);
     // A rejection here is the browser's own answer to Hang's question and reaches Hang unchanged.
-    const support = await this.#within(asked, sel);
-    if (support === undefined) return { tier: 4, asked };
+    const support = await this.#within(this.#deps.isConfigSupported(probe), sel, this.#limits.graceMs);
+    if (support === undefined) return { tier: 5 };
     const nativeRealtime = strict(support.supported);
-    const base = { asked, support, nativeRealtime };
+    const base = { support, nativeRealtime };
     if (nativeRealtime === undefined) return { ...base, tier: 4 };
     const quality: QualityProbe = { ...probe, latencyMode: "quality" };
     const askQuality = async () => strict((await this.#within(this.#deps.isConfigSupported(quality).catch((): Support => ({})), sel))?.supported);
@@ -447,11 +489,13 @@ export class EncoderGate<F extends { close(): void }> {
 
   /**
    * What `VideoEncoder.isConfigSupported` resolves to.
-   *   * Hang's capability probe for an avc1 candidate: answered as described at the top, with the
-   *     browser's own normalized `config` in the answer.
-   *   * Hang's quantizer question (the same probe with `bitrateMode: "quantizer"`): the browser's
-   *     answer under the mode found for that shape, with the browser's normalized copy of the
-   *     config that was asked.
+   *   * Hang's capability probe for an avc1 candidate (exactly its members, nothing more): answered
+   *     as described at the top, with a copy of the browser's own normalized `config`.
+   *   * Hang's quantizer question (the same probe with `bitrateMode: "quantizer"`), when the probe it
+   *     comes from encoded under quality mode: the browser's answer for quality mode, with the
+   *     browser's normalized copy of the config that was asked. Both are waited for as long as the
+   *     support answer above; with no answer by then it is `supported: false`, which Hang reads as
+   *     "no quantizer mode" and goes on in constant bitrate.
    *   * anything else: the browser's own promise, untouched.
    */
   isConfigSupported<C>(config: C): Promise<Support> {
@@ -459,29 +503,56 @@ export class EncoderGate<F extends { close(): void }> {
     if (typeof c === "object" && c !== null && c.bitrateMode === "quantizer" && isHangProbe({ ...c, bitrateMode: "constant" })) {
       const effective = this.effective(config);
       if (effective === config) return this.#deps.isConfigSupported(config);
-      return Promise.all([this.#deps.isConfigSupported(config), this.#deps.isConfigSupported(effective)]).then(([asked, under]) => ({ ...asked, supported: under?.supported }));
+      const sel = this.#selection;
+      const both = Promise.all([this.#deps.isConfigSupported(config), this.#deps.isConfigSupported(effective)]);
+      const wait = Math.max(sel ? sel.deadline - this.#deps.now() : 0, this.#limits.graceMs);
+      return this.#timed(both, wait).then((r) => (r ? { ...r[0], supported: r[1]?.supported } : { supported: false, config: fresh(config) }));
     }
     if (!isHangProbe(config)) return this.#deps.isConfigSupported(config);
     return this.#answer(config);
   }
 
+  /** `p`, or undefined after `ms`. A rejection is passed on. */
+  #timed<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+    return new Promise((resolve, reject) => {
+      const timer = this.#deps.timers.set(() => resolve(undefined), ms);
+      p.then(
+        (v) => {
+          this.#deps.timers.clear(timer);
+          resolve(v);
+        },
+        (e) => {
+          this.#deps.timers.clear(timer);
+          reject(e);
+        },
+      );
+    });
+  }
+
   async #answer(probe: HangProbe): Promise<Support> {
     const seq = ++this.#seq;
+    // Whose question this is can be told only while one attempt is alive. With more, it may be any
+    // of theirs: none of them can be given a diagnosis from here on.
+    const asker = this.#attempts.size === 1 ? [...this.#attempts][0] : undefined;
+    if (this.#attempts.size > 1) for (const at of this.#attempts) at.unknown = true;
     const sel = this.#current();
     const m = await this.#measured(probe, sel);
     let refusal: Refusal | undefined;
+    if (m.tier === 5) refusal = "no_answer";
     if (m.tier === 3) refusal = m.nativeRealtime === false && m.nativeQuality !== true ? "native" : "no_output";
     if (m.tier === 2 && probe.codec !== BASELINE) {
       // A rejection here is not this candidate's: it only means Baseline is no better.
       const baseline = await this.#measured({ ...probe, codec: BASELINE }, sel).catch(() => undefined);
       if (baseline && baseline.tier < 2) refusal = "buffers";
     }
-    const verified = !refusal && m.tier < 3;
+    // A selection stopped meanwhile was asked by an encoder that is gone, and its comparison did
+    // not run: nothing it found is kept.
+    const verified = !refusal && m.tier < 3 && !sel.cancel.cancelled;
     let accepted: LatencyMode | undefined;
     if (verified) accepted = m.tier === 0 ? "realtime" : "quality";
-    else if (m.tier === 4 && m.nativeRealtime === true) accepted = this.#lookup(probe) ?? "realtime";
-    if (verified) this.#remember(probe, accepted!);
-    else if (refusal) this.#modes.delete(shapeKey(probe));
+    // No claim: the browser's own yes stands, and the encoder is configured as Hang asks.
+    else if (!refusal && m.nativeRealtime === true) accepted = "realtime";
+    if (verified) this.#modes.set(probe.avc, { codec: probe.codec, hw: probe.hardwareAcceleration, width: probe.width, height: probe.height, mode: accepted! });
     const a = modeEvidence(m.nativeRealtime, m.realtime);
     const b = modeEvidence(m.nativeQuality, m.quality);
     const decision: GateDecision = {
@@ -496,56 +567,45 @@ export class EncoderGate<F extends { close(): void }> {
       ...(m.quality ? { quality: m.quality } : {}),
       evidence: m.tier !== 3 || a === "none" || b === "none" ? "none" : a === "native" && b === "native" ? "native" : "encoder",
     };
-    for (const at of this.#attempts) {
-      if (seq <= at.since) continue;
-      at.decisions.push(decision);
-      this.#judge(at);
+    // An asker that has ended meanwhile has no verdict left to settle.
+    if (asker) {
+      asker.decisions.push(decision);
+      this.#judge(asker);
     }
     for (const l of [...this.#listeners]) l(decision);
-    // No claim: what the browser said, or is still to say, as without the gate.
-    if (m.tier === 4) return m.support ?? m.asked;
-    return { ...m.support, supported: accepted !== undefined };
+    if (m.support === undefined) return { supported: false, config: fresh(probe) };
+    // Each caller gets its own copy: two identical questions share the measurement, not the object.
+    const support = fresh(m.support);
+    // No claim: what the browser said, as without the gate.
+    if (!verified && !refusal) return support;
+    return { ...support, supported: accepted !== undefined };
   }
 
-  /** The config an encoder must really be configured with: Hang's, under the mode that encoded. */
+  /**
+   * The config an encoder must really be configured with: Hang's, under the mode its probe encoded
+   * under. Only a config that carries a verified probe's own `avc` object, with that probe's codec
+   * and hardware preference and no larger than it, is changed; any other is returned as it is.
+   */
   effective<C>(config: C): C {
     const c = config as Partial<HangProbe> | null;
-    if (typeof c !== "object" || c === null || typeof c.codec !== "string" || !c.codec.startsWith("avc1") || c.latencyMode !== "realtime") return config;
-    if (!Number.isFinite(c.width) || !Number.isFinite(c.height)) return config;
-    return this.#lookup(c as HangProbe) === "quality" ? ({ ...config, latencyMode: "quality" } as C) : config;
-  }
-
-  #remember(probe: HangProbe, mode: LatencyMode): void {
-    const key = shapeKey(probe);
-    this.#modes.delete(key);
-    this.#modes.set(key, { codec: probe.codec, hw: probe.hardwareAcceleration, width: probe.width, height: probe.height, mode });
-    while (this.#modes.size > MODE_ENTRIES) this.#modes.delete(this.#modes.keys().next().value!);
-  }
-
-  /** The mode measured for this shape, or for the shapes a smaller config can have been derived from. */
-  #lookup(c: { codec: string; hardwareAcceleration?: string; width: number; height: number }): LatencyMode | undefined {
-    const exact = this.#modes.get(shapeKey(c));
-    if (exact) return exact.mode;
-    const hw = c.hardwareAcceleration ?? "";
-    const modes = new Set<LatencyMode>();
-    for (const e of this.#modes.values()) if (e.codec === c.codec && e.hw === hw && e.width >= c.width && e.height >= c.height) modes.add(e.mode);
-    if (modes.size === 1) return [...modes][0];
-    if (modes.size > 1) this.#deps.ambiguous?.({ codec: c.codec, hardwareAcceleration: hw, width: c.width, height: c.height });
-    return undefined;
+    if (typeof c !== "object" || c === null || c.latencyMode !== "realtime" || typeof c.avc !== "object" || c.avc === null) return config;
+    const m = this.#modes.get(c.avc);
+    if (m?.mode !== "quality" || c.codec !== m.codec || c.hardwareAcceleration !== m.hw) return config;
+    if (!(Number(c.width) <= m.width && Number(c.height) <= m.height)) return config;
+    return { ...config, latencyMode: "quality" } as C;
   }
 
   // ---------- one publishing attempt ----------
 
   /**
-   * Call before the publisher's encoder is constructed, and `end()` when it is released. Questions
-   * asked from now on are this attempt's, as long as no other attempt is alive at any time.
+   * Call before the publisher's encoder is constructed, and `end()` when it is released. A question
+   * asked while this is the only attempt alive is this attempt's.
    */
   begin(): GateAttempt {
-    const at: Attempt = { since: this.#seq, shared: this.#attempts.size > 0, ended: false, decisions: [] };
-    for (const other of this.#attempts) other.shared = true;
+    const at: Attempt = { unknown: false, ended: false, decisions: [] };
     this.#attempts.add(at);
     // With no other attempt alive, every probe still running was asked by an encoder that is gone.
-    if (this.#attempts.size === 1) this.#selection?.cancel.fire();
+    if (this.#attempts.size === 1) this.#stopAll();
     this.#fresh = true;
     return {
       verdict: (boundMs = VERDICT_BOUND_MS) => {
@@ -566,16 +626,14 @@ export class EncoderGate<F extends { close(): void }> {
         at.ended = true;
         this.#attempts.delete(at);
         at.settle?.("inconclusive");
-        if (this.#attempts.size === 0) this.#selection?.cancel.fire();
+        if (this.#attempts.size === 0) this.#stopAll();
       },
     };
   }
 
   #judge(at: Attempt): void {
     if (!at.settle) return;
-    // Harmless when it is another attempt's: the session acts on a refusal only.
     if (at.decisions.some((d) => d.accepted)) return at.settle("supported");
-    if (at.shared) return;
     const sizes = new Set(at.decisions.map((d) => `${d.probe.width}x${d.probe.height}@${d.probe.framerate}`));
     if (sizes.size !== 1) return;
     const n = at.decisions.length;
@@ -586,7 +644,7 @@ export class EncoderGate<F extends { close(): void }> {
     const refusedOn = (ok: (e: Evidence) => boolean) => classifyH264(async (p) => (ok(latest.get(JSON.stringify(p)) ?? "none") ? { supported: false } : {}), probes);
     void Promise.all([refusedOn((e) => e === "native"), refusedOn((e) => e !== "none")]).then(([native, either]) => {
       // Anything that arrived meanwhile is judged by its own call.
-      if (!at.settle || at.shared || at.decisions.length !== n) return;
+      if (!at.settle || at.unknown || at.decisions.length !== n) return;
       if (native === "unsupported") at.settle("unsupported");
       else if (either === "unsupported") at.settle("encoder_error");
     });

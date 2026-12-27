@@ -7,9 +7,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HANG_AVC1_CANDIDATES, type HangProbe } from "./codec-policy.ts";
-import { BASELINE, Cancel, EncoderGate, PROBE_DEADLINE_MS, PROBE_FRAME_GAP_MS, PROBE_FRAMES, PROMPT_MS, SELECTION_BUDGET_MS, SELECTION_IDLE_MS, VERDICT_BOUND_MS, probeEncode, type GateDecision, type ProbeEncoder } from "./encode-probe.ts";
+import { BASELINE, Cancel, EncoderGate, PROBE_DEADLINE_MS, PROBE_FRAME_GAP_MS, PROBE_FRAMES, PROMPT_MS, SELECTION_BUDGET_MS, SELECTION_IDLE_MS, SUPPORT_GRACE_MS, VERDICT_BOUND_MS, probeEncode, type GateDecision, type ProbeEncoder } from "./encode-probe.ts";
 
-type Config = { codec: string; width: number; height: number; framerate?: number; latencyMode?: string; hardwareAcceleration?: string; bitrateMode?: string };
+type Config = { codec: string; width: number; height: number; framerate?: number; latencyMode?: string; hardwareAcceleration?: string; bitrateMode?: string; avc?: { format: string } };
 /** What a model encoder does with a config. */
 type Behaviour = "prompt" | "holds_one" | "delayed" | "error" | "silent" | "empty_flush" | "flush_rejects" | "configure_throws" | "encode_throws";
 
@@ -129,15 +129,26 @@ type Native = { supported?: boolean } | Error | "never";
 /** What a browser does to a config it is asked about: a copy with members it does not know left out. */
 const normalized = (c: Config) => {
   if (typeof c !== "object" || c === null) return c;
-  const { codec, width, height, framerate, latencyMode, hardwareAcceleration, bitrateMode } = c;
-  return { codec, width, height, framerate, latencyMode, hardwareAcceleration, bitrateMode };
+  const { codec, width, height, framerate, latencyMode, hardwareAcceleration, bitrateMode, avc } = c;
+  return { codec, width, height, framerate, latencyMode, hardwareAcceleration, bitrateMode, ...(avc ? { avc: { ...avc } } : {}) };
 };
+
+/** `p` within a few turns of the event loop and no model time, or a failure: never a wait without end. */
+async function soon<T>(p: Promise<T>): Promise<T> {
+  let done = false;
+  void p.then(
+    () => void (done = true),
+    () => void (done = true),
+  );
+  for (let i = 0; i < 5 && !done; i++) await new Promise((r) => setImmediate(r));
+  if (!done) throw new Error("not settled without time passing");
+  return p;
+}
 
 function gate(behave: (c: Config) => Behaviour, native: (c: Config) => Native = () => ({ supported: true })) {
   const c = clock();
   const m = model(behave);
   const decisions: GateDecision[] = [];
-  const ambiguous: string[] = [];
   const answers: Promise<unknown>[] = [];
   const g = new EncoderGate({
     isConfigSupported: (config) => {
@@ -152,10 +163,9 @@ function gate(behave: (c: Config) => Behaviour, native: (c: Config) => Native = 
     frame: m.frame,
     timers: c.timers,
     now: () => c.now,
-    ambiguous: (x) => void ambiguous.push(`${x.codec} ${x.width}x${x.height}`),
   });
   g.onDecision((d) => decisions.push(d));
-  return { g, c, log: m.log, knobs: m.knobs, decisions, ambiguous, answers, ask: (p: unknown) => drive(c, g.isConfigSupported(p)) };
+  return { g, c, log: m.log, knobs: m.knobs, decisions, answers, ask: (p: unknown) => drive(c, g.isConfigSupported(p)) };
 }
 const firefox161 = (c: Config): Behaviour => (c.latencyMode === "realtime" ? "error" : c.codec === BASELINE ? "holds_one" : "delayed");
 const realtimeFails = (c: Config): Behaviour => (c.latencyMode === "realtime" ? "error" : "prompt");
@@ -257,7 +267,8 @@ test("gate: a slow first realtime chunk (hardware cold start) still accepts real
 test("gate, Firefox 161: isConfigSupported says yes, realtime errors; Baseline in quality mode is chosen over High and Main", async () => {
   const t = gate(firefox161);
   const answers: (boolean | undefined)[] = [];
-  for (const codec of HANG_AVC1_CANDIDATES) answers.push((await t.ask(probe(codec, "prefer-hardware"))).supported);
+  const asked = HANG_AVC1_CANDIDATES.map((codec) => probe(codec, "prefer-hardware"));
+  for (const p of asked) answers.push((await t.ask(p)).supported);
   assert.deepEqual(answers, [false, false, true], "Hang's order reaches Baseline");
   assert.deepEqual(
     t.decisions.map((d) => [d.probe.codec, d.accepted, d.refusal, d.realtime, d.quality, d.evidence]),
@@ -271,24 +282,26 @@ test("gate, Firefox 161: isConfigSupported says yes, realtime errors; Baseline i
   // Baseline question. Six throwaway encoders, not ten.
   assert.equal(t.log.configured.length, 6);
   // The encoder Hang then builds is configured under quality; a refused candidate's config is not touched.
-  const real = { ...probe(BASELINE, "prefer-hardware"), bitrate: 400_000 };
+  const real = { ...asked[2]!, bitrate: 400_000 };
   assert.deepEqual(t.g.effective(real), { ...real, latencyMode: "quality" });
-  assert.equal(t.g.effective(probe(HIGH, "prefer-hardware")).latencyMode, "realtime");
-  assert.equal(t.g.effective(probe(BASELINE, "prefer-software")).latencyMode, "realtime", "another hardware preference has its own answer");
-  // Hang's quantizer question: the browser's answer under the mode that encoded, no encode of its
-  // own, and the browser's normalized copy of the config that was asked.
+  const refused = { ...asked[0]! };
+  assert.equal(t.g.effective(refused), refused);
+  // Hang's quantizer question (a shallow copy of its probe): the browser's answer under the mode
+  // that encoded, no encode of its own, and the browser's normalized copy of the config that was asked.
   const before = t.log.configured.length;
-  const q = await t.ask({ ...probe(BASELINE, "prefer-hardware"), bitrateMode: "quantizer", unknownMember: 1 });
+  const question = { ...asked[2]!, bitrateMode: "quantizer" };
+  const q = await t.ask(question);
   assert.deepEqual(t.log.nativeAsked.slice(-2).map((c) => [c.latencyMode, c.bitrateMode]), [["realtime", "quantizer"], ["quality", "quantizer"]]);
   assert.deepEqual([q.supported, t.log.configured.length], [true, before]);
-  assert.deepEqual(q.config, normalized({ ...probe(BASELINE, "prefer-hardware"), bitrateMode: "quantizer" }));
+  assert.deepEqual(q.config, normalized(question as unknown as Config));
 });
 
 test("gate: a quality encoder that holds frames is still accepted when Baseline is no better", async () => {
   const t = gate((c) => (c.latencyMode === "realtime" ? "error" : c.codec === BASELINE ? "error" : "delayed"));
-  assert.equal((await t.ask(probe(HIGH))).supported, true);
+  const high = probe(HIGH);
+  assert.equal((await t.ask(high)).supported, true);
   assert.deepEqual([t.decisions[0]!.accepted, t.decisions[0]!.quality, t.decisions[0]!.refusal], ["quality", "delayed", undefined]);
-  assert.equal(t.g.effective(probe(HIGH)).latencyMode, "quality");
+  assert.equal(t.g.effective({ ...high }).latencyMode, "quality");
   // Baseline itself, holding frames, has nothing better to wait for.
   const b = gate((c) => (c.latencyMode === "realtime" ? "error" : "delayed"));
   assert.equal((await b.ask(probe(BASELINE))).supported, true);
@@ -301,9 +314,10 @@ test("gate: realtime that only ran out of time is asked once more after quality 
   assert.deepEqual(slow.log.configured.map((c) => c.latencyMode), ["realtime", "quality", "realtime"]);
   let realtimeTries = 0;
   const cold = gate((c) => (c.latencyMode === "quality" ? "prompt" : ++realtimeTries === 1 ? "silent" : "prompt"));
-  assert.equal((await cold.ask(probe(HIGH))).supported, true);
+  const warm = probe(HIGH);
+  assert.equal((await cold.ask(warm)).supported, true);
   assert.deepEqual([cold.decisions[0]!.accepted, cold.decisions[0]!.verified], ["realtime", true]);
-  assert.equal(cold.g.effective(probe(HIGH)).latencyMode, "realtime");
+  assert.equal(cold.g.effective(warm), warm);
 });
 
 // ---------- finding 2: what a refusal rests on ----------
@@ -347,8 +361,9 @@ test("gate (finding 2): only a strict false from the browser is its refusal; a m
   assert.deepEqual(no.log.nativeAsked.map((c) => c.latencyMode), ["realtime", "quality"], "quality is asked too before the refusal is called complete");
   // Realtime refused by the browser, quality not: quality is tried, and used when it encodes.
   const half = gate(() => "prompt", (c) => ({ supported: c.latencyMode === "quality" }));
-  assert.equal((await half.ask(probe(HIGH))).supported, true);
-  assert.deepEqual([half.decisions[0]!.accepted, half.decisions[0]!.quality, half.g.effective(probe(HIGH)).latencyMode], ["quality", "prompt", "quality"]);
+  const halfAsked = probe(HIGH);
+  assert.equal((await half.ask(halfAsked)).supported, true);
+  assert.deepEqual([half.decisions[0]!.accepted, half.decisions[0]!.quality, half.g.effective({ ...halfAsked }).latencyMode], ["quality", "prompt", "quality"]);
   const halfBad = gate(() => "error", (c) => ({ supported: c.latencyMode === "quality" }));
   assert.equal((await halfBad.ask(probe(HIGH))).supported, false);
   assert.equal(halfBad.decisions[0]!.evidence, "encoder", "one mode by the browser, the other by the encoder: not the browser's refusal alone");
@@ -379,6 +394,12 @@ test("gate (finding 8): only Hang's exact probes are answered here; every other 
     { ...probe(HIGH), bitrateMode: "variable" },
     { ...probe("avc1.64001F") },
     { ...probe(HIGH), bitrateMode: "quantizer" }, // no mode measured for it: unchanged
+    // Review of the repair, P2: a member Hang does not send makes it another question.
+    { ...probe(HIGH), unknownMember: 1 },
+    { ...probe(HIGH), bitrateMode: "quantizer", unknownMember: 1 },
+    { ...probe(HIGH), hevc: { format: "annexb" } },
+    { ...probe(HIGH), avc: { format: "annexb", extra: 1 } },
+    { ...probe(HIGH), avc: null },
     null,
     "avc1",
   ];
@@ -394,54 +415,134 @@ test("gate (finding 8): only Hang's exact probes are answered here; every other 
 
 test("gate (finding 8): the answer to a Hang probe carries the browser's normalized config, accepted or refused", async () => {
   const yes = gate(() => "prompt");
-  const asked = { ...probe(HIGH), unknownMember: 1 };
+  // Hang's own object has `hevc: undefined` for an avc1 candidate (pinned encoder.ts #bestCodec).
+  const asked = { ...probe(HIGH), hevc: undefined };
   const a = await yes.ask(asked);
   assert.deepEqual(a, { supported: true, config: normalized(asked) });
-  assert.ok(!("unknownMember" in (a.config as object)) && a.config !== asked);
+  assert.ok(!("hevc" in (a.config as object)) && a.config !== asked);
+  assert.equal(yes.decisions.length, 1, "answered by the gate");
   const quality = gate(realtimeFails);
   assert.deepEqual(await quality.ask(asked), { supported: true, config: normalized(asked) }, "the config that was asked, not the quality variant");
   const no = gate(() => "error");
   assert.deepEqual(await no.ask(asked), { supported: false, config: normalized(asked) });
 });
 
-// ---------- finding 3: whose mode ----------
-test("gate (finding 3): a mode belongs to the size it was measured at; a later probe at another size does not change it", async () => {
-  // The review's reproduction: 640 wide works in quality only, 1280 wide in realtime, same profile and preference.
-  const t = gate((c) => (c.width === 640 && c.latencyMode === "realtime" ? "error" : "prompt"));
+test("gate (repair review, P2): identical questions share the measurement, and each answer is a copy of its own", async () => {
+  const t = gate(realtimeFails);
+  const [a, b] = await drive(t.c, Promise.all([t.g.isConfigSupported(probe(HIGH)), t.g.isConfigSupported(probe(HIGH))]));
+  assert.equal(t.log.configured.length, 2, "measured once");
+  const [x, y] = [a.config as Config, b.config as Config];
+  assert.ok(x !== y && x.avc !== y.avc, "no object in one answer is in the other");
+  // What a caller does to its answer is not in the next one.
+  x.codec = "changed";
+  x.avc!.format = "changed";
+  (a as { supported?: boolean }).supported = false;
+  const c = await t.ask(probe(HIGH));
+  assert.deepEqual([t.log.configured.length, c], [2, { supported: true, config: normalized(probe(HIGH)) }]);
+  // The same for an answer the gate only passes on (no claim) and for a refusal.
+  const silent = gate(() => "silent");
+  const [m, n] = await drive(silent.c, Promise.all([silent.g.isConfigSupported(probe(HIGH)), silent.g.isConfigSupported(probe(HIGH))]));
+  assert.ok(m !== n && m.config !== n.config && (m.config as Config).avc !== (n.config as Config).avc);
+  assert.deepEqual(m, n);
+  const refused = gate(() => "error");
+  const [r, q] = await drive(refused.c, Promise.all([refused.g.isConfigSupported(probe(HIGH)), refused.g.isConfigSupported(probe(HIGH))]));
+  assert.ok(r.config !== q.config && r.supported === false && q.supported === false);
+});
+
+// ---------- whose mode: a probe and the configs Hang copies from it ----------
+/** The configs Hang 4a6f522 derives from an accepted probe, each a shallow copy as in its source. */
+const hangCopies = (p: HangProbe) => {
+  const live = { ...p, width: 320, height: 240, bitrate: 200_000 }; // encoder.ts:822 `{ ...detected.config, width, height, bitrate }`
+  return {
+    "the quantizer question (encoder.ts:1173)": { ...p, bitrateMode: "quantizer" },
+    "the quantizer scale probe (quantizer.ts:203)": { ...p, width: 320, height: 240, bitrateMode: "quantizer" },
+    "the live config (encoder.ts:822)": live,
+    "the live config in quantizer mode (encoder.ts:460)": { ...live, bitrate: undefined },
+    "a new bitrate": { ...live, bitrate: 100_000 },
+    "resized back to the probe's size": { ...live, width: p.width, height: p.height },
+  };
+};
+const modesOf = (t: ReturnType<typeof gate>, p: HangProbe) => Object.values(hangCopies(p)).map((c) => (t.g.effective(c) as { latencyMode: string }).latencyMode);
+const SIX = (mode: string) => [mode, mode, mode, mode, mode, mode];
+
+test("gate (repair review, P1): a mode belongs to the probe it was measured for and to every copy Hang makes of it", async () => {
+  // The review's model: 640 wide encodes in quality only, 1280 wide in realtime, same profile and preference.
+  const t = gate((c) => (c.width <= 640 && c.latencyMode === "realtime" ? "error" : "prompt"));
   const small = probe(HIGH, "prefer-hardware", 640, 480);
   const large = probe(HIGH, "prefer-hardware", 1280, 720);
   await t.ask(small);
-  assert.equal(t.g.effective(small).latencyMode, "quality");
+  assert.deepEqual(modesOf(t, small), SIX("quality"));
+  for (const [name, c] of Object.entries(hangCopies(small))) assert.deepEqual(t.g.effective(c), { ...c, latencyMode: "quality" }, name);
+  // Serially: the larger probe is measured after the smaller one.
   await t.ask(large);
-  assert.equal(t.g.effective(small).latencyMode, "quality", "the camera's encoder is still configured the way it encoded");
-  assert.equal(t.g.effective(large), large);
-  // A live config with another bitrate and frame rate is the same shape.
-  assert.equal(t.g.effective({ ...small, bitrate: 200_000 }).latencyMode, "quality");
+  assert.deepEqual(modesOf(t, small), SIX("quality"), "the 320x240 live copy of the 640 probe is still quality");
+  for (const [name, c] of Object.entries(hangCopies(large))) assert.equal(t.g.effective(c), c, `${name}: the larger probe's own copies are untouched`);
+  // With two publishing records open, and after both have ended.
+  const o = gate((c) => (c.width <= 640 && c.latencyMode === "realtime" ? "error" : "prompt"));
+  const camera = o.g.begin();
+  const [s2, l2] = [probe(HIGH, "prefer-hardware", 640, 480), probe(HIGH, "prefer-hardware", 1280, 720)];
+  await o.ask(s2);
+  const screen = o.g.begin();
+  await o.ask(l2);
+  assert.deepEqual([modesOf(o, s2), modesOf(o, l2)], [SIX("quality"), SIX("realtime")]);
+  camera.end();
+  screen.end();
+  assert.deepEqual([modesOf(o, s2), modesOf(o, l2)], [SIX("quality"), SIX("realtime")], "and after both have ended");
 });
 
-test("gate (finding 3): a smaller config inherits a mode only when every measured size it can come from agrees", async () => {
-  const t = gate((c) => (c.width === 640 && c.latencyMode === "realtime" ? "error" : "prompt"));
-  await t.ask(probe(HIGH, "prefer-hardware", 640, 480));
-  const derived = probe(HIGH, "prefer-hardware", 320, 240);
-  assert.equal(t.g.effective(derived).latencyMode, "quality", "Hang's scaled-down config of the accepted probe");
-  const larger = probe(HIGH, "prefer-hardware", 800, 600);
-  assert.equal(t.g.effective(larger), larger, "never applied to a size above the probe");
-  assert.equal(t.g.effective({ ...derived, codec: MAIN }).latencyMode, "realtime", "another profile has no answer");
-  await t.ask(probe(HIGH, "prefer-hardware", 1280, 720));
-  assert.equal(t.g.effective(derived), derived, "two parents that disagree: left as Hang asked");
-  assert.deepEqual(t.ambiguous, [`${HIGH} 320x240`]);
-  assert.equal(t.g.effective(probe(HIGH, "prefer-hardware", 640, 480)).latencyMode, "quality", "the measured size itself is not ambiguous");
+test("gate (repair review, P1): two probes of one size keep their own modes; a refusal of one, at any frame rate, removes nothing", async () => {
+  // The review's Firefox case: the camera at 30 frames per second, a second publisher at the same size at 15.
+  const t = gate(realtimeFails, (c) => ({ supported: c.framerate !== 15 }));
+  const camera = probe(BASELINE);
+  const a = t.g.begin();
+  assert.equal((await t.ask(camera)).supported, true);
+  const b = t.g.begin();
+  const other = { ...probe(BASELINE), framerate: 15 };
+  assert.equal((await t.ask(other)).supported, false);
+  assert.equal(t.decisions[1]!.refusal, "native");
+  assert.deepEqual(modesOf(t, camera), SIX("quality"), "the camera's bitrate change and resize are still configured the way it encoded");
+  assert.equal(t.g.effective(other), other);
+  // Two separate probes, equal in every member, measured with different results.
+  let realtimeWorks = false;
+  const two = gate((c) => (c.latencyMode === "realtime" && !realtimeWorks ? "error" : "prompt"));
+  const [first, second, never] = [probe(HIGH), probe(HIGH), probe(HIGH)];
+  await two.ask(first);
+  realtimeWorks = true;
+  two.c.advance(SELECTION_IDLE_MS + 1);
+  await two.ask(second);
+  assert.deepEqual([two.decisions[0]!.accepted, two.decisions[1]!.accepted], ["quality", "realtime"]);
+  assert.deepEqual([modesOf(two, first), modesOf(two, second)], [SIX("quality"), SIX("realtime")]);
+  // A later probe that is refused outright leaves the first one's copies alone too.
+  const gone = gate((c) => (c.latencyMode === "realtime" || c.framerate === 1 ? "error" : "prompt"));
+  const kept = probe(HIGH);
+  await gone.ask(kept);
+  gone.c.advance(SELECTION_IDLE_MS + 1);
+  assert.equal((await gone.ask({ ...probe(HIGH), framerate: 1 })).supported, false);
+  assert.deepEqual(modesOf(gone, kept), SIX("quality"));
+  // No answer is kept for a shape: an equal object nobody asked about is configured as it was given.
+  assert.equal(two.g.effective(never), never);
+  for (const c of Object.values(hangCopies(never))) assert.equal(two.g.effective(c), c);
+  for (const x of [a, b]) x.end();
 });
 
-test("gate (finding 3): a later refusal of the same shape withdraws its mode", async () => {
-  let works = true;
-  const t = gate((c) => (c.latencyMode === "realtime" || !works ? "error" : "prompt"));
-  await t.ask(probe(HIGH));
-  assert.equal(t.g.effective(probe(HIGH)).latencyMode, "quality");
-  works = false;
-  t.c.advance(SELECTION_IDLE_MS + 1);
-  assert.equal((await t.ask(probe(HIGH))).supported, false);
-  assert.equal(t.g.effective(probe(HIGH)).latencyMode, "realtime");
+test("gate (repair review, P1): a copy is changed only with the probe's codec and preference and no larger than it", async () => {
+  const t = gate(realtimeFails);
+  const p = probe(HIGH, "prefer-hardware", 640, 480);
+  await t.ask(p);
+  assert.equal(t.g.effective({ ...p, width: 640, height: 480 }).latencyMode, "quality", "the probe's own size");
+  assert.equal(t.g.effective({ ...p, width: 1, height: 1 }).latencyMode, "quality");
+  for (const [name, c] of Object.entries({
+    "wider than the probe": { ...p, width: 641 },
+    "taller than the probe": { ...p, height: 481 },
+    "another profile": { ...p, codec: MAIN },
+    "another hardware preference": { ...p, hardwareAcceleration: "prefer-software" },
+    "no hardware preference": { ...p, hardwareAcceleration: undefined },
+    "already another latency mode": { ...p, latencyMode: "quality" },
+    "an equal `avc` object that is not the probe's": { ...p, avc: { format: "annexb" } },
+    "no `avc`": { ...p, avc: undefined },
+    "a size that is not a number": { ...p, width: undefined },
+  })) assert.equal(t.g.effective(c), c, name);
+  for (const o of [null, undefined, "avc1", 7]) assert.equal(t.g.effective(o), o);
 });
 
 // ---------- finding 6: time ----------
@@ -457,19 +558,54 @@ test("gate (finding 6): six silent candidates cost one budget in all, not a dead
   t.c.advance(SELECTION_IDLE_MS + 1);
   await t.ask(probe(HIGH));
   assert.equal(t.log.configured.length, 4);
+  // A selection with nothing running is not kept once another replaces it, however many follow.
+  for (let i = 0; i < 5; i++) {
+    t.c.advance(SELECTION_IDLE_MS + 1);
+    await t.ask(probe(HIGH));
+  }
+  assert.equal(t.g.selections, 1);
 });
 
-test("gate (finding 6): the browser's own answer is inside the budget; when it does not come, its promise is handed on unchanged", async () => {
+test("gate (repair review, P2): the browser's own answer is waited for until the budget ends, then the candidate is refused as unanswered", async () => {
   const t = gate(() => "prompt", () => "never");
-  let settled = false;
-  const p = t.g.isConfigSupported(probe(HIGH));
-  const race = Promise.race([p.then(() => (settled = true)), new Promise((r) => setImmediate(r))]);
-  await race;
-  assert.equal(settled, false);
-  while (t.c.next());
-  await new Promise((r) => setImmediate(r));
-  assert.deepEqual([t.c.now, t.c.pending, t.log.configured.length, settled], [SELECTION_BUDGET_MS, 0, 0, false], "no timer of the gate is left; the question is the browser's again");
-  assert.deepEqual([t.decisions[0]!.accepted, t.decisions[0]!.evidence], [undefined, "none"]);
+  const at = t.g.begin();
+  const v = at.verdict();
+  const first = passes()[0]!;
+  const answer = await drive(t.c, t.g.isConfigSupported(first));
+  assert.deepEqual([t.c.now, t.log.configured.length, t.log.open], [SELECTION_BUDGET_MS, 0, 0], "at the end of the budget, with no encoder built");
+  assert.deepEqual(answer, { supported: false, config: first }, "Hang goes on to its next candidate instead of waiting without end");
+  assert.ok(answer.config !== first && (answer.config as Config).avc !== first.avc, "a copy of the question, not the object Hang holds");
+  assert.deepEqual([t.decisions[0]!.accepted, t.decisions[0]!.verified, t.decisions[0]!.refusal, t.decisions[0]!.evidence], [undefined, false, "no_answer", "none"]);
+  // The budget is spent: each further question waits for the browser a short time only.
+  for (const p of passes().slice(1)) assert.equal((await t.ask(p)).supported, false);
+  assert.equal(t.c.now, SELECTION_BUDGET_MS + 5 * SUPPORT_GRACE_MS);
+  // Silence is not a refusal by the browser: never `unsupported`, never an encoder error.
+  assert.equal(await drive(t.c, v), "inconclusive");
+  assert.equal(t.c.pending, 0);
+  at.end();
+  // A browser that answers at once is heard after the budget is spent, and its answer stands.
+  let quiet = true;
+  const late = gate(() => "silent", () => (quiet ? "never" : { supported: true }));
+  await late.ask(probe(HIGH));
+  quiet = false;
+  const next = await late.ask(probe(MAIN));
+  assert.deepEqual([next.supported, late.decisions[1]!.verified, late.decisions[1]!.refusal, late.c.now], [true, false, undefined, SELECTION_BUDGET_MS]);
+});
+
+test("gate (repair review, P2): a quantizer question under quality mode is bounded too, and unanswered means no quantizer mode", async () => {
+  let quiet = false;
+  const t = gate(realtimeFails, (c) => (quiet && c.bitrateMode === "quantizer" ? "never" : { supported: true }));
+  const p = probe(BASELINE);
+  await t.ask(p);
+  quiet = true;
+  const question = { ...p, bitrateMode: "quantizer" };
+  const q = await t.ask(question);
+  assert.deepEqual([q.supported, q.config], [false, question]);
+  assert.ok(q.config !== question && (q.config as Config).avc !== question.avc);
+  assert.deepEqual([t.c.now, t.c.pending], [SELECTION_BUDGET_MS, 0], "until the budget that began with the first question ends");
+  // The budget is spent: the short wait applies.
+  assert.equal((await t.ask({ ...p, bitrateMode: "quantizer" })).supported, false);
+  assert.equal(t.c.now, SELECTION_BUDGET_MS + SUPPORT_GRACE_MS);
 });
 
 test("gate (finding 6): the same question asked twice in one selection is measured once", async () => {
@@ -553,31 +689,109 @@ test("verdict (finding 3): refusals at more than one size are no diagnosis for a
   assert.equal(await drive(t.c, v), "inconclusive");
 });
 
-test("verdict (finding 3): camera and screen share alive together cannot tell their answers apart, so neither is diagnosed", async () => {
+test("verdict (repair review, P1): a diagnosis rests on questions asked while the attempt was alone; one asked during an overlap is nobody's", async () => {
   const t = gate(() => "prompt", () => ({ supported: false }));
   const camera = t.g.begin();
   for (const p of passes()) await t.ask(p);
-  assert.equal(await drive(t.c, camera.verdict()), "unsupported", "alone so far");
-  // The camera's attempt is still alive when the screen share begins.
-  const again = t.g.begin();
+  // A screen share begins while the camera's record is open, and asks nothing yet: the camera's
+  // questions were all asked alone, so its diagnosis is still its own.
   const screen = t.g.begin();
+  assert.equal(await drive(t.c, camera.verdict()), "unsupported");
+  // Questions asked with both alive can be either one's: neither is diagnosed from them.
+  const again = t.g.begin();
   for (const p of passes()) await t.ask(p);
   assert.deepEqual(await drive(t.c, Promise.all([again.verdict(), screen.verdict()])), ["inconclusive", "inconclusive"]);
-  // An attempt that began alone and was then joined by another stays shared, also after the
-  // other one ended: answers given while both lived cannot be told apart afterwards.
   for (const a of [camera, again, screen]) a.end();
+  // An attempt that asked alone and then lived through someone's question is not diagnosed either:
+  // that question may have been its own, with an answer nobody can assign.
+  const first = t.g.begin();
+  t.c.advance(SELECTION_IDLE_MS + 1);
+  for (const p of passes()) await t.ask(p);
+  const second = t.g.begin();
+  t.c.advance(SELECTION_IDLE_MS + 1);
+  await t.ask(probe(HIGH));
+  second.end();
+  assert.equal(await drive(t.c, first.verdict()), "inconclusive");
+  first.end();
+  // Another attempt that came and went without any question being asked changes nothing.
   const cam2 = t.g.begin();
-  const scr2 = t.g.begin();
-  scr2.end();
+  t.g.begin().end();
   t.c.advance(SELECTION_IDLE_MS + 1);
   for (const p of passes()) await t.ask(p);
-  assert.equal(await drive(t.c, cam2.verdict()), "inconclusive");
-  // Once every attempt has ended, a new one is judged on its own.
+  assert.equal(await drive(t.c, cam2.verdict()), "unsupported");
   cam2.end();
-  const alone = t.g.begin();
-  t.c.advance(SELECTION_IDLE_MS + 1);
-  for (const p of passes()) await t.ask(p);
-  assert.equal(await drive(t.c, alone.verdict()), "unsupported");
+  // An accepted answer during an overlap settles neither attempt as supported.
+  const yes = gate(() => "prompt");
+  const [x, y] = [yes.g.begin(), yes.g.begin()];
+  assert.equal((await yes.ask(probe(HIGH))).supported, true);
+  assert.deepEqual(await drive(yes.c, Promise.all([x.verdict(), y.verdict()])), ["inconclusive", "inconclusive"]);
+  assert.equal(yes.c.now, VERDICT_BOUND_MS);
+});
+
+test("gate (repair review, P2): every probe still running is stopped when the last publisher ends, whichever selection started it", async () => {
+  // The review's model: two silent overlapping selections, then both publishers end.
+  const t = gate(() => "silent");
+  const a = t.g.begin();
+  const one = t.g.isConfigSupported(probe(HIGH));
+  await new Promise((r) => setImmediate(r));
+  const b = t.g.begin(); // a new attempt: its first question opens a new selection
+  const two = t.g.isConfigSupported(probe(MAIN));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([t.log.open, t.c.pending > 0, t.g.selections], [2, true, 2], "two throwaway encoders, one per selection, both still known");
+  a.end();
+  assert.equal(t.log.open, 2, "one publisher is still there: whose probe is whose cannot be told");
+  // (A replaced selection whose work ends by itself is dropped then: see the test below.)
+  b.end();
+  const answers = await soon(Promise.all([one, two]));
+  assert.deepEqual([t.log.open, t.c.pending, t.c.now], [0, 0, 0], "both stopped at once: no encoder, no timer, no time spent");
+  assert.equal(t.g.selections, 0);
+  assert.deepEqual(t.decisions.map((d) => [d.realtime, d.verified]), [["cancelled", false], ["cancelled", false]]);
+  assert.deepEqual(answers.map((x) => x.supported), [true, true], "the browser's own answers, passed on");
+  // The same when a publisher begins with none alive: strays from two selections are both stopped.
+  const s = gate(() => "silent");
+  const stray1 = s.g.isConfigSupported(probe(HIGH));
+  await new Promise((r) => setImmediate(r));
+  s.c.advance(SELECTION_IDLE_MS + 1); // not idle (a probe is running), so the same selection
+  const x = s.g.begin();
+  await soon(stray1);
+  const mine = s.g.isConfigSupported(probe(HIGH));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.log.open, 1);
+  x.end();
+  await soon(mine);
+  assert.deepEqual([s.log.open, s.c.pending], [0, 0]);
+});
+
+test("gate (repair review, P2): a replaced selection is known for as long as it has work running, and no longer", async () => {
+  const t = gate((c) => (c.codec === HIGH ? "silent" : "prompt"));
+  const a = t.g.begin();
+  const slow = t.g.isConfigSupported(probe(HIGH));
+  await new Promise((r) => setImmediate(r));
+  const b = t.g.begin();
+  await t.ask(probe(MAIN));
+  assert.equal(t.g.selections, 2, "the first selection's probe is still running");
+  await drive(t.c, slow);
+  assert.deepEqual([t.g.selections, t.log.open], [1, 0], "its work ended by itself at its own budget");
+  a.end();
+  b.end();
+});
+
+test("gate (repair review, P2): a selection stopped during the Baseline comparison keeps nothing it found", async () => {
+  // High puts a chunk out only after a flush; the comparison with Baseline is still running when
+  // the publisher ends. Without the comparison, High in quality mode was never verified.
+  const t = gate((c) => (c.latencyMode === "realtime" ? "error" : c.codec === BASELINE ? "silent" : "delayed"));
+  const at = t.g.begin();
+  const high = probe(HIGH);
+  const pending = t.g.isConfigSupported(high);
+  while (t.log.configured.filter((c) => c.codec === BASELINE && c.latencyMode === "quality").length === 0) {
+    await new Promise((r) => setImmediate(r));
+    if (t.log.configured.filter((c) => c.codec === BASELINE && c.latencyMode === "quality").length === 0) assert.ok(t.c.next(), "the comparison is reached");
+  }
+  at.end();
+  const answer = await soon(pending);
+  assert.deepEqual([t.decisions[0]!.verified, t.decisions[0]!.accepted, t.decisions[0]!.quality, answer.supported], [false, "realtime", "delayed", true]);
+  assert.equal(t.g.effective(high), high, "no mode is kept for it");
+  assert.deepEqual([t.log.open, t.c.pending], [0, 0]);
 });
 
 test("verdict (findings 3 and 6): a probe still running when its publisher ends is stopped, and its answer is not the next attempt's", async () => {
@@ -593,7 +807,7 @@ test("verdict (findings 3 and 6): a probe still running when its publisher ends 
   refuse = true;
   const next = t.g.begin();
   assert.equal(t.decisions.length, 0, "the old question is still unanswered");
-  const answer = await pending;
+  const answer = await soon(pending);
   assert.deepEqual([t.log.open, t.c.pending, t.c.now], [0, 0, 0], "stopped at once: encoder closed, no timer left, no time spent");
   assert.deepEqual([answer.supported, t.decisions[0]!.realtime, t.decisions[0]!.verified, t.decisions[0]!.accepted], [true, "cancelled", false, "realtime"]);
   // The old answer (High, software, passed on as the browser gave it) is not the new attempt's:
@@ -608,14 +822,14 @@ test("verdict (findings 3 and 6): a probe still running when its publisher ends 
   await new Promise((r) => setImmediate(r));
   assert.equal(solo.log.open, 1);
   only.end();
-  await running;
+  await soon(running);
   assert.deepEqual([solo.log.open, solo.c.pending, solo.c.now, solo.decisions[0]!.realtime], [0, 0, 0, "cancelled"]);
   // A probe asked by an encoder nobody announced is stopped when a publisher begins.
   const stray = gate(() => "silent");
   const asked = stray.g.isConfigSupported(probe(HIGH));
   await new Promise((r) => setImmediate(r));
   stray.g.begin();
-  await asked;
+  await soon(asked);
   assert.deepEqual([stray.log.open, stray.c.pending, stray.c.now], [0, 0, 0]);
   // Ending an attempt answers its verdict at once.
   const ended = t.g.begin();

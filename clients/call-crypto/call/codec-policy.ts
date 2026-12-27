@@ -39,17 +39,26 @@ export interface HangProbe {
 /** Typed by the probe it receives, so the DOM `VideoEncoder.isConfigSupported` fits without a cast. */
 type IsConfigSupported = (config: HangProbe) => Promise<{ supported?: boolean }>;
 
-/** Whether `c` is exactly a capability probe Hang 4a6f522 sends for an avc1 candidate. */
+const PROBE_MEMBERS: ReadonlySet<string> = new Set(["codec", "width", "height", "framerate", "bitrate", "bitrateMode", "latencyMode", "hardwareAcceleration", "avc", "hevc"]);
+
+/**
+ * Whether `c` is exactly a capability probe Hang 4a6f522 sends for an avc1 candidate: these members
+ * and no other. Hang's own object also has `hevc: undefined` for an avc1 candidate, which is
+ * allowed; `hevc` with a value, any further member, or anything more inside `avc` is another
+ * question, and the page leaves it to the browser.
+ */
 export const isHangProbe = (c: unknown): c is HangProbe => {
-  const p = c as Partial<HangProbe> | null;
+  const p = c as (Partial<HangProbe> & { hevc?: unknown }) | null;
   return (
     typeof p === "object" && p !== null &&
+    Object.keys(p).every((k) => PROBE_MEMBERS.has(k)) && p.hevc === undefined &&
     (HANG_AVC1_CANDIDATES as readonly unknown[]).includes(p.codec) &&
     (HARDWARE_PREFERENCES as readonly unknown[]).includes(p.hardwareAcceleration) &&
     Number.isInteger(p.width) && p.width! > 0 && Number.isInteger(p.height) && p.height! > 0 &&
     typeof p.framerate === "number" && p.framerate > 0 &&
     Number.isInteger(p.bitrate) && p.bitrate! > 0 &&
-    p.bitrateMode === "constant" && p.latencyMode === "realtime" && p.avc?.format === "annexb"
+    p.bitrateMode === "constant" && p.latencyMode === "realtime" &&
+    typeof p.avc === "object" && p.avc !== null && p.avc.format === "annexb" && Object.keys(p.avc).length === 1
   );
 };
 const exact = isHangProbe;
