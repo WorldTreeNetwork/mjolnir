@@ -37,16 +37,16 @@ A copy of `clients/call-crypto` with its own `node_modules`. In the copy,
 
 With `fills: false`, under either patch:
 
-- 57 of 69 pass. The 12 that fail are all controls that wait for a walk and
-  time out because none starts: J2, G1, G2, Q1, L1, M1 (twice), M2, M3,
-  M4 "known gap", M4 "no quiet rule, no loss rule", R1.
+- 57 of 69 pass. The 12 that fail are all controls that expect a walk:
+  J2, G1, G2, Q1, L1, M1 (twice), M2, M3, M4 "known gap", M4 "no quiet
+  rule, no loss rule", R1. Q1, L1 and the first M1 report 0 and fail on the
+  count they expect. The other nine wait 30 s for a first FETCH and time out.
 - Every scenario that reaches its report shows 0 FETCH. T6 product goes
   from 1 sent and 0 served with fills on to 0 sent.
 - "M4 control, known gap" was run once more under `narrow.patch` with a
   fixed 5 s wait in place of its wait for a FETCH: 0 sent by the reader and
   0 served by the publisher after the 71 s jump (3431 and 3430 with fills
-  on). The other 11 controls were not rerun that way; each waited 30 s for
-  its first FETCH and saw none.
+  on). The other eight that time out were not rerun that way.
 - All product tests pass unchanged.
 
 The two patches differ in one report line only. "S1 control: START after 151
