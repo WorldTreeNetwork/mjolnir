@@ -660,6 +660,11 @@ export type DecryptOptions = Readonly<{
    * whatever it holds (e.g. close its Following) and settle promptly. A connector that ignores the
    * signal is tolerated but bounded: the bridge starts no further probe while one connector call
    * is outstanding, and closes a remote that resolves late. See `followConnector`.
+   *
+   * `offline()` is the one exception to that bound. It detaches the outstanding call, so that a
+   * call which never settles on a connection that is gone cannot hold back probes on the next
+   * one. A detached call is still aborted and a remote it yields is still closed; it is no longer
+   * counted (`load.connecting`), and at most one call is detached per `offline()`.
    */
   connect: (epoch: string, signal: AbortSignal) => Promise<NetBroadcast.Consumer | undefined>;
   /** Local-only origin the watch component reads. The caller must never attach it to a session. */
@@ -696,10 +701,16 @@ export class DecryptBridge {
   /** The present run of `generation_limit` refusals: the clock of its first, and how many so far. */
   #full: { since: number; refusals: number } | undefined;
   #probe: Probe | undefined;
-  /** The single outstanding connector call (settled or not), so pending connections never pile up. */
+  /**
+   * The single outstanding connector call (settled or not), so pending connections never pile up.
+   * A call holds this slot by identity: only the call that is still here frees it and asks for the
+   * next probe when it settles (`#connect`). `offline()` empties it without waiting.
+   */
   #connecting: Promise<unknown> | undefined;
   #session: Session | undefined;
   #wake: unknown;
+  /** Between `offline()` and the next `reconcile`: nothing is probed and no kick is scheduled. */
+  #offline = false;
   #closed = false;
   #tasks = new Tasks();
 
@@ -848,16 +859,26 @@ export class DecryptBridge {
     this.#p.withdraw(path);
     this.#kick();
   }
+  /**
+   * The complete set of this label's active paths on the current connection (C1 `reconcile`). After
+   * `offline()` this is the call that brings the reader back: probing starts again from this set.
+   * A call C1 refuses (it throws on a malformed set, before any change) leaves the reader offline.
+   */
   reconcile(active: Iterable<string>): ReturnType<InstancePolicy["reconcile"]> {
     if (this.#closed) return "incomplete";
     const r = this.#p.reconcile(active);
+    this.#offline = false;
     this.#kick();
     return r;
   }
 
-  /** Try the next eligible candidate now; schedules itself while candidates wait on backoff. */
+  /**
+   * Try the next eligible candidate now; schedules itself while candidates wait on backoff. Does
+   * nothing while offline, whoever asks: a path announced or withdrawn then is recorded in C1 and
+   * not probed, and no timer is set, until `reconcile`.
+   */
   #kick(): void {
-    if (this.#closed) return;
+    if (this.#closed || this.#offline) return;
     this.#timers.clear(this.#wake);
     this.#wake = undefined;
     if (!this.#probe && !this.#connecting) {
@@ -922,16 +943,24 @@ export class DecryptBridge {
   }
 
   /**
-   * Give a probe up, the one way it is done (a deadline, an end, a failure, a refusal, `close()`):
-   * detach it, close its reader with every subscription it made, abort its connector call. The
-   * bridge's own state is changed first. The reader's remote and the listeners of the signal are
-   * the connector's code and may call back into this bridge; they find the probe already gone.
-   * What C1 is told about the probe is the caller's, before this. False when it was done already.
+   * Let go of what a detached probe started: close its reader with every subscription it made and
+   * abort its connector call. The reader's remote and the listeners of the signal are the
+   * connector's code and may call back into this bridge.
+   */
+  #release(probe: Probe): void {
+    probe.reader?.close();
+    probe.abort.abort();
+  }
+
+  /**
+   * Give a probe up, the one way it is done (a deadline, an end, a failure, a refusal, `offline()`,
+   * `close()`): detach it, then release what it started. The bridge's own state is changed first,
+   * so the connector's code finds the probe already gone. What C1 is told about the probe is the
+   * caller's, before this. False when it was done already.
    */
   #giveUp(probe: Probe): boolean {
     if (!this.#detach(probe)) return false;
-    probe.reader?.close();
-    probe.abort.abort();
+    this.#release(probe);
     return true;
   }
 
@@ -1040,11 +1069,21 @@ export class DecryptBridge {
   /**
    * Call the connector once, owning the call: the returned promise settles at the latest when
    * `signal` aborts. The underlying call stays registered as the single outstanding connection
-   * until it settles; a remote it yields after the abort is closed and never used.
+   * until it settles or `offline()` detaches it; a remote it yields after the abort is closed and
+   * never used.
+   *
+   * A call holds the slot by identity, and a call that `offline()` detached is fenced twice by
+   * that one fact. Its invocation is queued, not made here: detached before it runs (`offline()`
+   * in the step that started the probe), it never reaches the connector. And when it settles it
+   * neither frees the slot nor asks for the next probe: it settles into nothing, whether the
+   * reader is offline then or already probing on a new connection, where the slot is another
+   * call's. A call that was not detached behaves as it always did, also when its probe was given
+   * up before the invocation ran: the connector is called with a signal that is already aborted.
    */
   #connect(epoch: string, signal: AbortSignal): Promise<NetBroadcast.Consumer | undefined> {
-    const call = Promise.resolve().then(() => this.#o.connect(epoch, signal));
-    const tracked = call.then(
+    const holds = () => this.#connecting === tracked;
+    const call = Promise.resolve().then(() => (holds() ? this.#o.connect(epoch, signal) : undefined));
+    const tracked: Promise<void> = call.then(
       (remote) => {
         if (signal.aborted) remote?.close();
       },
@@ -1052,7 +1091,8 @@ export class DecryptBridge {
     );
     this.#connecting = tracked;
     void tracked.then(() => {
-      if (this.#connecting === tracked) this.#connecting = undefined;
+      if (!holds()) return;
+      this.#connecting = undefined;
       this.#kick();
     });
     return new Promise((resolve, reject) => {
@@ -1747,6 +1787,58 @@ export class DecryptBridge {
     session.retrying.clear();
     for (const m of session.media.values()) m.track = undefined;
     session.reader.close();
+  }
+
+  /**
+   * The connection this reader was reading from is gone; the reader itself is kept for the next.
+   * Synchronous: when it returns, all of the following has happened. Idempotent: a second call
+   * before the next `reconcile` does nothing at all, and so does a call on a closed bridge.
+   *
+   * What ends, each once:
+   * - every candidate becomes unavailable, in one policy call (`reconcile([])`);
+   * - the live probe, if any: C1 hears `probeEnded` (the timeout rule: the epoch backs off 3 s,
+   *   doubling to 60 s; never a bar), its timer is cleared, its reader closed, its connector
+   *   call aborted; reported as `probe_ended`, and no `probe_timeout` follows;
+   * - the accepted instance, if any: C1 hears `endInstance`, every retry timer and subscription of
+   *   the session is cancelled; reported as `instance_ended`;
+   * - the outstanding connector call no longer holds the slot, also one left over from an earlier
+   *   probe that would not settle. What it does afterwards is fenced (`#connect`);
+   * - the 250 ms kick. Nothing is probed, and no timer of this bridge is pending, until the next
+   *   `reconcile`. A path announced or withdrawn in between is recorded and not probed.
+   *
+   * What stays: accepted epoch state with its mirrors and manifest gate, C1's marks, bars,
+   * backoffs, probe window and track budgets with any retry still owed, the generations of reached
+   * epochs and the run of capacity refusals. Nothing is reset: the epoch accepted before is
+   * accepted again under the same generation, into the same mirror, above the same marks.
+   *
+   * The bridge's own state and C1's are changed first; closing readers, the connector's abort
+   * listeners and the two reports run last, so code called from them finds the reader offline.
+   * This reader cannot tell one caller's `reconcile` from another's: a set from the connection
+   * that was lost, delivered after this, would bring it back online. Fencing that is the caller's.
+   */
+  offline(): void {
+    if (this.#closed || this.#offline) return;
+    this.#offline = true;
+    const now = this.#now();
+    this.#timers.clear(this.#wake);
+    this.#wake = undefined;
+    this.#connecting = undefined;
+    const probe = this.#probe;
+    const session = this.#session;
+    // C1. A deadline that had already passed is the policy's to apply; either way the handle ends.
+    if (probe) this.#p.probeEnded(probe.sub, now);
+    if (session) this.#p.endInstance(session.sub, now);
+    this.#p.reconcile([]);
+    if (probe) this.#detach(probe);
+    if (session) {
+      session.ended = true;
+      this.#session = undefined;
+    }
+    // From here on, other code may run.
+    if (probe) this.#release(probe);
+    if (session) this.#teardown(session);
+    if (probe) this.#emit({ kind: "probe_ended", epoch: probe.epoch });
+    if (session) this.#emit({ kind: "instance_ended", epoch: session.es.epoch });
   }
 
   /**

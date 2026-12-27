@@ -62,12 +62,28 @@ export function reader(w: World, clock: Clock, timers: Clock["timers"] = clock.t
   const plan = new Map<string, Connector>();
   const real = followConnector(w.relay, w.abs);
   const policy = new InstancePolicy({ profile: "moq-e2ee-01-wip", kid: 1, label: LABEL, opaque: w.opaque });
-  /** Every method the bridge (or the test) called on the policy, by name, in order. */
+  /**
+   * Every call the bridge (or the test) made on the policy, by method name, in order, and what each
+   * returned. A call one policy method makes on another (`endInstance` ticks) is not listed.
+   */
   const policyCalls: string[] = [];
+  const policyReturns: unknown[] = [];
+  let depth = 0;
   for (const k of Object.getOwnPropertyNames(InstancePolicy.prototype)) {
     const d = Object.getOwnPropertyDescriptor(InstancePolicy.prototype, k)!;
     if (k === "constructor" || k === "inspect" || typeof d.value !== "function") continue;
-    Object.defineProperty(policy, k, { value: function (this: InstancePolicy, ...a: unknown[]) { policyCalls.push(k); return d.value.apply(this, a); } });
+    Object.defineProperty(policy, k, {
+      value: function (this: InstancePolicy, ...a: unknown[]) {
+        const at = depth++ === 0 ? policyCalls.push(k) - 1 : -1;
+        try {
+          const ret = d.value.apply(this, a);
+          if (at >= 0) policyReturns[at] = ret;
+          return ret;
+        } finally {
+          depth--;
+        }
+      },
+    });
   }
   /** Run on every report, after it is recorded. */
   const hook: { fn?: (e: BridgeEvent) => void } = {};
@@ -94,7 +110,7 @@ export function reader(w: World, clock: Clock, timers: Clock["timers"] = clock.t
     timers,
     report: (e) => (events.push(e), hook.fn?.(e)),
   });
-  return { d, policy, policyCalls, hook, events, bindings, calls, plan, real, mirrored, mirror: () => follow(local, localPath, 100), listed: [] as string[] };
+  return { d, policy, policyCalls, policyReturns, hook, events, bindings, calls, plan, real, mirrored, mirror: () => follow(local, localPath, 100), listed: [] as string[] };
 }
 export type Reader = ReturnType<typeof reader>;
 

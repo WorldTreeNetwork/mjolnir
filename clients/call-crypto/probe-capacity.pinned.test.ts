@@ -194,7 +194,7 @@ test("K5 a remote whose manifest track is open and silent is a reached epoch: it
   assert.deepEqual(heldAtSubscribe, [1, 1, 1], "the binding is in the cache at every raw subscription");
 }));
 
-test("K6 a connector call that never settles: nothing is bound for its epoch, and no other epoch is probed until it settles (the call `offline()` will have to detach)", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
+test("K6 a connector call that never settles: nothing is bound for its epoch; with no loss of the connection, no other epoch is probed while it is outstanding; after offline() and the next reconcile a healthy epoch is probed and accepted while the old promise is still pending, and its late result changes nothing", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
   const stuck = fresh(w);
   let settle!: () => void;
   r.plan.set(stuck, () => new Promise<undefined>((res) => (settle = () => res(undefined))));
@@ -215,8 +215,24 @@ test("K6 a connector call that never settles: nothing is bound for its epoch, an
   assert.equal(r.d.load.connecting, 1);
   assert.deepEqual(r.bindings, []);
   assert.equal(r.d.load.generations, 0);
+  // The connection is lost and replaced. offline() detaches the call that never settles.
+  r.d.offline();
+  assert.equal(r.d.load.connecting, 0, "detached: the old call no longer holds the slot");
+  list(r, w, epoch);
+  await until(() => outcomeOf(r, at, epoch)?.kind === "accepted", "accepted while the old promise is still pending");
+  assert.deepEqual(r.calls, [stuck, epoch]);
+  assert.deepEqual(r.bindings, [epoch], "nothing bound for the stuck epoch");
+  // The old call settles at last, into nothing. (The accepted session goes on reading manifests,
+  // so the policy's track marks move; what a probe could change is compared.)
+  const probing = () => (({ probe, candidates, bars, paceRetryAt }) => js({ probe, candidates, bars, paceRetryAt, attempts: r.policy.attemptCount }))(r.policy.inspect());
+  const outcomes = () => r.events.filter((e) => OUTCOMES.includes(e.kind) || e.kind === "instance_ended").length;
+  const state = probing();
+  const reports = outcomes();
   settle();
-  await until(() => outcomeOf(r, at, epoch)?.kind === "accepted", "accepted once the old call settled");
+  await sleep(20);
+  assert.equal(probing(), state, "the late result changes nothing in the policy");
+  assert.equal(outcomes(), reports, "and is not reported");
+  assert.equal(r.policy.acceptedEpoch, epoch);
   assert.deepEqual(r.bindings, [epoch]);
 }));
 
