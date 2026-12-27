@@ -606,8 +606,19 @@ type Session = {
   es: EpochState;
   reader: ProtectedReader;
   media: Map<string, Media>;
+  /**
+   * Listed names that an earlier instance of this epoch left waiting for C1's clocked retry, and
+   * the clock of that retry. Such a name has no `media` entry until the retry starts: C1 issues
+   * no handle for it before then.
+   */
+  owed: Map<string, number>;
+  /** Clock of the manifest's clocked retry in this instance, while C1 holds its subscription back. */
+  manifestRetryAt: number | undefined;
   opens: Promise<unknown>;
+  /** Every timer of this session, cleared at teardown. */
   retries: Set<unknown>;
+  /** The one retry timer of a name, so that a name never has two. */
+  retrying: Map<string, unknown>;
   ended: boolean;
 };
 
@@ -679,16 +690,30 @@ export class DecryptBridge {
     return this.#epochs.get(epoch)?.gate.applied?.group;
   }
   /**
-   * The media and catalog tracks of the current session, one `TrackState` each, in manifest order.
-   * A fresh frozen copy on every read; empty with no accepted instance. Every `BridgeEvent`
+   * The media and catalog tracks of the current session, one `TrackState` each, in manifest order;
+   * then, as `retrying`, the listed names that still wait for a retry an earlier instance of this
+   * epoch left owed. A fresh frozen copy on every read; empty with no accepted instance, and while
+   * the manifest itself waits (`manifestRetryAt`). Every `BridgeEvent`
    * report is a moment at which it may have changed. A wait that ends with nothing to report (a
    * START that arrives) changes it without one, so a page that shows it also reads it on a timer.
    */
   get tracks(): readonly TrackState[] {
     const session = this.#session;
     if (!session || this.#closed) return Object.freeze([]);
-    return Object.freeze(
-      Array.from(session.media, ([name, m]) => {
+    const owed = Array.from(session.owed, ([name, retryAt]) =>
+      Object.freeze({
+        name,
+        phase: "retrying" as const,
+        deliveredAt: undefined,
+        startTimeouts: 0,
+        startWaitMs: startWaitFor(0),
+        startDue: undefined,
+        failure: undefined,
+        retryAt,
+      }),
+    );
+    return Object.freeze([
+      ...Array.from(session.media, ([name, m]) => {
         const t = m.track;
         const phase: TrackState["phase"] = session.es.exhausted.has(name)
           ? "ended"
@@ -714,7 +739,18 @@ export class DecryptBridge {
           retryAt: phase === "retrying" ? m.retryAt : undefined,
         });
       }),
-    );
+      ...owed,
+    ]);
+  }
+  /**
+   * Clock of the manifest's scheduled retry in the accepted instance, or undefined when it is being
+   * read. Read-only diagnostics, like `tracks`. While it is set no snapshot is applied: the tracks
+   * already subscribed in this instance go on, and an instance accepted with the retry still owed
+   * lists none until then (a `track_refused` report for `bridge.tracks`, reason `retry_wait`,
+   * says so).
+   */
+  get manifestRetryAt(): number | undefined {
+    return this.#closed ? undefined : this.#session?.manifestRetryAt;
   }
   /** Diagnostics: retained state sizes, for bound tests. */
   get load(): Readonly<{ epochs: number; generations: number; media: number; meta: number; mirrors: number; tasks: number; connecting: number }> {
@@ -950,10 +986,29 @@ export class DecryptBridge {
       this.#gens.delete(epoch);
     }
     this.#releaseBelowMark();
-    const session: Session = { sub, es, reader, media: new Map(), opens: Promise.resolve(), retries: new Set(), ended: false };
+    const session: Session = {
+      sub, es, reader, media: new Map(), owed: new Map(), manifestRetryAt: undefined,
+      opens: Promise.resolve(), retries: new Set(), retrying: new Map(), ended: false,
+    };
     this.#session = session;
     this.#emit({ kind: "accepted", epoch });
-    const h = this.#p.track(sub, MANIFEST, 0n, es.gate, this.#now());
+    let h = this.#p.track(sub, MANIFEST, 0n, es.gate, this.#now());
+    if (!(h instanceof TrackHandle) && h.kind === "unavailable_retryable" && h.reason === "retry_wait") {
+      // An earlier instance of this epoch ended while the manifest waited for its clocked retry.
+      // C1 keeps that retry across instances and only `retryTrack` takes it up. Ending this
+      // instance for it would end every later one too, and the reader would stay silent for good.
+      // Past its time, it is taken now, charged, and the probe's subscription is read on. Before
+      // it, the instance is kept and reads no manifest until then: C1 issued no handle to judge
+      // a frame with, so the probe's subscription and its frame are let go, and the retry opens
+      // the manifest again.
+      h = this.#p.retryTrack(sub, MANIFEST, this.#now());
+      if (!(h instanceof TrackHandle) && h.kind === "unavailable_retryable" && h.reason === "retry_wait") {
+        this.#emit({ kind: "track_refused", track: MANIFEST, reason: h.reason });
+        first.close();
+        manifest.close();
+        return this.#scheduleRetry(session, MANIFEST, h.retryAt);
+      }
+    }
     if (!(h instanceof TrackHandle)) {
       this.#emit({ kind: "track_refused", track: MANIFEST, reason: h.kind });
       return this.#endSession(session);
@@ -1022,6 +1077,13 @@ export class DecryptBridge {
     const es = session.es;
     if (!es.route) es.route = this.#o.local.route(this.#o.localPath, { hidden: true });
     for (const [name, m] of session.media) if (!snap.has(name) && !m.parked) this.#park(session, name, m);
+    // A name that waits for an owed retry and is no longer listed stops waiting: its timer is
+    // cancelled and nothing is charged. C1 keeps the retry; a later listing meets it again below.
+    for (const name of [...session.owed.keys()])
+      if (!snap.has(name)) {
+        session.owed.delete(name);
+        this.#unschedule(session, name);
+      }
     for (const [name, meta] of snap) {
       const known = session.media.get(name);
       if (known) {
@@ -1029,19 +1091,30 @@ export class DecryptBridge {
         if (known.parked) this.#reopen(session, name, known);
         continue;
       }
+      if (session.owed.has(name)) {
+        this.#updateMeta(es, name, meta);
+        continue;
+      }
       const r = this.#p.track(session.sub, name, windowFor(name, es.meta.get(name) ?? meta), es.mirrors, this.#now());
       if (!(r instanceof TrackHandle)) {
+        if (r.kind === "unavailable_retryable" && r.reason === "retry_wait") {
+          // The name spent its budget in an earlier instance of this epoch, which ended with the
+          // clocked retry owed. C1 keeps that retry across instances and only `retryTrack` takes
+          // it up; C1 admitted the name then, so its metadata and mirror are this epoch's
+          // already. It is recorded as waiting and the retry is taken up: now if its time has
+          // passed, else at its time (`#retry`). `#restart` then gives it its session state.
+          this.#updateMeta(es, name, meta);
+          session.owed.set(name, r.retryAt);
+          this.#retry(session, name);
+          if (!session.owed.has(name)) continue; // taken up at once: nothing was refused
+        }
         this.#emit({ kind: "track_refused", track: name, reason: "reason" in r ? r.reason : r.kind });
-        if (r.kind === "unavailable_retryable" && r.reason === "retry_wait") this.#scheduleRetry(session, name, r.retryAt);
         continue;
       }
       // Admitted: only now allocate metadata and the mirror track.
       this.#updateMeta(es, name, meta);
       this.#mirror(es, name);
-      const media: Media = {
-        handle: r, track: undefined, parked: false, delivered: this.#now(), any: false,
-        startTimeouts: 0, startDue: undefined, lost: undefined, failure: undefined, retryAt: undefined,
-      };
+      const media = this.#media(r);
       session.media.set(name, media);
       this.#tasks.spawn(this.#runTrack(session, name, media));
     }
@@ -1049,6 +1122,13 @@ export class DecryptBridge {
       es.announced = true;
       es.route.announce();
     }
+  }
+
+  #media(handle: TrackHandle): Media {
+    return {
+      handle, track: undefined, parked: false, delivered: this.#now(), any: false,
+      startTimeouts: 0, startDue: undefined, lost: undefined, failure: undefined, retryAt: undefined,
+    };
   }
 
   #updateMeta(es: EpochState, name: string, meta: TrackMeta): void {
@@ -1421,8 +1501,15 @@ export class DecryptBridge {
 
   #restart(session: Session, name: string, h: TrackHandle): void {
     if (name !== MANIFEST) {
-      const m = session.media.get(name);
-      if (!m) return;
+      let m = session.media.get(name);
+      if (!m) {
+        // The retry an earlier instance left owed has started: the name gets its session state
+        // now, on the handle C1 just issued. Its mirror and mark are the epoch's and were kept.
+        if (!session.owed.delete(name)) return;
+        this.#mirror(session.es, name);
+        m = this.#media(h);
+        session.media.set(name, m);
+      }
       m.handle = h;
       if (m.parked) return; // reopened on the next listing
       this.#tasks.spawn(this.#runTrack(session, name, m));
@@ -1440,18 +1527,43 @@ export class DecryptBridge {
     );
   }
 
+  /** Take up the clocked retry of `name` if C1 admits it now; if not yet, wait for its time. */
+  #retry(session: Session, name: string): void {
+    if (session.ended || this.#closed) return;
+    const r = this.#p.retryTrack(session.sub, name, this.#now());
+    if (r instanceof TrackHandle) {
+      this.#unschedule(session, name);
+      if (name === MANIFEST) session.manifestRetryAt = undefined;
+      else {
+        const media = session.media.get(name);
+        if (media) media.retryAt = undefined;
+      }
+      this.#restart(session, name, r);
+    } else if (r.kind === "unavailable_retryable" && r.reason === "retry_wait") this.#scheduleRetry(session, name, r.retryAt);
+  }
+
+  /** Record the time of the clocked retry of `name` and set its timer, one per name. */
   #scheduleRetry(session: Session, name: string, at: number): void {
     const media = session.media.get(name);
-    if (media) media.retryAt = at;
+    if (name === MANIFEST) session.manifestRetryAt = at;
+    else if (media) media.retryAt = at;
+    else if (session.owed.has(name)) session.owed.set(name, at);
+    if (session.retrying.has(name)) return;
     const id = this.#timers.set(() => {
       session.retries.delete(id);
-      if (session.ended || this.#closed) return;
-      if (media) media.retryAt = undefined;
-      const r = this.#p.retryTrack(session.sub, name, this.#now());
-      if (r instanceof TrackHandle) this.#restart(session, name, r);
-      else if (r.kind === "unavailable_retryable" && r.reason === "retry_wait") this.#scheduleRetry(session, name, r.retryAt);
+      session.retrying.delete(name);
+      this.#retry(session, name);
     }, Math.max(0, at - this.#now()) + 1);
     session.retries.add(id);
+    session.retrying.set(name, id);
+  }
+
+  #unschedule(session: Session, name: string): void {
+    if (!session.retrying.has(name)) return;
+    const id = session.retrying.get(name);
+    this.#timers.clear(id);
+    session.retries.delete(id);
+    session.retrying.delete(name);
   }
 
   #endSession(session: Session): void {
@@ -1468,6 +1580,7 @@ export class DecryptBridge {
     session.ended = true;
     for (const id of session.retries) this.#timers.clear(id);
     session.retries.clear();
+    session.retrying.clear();
     for (const m of session.media.values()) m.track = undefined;
     session.reader.close();
   }

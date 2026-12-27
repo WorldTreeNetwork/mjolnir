@@ -195,3 +195,244 @@ test("S3 session recovery preserves an already-spent auth retry, generation, mar
     await b.retire();
   }
 });
+
+// ---------------------------------------------------------------------------------------------
+// mjolnir-a8tt (review 2026-12-27 of the reconnect proposal, finding 1): a name that spent its whole
+// budget is owed one clocked retry. When its instance ends first and the same epoch is accepted
+// again, C1 still holds that retry and only `retryTrack` may take it. The reader's clock is manual
+// and frozen while the seven failures happen, so every charge is made at one instant and the
+// counts below are exact.
+import { LIMITS } from "./reader-policy.ts";
+import { manualClock } from "./pinned-support.ts";
+
+const MANIFEST = "bridge.tracks";
+
+/**
+ * A reader whose `name` failed seven times, and whose instance then ended with the retry owed
+ * (`end` false: the instance is left running, the retry scheduled in it).
+ */
+async function owedRetry(name: "video" | typeof MANIFEST, end = true) {
+  const clock = manualClock();
+  const open = ProtectedReader.prototype.open;
+  const recv = OwnedTrack.prototype.recvGroup;
+  const opens: Record<string, number> = { video: 0, [MANIFEST]: 0 };
+  const generations = new Set<unknown>();
+  const inject = { videoOpens: 0, manifestReceives: 0, cancelManifest: false, videoReceives: 0 };
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  ProtectedReader.prototype.open = async function (...args: Parameters<typeof open>) {
+    const n = String(args[0]);
+    opens[n] = (opens[n] ?? 0) + 1;
+    generations.add(this.generation);
+    if (n === "video" && inject.videoOpens > 0) { inject.videoOpens--; throw new Failure("authentication"); }
+    return open.apply(this, args);
+  };
+  OwnedTrack.prototype.recvGroup = async function () {
+    if (this.semantic === MANIFEST && inject.manifestReceives > 0) {
+      inject.manifestReceives--;
+      this.close();
+      throw new Failure("authentication");
+    }
+    if (this.semantic === MANIFEST && inject.cancelManifest) {
+      inject.cancelManifest = false;
+      throw new NetErrors.Session(SessionCode.Cancel);
+    }
+    // The receive after video's first group is held, then fails: with an authentication failure
+    // when video is the name under test, with a session close when the manifest is.
+    if (this.semantic === "video" && ++inject.videoReceives === 2) {
+      await gate;
+      throw name === "video" ? new Failure("authentication") : new NetErrors.Session(SessionCode.Cancel);
+    }
+    return recv.call(this);
+  };
+  const w = await world({ tracks: { video: 1000 }, clock });
+  const { b, epoch } = await w.startPublisher();
+  const path = w.rel(epoch);
+  const count = (kind: string, track?: string) => w.events.filter((e) => e.kind === kind && (track === undefined || (e as { track?: string }).track === track)).length;
+  const of = (n: string) => w.dec.policy.inspect().tracks.find((t) => t.name === n)!;
+  const close = async () => {
+    release();
+    ProtectedReader.prototype.open = open;
+    OwnedTrack.prototype.recvGroup = recv;
+    await w.dec.close();
+    await b.retire();
+    clock.stop();
+  };
+  try {
+    w.dec.announce(path);
+    await until(() => w.dec.trackWindow("video") !== undefined, "video admitted");
+    const mirror = await w.mirrored("video");
+    w.write("video", 10000, 2).finish();
+    assert.equal((await readFrames(mirror, 2)).length, 2);
+    const mark = of("video").mark;
+    assert.deepEqual(mark, { group: 10000n, index: 1 });
+    // Seven failures at one instant: the first, and the six replacements the budget allows.
+    if (name === "video") {
+      inject.videoOpens = LIMITS.resubscribesPerTrack;
+      release();
+    } else inject.manifestReceives = LIMITS.resubscribesPerTrack + 1;
+    await until(() => count("track_failed", name) === 7, "seven failures");
+    const failures = w.events.filter((e) => e.kind === "track_failed" && e.track === name) as Extract<BridgeEvent, { kind: "track_failed" }>[];
+    assert.deepEqual(failures.map((e) => e.action), [...Array(6).fill("resubscribe"), "unavailable_retryable"]);
+    assert.equal(of(name).resubs, 6, "the budget is full");
+    assert.equal(opens[name], 7);
+    const retryAt = clock.now() + LIMITS.windowMs;
+    if (end) {
+      // The instance ends with the retry owed. The path is withdrawn so the test says when it returns.
+      w.dec.withdraw(path);
+      if (name === "video") inject.cancelManifest = true;
+      else release();
+      await until(() => count("instance_ended") === 1, "instance ended");
+      assert.equal(count("track_failed", name), 7, "a session close is not a track failure");
+    }
+    const applied = () => count("manifest_applied");
+    return {
+      w, clock, opens, generations, count, of, mirror, mark, retryAt, path, close, applied,
+      /** The same epoch announced again and accepted. */
+      reaccept: () => until(() => (w.dec.reconcile([path]), count("accepted") === 2), "the same epoch accepted again", 6000),
+      state: () => w.dec.tracks.find((t) => t.name === "video"),
+      /** Fresh video reaches the mirror subscription held since before the failures, and nothing older does. */
+      fresh: async (recreated = false) => {
+        w.write("video", 11000, 1).finish();
+        const got = await readFrames(mirror, 1);
+        assert.ok(got[0].includes(":video:11000:0:"), `the next frame on the held mirror is the fresh one, got ${got[0]}`);
+        assert.deepEqual(of("video").mark, { group: 11000n, index: 0 });
+        // The group delivered before the failures is offered to the new subscription and refused.
+        // A publisher track that was taken away and made again may not offer it; then nothing is.
+        const again = (w.events.filter((e) => e.kind === "frame_refused" && e.track === "video") as Extract<BridgeEvent, { kind: "frame_refused" }>[]).map((e) => [e.group, e.index]);
+        if (!recreated || again.length > 0) assert.deepEqual(again, [[10000n, 0], [10000n, 1]], "nothing delivered before is delivered again");
+      },
+    };
+  } catch (e) {
+    await close();
+    throw e;
+  }
+}
+
+for (const late of [false, true])
+  test(`S4 video owes its clocked retry when the instance ends; the same epoch accepted again ${late ? "after" : "before"} that time: the track is ${late ? "retried at once" : "shown retrying, retried at its time"}, once, and plays`, { timeout: 20000 }, async () => {
+    const s = await owedRetry("video");
+    try {
+      s.clock.jump(late ? LIMITS.windowMs + 1000 : 5000);
+      const before = s.applied();
+      await s.reaccept();
+      await until(() => s.applied() > before, "manifest applied in the new instance");
+      if (!late) {
+        // Not eligible yet: the track is known to the session, waits, and is asked once.
+        await sleep(200); // several more manifest snapshots
+        assert.deepEqual({ ...s.state() }, { name: "video", phase: "retrying", deliveredAt: undefined, startTimeouts: 0, startWaitMs: 10_000, startDue: undefined, failure: undefined, retryAt: s.retryAt });
+        assert.equal(s.count("track_refused", "video"), 1, "one refusal, however many snapshots list the name");
+        assert.equal(s.opens.video, 7);
+        assert.equal(s.of("video").resubs, 6, "nothing charged while it waits");
+        s.clock.jump(s.retryAt - s.clock.now() - 100);
+        await sleep(100);
+        assert.equal(s.opens.video, 7, "not before C1's time");
+        s.clock.jump(200);
+      }
+      await until(() => s.opens.video === 8, "the owed retry opened video");
+      await until(() => s.state()?.phase === "idle" || s.state()?.phase === "reading", "video subscribed");
+      assert.equal(s.count("track_refused", "video"), late ? 0 : 1, "a retry taken up at once is not reported as a refusal");
+      assert.equal(s.of("video").resubs, 1, "the six old charges left the window; the retry is the one charge");
+      assert.deepEqual(s.of("video").mark, s.mark, "the mark is the one the ended instance left");
+      await s.fresh();
+      await sleep(200);
+      assert.equal(s.opens.video, 8, "one retry, one subscription");
+      assert.equal(s.count("track_failed", "video"), 7);
+      assert.equal(s.count("instance_ended"), 1);
+      assert.equal(s.generations.size, 1, "one consuming generation throughout");
+    } finally {
+      await s.close();
+    }
+  });
+
+for (const late of [false, true])
+  test(`S5 the manifest owes its clocked retry when the instance ends; the same epoch accepted again ${late ? "after" : "before"} that time: the instance is kept${late ? " and reads on" : ", waits, and reads from that time"}`, { timeout: 20000 }, async () => {
+    const s = await owedRetry(MANIFEST);
+    try {
+      s.clock.jump(late ? LIMITS.windowMs + 1000 : 5000);
+      const before = s.applied();
+      await s.reaccept();
+      if (!late) {
+        await sleep(200);
+        assert.equal(s.count("instance_ended"), 1, "the accepted instance is not ended for a retry that is owed");
+        assert.equal(s.count("accepted"), 2);
+        assert.equal(s.w.dec.manifestRetryAt, s.retryAt);
+        assert.equal(s.applied(), before, "no manifest frame is taken before C1's time");
+        assert.equal(s.w.dec.tracks.length, 0);
+        assert.equal(s.opens[MANIFEST], 8, "the probe's subscription, and no other");
+        assert.equal(s.of(MANIFEST).resubs, 6, "nothing charged while it waits");
+        s.clock.jump(s.retryAt - s.clock.now() - 100);
+        await sleep(100);
+        assert.equal(s.applied(), before, "not before C1's time");
+        s.clock.jump(200);
+      }
+      await until(() => s.applied() > before, "manifest applied in the new instance");
+      assert.equal(s.w.dec.manifestRetryAt, undefined);
+      assert.equal(s.of(MANIFEST).resubs, 1, "the six old charges left the window; the retry is the one charge");
+      // After its time the probe's own subscription is read on; before it, a new one is opened then.
+      assert.equal(s.opens[MANIFEST], late ? 8 : 9);
+      await until(() => s.opens.video === 2, "video subscribed in the new instance");
+      assert.equal(s.of("video").resubs, 0, "video starts uncharged in a new instance");
+      assert.deepEqual(s.of("video").mark, s.mark, "the mark is the one the ended instance left");
+      await until(() => s.state()?.phase === "idle" || s.state()?.phase === "reading", "video subscribed");
+      await s.fresh();
+      await sleep(200);
+      assert.equal(s.count("instance_ended"), 1);
+      assert.equal(s.count("accepted"), 2);
+      assert.equal(s.count("track_failed", MANIFEST), 7);
+      assert.equal(s.generations.size, 1, "one consuming generation throughout");
+    } finally {
+      await s.close();
+    }
+  });
+
+test("S6 video is taken off the manifest while its owed retry waits in a new instance: no subscription at its time; listed again, it is subscribed once and plays", { timeout: 20000 }, async () => {
+  const s = await owedRetry("video");
+  try {
+    s.clock.jump(5000);
+    const before = s.applied();
+    await s.reaccept();
+    await until(() => s.applied() > before, "manifest applied in the new instance");
+    assert.equal(s.state()?.phase, "retrying");
+    s.w.local.video.abort(new Error("off"));
+    await until(() => s.state() === undefined, "no longer listed: not waiting");
+    s.clock.jump(s.retryAt - s.clock.now() + 100);
+    await sleep(200);
+    assert.equal(s.opens.video, 7, "a name that is not listed is not subscribed");
+    s.w.local.video = s.w.plain.broadcast.createTrack("video", { timescale: 1000 as Time.Timescale });
+    await until(() => s.opens.video === 8, "listed again: subscribed");
+    await until(() => s.state()?.phase === "idle" || s.state()?.phase === "reading", "video subscribed");
+    assert.equal(s.of("video").resubs, 1);
+    await s.fresh(true);
+    await sleep(200);
+    assert.equal(s.opens.video, 8);
+    assert.equal(s.count("instance_ended"), 1);
+    assert.equal(s.generations.size, 1);
+  } finally {
+    await s.close();
+  }
+});
+
+test("S7 one retry timer per name: video waits for its clocked retry, is taken off the manifest and listed again; every snapshot that lists it meets the wait, and one timer is set", { timeout: 20000 }, async () => {
+  const s = await owedRetry("video", false);
+  try {
+    // On the frozen clock the retry timer is the only one set for the whole window and 1 ms.
+    const timers = () => s.clock.delays.filter((n) => n === LIMITS.windowMs + 1).length;
+    assert.equal(timers(), 1);
+    s.w.local.video.abort(new Error("off"));
+    await until(() => s.state()?.phase === "parked", "parked");
+    s.w.local.video = s.w.plain.broadcast.createTrack("video", { timescale: 1000 as Time.Timescale });
+    await until(() => s.count("track_refused", "video") >= 4, "four snapshots listed the name while it waits");
+    assert.equal(timers(), 1, "one timer, however many snapshots list the name");
+    assert.equal(s.opens.video, 7);
+    s.clock.jump(s.retryAt - s.clock.now() + 100);
+    await until(() => s.opens.video === 8, "subscribed at the retry");
+    assert.equal(s.of("video").resubs, 1);
+    await s.fresh(true);
+    await sleep(200);
+    assert.equal(s.opens.video, 8);
+    assert.equal(s.count("instance_ended"), 0);
+  } finally {
+    await s.close();
+  }
+});

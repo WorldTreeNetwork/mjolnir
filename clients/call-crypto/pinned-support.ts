@@ -35,7 +35,36 @@ export async function follow(origin: Origin.Producer, path: Path.Valid, limit = 
   }
 }
 
-export async function world(opts: { tracks?: Record<string, number | null>; refreshMs?: number; maxAge?: Record<string, Duration | null> } = {}) {
+/**
+ * A reader clock that moves only by `jump`, with the bridge timers that fall due on it fired from
+ * a real 2 ms poll. Everything else (the pin, the publisher) stays on real time.
+ */
+export function manualClock(start = 1_000_000) {
+  let at = start;
+  /** The delay of every timer set, in order. */
+  const delays: number[] = [];
+  const due = new Set<{ at: number; fn: () => void }>();
+  const poll = setInterval(() => {
+    for (const t of [...due]) if (t.at <= at && due.delete(t)) t.fn();
+  }, 2);
+  return {
+    now: () => at,
+    jump: (n: number) => void (at += n),
+    delays,
+    timers: {
+      set: (fn: () => void, n: number) => {
+        delays.push(n);
+        const t = { at: at + n, fn };
+        due.add(t);
+        return t as unknown;
+      },
+      clear: (t: unknown) => void due.delete(t as { at: number; fn: () => void }),
+    },
+    stop: () => clearInterval(poll),
+  };
+}
+
+export async function world(opts: { tracks?: Record<string, number | null>; refreshMs?: number; maxAge?: Record<string, Duration | null>; clock?: ReturnType<typeof manualClock> } = {}) {
   const relay = new Origin.Producer();
   const pubLocal = new Origin.Producer();
   const subLocal = new Origin.Producer();
@@ -70,6 +99,7 @@ export async function world(opts: { tracks?: Record<string, number | null>; refr
     local: subLocal,
     localPath: mirrorPath,
     report: (e) => events.push(e),
+    ...(opts.clock ? { now: opts.clock.now, timers: opts.clock.timers } : {}),
   });
   let seq = 0;
   const write = (name: string, start: number, frames: number, tag = MARK) => {
