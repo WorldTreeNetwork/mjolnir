@@ -176,7 +176,7 @@ export interface SessionPorts<I, Tr extends CaptureTrack = CaptureTrack> {
   acquire(kind: "camera" | "screen" | "microphone"): Promise<Tr>;
   video(kind: "camera" | "screen", track: Tr, at: Attempt): Rendition;
   audio(track: Tr, at: Attempt): Rendition;
-  classify(track: Tr): Promise<"supported" | "unsupported" | "inconclusive">;
+  classify(track: Tr): Promise<"supported" | "unsupported" | "encoder_error" | "inconclusive">;
   log(code: LogCode): void;
 }
 
@@ -672,13 +672,23 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
         avail.conditions(attempt, { enabled: true, captureReady: !muted, demand });
       }),
     );
-    let verdict: Awaited<ReturnType<SessionPorts<I, Tr>["classify"]>>;
+    // Not awaited: the diagnosis may take as long as the encoder selection does, and a join or a
+    // camera switch must not wait for it (review 2026-12-27, finding 6). It reports through the
+    // attempt's own fence whenever it arrives, and never after the attempt ended.
+    let classified: ReturnType<SessionPorts<I, Tr>["classify"]>;
     try {
-      verdict = await this.#ports.classify(track);
+      classified = this.#ports.classify(track);
     } catch {
-      verdict = "inconclusive";
+      return;
     }
-    if (!life.closed && verdict === "unsupported") avail.failed(attempt, "codec_unsupported");
+    void classified.then(
+      (verdict) => {
+        if (life.closed) return;
+        if (verdict === "unsupported") avail.failed(attempt, "codec_unsupported");
+        else if (verdict === "encoder_error") avail.failed(attempt, "encoder_error");
+      },
+      () => {},
+    );
   }
 
   #stopVideo(slot: VideoSlot, why: "mute" | "replace" | "leave") {

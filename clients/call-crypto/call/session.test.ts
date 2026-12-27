@@ -168,7 +168,9 @@ function fakePub(epoch: string, retire: () => Promise<unknown>, opts: { stickyLi
 }
 
 /** Ports whose every async boundary is a queue of deferreds the test resolves explicitly. */
-function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabilities; onState?: (c: string, s: CallSession<number>) => void; laxPublisher?: boolean } = {}) {
+function harness(
+  opts: { relays?: string[]; token?: () => string; caps?: Capabilities; onState?: (c: string, s: CallSession<number>) => void; laxPublisher?: boolean; classify?: SessionPorts<number>["classify"] } = {},
+) {
   const dials: { url: string; input: number; d: Deferred<FakeTransport> }[] = [];
   const streams = new Map<number, FakeStream>();
   const readers: { label: string; d: Deferred<FakeReader>; input: () => number | undefined; audio: boolean; ownEpoch?: string; at: Attempt }[] = [];
@@ -243,7 +245,7 @@ function harness(opts: { relays?: string[]; token?: () => string; caps?: Capabil
       renditions.push({ kind: "audio", r, at });
       return r;
     },
-    classify: () => Promise.resolve("supported"),
+    classify: opts.classify ?? (() => Promise.resolve("supported")),
     log: (c) => void logs.push(c),
   };
   const session = new CallSession<number>(
@@ -1138,6 +1140,64 @@ async function joinedCamera(h: ReturnType<typeof harness>) {
   const r = h.renditions.find((x) => x.kind === "camera")!.r;
   return { track, mic, r };
 }
+
+test("R5 (review 2026-12-27, 6): a join does not wait for the encoder diagnosis; it reports whenever it arrives", async () => {
+  const verdicts: Deferred<"supported" | "unsupported" | "encoder_error" | "inconclusive">[] = [];
+  const h = harness({
+    classify: () => {
+      const d = deferred<"supported" | "unsupported" | "encoder_error" | "inconclusive">();
+      verdicts.push(d);
+      return d.promise;
+    },
+  });
+  // joinedCamera asserts the join resolved true: with the diagnosis still pending.
+  await joinedCamera(h);
+  assert.equal(verdicts.length, 1);
+  assert.equal(h.videoStates.at(-1), "camera:video_starting");
+  verdicts[0]!.resolve("unsupported");
+  await tick();
+  assert.equal(h.videoStates.at(-1), "camera:video_codec_unsupported");
+});
+
+test("R5 (review 2026-12-27, 2): encoder errors are video_encoder_error, an undecided diagnosis changes nothing, a late one is ignored", async () => {
+  const verdicts: Deferred<"supported" | "unsupported" | "encoder_error" | "inconclusive">[] = [];
+  const h = harness({
+    classify: () => {
+      const d = deferred<"supported" | "unsupported" | "encoder_error" | "inconclusive">();
+      verdicts.push(d);
+      return d.promise;
+    },
+  });
+  await joinedCamera(h);
+  verdicts[0]!.resolve("encoder_error");
+  await tick();
+  assert.equal(h.videoStates.at(-1), "camera:video_encoder_error");
+  // Camera off and on: a new attempt with its own diagnosis.
+  void h.session.camera(true);
+  await tick();
+  h.acquires.at(-1)!.d.resolve(new FakeTrack());
+  await tick();
+  assert.equal(verdicts.length, 2);
+  const before = h.videoStates.length;
+  verdicts[1]!.resolve("inconclusive");
+  await tick();
+  assert.equal(h.videoStates.length, before, "inconclusive says nothing; the 10 s bound decides");
+  // A diagnosis that arrives after its attempt was replaced is not the new attempt's.
+  void h.session.camera(true);
+  await tick();
+  h.acquires.at(-1)!.d.resolve(new FakeTrack());
+  await tick();
+  void h.session.camera(false);
+  await tick();
+  const after = h.videoStates.length;
+  verdicts[2]!.resolve("unsupported");
+  await tick();
+  assert.deepEqual(h.videoStates.slice(after), []);
+  // A port that rejects is no diagnosis.
+  const bad = harness({ classify: () => Promise.reject(new Error("x")) });
+  await joinedCamera(bad);
+  assert.equal(bad.videoStates.at(-1), "camera:video_starting");
+});
 
 test("R5: capture ended by the browser's own control after live: video_unavailable capture_ended", async () => {
   const h = harness();

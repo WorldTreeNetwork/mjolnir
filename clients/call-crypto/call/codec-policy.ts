@@ -39,13 +39,20 @@ export interface HangProbe {
 /** Typed by the probe it receives, so the DOM `VideoEncoder.isConfigSupported` fits without a cast. */
 type IsConfigSupported = (config: HangProbe) => Promise<{ supported?: boolean }>;
 
-const exact = (p: HangProbe): boolean =>
-  (HANG_AVC1_CANDIDATES as readonly string[]).includes(p.codec) &&
-  (HARDWARE_PREFERENCES as readonly string[]).includes(p.hardwareAcceleration) &&
-  Number.isInteger(p.width) && p.width > 0 && Number.isInteger(p.height) && p.height > 0 &&
-  typeof p.framerate === "number" && p.framerate > 0 &&
-  Number.isInteger(p.bitrate) && p.bitrate > 0 &&
-  p.bitrateMode === "constant" && p.latencyMode === "realtime" && p.avc?.format === "annexb";
+/** Whether `c` is exactly a capability probe Hang 4a6f522 sends for an avc1 candidate. */
+export const isHangProbe = (c: unknown): c is HangProbe => {
+  const p = c as Partial<HangProbe> | null;
+  return (
+    typeof p === "object" && p !== null &&
+    (HANG_AVC1_CANDIDATES as readonly unknown[]).includes(p.codec) &&
+    (HARDWARE_PREFERENCES as readonly unknown[]).includes(p.hardwareAcceleration) &&
+    Number.isInteger(p.width) && p.width! > 0 && Number.isInteger(p.height) && p.height! > 0 &&
+    typeof p.framerate === "number" && p.framerate > 0 &&
+    Number.isInteger(p.bitrate) && p.bitrate! > 0 &&
+    p.bitrateMode === "constant" && p.latencyMode === "realtime" && p.avc?.format === "annexb"
+  );
+};
+const exact = isHangProbe;
 
 /**
  * Classify H.264 availability from explicit answers to the configurations Hang itself would attempt

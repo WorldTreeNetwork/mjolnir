@@ -192,6 +192,12 @@ export interface HangDeps<T extends HangTypes> {
   AudioCapture: new (props: { source: T["audioSource"] }) => T["audioCapture"];
   AudioEncoder: new (name: string, props: { broadcast: T["broadcast"]; capture: T["audioCapture"]; enabled: boolean }) => EncoderLike;
   canvas(label: string): T["canvas"];
+  /**
+   * The real-encode gate over this page's `VideoEncoder` (./encoder-gate.ts), when the browser has
+   * one. `begin` opens the record of one video publishing attempt: the answers the gate gives from
+   * then on are that attempt's, and no other's.
+   */
+  gate?: { begin(): { verdict(): Promise<"supported" | "unsupported" | "encoder_error" | "inconclusive">; end(): void } };
   setInterval(fn: () => void, ms: number): unknown;
   clearInterval(h: unknown): void;
 }
@@ -208,7 +214,7 @@ export interface FactoryEvents<C = unknown> {
   readerReport?(label: string, e: BridgeReport): void;
 }
 
-type Factories<T extends HangTypes> = Pick<SessionPorts<T["input"], MediaTrack<T["source"]>>, "reader" | "publisher" | "video" | "audio">;
+type Factories<T extends HangTypes> = Pick<SessionPorts<T["input"], MediaTrack<T["source"]>>, "reader" | "publisher" | "video" | "audio" | "classify">;
 
 /** Subscribe to a Signal through the attempt's fence. */
 const watch = <T>(at: Attempt, s: Getter<T>, fn: (v: T) => void) => s.subscribe(at.fence(fn));
@@ -378,17 +384,36 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
     };
   };
 
+  /**
+   * The gate's record of each video publishing attempt, by its capture track. A track is acquired
+   * for one attempt and stopped with it, so the key cannot outlive or be shared between attempts.
+   */
+  const gated = new WeakMap<object, { verdict(): ReturnType<Factories<T>["classify"]> }>();
+
   return {
     reader,
     publisher,
     // Every video publisher — camera, screen share, any future rendition — is H.264 (USER decision).
-    video: (kind, track, at) =>
-      rendition(
+    video: (kind, track, at) => {
+      // Before Hang's encoder exists, so every question it asks falls inside this attempt; ended
+      // with the attempt, which also stops a probe that is still running (review 2026-12-27, 3 and 6).
+      const record = d.gate?.begin();
+      if (record) {
+        at.own(() => record.end());
+        gated.set(track, record);
+      }
+      return rendition(
         at,
         () => new d.VideoCapture({ source: kinded(d.videoSource(track.media)) }),
         (broadcast, capture) => new d.VideoEncoder(kind === "camera" ? "video" : "screen", { broadcast, capture, enabled: true, config: { codec: CALL_VIDEO_CODEC } }),
         (cat) => cat?.codec,
-      ),
+      );
+    },
+    // R5: the page cannot derive Hang's coded size, so it never builds probes of its own. The gate
+    // saw the exact probes Hang sent for this attempt and answers from those alone: `unsupported`
+    // only when the browser itself refused every candidate, `encoder_error` when encoders reported
+    // errors, `inconclusive` whenever neither can be shown (call/encode-probe.ts).
+    classify: (track) => gated.get(track)?.verdict() ?? Promise.resolve("inconclusive"),
     audio: (track, at) =>
       rendition(
         at,

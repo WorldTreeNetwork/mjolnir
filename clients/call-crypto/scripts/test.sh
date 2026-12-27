@@ -126,7 +126,7 @@ else not_run pinned-deps-mutants "BUN_CACHE"; fi
 TSC=${TSC:-npx -p typescript@6.0.3 tsc}
 v=$($TSC --version)
 if [ "$v" = "Version 6.0.3" ]; then
-  step tsc '' $TSC --noEmit --strict --target ES2024 --lib ES2024,DOM --module nodenext --allowImportingTsExtensions --skipLibCheck --typeRoots node_modules/@types --types node ./*.ts ./call/*.ts ./page/ports.ts ./page/ports.test.ts ./page/copy.ts ./page/copy.test.ts ./page/peer-view.ts ./page/peer-view.test.ts ./page/encoder-gate.ts
+  step tsc '' $TSC --noEmit --strict --target ES2024 --lib ES2024,DOM --module nodenext --allowImportingTsExtensions --skipLibCheck --typeRoots node_modules/@types --types node ./*.ts ./call/*.ts ./page/ports.ts ./page/ports.test.ts ./page/copy.ts ./page/copy.test.ts ./page/peer-view.ts ./page/peer-view.test.ts ./page/encoder-gate.ts ./page/encoder-gate.test.ts
   grep -E 'error TS' "$RAW_DIR/tsc.log" | head -50 || true
 else
   echo "need tsc 6.0.3, got $v" >&2; failed+=("tsc-version")

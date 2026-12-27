@@ -141,6 +141,7 @@ export class CallSession {
           c.dataset.label = label;
           return c;
         },
+        gate,
         setInterval: (fn: () => void, ms: number) => window.setInterval(fn, ms),
         clearInterval: (h: unknown) => window.clearInterval(h as number),
       },
@@ -194,11 +195,6 @@ export class CallSession {
         if (!tracks[0]) throw Object.assign(new Error("no track"), { name: "NotFoundError" });
         return new PlatformTrack(tracks[0]);
       },
-      // R5: the page cannot derive Hang's coded size, so it never builds probes of its own. The
-      // encoder gate sees the exact probes Hang sends and answers each from a real encode, so the
-      // verdict is `unsupported` only when Hang's own candidates were all refused on explicit
-      // evidence (call/encode-probe.ts `verdict`), and `inconclusive` whenever that cannot be shown.
-      classify: () => gate?.verdict() ?? Promise.resolve("inconclusive"),
       log: (code) => console.warn(LOG_TEXT[code]),
     };
 

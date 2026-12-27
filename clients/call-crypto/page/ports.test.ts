@@ -155,6 +155,8 @@ function rig() {
   const dials: Deferred<void>[] = [];
   const streams: Stream[] = [];
   const acquires: { kind: string; d: Deferred<StubTrack> }[] = [];
+  /** One record per video publishing attempt the factories opened at the encoder gate. */
+  const gateRecords: { n: number; ended: boolean; d: Deferred<"supported" | "unsupported" | "encoder_error" | "inconclusive"> }[] = [];
   let epochSeq = 0;
 
   const status: ReaderStatus = { playback: "waiting", superseded: false, olderStreamOnly: false, budgetExhausted: false };
@@ -285,6 +287,14 @@ function rig() {
       }
     },
     canvas: (label) => (log.push(`canvas(${label})`), { label }),
+    gate: {
+      begin: () => {
+        const rec = { n: gateRecords.length + 1, ended: false, d: deferred<"supported" | "unsupported" | "encoder_error" | "inconclusive">() };
+        gateRecords.push(rec);
+        log.push(`gate begin ${rec.n}`);
+        return { verdict: () => rec.d.promise, end: () => void ((rec.ended = true), log.push(`gate end ${rec.n}`)) };
+      },
+    },
     setInterval: (fn) => {
       const h = { fn, cleared: false };
       intervals.push(h);
@@ -326,7 +336,6 @@ function rig() {
       acquires.push({ kind, d });
       return d.promise;
     },
-    classify: () => Promise.resolve("supported"),
     log: (c) => void log.push(`log:${c}`),
   };
   const session = new CallSession<number, StubTrack>(
@@ -340,7 +349,7 @@ function rig() {
     // defineProperty, not Object.assign: assign would copy the getter's current value, not the getter.
     return Object.defineProperties(t, { src: { value: src }, stops: { get: () => src.stops } }) as typeof t & { src: FakeSource; stops: number };
   };
-  return { session, log, knobs, videos, paths, starts, reports, notes, catalog, audioStats, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status };
+  return { session, log, knobs, videos, paths, starts, reports, notes, catalog, audioStats, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status, gateRecords };
 }
 type Rig = ReturnType<typeof rig>;
 
@@ -562,7 +571,40 @@ test("ports: a video Encoder constructor throw closes the Capture and stops the 
   r.acquires.filter((a) => a.kind === "camera").at(-1)!.d.resolve(t);
   await tick();
   const tail = r.log.slice(r.log.lastIndexOf("new VideoCapture"));
-  assert.deepEqual(tail, ["new VideoCapture", "log:rendition_failed", "close VideoCapture", "stop camera2"]);
+  assert.deepEqual(tail, ["new VideoCapture", "log:rendition_failed", "close VideoCapture", "gate end 2", "stop camera2"]);
+});
+
+test("ports (review 2026-12-27, 3): each video publisher has its own record at the encoder gate, opened before its encoder and ended with it", async () => {
+  const r = rig();
+  await joinedRig(r);
+  // Opened before the Capture and the Encoder exist, so every question Hang asks falls inside it.
+  const start = r.log.indexOf("gate begin 1");
+  assert.deepEqual(r.log.slice(start, start + 3), ["gate begin 1", "new VideoCapture", "new VideoEncoder(video,avc1)"]);
+  assert.equal(r.gateRecords.length, 1, "the microphone opens none");
+  // Screen share beside the camera: a second record; each verdict reaches its own publisher only.
+  void r.session.screen(true);
+  await tick();
+  r.acquires.find((a) => a.kind === "screen")!.d.resolve(r.track("screen"));
+  await tick();
+  assert.equal(r.gateRecords.length, 2);
+  r.gateRecords[1]!.d.resolve("unsupported");
+  await tick();
+  assert.deepEqual([r.videos.filter((v) => v.startsWith("camera:")).at(-1), r.videos.filter((v) => v.startsWith("screen:")).at(-1)], ["camera:video_starting", "screen:video_codec_unsupported"]);
+  r.gateRecords[0]!.d.resolve("encoder_error");
+  await tick();
+  assert.equal(r.videos.filter((v) => v.startsWith("camera:")).at(-1), "camera:video_encoder_error");
+  // Camera off: its record ends (which stops a probe still running); the screen's stays.
+  await r.session.camera(false);
+  assert.deepEqual(r.gateRecords.map((g) => g.ended), [true, false]);
+  // Camera on again: a new record, never the old one.
+  void r.session.camera(true);
+  await tick();
+  r.acquires.filter((a) => a.kind === "camera").at(-1)!.d.resolve(r.track("camera2"));
+  await tick();
+  assert.equal(r.gateRecords.length, 3);
+  assert.equal(r.videos.filter((v) => v.startsWith("camera:")).at(-1), "camera:video_starting", "the old record's verdict is not the new attempt's");
+  await r.session.leave();
+  assert.deepEqual(r.gateRecords.map((g) => g.ended), [true, true, true]);
 });
 
 test("ports: an audio Encoder constructor throw closes the Capture and stops the track", async () => {
