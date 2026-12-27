@@ -243,7 +243,7 @@ test("copy (mjolnir-hqdn.5): the camera and the microphone always have a line; a
   assert.equal(deviceLine("camera", "failed", "video_permission_denied"), "Camera permission was denied.");
   assert.equal(deviceLine("microphone", "failed", "audio_no_device"), "No microphone found.");
   assert.equal(deviceLine("camera", "failed", "video_unavailable", "startup_timeout"), "Your camera video is not being sent right now. It did not start within 10 seconds.");
-  // A share that was refused or ended is off again, and its line still says why.
+  // mjolnir-hqdn.7: a share that failed is off again, and its line still says why.
   assert.equal(deviceLine("screen", "off", "video_api_missing"), "This browser cannot share a screen in this call.");
   assert.equal(deviceLine("screen", "off", "video_unavailable", "setup_failed"), "Your screen share is not being sent right now. It could not be set up in this browser.");
   assert.equal(deviceLine("screen", "off", "video_permission_denied"), "Screen sharing was not allowed, or the picker was closed.");

@@ -2096,3 +2096,125 @@ test("mjolnir-hqdn.5: Leave reports nothing about a device, neither as it starts
   assert.deepEqual(late.map((t) => t.stops), [1, 1]);
   assert.deepEqual(pending.phases, ["camera:starting", "microphone:starting"]);
 });
+
+// ---------- mjolnir-hqdn.7: the screen button returns to off however the share fails ----------
+// Review of repair 2, P2: a browser without screen sharing and a share whose encoder could not be
+// set up left the button pressed, so the next press read as "stop" and did nothing.
+
+test("mjolnir-hqdn.7: a browser that cannot share a screen: the choice is off again at once, the line says why, and every press asks again", async () => {
+  const h = harness({ caps: { ...ALL, screen: false } });
+  await joined(h);
+  const before = h.acquires.length;
+  for (const press of [1, 2]) {
+    await h.session.screen(true);
+    assert.equal(h.session.wants.screen, false, `press ${press}: not left on`);
+    assert.equal(h.session.devices.screen, "off");
+    assert.equal(lastVideo(h, "screen"), "screen:video_api_missing");
+    assert.deepEqual(h.intents.slice(-2), ["screen:on", "screen:off"], `press ${press} was taken as a press to start`);
+  }
+  assert.equal(h.intents.length, 4);
+  assert.equal(h.acquires.length, before, "the browser is not asked for what it does not have");
+  // The press ends where it began: nothing was asked for, so there is no phase to report, and the
+  // share is never shown as starting, or as on and failed.
+  assert.deepEqual(said(h, "screen"), []);
+  assert.deepEqual([h.session.devices.camera, h.session.wants.camera, h.session.wants.microphone], ["starting", true, true], "the camera and microphone are untouched");
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.7: a share whose encoder cannot be set up: the track is released, the choice is off, and the next press shares", async () => {
+  const h = harness();
+  await joined(h);
+  h.hooks.video = () => {
+    throw new Error("VideoEncoder.configure failed");
+  };
+  void h.session.screen(true);
+  await tick();
+  assert.equal(h.session.wants.screen, true);
+  const failed = new FakeTrack();
+  acquire(h, "screen").d.resolve(failed);
+  await tick();
+  assert.equal(failed.stops, 1, "nothing of the screen is held");
+  assert.equal(h.session.wants.screen, false, "the button is off again");
+  assert.equal(h.session.devices.screen, "off");
+  assert.equal(lastVideo(h, "screen"), "screen:video_unavailable:setup_failed");
+  assert.deepEqual(said(h, "screen"), ["starting", "off"]);
+  assert.deepEqual(h.intents, ["screen:on", "screen:off"]);
+  assert.ok(h.logs.includes("rendition_failed"));
+  // The next press is a press to start, and this time it works.
+  h.hooks.video = undefined;
+  void h.session.screen(true);
+  await tick();
+  assert.equal(h.acquires.filter((a) => a.kind === "screen").length, 2, "asked again");
+  const share = new FakeTrack();
+  acquire(h, "screen").d.resolve(share);
+  await tick();
+  rendition(h, "screen").catalog?.("avc1.64001f");
+  assert.deepEqual([h.session.wants.screen, h.session.devices.screen, share.stops], [true, "live", 0]);
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.7: after every way a share can end, the choice and the phase are off and a press starts a new one", async () => {
+  const ends: [string, (h: ReturnType<typeof harness>) => Promise<string>, string[]][] = [
+    ["refused", async (h) => (acquire(h, "screen").d.reject(denied()), await tick(), "screen:video_permission_denied"), ["starting", "off"]],
+    ["nothing to share", async (h) => (acquire(h, "screen").d.reject(Object.assign(new Error("none"), { name: "NotFoundError" })), await tick(), "screen:video_no_device"), ["starting", "off"]],
+    ["ended by the browser's control before it was announced", async (h) => {
+      const t = new FakeTrack();
+      acquire(h, "screen").d.resolve(t);
+      await tick();
+      t.ended?.();
+      assert.equal(t.stops, 1);
+      return "screen:video_unavailable:capture_ended";
+    }, ["starting", "off"]],
+    ["ended by the browser's control while live", async (h) => {
+      const t = new FakeTrack();
+      acquire(h, "screen").d.resolve(t);
+      await tick();
+      rendition(h, "screen").catalog?.("avc1.64001f");
+      assert.equal(h.session.devices.screen, "live");
+      t.ended?.();
+      assert.equal(t.stops, 1);
+      return "screen:video_unavailable:capture_ended";
+    }, ["starting", "live", "off"]],
+  ];
+  for (const [name, end, phases] of ends) {
+    const h = harness();
+    await joined(h);
+    void h.session.screen(true);
+    await tick();
+    assert.equal(h.session.devices.screen, "starting", name);
+    const code = await end(h);
+    assert.equal(lastVideo(h, "screen"), code, name);
+    assert.deepEqual([h.session.wants.screen, h.session.devices.screen], [false, "off"], name);
+    assert.deepEqual(said(h, "screen"), phases, `${name}: straight to off; a share is never shown as on and failed`);
+    assert.equal(h.intents.at(-1), "screen:off", name);
+    const asked = h.acquires.length;
+    void h.session.screen(true);
+    await tick();
+    assert.equal(h.acquires.length, asked + 1, `${name}: the next press asks the browser again`);
+    assert.equal(h.session.devices.screen, "starting", name);
+    await h.session.leave();
+  }
+});
+
+test("mjolnir-hqdn.7: the refusal of an earlier request does not end a share that was started after it", async () => {
+  const h = harness();
+  await joined(h);
+  void h.session.screen(true);
+  await tick();
+  const first = acquire(h, "screen");
+  await h.session.screen(false);
+  void h.session.screen(true);
+  await tick();
+  assert.equal(h.acquires.filter((a) => a.kind === "screen").length, 2);
+  // The picker of the first press is closed only now. It is not the current attempt's answer.
+  first.d.reject(denied());
+  await tick();
+  assert.deepEqual([h.session.wants.screen, h.session.devices.screen], [true, "starting"], "the newer share is still being asked for");
+  assert.notEqual(lastVideo(h, "screen"), "screen:video_permission_denied");
+  const share = new FakeTrack();
+  acquire(h, "screen").d.resolve(share);
+  await tick();
+  rendition(h, "screen").catalog?.("avc1.64001f");
+  assert.deepEqual([h.session.wants.screen, h.session.devices.screen, share.stops], [true, "live", 0]);
+  await h.session.leave();
+});

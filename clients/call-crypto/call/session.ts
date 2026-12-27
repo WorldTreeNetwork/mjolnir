@@ -760,11 +760,13 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     // Mutable: a new encoder config starts a new attempt (R5); every input reads the current one.
     let attempt = avail.newAttempt();
     avail.conditions(attempt, { enabled: true });
-    // This attempt is over. For a screen share that was refused or ended, that also ends the choice.
+    // This attempt is over and holds nothing. For a screen share that also ends the choice: a
+    // share is on only while it is being asked for or held, so the next press asks again, whatever
+    // ended this one (a missing API, a refusal, a setup that failed, the capture ending).
     const over = (failure: VideoFailure) =>
       this.#step(() => {
         avail.failed(attempt, failure);
-        if (kind === "screen" && failure !== "api_missing" && failure !== "setup_failed") this.#setWant("screen", false);
+        if (kind === "screen") this.#setWant("screen", false);
       });
     const c = this.#ports.caps();
     if (!(kind === "screen" ? c.screen : c.videoPublish)) return over("api_missing");
