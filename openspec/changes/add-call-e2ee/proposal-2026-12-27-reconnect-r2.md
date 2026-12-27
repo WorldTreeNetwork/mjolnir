@@ -321,11 +321,14 @@ The only promise: on every reader, the greatest *authenticated* epoch of a label
 
 ## 8. Where this meets part 2, relay removal
 
-- **No return deadline.** Part 2 says a removed page "returns by itself within 30 seconds" once the host undoes the removal. This design promises a scheduled retry only: every 30 to 60 s, while the page is loaded, its admission is usable and fewer than 30 minutes have passed without a connection; after that, a click. Part 2 should say "retries on a schedule".
-- **The page never says "removed".** `relay_refusing` is shown only for a typed refusal, and its text names no cause. A removal that reaches a page while it is offline may look like an ordinary loss.
-- **Reinvite after removal works through §7.2.** Part 2 matches a removal on label and issue time. The host's next invite has a new label, so it is never matched by the old entry.
-- **Session counts.** A reconnecting page can briefly have two sessions at the relay, the old one not yet timed out and the new one. Part 2's per-label session counts should expect that.
-- **Order of release.** A relay deploy for part 2 drops every call once. Slice 1 should be live before it.
+Part 2 was revised while this was written: [`proposal-2026-12-27-relay-removal-r2.md`](proposal-2026-12-27-relay-removal-r2.md) (`124cb838`). Its §8 asks one thing of this design: "a refused page must not retry fast, and after a restore it should get back in on a later retry with the invite it already holds".
+
+- **Met, with one stated gap.** A page cut by a removal is closed with the typed "unauthorized" code, goes to the 60 s tier at once and stays there through later failures (§5.4). After a restore it gets in on its next round, while it is loaded, its admission is usable and fewer than 30 minutes have passed without a connection; after that, on a click or when the tab is shown. The gap: a page that was offline when it was removed may see refusals without a code, and then retries on the ordinary schedule for two minutes, at most about 20 rounds, before it slows.
+- **No return deadline** is promised by either document. Round 1 of part 2 said "within 30 seconds"; round 2 dropped it.
+- **The page never says "removed".** `relay_refusing` is shown only for a typed refusal, and its text names no cause.
+- **Reinvite after removal works through §7.2.** Part 2 matches a removal on label and issue time. The host's next invite has a new label, so the old entry never matches it.
+- **Session counts.** A reconnecting page can briefly have two sessions at the relay, the old one not yet timed out and the new one. Part 2's per-label counts should expect that.
+- **Order of release.** Part 2's relay restarts drop every call once each. Its own gate already requires slice 1 to be live first.
 
 ## 9. Tests
 
