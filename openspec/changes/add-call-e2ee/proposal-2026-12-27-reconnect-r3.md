@@ -133,14 +133,14 @@ join(): pending for good; Reconnect returns that same pending promise; dials: 1;
 
 ## 3. Preconditions
 
-State as of `origin/main` `19f409e9` (2026-12-26). S1 is a pure module and needs no code precondition; each item below gates the commit named. All are fixes outside the opt-in control.
+State as of `origin/main` `e99a25f4` (2026-12-26), brought up to date with commit S2; the table as first written described `19f409e9`. S1 is a pure module and needs no code precondition; each item below gates the commit named. All are fixes outside the opt-in control.
 
 | Item | State | Needed before | Gate |
 |---|---|---|---|
-| `mjolnir-a8tt`: a retry owed by an ended instance no longer silences the reader | **Landed** (`0e24a286`), bead closed | S2 | Its use through `offline()` is untested; B2 (§6) covers it in S2. |
-| `mjolnir-rurh.9.2.8` (reported as `mjolnir-hfnd`): unreachable epochs use up the 256 consuming generations | **Open**, no fix on `main`; P2a red | S2 | Below. |
-| `mjolnir-3yr3`: an error on the probe's first manifest group stranded the accepted session (`reviews/2026-12-27-subscription-followups-review.md`, second P1) | **Fix landed** (`2bfffb91`); bead still open | S2 | Its own test in `C/session-close.pinned.test.ts`; nothing further here. |
-| `mjolnir-hqdn`: Reconnect is inert after a failed first join | **Open**, not on `main`: `C/call/session.ts:390` still returns the pending join. Another agent is landing it | S8 | A real page click after the first failed dial: an immediate retry in manual mode; in automatic mode exactly one retry at the earliest permitted time, with the timer racing. The old core's refusal tests are never run as automatic-mode expectations. |
+| `mjolnir-a8tt`: a retry owed by an ended instance no longer silences the reader | **Landed** (`0e24a286`), bead closed | S2 | Its use through `offline()`: B2, in `C/offline.pinned.test.ts`, with S2. |
+| `mjolnir-rurh.9.2.8` (reported as `mjolnir-hfnd`): unreachable epochs use up the 256 consuming generations | **Landed** (`06cde8d1`), bead closed; reviewed (`reviews/2026-12-27-reader-capacity-fix-review.md`: accept with changes). The review's follow-ups in the bridge landed: `347a3970` (`mjolnir-wk4s`), `d1e3ef2d` (`mjolnir-3a38`), `5a4f2d54` (`mjolnir-lp2s`), all closed, and `8515e843` (`mjolnir-zyuz`, the bridge's side; the page's display of exhaustion is open) | S2 | Below; P2a green. The gate is K1–K13 in `C/probe-capacity.pinned.test.ts` and the changed W1. |
+| `mjolnir-3yr3`: an error on the probe's first manifest group stranded the accepted session (`reviews/2026-12-27-subscription-followups-review.md`, second P1) | **Landed** (`2bfffb91`), bead closed | S2 | Its own test in `C/session-close.pinned.test.ts`; nothing further here. |
+| `mjolnir-hqdn`: Reconnect is inert after a failed first join | **Fix landed** (`8dfc3176`; browser checks `c8703fa8`). The bead is still open: by its notes the fix is not reviewed, built or deployed, and its children `mjolnir-hqdn.1` (a fix on `main`, `a1f9b967`), `.2` and `.3` are open | S8 | A real page click after the first failed dial: an immediate retry in manual mode; in automatic mode exactly one retry at the earliest permitted time, with the timer racing. The old core's refusal tests are never run as automatic-mode expectations. |
 
 **The capacity gate, expanded [RV F3].** Property: nothing is bound or counted for an epoch until the connector returns a remote; a binding may be reclaimed only when no open could have spent anything and late work is fenced; a generation that opened a remote is never reclaimed above the mark; budgets, backoff, bars, the accepted generation and marks are unchanged; nothing is reset by a reconnect; the limit is a distinct reader fact. Tests, landing with the fix and before S2:
 
@@ -527,3 +527,52 @@ Added with commit S1 (`C/call/pacing.ts`), and revised on 2026-12-26 after its r
 **Tests.** `C/call/pacing.test.ts` holds a directed test for each finding and each amendment; `C/call/pacing.mutants.test.mjs` names, for each, the change to the module under which it fails, the reviewer's three surviving changes among them. In `C/call/pacing.random.test.ts` the oracle no longer keeps the module's two fields for the count and the pending retry. It logs what happened in the outage and reads both off the log by P3 and P5, finds the earliest start by evaluating the table at each of its breakpoints, in every state, and keeps the budget as the time the bucket is full again. Half the clock moves are followed by no read of the view, so any call can be the first after a sleep. Two properties are asserted without the oracle's bookkeeping: a loss before 30 s raises the module's count by one, and a request pending on a connection has a wake by the first instant it could start.
 
 **Not in S1.** T15's "sources released, choices kept" and "neither acquires a device" need the session and land with S7, on the interface above. `C/scripts/check-page.py` hashes every non-test file under `C/call/`, so each commit to the module moves `sources_sha256` although nothing imports it yet. No artifact was built.
+
+## S2 implementation notes
+
+Added with commit S2 (`DecryptBridge.offline()` in `C/bridge.ts`; tests in `C/offline.pinned.test.ts` and K6 of `C/probe-capacity.pinned.test.ts`). Nothing above is changed except the table of §3. Nothing calls `offline()` yet, and a reader on which it is never called behaves as before: the suites that existed pass unchanged, K6 apart. S2 depends on no later commit.
+
+**The operation as built.** `offline(): void`. When it returns, in this order:
+
+1. C1 has been told, in three calls and no more: `probeEnded` for the live probe if there is one, `endInstance` for the accepted instance if there is one, then `reconcile([])`. Handles first, while they are live; the empty set last, so the cut probe's epoch has its backoff before it becomes unavailable.
+2. The bridge holds no probe, no session, no outstanding connector call and no timer: the probe's deadline, every retry timer of the session and the 250 ms kick are cleared.
+3. Then, and only then, code that is not the bridge's runs: the probe's reader and the session's reader are closed, the connector's signal is aborted, and two existing reports are made, `probe_ended` then `instance_ended`, each at most once. There is no new report kind and no `probe_timeout`.
+
+A second call before the next `reconcile` does nothing: no policy call, no report, no timer. A call on a closed bridge does nothing.
+
+**What stays.** The accepted epoch's state with its mirrors and manifest gate; C1's marks, bars, backoffs, probe window and track budgets, with any retry still owed; the consuming generation of every reached epoch, the cut probe's included; the run of capacity refusals (`capacity`, `mjolnir-zyuz`). The epoch accepted before is accepted again under the generation it had, into the mirror a player already holds, above the marks it had.
+
+**Readings taken where the text left a choice.**
+
+1. **"A reconcile queued before it does nothing after it."** Read as the work a reconcile had queued: the probe it started and that probe's connector invocation, which runs in a later microtask. `offline()` in the same step ends the probe and the connector is never called. It is not read as "a `reconcile` call made later by a stale caller is ignored": the bridge cannot tell the old connection's feed from the new one's, and any `reconcile` it accepts brings it back. **Fencing the old feed before `offline()` is S3's and S6's** (§4.3, §4.4).
+2. **The invocation is fenced by the slot, not by the signal.** The capacity review asked for "skip an aborted queued invocation". A probe whose deadline fires in the step that started it has an aborted signal too, and `C/c2-review.pinned.test.ts` W3 requires the connector to be called then, which is what keeps one call outstanding at a time. So the queued invocation is skipped exactly when `offline()` has detached the call. Without `offline()` nothing changes.
+3. **The completion is fenced by the same fact.** A detached call that settles later frees no slot and asks for no probe, during the outage and beside its replacement alike. A remote it returns is closed, once.
+4. **Detached calls are not counted.** `load.connecting` is the call that holds the slot, 0 or 1. Each `offline()` detaches at most one call, so a connector that never settles leaves one pending promise per loss, each holding nothing of the reader's. The bound "at most one outstanding connector call" becomes "at most one that the reader waits for".
+5. **Only `reconcile` resumes.** `announce` and `withdraw` while offline are passed to C1 and recorded; nothing is probed and no timer is set. A `reconcile` that C1 refuses (it throws on a malformed set) leaves the reader offline. F2 already makes the full set the only input, so S3 should call nothing else.
+6. **No tick while offline.** C1's clock does not move during the outage, so C1 forgets no candidate then; an epoch listed again by the next `reconcile` has the backoff it had. An epoch that is not listed again is forgotten at the next tick, as after any withdrawal.
+7. **A deadline already past.** If the probe's 1.5 s had run out and its timer had not yet been dispatched, C1 applies the timeout itself and answers `probeEnded` with false. The charge is the same and the report is still `probe_ended`.
+
+**Costs, beyond the one §4.7 states.**
+
+- The cut probe costs its epoch the timeout backoff (3 s, doubling to 60 s) and had already cost one of the twelve probes of the minute. Never a bar.
+- **`endInstance` has C1's rapid-close rule** (`C/reader-policy.ts`, `rapidCloseMs`): an instance that ends within 10 s of its acceptance is a rapid close; the first allows an immediate return, each further consecutive one holds the mark epoch 3 s, doubling to 60 s. Two losses inside 10 s of acceptance therefore delay the reader's return to the same epoch by 3 s whatever S1's pacing allows. This is C1's existing rule, reached through `offline()` as it is through any end; an instance that lasted 10 s resets it.
+- A loss during a track's retry wait does not lose the retry and does not charge a second one (B2).
+
+**What `offline()` does not do, for S3 and S6.**
+
+- **It must run in the step that closes the connection.** Closing the transport alone ends the accepted instance through its tracks, and the bridge then probes again on the dead connection, spending probes and backoff. B4's fixture closes the session and calls `offline()` before yielding; the loss step (§4.3) has to do the same for every reader.
+- It does not fence a `reconcile` from the lost connection (reading 1).
+- It does not stop C1 from accepting an authentication-failure report for the cut probe within C1's 60 s late-report window; that is C1's design. The bridge never submits one: every exit of a probe is fenced on the probe being done, as before S2. Not shown by a test across `offline()`.
+- It does not release sources, mirrors or the reader. A greater epoch accepted afterwards replaces the lower one as it always did, and republishes that generation's groups into the mirror from its own numbering (B4, second case); what the publisher may reuse is M1–M6's.
+- Called from inside the bridge's own reports or the connector's abort listener it is safe: tested from the acceptance report, from the abort listener at the handoff, and with `close()` and `reconcile` called back from inside `offline()` itself.
+
+**Tests, by the names of §6 and §7a.** In `C/offline.pinned.test.ts` unless said.
+
+- **B1.** With an accepted session (ended exactly once; twice equals once; ten minutes offline with no policy call, report, timer or connector call; a refused `reconcile`; a path announced meanwhile; then the same epoch under the same generation, mirror and mark). With a live probe that had reached its epoch (ended, not failed; 3 s; no bar; generation kept; no timeout later). With two eligible candidates (zero connector calls, where two withdrawals make one; and a probe started by a `reconcile` in the same step never reaches the connector). A detached call settling during the outage and beside its replacement. A deadline already past when the loss comes (reading 7). Two losses within 10 s of acceptance (the rapid-close cost). Reentrancy, six cases.
+- **B2.** Four separate counters (connector calls, manifest opens, video opens, retries charged). Seven failures: video opens 8 with the loss early and 8 late, manifest opens 9 and 8, one retry charged. Six failures: the eighth open and no charge. A repeated loss during the wait. A greater epoch after the loss. Opens are never asserted equal to charges.
+- **B3.** The handles C1 issued before `offline()`, submitted after it and again after the epoch is accepted anew: all refused, the policy unchanged, its clock included.
+- **B4, on the pinned Lite pair, partly.** Same epoch across two real sessions: an equal group number continues, a frame delivered before the loss is not delivered twice, nothing is probed during the outage. Greater epoch: accepted with the old path still listed, the lower epoch delivers nothing afterwards and is not probed. **Not shown across `offline()`: "delayed in-window media is delivered".** On this Lite a new subscription starts at the newest group and an older group is expired once a newer one exists, on one connection as on two, so a group held back across the loss never reaches the bridge and there is nothing for it to refuse or deliver. The clause is shown on one connection by M11 of `C/c4-backfill.pinned.test.ts`. r2's B4 repetitions that r3's row does not name (delayed START, a lost group, more than 30 s quiet, FETCH counts) are not built here; C11 and C12 at S9 are where they belong.
+- **B5** (the capacity gate) is K1–K13 in `C/probe-capacity.pinned.test.ts`, landed before S2. Its case across `offline()` is here: 256 spent epochs above an accepted one, a refusal, a loss and a return; nothing is reset and the refusal run continues.
+- **F3's condition** ("a healthy new input is probed while the old promise is still pending") is K6 as changed, and B1's detached-call case. **W1** is as the capacity fix changed it and passes unchanged.
+
+Each condition fails under a named change to the bridge; the list of 29 and the test that fails under each is in `proposal-2026-12-26-subscription-fix.md` §13.

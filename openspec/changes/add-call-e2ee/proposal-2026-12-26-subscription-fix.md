@@ -768,8 +768,8 @@ After the fix the same probe: 256 misses hold 0 generations, and the healthy pub
 
 - **A remote that is returned and says nothing is a reached epoch.** The reader has subscribed to it with that epoch's generation, and the bridge does not try to prove that no key was used. 256 such epochs with no acceptance above them still fill the cache. That is a refusal by design. The reconnect review accepts this limit (F3).
 - **Nothing above the mark is ever reclaimed.** The bead allowed reclaiming a binding whose reader was cancelled before any open. That is not built: with the binding made in the step that opens the manifest, there is no bound generation without an open.
-- **A full cache is still final for that policy.** Recovery is a new reader on a new join, which the page has to offer explicitly. This change adds no way out and no page text.
-- **A connector call that never settles still blocks every later probe** (§12.5). It no longer costs a generation.
+- **A full cache is still final for that policy.** Recovery is a new reader on a new join, which the page has to offer explicitly. This change adds no way out and no page text. *Corrected 2026-12-26 after the review (`mjolnir-zyuz`): "final" is too strong. A full cache refuses new epochs until one of the held epochs is accepted, which releases everything below it; and a refusal can come one step before such an acceptance. One refusal is therefore not exhaustion. The report now says how long the refusals have lasted (§13.4).*
+- **A connector call that never settles still blocks every later probe** (§12.5). It no longer costs a generation. *Since reconnect S2, until `offline()` (§13.5).*
 
 ### 12.4 Tests
 
@@ -811,8 +811,8 @@ One line has no test: the refusal after the connector answered (`#generation` re
 
 1. **A probe given up before its connector answered holds nothing.** Before, it held a generation. Now the only thing such a probe owns is its record (`#probe`: the policy's subscription, a timer, an abort controller). `offline()` can end it exactly as `close()` and the deadline do: mark it done, abort, clear the timer, close its reader if it has one. Those steps are written twice today (`finish` inside `#startProbe`, and inline in `close()`); S2 will want them as one function.
 2. **A probe given up after the remote was returned keeps its generation.** That is deliberate and `offline()` must not undo it: it must not clear the cache, and nothing may be reset on reconnect. Such entries go when a greater epoch is accepted.
-3. **The outstanding connector call is one field, `#connecting`, written only in `#connect`.** Its completion is already fenced: the handler clears the field only if it still holds that same call, and a remote that arrives after the abort is closed and never reaches the probe (K4 and K7 run those lines). So detaching a stalled call is `this.#connecting = undefined` in `offline()`; the old call settling later then changes nothing.
-4. **Its queued invocation is not fenced.** `#connect` invokes the connector from a microtask without looking at the signal, so a probe given up in the same step still has its connector called once, with an aborted signal. The check belongs on that line, with S2's test B1.
+3. **The outstanding connector call is one field, `#connecting`, written only in `#connect`.** Its completion is already fenced: the handler clears the field only if it still holds that same call, and a remote that arrives after the abort is closed and never reaches the probe (K4 and K7 run those lines). So detaching a stalled call is `this.#connecting = undefined` in `offline()`; the old call settling later then changes nothing. *Wrong, corrected 2026-12-26 (review P1, `mjolnir-wd8o`): the handler cleared the field under that condition and then called `#kick()` unconditionally, so an old call settling during the outage would have probed on a connection that was gone. Detaching alone is not enough; the completion is fenced as a whole (§13.5).*
+4. **Its queued invocation is not fenced.** `#connect` invokes the connector from a microtask without looking at the signal, so a probe given up in the same step still has its connector called once, with an aborted signal. The check belongs on that line, with S2's test B1. *As built (§13.5) the line checks that the call still holds the slot, not the signal: a deadline that fires in the step that started the probe must still call the connector (`c2-review` W3).*
 5. **K6 is the test S2 changes.** It states today's behaviour: a healthy epoch is not tried while an old call is outstanding. After `offline()` it is probed while the old promise is still pending. K6's other assertions stay: nothing is bound for the stuck epoch, before or after.
 6. **A probe cut by a loss is still charged by C1 as a timeout** (r3 §4.7). This change does not alter what C1 charges.
 
@@ -832,3 +832,121 @@ On the Mac of §5 (macOS, `aarch64-apple-darwin`, Bun 1.3.14, Node 26.3.0), 2026
 - Whether the pinned library uses any key for a subscription that receives no frame was not examined; a returned, silent remote is counted as reached without that proof (§12.3).
 - `offline()` and everything in §12.5 that is S2's.
 - The precondition table of `proposal-2026-12-27-reconnect-r3.md` §3 still lists this item as open; that document was not edited here.
+
+## 13. The capacity review's follow-ups, and `offline()` (2026-12-26, beads `mjolnir-wk4s`, `mjolnir-3a38`, `mjolnir-lp2s`, `mjolnir-zyuz`, `mjolnir-wd8o`)
+
+The review of §12 (`reviews/2026-12-27-reader-capacity-fix-review.md`, on `06cde8d1`: accept with changes) left four items in the bridge and one for reconnect step S2. All five are in `cc/bridge.ts`. §13.1 to §13.4 change what a reader does today. §13.5 adds an operation that nothing calls yet.
+
+### 13.1 A connector that answers after the deadline (`mjolnir-wk4s`, `347a3970`)
+
+The probe's deadline is a timer. A connector that returned its remote after 1.5 s but before the timer was dispatched got its epoch bound and counted. Now the bridge reads the clock when the connector returns: at or past the deadline the remote is closed, C1 is ticked so that it applies the timeout, and the probe ends as `probe_timeout` with nothing bound. Test K8, four cases: at 1500 ms, at 1600 ms, the deadline already applied by a tick, and the control at 1499 ms, which is bound.
+
+### 13.2 Three changes the gate did not catch (`mjolnir-3a38`, `d1e3ef2d`)
+
+The reviewer changed the bridge three ways and the gate stayed green. Each now fails a test:
+
+- acceptance clears every pending entry, not only those below the mark: **K9** (a spent epoch above the accepted one keeps its generation through the acceptance);
+- the entry is dropped while the manifest open is pending and restored after: **K5, K9, K10** (the binding is there in the step the manifest track is opened; K5 holds the track open and silent and reads the count then);
+- no backoff when the connector returns no remote, or throws: **K11**, one case each (the epoch is not probed again before 3 s).
+
+K1 now reads three mirrored frames and K5 ends in `probe_timeout`, so that neither passes on a reader that binds late.
+
+### 13.3 `close()` called from inside an acceptance (`mjolnir-lp2s`, `5a4f2d54`)
+
+The handoff from probe to session aborted the connector's signal before the session was installed. A connector whose abort listener called `close()` found no session to end, and the acceptance then went on to install one on a closed bridge: one epoch stayed retained. The same happened with `close()` called from the `accepted` report.
+
+The order is now: the bridge's own state and C1's first, other code last. Giving a probe up is one function in two halves, used by every exit: `#detach` (done, timer cleared, slot free; runs nobody else's code) and `#release` (close the reader, abort the signal). `finish` in the probe and `close()` both go through `#giveUp`, which is the two in order; they were written twice before. At the handoff the probe is detached, the session installed and reported, and only then is the signal aborted; `#accept` stops after its report if the session was ended from inside it. Test K12, two cases (from the abort listener, from the report): nothing retained, no policy call after `close()` returned.
+
+### 13.4 A refusal that is not exhaustion (`mjolnir-zyuz`, the bridge's side, `8515e843`)
+
+§12.3 called a full cache final. It is not: accepting any held epoch releases everything below it, and a refusal can come one step before such an acceptance. So the report now carries the run it belongs to:
+
+- `probe_refused` with `reason: "generation_limit"` gains `since` (the reader's clock at the first refusal of the run), `refusals` (how many in the run) and `sustained` (the run has lasted `BRIDGE_LIMITS.exhaustedAfterMs`, 60 s, the length of C1's bar and window);
+- a new report `capacity_restored { since, refusals }` when an acceptance leaves the cache below its limit, which ends the run;
+- a getter `capacity`: `{ limit, held, refusedSince, refusals, sustained }`, the same facts on demand.
+
+The next probe after an acceptance is started only after the accepted epoch has left the cache, so the room it made is there for it; K13 holds that order. Tests: K3 (a run of refusals read at once, 61 s later and an hour later, with its counts and `sustained`; then a held epoch is accepted, the run is reported as ended and the new epoch is accepted) and K13 (with the cache one short of full, a healthy epoch takes the last place and is accepted; a greater one offered meanwhile is probed after that acceptance and accepted; nothing is refused).
+
+**Not built:** anything on the page. A page should treat `sustained: true`, or `capacity.sustained`, as exhaustion and one refusal as nothing to show. `mjolnir-zyuz` stays open for that.
+
+### 13.5 `offline()` (reconnect r3, commit S2; `mjolnir-wd8o`)
+
+`DecryptBridge.offline(): void`. The connection this reader read from is gone; the reader is kept for the next. The contract, the readings taken where r3 left a choice, the costs and the test list are in `proposal-2026-12-27-reconnect-r3.md`, "S2 implementation notes". In short:
+
+- **Synchronous.** When it returns: C1 has heard `probeEnded`, `endInstance` and `reconcile([])`, once each and in that order; the bridge holds no probe, no session, no outstanding connector call and no timer; readers are closed, the connector's signal is aborted, and `probe_ended` and `instance_ended` have been reported, each at most once.
+- **Idempotent.** A second call before the next `reconcile` does nothing at all.
+- **Offline until `reconcile`.** `#kick()` does nothing while offline, so nothing is probed and the 250 ms timer is not set, whoever asks. `reconcile` is the only call that resumes.
+- **Nothing is reset.** Epoch state, mirrors, marks, bars, backoffs, budgets, retries owed, the generations of reached epochs and the refusal run all stay.
+- **The stuck connector call** (the review's P1). `#connecting` is held by identity. `offline()` empties it. The call's queued invocation asks whether it still holds the slot, and is skipped if not. Its completion asks the same before it frees the slot or kicks. That one test replaces both the old conditional clear and the unconditional kick the review found.
+
+K6 changed as §12.5 said it would: with no loss, an outstanding call still blocks other epochs; after `offline()` and a `reconcile` a healthy epoch is accepted while the old promise is pending; nothing is ever bound for the stuck epoch.
+
+Callers that never call `offline()` see no change: `c2-review`, `session-close`, `bridge`, `c2-errors`, `c5-order`, `c5-tamper`, `lite06`, `owned-reader` and `c4-backfill` pass as they were, and in `probe-capacity` only K6 was edited.
+
+### 13.6 Changes to the bridge that the tests reject
+
+One change at a time, each named test in its own process. "Equivalent" means the changed bridge behaves the same.
+
+| Item | Change | Fails |
+|---|---|---|
+| wk4s | no deadline check when the connector returns | K8 at 1500, at 1600, ticked |
+| wk4s | `>` for `>=` | K8 at 1500, ticked |
+| wk4s | the late remote is not closed | K8, all three |
+| wk4s | the check 1 ms early | K8 control |
+| wk4s | no tick before the timeout is reported | **none: equivalent** (the kick that follows ticks) |
+| 3a38 | acceptance clears every pending entry | K9 |
+| 3a38 | the entry is dropped while the manifest open is pending | K5, K9, K10 |
+| 3a38 | no backoff when the connector returns no remote | K11 (none) |
+| 3a38 | no backoff when the connector throws | K11 (throws) |
+| lp2s | the signal is aborted before the session is installed | K12 (abort listener) |
+| lp2s | no check after the `accepted` report | K12 (report) |
+| lp2s | `close()` does not give the probe up | K7, `session-close` |
+| lp2s | a probe given up keeps its reader open | K5 |
+| zyuz | the next probe starts before the accepted epoch leaves the cache | K13 |
+| zyuz | a run never ends; always sustained; never sustained; a new run per refusal; the end not reported; the getter never sustained | K3, each |
+| S2 | no idempotence guard | B1 accepted |
+| S2 | the kick runs while offline | B1 accepted, from the acceptance |
+| S2 | the pending kick timer is not cleared | B1 accepted, live probe, detached |
+| S2 | the outstanding call is not detached | B1 two candidates, detached, inside; K6 |
+| S2 | the queued invocation is not fenced | B1 two candidates |
+| S2 | the completion is not fenced; a detached completion still kicks; still frees the slot | B1 detached, each |
+| S2 | C1 is not told the probe ended | B1 live probe, two candidates, inside; B3 |
+| S2 | C1 is not told the instance ended | B1 accepted and three more; B5 across offline; B2; B3; B4 |
+| S2 | the candidates are not emptied | B1 accepted, live probe, inside |
+| S2 | the probe is not detached; keeps its timer | B1 live probe, detached, inside and more |
+| S2 | the session slot is kept | B1 accepted and two more; B5 across offline; B2; B3; B4 |
+| S2 | the probe's reader and call are not released | B1 live probe, inside; B3 |
+| S2 | the session is not torn down | B1 accepted, inside; B5 across offline |
+| S2 | `probe_ended` not reported; `instance_ended` not reported | B1, several; B2; B4 |
+| S2 | `reconcile` does not end offline | every S2 test, and K6 |
+| S2 | offline is ended before C1 accepts the set | B1 accepted (the refused `reconcile`) |
+| S2 | `offline()` forgets the generations | B1 live probe; B5 across offline |
+| S2 | `offline()` releases the epoch state | B1 accepted, from the acceptance; B5 across offline; B2; B3; B4 |
+| S2 | the cut probe is charged as an authentication failure | B1 live probe, two candidates, inside |
+| S2 | `offline()` ends the refusal run | B5 across offline |
+| S2 | the probe is released before C1 and the bridge are changed | B1 inside |
+| S2 | the reports come before C1 and the bridge are changed | B1 inside |
+| S2 | a detached call's late remote is not closed | B1 detached |
+| S2 | a refusal run ends on any acceptance | B5 across offline |
+| S2 | `offline()` kicks when it is done | six of the B1 tests |
+
+The 29 S2 changes were run against the 26 tests the file had then and K6. Two tests were added afterwards (a deadline already past; two losses within 10 s); no change to the bridge was made for them and none of the 29 was rerun against them.
+
+### 13.7 What was checked
+
+On the Mac of §5 (macOS, `aarch64-apple-darwin`, Bun 1.3.14, Node 26.3.0), 2026-12-26 local time. Commits on `main`: `347a3970` (§13.1), `d1e3ef2d` (§13.2), `5a4f2d54` (§13.3), `8515e843` (§13.4); `82f10a61` (the probe fixtures move to `cc/support/probe-support.ts`, no test changed) and `3db7af57` (§13.5).
+
+- **Each fix against the bridge before it.** K8: three of four fail on the bridge before `347a3970`, the control passes. K12: both fail on the bridge before `5a4f2d54`. The tests of §13.2 were written to fail under the reviewer's three changes, not against an earlier commit.
+- **§13.6**, as stated there: every change fails a named test except the one marked equivalent; the bridge was restored byte for byte after each run.
+- **Counts.** `cc/probe-capacity.pinned.test.ts` 18 (was 7). `cc/offline.pinned.test.ts` 28, new. The other reader suites unchanged in number and content: `c2-review` 20, `session-close` 18, `bridge` 10, `owned-reader` 15, `c4-backfill` 69, `lite06` 4, `c2-errors` 8, `c5-order` 16, `c5-tamper` 5.
+- **Repeats** on the bridge of `3db7af57`, ten fresh runs of each file, one file per run: `offline` 10 of 10 (at 26 tests, and again 10 of 10 at 28), `probe-capacity` 10 of 10, `c2-review` 10 of 10, `session-close` 10 of 10, `owned-reader` 10 of 10, `bridge` 10 of 10, `c4-backfill` 10 of 10, `lite06` 10 of 10. No failure in 90 runs. Another agent's test run was using the machine during part of this.
+- **The package's runner** (`cc/scripts/test.sh`). On the tree of `8515e843` before its rebase: `ALL OK`, bun 597 of 597 in 23 files, node 462 of 462 in 14 files. On `3db7af57` with only these two documents changed on top: `ALL OK`, bun 677 of 677 in 24 files, node 539 of 539 in 14 files, runner-self 11, events 11, R1 harness 47, lifecycle 4, runner probes 19, page policy 2, header policy 2, probes 27, lowered-budget 5, vectors 7, strict TypeScript rc 0, page-build 1 run and 15 skipped for want of an artifact. Not run for want of inputs: page-parsers, watch-pinned, artifact-stage, artifact-acceptance, pinned-deps-mutants. The counts rose between the two runs mostly through other agents' changes to the page and session suites.
+
+**Not checked.**
+
+- Nothing was run in a browser, through the relay or against production, and no artifact was built. `cc/bridge.ts` is a page source, so `sources_sha256` moved with each of these commits.
+- Nothing calls `offline()`. The loss step, the feed's fence and the page are S3, S6 and S8.
+- B4's clause "delayed in-window media is delivered" is not shown across `offline()`, and r2's other B4 repetitions are not built (the S2 notes say why).
+- A late authentication-failure report for a probe that `offline()` cut is fenced in the bridge by the check every probe exit already had; no test drives one across `offline()`.
+- The two tests added after the run of §13.6 were not run against its 29 changes.
+- The page shows nothing for `probe_refused.sustained`, `capacity_restored` or `capacity` (`mjolnir-zyuz`, open).
