@@ -162,6 +162,8 @@ export class OwnedTrack {
   #closed = false;
   #started = false;
   #known = false;
+  #newest: bigint | undefined;
+  #backlog: bigint | undefined;
   #floor = 0n;
   #cap: number;
   #room: Promise<void> | undefined;
@@ -198,12 +200,34 @@ export class OwnedTrack {
    * ends first resolves too, so check `closed` and `started` afterwards.
    */
   async arrived(): Promise<void> {
-    if ((await this.#raw.largest()) !== undefined) this.#known = true;
+    const first = await this.#raw.largest();
+    if (first === undefined) return;
+    this.#known = true;
+    this.#newest = first.group;
+    // Until START is processed, keep the newest key the pinned subscriber knows (see `backlog`).
+    // One call stays pending after that; it ends with the next newer group or with the track.
+    void (async () => {
+      while (!this.#started && !this.#closed) {
+        const next = await this.#raw.largest();
+        if (next === undefined || this.#started) return;
+        this.#newest = next.group;
+      }
+    })().catch(() => {});
   }
 
   /** True once `arrived()` has seen a group of this track. Read-only; nothing is read for it. */
   get known(): boolean {
     return this.#known;
+  }
+
+  /**
+   * The newest group key the pinned subscriber knew when SUBSCRIBE_START was processed, if
+   * `arrived()` was called and had seen one by then; undefined otherwise, and before START. A
+   * group at or below it may have been at the reader for as long as the subscription waited for
+   * START. The key is unauthenticated: use it to date an event, never to decide what is read.
+   */
+  get backlog(): bigint | undefined {
+    return this.#backlog;
   }
 
   /**
@@ -251,6 +275,7 @@ export class OwnedTrack {
         }
         if (this.#closed) throw new ReadRefused("cancelled");
         this.#started = true;
+        this.#backlog = this.#newest;
       }
       let p: ProtectedGroup | undefined;
       try {

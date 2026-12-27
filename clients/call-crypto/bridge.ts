@@ -102,13 +102,21 @@ export const BRIDGE_LIMITS = Object.freeze({
    */
   startWaitMaxMs: LIMITS.windowMs,
   /**
-   * Loss rule: a group above the mark whose stream failed, with no frame at or above it delivered
-   * this long after the group was taken, has its subscription replaced (uncharged). It must stay
-   * below 30 s for the reason given at `quietFloorMs`: after that the pinned reader asks a fill
-   * for every key between the mark and the lost group, and no read floor can pass that gap,
-   * because nothing authenticated says where the feed stands above the mark.
+   * Loss rule: a group above the mark whose stream failed has its subscription replaced
+   * (uncharged) once this long has passed both since the earliest such group was taken and since
+   * the last frame of the name was delivered, unless a frame at or above the highest such group
+   * was delivered first. It must stay below 30 s for the reason given at `quietFloorMs`: after
+   * that the pinned reader asks a fill for every key between the mark and the lost group, and no
+   * read floor can pass that gap, because nothing authenticated says where the feed stands above
+   * the mark.
    */
   lossWaitMs: 10_000,
+  /**
+   * Loss rule, the limit: this long after a lost group above the mark can first have been at the
+   * reader, the subscription is replaced whatever was delivered below that group since. Twice
+   * `lossWaitMs`, and 10 s short of the 30 s after which the pinned reader asks.
+   */
+  lossMaxMs: 20_000,
 });
 /** The wait for SUBSCRIBE_START of a subscription whose name timed out `timeouts` times in a row. */
 export function startWaitFor(timeouts: number): number {
@@ -557,12 +565,16 @@ type Media = {
   startTimeouts: number;
   /** Policy clock at which the current subscription's wait for START ends, while it is timed. */
   startDue: number | undefined;
+  /** Policy clock at which the current subscription first knew a group of the track, if it does. */
+  knownAt: number | undefined;
   /**
-   * Loss rule: the highest group above the mark whose stream failed on the current subscription,
-   * and the policy clock when the earliest such group was taken. The key is unauthenticated: it
-   * is compared with the mark to drop this record, and never bounds what is read.
+   * Loss rule: the highest group above the mark whose stream failed on the current subscription;
+   * `at`, the policy clock when the earliest such group was taken; `since`, the earliest clock at
+   * which one of them can have been at the reader (for a group that waited behind START, when
+   * the subscription first knew a group). The key is unauthenticated: it is compared with the
+   * mark to drop this record, and never bounds what is read.
    */
-  lost: { group: bigint; at: number } | undefined;
+  lost: { group: bigint; at: number; since: number } | undefined;
   /** The last failure C1 was told of, and what it decided. */
   failure: { error: string; action: string; at: number } | undefined;
   /** Policy clock of the clocked retry C1 set, while one is scheduled. */
@@ -1134,7 +1146,7 @@ export class DecryptBridge {
   #media(handle: TrackHandle): Media {
     return {
       handle, track: undefined, parked: false, delivered: this.#now(), any: false,
-      startTimeouts: 0, startDue: undefined, lost: undefined, failure: undefined, retryAt: undefined,
+      startTimeouts: 0, startDue: undefined, knownAt: undefined, lost: undefined, failure: undefined, retryAt: undefined,
     };
   }
 
@@ -1268,8 +1280,9 @@ export class DecryptBridge {
     m.track = track;
     m.retryAt = undefined;
     m.startDue = undefined;
-    // A lost group is a fact about the subscription that saw it.
+    // A lost group is a fact about the subscription that saw it, and so is what it knows.
     m.lost = undefined;
+    m.knownAt = undefined;
     const current = () => !session.ended && h.current && m.track === track && !track.closed;
     // A resubscription keeps the mark: C1 refuses every group below its window, so none is read.
     const mark = h.mark;
@@ -1291,6 +1304,7 @@ export class DecryptBridge {
     // wait for a first group.
     this.#tasks.spawn(
       track.arrived().then(() => {
+        if (current() && track.known) m.knownAt = this.#now();
         if (!current() || track.started) return;
         const wait = startWaitFor(m.startTimeouts);
         m.startDue = this.#now() + wait;
@@ -1347,9 +1361,14 @@ export class DecryptBridge {
    * Checked at three moments: by this subscription's timer; when a group of the track is taken,
    * before the next receive; and when a manifest group is taken (`#readManifest`). The last two
    * need no timer of this page. The pinned reader asks a fill on a receive, or when its own timer
-   * fires 30 s after a gap opened, so a check that runs within 20 s of falling due is in time. A
-   * page on which no timer fires and no group of the track or of the manifest arrives for that
-   * long applies neither rule, and the pinned reader then walks what the rule would have closed.
+   * fires 30 s after a gap opened, so a check of the quiet rule, or of the loss rule with nothing
+   * delivered since the loss, that runs within 20 s of falling due is in time; a loss rule that
+   * waited on a delivery, or fell due at `lossMaxMs`, has 10 s. A page on which no timer fires and
+   * no group of the track or of the manifest arrives for that long applies neither rule, and the
+   * pinned reader then walks what the rule would have closed. A group lost behind a
+   * SUBSCRIBE_START that took 30 s or more is the case no check here is in time for: the pinned
+   * reader asks on the receive that hands that group over, before its failure is known, and the
+   * replacement withdraws what was asked (one or two requests in the pinned tests).
    *
    * Quiet rule (`BRIDGE_LIMITS.quietFloorMs`): once no frame of the name was delivered for that
    * long, raise the read floor to the mark's group. Only authenticated state and the policy
@@ -1357,14 +1376,27 @@ export class DecryptBridge {
    * the reader after the rule was applied. A group that arrives after the 10 s and before the
    * next check is still handed over, so this is not a deadline on arrival.
    *
-   * Loss rule (`BRIDGE_LIMITS.lossWaitMs`): `m.lost` is a group above the mark whose stream
-   * failed (`#lostGroup`). If no frame at or above it was delivered that long after it was taken,
-   * replace the subscription: close it and open the name again on the same C1 handle, as a
+   * Loss rule (`BRIDGE_LIMITS.lossWaitMs`, `lossMaxMs`): `m.lost` records the groups above the
+   * mark whose stream failed (`#lostGroup`). A frame delivered at or above the highest of them
+   * drops the record. Otherwise the subscription is replaced at the earlier of two times:
+   * `lossWaitMs` after the earliest of them was taken or after the last frame of the name was
+   * delivered, whichever is later; and `lossMaxMs` after the earliest of them can first have been
+   * at the reader. The first is put off by a delivery below the loss, so a track that still plays
+   * is not interrupted within `lossWaitMs` of a frame; the second is not, because the pinned
+   * reader dates the gap below a lost group from that group's arrival and asks it 30 s later
+   * whatever was delivered below it. A second loss does not restart either wait. For a group that
+   * waited behind SUBSCRIBE_START the second time may already be past when its failure is
+   * reported, and the replacement is then immediate.
+   *
+   * To replace is to close the subscription and open the name again on the same C1 handle, as a
    * re-listing does, with no failure charged. A read floor cannot close the gap between the mark
-   * and that group without trusting the group's unauthenticated key; closing the subscription
-   * withdraws every fill it asked, and the replacement is offered the publisher's cached groups
-   * again, the lost one included if it is still cached. At most one replacement per `lossWaitMs`
-   * per name, since the replacement must take a group and wait again.
+   * and a lost group without trusting that group's unauthenticated key; closing the subscription
+   * withdraws every fill it asked. It also cancels every group of the name still being read, a
+   * whole one above the loss included. The replacement is offered the publisher's cached groups
+   * again: a cancelled group plays if the publisher still has it, and the lost one is refused,
+   * since its mirror group was ended when it failed. At most one replacement per `lossWaitMs` per
+   * name while groups are taken after START, since the replacement must take a group and wait
+   * again.
    */
   #rules(session: Session, name: string, m: Media, track: OwnedTrack): number {
     if (session.ended || m.track !== track || track.closed) return BRIDGE_LIMITS.quietFloorMs;
@@ -1376,7 +1408,7 @@ export class DecryptBridge {
     const lost = m.lost;
     if (lost && mark && mark.group >= lost.group) m.lost = undefined;
     else if (lost) {
-      const due = lost.at + BRIDGE_LIMITS.lossWaitMs - now;
+      const due = Math.min(Math.max(lost.at, m.delivered) + BRIDGE_LIMITS.lossWaitMs, lost.since + BRIDGE_LIMITS.lossMaxMs) - now;
       if (due > 0) left = Math.min(left, due);
       else if (m.handle.current && !m.parked) {
         m.lost = undefined;
@@ -1401,8 +1433,16 @@ export class DecryptBridge {
     if (!m || m.track !== track) return;
     const mark = m.handle.mark;
     if (mark && mark.group >= key) return;
+    // A group that was known before START was processed may have been at the reader since the
+    // subscription first knew a group. The pinned reader dates the gap below it from then.
+    const backlog = track.backlog;
+    const since = backlog !== undefined && key <= backlog && m.knownAt !== undefined ? Math.min(m.knownAt, taken) : taken;
     const lost = m.lost;
-    m.lost = { group: lost && lost.group > key ? lost.group : key, at: lost ? Math.min(lost.at, taken) : taken };
+    m.lost = {
+      group: lost && lost.group > key ? lost.group : key,
+      at: lost ? Math.min(lost.at, taken) : taken,
+      since: lost ? Math.min(lost.since, since) : since,
+    };
     // Already due when a group stalled for longer than the wait before it failed.
     this.#rules(session, name, m, track);
   }

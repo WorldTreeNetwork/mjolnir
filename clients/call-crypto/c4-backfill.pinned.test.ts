@@ -1057,6 +1057,188 @@ test("M7 product, timers throttled: the next audio group arrives 15 s after the 
   await s.close(); await p.bridge.retire();
 });
 
+/** Audio every 20 ms up to the returned key, every group delivered, nothing lost yet. */
+async function steadyAudio() {
+  const s = await call();
+  s.write("catalog.json", CATALOG); s.write("video", VIDEO); s.write("audio", AUDIO);
+  const p = await s.publish();
+  await s.join(p.epoch);
+  let key = AUDIO;
+  for (let i = 0; i < AUDIO_GAPS; i++) {
+    s.clock.jump(ms(20));
+    s.write("audio", (key += AUDIO_STEP));
+    await s.reached("audio", key);
+  }
+  s.clock.jump(ms(2));
+  return { s, p, key };
+}
+/** Keeps the frames of group `key` back at the reader until the returned function is called. */
+const hold = (key: bigint) => {
+  let release!: () => void;
+  heldFrames.set(key, new Promise((r) => (release = r)));
+  return release;
+};
+
+const LOSS_MAX = BRIDGE_LIMITS.lossMaxMs;
+const refreshedOnce = (s: World, key: bigint) => assert.deepEqual(s.refreshed("audio"), [{ kind: "track_refreshed", track: "audio", group: key }]);
+/** 71 s after the loss, well past the 30 s after which the pinned reader asks: nothing was. */
+async function noneAsked(s: World, sinceLossMs: number) {
+  s.clock.jump(ms(71_000 - sinceLossMs));
+  await sleep(150);
+  await settle();
+  assert.equal(fetches.length, NONE);
+  assert.equal(sent, NONE, "counted where the reader sends them");
+  assert.deepEqual(s.failures("audio"), [], "a replacement by the loss rule is not a failure");
+  assert.equal(charged(s, "audio"), 0, "and C1's budget is not charged");
+}
+
+test(`M8 product: a group below the lost one is delivered 9.1 s after the loss: the subscription is not replaced 1 s later but ${LOSS_WAIT} ms after that delivery: 0 FETCH`, { timeout: 90_000 }, async () => {
+  const { s, p, key } = await steadyAudio();
+  const low = key + AUDIO_STEP, lost = low + AUDIO_STEP;
+  const release = hold(low);
+  s.write("audio", low);
+  await until(() => headerAt(low), "the lower group's header at the reader");
+  s.lose("audio", lost);
+  await until(() => lostCount(s, lost) === 1, "the group above it lost");
+  s.clock.jump(ms(9_100));
+  await sleep(100);
+  assert.deepEqual(s.refreshed("audio"), []);
+  release();
+  await s.reached("audio", low);
+  // 10.2 s after the loss, 1.1 s after the delivery (review 2026-12-27, P2: replaced here before).
+  s.clock.jump(ms(1_100));
+  await sleep(150);
+  assert.deepEqual(s.refreshed("audio"), [], "not replaced one second after a frame was delivered");
+  s.clock.jump(ms(LOSS_WAIT - 1_100 - 300));
+  await sleep(150);
+  assert.deepEqual(s.refreshed("audio"), [], `nor short of ${LOSS_WAIT} ms after it`);
+  s.clock.jump(ms(600));
+  await until(() => s.refreshed("audio").length === 1, "the audio subscription replaced");
+  refreshedOnce(s, lost);
+  assert.deepEqual(s.mark("audio"), { group: low, index: 0 });
+  await noneAsked(s, 9_100 + LOSS_WAIT + 300);
+  refreshedOnce(s, lost);
+  await s.close(); await p.bridge.retire();
+});
+
+test(`M9 product: frames below a loss keep being delivered, and a second group is lost 9 s after the first: the subscription is replaced ${LOSS_MAX} ms after the first loss whatever was delivered since: 0 FETCH`, { timeout: 90_000 }, async () => {
+  const { s, p, key } = await steadyAudio();
+  const low = [key + AUDIO_STEP, key + 2n * AUDIO_STEP], first = key + 3n * AUDIO_STEP, second = key + 4n * AUDIO_STEP;
+  const release = low.map(hold);
+  for (const k of low) s.write("audio", k);
+  await until(() => low.every(headerAt), "the lower groups' headers at the reader");
+  s.lose("audio", first);
+  await until(() => lostCount(s, first) === 1, "the first group lost");
+  s.clock.jump(ms(9_000));
+  await sleep(100);
+  s.lose("audio", second);
+  await until(() => lostCount(s, second) === 1, "the second group lost");
+  s.clock.jump(ms(500));
+  release[0]!();
+  await s.reached("audio", low[0]!);
+  s.clock.jump(ms(8_500));
+  await sleep(100);
+  assert.deepEqual(s.refreshed("audio"), [], `18 s: the delivery at 9.5 s put the ${LOSS_WAIT} ms off`);
+  release[1]!();
+  await s.reached("audio", low[1]!);
+  s.clock.jump(ms(LOSS_MAX - 18_000 - 200));
+  await sleep(150);
+  assert.deepEqual(s.refreshed("audio"), [], `nothing is replaced short of ${LOSS_MAX} ms`);
+  // A frame was delivered 2 s ago. The pinned reader asks the gaps below the first lost group
+  // 30 s after it arrived, whatever was delivered below it, so the wait is not put off again.
+  s.clock.jump(ms(400));
+  await until(() => s.refreshed("audio").length === 1, `the audio subscription replaced ${LOSS_MAX} ms after the first loss`);
+  refreshedOnce(s, second);
+  await noneAsked(s, LOSS_MAX + 200);
+  refreshedOnce(s, second);
+  assert.deepEqual(s.mark("audio"), { group: low[1]!, index: 0 });
+  await s.close(); await p.bridge.retire();
+});
+
+test(`M10 product: two groups lost 9 s apart, the higher one second, nothing delivered: one replacement, ${LOSS_WAIT} ms after the first loss, naming the higher group: 0 FETCH`, { timeout: 90_000 }, async () => {
+  const { s, p, key } = await steadyAudio();
+  const first = key + TAIL_GAP, second = first + TAIL_GAP;
+  s.lose("audio", first);
+  await until(() => lostCount(s, first) === 1, "the first group lost");
+  s.clock.jump(ms(9_000));
+  await sleep(100);
+  s.lose("audio", second);
+  await until(() => lostCount(s, second) === 1, "the second group lost");
+  s.clock.jump(ms(LOSS_WAIT - 9_000 - 200));
+  await sleep(150);
+  assert.deepEqual(s.refreshed("audio"), [], "nothing is replaced short of the wait");
+  // 1.2 s after the second loss: the wait runs from the earliest loss not yet passed, because the
+  // gap below that one is the first the pinned reader would ask.
+  s.clock.jump(ms(400));
+  await until(() => s.refreshed("audio").length === 1, "the audio subscription replaced, counted from the first loss");
+  refreshedOnce(s, second);
+  await noneAsked(s, LOSS_WAIT + 200);
+  refreshedOnce(s, second);
+  assert.deepEqual(s.mark("audio"), { group: key, index: 0 });
+  await s.close(); await p.bridge.retire();
+});
+
+test(`M11 product: two groups lost, the lower one's failure reported last, then a group between them delivered: the higher loss is still on record and the subscription is replaced ${LOSS_WAIT} ms after that delivery: 0 FETCH`, { timeout: 90_000 }, async () => {
+  const { s, p, key } = await steadyAudio();
+  const lower = key + AUDIO_STEP, between = lower + AUDIO_STEP, higher = between + AUDIO_STEP;
+  let fail!: () => void;
+  stalledGroups.set(lower, new Promise((r) => (fail = r)));
+  s.write("audio", lower);
+  await until(() => headerAt(lower), "the lower group's header at the reader");
+  // The group between them is sent in order and delayed whole in transit, header included.
+  let arrive!: () => void;
+  lateGroups.set(between, new Promise((r) => (arrive = r)));
+  s.write("audio", between);
+  s.lose("audio", higher);
+  await until(() => lostCount(s, higher) === 1, "the higher group lost");
+  s.clock.jump(ms(3_000));
+  await sleep(100);
+  fail();
+  await until(() => lostCount(s, lower) === 1, "the lower group lost, 3 s after the higher one");
+  s.clock.jump(ms(1_000));
+  arrive();
+  await s.reached("audio", between);
+  assert.deepEqual(s.mark("audio"), { group: between, index: 0 }, "the mark is past the lower loss and short of the higher");
+  s.clock.jump(ms(LOSS_WAIT - 200));
+  await sleep(150);
+  assert.deepEqual(s.refreshed("audio"), [], "nothing is replaced short of the wait after the delivery");
+  s.clock.jump(ms(400));
+  await until(() => s.refreshed("audio").length === 1, "the audio subscription replaced for the higher loss");
+  refreshedOnce(s, higher);
+  await noneAsked(s, 4_000 + LOSS_WAIT + 200);
+  refreshedOnce(s, higher);
+  assert.deepEqual(s.mark("audio"), { group: between, index: 0 });
+  await s.close(); await p.bridge.retire();
+});
+
+test("M12 product: a group above the loss is still arriving when the subscription is replaced: it is cancelled with it, sent again to the successor from the publisher's cache, and plays: 0 FETCH", { timeout: 90_000 }, async () => {
+  const { s, p, key } = await steadyAudio();
+  const lost = key + AUDIO_STEP, good = lost + AUDIO_STEP;
+  s.lose("audio", lost);
+  await until(() => lostCount(s, lost) === 1, "the group lost");
+  s.clock.jump(ms(5_000));
+  await sleep(100);
+  const release = hold(good);
+  s.write("audio", good);
+  await until(() => headerAt(good), "the next group's header at the reader");
+  s.clock.jump(ms(LOSS_WAIT - 5_000 - 200));
+  await sleep(150);
+  assert.deepEqual(s.refreshed("audio"), [], "nothing is replaced short of the wait");
+  s.clock.jump(ms(400));
+  await until(() => s.refreshed("audio").length === 1, "the audio subscription replaced with the group above the loss still held");
+  assert.deepEqual(s.mark("audio"), { group: key, index: 0 }, "no frame of it was delivered on the subscription that was closed");
+  await until(() => sentTimes(good) === 2, "the group sent to the successor");
+  release();
+  // The group the bridge closed itself is not ended on the mirror, so the second copy is delivered.
+  // The lost one was ended there when it failed, and its second copy is refused (M4).
+  await s.reached("audio", good);
+  refreshedOnce(s, lost);
+  await noneAsked(s, LOSS_WAIT + 200);
+  refreshedOnce(s, lost);
+  assert.deepEqual(s.mark("audio"), { group: good, index: 0 });
+  await s.close(); await p.bridge.retire();
+});
+
 test("M4 control, known gap (timers throttled and no group of any track): neither rule is applied, and the pinned reader walks above the mark and below it", { timeout: 90_000 }, async () => {
   const { s, p, mark, lost } = await lostTail({ throttled: true });
   s.clock.jump(ms(71_000));
@@ -1583,6 +1765,90 @@ test("T3 product: SUBSCRIBE_START never comes: a subscription fails after 10, 20
   report("T3 product: START withheld for 190 s", { videoFailures: s.failures("video").length, charged: charged(s, "video"), fetches: fetches.length });
   assert.equal(fetches.length, NONE);
   assert.equal(await s.dec.close(), true);
+  await s.close(); await p.bridge.retire();
+});
+
+/** The loss target of the C4 plan (r2): at most two FETCHes for a lost group. */
+const LOSS_CEILING = 2;
+/**
+ * The reviewer's combined case (review 2026-12-27 of the follow-ups, P1): the manifest's START goes
+ * through and every later START is 35 s late, so video's third subscription (opened at 30 s, with
+ * a 40 s wait) is the first to get one, at 65 s. At 32 s video group VIDEO + 20 ms is lost in
+ * transit and no more video is sent. The clock moves in steps of 1001 ms, each with a manifest
+ * refresh that is applied, so every bridge timer fires and a manifest group arrives every second.
+ */
+async function slowStartWithLoss(lost: boolean, steps = 67, above = false) {
+  const s = await call();
+  s.write("catalog.json", CATALOG); s.write("video", VIDEO);
+  const p = await s.publish();
+  beat.clear();
+  const hold = gate();
+  s.dec.announce(`alice/${String(await s.c.path("call"))}/${p.epoch}`);
+  await until(() => beat.size >= 1, "the manifest group reached the reader with its START held");
+  await sleep(40);
+  startDelayMs = 35_000;
+  hold.release();
+  await until(() => s.state("catalog.json")?.phase === "starting" && s.state("video")?.phase === "starting", "both subscriptions timed");
+  const key = VIDEO + 20_000n;
+  const at: Record<number, { sent: number; served: number }> = {};
+  for (let step = 1; step <= steps; step++) {
+    s.clock.jump(ms(1001));
+    const seen = s.applied();
+    p.refresh();
+    await until(() => s.applied() > seen, `manifest refresh ${step} applied`);
+    if (step === 32) {
+      if (lost) s.lose("video", key);
+      else s.write("video", key);
+      await until(() => headerAt(key), "the group's header reached the reader");
+    }
+    if (step === 33 && above) {
+      s.write("video", key + 20_000n);
+      await until(() => headerAt(key + 20_000n), "the next group's header reached the reader");
+    }
+    if (step === 65) await sleep(400);
+    if ((step >= 64 && step <= 67) || step === steps) at[step] = { sent, served: fetches.length };
+  }
+  const video = s.of(p.epoch, "video");
+  return { s, p, key, at, video };
+}
+
+test("T6 product: a group lost while its subscription waits 35 s for SUBSCRIBE_START, timers working and a manifest group every second: the gap below it is not walked when START comes", { timeout: 120_000 }, async () => {
+  const { s, p, key, at, video } = await slowStartWithLoss(true, 140);
+  report("T6 product: START 35 s late, a group lost at 32 s, 140 s", {
+    at, video: tally(video), sentByReader: sent, failures: s.failures("video").map((e) => e.error), ended: s.events.filter((e) => e.kind === "group_ended" && e.track === "video").length,
+    refreshed: s.refreshed("video").length, mark: String(s.mark("video")?.group), state: s.state("video")?.phase, charged: charged(s, "video"),
+  });
+  assert.ok(at[67]!.sent <= LOSS_CEILING && at[67]!.served <= LOSS_CEILING, `at 67 s, where the review counted: ${JSON.stringify(at[67])}`);
+  assert.equal(s.refreshed("video").length, 1, "replaced once, when the lost group was handed over and failed");
+  assert.deepEqual(s.refreshed("video")[0], { kind: "track_refreshed", track: "video", group: key });
+  assert.ok(sent <= LOSS_CEILING, `${sent} FETCHes sent`);
+  assert.ok(fetches.length <= LOSS_CEILING, `${fetches.length} FETCHes served`);
+  await s.close(); await p.bridge.retire();
+});
+
+test("T7 product: the same, and a whole group above the lost one waits behind the same START: it is delivered, and the gap below the lost one is not walked", { timeout: 120_000 }, async () => {
+  const { s, p, key, at, video } = await slowStartWithLoss(true, 140, true);
+  const good = key + 20_000n;
+  report("T7 product: START 35 s late, a group lost at 32 s and a whole one above it at 33 s, 140 s", {
+    at, video: tally(video), sentByReader: sent, failures: s.failures("video").map((e) => e.error), sentTimes: sentTimes(good),
+    refreshed: s.refreshed("video"), mark: String(s.mark("video")?.group), state: s.state("video")?.phase, charged: charged(s, "video"),
+  });
+  assert.ok(sent <= LOSS_CEILING, `${sent} FETCHes sent`);
+  assert.ok(fetches.length <= LOSS_CEILING, `${fetches.length} FETCHes served`);
+  // In the runs recorded the whole group was delivered before the lost one's failure was handled,
+  // so the mark was past the loss and nothing was replaced. Were the failure handled first, the
+  // replacement would be immediate and the successor would be sent the whole group again (M12).
+  assert.ok(s.refreshed("video").length <= 1, `${s.refreshed("video").length} replacements`);
+  assert.deepEqual(s.mark("video"), { group: good, index: 0 }, "the group above the loss was delivered");
+  await s.close(); await p.bridge.retire();
+});
+
+test("T6 control: the same with the group delivered: 0 FETCH, and video plays from START", { timeout: 120_000 }, async () => {
+  const { s, p, key } = await slowStartWithLoss(false);
+  await s.reached("video", key);
+  assert.equal(sent, NONE);
+  assert.equal(fetches.length, NONE);
+  assert.equal(s.refreshed("video").length, 0);
   await s.close(); await p.bridge.retire();
 });
 
