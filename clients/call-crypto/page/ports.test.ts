@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CallSession, type Announcement, type AnnouncementStream, type SessionPorts } from "../call/session.ts";
 import type { Capabilities } from "../call/codec-policy.ts";
+import { DeviceCounts } from "../call/media-state.ts";
 import { hangFactories, PlatformTrack, type BridgeReport, type CredentialLike, type Disposable, type Getter, type HangDeps, type HangTypes, type MediaTrack, type PeerSample, type ReaderStatus, type TrackSource, type TrackStateLike } from "./ports.ts";
 
 type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
@@ -356,6 +357,8 @@ function rig() {
       return d.promise;
     },
     log: (c) => void log.push(`log:${c}`),
+    // Each rig is a page of its own: a request one test leaves unanswered is not another's.
+    devices: new DeviceCounts(),
   };
   const session = new CallSession<number, StubTrack>(
     { label: "me", removedLabels: [], relays: ["https://relay.example.test:443"], token: () => "TOKEN_SENTINEL_1" },

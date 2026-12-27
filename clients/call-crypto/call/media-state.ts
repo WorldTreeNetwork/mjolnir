@@ -223,13 +223,15 @@ export class AudioAvailability {
  *   failed    the choice is on and the attempt failed; the code says how
  */
 export type DevicePhase = "off" | "waiting" | "starting" | "live" | "stopping" | "failed";
+/** The three things a person switches on and off. */
+export type DeviceKind = "camera" | "microphone" | "screen";
 
 export interface DeviceFacts {
   /** The person's choice (CallSession `wants`): the one source of what should be on. */
   want: boolean;
-  /** Requests to the browser for this device that have not been answered. */
+  /** Requests for this device, by any session of this page, that have not been answered. */
   requests: number;
-  /** Tracks of this device the page holds and has not stopped. */
+  /** Tracks of this device that any session of this page holds and has not stopped. */
   held: number;
   code: VideoCode | AudioCode;
 }
@@ -246,6 +248,76 @@ export function devicePhase(f: DeviceFacts): DevicePhase {
   if (!NEUTRAL.has(f.code)) return "failed";
   return busy ? "starting" : "waiting";
 }
+
+/**
+ * Two of the four facts of `devicePhase`, per device: the requests the browser has not answered,
+ * and the tracks that are held and not stopped. They are facts about the page (one document), not
+ * about one call session: a request a session made is still outstanding after that session was
+ * left, and a session started in the same tab meanwhile must not say "off" (review of repair 3, P0,
+ * mjolnir-hqdn.9). So every session of a page counts in the same object, reads the same object, and
+ * is told of every change by whichever session made it.
+ *
+ * It holds these counts and nothing else: no choice, no label, no invite, no key and no track. A
+ * track stays with the session that asked for it, which stops it.
+ */
+export class DeviceCounts {
+  readonly #n: Record<DeviceKind, { requests: number; held: number }> = { camera: { requests: 0, held: 0 }, microphone: { requests: 0, held: 0 }, screen: { requests: 0, held: 0 } };
+  readonly #answers: Record<DeviceKind, (() => void)[]> = { camera: [], microphone: [], screen: [] };
+  readonly #watchers = new Set<(kind: DeviceKind) => void>();
+
+  /** The counts for `kind` now. A copy. */
+  of(kind: DeviceKind): { requests: number; held: number } {
+    return { ...this.#n[kind] };
+  }
+
+  /** The browser is being asked for `kind`. */
+  asked(kind: DeviceKind) {
+    this.#n[kind].requests += 1;
+    this.#tell(kind);
+  }
+
+  /** The browser answered one request. `held`: with a track, held from this same moment. */
+  answered(kind: DeviceKind, held: boolean) {
+    const n = this.#n[kind];
+    n.requests -= 1;
+    if (held) n.held += 1;
+    if (n.requests === 0) for (const go of this.#answers[kind].splice(0)) go();
+    this.#tell(kind);
+  }
+
+  /** One held track of `kind` has been stopped. Called after the stop, never before it. */
+  released(kind: DeviceKind) {
+    this.#n[kind].held -= 1;
+    this.#tell(kind);
+  }
+
+  /**
+   * Settles when no request for `kind` is outstanding. Undefined when none is outstanding now. A
+   * request the browser never answers never settles it.
+   */
+  unanswered(kind: DeviceKind): Promise<void> | undefined {
+    if (this.#n[kind].requests === 0) return undefined;
+    return new Promise((go) => this.#answers[kind].push(go));
+  }
+
+  /** `fn(kind)` after every change of a count of `kind`. Returns a disposer. */
+  watch(fn: (kind: DeviceKind) => void): () => void {
+    this.#watchers.add(fn);
+    return () => void this.#watchers.delete(fn);
+  }
+
+  /** How many are watching: a session that has been left is not one of them. */
+  get watchers(): number {
+    return this.#watchers.size;
+  }
+
+  #tell(kind: DeviceKind) {
+    for (const fn of this.#watchers) fn(kind);
+  }
+}
+
+/** The page's counts: every session that is given no other uses these (tests give their own). */
+export const PAGE_DEVICES = new DeviceCounts();
 
 /** Map a getUserMedia rejection to a kind-scoped failure. */
 export function captureFailure(err: unknown): "permission_denied" | "no_device" | "api_missing" | "unknown" {

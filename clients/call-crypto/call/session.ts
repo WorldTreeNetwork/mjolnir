@@ -51,13 +51,16 @@
 // references and runs every registered release, but an awaited platform promise that is already
 // pending (for example `Credential.path`, an HKDF/HMAC `crypto.subtle` call, `getUserMedia`) cannot
 // be cancelled: its closure, and any credential it captured, stays reachable until that promise
-// settles, after which the continuation's `check()` throws and nothing is allocated. Release
+// settles, after which the continuation's `check()` throws and nothing is allocated. A device
+// request (`getUserMedia`, `getDisplayMedia`) that is pending when the session is left stays counted
+// for the page (media-state.ts `DeviceCounts`): a session started in the same tab meanwhile shows it
+// and waits for its answer before it asks for that device itself (mjolnir-hqdn.9). Release
 // promises started after `leave()` has taken its snapshot (only possible for a late result that
 // adopts into an already closed attempt) run, but are not awaited by `leave()`. Nothing here claims
 // that JavaScript erases CryptoKey material or that garbage collection is immediate.
 import { admissionUrl } from "./relay-config.ts";
 import { Lifetime } from "./lifetime.ts";
-import { AudioAvailability, VideoAvailability, captureFailure, devicePhase, type AudioState, type DevicePhase, type Timers, type VideoFailure, type VideoState } from "./media-state.ts";
+import { AudioAvailability, PAGE_DEVICES, VideoAvailability, captureFailure, devicePhase, type AudioState, type DeviceCounts, type DeviceKind, type DevicePhase, type Timers, type VideoFailure, type VideoState } from "./media-state.ts";
 import type { Capabilities } from "./codec-policy.ts";
 
 export type SessionState =
@@ -186,6 +189,11 @@ export interface SessionPorts<I, Tr extends CaptureTrack = CaptureTrack> {
   audio(track: Tr, at: Attempt): Rendition;
   classify(track: Tr): Promise<"supported" | "unsupported" | "encoder_error" | "inconclusive">;
   log(code: LogCode): void;
+  /**
+   * Where device requests and held tracks are counted. Left out by the page: every session of the
+   * document then counts in `PAGE_DEVICES`, which is the point of it. A test gives its own.
+   */
+  devices?: DeviceCounts;
 }
 
 export interface SessionParams {
@@ -197,7 +205,7 @@ export interface SessionParams {
 }
 
 /** The three things a person switches on and off. */
-export type MediaKind = "camera" | "microphone" | "screen";
+export type MediaKind = DeviceKind;
 
 export interface SessionEvents {
   state(code: SessionState): void;
@@ -273,10 +281,20 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
    * share starts off. Nothing else in this class decides whether a device is acquired.
    */
   #want: Record<MediaKind, boolean> = { camera: true, microphone: true, screen: false };
-  /** Per device: requests to the browser not yet answered, and tracks held and not yet stopped. */
-  #dev: Record<MediaKind, { requests: number; held: number }> = { camera: { requests: 0, held: 0 }, microphone: { requests: 0, held: 0 }, screen: { requests: 0, held: 0 } };
+  /**
+   * Per device: requests to the browser not yet answered, and tracks held and not yet stopped.
+   * Counted for the page, not for this session: an earlier session's are in it (mjolnir-hqdn.9).
+   */
+  readonly #dev: DeviceCounts;
+  /**
+   * Per device: settles when the requests that earlier sessions of this page had outstanding as
+   * this one began have all been answered. Undefined when there were none, and again once they are.
+   */
+  #earlier: Record<MediaKind, Promise<void> | undefined>;
+  /** Per device: requests of this session that are waiting for those before the browser is asked. */
+  #queued: Record<MediaKind, number> = { camera: 0, microphone: 0, screen: 0 };
   /** What was last reported for each device: `devicePhase` of the facts above, the choice and the code. */
-  #phase: Record<MediaKind, DevicePhase> = { camera: "waiting", microphone: "waiting", screen: "off" };
+  #phase: Record<MediaKind, DevicePhase>;
   /** Set as Leave begins, before its fences and before the root closes: see `#sync`. */
   #leaving = false;
   /** Steps in progress: see `#step`. */
@@ -295,6 +313,25 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     this.#camera = { avail: new VideoAvailability(ports.timers, fenced((s) => (ev.video("camera", s), this.#sync("camera")))) };
     this.#screen = { avail: new VideoAvailability(ports.timers, fenced((s) => (ev.video("screen", s), this.#sync("screen")))) };
     this.#audio = new AudioAvailability(fenced((s) => (ev.audio(s), this.#sync("microphone"))));
+    const dev = (this.#dev = ports.devices ?? PAGE_DEVICES);
+    const earlier = (kind: MediaKind) => {
+      const p = dev.unanswered(kind);
+      void p?.then(() => (this.#earlier[kind] = undefined));
+      return p;
+    };
+    this.#earlier = { camera: earlier("camera"), microphone: earlier("microphone"), screen: earlier("screen") };
+    // With nothing outstanding in the page: on and waiting, and no screen share. With a request of
+    // an earlier session outstanding: whatever that makes it, from the first moment.
+    this.#phase = { camera: this.#now("camera"), microphone: this.#now("microphone"), screen: this.#now("screen") };
+    // Told of every change in the page's counts, an earlier session's too, until Leave.
+    this.#root.adopt(dev.watch((kind) => this.#sync(kind)));
+  }
+
+  /** What may be said about `kind` at this moment, from its four facts. */
+  #now(kind: MediaKind): DevicePhase {
+    const code = kind === "microphone" ? this.#audio.state.code : (kind === "camera" ? this.#camera : this.#screen).avail.state.code;
+    const n = this.#dev.of(kind);
+    return devicePhase({ want: this.#want[kind], requests: n.requests + this.#queued[kind], held: n.held, code });
   }
 
   get closed(): boolean {
@@ -329,15 +366,15 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
 
   /**
    * Work out what may be said about `kind` and report it when it changed. Called after every change
-   * of one of its four inputs outside a step (an answer from the browser, a track stopped, a new
-   * availability code), and for every device when a step ends. Nothing else sets a phase.
+   * of one of its four inputs outside a step (a count of the page changed: an answer from the
+   * browser or a track stopped, in this session or an earlier one; a new availability code), and
+   * for every device when a step ends. Nothing else sets a phase.
    */
   #sync(kind: MediaKind) {
     // Leave reports nothing about a device: the page takes its device lines away as Leave starts.
     // Inside a step nothing is reported either: the step reports once, at its end.
     if (this.#leaving || this.#steps > 0) return;
-    const code = kind === "microphone" ? this.#audio.state.code : (kind === "camera" ? this.#camera : this.#screen).avail.state.code;
-    const next = devicePhase({ want: this.#want[kind], ...this.#dev[kind], code });
+    const next = this.#now(kind);
     if (next === this.#phase[kind]) return;
     this.#phase[kind] = next;
     this.#ev.device(kind, next);
@@ -362,31 +399,47 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
 
   /**
    * Ask the browser for a device and give its track to `life`. From the call until the track is
-   * stopped the device counts as requested or held, so it is never shown as off (`DevicePhase`).
+   * stopped the device counts as requested or held, for every session of this page, so it is never
+   * shown as off (`DevicePhase`). The track belongs to `life` alone: no other session is given it.
    * Undefined when the browser refused (`refused` has then run, unless `life` ended meanwhile) and
    * when `life` ended while the browser was answering: that late track is stopped here, at once.
    */
   async #hold(kind: MediaKind, life: Lifetime, refused: (e: unknown) => void): Promise<Tr | undefined> {
-    const d = this.#dev[kind];
+    const d = this.#dev;
+    // A request an earlier session of this page made has not been answered. The browser is not
+    // asked for the same device a second time meanwhile: this request waits for that answer, and
+    // counts as a request from now, so the device reads starting and never off. If `life` ends
+    // while it waits (switched off, or Leave), the browser is not asked at all.
+    const earlier = this.#earlier[kind];
+    if (earlier) {
+      this.#queued[kind] += 1;
+      await earlier;
+      this.#queued[kind] -= 1;
+      if (life.closed) {
+        this.#sync(kind);
+        return undefined;
+      }
+    }
     // Counted before the step of the press that asks has reported: that report says "starting".
-    d.requests += 1;
+    d.asked(kind);
     let track: Tr;
     try {
       track = await this.#ports.acquire(kind);
     } catch (e) {
-      d.requests -= 1;
-      if (!life.closed) refused(e);
-      this.#sync(kind);
+      // Answered and, for a device that is still wanted, failed: one step, one report.
+      this.#step(() => {
+        d.answered(kind, false);
+        if (!life.closed) refused(e);
+      });
       return undefined;
     }
     // Answered and held in one step: there is no moment between the two in which it is neither.
-    d.requests -= 1;
-    d.held += 1;
+    d.answered(kind, true);
     // A track that arrives for a lifetime that has ended is released, and reported, right here.
+    // Stopped first, counted as released after: "off" is never said of a track that is still live.
     const kept = life.adopt(() => {
       track.stop();
-      d.held -= 1;
-      this.#sync(kind);
+      d.released(kind);
     });
     return kept ? track : undefined;
   }

@@ -1,0 +1,232 @@
+[
+ [
+  "counts: a request is not counted",
+  "    this.#n[kind].requests += 1;\n    this.#tell(kind);",
+  "    this.#tell(kind);"
+ ],
+ [
+  "counts: a request is counted and nobody is told",
+  "    this.#n[kind].requests += 1;\n    this.#tell(kind);",
+  "    this.#n[kind].requests += 1;"
+ ],
+ [
+  "counts: an answered request stays outstanding",
+  "    n.requests -= 1;\n    if (held) n.held += 1;",
+  "    if (held) n.held += 1;"
+ ],
+ [
+  "counts: a granted track is not counted as held",
+  "    n.requests -= 1;\n    if (held) n.held += 1;",
+  "    n.requests -= 1;"
+ ],
+ [
+  "counts: a refusal is counted as a held track",
+  "    if (held) n.held += 1;",
+  "    n.held += 1;"
+ ],
+ [
+  "counts: an answer tells nobody",
+  "    if (n.requests === 0) for (const go of this.#answers[kind].splice(0)) go();\n    this.#tell(kind);",
+  "    if (n.requests === 0) for (const go of this.#answers[kind].splice(0)) go();"
+ ],
+ [
+  "counts: the first of two answers ends the wait",
+  "    if (n.requests === 0) for (const go of this.#answers[kind].splice(0)) go();",
+  "    for (const go of this.#answers[kind].splice(0)) go();"
+ ],
+ [
+  "counts: the last answer does not end the wait",
+  "    if (n.requests === 0) for (const go of this.#answers[kind].splice(0)) go();\n",
+  ""
+ ],
+ [
+  "counts: an answer for one device ends the wait for the camera",
+  "    if (n.requests === 0) for (const go of this.#answers[kind].splice(0)) go();",
+  "    if (n.requests === 0) for (const go of this.#answers.camera.splice(0)) go();"
+ ],
+ [
+  "counts: one stopped track clears every held track (review of repair 3)",
+  "    this.#n[kind].held -= 1;",
+  "    this.#n[kind].held = 0;"
+ ],
+ [
+  "counts: a stopped track stays held",
+  "    this.#n[kind].held -= 1;\n    this.#tell(kind);",
+  "    this.#tell(kind);"
+ ],
+ [
+  "counts: a stopped track tells nobody",
+  "    this.#n[kind].held -= 1;\n    this.#tell(kind);",
+  "    this.#n[kind].held -= 1;"
+ ],
+ [
+  "counts: a wait is offered when nothing is outstanding",
+  "    if (this.#n[kind].requests === 0) return undefined;\n",
+  ""
+ ],
+ [
+  "counts: no wait is offered when a request is outstanding",
+  "    if (this.#n[kind].requests === 0) return undefined;",
+  "    if (this.#n[kind].requests >= 0) return undefined;"
+ ],
+ [
+  "counts: a held track counts as an outstanding request",
+  "    if (this.#n[kind].requests === 0) return undefined;",
+  "    if (this.#n[kind].requests === 0 && this.#n[kind].held === 0) return undefined;"
+ ],
+ [
+  "counts: the counts handed out are the live record",
+  "    return { ...this.#n[kind] };",
+  "    return this.#n[kind];"
+ ],
+ [
+  "counts: a watcher is not registered",
+  "    this.#watchers.add(fn);\n",
+  ""
+ ],
+ [
+  "counts: a watcher cannot stop watching",
+  "    return () => void this.#watchers.delete(fn);",
+  "    return () => {};"
+ ],
+ [
+  "counts: only the first watcher is told",
+  "    for (const fn of this.#watchers) fn(kind);",
+  "    for (const fn of this.#watchers) return void fn(kind);"
+ ],
+ [
+  "counts: watchers are told of the camera whatever changed",
+  "    for (const fn of this.#watchers) fn(kind);",
+  "    for (const fn of this.#watchers) fn(\"camera\");"
+ ],
+ [
+  "page: each session counts for itself (the fault the review found)",
+  "(this.#dev = ports.devices ?? PAGE_DEVICES);",
+  "(this.#dev = ports.devices ?? new DeviceCounts());"
+ ],
+ [
+  "page: a session ignores the counts it is given",
+  "(this.#dev = ports.devices ?? PAGE_DEVICES);",
+  "(this.#dev = PAGE_DEVICES);"
+ ],
+ [
+  "page: a session is not told of changes in the page's counts",
+  "    this.#root.adopt(dev.watch((kind) => this.#sync(kind)));\n",
+  ""
+ ],
+ [
+  "page: a session that was left goes on watching",
+  "    this.#root.adopt(dev.watch((kind) => this.#sync(kind)));",
+  "    dev.watch((kind) => this.#sync(kind));"
+ ],
+ [
+  "page: a change in the page's counts is taken for the camera's",
+  "    this.#root.adopt(dev.watch((kind) => this.#sync(kind)));",
+  "    this.#root.adopt(dev.watch(() => this.#sync(\"camera\")));"
+ ],
+ [
+  "page: a new session starts from 'on, nothing asked' whatever is outstanding",
+  "    this.#phase = { camera: this.#now(\"camera\"), microphone: this.#now(\"microphone\"), screen: this.#now(\"screen\") };",
+  "    this.#phase = { camera: \"waiting\", microphone: \"waiting\", screen: \"off\" };"
+ ],
+ [
+  "page: a new session's first camera phase is the microphone's",
+  "    this.#phase = { camera: this.#now(\"camera\"),",
+  "    this.#phase = { camera: this.#now(\"microphone\"),"
+ ],
+ [
+  "page: a new session's first screen phase is the camera's",
+  "screen: this.#now(\"screen\") };",
+  "screen: this.#now(\"camera\") };"
+ ],
+ [
+  "page: a request that waits is not part of what is shown",
+  "requests: n.requests + this.#queued[kind], held: n.held, code });",
+  "requests: n.requests, held: n.held, code });"
+ ],
+ [
+  "page: the page's requests are not part of what is shown",
+  "requests: n.requests + this.#queued[kind], held: n.held, code });",
+  "requests: this.#queued[kind], held: n.held, code });"
+ ],
+ [
+  "page: the page's held tracks are not part of what is shown",
+  "requests: n.requests + this.#queued[kind], held: n.held, code });",
+  "requests: n.requests + this.#queued[kind], held: 0, code });"
+ ],
+ [
+  "page: the counts shown are the camera's for every device",
+  "    const n = this.#dev.of(kind);",
+  "    const n = this.#dev.of(\"camera\");"
+ ],
+ [
+  "wait: the browser is asked again while an earlier request is unanswered",
+  "    const earlier = this.#earlier[kind];\n    if (earlier) {",
+  "    const earlier = undefined as Promise<void> | undefined;\n    if (earlier) {"
+ ],
+ [
+  "wait: a new session does not look for earlier requests",
+  "      const p = dev.unanswered(kind);\n",
+  "      const p = undefined as Promise<void> | undefined;\n"
+ ],
+ [
+  "wait: the camera waits for the microphone's earlier request",
+  "    this.#earlier = { camera: earlier(\"camera\"),",
+  "    this.#earlier = { camera: earlier(\"microphone\"),"
+ ],
+ [
+  "wait: the screen share waits for the camera's earlier request",
+  "screen: earlier(\"screen\") };",
+  "screen: earlier(\"camera\") };"
+ ],
+ [
+  "wait: with the earlier answers in, every later press still waits a turn",
+  "      void p?.then(() => (this.#earlier[kind] = undefined));\n",
+  ""
+ ],
+ [
+  "wait: a request that waits is not counted",
+  "      this.#queued[kind] += 1;\n      await earlier;",
+  "      await earlier;"
+ ],
+ [
+  "wait: a request that waited stays counted",
+  "      await earlier;\n      this.#queued[kind] -= 1;",
+  "      await earlier;"
+ ],
+ [
+  "wait: a request that waits does not wait",
+  "      this.#queued[kind] += 1;\n      await earlier;\n      this.#queued[kind] -= 1;",
+  "      this.#queued[kind] += 1;\n      this.#queued[kind] -= 1;"
+ ],
+ [
+  "wait: switched off while waiting, the browser is asked all the same",
+  "      if (life.closed) {\n        this.#sync(kind);\n        return undefined;\n      }\n",
+  ""
+ ],
+ [
+  "wait: a request given up while waiting is not reported",
+  "      if (life.closed) {\n        this.#sync(kind);\n        return undefined;",
+  "      if (life.closed) {\n        return undefined;"
+ ],
+ [
+  "wait: a request that waited is given up even when still wanted",
+  "      this.#queued[kind] -= 1;\n      if (life.closed) {",
+  "      this.#queued[kind] -= 1;\n      if (true) {"
+ ],
+ [
+  "order: release is counted and reported before the track is stopped (review of repair 3)",
+  "      track.stop();\n      d.released(kind);",
+  "      d.released(kind);\n      track.stop();"
+ ],
+ [
+  "order: a refusal is reported in two steps",
+  "      this.#step(() => {\n        d.answered(kind, false);\n        if (!life.closed) refused(e);\n      });",
+  "      d.answered(kind, false);\n      if (!life.closed) refused(e);"
+ ],
+ [
+  "order: a refusal is reported before its request is counted as answered",
+  "        d.answered(kind, false);\n        if (!life.closed) refused(e);\n      });",
+  "        if (!life.closed) refused(e);\n      });\n      d.answered(kind, false);"
+ ]
+]

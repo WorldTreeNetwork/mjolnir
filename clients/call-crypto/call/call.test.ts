@@ -11,7 +11,7 @@ import { OwnerInvites } from "./owner-invites.ts";
 import { admitInvite, contextFor, importSecret, sameCallKey, startOwnerCall, type KeyProbe, type Subtle } from "./credential.ts";
 import { Admission } from "./admission.ts";
 import { admissionUrl, parseRelays, redact } from "./relay-config.ts";
-import { STARTUP_BOUND_MS, AudioAvailability, VideoAvailability, captureFailure, devicePhase, summarize, type AudioCode, type DevicePhase, type Timers, type VideoCode } from "./media-state.ts";
+import { STARTUP_BOUND_MS, AudioAvailability, DeviceCounts, VideoAvailability, captureFailure, devicePhase, summarize, type AudioCode, type DevicePhase, type Timers, type VideoCode } from "./media-state.ts";
 import { CALL_VIDEO_CODEC, capabilities, classifyH264, type HangProbe } from "./codec-policy.ts";
 import { bootstrap, type BootWindow } from "./bootstrap.ts";
 
@@ -757,4 +757,100 @@ test("mjolnir-hqdn.5: switched on and not announced is waiting, starting or fail
   assert.equal(devicePhase({ want: true, requests: 0, held: 0, code: "audio_permission_denied" }), "failed");
   // Whatever else is asked for meanwhile, a reported failure is shown as the failure.
   assert.equal(devicePhase({ want: true, requests: 1, held: 0, code: "video_unavailable" }), "failed");
+});
+
+// ---------- mjolnir-hqdn.9: requests and held tracks are counted for the page ----------
+// Review of repair 3, P0: a session joined in the same tab after Leave said "off" while the first
+// session's requests were outstanding. The counts are an object of the page, shared by its sessions.
+
+const DEVICE_KINDS = ["camera", "microphone", "screen"] as const;
+const counts = (c: DeviceCounts) => DEVICE_KINDS.map((k) => `${c.of(k).requests}/${c.of(k).held}`).join(" ");
+
+test("mjolnir-hqdn.9: each request, answer and stop changes one count of one device, by one", () => {
+  const c = new DeviceCounts();
+  assert.equal(counts(c), "0/0 0/0 0/0");
+  c.asked("camera");
+  c.asked("camera");
+  c.asked("microphone");
+  c.asked("screen");
+  assert.equal(counts(c), "2/0 1/0 1/0");
+  // Granted: no longer a request and a held track, in one change.
+  c.answered("camera", true);
+  assert.equal(counts(c), "1/1 1/0 1/0");
+  // Refused: no longer a request, and nothing held.
+  c.answered("microphone", false);
+  assert.equal(counts(c), "1/1 0/0 1/0");
+  c.answered("camera", true);
+  c.answered("screen", true);
+  assert.equal(counts(c), "0/2 0/0 0/1");
+  // Two tracks of one device held at once (a late grant beside its replacement): stopping one
+  // leaves the other counted (review of repair 3, P2, mjolnir-hqdn.8).
+  c.released("camera");
+  assert.equal(counts(c), "0/1 0/0 0/1");
+  c.released("camera");
+  c.released("screen");
+  assert.equal(counts(c), "0/0 0/0 0/0");
+  // A copy: nobody outside can change a count.
+  c.of("camera").requests = 5;
+  assert.equal(c.of("camera").requests, 0);
+});
+
+test("mjolnir-hqdn.9: everyone watching is told of every change, after it, with the device; not after they stopped watching", () => {
+  const c = new DeviceCounts();
+  const a: string[] = [];
+  const b: string[] = [];
+  const offA = c.watch((k) => void a.push(`${k} ${c.of(k).requests}/${c.of(k).held}`));
+  c.watch((k) => void b.push(`${k} ${c.of(k).requests}/${c.of(k).held}`));
+  assert.equal(c.watchers, 2);
+  c.asked("microphone");
+  c.answered("microphone", true);
+  c.released("microphone");
+  c.asked("screen");
+  c.answered("screen", false);
+  const all = ["microphone 1/0", "microphone 0/1", "microphone 0/0", "screen 1/0", "screen 0/0"];
+  assert.deepEqual(a, all);
+  assert.deepEqual(b, all);
+  offA();
+  assert.equal(c.watchers, 1);
+  c.asked("camera");
+  assert.deepEqual(a, all, "told nothing more");
+  assert.deepEqual(b, [...all, "camera 1/0"]);
+});
+
+test("mjolnir-hqdn.9: 'every request answered' settles with the last answer for that device, whatever the answer, and not before", async () => {
+  const c = new DeviceCounts();
+  assert.equal(c.unanswered("camera"), undefined, "nothing outstanding: nothing to wait for");
+  c.asked("camera");
+  c.asked("camera");
+  c.asked("microphone");
+  const seen: string[] = [];
+  void c.unanswered("camera")!.then(() => seen.push("camera"));
+  void c.unanswered("camera")!.then(() => seen.push("camera again"));
+  void c.unanswered("microphone")!.then(() => seen.push("microphone"));
+  assert.equal(c.unanswered("screen"), undefined, "by device");
+  const turn = () => new Promise<void>((r) => setImmediate(r));
+  c.answered("camera", true);
+  await turn();
+  assert.deepEqual(seen, [], "one of two answered");
+  // Stopping a track is not an answer, and neither is another device's.
+  c.released("camera");
+  await turn();
+  assert.deepEqual(seen, []);
+  c.answered("microphone", false);
+  await turn();
+  assert.deepEqual(seen, ["microphone"]);
+  c.answered("camera", false);
+  await turn();
+  assert.deepEqual(seen, ["microphone", "camera", "camera again"]);
+  assert.equal(c.unanswered("camera"), undefined);
+  // A track that is held is not a request: there is no answer to wait for.
+  c.asked("microphone");
+  c.answered("microphone", true);
+  assert.equal(c.unanswered("microphone"), undefined);
+  // A request that is never answered never settles it: nothing here gives up on the browser.
+  c.asked("screen");
+  let done = false;
+  void c.unanswered("screen")!.then(() => (done = true));
+  for (let i = 0; i < 5; i++) await turn();
+  assert.equal(done, false);
 });

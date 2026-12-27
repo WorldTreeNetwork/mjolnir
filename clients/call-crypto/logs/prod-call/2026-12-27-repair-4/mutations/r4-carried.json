@@ -1,0 +1,57 @@
+[
+ [
+  "repair 3's 'session: a request is not counted', as the code now reads",
+  "    d.asked(kind);\n    let track: Tr;",
+  "    let track: Tr;"
+ ],
+ [
+  "repair 3's 'session: a refused request stays outstanding', as the code now reads",
+  "        d.answered(kind, false);\n        if (!life.closed) refused(e);",
+  "        if (!life.closed) refused(e);"
+ ],
+ [
+  "repair 3's 'session: a late refusal is not reported', as the code now reads (the step reports it)",
+  "      this.#step(() => {\n        d.answered(kind, false);\n        if (!life.closed) refused(e);\n      });",
+  "      this.#steps += 1;\n      d.answered(kind, false);\n      if (!life.closed) refused(e);\n      this.#steps -= 1;"
+ ],
+ [
+  "repair 3's 'session: a refusal after the attempt ended is reported as a failure', as the code now reads",
+  "        d.answered(kind, false);\n        if (!life.closed) refused(e);",
+  "        d.answered(kind, false);\n        refused(e);"
+ ],
+ [
+  "repair 3's 'session: a granted request stays outstanding', as the code now reads",
+  "    d.answered(kind, true);\n",
+  "    d.asked(kind);\n    d.answered(kind, true);\n"
+ ],
+ [
+  "repair 3's 'session: a granted track is not counted as held', as the code now reads",
+  "    d.answered(kind, true);",
+  "    d.answered(kind, false);"
+ ],
+ [
+  "repair 3's 'session: a stopped track stays held', as the code now reads",
+  "      track.stop();\n      d.released(kind);",
+  "      track.stop();"
+ ],
+ [
+  "repair 3's 'session: a late track is not stopped', as the code now reads",
+  "      track.stop();\n      d.released(kind);",
+  "      d.released(kind);"
+ ],
+ [
+  "repair 3's 'session: the phase is worked out from the camera's choice for every device', as the code now reads",
+  "    return devicePhase({ want: this.#want[kind], requests:",
+  "    return devicePhase({ want: this.#want.camera, requests:"
+ ],
+ [
+  "repair 3's 'session: devices start as off', as the code now reads",
+  "    this.#phase = { camera: this.#now(\"camera\"), microphone: this.#now(\"microphone\"), screen: this.#now(\"screen\") };",
+  "    this.#phase = { camera: \"off\", microphone: \"off\", screen: \"off\" };"
+ ],
+ [
+  "repair 3's 'session: the screen share starts as waiting', as the code now reads",
+  "screen: this.#now(\"screen\") };",
+  "screen: \"waiting\" };"
+ ]
+]
