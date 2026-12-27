@@ -788,14 +788,20 @@ for (const name of ["video", MANIFEST] as Name[])
 // for the instance that ended, no second charge; and C1's retry is still there for the next.
 for (const name of ["video", MANIFEST] as Name[])
   test(`B2 ${name} fails a seventh time and the reader is taken offline from that track_failed report: no timer is set for the instance that ended, and the retry C1 owes is taken once, at its time, on the next connection`, { timeout: 30_000 }, async () => {
-    let cut: { timers: number } | undefined;
+    let cut: { timers: number; retryAt: number | undefined; delay: number | undefined; now: number } | undefined;
     const s = await owed(name, 7, (e, w, clock) => {
       if (cut || e.kind !== "track_failed" || e.track !== name || e.action !== "unavailable_retryable") return;
+      // What the report's callback can read before it does anything: the retry's time is in the
+      // reader's state already, and its timer is the last one set.
+      const retryAt = name === "video" ? w.dec.tracks.find((t) => t.name === "video")?.retryAt : w.dec.manifestRetryAt;
+      const delay = clock.delays.at(-1);
       w.dec.offline();
-      cut = { timers: clock.delays.length };
+      cut = { timers: clock.delays.length, retryAt, delay, now: clock.now() };
     });
     try {
       assert.ok(cut, "offline() was called from the report");
+      assert.equal(cut.retryAt, s.retryAt, "the retry's time was recorded before the report was made");
+      assert.equal(cut.delay, s.retryAt - cut.now + 1, "and its timer was set before the report: the callback found it, and offline() cancelled it");
       assert.equal(s.count("instance_ended"), 1);
       assert.deepEqual(s.w.dec.tracks, []);
       const before = s.read();

@@ -164,8 +164,34 @@ const init = (m: TrackMeta): NetTrack.InfoInit => ({
   maxAge: m.maxAgeMs === null ? null : Duration.millis(m.maxAgeMs),
   priority: m.priority,
 });
-const errName = (e: unknown) =>
-  e instanceof Failure ? `Failure:${e.code}` : e instanceof ReadRefused ? `Refused:${e.code}` : String((e as Error)?.message ?? e);
+/**
+ * The name an error is reported under. A thrown value is not the bridge's object: reading it can
+ * run other code (a getter, a `toString`, a proxy), which may call back into the bridge or throw.
+ * So it is read once, before the bridge commits to anything for it, and whoever asked checks
+ * afterwards that the instance is still the live one. A value that cannot be read is "error".
+ */
+const errName = (e: unknown): string => {
+  try {
+    return e instanceof Failure ? `Failure:${e.code}` : e instanceof ReadRefused ? `Refused:${e.code}` : String((e as Error)?.message ?? e);
+  } catch {
+    return "error";
+  }
+};
+/**
+ * Close something the bridge was handed and does not read: a remote the connector returned that
+ * no reader took over, a mirror track. What its `close()` throws is discarded, as a report's
+ * exception is: a release has nobody to tell who could act on it, and the step after it (the
+ * abort of the connector's signal, the next release, the report of the outcome, the freeing of
+ * the connector slot) must happen all the same. Readers, tracks and groups are closed through
+ * owned-reader.ts, whose closes have the same property.
+ */
+const shut = (x: { close(): void } | undefined): void => {
+  try {
+    x?.close();
+  } catch {
+    // discarded: see above
+  }
+};
 const ownCancel = (e: unknown) => e instanceof ReadRefused && (e.code === "cancelled" || e.code === "closed");
 const authFailure = (e: unknown) => e instanceof Failure && (e.code === "authentication" || e.code === "identity");
 /**
@@ -189,6 +215,10 @@ function classifyGroupError(e: unknown): GroupErrorClass {
  * age, so the newer one is known and the gap below is stale with it: not a loss for the loss rule.
  */
 const superseded = (e: unknown) => e instanceof NetErrors.Stream && e.code === StreamCode.TooFarBehind;
+/** A normalized close of the session under a track: the instance is over, not the track. */
+const closedSession = (e: unknown) => e instanceof NetErrors.Session || (e instanceof NetErrors.Stream && e.code === StreamCode.SessionClosed);
+/** Thrown into C1's one pass over a `reconcile` set that a later call overtook. Never leaves the bridge. */
+class Overtaken extends Error {}
 /** The error every protected track and group of a retired generation is aborted with. */
 export class Retired extends Error {
   constructor() {
@@ -698,9 +728,29 @@ const owned = new WeakSet<InstancePolicy>();
  *      still the live one (`#say`, `session.ended`); the kick is last.
  *
  * A report about a session that another call ended in the meantime is not made. A probe's outcome
- * and the end of an instance are always reported, once. What a `report` callback throws is
- * discarded (`#emit`). The calls made at an `await` are made with the state at rest, and each
- * continuation checks that its probe, session or subscription is still the current one.
+ * and the end of an instance are each reported at most once: once, unless a `close()` came first,
+ * after which nothing is reported. What a `report` callback throws is discarded (`#emit`), and so
+ * is what a `close()` or `withdraw()` throws that this class calls to let go of something (`shut`,
+ * and every close in owned-reader.ts): each step of a release is taken whatever the one before
+ * threw. The calls made at an `await` are made with the state at rest. Each continuation checks
+ * that its probe, session or subscription is still the current one before it changes anything
+ * or reports; a loop may still ask a wrapper that was closed meanwhile for one more read, which
+ * the wrapper refuses (`closed`, `cancelled`) without reaching the remote.
+ *
+ * Three more kinds of foreign code, and what is done about each:
+ * - the set given to `reconcile` is read by the caller's iterator: see `reconcile` (`#turn`);
+ * - a thrown value is read once, before the guard that follows it (`errName`);
+ * - the pinned library calls the remote on its own (it closes a raw subscription with the error
+ *   before the read rejects; it calls `track()` and `subscribe()` after a name lookup): a loss
+ *   delivered from there wins over what the read would have said, as any cancellation does, and
+ *   a closed reader forwards neither call (owned-reader.ts).
+ *
+ * What the rule does not cover. The local origin and the credential are taken to be the pinned
+ * library's own objects on an origin no session is attached to, and the timers and the clock to
+ * be plain: none of them calls back into this class from inside a call. `local.route`,
+ * `createTrack`, `createGroup`, the mirror writes and `credential.consume` run in the middle of
+ * a step and are not guarded (a `consume` that closed the bridge would still have its generation
+ * recorded). A caller that passes anything else there is outside what is tested.
  */
 export class DecryptBridge {
   #o: DecryptOptions;
@@ -734,6 +784,11 @@ export class DecryptBridge {
   /** Between `offline()` and the next `reconcile`: nothing is probed and no kick is scheduled. */
   #offline = false;
   #closed = false;
+  /**
+   * Counts what overtakes a `reconcile` whose set is still being read: a loss (`offline()`, also
+   * one that finds the reader offline already), `close()`, and every later `reconcile`.
+   */
+  #turn = 0;
   #tasks = new Tasks();
 
   constructor(o: DecryptOptions) {
@@ -905,10 +960,40 @@ export class DecryptBridge {
    * The complete set of this label's active paths on the current connection (C1 `reconcile`). After
    * `offline()` this is the call that brings the reader back: probing starts again from this set.
    * A call C1 refuses (it throws on a malformed set, before any change) leaves the reader offline.
+   *
+   * The set is the caller's and reading it runs the caller's code (the getter of its iterator, each
+   * `next()`, a `return()`). C1 reads it in one bounded pass and changes nothing until the pass is
+   * over. If that code takes the reader offline, closes it or reconciles it while the set is read,
+   * this call is overtaken: the pass is stopped at the next element, C1 changes nothing for it,
+   * the reader is neither brought online nor asked to probe, and the answer is "incomplete" (this
+   * set was not taken). What the call from inside did stands, whole.
    */
   reconcile(active: Iterable<string>): ReturnType<InstancePolicy["reconcile"]> {
     if (this.#closed) return "incomplete";
-    const r = this.#p.reconcile(active);
+    const turn = ++this.#turn;
+    const overtaken = () => turn !== this.#turn;
+    // Only a set C1 would read is wrapped; anything else is C1's to refuse, in its own words.
+    const iterable = active !== null && typeof active === "object" && typeof (active as Iterable<string>)[Symbol.iterator] === "function";
+    const fenced: Iterable<string> = !iterable
+      ? active
+      : {
+          *[Symbol.iterator]() {
+            // Checked after every step of the caller's iterator and before C1 sees its result, the
+            // last step (the one that says the set is over) included.
+            for (const path of active) {
+              if (overtaken()) throw new Overtaken();
+              yield path;
+            }
+            if (overtaken()) throw new Overtaken();
+          },
+        };
+    let r: ReturnType<InstancePolicy["reconcile"]>;
+    try {
+      r = this.#p.reconcile(fenced);
+    } catch (e) {
+      if (e instanceof Overtaken) return "incomplete";
+      throw e;
+    }
     this.#offline = false;
     this.#kick();
     return r;
@@ -994,6 +1079,8 @@ export class DecryptBridge {
    * connector's code and may call back into this bridge.
    */
   #release(probe: Probe): void {
+    // The reader's close takes every step and never throws (owned-reader.ts), so the abort below
+    // always follows it.
     probe.reader?.close();
     probe.abort.abort();
   }
@@ -1011,7 +1098,7 @@ export class DecryptBridge {
     // may call back: they find the outcome recorded and no probe.
     const finish = (e: BridgeEvent, unopened?: NetBroadcast.Consumer) => {
       const mine = this.#detach(probe);
-      unopened?.close();
+      shut(unopened);
       if (!mine) return;
       this.#release(probe);
       this.#emit(e);
@@ -1047,7 +1134,7 @@ export class DecryptBridge {
       const remote = await this.#connect(epoch, probe.abort.signal);
       // Given up while the connector worked (deadline, close): nothing was bound for the epoch, and
       // whatever the call still yields is closed in `#connect` and never reaches this point.
-      if (gone()) return remote?.close();
+      if (gone()) return shut(remote);
       if (!remote) {
         this.#p.probeEnded(sub, this.#now());
         return finish({ kind: "probe_ended", epoch });
@@ -1104,11 +1191,12 @@ export class DecryptBridge {
         return;
       }
     } catch (e) {
+      // Read from the error before asking whether the probe is still there.
+      const failed = authFailure(e);
       // Given up while the read was pending: the outcome was recorded by whoever gave it up, and
       // an error that arrives now, an authentication failure included, changes nothing in C1.
       if (gone()) return void reader?.close();
       // The outcome first, in C1; `finish` then closes the reader.
-      const failed = authFailure(e);
       if (failed) this.#p.rejectCandidate(sub, this.#now());
       else this.#p.probeEnded(sub, this.#now());
       return finish({ kind: failed ? "probe_failed" : "probe_ended", epoch });
@@ -1134,7 +1222,8 @@ export class DecryptBridge {
     const call = Promise.resolve().then(() => (holds() ? this.#o.connect(epoch, signal) : undefined));
     const tracked: Promise<void> = call.then(
       (remote) => {
-        if (signal.aborted) remote?.close();
+        // A remote that throws from its close must not keep the slot: `tracked` always fulfils.
+        if (signal.aborted) shut(remote);
       },
       () => {},
     );
@@ -1238,11 +1327,16 @@ export class DecryptBridge {
     this.#tasks.spawn(this.#readManifest(session, h, manifest, first));
   }
 
+  /** Let go of one epoch's mirrors and route. Every step is taken whatever another threw. */
   #releaseEpoch(s: EpochState): void {
-    for (const m of s.mirrors.values()) m.out.close();
+    for (const m of s.mirrors.values()) shut(m.out);
     s.mirrors.clear();
     s.meta.clear();
-    s.route?.withdraw();
+    try {
+      s.route?.withdraw();
+    } catch {
+      // as `shut`
+    }
   }
 
   #manifestFrame(session: Session, h: TrackHandle, f: OwnedFrame): void {
@@ -1291,10 +1385,12 @@ export class DecryptBridge {
         await this.#drainManifestGroup(session, h, g);
       }
     } catch (e) {
+      const error = errName(e);
+      const failed = authFailure(e);
       if (session.ended || ownCancel(e) || !h.current) return;
       // Only an authentication/identity failure is a track failure; a transport error on the
       // manifest (publisher retired, relay dropped the broadcast) ends the session.
-      if (authFailure(e)) return this.#trackFailed(session, h, MANIFEST, e);
+      if (failed) return this.#trackFailed(session, h, MANIFEST, e, error, track);
       this.#endSession(session);
     }
   }
@@ -1557,7 +1653,9 @@ export class DecryptBridge {
           maxAgeMs: i.maxAge ? Number(i.maxAge.asMillis()) : null,
           priority: i.priority,
         });
-        if (d && !session.ended) this.#emit(d);
+        // Only for the subscription that is still the name's: one that was replaced while its
+        // info was on the way says nothing about the live one.
+        if (d && current()) this.#emit(d);
       }),
     );
     try {
@@ -1732,15 +1830,18 @@ export class DecryptBridge {
         m?.groups.delete(g.start);
       }
     } catch (e) {
-      if (session.ended || ownCancel(e) || !h.current || track.closed) return;
+      // Read from the error first, all of it, and then ask whether this is still the live read.
+      const error = errName(e);
       const cls = classifyGroupError(e);
+      const transient = superseded(e);
+      if (session.ended || ownCancel(e) || !h.current || track.closed) return;
       // Authentication/identity ends the track at this pin: C1 decides, and a resubscription may
       // continue this same group above the mark, so the mirror group stays open for it.
-      if (cls === "auth") return this.#trackFailed(session, h, name, e);
+      if (cls === "auth") return this.#trackFailed(session, h, name, e, error);
       // Every other error ends this mirror group terminally (held readers wake with the error);
       // nothing is marked for it and no C1 budget is charged.
       const mirror = es.mirrors.get(name);
-      this.#endMirrorGroup(mirror, g.start, e instanceof Error ? e : new Error(String(e)));
+      this.#endMirrorGroup(mirror, g.start, e instanceof Error ? e : new Error(error));
       if (cls === "exhausted") {
         // Permanent for this epoch's generation: stop the subscription, never re-open it.
         es.exhausted.add(name);
@@ -1751,20 +1852,25 @@ export class DecryptBridge {
         if (!session.ended) this.#emit({ kind: "track_exhausted", track: name, group: g.start });
         return;
       }
-      if (!this.#say(session, { kind: "group_ended", track: name, group: g.start, cause: cls, error: errName(e) })) return;
-      if (cls === "transport" && !superseded(e)) this.#lostGroup(session, name, track, g.start, taken);
+      if (!this.#say(session, { kind: "group_ended", track: name, group: g.start, cause: cls, error })) return;
+      if (cls === "transport" && !transient) this.#lostGroup(session, name, track, g.start, taken);
     } finally {
       g.close();
     }
   }
 
-  #trackFailed(session: Session, h: TrackHandle, name: string, e: unknown): void {
+  /**
+   * The subscription of `name` under `h` failed with `e`. `error` is `e`'s name if the caller has
+   * read it already; `subscription` is the failed one where the name's media entry does not hold
+   * it (the manifest has no entry).
+   */
+  #trackFailed(session: Session, h: TrackHandle, name: string, e: unknown, error = errName(e), subscription?: OwnedTrack): void {
+    // Everything that is read from the error is read before this line (`errName`).
+    const sessionClosed = closedSession(e);
     if (session.ended || this.#closed || !h.current) return;
     // A normalized session close is instance recovery, not content-authentication failure.
     // Stream.Internal also has code zero: never classify by number or message alone.
-    if (e instanceof NetErrors.Session || (e instanceof NetErrors.Stream && e.code === StreamCode.SessionClosed)) {
-      return this.#endSession(session);
-    }
+    if (sessionClosed) return this.#endSession(session);
     const action = this.#p.trackFailure(h, this.#now());
     if (action.kind === "ignored") return;
     const m = session.media.get(name);
@@ -1772,14 +1878,16 @@ export class DecryptBridge {
     // subscription gone from the name, and for a clocked retry its time and its timer. A listener
     // that reads `tracks` in its callback sees it, and one that takes the reader offline there
     // finds that timer among the session's and cancels it.
-    const failed = m?.track;
+    const failed = m?.track ?? subscription;
     if (m) {
-      m.failure = { error: errName(e), action: action.kind, at: this.#now() };
+      m.failure = { error, action: action.kind, at: this.#now() };
       m.track = undefined;
     }
     if (action.kind !== "resubscribe") this.#scheduleRetry(session, name, action.retryAt);
+    // The failed subscription is let go of here, the manifest's too: the pin closed its raw
+    // subscription when the frame failed, and this releases the wrapper the reader still counts.
     failed?.close();
-    if (session.ended || !this.#say(session, { kind: "track_failed", track: name, error: errName(e), action: action.kind })) return;
+    if (session.ended || !this.#say(session, { kind: "track_failed", track: name, error, action: action.kind })) return;
     if (action.kind !== "resubscribe") return;
     // The replacement C1 allowed is asked for after the report, and only on a live instance: C1
     // charges it when it issues the handle, and an instance that ended in between leaves the
@@ -1900,7 +2008,8 @@ export class DecryptBridge {
   /**
    * The connection this reader was reading from is gone; the reader itself is kept for the next.
    * Synchronous: when it returns, all of the following has happened. Idempotent: a second call
-   * before the next `reconcile` does nothing at all, and so does a call on a closed bridge.
+   * before the next `reconcile` has returned ends nothing more (it overtakes a `reconcile` whose
+   * set is being read, which then changes nothing), and a call on a closed bridge does nothing.
    *
    * What ends, each once:
    * - every candidate becomes unavailable, in one policy call (`reconcile([])`);
@@ -1925,7 +2034,11 @@ export class DecryptBridge {
    * that was lost, delivered after this, would bring it back online. Fencing that is the caller's.
    */
   offline(): void {
-    if (this.#closed || this.#offline) return;
+    if (this.#closed) return;
+    // A loss overtakes a `reconcile` whose set is being read, also when the reader is offline
+    // already (the usual case: that `reconcile` is the one that would bring it back).
+    this.#turn++;
+    if (this.#offline) return;
     this.#offline = true;
     const now = this.#now();
     this.#timers.clear(this.#wake);
@@ -1960,11 +2073,15 @@ export class DecryptBridge {
     if (!this.#closed) {
       const probe = this.#probe;
       const session = this.#session;
+      // C1 holds neither a probe nor an instance of a closed reader: both handles end here, as in
+      // `offline()`, before anything is closed.
+      if (probe) this.#p.probeEnded(probe.sub, this.#now());
       if (session) this.#p.endInstance(session.sub, this.#now());
       // Everything the bridge holds is let go of here, in the bridge, before anything is closed:
       // the readers, the connector's abort listeners and the mirrors' consumers then find a
       // closed bridge that retains nothing.
       this.#closed = true;
+      this.#turn++;
       this.#timers.clear(this.#wake);
       this.#wake = undefined;
       if (probe) this.#detach(probe);

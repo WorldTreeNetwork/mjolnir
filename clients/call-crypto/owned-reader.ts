@@ -9,6 +9,13 @@
  * one `readFrameIndex()` per `readFrame()`, and `Broadcast.Consumer.subscribe` calling
  * `track(name).subscribe()` synchronously after resolving the physical name.
  *
+ * Order the pin fixes and this adapter does not change: on a frame that fails to open, the pinned
+ * group closes the raw subscription with the error (`@moq/e2ee` group.ts, terminal.ts) before the
+ * read rejects. The raw subscription is the remote's, so the remote's code can run there, ahead of
+ * anything the owner of this reader has seen of the failure. If it ends the reader then (a loss),
+ * the loss wins: the read rejects `cancelled`, and the failure is not reported to the owner. The
+ * adapter does not hold the pin's call back to reverse that order.
+ *
  * Never infers an index from timestamps and never renumbers a resumed group.
  */
 import type { Broadcast as NetBroadcast, Track as NetTrack } from "@moq/net";
@@ -29,6 +36,21 @@ const MAX_INDEX = 0xffffffff;
 export type OwnedFrame = Readonly<{ group: bigint; index: number; timestamp: unknown; plaintext: Uint8Array }>;
 type Slot = { reads: number; index: number | undefined };
 type Opening = { physical: string; raw: NetTrack.Subscriber | undefined; fifo: Slot[] };
+
+/**
+ * Run one step of a release and discard what it throws. Everything a `close()` in this module
+ * lets go of ends in code that is not this module's (the pinned subscriptions, and through them
+ * the remote the connector returned). A release has nobody to report a failure to who could act
+ * on it, and the steps are independent: a step that throws must not leave the ones after it
+ * undone, nor replace the refusal its caller was about to throw.
+ */
+const quiet = (step: () => void): void => {
+  try {
+    step();
+  } catch {
+    // discarded: see above
+  }
+};
 
 const bound = (t: object, k: PropertyKey) => {
   const v = Reflect.get(t, k, t);
@@ -52,11 +74,17 @@ export class ProtectedReader {
       get(t, k) {
         if (k !== "track") return bound(t, k);
         return (name: string) => {
+          // The pin comes here after its name lookup, and to `subscribe` below in the same step.
+          // Both are forwarded to the remote, which is the connector's code, only by a reader
+          // that is still open: one closed during the lookup, or by the remote's own `track()`,
+          // forwards nothing more, and the open under way rejects `closed`.
+          if (self.#closed) throw new ReadRefused("closed");
           const track = t.track(name);
           return new Proxy(track, {
             get(tt, kk) {
               if (kk !== "subscribe") return bound(tt, kk);
               return (s?: NetTrack.Subscription) => {
+                if (self.#closed) throw new ReadRefused("closed");
                 const op = self.#opening;
                 // Only the open in flight may subscribe, once, to exactly its own physical name.
                 if (!op || op.raw || op.physical !== name) throw new ReadRefused("association");
@@ -118,8 +146,8 @@ export class ProtectedReader {
       this.#tracks.add(owned);
       return owned;
     } catch (e) {
-      track?.close();
-      op.raw?.close();
+      quiet(() => track?.close());
+      quiet(() => op.raw?.close());
       throw e;
     } finally {
       this.#opening = undefined;
@@ -138,14 +166,16 @@ export class ProtectedReader {
 
   /**
    * Cancel every owned track and group (pending reads reject `cancelled`), release raw
-   * subscriptions, then the broadcast. An open in flight rejects `closed`. Idempotent.
+   * subscriptions, then the broadcast. An open in flight rejects `closed`. Idempotent. Never
+   * throws: every step is taken whatever an earlier one threw (`quiet`), the remote's own
+   * `close()` included, so the reader holds nothing when this returns.
    */
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
     for (const t of [...this.#tracks]) t.close();
-    this.#opening?.raw?.close();
-    this.#bc.close();
+    quiet(() => this.#opening?.raw?.close());
+    quiet(() => this.#bc.close());
   }
 }
 
@@ -285,7 +315,7 @@ export class OwnedTrack {
         throw e;
       }
       if (this.#closed) {
-        p?.close();
+        quiet(() => p?.close());
         throw new ReadRefused("cancelled");
       }
       if (!p) {
@@ -293,13 +323,13 @@ export class OwnedTrack {
         return undefined;
       }
       if (this.#fifo.length !== 1) {
-        p.close();
+        quiet(() => p!.close());
         this.#fifo.length = 0;
         throw new ReadRefused("association");
       }
       const slot = this.#fifo.shift()!;
       if (this.live.size >= this.#cap) {
-        p.close();
+        quiet(() => p!.close());
         throw new ReadRefused("cap");
       }
       const g = new OwnedGroup(p, slot, this);
@@ -310,14 +340,17 @@ export class OwnedTrack {
     }
   }
 
-  /** Cancel every group read, then release the protected and raw subscriptions. Idempotent. */
+  /**
+   * Cancel every group read, then release the protected and raw subscriptions. Idempotent, and
+   * never throws: each release is attempted whatever another threw.
+   */
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
     for (const g of [...this.live]) g.close();
     this.#fifo.length = 0;
-    this.#t.close();
-    this.#raw.close();
+    quiet(() => this.#t.close());
+    quiet(() => this.#raw.close());
     this.#parent.release(this);
     this.#open();
   }
@@ -391,11 +424,12 @@ export class OwnedGroup {
     }
   }
 
+  /** Cancel the read in flight and release the group. Idempotent; never throws. */
   close(): void {
     if (this.#closed) return;
     this.#gen++;
     this.#closed = true;
-    this.#p.close();
+    quiet(() => this.#p.close());
     this.#owner.release(this);
   }
 }

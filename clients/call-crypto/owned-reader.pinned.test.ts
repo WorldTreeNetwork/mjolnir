@@ -381,3 +381,158 @@ test("P12 a subscription to a different physical name than the open is an associ
   await assert.rejects(r.open("video", SUB), code("association"));
   r.close();
 });
+
+// mjolnir-rurh.9.2.9. The remote, its subscriptions and its groups are the connector's code.
+test("P13 a remote whose broadcast, subscription and group each throw from close() after closing: every close of the reader takes all its steps and throws nothing", async () => {
+  const s = await fixture([2000, 3000], 2, false);
+  const closed = { broadcast: 0, subscription: 0, group: 0 };
+  const after = <T extends object>(x: T, what: keyof typeof closed, rest?: (t: any, k: PropertyKey) => unknown): T =>
+    new Proxy(x, {
+      get(t, k) {
+        if (k === "close")
+          return () => {
+            (t as any).close();
+            closed[what]++;
+            throw new Error(`${what} failed to close`);
+          };
+        return rest ? rest(t, k) : bound(t, k);
+      },
+    });
+  const remote = () =>
+    after(s.net.consume(), "broadcast", (t, k) =>
+      k !== "track"
+        ? bound(t, k)
+        : (name: string) =>
+            new Proxy(t.track(name), {
+              get: (tt, kk) =>
+                kk !== "subscribe"
+                  ? bound(tt, kk)
+                  : (x: any) =>
+                      after(tt.subscribe(x), "subscription", (st, sk) =>
+                        sk !== "recvGroup" ? bound(st, sk) : async () => ((g) => g && after(g, "group"))(await st.recvGroup()),
+                      ),
+            }),
+    );
+  // The reader's close, with a track, two live groups and a read pending.
+  const r = new ProtectedReader(remote(), s.consuming);
+  const t = await r.open("video", SUB);
+  const g1 = (await t.recvGroup())!;
+  const g2 = (await t.recvGroup())!;
+  assert.equal((await g1.read())!.index, 0);
+  assert.equal((await g1.read())!.index, 1);
+  const pending = g1.read().then((v) => ({ v }), (e) => ({ e: e.code }));
+  assert.doesNotThrow(() => r.close());
+  // The subscription is closed through the protected track and as the raw one: two calls, as ever.
+  assert.deepEqual(closed, { broadcast: 1, subscription: 2, group: 2 }, "everything was closed although each close threw");
+  assert.deepEqual(await pending, { e: "cancelled" });
+  assert.equal(r.tracks, 0);
+  assert.equal(t.closed && g1.closed && g2.closed, true);
+  assert.equal(t.live.size, 0);
+  // A group's own close, then its track's: the reader still counts what is left.
+  const r2 = new ProtectedReader(remote(), s.consuming);
+  const t2 = await r2.open("video", SUB);
+  const h1 = (await t2.recvGroup())!;
+  const h2 = (await t2.recvGroup())!;
+  assert.doesNotThrow(() => h1.close());
+  assert.equal(t2.live.size, 1, "the group was released from its track");
+  assert.doesNotThrow(() => t2.close());
+  assert.equal(h2.closed, true);
+  assert.equal(r2.tracks, 0, "the track was released from its reader");
+  assert.deepEqual(closed, { broadcast: 1, subscription: 4, group: 4 });
+  assert.doesNotThrow(() => r2.close());
+  assert.equal(closed.broadcast, 2);
+  // An open under way when the reader is closed: its raw subscription is released, the broadcast
+  // after it, and the open rejects `closed`, not with what a close threw.
+  let r3!: ProtectedReader;
+  let armed = true;
+  const base = remote();
+  const closingAtSubscribe = new Proxy(base, {
+    get: (t, k) =>
+      k !== "track"
+        ? bound(t, k)
+        : (name: string) =>
+            new Proxy((t as any).track(name), {
+              get: (tt, kk) =>
+                kk !== "subscribe"
+                  ? bound(tt, kk)
+                  : (x: any) => {
+                      // After the subscription is handed over and before the open has it.
+                      if (armed) queueMicrotask(() => r3.close());
+                      armed = false;
+                      return tt.subscribe(x);
+                    },
+            }),
+  });
+  const at = { ...closed };
+  r3 = new ProtectedReader(closingAtSubscribe, s.consuming);
+  await assert.rejects(r3.open("video", SUB), code("closed"));
+  assert.equal(closed.broadcast, at.broadcast + 1, "the broadcast was closed although the raw subscription's close threw before it");
+  assert.ok(closed.subscription > at.subscription);
+  assert.equal(r3.tracks, 0);
+  // A refusal at the live-group cap is the refusal, whatever the refused group's close throws.
+  const r4 = new ProtectedReader(remote(), s.consuming, 1);
+  const t4 = await r4.open("video", SUB);
+  assert.ok(await t4.recvGroup());
+  const groups = closed.group;
+  await assert.rejects(t4.recvGroup(), code("cap"));
+  assert.equal(closed.group, groups + 1);
+  r4.close();
+});
+
+// mjolnir-rurh.9.2.11. A closed reader forwards neither `track()` nor `subscribe()` to its remote.
+/** `remote` counting the calls it is forwarded, with `on.track` run after its `track()` got the track. */
+function counted(remote: any, on: { track?: () => void } = {}) {
+  const n = { tracks: 0, subscribes: 0 };
+  const tapped = new Proxy(remote, {
+    get(t, k) {
+      if (k !== "track") return bound(t, k);
+      return (name: string) => {
+        n.tracks++;
+        const track = t.track(name);
+        on.track?.();
+        return new Proxy(track, {
+          get: (tt, kk) => (kk !== "subscribe" ? bound(tt, kk) : (x: any) => (n.subscribes++, tt.subscribe(x))),
+        });
+      };
+    },
+  });
+  return { remote: tapped, n };
+}
+test("P14 a remote that closes the reader from its track(): subscribe() is not forwarded to it and the open rejects closed", async () => {
+  const s = await fixture();
+  let r!: ProtectedReader;
+  const c = counted(s.net.consume(), { track: () => r.close() });
+  r = new ProtectedReader(c.remote, s.consuming);
+  await assert.rejects(r.open("video", SUB), code("closed"));
+  assert.deepEqual(c.n, { tracks: 1, subscribes: 0 });
+  assert.equal(r.tracks, 0);
+});
+test("P15 a reader closed during its own name lookup, and during the pin's: neither track() nor subscribe() is forwarded to the remote, and the open rejects closed", async () => {
+  // The first lookup of an open is the reader's, the second the pinned consumer's. The reader is
+  // closed as lookup `at` resolves, ahead of whoever awaits it.
+  for (const at of [1, 2, 0]) {
+    const s = await fixture();
+    const c = counted(s.net.consume());
+    let r!: ProtectedReader;
+    let lookups = 0;
+    const generation = new Proxy(s.consuming, {
+      get: (t, k) =>
+        k !== "name"
+          ? bound(t, k)
+          : (semantic: string) => {
+              const mine = ++lookups;
+              return t.name(semantic).then((v: unknown) => (mine === at && r.close(), v));
+            },
+    });
+    r = new ProtectedReader(c.remote, generation);
+    const how = await r.open("video", SUB).then((t) => (t.close(), "opened"), (e) => e.code as string);
+    if (at === 0) {
+      assert.deepEqual({ how, lookups, ...c.n }, { how: "opened", lookups: 2, tracks: 1, subscribes: 1 }, "the control: two lookups, then the remote");
+      r.close();
+      continue;
+    }
+    assert.deepEqual({ how, ...c.n }, { how: "closed", tracks: 0, subscribes: 0 }, `closed as lookup ${at} resolved`);
+    assert.equal(lookups, at);
+    assert.equal(r.tracks, 0);
+  }
+});

@@ -89,6 +89,25 @@ export function reader(w: World, clock: Clock, timers: Clock["timers"] = clock.t
   const hook: { fn?: (e: BridgeEvent) => void } = {};
   const local = new Origin.Producer();
   const localPath = Path.from("mirror/capacity");
+  /**
+   * Routes the bridge made on its local origin (a route exists before it is announced), and how
+   * many it withdrew. While `failing`, a route withdraws for real and then throws.
+   */
+  const routes = { made: 0, withdrawn: 0, failing: false };
+  const route = local.route.bind(local);
+  local.route = ((...a: Parameters<typeof route>) => {
+    routes.made++;
+    return new Proxy(route(...a), {
+      get: (t, k) =>
+        k !== "withdraw"
+          ? bound(t, k)
+          : () => {
+              t.withdraw();
+              routes.withdrawn++;
+              if (routes.failing) throw new Error("the route failed to withdraw");
+            },
+    });
+  }) as typeof local.route;
   /** A subscription to one name of this reader's local mirror. */
   const mirrored = async (name: string) => {
     const m = await follow(local, localPath);
@@ -110,7 +129,7 @@ export function reader(w: World, clock: Clock, timers: Clock["timers"] = clock.t
     timers,
     report: (e) => (events.push(e), hook.fn?.(e)),
   });
-  return { d, policy, policyCalls, policyReturns, hook, events, bindings, calls, plan, real, mirrored, mirror: () => follow(local, localPath, 100), listed: [] as string[] };
+  return { d, policy, policyCalls, policyReturns, hook, events, bindings, calls, plan, real, mirrored, routes, mirror: () => follow(local, localPath, 100), listed: [] as string[] };
 }
 export type Reader = ReturnType<typeof reader>;
 
