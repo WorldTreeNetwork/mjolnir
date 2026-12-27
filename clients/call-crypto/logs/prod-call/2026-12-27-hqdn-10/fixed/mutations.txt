@@ -1,0 +1,14 @@
+## mutations.json, against session-close.pinned.test.ts (bun 1.4.4)
+CAUGHT the reader as it was: Unroutable is a failure of the one track : 3 failing
+      (fail) S2 open dispatch: stream unroutable [6020.95ms]
+      (fail) S11 the broadcast goes away track by track, the manifest last: one instance end, no track is charged or made to wait, and t
+      (fail) S12 a track answered Unroutable in every instance does not make the reader spin: ends are paced as any rapid close is, 3 s 
+CAUGHT every reset of a stream ends the instance : 1 failing
+      (fail) S2 open dispatch: stream internal zero [6024.37ms]
+CAUGHT the track is charged before the instance is ended : 3 failing
+      (fail) S5 the manifest owes its clocked retry when the instance ends; the same epoch accepted again before that time: the instance
+      (fail) S5 the manifest owes its clocked retry when the instance ends; the same epoch accepted again after that time: the instance 
+      (fail) S11 the broadcast goes away track by track, the manifest last: one instance end, no track is charged or made to wait, and t
+CAUGHT only the first end is heard by the policy, so later ones are not paced : 2 failing
+      (fail) S9 the same error when the epoch is accepted again with the manifest's retry due and the probe's frame a duplicate: the ins
+      (fail) S12 a track answered Unroutable in every instance does not make the reader spin: ends are paced as any rapid close is, 3 s 

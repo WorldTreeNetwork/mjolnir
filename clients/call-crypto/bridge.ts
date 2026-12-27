@@ -215,8 +215,15 @@ function classifyGroupError(e: unknown): GroupErrorClass {
  * age, so the newer one is known and the gap below is stale with it: not a loss for the loss rule.
  */
 const superseded = (e: unknown) => e instanceof NetErrors.Stream && e.code === StreamCode.TooFarBehind;
-/** A normalized close of the session under a track: the instance is over, not the track. */
-const closedSession = (e: unknown) => e instanceof NetErrors.Session || (e instanceof NetErrors.Stream && e.code === StreamCode.SessionClosed);
+/**
+ * The instance under a track is over, not the track: a normalized close of the session, or a
+ * reset with Unroutable. That code speaks of the broadcast, never of one track ("the instance
+ * going away is an end, not a failure", @moq/net consume.ts): a relay sends it for every
+ * subscription served from a connection the publisher has replaced (mjolnir-hqdn.10). A
+ * replacement opened on that broadcast can only fail again. C1 paces repeated ends.
+ */
+const instanceOver = (e: unknown) =>
+  e instanceof NetErrors.Session || (e instanceof NetErrors.Stream && (e.code === StreamCode.SessionClosed || e.code === StreamCode.Unroutable));
 /** Thrown into C1's one pass over a `reconcile` set that a later call overtook. Never leaves the bridge. */
 class Overtaken extends Error {}
 /** The error every protected track and group of a retired generation is aborted with. */
@@ -1866,11 +1873,12 @@ export class DecryptBridge {
    */
   #trackFailed(session: Session, h: TrackHandle, name: string, e: unknown, error = errName(e), subscription?: OwnedTrack): void {
     // Everything that is read from the error is read before this line (`errName`).
-    const sessionClosed = closedSession(e);
+    const over = instanceOver(e);
     if (session.ended || this.#closed || !h.current) return;
-    // A normalized session close is instance recovery, not content-authentication failure.
-    // Stream.Internal also has code zero: never classify by number or message alone.
-    if (sessionClosed) return this.#endSession(session);
+    // A normalized session close, or a broadcast that is gone, is instance recovery, not
+    // content-authentication failure. Stream.Internal also has code zero: never classify by
+    // number or message alone.
+    if (over) return this.#endSession(session);
     const action = this.#p.trackFailure(h, this.#now());
     if (action.kind === "ignored") return;
     const m = session.media.get(name);

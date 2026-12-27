@@ -1,0 +1,12 @@
+[
+ ["the reader as it was: Unroutable is a failure of the one track",
+  "(e.code === StreamCode.SessionClosed || e.code === StreamCode.Unroutable)", "e.code === StreamCode.SessionClosed"],
+ ["every reset of a stream ends the instance",
+  "(e.code === StreamCode.SessionClosed || e.code === StreamCode.Unroutable)", "true"],
+ ["the track is charged before the instance is ended",
+  "    if (over) return this.#endSession(session);\n    const action = this.#p.trackFailure(h, this.#now());",
+  "    const action = this.#p.trackFailure(h, this.#now());\n    if (over) return this.#endSession(session);"],
+ ["only the first end is heard by the policy, so later ones are not paced",
+  "    this.#p.endInstance(session.sub, this.#now());\n    this.#detachSession(session);",
+  "    this.#p.endInstance(session.sub, this.#now());\n    (this.#p as any).endInstance = () => true;\n    this.#detachSession(session);"]
+]

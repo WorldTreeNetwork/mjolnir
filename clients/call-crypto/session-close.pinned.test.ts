@@ -113,6 +113,7 @@ import { world, readFrames } from "./pinned-support.ts";
 for (const [label, error, ends] of [
   ["session", new NetErrors.Session(SessionCode.Cancel), true],
   ["stream session-closed", new NetErrors.Stream(StreamCode.SessionClosed), true],
+  ["stream unroutable", new NetErrors.Stream(StreamCode.Unroutable), true],
   ["stream internal zero", new NetErrors.Stream(StreamCode.Internal), false],
   ["forged message", new Error("remote error: 0"), false],
   ["authentication", new Failure("authentication"), false],
@@ -540,6 +541,125 @@ test("S9 the same error when the epoch is accepted again with the manifest's ret
     await until(() => s.state()?.phase === "idle" || s.state()?.phase === "reading", "video subscribed");
     await s.fresh();
     assert.equal(s.count("instance_ended"), 2);
+    assert.equal(s.generations.size, 1, "one consuming generation throughout");
+  } finally {
+    await s.close();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// mjolnir-hqdn.10: the sender replaces its connection. The relay announces the same path again and
+// then resets every subscription served from the old connection with stream code Unroutable, in no
+// set order. Taken as a failure of the one track, that spent the whole budget on a broadcast that
+// had ended, in a few milliseconds, and the epoch accepted again kept the 60 s wait.
+
+/**
+ * A reader whose accepted instance's broadcast goes away when `reset()` is called: every
+ * subscription of a listed name, and every later open of any name, fails with Unroutable, and the
+ * manifest's own subscription only `manifestAfterMs` later. A reader made after that is served.
+ * With `every`, that holds for each instance in turn: `video` is reset as soon as it is received.
+ */
+async function goneBroadcast(opts: { manifestAfterMs?: number; every?: boolean } = {}) {
+  const clock = manualClock();
+  const open = ProtectedReader.prototype.open;
+  const recv = OwnedTrack.prototype.recvGroup;
+  const unroutable = () => new NetErrors.Stream(StreamCode.Unroutable);
+  const generations = new Set<unknown>();
+  const old = new WeakSet<OwnedTrack>();
+  let first: ProtectedReader | undefined;
+  let gone = false;
+  let reset!: () => void;
+  const lost = new Promise<void>((resolve) => { reset = () => { gone = true; resolve(); }; });
+  ProtectedReader.prototype.open = async function (...args: Parameters<typeof open>) {
+    first ??= this;
+    generations.add(this.generation);
+    if (this !== first) return open.apply(this, args);
+    if (gone) throw unroutable();
+    const t = await open.apply(this, args);
+    old.add(t);
+    return t;
+  };
+  OwnedTrack.prototype.recvGroup = async function () {
+    if (opts.every && this.semantic === "video") throw unroutable();
+    if (!old.has(this)) return recv.call(this);
+    const wait = this.semantic === MANIFEST ? (opts.manifestAfterMs ?? 0) : 0;
+    const failed = lost.then(() => sleep(wait)).then(() => { throw unroutable(); });
+    failed.catch(() => {});
+    return Promise.race([recv.call(this), failed]);
+  };
+  const w = await world({ tracks: { video: 1000, "catalog.json": 1000 }, clock });
+  const { b, epoch } = await w.startPublisher();
+  const count = (kind: string) => w.events.filter((e) => e.kind === kind).length;
+  return {
+    w, clock, reset, count, generations,
+    of: (n: string) => w.dec.policy.inspect().tracks.find((t) => t.name === n)!,
+    start: () => w.dec.announce(w.rel(epoch)),
+    close: async () => {
+      ProtectedReader.prototype.open = open;
+      OwnedTrack.prototype.recvGroup = recv;
+      await w.dec.close();
+      await b.retire();
+      clock.stop();
+    },
+  };
+}
+
+test("S11 the broadcast goes away track by track, the manifest last: one instance end, no track is charged or made to wait, and the same epoch plays on in the same mirrors", { timeout: 20000 }, async () => {
+  const s = await goneBroadcast({ manifestAfterMs: 150 });
+  const { w } = s;
+  try {
+    s.start();
+    await until(() => w.dec.trackWindow("video") !== undefined && w.dec.trackWindow("catalog.json") !== undefined, "both admitted");
+    const video = await w.mirrored("video");
+    const catalog = await w.mirrored("catalog.json");
+    w.write("video", 10000, 2).finish();
+    w.write("catalog.json", 10000, 1).finish();
+    assert.equal((await readFrames(video, 2)).length, 2);
+    assert.equal((await readFrames(catalog, 1)).length, 1);
+    const marks = ["video", "catalog.json"].map((n) => s.of(n).mark);
+    // The clock stands still: whatever has to wait for a time never comes.
+    s.reset();
+    await until(() => s.count("accepted") === 2, "the same epoch accepted again");
+    await until(() => w.dec.tracks.filter((t) => t.phase === "idle" || t.phase === "reading").length === 2, "both subscribed again");
+    await sleep(250); // the old manifest's own reset arrives, stale
+    assert.equal(s.count("instance_ended"), 1);
+    assert.equal(s.count("accepted"), 2);
+    assert.equal(s.count("track_failed"), 0);
+    assert.equal(s.count("track_refused"), 0);
+    for (const [i, n] of ["video", "catalog.json"].entries()) {
+      assert.equal(s.of(n).resubs, 0, `${n} is charged nothing`);
+      assert.deepEqual(s.of(n).mark, marks[i], `${n} keeps its mark`);
+    }
+    w.write("video", 11000, 1).finish();
+    w.write("catalog.json", 11000, 1).finish();
+    assert.ok((await readFrames(video, 1))[0].includes(":video:11000:0:"));
+    assert.ok((await readFrames(catalog, 1))[0].includes(":catalog.json:11000:0:"));
+    assert.equal(s.generations.size, 1, "one consuming generation throughout");
+    video.close();
+    catalog.close();
+  } finally {
+    await s.close();
+  }
+});
+
+test("S12 a track answered Unroutable in every instance does not make the reader spin: ends are paced as any rapid close is, 3 s and then doubling", { timeout: 20000 }, async () => {
+  const s = await goneBroadcast({ every: true });
+  try {
+    s.start();
+    await until(() => s.count("instance_ended") === 2, "the first end is followed at once by a second instance");
+    await sleep(300);
+    assert.equal(s.count("accepted"), 2, "and that one by none while the clock stands still");
+    s.clock.jump(2_900);
+    await sleep(300);
+    assert.equal(s.count("accepted"), 2, "not before 3 s");
+    s.clock.jump(400); // past the reader's own 250 ms look
+    await until(() => s.count("instance_ended") === 3, "a third after 3 s");
+    s.clock.jump(5_900);
+    await sleep(300);
+    assert.equal(s.count("accepted"), 3, "not before 6 s more");
+    s.clock.jump(400); // past the reader's own 250 ms look
+    await until(() => s.count("instance_ended") === 4, "a fourth after 6 s more");
+    assert.equal(s.count("track_failed"), 0);
     assert.equal(s.generations.size, 1, "one consuming generation throughout");
   } finally {
     await s.close();
