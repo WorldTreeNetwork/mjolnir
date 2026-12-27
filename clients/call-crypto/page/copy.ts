@@ -94,13 +94,18 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   audio_receive_api_missing: "This browser cannot play call audio here; video still works.",
   // A remote person's video, from their catalog and the pictures painted on their tile here.
   peer_video_off: "No video from this person: their camera is off, or their browser could not send it.",
+  // No picture is on the tile.
   peer_video_waiting: "Waiting for this person's video…",
-  // Said only while new pictures are being painted on the tile.
+  // A picture is on the tile and no newer one has been seen since the tile was last reset.
+  peer_video_still: "A picture from this person is shown. No newer one has been seen yet.",
+  // Said only while new pictures are being painted on the tile and one is on it.
   peer_video_playing: "Video playing.",
+  // A picture is still on the tile; the last newer one is more than a few seconds old.
   peer_video_stalled: "No new picture from this person for a few seconds.",
-  // The tile is scrolled out of view or the tab is in the background: nothing is downloaded for it.
+  // The tile is scrolled out of view or the tab is in the background: this browser plays nothing for it.
   peer_video_paused: "Video paused while this person's picture is not on screen.",
-  peer_video_error: "This person's video cannot be drawn in this browser right now.",
+  // The renderer, the decoder or the source it reads reports a failure.
+  peer_video_error: "This person's video cannot be shown in this browser right now.",
   // A remote person's tracks, from the reader's state for each. %s is the kind of track (KIND_TEXT).
   peer_track_reconnecting: "Reconnecting this person's %s…",
   peer_track_waiting: "This person's %s failed to start several times. Waiting before trying again.",

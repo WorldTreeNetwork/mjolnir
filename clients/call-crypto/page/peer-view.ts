@@ -10,8 +10,10 @@
 // Both are derived from what the reader can observe, and each statement rests on one kind of
 // evidence only (review 2026-12-27, findings 1, 5 and 7):
 //   * "playing" means pictures were painted: the media time of the picture the renderer last
-//     painted changed between two samples. The decoder's frame counter is not used: it counts
-//     encoded frames accepted for decoding, and grows over a blank canvas;
+//     painted changed between two samples, and a picture is on the tile now. The decoder's frame
+//     counter is not used: it counts encoded frames accepted for decoding, and grows over a blank
+//     canvas. With no picture on the tile nothing is called playing, not even for a moment
+//     (second review 2026-12-27: a decoder error cleared the tile to black under "Video playing.");
 //   * a track's trouble is read from the DecryptBridge's own state for that track
 //     (`DecryptBridge.tracks`), and ends only when the bridge delivered a frame of that same track
 //     after the failure — and, for the rendition on the tile, pictures were painted after that.
@@ -23,8 +25,8 @@
 // it is one of the typed codes listed below; any other text, however short, is logged as `other`.
 
 // ---------- remote video ----------
-export type PeerVideoCode = "peer_video_off" | "peer_video_waiting" | "peer_video_playing" | "peer_video_stalled" | "peer_video_paused" | "peer_video_error";
-/** No new picture for this long, after one was painted, is "stalled". */
+export type PeerVideoCode = "peer_video_off" | "peer_video_waiting" | "peer_video_still" | "peer_video_playing" | "peer_video_stalled" | "peer_video_paused" | "peer_video_error";
+/** No new picture for this long, after one was painted and while one is still on the tile, is "stalled". */
 export const VIDEO_STALL_MS = 3_000;
 
 /** One half-second sample of a person's tile, from their player. */
@@ -35,8 +37,10 @@ export interface VideoSample {
   painted: number | undefined;
   /** The renderer reports the tile on screen in a shown tab. Otherwise nothing is downloaded. */
   visible: boolean;
-  /** The renderer stopped drawing. */
+  /** The renderer stopped drawing, or the decoder or its source holds a failure. */
   error: boolean;
+  /** How many times the decoder has failed so far. A rise is a failure since the last sample. */
+  failures?: number | undefined;
   /** The track name of the rendition the player selected, when known. A change is a replacement. */
   rendition?: string | undefined;
 }
@@ -45,15 +49,26 @@ export interface VideoSample {
  * Follows one person's video from the reader's half-second samples.
  *
  * A picture counts when the painted media time differs from the one in the previous sample, and
- * both samples were taken with the video offered, the tile visible, no render error and the same
- * rendition. Whenever one of those is not so, what was seen before is dropped: the next sample is
- * only the value to compare the following one with. So an old picture left on the canvas, or a
- * counter from before a camera was turned off, is never taken for a new one.
+ * both samples were taken with the video offered, the tile visible, no error, no decoder failure
+ * in between and the same rendition. Whenever one of those is not so, what was seen before is
+ * dropped: the next sample is only the value to compare the following one with. So an old picture
+ * left on the canvas, or a counter from before a camera was turned off, is never taken for a new one.
+ *
+ * What is said, with the video offered and the tile visible:
+ *   error                              the renderer, the decoder or its source reports a failure
+ *   waiting                            no picture is on the tile
+ *   still                              a picture is on the tile and no newer one has been seen
+ *                                      since the last reset (a paused stream, or a tile just shown)
+ *   playing                            a newer picture was painted within VIDEO_STALL_MS, and one is on the tile
+ *   stalled                            as playing, but the last newer picture is older than that
+ * The grace of VIDEO_STALL_MS is for a picture that is still there. A picture that is gone ends
+ * "playing" in the sample that sees it gone.
  */
 export class PeerVideo {
   #last: number | undefined;
   #based = false;
   #rendition: string | undefined;
+  #failures: number | undefined;
   #paintedAt: number | undefined;
   #paints = 0;
 
@@ -70,26 +85,34 @@ export class PeerVideo {
 
   /** Returns undefined while there is no catalog to judge by. */
   update(now: number, s: VideoSample): PeerVideoCode | undefined {
+    // A decoder failure since the last sample: whatever was painted before it proves nothing now.
+    const failedSince = s.failures !== undefined && this.#failures !== undefined && s.failures > this.#failures;
+    this.#failures = s.failures;
     if (s.offered === undefined || !s.offered || s.error || !s.visible) {
       this.#drop();
       if (s.offered === undefined) return undefined;
       if (!s.offered) return "peer_video_off";
-      // An offscreen tile or a hidden tab downloads nothing: that is not the person's video stopping.
+      // An offscreen tile or a hidden tab plays nothing here: that is not the person's video stopping.
       return s.error ? "peer_video_error" : "peer_video_paused";
     }
-    if (this.#based && s.rendition !== this.#rendition) this.#drop();
+    if (this.#based && (s.rendition !== this.#rendition || failedSince)) this.#drop();
     this.#rendition = s.rendition;
     if (!this.#based) {
       this.#based = true;
       this.#last = s.painted;
+      return s.painted === undefined ? "peer_video_waiting" : "peer_video_still";
+    }
+    if (s.painted === undefined) {
+      // No picture on the tile: nothing is playing, whatever was painted a moment ago.
+      this.#last = this.#paintedAt = undefined;
       return "peer_video_waiting";
     }
-    if (s.painted !== undefined && s.painted !== this.#last) {
+    if (s.painted !== this.#last) {
       this.#paintedAt = now;
       this.#paints += 1;
     }
     this.#last = s.painted;
-    if (this.#paintedAt === undefined) return "peer_video_waiting";
+    if (this.#paintedAt === undefined) return "peer_video_still";
     return now - this.#paintedAt <= VIDEO_STALL_MS ? "peer_video_playing" : "peer_video_stalled";
   }
 }

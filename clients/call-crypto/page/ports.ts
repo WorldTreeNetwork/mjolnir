@@ -59,10 +59,15 @@ export interface EncoderLike extends Disposable {
 
 export interface PlayerLike extends Disposable {
   video: {
-    /** `frameCount` counts encoded frames accepted for decoding, not pictures: diagnostics only. */
-    out: { stats: Getter<{ frameCount?: number } | undefined> };
-    /** The rendition the player selected (pinned watch/src/video/source.ts `out.track`). */
-    source?: { out?: { track?: Getter<string | undefined> } };
+    /**
+     * `frameCount` counts encoded frames accepted for decoding, not pictures: diagnostics only.
+     * `errors` counts the decoder's failures so far. `error` is a failure the decoder holds for
+     * its current source (pinned watch/src/video/decoder.ts): it clears the picture and does not
+     * set the renderer's own error.
+     */
+    out: { stats: Getter<{ frameCount?: number; errors?: number } | undefined>; error?: Getter<unknown> };
+    /** The rendition the player selected, and why selection failed (pinned watch/src/video/source.ts). */
+    source?: { out?: { track?: Getter<string | undefined>; error?: Getter<unknown> } };
   };
   /**
    * The canvas renderer of both players (pinned watch/src/video/renderer.ts). `timestamp`: media
@@ -107,6 +112,10 @@ export interface PeerSample {
   visible: boolean;
   /** The renderer stopped drawing. */
   renderError: boolean;
+  /** The decoder, or the source it reads, holds a failure: there is no picture and none is coming from it. */
+  decodeError: boolean;
+  /** How many times the decoder has failed so far; a rise since the last sample is a failure in between. */
+  decodeFailures: number;
   /** The track name of the rendition the player selected, when known. */
   rendition: string | undefined;
   /** `DecryptBridge.tracks`; undefined where the bridge has none to read. */
@@ -344,7 +353,7 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       ? new d.Player({ origin: d.origins.mirror, name: mirrorPath, video, audio: { muted: false, volume: 1 } })
       : new d.VideoPlayer({ origin: d.origins.mirror, name: mirrorPath, video });
     at.own(() => player.close());
-    const r: PeerSample = { label, frames: 0, codec: undefined, video: undefined, audio: undefined, painted: undefined, visible: false, renderError: false, rendition: undefined, tracks: undefined, manifestWaiting: false };
+    const r: PeerSample = { label, frames: 0, codec: undefined, video: undefined, audio: undefined, painted: undefined, visible: false, renderError: false, decodeError: false, decodeFailures: 0, rendition: undefined, tracks: undefined, manifestWaiting: false };
     remotes.set(label, r);
     at.own(() => {
       if (remotes.get(label) === r) remotes.delete(label);
@@ -363,6 +372,9 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       r.painted = typeof painted === "number" && Number.isFinite(painted) ? painted : undefined;
       r.visible = player.renderer.out.visible.peek() === true;
       r.renderError = player.renderer.out.error.peek() !== undefined;
+      r.decodeError = player.video.out.error?.peek() !== undefined || player.video.source?.out?.error?.peek() !== undefined;
+      const failures = player.video.out.stats.peek()?.errors;
+      r.decodeFailures = typeof failures === "number" && Number.isFinite(failures) ? failures : 0;
       r.rendition = player.video.source?.out?.track?.peek();
       // The bridge's own state for each track (mjolnir-rurh.9.2.7): read on a timer, because a
       // wait that ends with nothing to report changes it silently, and after each report.
@@ -381,6 +393,13 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
     };
     const tick = d.setInterval(sample, 500);
     at.own(() => d.clearInterval(tick));
+    // A picture taken off the tile, and a failure of the renderer, the decoder or its source, are
+    // sampled when they happen: "Video playing." must not outlast the picture by half a second.
+    at.own(watch(at, player.renderer.out.timestamp, (t) => t === undefined && r.painted !== undefined && sampleSoon?.()));
+    at.own(watch(at, player.renderer.out.error, () => sampleSoon?.()));
+    if (player.video.out.error) at.own(watch(at, player.video.out.error, () => sampleSoon?.()));
+    const sourceError = player.video.source?.out?.error;
+    if (sourceError) at.own(watch(at, sourceError, () => sampleSoon?.()));
     return handle;
   };
 

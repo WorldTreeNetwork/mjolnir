@@ -41,9 +41,10 @@ test("video (finding 1): playing is said only while new pictures are painted; in
   // The decoder accepts frames (the old counter grew) and the renderer paints nothing.
   for (let now = 0; now <= 60_000; now += 500) assert.equal(v.update(now, tile(undefined)), "peer_video_waiting", `at ${now}`);
   assert.equal(v.paints, 0);
-  // One picture left on the canvas, never replaced: still not playing.
+  // One picture left on the canvas, never replaced: not playing, and not "waiting" over a visible
+  // picture either. It is said to be a picture with no newer one seen, however long that lasts.
   const still = new PeerVideo();
-  for (let now = 0; now <= 60_000; now += 500) assert.equal(still.update(now, tile(33_000)), "peer_video_waiting", `at ${now}`);
+  for (let now = 0; now <= 60_000; now += 500) assert.equal(still.update(now, tile(33_000)), "peer_video_still", `at ${now}`);
   assert.equal(still.paints, 0, "the picture already there when watching began is not a new one");
 });
 
@@ -58,9 +59,46 @@ test("video: waiting until a new picture is painted, playing while they come, st
   // A sender that started over has smaller media times: still a newly painted picture.
   assert.equal(v.update(20_500, tile(0)), "peer_video_playing");
   assert.equal(v.paints, 3);
-  // The renderer dropping its picture is not a picture.
-  assert.equal(v.update(21_000, tile(undefined)), "peer_video_playing");
+});
+
+test("video (second review, P1): a picture that is gone ends playing in that sample, not three seconds later", () => {
+  const v = new PeerVideo();
+  v.update(0, tile(undefined));
+  assert.equal(v.update(500, tile(40_000)), "peer_video_playing");
+  assert.equal(v.update(1_000, tile(73_000)), "peer_video_playing");
+  // A decoder error cleared the tile: the canvas is black. 500 ms after a good picture.
+  assert.equal(v.update(1_500, tile(undefined)), "peer_video_waiting", "the three seconds of grace are for a picture that is still there");
+  for (let now = 2_000; now <= 30_000; now += 500) assert.equal(v.update(now, tile(undefined)), "peer_video_waiting", `never stalled with no picture, at ${now}`);
+  assert.equal(v.paints, 2, "a picture taken away is not a picture");
+  // A picture again: a new one, and playing rests on it alone.
+  assert.equal(v.update(30_500, tile(90_000)), "peer_video_playing");
+  assert.equal(v.update(30_500 + VIDEO_STALL_MS, tile(90_000)), "peer_video_playing", "the grace is back with the picture");
+  assert.equal(v.update(30_501 + VIDEO_STALL_MS, tile(90_000)), "peer_video_stalled");
   assert.equal(v.paints, 3);
+});
+
+test("video (second review, P1): a failure the decoder or its source holds is said at once; a failure between two samples drops what was painted before it", () => {
+  const v = new PeerVideo();
+  v.update(0, tile(1_000, { failures: 0 }));
+  assert.equal(v.update(500, tile(2_000, { failures: 0 })), "peer_video_playing");
+  // The decoder holds a failure for its source (ports.ts folds decoder, source and renderer errors into `error`).
+  assert.equal(v.update(1_000, tile(undefined, { failures: 1, error: true })), "peer_video_error");
+  assert.equal(v.update(1_500, tile(undefined, { failures: 1 })), "peer_video_waiting", "the failure cleared, no picture yet");
+  assert.equal(v.update(2_000, tile(5_000, { failures: 1 })), "peer_video_playing");
+  // A failure that came and went between two samples, with a picture on the tile at both: the
+  // picture now there may be the old one. It is a picture shown, and playing needs a newer one.
+  assert.equal(v.update(2_500, tile(5_000, { failures: 2 })), "peer_video_still");
+  assert.equal(v.update(3_000, tile(5_000, { failures: 2 })), "peer_video_still", "not playing on the strength of what was painted before the failure");
+  assert.equal(v.update(3_500, tile(6_000, { failures: 2 })), "peer_video_playing");
+  // Even when the picture changed across the failure, the sample that sees the failure is only a new start.
+  assert.equal(v.update(4_000, tile(7_000, { failures: 3 })), "peer_video_still");
+  assert.equal(v.update(4_500, tile(8_000, { failures: 3 })), "peer_video_playing");
+  assert.equal(v.paints, 4);
+  // A player that counts no failures (the stub of an older pin) changes nothing.
+  const plain = new PeerVideo();
+  plain.update(0, tile(1_000));
+  assert.equal(plain.update(500, tile(2_000)), "peer_video_playing");
+  assert.equal(plain.update(1_000, tile(3_000)), "peer_video_playing");
 });
 
 test("video (finding 1): a tile that is not on screen is paused, never stalled; what was painted before does not count afterwards", () => {
@@ -69,10 +107,10 @@ test("video (finding 1): a tile that is not on screen is paused, never stalled; 
   assert.equal(v.update(500, tile(2_000)), "peer_video_playing");
   // Scrolled out of view, or the tab in the background: the player downloads nothing.
   for (let now = 1_000; now <= 60_000; now += 500) assert.equal(v.update(now, tile(2_000, { visible: false })), "peer_video_paused", `at ${now}`);
-  // Back on screen with the old picture still on the canvas: waiting, not playing and not stalled.
-  assert.equal(v.update(60_500, tile(2_000)), "peer_video_waiting");
-  assert.equal(v.update(61_000, tile(2_000)), "peer_video_waiting");
-  assert.equal(v.update(70_000, tile(2_000)), "peer_video_waiting", "nothing was painted since it came back: there is nothing to have stalled");
+  // Back on screen with the old picture still on the canvas: a picture is shown, not playing and not stalled.
+  assert.equal(v.update(60_500, tile(2_000)), "peer_video_still");
+  assert.equal(v.update(61_000, tile(2_000)), "peer_video_still");
+  assert.equal(v.update(70_000, tile(2_000)), "peer_video_still", "nothing was painted since it came back: there is nothing to have stalled");
   assert.equal(v.update(70_500, tile(3_000)), "peer_video_playing");
   assert.equal(v.paints, 2);
 });
@@ -83,12 +121,12 @@ test("video (finding 1): a camera turned off and on again waits for a new pictur
   assert.equal(v.update(500, tile(40_000)), "peer_video_playing");
   assert.equal(v.update(1_000, tile(40_000, { offered: false })), "peer_video_off");
   // Offered again, the renderer still holding the last picture of the old offer.
-  assert.equal(v.update(1_500, tile(40_000)), "peer_video_waiting");
-  assert.equal(v.update(2_000, tile(40_000)), "peer_video_waiting", "not playing on the strength of what was painted before");
+  assert.equal(v.update(1_500, tile(40_000)), "peer_video_still");
+  assert.equal(v.update(2_000, tile(40_000)), "peer_video_still", "not playing on the strength of what was painted before");
   assert.equal(v.update(2_500, tile(41_000)), "peer_video_playing");
   // The catalog going away drops what was seen as well.
   assert.equal(v.update(3_000, tile(41_000, { offered: undefined })), undefined);
-  assert.equal(v.update(3_500, tile(41_000)), "peer_video_waiting");
+  assert.equal(v.update(3_500, tile(41_000)), "peer_video_still");
 });
 
 test("video (finding 1): another rendition on the tile is a replacement; a renderer that stopped drawing is said so", () => {
@@ -96,10 +134,10 @@ test("video (finding 1): another rendition on the tile is a replacement; a rende
   v.update(0, tile(1_000));
   assert.equal(v.update(500, tile(2_000)), "peer_video_playing");
   // The player switched from the camera to the screen share: the first sample of it is only a start.
-  assert.equal(v.update(1_000, tile(9_000, { rendition: "screen" })), "peer_video_waiting");
+  assert.equal(v.update(1_000, tile(9_000, { rendition: "screen" })), "peer_video_still");
   assert.equal(v.update(1_500, tile(9_500, { rendition: "screen" })), "peer_video_playing");
   assert.equal(v.update(2_000, tile(9_900, { rendition: "screen", error: true })), "peer_video_error");
-  assert.equal(v.update(2_500, tile(9_900, { rendition: "screen" })), "peer_video_waiting");
+  assert.equal(v.update(2_500, tile(9_900, { rendition: "screen" })), "peer_video_still");
   assert.equal(v.paints, 2, "the count of new pictures never goes back");
 });
 

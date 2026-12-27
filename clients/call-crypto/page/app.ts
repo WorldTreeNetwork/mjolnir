@@ -307,7 +307,7 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
         const rows: HTMLElement[] = [];
         for (const x of list) {
           const p = person(x.label);
-          p.videoCode = p.video.update(now, { offered: x.video, painted: x.painted, visible: x.visible, error: x.renderError, rendition: x.rendition });
+          p.videoCode = p.video.update(now, { offered: x.video, painted: x.painted, visible: x.visible, error: x.renderError || x.decodeError, failures: x.decodeFailures, rendition: x.rendition });
           p.tracks.sample(now, { tracks: x.tracks, manifestWaiting: x.manifestWaiting, selected: x.rendition, visible: x.visible, paints: p.video.paints });
           renderPeer(x.label, p);
           const state = (x.tracks ?? []).map((t) => `${safeTrack(t.name)}:${/^[a-z]{1,12}$/.test(t.phase) ? t.phase : "other"}`).join(" ");

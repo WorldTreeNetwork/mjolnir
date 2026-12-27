@@ -146,7 +146,9 @@ function rig() {
   const catalog = new Sig<{ video?: { renditions?: Record<string, { codec?: string; enabled?: boolean }> } } | undefined>(undefined);
   const audioStats = new Sig<{ bytesReceived?: number } | undefined>(undefined);
   /** The remote player as its stubs report it: input counted, picture painted, tile on screen, drawing error, rendition. */
-  const videoStats = new Sig<{ frameCount?: number } | undefined>({ frameCount: 3 });
+  const videoStats = new Sig<{ frameCount?: number; errors?: number } | undefined>({ frameCount: 3 });
+  const decodeError = new Sig<unknown>(undefined);
+  const sourceError = new Sig<unknown>(undefined);
   const painted = new Sig<{ asMicros(): number } | undefined>(undefined);
   const visible = new Sig<boolean>(true);
   const renderError = new Sig<unknown>(undefined);
@@ -233,7 +235,7 @@ function rig() {
     InstancePolicy: class {},
     connector: () => () => Promise.resolve(undefined),
     Player: class {
-      video = { out: { stats: videoStats }, source: { out: { track: rendition } } };
+      video = { out: { stats: videoStats, error: decodeError }, source: { out: { track: rendition, error: sourceError } } };
       renderer = { out: { timestamp: painted, visible, error: renderError } };
       audio = { out: { stats: audioStats } };
       broadcast = { out: { catalog } };
@@ -357,7 +359,7 @@ function rig() {
   };
   const session = new CallSession<number, StubTrack>(
     { label: "me", removedLabels: [], relays: ["https://relay.example.test:443"], token: () => "TOKEN_SENTINEL_1" },
-    { state: (c) => void states.push(c), video: (k, s) => void videos.push(`${k}:${s.code}`), audio: () => {}, receive: () => {}, peer: () => {} },
+    { state: (c) => void states.push(c), intent: () => {}, video: (k, s) => void videos.push(`${k}:${s.code}`), audio: () => {}, receive: () => {}, peer: () => {} },
     ports,
   );
   const track = (name: string) => {
@@ -366,7 +368,7 @@ function rig() {
     // defineProperty, not Object.assign: assign would copy the getter's current value, not the getter.
     return Object.defineProperties(t, { src: { value: src }, stops: { get: () => src.stops } }) as typeof t & { src: FakeSource; stops: number };
   };
-  return { session, log, knobs, videos, paths, starts, reports, notes, catalog, audioStats, videoStats, painted, visible, renderError, rendition, bridge, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status, gateRecords };
+  return { session, log, knobs, videos, paths, starts, reports, notes, catalog, audioStats, videoStats, decodeError, sourceError, painted, visible, renderError, rendition, bridge, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status, gateRecords };
 }
 type Rig = ReturnType<typeof rig>;
 
@@ -509,7 +511,7 @@ test("ports 5.3: the peers sample says whether the person's catalog offers video
   };
   assert.deepEqual(
     sample(),
-    { label: "alice", codec: undefined, frames: 3, video: undefined, audio: undefined, painted: undefined, visible: true, renderError: false, rendition: undefined, tracks: [], manifestWaiting: false },
+    { label: "alice", codec: undefined, frames: 3, video: undefined, audio: undefined, painted: undefined, visible: true, renderError: false, decodeError: false, decodeFailures: 0, rendition: undefined, tracks: [], manifestWaiting: false },
     "no catalog yet: nothing is claimed about video",
   );
   r.catalog.set({});
@@ -552,6 +554,63 @@ test("ports (review 2026-12-27, 1): the sample carries what was painted, apart f
   r.rendition.set("screen");
   assert.deepEqual([sample().visible, sample().renderError, sample().rendition], [false, true, "screen"]);
   await r.session.leave();
+});
+
+test("ports (second review, P1): decoder and source failures are in the sample, and a picture taken off the tile or a failure is sampled when it happens", async () => {
+  const r = rig();
+  await joinedRig(r);
+  r.streams[0].push("present", "alice/opq/1");
+  await tick();
+  r.paths.find((p) => p.label === "alice")!.d.resolve("OPQ_ALICE");
+  await tick();
+  const last = () => (r.peers.at(-1) as PeerSample[])[0];
+  const onTimer = () => (r.intervals[0].fn(), last());
+  assert.deepEqual([onTimer().decodeError, onTimer().decodeFailures], [false, 0]);
+  // The decoder's count of failures, and a failure it or its source holds.
+  r.videoStats.set({ frameCount: 40, errors: 2 });
+  assert.equal(onTimer().decodeFailures, 2);
+  r.videoStats.set({ frameCount: 40, errors: Number.NaN });
+  assert.equal(onTimer().decodeFailures, 0);
+  r.painted.set({ asMicros: () => 33_366 });
+  assert.equal(onTimer().painted, 33_366);
+
+  // The picture is taken off the tile between two timer samples: the page is told now.
+  let told = r.peers.length;
+  r.painted.set(undefined);
+  await tick();
+  assert.equal(r.peers.length, told + 1, "one sample, without waiting for the timer");
+  assert.equal(last().painted, undefined);
+  // A new picture is not a reason to sample: that is what the timer is for (30 a second otherwise).
+  told = r.peers.length;
+  r.painted.set({ asMicros: () => 66_733 });
+  r.painted.set({ asMicros: () => 100_100 });
+  await tick();
+  assert.equal(r.peers.length, told, "pictures arriving do not sample");
+  // Clearing a tile that the last sample already saw empty: nothing new to say.
+  r.painted.set(undefined);
+  await tick();
+  assert.equal(r.peers.length, told);
+
+  // Each kind of failure is sampled as it is set, and as it clears.
+  for (const [sig, field] of [[r.decodeError, "decodeError"], [r.sourceError, "decodeError"], [r.renderError, "renderError"]] as const) {
+    told = r.peers.length;
+    sig.set(new Error("failed"));
+    await tick();
+    assert.equal(r.peers.length, told + 1, `${field} set`);
+    assert.equal(last()[field], true);
+    sig.set(undefined);
+    await tick();
+    assert.equal(r.peers.length, told + 2, `${field} cleared`);
+    assert.equal(last()[field], false);
+  }
+  // After Leave none of them reaches the page.
+  await r.session.leave();
+  told = r.peers.length;
+  r.decodeError.set(new Error("late"));
+  r.painted.set({ asMicros: () => 1 });
+  r.painted.set(undefined);
+  await tick();
+  assert.equal(r.peers.length, told);
 });
 
 test("ports (review 2026-12-27, 5; mjolnir-rurh.9.2.7): the bridge's own track state is read on the timer and after each report", async () => {
