@@ -218,6 +218,7 @@ if (mode.startsWith("rejoin")) {
       }
     }
 
+    let switchedOnAt = Infinity;
     const tracks = () => guest.evaluate(() => ({ devices: globalThis[Symbol.for("mjolnir.devices")].tracks.map((t) => ({ kind: t.kind, state: t.readyState })), display: globalThis[Symbol.for("mjolnir.watch")].display.map((t) => t.readyState) }));
     if (off) {
       const quietUntil = Date.now() + QUIET_MS;
@@ -234,6 +235,7 @@ if (mode.startsWith("rejoin")) {
       checks.allThreeReadOffAtTheEnd = KINDS.every(([key]) => readsOff(end[key].button) && end[key].pressed === "false");
       checks.theSecondCallAskedForNothing = (await watch(guest)).calls.video === 1 && (await watch(guest)).calls.audio === 1 && (await watch(guest)).calls.screen === 1;
       // The check can see and hear: switched on, both arrive.
+      switchedOnAt = Date.now();
       await guest.click("#toggle-mic");
       await guest.click("#toggle-camera");
       const back = await until(poll, (a) => a.audio !== undefined && a.video !== undefined, 40000, 250);
@@ -268,11 +270,12 @@ if (mode.startsWith("rejoin")) {
     for (const [key, kind, name] of KINDS) {
       // Reads off in its line or on its button while a request for it is unanswered or a track of it is live.
       const offWhile = samples.filter((s) => (readsOff(s[key].text) || readsOff(s[key].button)) && (s.pending[kind] > 0 || s.live[kind] > 0));
-      const inSecond = samples.filter((s) => s.call === 2);
+      // Up to the presses that switch both on at the end, which ask the browser again.
+      const inSecond = samples.filter((s) => s.call === 2 && s.t < switchedOnAt);
       report[name] = {
         samplesReadingOffWhileRequestedOrHeld: offWhile.length,
         firstSuch: offWhile[0] && { call: offWhile[0].call, msAfterTheSecondJoin: offWhile[0].t - rejoinedAt, says: says(offWhile[0][key]), pending: offWhile[0].pending, live: offWhile[0].live },
-        saidInTheSecondCall: [...new Set(inSecond.map((s) => says(s[key])))],
+        saidInTheSecondCall: [...new Set(samples.filter((s) => s.call === 2).map((s) => says(s[key])))],
       };
       checks[`${key}NeverOffWhileRequestedOrHeld`] = offWhile.length === 0;
       if (off) {
@@ -447,8 +450,9 @@ try {
   if (mode === "failed") {
     const before = samples.filter((s) => s.state === "reconnect_failed");
     checks.afterTheFailedDialBothReadOn = before.length > 5 && before.every((s) => /\bon\b/i.test(s.mic.text) && /\bon\b/i.test(s.cam.text) && s.mic.pressed === "true" && s.cam.pressed === "true");
-    // Between Join and the Leave that ends the run.
-    const between = w.presses.filter((p) => p.t > pressedJoinAt + 50 && p.id !== "leave");
+    // Between Join and the Leave that ends the run. By what was pressed, not by a margin of time:
+    // on a busy machine the press on Join is recorded later than the driver's clock for it.
+    const between = w.presses.filter((p) => p.t >= pressedJoinAt && p.id !== "join" && p.id !== "leave");
     checks.onlyReconnectWasPressed = between.length === 1 && between[0].id === "reconnect";
   }
   if (mode === "late-grant") {
