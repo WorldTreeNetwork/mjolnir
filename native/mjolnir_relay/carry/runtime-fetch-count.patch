@@ -1,8 +1,38 @@
 diff --git a/rs/moq-net/src/lite/subscriber.rs b/rs/moq-net/src/lite/subscriber.rs
-index ff46d7a..b22d0dd 100644
+index ff46d7a..961d842 100644
 --- a/rs/moq-net/src/lite/subscriber.rs
 +++ b/rs/moq-net/src/lite/subscriber.rs
-@@ -2877,6 +2877,7 @@ impl kio::Task for SourceServe {
+@@ -950,7 +950,9 @@ impl Subscriber {
+ 		let mut pending = self.pending.lock();
+ 		let route = pending.by_token.get(&token);
+ 		let route_count = route.map(|queue| queue.len()).unwrap_or(0);
+-		let route_bytes = route.map(|queue| queue.iter().map(|body| body.raw.len()).sum()).unwrap_or(0);
++		let route_bytes = route
++			.map(|queue| queue.iter().map(|body| body.raw.len()).sum())
++			.unwrap_or(0);
+ 		let full = route_count >= PENDING_ROUTE_COUNT
+ 			|| route_bytes.saturating_add(raw.len()) > PENDING_ROUTE_BYTES
+ 			|| pending.count >= PENDING_SESSION_COUNT
+@@ -960,14 +962,10 @@ impl Subscriber {
+ 		}
+ 		pending.count += 1;
+ 		pending.bytes += raw.len();
+-		pending
+-			.by_token
+-			.entry(token)
+-			.or_default()
+-			.push_back(PendingBody {
+-				raw,
+-				at: self.runtime.now(),
+-			});
++		pending.by_token.entry(token).or_default().push_back(PendingBody {
++			raw,
++			at: self.runtime.now(),
++		});
+ 	}
+ 
+ 	fn take_pending(&self, token: usize) -> VecDeque<PendingBody> {
+@@ -2877,6 +2875,7 @@ impl kio::Task for SourceServe {
  						instance: self.instance.clone(),
  						node: self.node,
  						name: request.name().to_string(),
@@ -10,7 +40,7 @@ index ff46d7a..b22d0dd 100644
  					};
  					// One machine per track serves its lone subscription and any number
  					// of fetches concurrently.
-@@ -5501,6 +5502,7 @@ mod tests {
+@@ -5501,6 +5500,7 @@ mod tests {
  				instance: None,
  				node: None,
  				name: "video".to_string(),
@@ -18,7 +48,7 @@ index ff46d7a..b22d0dd 100644
  			};
  			let broadcast = crate::broadcast::Info::new().produce();
  			let request = broadcast.reserve_track("video").unwrap();
-@@ -5576,6 +5578,7 @@ mod tests {
+@@ -5576,6 +5576,7 @@ mod tests {
  			instance: None,
  			node: None,
  			name: "video".to_string(),
@@ -26,7 +56,7 @@ index ff46d7a..b22d0dd 100644
  		};
  		let broadcast = crate::broadcast::Info::new().produce();
  		let request = broadcast.reserve_track("video").unwrap();
-@@ -5687,6 +5690,7 @@ mod tests {
+@@ -5687,6 +5688,7 @@ mod tests {
  			instance: None,
  			node: None,
  			name: "video".to_string(),
@@ -34,7 +64,7 @@ index ff46d7a..b22d0dd 100644
  		};
  		let broadcast = crate::broadcast::Info::new().produce();
  		let request = broadcast.reserve_track("video").unwrap();
-@@ -5743,6 +5747,7 @@ mod tests {
+@@ -5743,6 +5745,7 @@ mod tests {
  			instance: None,
  			node: None,
  			name: "video".to_string(),
@@ -42,7 +72,7 @@ index ff46d7a..b22d0dd 100644
  		};
  		let broadcast = crate::broadcast::Info::new().produce();
  		let request = broadcast.reserve_track("video").unwrap();
-@@ -6095,6 +6100,7 @@ mod tests {
+@@ -6095,6 +6098,7 @@ mod tests {
  				instance: None,
  				node: None,
  				name: "video".to_string(),
@@ -50,7 +80,7 @@ index ff46d7a..b22d0dd 100644
  			};
  			let broadcast = crate::broadcast::Info::new().produce();
  			let request = broadcast.reserve_track("video").unwrap();
-@@ -6174,6 +6180,7 @@ mod tests {
+@@ -6174,6 +6178,7 @@ mod tests {
  			instance: None,
  			node: None,
  			name: "video".to_string(),
@@ -58,7 +88,7 @@ index ff46d7a..b22d0dd 100644
  		};
  		let broadcast = crate::broadcast::Info::new().produce();
  		let serve_loop = ServeLoop::new(
-@@ -6243,6 +6250,7 @@ mod tests {
+@@ -6243,6 +6248,7 @@ mod tests {
  			instance: None,
  			node: None,
  			name: "video".to_string(),
@@ -66,7 +96,7 @@ index ff46d7a..b22d0dd 100644
  		};
  		let broadcast = crate::broadcast::Info::new().produce();
  		let request = broadcast.reserve_track("video").unwrap();
-@@ -6365,6 +6373,7 @@ mod tests {
+@@ -6365,6 +6371,7 @@ mod tests {
  			instance: None,
  			node: None,
  			name: "video".to_string(),
@@ -74,7 +104,7 @@ index ff46d7a..b22d0dd 100644
  		};
  		let broadcast = crate::broadcast::Info::new().produce();
  		let serving = ServeLoop::new(&serve, broadcast.reserve_track("video").unwrap(), Default::default());
-@@ -6439,6 +6448,7 @@ mod tests {
+@@ -6439,6 +6446,7 @@ mod tests {
  				instance: None,
  				node: None,
  				name: "video".to_string(),
@@ -82,7 +112,7 @@ index ff46d7a..b22d0dd 100644
  			};
  			let broadcast = crate::broadcast::Info::new().produce();
  			let serving = ServeLoop::new(
-@@ -6611,6 +6621,7 @@ mod tests {
+@@ -6611,6 +6619,7 @@ mod tests {
  				instance: None,
  				node: None,
  				name: "video".to_string(),
@@ -90,7 +120,7 @@ index ff46d7a..b22d0dd 100644
  			},
  			request,
  		);
-@@ -6684,13 +6695,15 @@ mod tests {
+@@ -6684,12 +6693,14 @@ mod tests {
  					instance: None,
  					node: None,
  					name: "video".into(),
@@ -101,37 +131,76 @@ index ff46d7a..b22d0dd 100644
  				let dynamic = track.requests();
  				let fetch = track.consume().fetch_group(4, None);
  				let request = dynamic.requested_fill_group().await.unwrap();
--				let mut run = FetchServeRun::new(serve, request, FetchInfo::Known(info));
 +				let fetched = serve.fetched.clone();
-+				let mut run = FetchServeRun::new(serve, request, FetchInfo::Known(info), true);
+ 				let mut run = FetchServeRun::new(serve, request, FetchInfo::Known(info));
  				let waiter = kio::Waiter::noop();
  				assert!(kio::Task::poll(&mut run, &waiter).is_pending(), "{version}: {end}");
- 				assert_eq!(session.log.bi_opens(), 0);
-@@ -6708,6 +6721,20 @@ mod tests {
+@@ -6708,6 +6719,12 @@ mod tests {
  					assert!(kio::Task::poll(&mut run, &waiter).is_ready(), "{version}: {end}");
  				}
  				drop(run);
 +				let sent = u64::from(end == "credit");
-+				let count = |count: &atomic::AtomicU64| count.load(atomic::Ordering::Relaxed);
 +				assert_eq!(
-+					[
-+						&fetched.own,
-+						&fetched.forwarded,
-+						&fetched.served,
-+						&fetched.refused,
-+						&fetched.withdrawn
-+					]
-+					.map(count),
++					counts(&fetched),
 +					[0, sent, 0, 0, sent],
 +					"{version}: {end}: only a FETCH that was sent counts"
 +				);
  				// An abandoned FETCH says so on both halves, so the publisher serving it reads a
  				// cancellation rather than a fault.
  				let cancelled = match end {
-@@ -6720,6 +6747,133 @@ mod tests {
+@@ -6720,6 +6737,276 @@ mod tests {
  		}
  	}
  
++	/// Own, forwarded, served, refused, withdrawn.
++	fn counts(fetched: &UpstreamFetches) -> [u64; 5] {
++		[
++			&fetched.own,
++			&fetched.forwarded,
++			&fetched.served,
++			&fetched.refused,
++			&fetched.withdrawn,
++		]
++		.map(|count| count.load(atomic::Ordering::Relaxed))
++	}
++
++	/// A copy of `secret-track` whose FETCHes over `session` are counted in `fetched`.
++	fn counted_serve(session: Transport, fetched: &Arc<UpstreamFetches>) -> TrackServe {
++		TrackServe {
++			validity: Default::default(),
++			route: None,
++			source: None,
++			subscriber: pipelining(session, VERSION),
++			path: Path::from_static("secret-room"),
++			instance: None,
++			node: None,
++			name: "secret-track".into(),
++			fetched: fetched.clone(),
++		}
++	}
++
++	/// A track no feed serves that holds every group in `held`, and its reader, which took
++	/// them and misses the groups between.
++	fn gapped(info: &track::Info, held: &[u64]) -> (track::Producer, track::Subscriber) {
++		let track = track::Producer::new(
++			Arc::new(crate::broadcast::Info::default()),
++			"secret-track",
++			info.clone(),
++		);
++		track.received();
++		for &key in held {
++			track
++				.create_group(group::Info { start: key })
++				.unwrap()
++				.finish()
++				.unwrap();
++		}
++		track.set_unfed(true);
++		let delay = track::Delay::default().with_max(Duration::from_secs(30));
++		let reader = track.subscribe(Subscription::default().with_delay(delay));
++		(track, reader)
++	}
++
 +	/// What the counts line logs, field by field, as any subscriber sees it.
 +	#[derive(Clone, Default)]
 +	struct Lines(Arc<std::sync::Mutex<Vec<(tracing::Level, Vec<(String, String)>)>>>);
@@ -189,48 +258,17 @@ index ff46d7a..b22d0dd 100644
 +				let info = track::Info::default()
 +					.with_timescale(Timescale::MILLI)
 +					.with_max_age(None);
-+				let track = track::Producer::new(
-+					Arc::new(crate::broadcast::Info::default()),
-+					"secret-track",
-+					info.clone(),
-+				);
-+				track.received();
++				// A gap no feed will bring is the reader's own miss.
++				let held: &[u64] = if forwarded { &[] } else { &[0, 2] };
++				let (track, mut reader) = gapped(&info, held);
 +				let requests = track.requests();
-+				let mut reader = None;
-+				let mut fetching = None;
-+				match forwarded {
-+					true => fetching = Some(track.consume().fetch_group(1, None)),
-+					// A gap no feed will bring is the reader's own miss.
-+					false => {
-+						for key in [0, 2] {
-+							track
-+								.create_group(group::Info { start: key })
-+								.unwrap()
-+								.finish()
-+								.unwrap();
-+						}
-+						track.set_unfed(true);
-+						let delay = track::Delay::default().with_max(Duration::from_secs(30));
-+						let mut subscribed = track.subscribe(Subscription::default().with_delay(delay));
-+						while subscribed.poll_recv_group(&waiter).is_ready() {}
-+						reader = Some(subscribed);
-+					}
-+				}
++				while reader.poll_recv_group(&waiter).is_ready() {}
++				let fetching = forwarded.then(|| track.consume().fetch_group(1, None));
 +				let Poll::Ready(Ok(fill)) = requests.poll_requested_groups(&waiter) else {
 +					panic!("{outcome}: group 1 is asked");
 +				};
 +				assert_eq!((fill.is_fetch(), fill.start().group), (forwarded, 1));
-+				let serve = TrackServe {
-+					validity: Default::default(),
-+					route: None,
-+					source: None,
-+					subscriber: pipelining(crate::driver::Transport::new(session), VERSION),
-+					path: Path::from_static("secret-room"),
-+					instance: None,
-+					node: None,
-+					name: "secret-track".into(),
-+					fetched: fetched.clone(),
-+				};
++				let serve = counted_serve(crate::driver::Transport::new(session), &fetched);
 +				let mut run = FillServeRun::new(serve, fill, FetchInfo::Known(info));
 +				// A served fill then waits for its reader to pick the group up.
 +				let done = kio::Task::poll(&mut run, &waiter).is_ready();
@@ -259,10 +297,135 @@ index ff46d7a..b22d0dd 100644
 +		);
 +	}
 +
++	/// One fill holds the reader's own misses and a FETCH that joined one group of it: only
++	/// that group is forwarded, and only while a FETCH still waits on it.
++	#[kio::test]
++	async fn a_fetch_joining_an_own_miss_is_forwarded_for_its_group_alone() {
++		use crate::lite::test_transport::ScriptedSession;
++
++		let waiter = kio::Waiter::noop();
++		// How many FETCHes join group 2 of the missing 1, 2 and 3, and how many leave before it
++		// is that group's turn.
++		for (joined, left, own, forwarded) in [(0, 0, 3, 0), (1, 0, 2, 1), (2, 1, 2, 1), (1, 1, 3, 0), (2, 2, 3, 0)] {
++			let case = format!("{joined} joined, {left} left");
++			let info = track::Info::default()
++				.with_timescale(Timescale::MILLI)
++				.with_max_age(None);
++			let (track, mut reader) = gapped(&info, &[0, 4]);
++			let requests = track.requests();
++			while reader.poll_recv_group(&waiter).is_ready() {}
++			let Poll::Ready(Ok(fill)) = requests.poll_requested_groups(&waiter) else {
++				panic!("{case}: the gap is asked");
++			};
++			assert_eq!((fill.start().group, fill.end()), (1, 4), "{case}: as one fill");
++			let mut fetching: Vec<_> = (0..joined).map(|_| track.consume().fetch_group(2, None)).collect();
++			assert!(
++				requests.poll_requested_groups(&waiter).is_pending(),
++				"{case}: the FETCH joins that fill"
++			);
++			fetching.truncate(joined - left);
++
++			// Newest first, one frame a group, each stamped earlier than the one before.
++			let session = ScriptedSession::per_stream_eof([6, 4, 2].map(|at| vec![at, 1, b'x']).to_vec());
++			let fetched = Arc::new(UpstreamFetches::default());
++			let serve = counted_serve(crate::driver::Transport::new(session.clone()), &fetched);
++			let mut run = FillServeRun::new(serve, fill, FetchInfo::Known(info));
++			for _ in 0..3 {
++				let _ = kio::Task::poll(&mut run, &waiter);
++				while reader.poll_recv_group(&waiter).is_ready() {}
++			}
++			assert!(kio::Task::poll(&mut run, &waiter).is_ready(), "{case}");
++			assert_eq!(session.log.bi_opens(), 3, "{case}: one FETCH a group");
++			assert_eq!(counts(&fetched), [own, forwarded, 3, 0, 0], "{case}");
++		}
++	}
++
++	/// A FETCH the stream never took whole was not sent, however its wait ended.
++	#[kio::test]
++	async fn a_fetch_the_stream_never_took_is_not_counted() {
++		use crate::lite::test_transport::ScriptedSession;
++
++		let waiter = kio::Waiter::noop();
++		for end in ["cancelled", "cancelled midway", "retired", "dropped", "failed"] {
++			let session = match end {
++				"failed" => ScriptedSession::new(Vec::new()),
++				"cancelled midway" => ScriptedSession::new(Vec::new()).with_send_window(3),
++				_ => ScriptedSession::new(Vec::new()).with_send_window(0),
++			};
++			if end == "failed" {
++				session.log.fail_writes();
++			}
++			let info = track::Info::default().with_max_age(None);
++			let (track, _reader) = gapped(&info, &[]);
++			let requests = track.requests();
++			let fetch = track.consume().fetch_group(1, None);
++			let Poll::Ready(Ok(fill)) = requests.poll_requested_groups(&waiter) else {
++				panic!("{end}: group 1 is asked");
++			};
++			let fetched = Arc::new(UpstreamFetches::default());
++			let route = kio::Producer::new(());
++			let mut serve = counted_serve(crate::driver::Transport::new(session.clone()), &fetched);
++			serve.validity = crate::model::broadcast::RequestValidity::token(Some(route.consume()));
++			let mut run = FillServeRun::new(serve, fill, FetchInfo::Known(info));
++			let done = kio::Task::poll(&mut run, &waiter).is_ready();
++			assert_eq!(done, end == "failed", "{end}: only a blocked write waits");
++			assert_eq!(session.log.bi_opens(), 1, "{end}: the stream opened");
++			let written = session.log.writes.lock().unwrap().len();
++			assert_eq!(written, if end == "cancelled midway" { 3 } else { 0 }, "{end}");
++			match end {
++				"retired" => drop(route),
++				"dropped" => {}
++				_ => drop(fetch),
++			}
++			if end != "dropped" {
++				assert!(kio::Task::poll(&mut run, &waiter).is_ready(), "{end}");
++			}
++			drop(run);
++			assert_eq!(counts(&fetched), [0; 5], "{end}");
++		}
++	}
++
++	/// A FETCH held up by the stream counts once, as it goes out, for whoever waits on it then.
++	#[kio::test]
++	async fn a_fetch_the_stream_held_up_counts_once_it_goes_out() {
++		use crate::lite::test_transport::SinkSession;
++
++		let waiter = kio::Waiter::noop();
++		for stays in [false, true] {
++			let info = track::Info::default().with_max_age(None);
++			let (track, mut reader) = gapped(&info, &[0, 2]);
++			let requests = track.requests();
++			while reader.poll_recv_group(&waiter).is_ready() {}
++			let fetch = track.consume().fetch_group(1, None);
++			let Poll::Ready(Ok(fill)) = requests.poll_requested_groups(&waiter) else {
++				panic!("group 1 is asked");
++			};
++			let gate = kio::Producer::new(false);
++			let session = SinkSession::gated_bi(gate.consume());
++			let fetched = Arc::new(UpstreamFetches::default());
++			let serve = counted_serve(crate::driver::Transport::new(session), &fetched);
++			let mut run = FillServeRun::new(serve, fill, FetchInfo::Known(info));
++			assert!(kio::Task::poll(&mut run, &waiter).is_pending());
++			assert_eq!(counts(&fetched), [0; 5], "still buffered");
++			let fetch = stays.then_some(fetch);
++			*gate.write().ok().unwrap() = true;
++			for _ in 0..2 {
++				assert!(
++					kio::Task::poll(&mut run, &waiter).is_pending(),
++					"the peer has yet to answer"
++				);
++				let forwarded = u64::from(stays);
++				assert_eq!(counts(&fetched), [1 - forwarded, forwarded, 0, 0, 0], "{stays}");
++			}
++			drop((run, fetch));
++			assert_eq!(counts(&fetched)[2..], [0, 0, 1], "{stays}: given up unanswered");
++		}
++	}
++
  	/// A track still waiting on TRACK_INFO ends once nobody wants it, whether its TRACK
  	/// transport header never finished, its request is stuck in
  	/// send, or its peer never answers.
-@@ -6768,6 +6922,7 @@ mod tests {
+@@ -6768,6 +7055,7 @@ mod tests {
  					instance: None,
  					node: None,
  					name: "video".to_string(),
@@ -270,7 +433,7 @@ index ff46d7a..b22d0dd 100644
  				},
  				request,
  			);
-@@ -6822,6 +6977,7 @@ mod tests {
+@@ -6822,6 +7110,7 @@ mod tests {
  			instance: None,
  			node: None,
  			name: "video".to_string(),
@@ -278,7 +441,7 @@ index ff46d7a..b22d0dd 100644
  		};
  		(waiting, TrackServeRun::new(serve, request))
  	}
-@@ -7224,6 +7380,7 @@ mod tests {
+@@ -7224,6 +7513,7 @@ mod tests {
  				instance: None,
  				node: None,
  				name: "video".to_string(),
@@ -286,7 +449,7 @@ index ff46d7a..b22d0dd 100644
  			},
  			request,
  		);
-@@ -7419,6 +7576,7 @@ mod tests {
+@@ -7419,6 +7709,7 @@ mod tests {
  				instance: None,
  				node: None,
  				name: "video".to_string(),
@@ -294,7 +457,7 @@ index ff46d7a..b22d0dd 100644
  			},
  			request,
  		);
-@@ -7472,6 +7630,7 @@ mod tests {
+@@ -7472,6 +7763,7 @@ mod tests {
  			instance: None,
  			node: None,
  			name: "catalog.json".to_string(),
@@ -302,7 +465,7 @@ index ff46d7a..b22d0dd 100644
  		};
  
  		let broadcast = crate::broadcast::Info::new().produce();
-@@ -7541,6 +7700,7 @@ mod tests {
+@@ -7541,6 +7833,7 @@ mod tests {
  			instance: None,
  			node: None,
  			name: "audio".to_string(),
@@ -310,7 +473,7 @@ index ff46d7a..b22d0dd 100644
  		};
  
  		let broadcast = crate::broadcast::Info::new().produce();
-@@ -7607,6 +7767,7 @@ mod tests {
+@@ -7607,6 +7900,7 @@ mod tests {
  				instance: None,
  				node: None,
  				name: "audio".to_string(),
@@ -318,7 +481,7 @@ index ff46d7a..b22d0dd 100644
  			};
  
  			let broadcast = crate::broadcast::Info::new().produce();
-@@ -7706,6 +7867,7 @@ mod tests {
+@@ -7706,6 +8000,7 @@ mod tests {
  			instance: None,
  			node: None,
  			name: "audio".to_string(),
@@ -326,7 +489,7 @@ index ff46d7a..b22d0dd 100644
  		};
  
  		let broadcast = crate::broadcast::Info::new().produce();
-@@ -7769,6 +7931,7 @@ mod tests {
+@@ -7769,6 +8064,7 @@ mod tests {
  				instance: None,
  				node: None,
  				name: "audio".to_string(),
@@ -334,7 +497,7 @@ index ff46d7a..b22d0dd 100644
  			};
  
  			let broadcast = crate::broadcast::Info::new().produce();
-@@ -7889,6 +8052,7 @@ mod tests {
+@@ -7889,6 +8185,7 @@ mod tests {
  					instance: None,
  					node: None,
  					name: "catalog.json".to_string(),
@@ -342,7 +505,7 @@ index ff46d7a..b22d0dd 100644
  				},
  				session,
  				producer,
-@@ -7965,6 +8129,7 @@ mod tests {
+@@ -7965,6 +8262,7 @@ mod tests {
  				instance: None,
  				node: None,
  				name: "video".into(),
@@ -350,7 +513,7 @@ index ff46d7a..b22d0dd 100644
  			};
  			let broadcast = crate::broadcast::Info::new().produce();
  			let mut serving = ServeLoop::new(&serve, broadcast.reserve_track("video").unwrap(), Default::default());
-@@ -8039,6 +8204,7 @@ mod tests {
+@@ -8039,6 +8337,7 @@ mod tests {
  				instance: None,
  				node: None,
  				name: "video".into(),
@@ -358,7 +521,15 @@ index ff46d7a..b22d0dd 100644
  			};
  			let broadcast = crate::broadcast::Info::new().produce();
  			let mut serving = ServeLoop::new(&serve, broadcast.reserve_track("video").unwrap(), Default::default());
-@@ -10804,6 +10970,8 @@ struct TrackServe {
+@@ -10139,7 +10438,6 @@ mod tests {
+ 		}
+ 		assert!(track.closed().now_or_never().is_none());
+ 	}
+-
+ }
+ 
+ /// The ranges a SUBSCRIBE carries for `subscription`, without the empty ones.
+@@ -10804,6 +11102,8 @@ struct TrackServe {
  	/// The node to ask for (lite-07), or none to let the peer select.
  	node: Option<crate::route::NodeId>,
  	name: String,
@@ -367,19 +538,18 @@ index ff46d7a..b22d0dd 100644
  }
  
  impl TrackServe {
-@@ -13210,12 +13378,84 @@ impl kio::Task for FillServeRun {
- 				debug_assert!(false, "fill group {key} left unanswered");
- 				return Poll::Ready(());
- 			}
--			let run = FetchServeRun::new(self.serve.clone(), self.fill.group(key), self.info.clone());
-+			let run = FetchServeRun::new(
-+				self.serve.clone(),
-+				self.fill.group(key),
-+				self.info.clone(),
-+				self.fill.is_fetch(),
-+			);
- 			self.run = Some((key, run));
- 		}
+@@ -11496,7 +11796,9 @@ impl SharedDatagrams {
+ 			.create_unlisted_datagrams(serve.name.as_str(), info)
+ 			.ok()?;
+ 		let key = (serve.path.clone(), serve.name.clone());
+-		serve.subscriber.install_legacy(key.clone(), &producer, info.timescale, false);
++		serve
++			.subscriber
++			.install_legacy(key.clone(), &producer, info.timescale, false);
+ 		Some(Self {
+ 			subscriber: serve.subscriber.clone(),
+ 			key,
+@@ -13216,6 +13518,73 @@ impl kio::Task for FillServeRun {
  	}
  }
  
@@ -387,9 +557,9 @@ index ff46d7a..b22d0dd 100644
 +/// is let go. Counts only: neither the broadcast nor the track is named.
 +#[derive(Default)]
 +struct UpstreamFetches {
-+	/// Sent for this side's own readers, which missed a group.
++	/// Sent for a group only this side's own readers, which missed it, were waiting on.
 +	own: atomic::AtomicU64,
-+	/// Sent because a [`track::Consumer::fetch_group`] asked, as a peer's FETCH does.
++	/// Sent for a group a [`track::Consumer::fetch_group`] was waiting on, as a peer's FETCH does.
 +	forwarded: atomic::AtomicU64,
 +	served: atomic::AtomicU64,
 +	/// Ended by the peer or the session.
@@ -453,31 +623,19 @@ index ff46d7a..b22d0dd 100644
  /// Serves one downstream fetch end-to-end on its own bidi stream: send FETCH,
  /// then fill the group from the bare FRAME messages that follow. The track's
  /// info comes from its TRACK_INFO, which the response waits for unread if it
-@@ -13229,6 +13469,10 @@ struct FetchServeRun {
+@@ -13229,6 +13598,8 @@ struct FetchServeRun {
  	session: Transport,
  	info: FetchInfo,
  	group: u64,
-+	/// Whether a reader's FETCH asked for it, rather than this side's own miss.
-+	forwarded: bool,
-+	/// Set once the FETCH is written.
++	/// Set once the stream took the whole FETCH.
 +	count: Option<FetchCount>,
  	state: FetchRunState,
  	/// Holds the session busy until the fetch ends.
  	_working: crate::session::Working,
-@@ -13273,7 +13517,7 @@ impl FetchRunState {
- }
- 
- impl FetchServeRun {
--	fn new(serve: TrackServe, request: track::GroupFill, info: FetchInfo) -> Self {
-+	fn new(serve: TrackServe, request: track::GroupFill, info: FetchInfo, forwarded: bool) -> Self {
- 		let session = serve.subscriber.session.clone();
- 		let group = request.key();
- 		Self {
-@@ -13285,11 +13529,22 @@ impl FetchServeRun {
+@@ -13285,11 +13656,21 @@ impl FetchServeRun {
  			session,
  			info,
  			group,
-+			forwarded,
 +			count: None,
  			state: FetchRunState::Open { request: Some(request) },
  		}
@@ -496,23 +654,18 @@ index ff46d7a..b22d0dd 100644
  impl Drop for FetchServeRun {
  	fn drop(&mut self) {
  		// Dropped because the session stopped allowing the broadcast, or because the
-@@ -13451,6 +13706,7 @@ impl kio::Task for FetchServeRun {
- 						self.state = FetchRunState::Done;
- 						return Poll::Ready(());
- 					}
-+					self.count = Some(FetchCount::sent(&self.serve.fetched, self.forwarded));
- 					self.state = FetchRunState::Send {
- 						request: Some(request),
- 						stream,
-@@ -13465,6 +13721,7 @@ impl kio::Task for FetchServeRun {
- 						else {
- 							unreachable!()
- 						};
-+						self.end(false);
- 						stream.writer.abort(&err);
- 						request.expect("request pending").reject(err);
- 						return Poll::Ready(());
-@@ -13505,6 +13762,7 @@ impl kio::Task for FetchServeRun {
+@@ -13478,6 +13859,10 @@ impl kio::Task for FetchServeRun {
+ 					else {
+ 						unreachable!()
+ 					};
++					// Counted only now: a FETCH still buffered never reached the peer. Whoever waits
++					// on this group as it goes out is who it was sent for.
++					let forwarded = request.as_ref().expect("request pending").is_fetched();
++					self.count = Some(FetchCount::sent(&self.serve.fetched, forwarded));
+ 					// The answer may wait unread on the TRACK_INFO sent alongside, so a full
+ 					// window stops it before that TRACK_INFO.
+ 					stream.reader.set_priority(crate::priority::RECV_PARKED);
+@@ -13505,6 +13890,7 @@ impl kio::Task for FetchServeRun {
  							else {
  								unreachable!()
  							};
@@ -520,7 +673,7 @@ index ff46d7a..b22d0dd 100644
  							stream.writer.abort(&err);
  							stream.reader.abort(&err);
  							request.expect("request pending").reject(err);
-@@ -13535,6 +13793,7 @@ impl kio::Task for FetchServeRun {
+@@ -13535,6 +13921,7 @@ impl kio::Task for FetchServeRun {
  					));
  					if let Err(err) = answered {
  						tracing::debug!(track = %self.serve.name, group = self.group, %err, "fetch refused");
@@ -528,7 +681,7 @@ index ff46d7a..b22d0dd 100644
  						stream.writer.abort(&err);
  						request.reject(err);
  						return Poll::Ready(());
-@@ -13608,6 +13867,7 @@ impl kio::Task for FetchServeRun {
+@@ -13608,6 +13995,7 @@ impl kio::Task for FetchServeRun {
  					else {
  						unreachable!()
  					};
@@ -536,3 +689,309 @@ index ff46d7a..b22d0dd 100644
  					match res {
  						// Whole at a GROUP_END's end, else closed; an end the group refuses aborts it.
  						Ok(end) => {
+@@ -13654,7 +14042,10 @@ mod runtime_default_seams {
+ 
+ 	#[test]
+ 	fn pending_deadline_is_fixed_two_seconds() {
+-		assert_eq!(crate::demand_watch::pending_deadline(), std::time::Duration::from_secs(2));
++		assert_eq!(
++			crate::demand_watch::pending_deadline(),
++			std::time::Duration::from_secs(2)
++		);
+ 	}
+ 
+ 	#[test]
+@@ -13680,16 +14071,40 @@ mod runtime_default_seams {
+ 		let replacement = datagram::standalone(old.name());
+ 		let new_token = replacement.track_token();
+ 		assert_ne!(old_token, new_token);
+-		subscriber.install_legacy((path.clone(), old.name().to_string()), &replacement, Some(Timescale::MICRO), true);
++		subscriber.install_legacy(
++			(path.clone(), old.name().to_string()),
++			&replacement,
++			Some(Timescale::MICRO),
++			true,
++		);
+ 		assert!(subscriber.pending.lock().by_token.get(&old_token).is_none());
+-		assert_eq!(subscriber.pending.lock().count, PENDING_SESSION_COUNT - PENDING_ROUTE_COUNT);
++		assert_eq!(
++			subscriber.pending.lock().count,
++			PENDING_SESSION_COUNT - PENDING_ROUTE_COUNT
++		);
+ 		let key = (path.clone(), old.name().to_string());
+ 		for _ in 0..PENDING_ROUTE_COUNT {
+ 			hold_raw(&subscriber, &replacement, 0xB2);
+ 		}
+-		assert_eq!(subscriber.pending.lock().by_token.get(&new_token).map(|queue| queue.len()), Some(4));
++		assert_eq!(
++			subscriber
++				.pending
++				.lock()
++				.by_token
++				.get(&new_token)
++				.map(|queue| queue.len()),
++			Some(4)
++		);
+ 		subscriber.release_legacy(&key, &old);
+-		assert_eq!(subscriber.pending.lock().by_token.get(&new_token).map(|queue| queue.len()), Some(4));
++		assert_eq!(
++			subscriber
++				.pending
++				.lock()
++				.by_token
++				.get(&new_token)
++				.map(|queue| queue.len()),
++			Some(4)
++		);
+ 		subscriber.release_legacy(&key, &replacement);
+ 		assert!(subscriber.pending.lock().by_token.get(&new_token).is_none());
+ 	}
+@@ -13704,7 +14119,10 @@ mod runtime_default_seams {
+ 			let mut pending = subscriber.pending.lock();
+ 			let queue = pending.by_token.get_mut(&token).unwrap();
+ 			let body = queue.front_mut().unwrap();
+-			body.at = body.at.checked_sub(crate::demand_watch::pending_deadline()).expect("instant");
++			body.at = body
++				.at
++				.checked_sub(crate::demand_watch::pending_deadline())
++				.expect("instant");
+ 		}
+ 		subscriber.expire_pending();
+ 		assert!(subscriber.pending.lock().by_token.get(&token).is_none());
+diff --git a/rs/moq-net/src/model/track/fill.rs b/rs/moq-net/src/model/track/fill.rs
+index fab777a..fbf4e05 100644
+--- a/rs/moq-net/src/model/track/fill.rs
++++ b/rs/moq-net/src/model/track/fill.rs
+@@ -59,6 +59,9 @@ struct Pending {
+ 	fetch: bool,
+ 	// How many joins still read each key: one a reader narrowed away is no longer owed.
+ 	wants: RangeMap<u64, u32>,
++	// How many of those joins are fetches, for each key: `fetch` says only that one ever
++	// joined some part of the fill.
++	fetches: RangeMap<u64, u32>,
+ 	// What its handler accepted that no join has picked up yet, which holds back the next
+ 	// group: see [`FillGroups::poll_wanted_changed`].
+ 	unseen: RangeSet<u64>,
+@@ -68,39 +71,22 @@ struct Pending {
+ }
+ 
+ impl Pending {
+-	/// Count one more join reading `groups`.
+-	fn want(&mut self, groups: ops::Range<u64>) {
+-		let mut counts: Vec<(ops::Range<u64>, u32)> = self
+-			.wants
+-			.overlapping(&groups)
+-			.map(|(run, count)| (run.start.max(groups.start)..run.end.min(groups.end), count + 1))
+-			.collect();
+-		counts.extend(self.wants.gaps(&groups).map(|gap| (gap, 1)));
+-		for (run, count) in counts {
+-			self.wants.insert(run, count);
++	/// Count one more join reading `groups`, a fetch or not.
++	fn want(&mut self, groups: ops::Range<u64>, fetch: bool) {
++		if fetch {
++			count_in(&mut self.fetches, &groups);
+ 		}
++		count_in(&mut self.wants, &groups);
+ 	}
+ 
+-	/// Count one join out of reading `groups`, which it counted in. Returns the runs nobody
+-	/// reads any more.
+-	fn unwant(&mut self, groups: ops::Range<u64>) -> Vec<ops::Range<u64>> {
++	/// Count one join out of reading `groups`, which it counted in as `fetch` says. Returns the
++	/// runs nobody reads any more.
++	fn unwant(&mut self, groups: ops::Range<u64>, fetch: bool) -> Vec<ops::Range<u64>> {
+ 		self.unseen.remove(groups.clone());
+-		let counts: Vec<(ops::Range<u64>, u32)> = self
+-			.wants
+-			.overlapping(&groups)
+-			.map(|(run, count)| (run.start.max(groups.start)..run.end.min(groups.end), count - 1))
+-			.collect();
+-		let mut unwanted = Vec::new();
+-		for (run, count) in counts {
+-			match count {
+-				0 => {
+-					self.wants.remove(run.clone());
+-					unwanted.push(run);
+-				}
+-				count => self.wants.insert(run, count),
+-			}
++		if fetch {
++			count_out(&mut self.fetches, &groups);
+ 		}
+-		unwanted
++		count_out(&mut self.wants, &groups)
+ 	}
+ 
+ 	/// The runs of `span` a join still reads.
+@@ -112,6 +98,37 @@ impl Pending {
+ 	}
+ }
+ 
++/// Count one more over `groups`.
++fn count_in(counted: &mut RangeMap<u64, u32>, groups: &ops::Range<u64>) {
++	let mut counts: Vec<(ops::Range<u64>, u32)> = counted
++		.overlapping(groups)
++		.map(|(run, count)| (run.start.max(groups.start)..run.end.min(groups.end), count + 1))
++		.collect();
++	counts.extend(counted.gaps(groups).map(|gap| (gap, 1)));
++	for (run, count) in counts {
++		counted.insert(run, count);
++	}
++}
++
++/// Count one less over `groups`, which it counted in. Returns the runs left at none.
++fn count_out(counted: &mut RangeMap<u64, u32>, groups: &ops::Range<u64>) -> Vec<ops::Range<u64>> {
++	let counts: Vec<(ops::Range<u64>, u32)> = counted
++		.overlapping(groups)
++		.map(|(run, count)| (run.start.max(groups.start)..run.end.min(groups.end), count - 1))
++		.collect();
++	let mut emptied = Vec::new();
++	for (run, count) in counts {
++		match count {
++			0 => {
++				counted.remove(run.clone());
++				emptied.push(run);
++			}
++			count => counted.insert(run, count),
++		}
++	}
++	emptied
++}
++
+ /// What a reader asks its fills with, which it may change while they are out.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(in crate::model) struct Asking {
+@@ -300,6 +317,8 @@ pub(super) struct Join {
+ 	pub groups: ops::Range<u64>,
+ 	// The part of `groups` it still reads, counted in the fill's wants.
+ 	held: RangeSet<u64>,
++	// Whether a fetch holds it, so `held` counts in the fill's fetches too.
++	fetch: bool,
+ 	// Counts this reader in the fill's demand; `None` only while dropping.
+ 	outcome: Option<kio::Consumer<Outcome>>,
+ 	attempt: kio::ProducerWeak<Outcome>,
+@@ -337,7 +356,7 @@ impl Drop for Join {
+ 			return;
+ 		}
+ 		for run in std::mem::take(&mut self.held).iter() {
+-			fills.unwant(self.id, run.clone());
++			fills.unwant(self.id, run.clone(), self.fetch);
+ 		}
+ 		if !self.attempt.wanted() {
+ 			fills.withdraw(self.id);
+@@ -398,7 +417,7 @@ impl Join {
+ 			return;
+ 		}
+ 		for run in released {
+-			fills.unwant(self.id, run);
++			fills.unwant(self.id, run, self.fetch);
+ 		}
+ 	}
+ }
+@@ -525,7 +544,7 @@ impl FillState {
+ 			if groups.is_empty() {
+ 				continue;
+ 			}
+-			pending.want(groups.clone());
++			pending.want(groups.clone(), ask.fetch);
+ 			pending.fetch |= ask.fetch;
+ 			pending.asks.lock().add(&ask.asking);
+ 			joins.push(Join {
+@@ -533,6 +552,7 @@ impl FillState {
+ 				id,
+ 				held: RangeSet::from_iter([groups.clone()]),
+ 				groups,
++				fetch: ask.fetch,
+ 				outcome: Some(pending.result.consume()),
+ 				attempt: pending.result.weak(),
+ 				asking: ask.asking,
+@@ -568,6 +588,7 @@ impl FillState {
+ 				id,
+ 				groups: groups.clone(),
+ 				held: RangeSet::from_iter([groups.clone()]),
++				fetch: ask.fetch,
+ 				outcome: Some(result.consume()),
+ 				attempt: result.weak(),
+ 				asking: ask.asking,
+@@ -587,6 +608,7 @@ impl FillState {
+ 					flight: false,
+ 					fetch: ask.fetch,
+ 					wants: RangeMap::from_iter([(groups.clone(), 1)]),
++					fetches: ask.fetch.then(|| (groups.clone(), 1)).into_iter().collect(),
+ 					unseen: RangeSet::new(),
+ 					result,
+ 				},
+@@ -618,7 +640,7 @@ impl FillState {
+ 		});
+ 		let id = match boarding {
+ 			Some((id, pending)) => {
+-				pending.want(groups.clone());
++				pending.want(groups.clone(), false);
+ 				pending.asks.lock().add(&asking);
+ 				*id
+ 			}
+@@ -639,6 +661,7 @@ impl FillState {
+ 						flight: true,
+ 						fetch: false,
+ 						wants: RangeMap::from_iter([(groups.clone(), 1)]),
++						fetches: RangeMap::new(),
+ 						unseen: RangeSet::new(),
+ 						result: Default::default(),
+ 					},
+@@ -653,6 +676,7 @@ impl FillState {
+ 			id,
+ 			held: RangeSet::from_iter([groups.clone()]),
+ 			groups,
++			fetch: false,
+ 			outcome: Some(pending.result.consume()),
+ 			attempt: pending.result.weak(),
+ 			asking,
+@@ -673,6 +697,7 @@ impl FillState {
+ 			id,
+ 			groups: ask.start.group..ask.end,
+ 			held: RangeSet::new(),
++			fetch: false,
+ 			outcome: Some(result.consume()),
+ 			attempt: result.weak(),
+ 			asking: ask.asking,
+@@ -690,6 +715,7 @@ impl FillState {
+ 				flight: false,
+ 				fetch: false,
+ 				wants: RangeMap::new(),
++				fetches: RangeMap::new(),
+ 				unseen: RangeSet::new(),
+ 				result,
+ 			},
+@@ -703,11 +729,11 @@ impl FillState {
+ 	/// being cancelled, so a key a fill stops owing stays unowed. Its answers are
+ 	/// forgotten too, so a wide fill holds the answers its readers have yet to take, not one
+ 	/// per group its source answered.
+-	fn unwant(&mut self, id: u64, groups: ops::Range<u64>) {
++	fn unwant(&mut self, id: u64, groups: ops::Range<u64>, fetch: bool) {
+ 		let Some(pending) = self.pending.get_mut(&id) else {
+ 			return;
+ 		};
+-		let unwanted = pending.unwant(groups);
++		let unwanted = pending.unwant(groups, fetch);
+ 		let answered = {
+ 			let outcome = pending.result.read();
+ 			unwanted
+@@ -1661,6 +1687,18 @@ impl GroupFill {
+ 		self.inner.poll_unwanted(self.key, waiter)
+ 	}
+ 
++	/// Whether a [`Consumer::fetch_group`](super::Consumer::fetch_group) waits on this group now,
++	/// rather than only readers that missed it. Unlike [`FillGroups::is_fetch`] it says nothing
++	/// of the fill's other groups, nor of a fetch that left.
++	pub(crate) fn is_fetched(&self) -> bool {
++		self.inner
++			.fills
++			.read()
++			.pending
++			.get(&self.inner.id)
++			.is_some_and(|pending| pending.fetches.contains_key(&self.key))
++	}
++
+ 	/// Whether a reader still waits on the fill.
+ 	#[cfg(test)]
+ 	pub(crate) fn is_wanted(&self) -> bool {
