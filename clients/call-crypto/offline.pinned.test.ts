@@ -913,9 +913,13 @@ for (const name of ["video", MANIFEST] as Name[])
       // A new epoch has marks of its own: the publisher's source still holds the group written
       // before the loss, the new generation publishes it again, and it is delivered again. (What a
       // returning publisher may republish is the publisher's rule, M1 to M6, not the reader's.)
+      // That group is read before a newer one is written: a mirror reader's delay budget is zero
+      // here, so a newer group that reached it first would rightly end the older one (the race of
+      // mjolnir-rurh.9.15).
       const mirror = await s.w.mirrored("video");
+      const got = await readFrames(mirror, 2);
       s.w.write("video", 11000, 1).finish();
-      const got = await readFrames(mirror, 3);
+      got.push(...(await readFrames(mirror, 1)));
       assert.deepEqual(got.map((x) => x.split(":").slice(1, 4).join(":")).sort(), ["video:10000:0", "video:10000:1", "video:11000:0"]);
       await sleep(100);
       assert.deepEqual(s.read(), {
