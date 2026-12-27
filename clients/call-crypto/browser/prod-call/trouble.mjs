@@ -243,6 +243,10 @@ try {
     }
     const names = h.trackState.split(" ").filter(Boolean).map((x) => x.split(":")[0]);
     if (!names.includes("video")) throw new Error(`the viewer never listed a video track (${h.trackState})`);
+    // The person publishes a camera and a microphone: exactly these three tracks, or the order the
+    // held streams are told apart by means something else (review of the repair, P2).
+    checks.theThreeExpectedTracks = [...names].sort().join(",") === "audio,catalog.json,video";
+    if (!checks.theThreeExpectedTracks) throw new Error(`expected the tracks audio, catalog.json and video, the viewer lists ${names.join(", ")}; nothing is concluded`);
     // One SUBSCRIBE per listed track, written in the order of the list.
     h = await until(hold, (x) => x.pending.length >= names.length, 5000, 50);
     if (h.pending.length !== names.length) throw new Error(`could not tell the subscriptions apart: ${h.pending.length} held SUBSCRIBE streams for ${names.length} tracks`);
@@ -293,6 +297,10 @@ try {
     checks.failureAfterStartWait = failedAt - on >= 9000;
     checks.firstWaitNoTrouble = firstWait.slice(0, -1).every((x) => (x.tracks ?? "") === "");
     checks.firstWaitSaidWaiting = firstWait.some((x) => x.video === "peer_video_waiting");
+    // The person's row is there from the first sample that lists their tracks; from then on a
+    // sample without it would read as "no trouble" and prove nothing.
+    const hasRow = (x) => typeof x.tracks === "string" && /(^| )video:/.test(x.trackState ?? "");
+    checks.firstWaitNothingPainted = firstWait.filter(hasRow).length > 0 && firstWait.filter(hasRow).every((x) => x.paints === 0);
     // The replacement subscription is open and held as well: nothing may clear, nothing may play.
     while (Date.now() - failedAt < HOLD_SECONDS * 1000) {
       await sleep(250);
@@ -301,7 +309,9 @@ try {
     const held = out.series.filter((x) => x.phase === "held");
     checks.heldTroubleNeverCleared = held.every((x) => /(^| )video:peer_track_/.test(x.tracks ?? ""));
     checks.heldNeverPlaying = held.every((x) => x.video !== "peer_video_playing");
-    checks.heldNoPaint = held.at(-1).paints === held[0].paints;
+    // Nothing at all was painted before the release: zero, not "no more than before".
+    checks.heldNoPaint = held.every((x) => x.paints === 0);
+    checks.heldRowAlwaysThere = held.every(hasRow);
     step(`viewer: ${HOLD_SECONDS} s with the replacement held`, { tracks: [...new Set(held.map((x) => x.tracks))], says: [...new Set(held.map((x) => x.video))], trackStates: [...new Set(held.map((x) => x.trackState))], paintsFrom: held[0].paints, paintsTo: held.at(-1).paints, streamsHeld: held.at(-1).held });
     const paintsAtRelease = held.at(-1).paints;
     await viewer.evaluate(() => globalThis[Symbol.for("mjolnir.hold")].open());
@@ -310,7 +320,10 @@ try {
     const after = out.series.filter((x) => x.phase === "released");
     const videoTrouble = (x) => /(^| )video:peer_track_/.test(x.tracks ?? "");
     const firstClear = after.find((x) => !videoTrouble(x));
-    checks.cleared = (clear.tracks ?? "") === "" && clear.video === "peer_video_playing";
+    checks.cleared = clear.tracks === "" && clear.video === "peer_video_playing" && /(^| )video:reading/.test(clear.trackState ?? "");
+    // A row that is gone has no trouble on it either: that is not the trouble ending.
+    checks.rowNeverLostAfterRelease = after.every(hasRow);
+    checks.clearedWhileTheTrackIsRead = firstClear !== undefined && hasRow(firstClear) && /(^| )video:reading/.test(firstClear.trackState ?? "");
     // Cleared only through painted pictures: at the first sample without video trouble the page had counted new pictures.
     checks.clearedAfterPaints = firstClear !== undefined && firstClear.paints >= paintsAtRelease + 2;
     checks.noClearWithoutPaint = after.every((x) => videoTrouble(x) || x.paints >= paintsAtRelease + 2);
@@ -323,7 +336,10 @@ try {
     step("viewer: released", { msToClear: Date.now() - released, paintsAtRelease, paintsAtFirstClear: firstClear?.paints ?? null, says: clear.video, tracks: clear.tracks, trackState: clear.trackState, canvasChanged: checks.canvasChangedAfterRelease });
     // The console: one sanitized line for the failure, naming the track, the reason and what comes next.
     const lines = out.console.filter((l) => l.who === "viewer" && /^call: remote /.test(l.text));
-    checks.oneFailureLine = lines.filter((l) => l.text === "call: remote [HOST] track_failed track=video reason=Refused:start next=resubscribe").length === 1;
+    // Equal lines are stored once with a count: the line must be there once and have been printed once.
+    const failure = lines.filter((l) => l.text === "call: remote [HOST] track_failed track=video reason=Refused:start next=resubscribe");
+    checks.oneFailureLine = failure.length === 1 && failure[0].count === 1;
+    checks.noLinePrintedTwice = lines.every((l) => l.count === 1);
     checks.consoleOnlyKnownShapes = lines.every((l) => /^call: remote \[HOST\] [a-z_]+( track=[A-Za-z0-9._/-]+)? reason=[A-Za-z_:]+( next=[a-z_]+)?( \(no further lines about remote tracks in this call\))?$/.test(l.text));
     step("viewer: console lines about the remote person", lines.map((l) => `${l.text} x${l.count}`));
   }

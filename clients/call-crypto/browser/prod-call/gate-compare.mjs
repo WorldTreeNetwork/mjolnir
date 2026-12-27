@@ -8,8 +8,17 @@
 //   4. an encoder is built from the installed class for each accepted candidate, configured the way
 //      Hang configures a live encoder, and fed real frames; what the browser's own `configure`
 //      received is recorded, and whether chunks came out.
-// The output says, per question, whether the answer and the shape of the returned config are the
-// same, and lists every difference. Nothing here is a secret; no network beyond localhost.
+// The output says, per question, whether the answer and the whole returned config are the same,
+// and lists every difference. Nothing here is a secret; no network beyond localhost.
+//
+// What is required (review of the repair, P2), or the driver exits non-zero:
+//   * a question that is not exactly one of Hang's probes gets the browser's own answer, value for
+//     value, and no throwaway encoder is built for it;
+//   * for one of Hang's probes the only difference allowed is `supported: true -> false` where the
+//     gate recorded a refusal; the returned config is the browser's, value for value;
+//   * every accepted candidate, built the way Hang builds a live encoder (a shallow copy of its
+//     probe), gives ten chunks from ten frames with no error, and the browser's own `configure`
+//     received the latency mode the gate accepted.
 //
 //   PW=<dir of playwright-core> node gate-compare.mjs <brave|firefox> [...]
 import { createServer } from "node:http";
@@ -58,9 +67,12 @@ async function compare() {
     try {
       const r = await Class.isConfigSupported(q);
       const c = r?.config;
+      // Every member, in a fixed order, undefined shown as such: the whole normalized value.
+      const whole = (v) => (v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${k}:${whole(v[k])}`).join(",")}}` : String(v));
       return {
         supported: r?.supported,
         keys: c && typeof c === "object" ? Object.keys(c).sort().join(",") : String(c),
+        config: whole(c),
         latencyMode: c?.latencyMode ?? null,
         bitrateMode: c?.bitrateMode ?? null,
         sameObject: c === q,
@@ -86,7 +98,12 @@ async function compare() {
   const { installEncoderGate } = await import("/page/encoder-gate.ts");
   const gate = installEncoderGate();
   const decisions = [];
-  gate.onDecision((d) => decisions.push({ codec: d.probe.codec, hw: d.probe.hardwareAcceleration, size: `${d.probe.width}x${d.probe.height}`, accepted: d.accepted ?? null, verified: d.verified, refusal: d.refusal ?? null, realtime: d.realtime ?? null, quality: d.quality ?? null, evidence: d.evidence }));
+  // The probe objects themselves, in the order of `decisions`: a live config is a copy of its probe.
+  const asked = [];
+  gate.onDecision((d) => {
+    asked.push(d.probe);
+    decisions.push({ codec: d.probe.codec, hw: d.probe.hardwareAcceleration, size: `${d.probe.width}x${d.probe.height}`, accepted: d.accepted ?? null, verified: d.verified, refusal: d.refusal ?? null, realtime: d.realtime ?? null, quality: d.quality ?? null, evidence: d.evidence });
+  });
   const Gated = VideoEncoder;
   const gated = [];
   const t0 = performance.now();
@@ -135,8 +152,10 @@ async function compare() {
     }
     return { chunks, error, nativeConfigureSaw: seen[before] ?? null };
   };
-  for (const d of decisions.filter((d) => d.accepted && d.size === "640x480")) {
-    const config = { ...probe(d.codec, d.hw, 320, 240), bitrate: 400_000 };
+  for (const [i, d] of decisions.entries()) {
+    if (!d.accepted || d.size !== "640x480") continue;
+    // As Hang derives it (pinned encoder.ts:822): a shallow copy of the probe, smaller, another bitrate.
+    const config = { ...asked[i], width: 320, height: 240, bitrate: 400_000 };
     live.push({ candidate: `${d.codec} ${d.hw}`, gateAccepted: d.accepted, throughGate: await encode(Gated, config), withoutGate: await encode(Native, config) });
   }
   Native.prototype.configure = configure;
@@ -162,15 +181,35 @@ for (const kind of process.argv.slice(2)) {
       if (n.threw !== g.threw) d.push(`threw ${n.threw ?? "no"} -> ${g.threw ?? "no"}`);
       if (n.supported !== g.supported) d.push(`supported ${n.supported} -> ${g.supported}`);
       if (n.keys !== g.keys) d.push(`config keys [${n.keys}] -> [${g.keys}]`);
+      else if (n.config !== g.config) d.push(`config ${n.config} -> ${g.config}`);
       if (n.latencyMode !== g.latencyMode) d.push(`config.latencyMode ${n.latencyMode} -> ${g.latencyMode}`);
       if (n.bitrateMode !== g.bitrateMode) d.push(`config.bitrateMode ${n.bitrateMode} -> ${g.bitrateMode}`);
       if (n.sameObject !== g.sameObject) d.push(`returns the asked object ${n.sameObject} -> ${g.sameObject}`);
       if (d.length) differences.push({ question: name, differences: d });
     }
+    // What is allowed to differ, and what the live encoders must do.
+    const hang = (name) => /^hang avc1\.[0-9A-F]{6} prefer-(hardware|software) \d+x\d+$/.test(name);
+    const refusedByGate = (name) => r.decisions.some((x) => name === `hang ${x.codec} ${x.hw} ${x.size}` && x.refusal !== null);
+    const unexpected = differences.filter((x) => !(hang(x.question) && refusedByGate(x.question) && x.differences.length === 1 && x.differences[0] === "supported true -> false"));
+    const strayEncoders = r.gated.filter(([name, g]) => !hang(name) && g.throwawayEncoders > 0).map(([name]) => name);
+    const liveWrong = r.live.filter((x) => !(x.throughGate.chunks === 10 && x.throughGate.error === null && x.throughGate.nativeConfigureSaw?.latencyMode === x.gateAccepted)).map((x) => x.candidate);
+    const checks = {
+      installedIsSubclass: r.installedIsSubclass === true,
+      noUnexpectedDifference: unexpected.length === 0,
+      noEncoderForOtherQuestions: strayEncoders.length === 0,
+      someCandidateAccepted: r.live.length > 0,
+      everyAcceptedCandidateEncodesUnderItsMode: liveWrong.length === 0,
+    };
+    if (!Object.values(checks).every(Boolean)) failed = true;
     const out = {
       engine: kind,
       version: b.version(),
       questions: r.native.length,
+      pass: Object.values(checks).every(Boolean),
+      checks,
+      unexpected,
+      strayEncoders,
+      liveWrong,
       installedIsSubclass: r.installedIsSubclass,
       differences,
       gateTotalMs: r.allMs,

@@ -20,45 +20,13 @@
 // painted, nothing audible plays, for OFF_SECONDS. For a thing left on: it arrives. Then the owner
 // switches on what was off, and it arrives.
 import { OBSERVE, sampleInPage } from "./observe.mjs";
-import { attr, run, sleep, textOf, until } from "./lib.mjs";
+import { attr, DEVICES, DIAL, run, sleep, textOf, until } from "./lib.mjs";
 
 const [ownerKind, guestKind, path, off, outDir] = process.argv.slice(2);
 if (!["failed", "pending", "joined"].includes(path) || !["both", "camera", "microphone"].includes(off) || !outDir) throw new Error("usage: mute-retry.mjs <owner> <guest> <failed|pending|joined> <both|camera|microphone> <out dir>");
 const OFF_SECONDS = Number(process.env.OFF_SECONDS ?? 12);
 const camOff = off !== "microphone";
 const micOff = off !== "camera";
-
-// How the owner's sessions open. `refuse`: this many constructions throw. `hold`: every session's
-// `ready` waits for release() (all of them: the pinned library opens a second one after 500 ms).
-const DIAL = (refuse, hold) => `(() => {
-  const N = WebTransport;
-  let open;
-  const gate = ${hold} ? new Promise((r) => (open = r)) : Promise.resolve();
-  const D = (globalThis[Symbol.for("mjolnir.dials")] = { refused: 0, constructed: 0, ready: 0, left: ${refuse}, release() { open?.(); } });
-  globalThis.WebTransport = new Proxy(N, { construct(t, args, nt) {
-    if (D.left > 0) { D.left--; D.refused++; throw new DOMException("refused by the test", "NetworkError"); }
-    D.constructed++;
-    const wt = Reflect.construct(t, args, nt);
-    const ready = gate.then(() => wt.ready);
-    ready.then(() => D.ready++, () => {});
-    return new Proxy(wt, { get(o, k) { if (k === "ready") return ready; const v = o[k]; return typeof v === "function" ? v.bind(o) : v; } });
-  } });
-})();`;
-// Every request for a device, and every track the page was given.
-const DEVICES = `(() => {
-  const V = (globalThis[Symbol.for("mjolnir.devices")] = { asked: { video: 0, audio: 0, screen: 0 }, tracks: [],
-    live() { const n = { video: 0, audio: 0 }; for (const t of this.tracks) if (t.readyState === "live") n[t.kind]++; return n; } });
-  const md = navigator.mediaDevices;
-  if (!md) return;
-  const gum = md.getUserMedia.bind(md);
-  md.getUserMedia = async (c) => {
-    if (c && c.video) V.asked.video++;
-    if (c && c.audio) V.asked.audio++;
-    const s = await gum(c);
-    V.tracks.push(...s.getTracks());
-    return s;
-  };
-})();`;
 
 const r = await run("mute-retry", outDir, { path, off, owner: ownerKind, guest: guestKind });
 const { checks, step } = r;

@@ -144,3 +144,53 @@ export async function run(name, outDir, meta = {}) {
     },
   };
 }
+
+// ---------- what a page under test is made to do, and what is counted ----------
+/**
+ * How a page's WebTransport sessions open, and what is counted about them. `refuse`: this many
+ * constructions throw, as for a blocked address. `hold`: every session's `ready` waits for
+ * release() (all of them: the pinned library opens a second one after 500 ms).
+ *
+ * A construction is not a join: the pinned library (net/src/connection/connect.ts) opens a second
+ * session when the first is still opening after 500 ms, sets up MoQ on the winner only and closes
+ * the loser. So three things are counted apart:
+ *   dials    constructions begun while no other was still opening: one per dial of the page;
+ *   hedges   constructions begun while another was still opening: the library's race;
+ *   ready    sessions that were established; open() is how many of those are not closed now.
+ */
+export const DIAL = (refuse, hold) => `(() => {
+  const N = WebTransport;
+  let open;
+  const gate = ${hold} ? new Promise((r) => (open = r)) : Promise.resolve();
+  const D = (globalThis[Symbol.for("mjolnir.dials")] = { refused: 0, constructed: 0, dials: 0, hedges: 0, ready: 0, opening: 0, sessions: [], left: ${refuse},
+    release() { open?.(); }, open() { return this.sessions.filter((s) => s.ready && !s.closed).length; } });
+  globalThis.WebTransport = new Proxy(N, { construct(t, args, nt) {
+    if (D.opening > 0) D.hedges++; else D.dials++;
+    if (D.left > 0) { D.left--; D.refused++; throw new DOMException("refused by the test", "NetworkError"); }
+    D.constructed++;
+    const wt = Reflect.construct(t, args, nt);
+    const s = { ready: false, closed: false };
+    D.sessions.push(s);
+    D.opening++;
+    const ready = gate.then(() => wt.ready);
+    ready.then(() => { s.ready = true; D.ready++; D.opening--; }, () => { D.opening--; });
+    wt.closed.then(() => (s.closed = true), () => (s.closed = true));
+    return new Proxy(wt, { get(o, k) { if (k === "ready") return ready; const v = o[k]; return typeof v === "function" ? v.bind(o) : v; } });
+  } });
+})();`;
+// Every request for a device, and every track the page was given.
+export const DEVICES = `(() => {
+  const V = (globalThis[Symbol.for("mjolnir.devices")] = { asked: { video: 0, audio: 0, screen: 0 }, tracks: [],
+    live() { const n = { video: 0, audio: 0 }; for (const t of this.tracks) if (t.readyState === "live") n[t.kind]++; return n; } });
+  const md = navigator.mediaDevices;
+  if (!md) return;
+  const gum = md.getUserMedia.bind(md);
+  md.getUserMedia = async (c) => {
+    if (c && c.video) V.asked.video++;
+    if (c && c.audio) V.asked.audio++;
+    const s = await gum(c);
+    V.tracks.push(...s.getTracks());
+    return s;
+  };
+})();`;
+
