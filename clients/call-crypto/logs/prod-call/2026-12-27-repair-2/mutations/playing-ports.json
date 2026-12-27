@@ -1,0 +1,10 @@
+[
+ ["the decoder's error is not sampled", "r.decodeError = player.video.out.error?.peek() !== undefined || player.video.source?.out?.error?.peek() !== undefined;", "r.decodeError = player.video.source?.out?.error?.peek() !== undefined;"],
+ ["the source's error is not sampled", "r.decodeError = player.video.out.error?.peek() !== undefined || player.video.source?.out?.error?.peek() !== undefined;", "r.decodeError = player.video.out.error?.peek() !== undefined;"],
+ ["the failure count is not sampled", "r.decodeFailures = typeof failures === \"number\" && Number.isFinite(failures) ? failures : 0;", "r.decodeFailures = 0;"],
+ ["a cleared picture waits for the timer", "at.own(watch(at, player.renderer.out.timestamp, (t) => t === undefined && r.painted !== undefined && sampleSoon?.()));", ""],
+ ["a renderer failure waits for the timer", "at.own(watch(at, player.renderer.out.error, () => sampleSoon?.()));", ""],
+ ["a decoder failure waits for the timer", "if (player.video.out.error) at.own(watch(at, player.video.out.error, () => sampleSoon?.()));", ""],
+ ["a source failure waits for the timer", "if (sourceError) at.own(watch(at, sourceError, () => sampleSoon?.()));", ""],
+ ["every new picture is sampled at once", "(t) => t === undefined && r.painted !== undefined && sampleSoon?.()", "() => sampleSoon?.()"]
+]

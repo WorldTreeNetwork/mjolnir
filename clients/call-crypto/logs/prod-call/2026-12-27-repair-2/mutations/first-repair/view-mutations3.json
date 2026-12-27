@@ -1,0 +1,1 @@
+[["F5 unchosen rendition clears on delivery alone", "const onTile = s.selected === undefined ? kind === \"video\" || kind === \"screen\" : name === s.selected;", "const onTile = name === s.selected;"]]

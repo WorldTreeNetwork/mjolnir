@@ -1,0 +1,97 @@
+[
+ [
+  "a row without a failure forgets an unrecovered one",
+  "        if (mem?.recovered) {\n          this.#memory.delete(name);\n          mem = undefined;\n        }",
+  "        this.#memory.delete(name);\n        mem = undefined;"
+ ],
+ [
+  "the same stream accepted again starts over",
+  "if (this.#epoch !== undefined && n.epoch !== this.#epoch) this.#memory.clear();",
+  "this.#memory.clear();"
+ ],
+ [
+  "another stream keeps the old failures",
+  "        if (this.#epoch !== undefined && n.epoch !== this.#epoch) this.#memory.clear();\n",
+  ""
+ ],
+ [
+  "the stream's epoch is not remembered",
+  "        this.#epoch = n.epoch;\n",
+  ""
+ ],
+ [
+  "a withdrawn track keeps its failure",
+  "        for (const name of [...this.#memory.keys()]) if (!n.names?.includes(name)) this.#memory.delete(name);\n",
+  ""
+ ],
+ [
+  "a parked row keeps its failure",
+  "          else if (t.phase === \"parked\") this.#memory.delete(name);\n",
+  ""
+ ],
+ [
+  "a fresh row in opening says nothing",
+  "          else if (mem) shown.push(starting());\n          break;\n        case \"starting\":",
+  "          break;\n        case \"starting\":"
+ ],
+ [
+  "the kept reason is lost",
+  "      const reason = mem?.reason ?? \"none\";",
+  "      const reason = safeReason(t.failure?.error ?? \"none\");"
+ ],
+ [
+  "a switch is never ambiguous",
+  "    else if (handoff) this.#switching = true;\n",
+  ""
+ ],
+ [
+  "pictures count during a switch without a newer frame",
+  "else if (s.paints > tile.paints && t.deliveredAt > tile.deliveredAt) tile.confirmed += 1;",
+  "else if (s.paints > tile.paints) tile.confirmed += 1;"
+ ],
+ [
+  "a newer frame counts during a switch without a picture",
+  "else if (s.paints > tile.paints && t.deliveredAt > tile.deliveredAt) tile.confirmed += 1;",
+  "else if (t.deliveredAt > tile.deliveredAt) tile.confirmed += 1;"
+ ],
+ [
+  "a tile with no picture stays in the switch",
+  "    if (!s.picture || !s.visible) this.#switching = false;\n    else if (handoff)",
+  "    if (handoff)"
+ ],
+ [
+  "a first choice is a switch",
+  "const handoff = s.selected !== undefined && this.#selected !== undefined && s.selected !== this.#selected;",
+  "const handoff = s.selected !== this.#selected;"
+ ],
+ [
+  "one picture confirms",
+  "if (tile.confirmed >= PAINTS_TO_CONFIRM) mem.recovered = true;",
+  "if (tile.confirmed >= 1) mem.recovered = true;"
+ ],
+ [
+  "the exported threshold is one",
+  "export const PAINTS_TO_CONFIRM = 2;",
+  "export const PAINTS_TO_CONFIRM = 1;"
+ ],
+ [
+  "a malformed epoch is kept as it is",
+  "n.epoch = typeof e.epoch === \"string\" && /^[A-Za-z0-9._:-]{1,80}$/.test(e.epoch) ? e.epoch : \"other\";",
+  "n.epoch = e.epoch as string;"
+ ],
+ [
+  "a clear counts as a paint",
+  "if (s.painted !== this.#last) {\n      this.#paintedAt = now;\n      this.#paints += 1;\n    }",
+  "this.#paintedAt = now;\n    this.#paints += 1;"
+ ],
+ [
+  "a missing row with a failure is not shown",
+  "      if (!mem.recovered) shown.push({ kind: trackKind(name), state: \"reconnecting\", reason: mem.reason, at: mem.seenAt });\n",
+  ""
+ ],
+ [
+  "a missing row shows a recovered failure",
+  "      if (!mem.recovered) shown.push({ kind: trackKind(name), state: \"reconnecting\"",
+  "      shown.push({ kind: trackKind(name), state: \"reconnecting\""
+ ]
+]

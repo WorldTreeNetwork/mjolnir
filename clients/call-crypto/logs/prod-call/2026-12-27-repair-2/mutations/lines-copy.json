@@ -1,0 +1,12 @@
+[
+ ["the screen share uses the camera's words", "const words = slot === \"camera\" ? STATE_TEXT[code] : SCREEN_TEXT[code];", "const words = STATE_TEXT[code];"],
+ ["the camera uses the screen share's words", "const words = slot === \"camera\" ? STATE_TEXT[code] : SCREEN_TEXT[code];", "const words = SCREEN_TEXT[code];"],
+ ["a reason follows an empty line", "return `${words}${words && reason ? ` ${REASON_TEXT[reason] ?? \"\"}` : \"\"}`;", "return `${words}${reason ? ` ${REASON_TEXT[reason] ?? \"\"}` : \"\"}`;"],
+ ["the reason is left out", "return `${words}${words && reason ? ` ${REASON_TEXT[reason] ?? \"\"}` : \"\"}`;", "return words;"],
+ ["a denied screen share says camera permission", "video_permission_denied: \"Screen sharing was not allowed, or the picker was closed.\",", "video_permission_denied: \"Camera permission was denied.\","],
+ ["a switched-off camera says muted", "video_disabled: \"Camera off: you switched it off.\",", "video_disabled: \"Camera muted.\","],
+ ["a starting track says it waits to retry", "peer_track_starting: \"Waiting for this person's %s to start.\",", "peer_track_starting: \"Waiting to retry this person's %s.\","],
+ ["a waiting track claims repeated failures", "peer_track_waiting: \"Waiting to retry this person's %s.\",", "peer_track_waiting: \"This person's %s failed to start several times. Waiting before trying again.\","],
+ ["a publishing failure does not say watching goes on", " You can still watch. Press Reconnect to try again.\",", "\","],
+ ["a setup failure blames the encoder", "setup_failed: \"It could not be set up in this browser.\",", "setup_failed: \"The encoder reported an error.\","]
+]

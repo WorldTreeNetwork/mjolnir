@@ -1,0 +1,400 @@
+## p0-session.json
+CAUGHT [call/session.ts] join starts camera and microphone whatever is switched off: 3 failing
+      ✖ mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired
+      ✖ mjolnir-hqdn.1: switched off while the first dial is still pending: the join starts only what is on
+CAUGHT [call/session.ts] resume starts camera and microphone whatever is switched off: 1 failing
+      ✖ mjolnir-hqdn.1: publishing again after another device took over starts only what is on, and never the screen share
+CAUGHT [call/session.ts] the camera choice is not recorded: 7 failing
+      ✖ mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired
+      ✖ mjolnir-hqdn.1: switched off while the first dial is still pending: the join starts only what is on
+CAUGHT [call/session.ts] the microphone choice is not recorded: 6 failing
+      ✖ mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired
+      ✖ mjolnir-hqdn.1: switched off while the first dial is still pending: the join starts only what is on
+CAUGHT [call/session.ts] start-wanted ignores the camera choice: 4 failing
+      ✖ mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired
+      ✖ mjolnir-hqdn.1: switched off while the first dial is still pending: the join starts only what is on
+CAUGHT [call/session.ts] start-wanted ignores the microphone choice: 4 failing
+      ✖ mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired
+      ✖ mjolnir-hqdn.1: switched off while the first dial is still pending: the join starts only what is on
+CAUGHT [call/session.ts] Retry video switches on a camera that is off: 1 failing
+      ✖ mjolnir-hqdn.1: Retry video restarts a camera that is on and never switches on one that is off
+CAUGHT [call/session.ts] a screen share pressed with no publisher is kept: 1 failing
+      ✖ mjolnir-hqdn.1: a screen share starts only from a press with a publisher, and its choice falls back to off when it is refused or ends
+CAUGHT [call/session.ts] the screen share stays wanted after another device took over: 1 failing
+      ✖ mjolnir-hqdn.1: publishing again after another device took over starts only what is on, and never the screen share
+CAUGHT [call/session.ts] a refused screen share stays switched on: 1 failing
+      ✖ mjolnir-hqdn.1: a screen share starts only from a press with a publisher, and its choice falls back to off when it is refused or ends
+CAUGHT [call/session.ts] an ended screen share stays switched on: 1 failing
+      ✖ mjolnir-hqdn.1: a screen share starts only from a press with a publisher, and its choice falls back to off when it is refused or ends
+CAUGHT [call/session.ts] a muted camera is shown as off, not muted, after another device took over: 1 failing
+      ✖ mjolnir-hqdn.1: publishing again after another device took over starts only what is on, and never the screen share
+CAUGHT [call/session.ts] a muted microphone is shown as off, not muted, after another device took over: 1 failing
+      ✖ mjolnir-hqdn.1: publishing again after another device took over starts only what is on, and never the screen share
+CAUGHT [call/session.ts] a microphone switched on before publishing is still shown as muted: 1 failing
+      ✖ mjolnir-hqdn.1: switched off and on again before the join completes: it is on, and started once by the join
+CAUGHT [call/session.ts] a choice is reported even when it did not change: 2 failing
+      ✖ mjolnir-hqdn.1: switched off and on again before the join completes: it is on, and started once by the join
+      ✖ mjolnir-hqdn.1: a screen share starts only from a press with a publisher, and its choice falls back to off when it is refused or ends
+## playing-view.json
+CAUGHT [page/peer-view.ts] a cleared picture keeps the last paint time: 1 failing
+      ✖ video
+CAUGHT [page/peer-view.ts] a first sample with a picture says waiting: 1 failing
+      ✖ video
+CAUGHT [page/peer-view.ts] a decoder failure since the last sample keeps the history: 1 failing
+      ✖ video
+CAUGHT [page/peer-view.ts] an error does not end playing: 1 failing
+      ✖ video
+CAUGHT [page/peer-view.ts] an error is reported as paused: 1 failing
+      ✖ video
+CAUGHT [page/peer-view.ts] a lone picture with no paint counted says playing: 1 failing
+      ✖ video
+CAUGHT [page/peer-view.ts] the failure count is not remembered: 1 failing
+      ✖ video
+## playing-ports.json
+CAUGHT [page/ports.ts] the decoder's error is not sampled: 1 failing
+      ✖ ports
+CAUGHT [page/ports.ts] the source's error is not sampled: 1 failing
+      ✖ ports
+CAUGHT [page/ports.ts] the failure count is not sampled: 1 failing
+      ✖ ports
+CAUGHT [page/ports.ts] a cleared picture waits for the timer: 1 failing
+      ✖ ports
+CAUGHT [page/ports.ts] a renderer failure waits for the timer: 1 failing
+      ✖ ports
+CAUGHT [page/ports.ts] a decoder failure waits for the timer: 1 failing
+      ✖ ports
+CAUGHT [page/ports.ts] a source failure waits for the timer: 1 failing
+      ✖ ports
+CAUGHT [page/ports.ts] every new picture is sampled at once: 1 failing
+      ✖ ports
+## gate-probe.json
+CAUGHT [call/encode-probe.ts] effective ignores the codec: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] effective ignores the hardware preference: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] effective ignores the size ceiling: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] effective checks the width only: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] effective checks the height only: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] effective rewrites a config that is not realtime: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] the mode is kept under the probe, not its avc object: 4 failing
+      ✖ gate, Firefox 161: isConfigSupported says yes, realtime errors; Baseline in quality mode is chosen over High and Main
+      ✖ gate: a quality encoder that holds frames is still accepted when Baseline is no better
+CAUGHT [call/encode-probe.ts] a stopped selection keeps what it found: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] only the current selection is stopped: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] the last end stops nothing: 2 failing
+      ✖ gate
+      ✖ verdict
+CAUGHT [call/encode-probe.ts] a first begin stops no stray: 2 failing
+      ✖ gate
+      ✖ verdict
+CAUGHT [call/encode-probe.ts] a replaced selection is forgotten while it runs: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] a replaced idle selection is kept for ever: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] a replaced selection is kept after its work ended: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] the current selection is dropped when it goes idle: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] no grace for the browser's answer past the budget: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] the grace replaces the budget: 9 failing
+      ✖ gate, Firefox 161: isConfigSupported says yes, realtime errors; Baseline in quality mode is chosen over High and Main
+      ✖ gate: a quality encoder that holds frames is still accepted when Baseline is no better
+CAUGHT [call/encode-probe.ts] an unanswered question is not called a refusal: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] the quantizer wait has no bound: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] an unanswered quantizer question hands back the asked object: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] two answers share one config object: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] the copy is one level deep: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] a question during an overlap is the first attempt's: 1 failing
+      ✖ verdict
+CAUGHT [call/encode-probe.ts] an overlap marks nobody: 1 failing
+      ✖ verdict
+CAUGHT [call/encode-probe.ts] the verdict ignores the overlap mark: 1 failing
+      ✖ verdict
+CAUGHT [call/encode-probe.ts] no claim is reported as a refusal to Hang: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] a no-claim answer is not offered as realtime: 2 failing
+      ✖ gate
+      ✖ verdict
+CAUGHT [call/encode-probe.ts] encoder errors count as the browser's refusal: 2 failing
+      ✖ gate
+      ✖ verdict
+CAUGHT [call/encode-probe.ts] an empty flush is an error: 3 failing
+      ✖ probe
+      ✖ gate
+CAUGHT [call/encode-probe.ts] the Baseline preference is bypassed: 1 failing
+      ✖ gate, Firefox 161: isConfigSupported says yes, realtime errors; Baseline in quality mode is chosen over High and Main
+CAUGHT [call/encode-probe.ts] the input is returned as the normalized config: 2 failing
+      ✖ gate
+      ✖ installed class
+CAUGHT [call/encode-probe.ts] the quantizer wait ignores the selection's budget: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] the quantizer wait has no grace: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] an unanswered probe hands back the asked object: 1 failing
+      ✖ gate
+## gate-probe2.json
+CAUGHT [call/encode-probe.ts] the quantizer wait ignores the selection's budget: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] the quantizer wait has no grace: 1 failing
+      ✖ gate
+CAUGHT [call/encode-probe.ts] an unanswered probe hands back the asked object: 1 failing
+      ✖ gate
+## gate-policy.json
+CAUGHT [call/codec-policy.ts] a probe with further members is Hang's: 2 failing
+      ✖ gate
+      ✖ installed class
+CAUGHT [call/codec-policy.ts] a probe with an hevc value is Hang's: 1 failing
+      ✖ gate
+CAUGHT [call/codec-policy.ts] an avc object with further members is Hang's: 1 failing
+      ✖ gate
+CAUGHT [call/codec-policy.ts] a null avc is read: 1 failing
+      ✖ gate
+## gate-page.json
+CAUGHT [page/encoder-gate.ts] the installed configure passes Hang's config on: 1 failing
+      ✖ installed class
+CAUGHT [page/encoder-gate.ts] the installed static question goes to the browser: 2 failing
+      ✖ installed class
+      ✖ installed class: once per scope; nothing is changed where WebCodecs is missing; probes use the browser's class, not the subclass
+## tracks.json
+CAUGHT [page/peer-view.ts] a row without a failure forgets an unrecovered one: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] the same stream accepted again starts over: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] another stream keeps the old failures: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] the stream's epoch is not remembered: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] a withdrawn track keeps its failure: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] a parked row keeps its failure: 2 failing
+      ✖ tracks: each phase of the bridge's state reads as what the reader is doing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] a fresh row in opening says nothing: 2 failing
+      ✖ tracks: each phase of the bridge's state reads as what the reader is doing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] the kept reason is lost: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] a switch is never ambiguous: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] pictures count during a switch without a newer frame: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] a newer frame counts during a switch without a picture: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] a tile with no picture stays in the switch: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] a first choice is a switch: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] one picture confirms: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] the exported threshold is one: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] a malformed epoch is kept as it is: 1 failing
+      ✖ note: reports the page shows or logs are kept, checked; every other report is dropped
+CAUGHT [page/peer-view.ts] a clear counts as a paint: 2 failing
+      ✖ video
+      ✖ video: waiting until a new picture is painted, playing while they come, stalled after 3 s without one
+CAUGHT [page/peer-view.ts] a missing row with a failure is not shown: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] a missing row shows a recovered failure: 1 failing
+      ✖ tracks
+## lines-session.json
+CAUGHT [call/session.ts] a failed retry dial always says no connection: 1 failing
+      ✖ repair review, P1: a retried join that cannot dial does not say there is no connection while the earlier one carries the call
+CAUGHT [call/session.ts] a failed dial always says publishing failed: 2 failing
+      ✖ mjolnir-hqdn: the Reconnect button joins again after a failed first dial, and reconnects once joined
+      ✖ repair review, P1: a retried join that cannot dial does not say there is no connection while the earlier one carries the call
+CAUGHT [call/session.ts] a lost connection still says publishing failed: 1 failing
+      ✖ repair review, P1: a retried join that cannot dial does not say there is no connection while the earlier one carries the call
+CAUGHT [call/session.ts] an unsupported diagnosis goes to the current attempt: 1 failing
+      ✖ repair review, P2: a diagnosis is the attempt's it was asked in, and is never set over video that is being sent
+CAUGHT [call/session.ts] an encoder-error diagnosis goes to the current attempt: 1 failing
+      ✖ repair review, P2: a diagnosis is the attempt's it was asked in, and is never set over video that is being sent
+CAUGHT [call/session.ts] a diagnosis is set over live video: 1 failing
+      ✖ repair review, P2: a diagnosis is the attempt's it was asked in, and is never set over video that is being sent
+CAUGHT [call/session.ts] a setup failure is called an encoder error: 1 failing
+      ✖ R1b: a video Encoder constructor throw after Capture closes the Capture and stops the track
+## lines-copy.json
+CAUGHT [page/copy.ts] the screen share uses the camera's words: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] the camera uses the screen share's words: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a reason follows an empty line: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] the reason is left out: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a denied screen share says camera permission: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a switched-off camera says muted: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a starting track says it waits to retry: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a waiting track claims repeated failures: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a publishing failure does not say watching goes on: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a setup failure blames the encoder: 1 failing
+      ✖ copy
+## lines-view.json
+CAUGHT [page/peer-view.ts] an open third start is a scheduled wait: 2 failing
+      ✖ tracks: each phase of the bridge's state reads as what the reader is doing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] one start timeout is already starting: 1 failing
+      ✖ tracks: each phase of the bridge's state reads as what the reader is doing
+CAUGHT [page/peer-view.ts] an open start outranks a scheduled wait: 1 failing
+      ✖ tracks: each phase of the bridge's state reads as what the reader is doing
+CAUGHT [page/peer-view.ts] starting is shown as reconnecting: 2 failing
+      ✖ tracks: each phase of the bridge's state reads as what the reader is doing
+      ✖ tracks
+## lines-media.json
+CAUGHT [call/media-state.ts] a setup failure has the encoder's code: 1 failing
+      ✖ R1b: a video Encoder constructor throw after Capture closes the Capture and stops the track
+## gate-mutations.json
+CAUGHT [call/encode-probe.ts] F2 frame allocation failure counted as an encoder error: 3 failing
+      ✖ probe
+      ✖ gate
+CAUGHT [call/encode-probe.ts] F2 empty flush counted as an encoder error: 3 failing
+      ✖ probe
+      ✖ gate
+CAUGHT [call/encode-probe.ts] F2 empty flush is evidence: 2 failing
+      ✖ gate
+      ✖ verdict
+CAUGHT [call/encode-probe.ts] F2 encoder evidence diagnoses unsupported: 1 failing
+      ✖ verdict
+CAUGHT [call/encode-probe.ts] F2 a missing native answer is a false: 3 failing
+      ✖ gate
+      ✖ gate: a rejection of the browser's own answer to Hang's question is passed on
+CAUGHT [call/encode-probe.ts] F2 no claim becomes a refusal: 2 failing
+      ✖ gate
+      ✖ verdict
+SKIP F3 mode keyed without the size: old text found once in 0 files
+SKIP F3 inherit from any larger size without agreement: old text found once in 0 files
+SKIP F3 inherit upward too: old text found once in 0 files
+CAUGHT [call/encode-probe.ts] F3 verdict over more than one size: 1 failing
+      ✖ verdict
+SKIP F3 shared attempts still diagnosed: old text found once in 0 files
+SKIP F3 answers to questions asked before the attempt are counted: old text found once in 0 files
+SKIP F3 refusal keeps the old mode: old text found once in 0 files
+CAUGHT [call/encode-probe.ts] F6 no selection budget for probes: 2 failing
+      ✖ gate: realtime that only ran out of time is asked once more after quality worked; a cold encoder that then answers stays realtime
+      ✖ gate
+CAUGHT [call/encode-probe.ts] F6 no per-selection cache: 2 failing
+      ✖ gate, Firefox 161: isConfigSupported says yes, realtime errors; Baseline in quality mode is chosen over High and Main
+      ✖ gate
+SKIP F6 ending an attempt does not stop its probes: old text found once in 0 files
+CAUGHT [call/encode-probe.ts] F6 probe ignores cancellation: 1 failing
+      ✖ TIMEOUT
+CAUGHT [call/encode-probe.ts] F6 deadline timer set after the first frame instead of first: 3 failing
+      ✖ probe: no chunk, no error and a flush that never settles is timeout at the deadline, never sooner or later
+      ✖ gate: realtime that only ran out of time is asked once more after quality worked; a cold encoder that then answers stays realtime
+SKIP F6 native answer waited for without a bound: old text found once in 0 files
+SKIP F8 answer drops the browser's normalized config: old text found once in 0 files
+CAUGHT [call/encode-probe.ts] F8 other questions wrapped in a new promise: 2 failing
+      ✖ gate
+      ✖ installed class
+SKIP F8 quantizer answer returns the config that was not asked: old text found once in 0 files
+CAUGHT [call/encode-probe.ts] gate skips the real encode: 9 failing
+      ✖ gate: realtime output is accepted as realtime; quality is never tried and the config is unchanged
+      ✖ gate, Firefox 161: isConfigSupported says yes, realtime errors; Baseline in quality mode is chosen over High and Main
+SKIP effective never rewrites: old text found once in 0 files
+## gate-mutations2.json
+SKIP F3 attempts never marked shared: old text found once in 0 files
+SKIP F6 ending an attempt does not stop its probes: old text found once in 0 files
+SKIP F6 a new attempt does not stop stray probes: old text found once in 0 files
+SKIP F3 an attempt that was shared is diagnosed once it is alone: old text found once in 0 files
+## gate-mutations3.json
+SKIP F3 an attempt that was shared is diagnosed once it is alone: old text found once in 0 files
+## ports-mutations.json
+CAUGHT [page/ports.ts] F3 one gate record for the whole page: 8 failing
+      ✖ ports: a video Encoder constructor throw closes the Capture and stops the track
+      ✖ ports
+CAUGHT [page/ports.ts] F3/F6 record not ended with the attempt: 2 failing
+      ✖ ports: a video Encoder constructor throw closes the Capture and stops the track
+      ✖ ports
+CAUGHT [page/ports.ts] F3 classify ignores the track: 1 failing
+      ✖ ports
+## ports-mutations2.json
+CAUGHT [page/ports.ts] F1 painted taken from the input counter: 2 failing
+      ✖ ports 5.3: the peers sample says whether the person's catalog offers video, so a missing video can be told from a playing one
+      ✖ ports
+CAUGHT [page/ports.ts] F1 tile always reported visible: 1 failing
+      ✖ ports
+CAUGHT [page/ports.ts] F1 render error not reported: 1 failing
+      ✖ ports
+CAUGHT [page/ports.ts] F5 track state not read: 2 failing
+      ✖ ports 5.3: the peers sample says whether the person's catalog offers video, so a missing video can be told from a playing one
+      ✖ ports
+CAUGHT [page/ports.ts] F5 no sample after a report: 1 failing
+      ✖ ports
+CAUGHT [page/ports.ts] F5 sample taken inside the report: 1 failing
+      ✖ ports
+## retry-mutations.json
+CAUGHT [call/session.ts] F4 the button only reconnects: 4 failing
+      ✖ mjolnir-hqdn: the Reconnect button joins again after a failed first dial, and reconnects once joined
+      ✖ mjolnir-hqdn: after a join that connected and could not publish, the button joins again
+CAUGHT [call/session.ts] F4 the button always joins: 2 failing
+      ✖ mjolnir-hqdn: the Reconnect button joins again after a failed first dial, and reconnects once joined
+      ✖ mjolnir-hqdn.1: a reconnect in a call acquires nothing, whatever is on or off
+## session-mutations.json
+CAUGHT [call/session.ts] F6 join waits for the diagnosis: 1 failing
+      ✖ TIMEOUT
+SKIP F2 encoder_error verdict dropped: old text found once in 0 files
+SKIP late diagnosis reaches a closed attempt: old text found once in 0 files
+## view-mutations.json
+SKIP F1 a picture already there counts as new: old text found once in 0 files
+CAUGHT [page/peer-view.ts] F1 hidden tile keeps its history (stalls): 1 failing
+      ✖ video
+CAUGHT [page/peer-view.ts] F1 hidden tile not reset: 1 failing
+      ✖ video
+SKIP F1 rendition change keeps history: old text found once in 0 files
+SKIP F1 a cleared picture counts as a paint: old text found once in 0 files
+SKIP F5 selected rendition cleared by delivery alone: old text found once in 0 files
+SKIP F5 paints from before the delivery count: old text found once in 0 files
+SKIP F5 one paint is enough: old text found once in 0 files
+CAUGHT [page/peer-view.ts] F5 delivery at or before the failure counts: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] F5 any delivery clears: 2 failing
+      ✖ tracks
+      ✖ tracks: a track that fails again and again does not start over as reconnecting each time
+CAUGHT [page/peer-view.ts] F5 trouble dropped after a time: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] F5 never unconfirmed: 2 failing
+      ✖ tracks
+      ✖ tracks: a track that fails again and again does not start over as reconnecting each time
+CAUGHT [page/peer-view.ts] F5 a new failure restarts the reconnecting time: 1 failing
+      ✖ tracks: a track that fails again and again does not start over as reconnecting each time
+CAUGHT [page/peer-view.ts] F5 recovery forgotten: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] F5 accepted clears nothing (refusals): 1 failing
+      ✖ tracks: a refusal lasts until the track is seen subscribed, a manifest drops it, or a stream is accepted
+CAUGHT [page/peer-view.ts] F5 refusal survives a seen subscription: 1 failing
+      ✖ tracks: a refusal lasts until the track is seen subscribed, a manifest drops it, or a stream is accepted
+CAUGHT [page/peer-view.ts] F5 refused admission not shown: 2 failing
+      ✖ tracks: a refusal lasts until the track is seen subscribed, a manifest drops it, or a stream is accepted
+      ✖ tracks
+CAUGHT [page/peer-view.ts] F5 manifest wait not shown: 1 failing
+      ✖ tracks: the list of tracks itself waiting or refused is trouble of the stream
+CAUGHT [page/peer-view.ts] F7 any short word passes as a reason: 2 failing
+      ✖ note
+      ✖ console line
+CAUGHT [page/peer-view.ts] F7 any typed-looking code passes: 1 failing
+      ✖ note
+CAUGHT [page/peer-view.ts] F7 any word passes as an action: 1 failing
+      ✖ console line
+## view-mutations2.json
+CAUGHT [page/peer-view.ts] F5 recovery forgotten: 1 failing
+      ✖ tracks
+## view-mutations3.json
+CAUGHT [page/peer-view.ts] F5 unchosen rendition clears on delivery alone: 1 failing
+      ✖ tracks

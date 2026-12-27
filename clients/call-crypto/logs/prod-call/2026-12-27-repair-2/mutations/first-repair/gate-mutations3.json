@@ -1,0 +1,1 @@
+[["F3 an attempt that was shared is diagnosed once it is alone", "    for (const other of this.#attempts) other.shared = true;", ""]]

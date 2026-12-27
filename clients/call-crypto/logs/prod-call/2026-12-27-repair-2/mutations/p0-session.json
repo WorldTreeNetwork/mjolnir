@@ -1,0 +1,77 @@
+[
+ [
+  "join starts camera and microphone whatever is switched off",
+  "    await this.#startWanted();\n    return !this.#root.closed;",
+  "    await Promise.all([this.camera(true), this.microphone(true)]);\n    return !this.#root.closed;"
+ ],
+ [
+  "resume starts camera and microphone whatever is switched off",
+  "      this.#superseded = false;\n      await this.#startWanted();",
+  "      this.#superseded = false;\n      await Promise.all([this.camera(true), this.microphone(true)]);"
+ ],
+ [
+  "the camera choice is not recorded",
+  "    this.#setWant(\"camera\", on);\n",
+  ""
+ ],
+ [
+  "the microphone choice is not recorded",
+  "    this.#setWant(\"microphone\", on);\n",
+  ""
+ ],
+ [
+  "start-wanted ignores the camera choice",
+  "this.#want.camera ? this.camera(true) : undefined",
+  "this.camera(true)"
+ ],
+ [
+  "start-wanted ignores the microphone choice",
+  "this.#want.microphone ? this.microphone(true) : undefined",
+  "this.microphone(true)"
+ ],
+ [
+  "Retry video switches on a camera that is off",
+  "    if (this.#want.camera) await this.camera(true);",
+  "    await this.camera(true);"
+ ],
+ [
+  "a screen share pressed with no publisher is kept",
+  "    const start = on && this.#publisher !== undefined;",
+  "    const start = on;"
+ ],
+ [
+  "the screen share stays wanted after another device took over",
+  "    this.#setWant(\"screen\", false);\n    life.close();",
+  "    life.close();"
+ ],
+ [
+  "a refused screen share stays switched on",
+  "        if (kind === \"screen\") this.#setWant(\"screen\", false);\n      }\n      return;",
+  "      }\n      return;"
+ ],
+ [
+  "an ended screen share stays switched on",
+  "        avail.failed(attempt, \"capture_ended\");\n        if (kind === \"screen\") this.#setWant(\"screen\", false);",
+  "        avail.failed(attempt, \"capture_ended\");"
+ ],
+ [
+  "a muted camera is shown as off, not muted, after another device took over",
+  "    this.#camera.avail.fence(this.#want.camera ? \"replace\" : \"mute\");",
+  "    this.#camera.avail.fence(\"replace\");"
+ ],
+ [
+  "a muted microphone is shown as off, not muted, after another device took over",
+  "    this.#audio.fence(this.#want.microphone ? \"leave\" : \"mute\");",
+  "    this.#audio.fence(\"leave\");"
+ ],
+ [
+  "a microphone switched on before publishing is still shown as muted",
+  "    const attempt = this.#audio.newAttempt();\n    if (!this.#publisher) return;",
+  "    if (!this.#publisher) return;\n    const attempt = this.#audio.newAttempt();"
+ ],
+ [
+  "a choice is reported even when it did not change",
+  "    if (this.#want[kind] === on) return;\n",
+  ""
+ ]
+]

@@ -1,0 +1,6 @@
+[
+ ["an open third start is a scheduled wait", "state: (t.startTimeouts ?? 0) >= 2 ? \"starting\" : \"reconnecting\"", "state: (t.startTimeouts ?? 0) >= 2 ? \"waiting\" : \"reconnecting\""],
+ ["one start timeout is already starting", "state: (t.startTimeouts ?? 0) >= 2 ? \"starting\" : \"reconnecting\"", "state: (t.startTimeouts ?? 0) >= 1 ? \"starting\" : \"reconnecting\""],
+ ["an open start outranks a scheduled wait", "peer_track_starting: 2, peer_track_waiting: 3,", "peer_track_starting: 3, peer_track_waiting: 2,"],
+ ["starting is shown as reconnecting", "t.state === \"starting\" ? \"peer_track_starting\" : now - t.at", "now - t.at"]
+]

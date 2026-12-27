@@ -1,0 +1,9 @@
+[
+ ["a failed retry dial always says no connection", "this.#emit(had !== undefined && this.#conn === had ? \"publish_failed\" : \"reconnect_failed\");", "this.#emit(\"reconnect_failed\");"],
+ ["a failed dial always says publishing failed", "this.#emit(had !== undefined && this.#conn === had ? \"publish_failed\" : \"reconnect_failed\");", "this.#emit(\"publish_failed\");"],
+ ["a lost connection still says publishing failed", "this.#emit(had !== undefined && this.#conn === had ? \"publish_failed\"", "this.#emit(had !== undefined ? \"publish_failed\""],
+ ["an unsupported diagnosis goes to the current attempt", "avail.failed(asked, \"codec_unsupported\");", "avail.failed(attempt, \"codec_unsupported\");"],
+ ["an encoder-error diagnosis goes to the current attempt", "else if (verdict === \"encoder_error\") avail.failed(asked, \"encoder_error\");", "else if (verdict === \"encoder_error\") avail.failed(attempt, \"encoder_error\");"],
+ ["a diagnosis is set over live video", "        if (avail.state.code === \"video_live\") return;\n", ""],
+ ["a setup failure is called an encoder error", "avail.failed(attempt, \"setup_failed\");", "avail.failed(attempt, \"encoder_error\");"]
+]

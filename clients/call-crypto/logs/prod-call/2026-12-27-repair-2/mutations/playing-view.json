@@ -1,0 +1,9 @@
+[
+ ["a cleared picture keeps the last paint time", "      this.#last = this.#paintedAt = undefined;\n      return \"peer_video_waiting\";", "      return now - (this.#paintedAt ?? -Infinity) <= VIDEO_STALL_MS ? \"peer_video_playing\" : \"peer_video_waiting\";"],
+ ["a first sample with a picture says waiting", "return s.painted === undefined ? \"peer_video_waiting\" : \"peer_video_still\";", "return \"peer_video_waiting\";"],
+ ["a decoder failure since the last sample keeps the history", "(s.rendition !== this.#rendition || failedSince)", "(s.rendition !== this.#rendition)"],
+ ["an error does not end playing", "if (s.offered === undefined || !s.offered || s.error || !s.visible) {", "if (s.offered === undefined || !s.offered || !s.visible) {"],
+ ["an error is reported as paused", "return s.error ? \"peer_video_error\" : \"peer_video_paused\";", "return \"peer_video_paused\";"],
+ ["a lone picture with no paint counted says playing", "if (this.#paintedAt === undefined) return \"peer_video_still\";", "if (this.#paintedAt === undefined) return \"peer_video_playing\";"],
+ ["the failure count is not remembered", "    this.#failures = s.failures;\n", ""]
+]

@@ -1,0 +1,1 @@
+[["F4 the button only reconnects", "    return this.#joined ? this.reconnect() : this.join();", "    return this.reconnect();"], ["F4 the button always joins", "    return this.#joined ? this.reconnect() : this.join();", "    return this.join();"]]

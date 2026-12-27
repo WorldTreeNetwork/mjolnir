@@ -1,0 +1,5 @@
+[
+ ["the quantizer wait ignores the selection's budget", "const wait = Math.max(sel ? sel.deadline - this.#deps.now() : 0, this.#limits.graceMs);", "const wait = this.#limits.graceMs;"],
+ ["the quantizer wait has no grace", "const wait = Math.max(sel ? sel.deadline - this.#deps.now() : 0, this.#limits.graceMs);", "const wait = sel ? sel.deadline - this.#deps.now() : 0;"],
+ ["an unanswered probe hands back the asked object", "return { supported: false, config: fresh(probe) };", "return { supported: false, config: probe };"]
+]

@@ -1,0 +1,6 @@
+[
+ ["a probe with further members is Hang's", "Object.keys(p).every((k) => PROBE_MEMBERS.has(k)) && p.hevc === undefined &&", "p.hevc === undefined &&"],
+ ["a probe with an hevc value is Hang's", "Object.keys(p).every((k) => PROBE_MEMBERS.has(k)) && p.hevc === undefined &&", "Object.keys(p).every((k) => PROBE_MEMBERS.has(k)) &&"],
+ ["an avc object with further members is Hang's", " && Object.keys(p.avc).length === 1", ""],
+ ["a null avc is read", "typeof p.avc === \"object\" && p.avc !== null && p.avc.format", "typeof p.avc === \"object\" && p.avc.format"]
+]

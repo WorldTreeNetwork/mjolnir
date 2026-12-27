@@ -1,0 +1,3 @@
+[
+ ["a setup failure has the encoder's code", "setup_failed: { code: \"video_unavailable\", reason: \"setup_failed\" },", "setup_failed: { code: \"video_encoder_error\" },"]
+]

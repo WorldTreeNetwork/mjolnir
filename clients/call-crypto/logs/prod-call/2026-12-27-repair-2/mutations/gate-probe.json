@@ -1,0 +1,172 @@
+[
+ [
+  "effective ignores the codec",
+  "if (m?.mode !== \"quality\" || c.codec !== m.codec || c.hardwareAcceleration !== m.hw) return config;",
+  "if (m?.mode !== \"quality\" || c.hardwareAcceleration !== m.hw) return config;"
+ ],
+ [
+  "effective ignores the hardware preference",
+  "if (m?.mode !== \"quality\" || c.codec !== m.codec || c.hardwareAcceleration !== m.hw) return config;",
+  "if (m?.mode !== \"quality\" || c.codec !== m.codec) return config;"
+ ],
+ [
+  "effective ignores the size ceiling",
+  "    if (!(Number(c.width) <= m.width && Number(c.height) <= m.height)) return config;\n",
+  ""
+ ],
+ [
+  "effective checks the width only",
+  "Number(c.width) <= m.width && Number(c.height) <= m.height",
+  "Number(c.width) <= m.width"
+ ],
+ [
+  "effective checks the height only",
+  "Number(c.width) <= m.width && Number(c.height) <= m.height",
+  "Number(c.height) <= m.height"
+ ],
+ [
+  "effective rewrites a config that is not realtime",
+  "c === null || c.latencyMode !== \"realtime\" || typeof c.avc",
+  "c === null || typeof c.avc"
+ ],
+ [
+  "the mode is kept under the probe, not its avc object",
+  "this.#modes.set(probe.avc, {",
+  "this.#modes.set(probe, {"
+ ],
+ [
+  "a stopped selection keeps what it found",
+  "const verified = !refusal && m.tier < 3 && !sel.cancel.cancelled;",
+  "const verified = !refusal && m.tier < 3;"
+ ],
+ [
+  "only the current selection is stopped",
+  "for (const s of [...this.#open]) s.cancel.fire();",
+  "this.#selection?.cancel.fire();"
+ ],
+ [
+  "the last end stops nothing",
+  "if (this.#attempts.size === 0) this.#stopAll();",
+  ""
+ ],
+ [
+  "a first begin stops no stray",
+  "if (this.#attempts.size === 1) this.#stopAll();",
+  ""
+ ],
+ [
+  "a replaced selection is forgotten while it runs",
+  "if (s && s.running === 0) this.#open.delete(s);",
+  "if (s) this.#open.delete(s);"
+ ],
+ [
+  "a replaced idle selection is kept for ever",
+  "    if (s && s.running === 0) this.#open.delete(s);\n",
+  ""
+ ],
+ [
+  "a replaced selection is kept after its work ended",
+  "        if (sel.running === 0 && sel !== this.#selection) this.#open.delete(sel);\n",
+  ""
+ ],
+ [
+  "the current selection is dropped when it goes idle",
+  "if (sel.running === 0 && sel !== this.#selection) this.#open.delete(sel);",
+  "if (sel.running === 0) this.#open.delete(sel);"
+ ],
+ [
+  "no grace for the browser's answer past the budget",
+  "const support = await this.#within(this.#deps.isConfigSupported(probe), sel, this.#limits.graceMs);",
+  "const support = await this.#within(this.#deps.isConfigSupported(probe), sel);"
+ ],
+ [
+  "the grace replaces the budget",
+  "const left = Math.max(sel.deadline - this.#deps.now(), graceMs);",
+  "const left = graceMs;"
+ ],
+ [
+  "an unanswered question is not called a refusal",
+  "    if (m.tier === 5) refusal = \"no_answer\";\n",
+  ""
+ ],
+ [
+  "the quantizer wait has no bound",
+  "return this.#timed(both, wait).then(",
+  "return both.then("
+ ],
+ [
+  "an unanswered quantizer question hands back the asked object",
+  "{ supported: false, config: fresh(config) }",
+  "{ supported: false, config }"
+ ],
+ [
+  "two answers share one config object",
+  "const support = fresh(m.support);",
+  "const support = m.support;"
+ ],
+ [
+  "the copy is one level deep",
+  "return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fresh(x)])) as T;",
+  "return { ...v } as T;"
+ ],
+ [
+  "a question during an overlap is the first attempt's",
+  "const asker = this.#attempts.size === 1 ? [...this.#attempts][0] : undefined;",
+  "const asker = [...this.#attempts][0];"
+ ],
+ [
+  "an overlap marks nobody",
+  "    if (this.#attempts.size > 1) for (const at of this.#attempts) at.unknown = true;\n",
+  ""
+ ],
+ [
+  "the verdict ignores the overlap mark",
+  "if (!at.settle || at.unknown || at.decisions.length !== n) return;",
+  "if (!at.settle || at.decisions.length !== n) return;"
+ ],
+ [
+  "no claim is reported as a refusal to Hang",
+  "if (!verified && !refusal) return support;",
+  ""
+ ],
+ [
+  "a no-claim answer is not offered as realtime",
+  "else if (!refusal && m.nativeRealtime === true) accepted = \"realtime\";",
+  ""
+ ],
+ [
+  "encoder errors count as the browser's refusal",
+  "(native === false ? \"native\" : outcome === \"error\" ? \"encoder\" : \"none\")",
+  "(native === false || outcome === \"error\" ? \"native\" : \"none\")"
+ ],
+ [
+  "an empty flush is an error",
+  "() => finish(\"empty\"),\n        () => finish(\"empty\"),",
+  "() => finish(\"error\"),\n        () => finish(\"error\"),"
+ ],
+ [
+  "the Baseline preference is bypassed",
+  "if (baseline && baseline.tier < 2) refusal = \"buffers\";",
+  ""
+ ],
+ [
+  "the input is returned as the normalized config",
+  "return { ...support, supported: accepted !== undefined };",
+  "return { config: probe, supported: accepted !== undefined };"
+ ],
+ [
+  "the quantizer wait ignores the selection's budget",
+  "const wait = Math.max(sel ? sel.deadline - this.#deps.now() : 0, this.#limits.graceMs);",
+  "const wait = this.#limits.graceMs;"
+ ],
+ [
+  "the quantizer wait has no grace",
+  "const wait = Math.max(sel ? sel.deadline - this.#deps.now() : 0, this.#limits.graceMs);",
+  "const wait = sel ? sel.deadline - this.#deps.now() : 0;"
+ ],
+ [
+  "an unanswered probe hands back the asked object",
+  "return { supported: false, config: fresh(probe) };",
+  "return { supported: false, config: probe };"
+ ]
+]
