@@ -103,6 +103,8 @@ function reader(w: World, clock: Clock, timers: Clock["timers"] = clock.timers) 
 }
 type Reader = ReturnType<typeof reader>;
 
+/** A call, so that one assertion on it does not narrow the type the next one sees. */
+const capacity = (r: Reader) => r.d.capacity;
 const OUTCOMES = ["probe_ended", "probe_refused", "probe_failed", "probe_timeout", "accepted"];
 const outcomeOf = (r: Reader, from: number, epoch: string) => r.events.slice(from).find((e) => OUTCOMES.includes(e.kind) && (e as any).epoch === epoch);
 const list = (r: Reader, w: World, ...extra: string[]) => r.d.reconcile([...r.listed, ...extra].map(w.rel));
@@ -200,7 +202,9 @@ async function spentEpoch(w: World, r: Reader) {
   };
   const epoch = gen.epoch as string;
   r.plan.set(epoch, async () => editTrack(net.consume(), () => physical, flip));
-  return { epoch, close: () => bc.close() };
+  /** From now on the connector returns the broadcast as it was sealed: the epoch can be accepted. */
+  const heal = () => void r.plan.set(epoch, async () => net.consume());
+  return { epoch, close: () => bc.close(), heal };
 }
 
 /** Offer one epoch, wait for the probe's outcome, take it away again unless it was accepted. */
@@ -324,32 +328,62 @@ test(`K2 an accepted epoch and a spent epoch above it, then ${CAP + 1} misses: t
   assert.equal(r.d.load.epochs, 1);
 }));
 
-test(`K3 ${CAP} epochs that were reached and spent still fill the cache: a new epoch is refused before any transport, now, 61 s later and an hour later, and a spent epoch is still probed under its own generation`, { timeout: 180_000 }, () => scenario(async ({ clock, w, r, after }) => {
+test(`K3 ${CAP} epochs that were reached and spent still fill the cache: a new epoch is refused before any transport, now, 61 s later and an hour later, each report saying how long the run has lasted; a spent epoch is still probed under its own generation; and when a held epoch is accepted the run ends and the new epoch is accepted`, { timeout: 180_000 }, () => scenario(async ({ clock, w, r, after }) => {
   const spent: string[] = [];
+  const heal: (() => void)[] = [];
   for (let i = 0; i < CAP; i++) {
     const s = await spentEpoch(w, r);
     spent.push(s.epoch);
+    heal.push(s.heal);
     after.push(s.close);
     assert.equal(await offer(r, w, clock, s.epoch), "probe_failed", `spent epoch ${i}`);
   }
   assert.deepEqual(r.bindings, spent);
   assert.equal(r.d.load.generations, CAP);
+  assert.deepEqual(capacity(r), { limit: CAP, held: CAP, refusedSince: undefined, refusals: 0, sustained: false }, "full, and nothing refused yet");
   const { b, epoch } = await w.startPublisher();
   after.push(() => b.retire());
   const calls = r.calls.length;
   const refused: string[] = [];
-  for (const gap of [61_000, 3_600_000, GAP]) {
-    refused.push(await offer(r, w, clock, epoch, gap));
-    assert.deepEqual(r.events.at(-1), { kind: "probe_refused", epoch, reason: "generation_limit" }, "the limit is its own report");
+  const since = clock.now();
+  // The first refusal is a moment; the same run 61 s later is sustained; neither is called final.
+  const runs = [
+    { gap: 61_000, refusals: 1, sustained: false },
+    { gap: 3_600_000, refusals: 2, sustained: true },
+    { gap: GAP, refusals: 3, sustained: true },
+  ];
+  for (const x of runs) {
+    refused.push(await offer(r, w, clock, epoch, x.gap));
+    assert.deepEqual(
+      r.events.at(-1),
+      { kind: "probe_refused", epoch, reason: "generation_limit", since, refusals: x.refusals, sustained: x.sustained },
+      "the limit is its own report, and says how long it has been refusing",
+    );
   }
   assert.deepEqual(refused, ["probe_refused", "probe_refused", "probe_refused"]);
   assert.equal(r.calls.length, calls, "refused before the connector is called");
   assert.deepEqual(r.bindings, spent, "nothing was evicted to make room");
   assert.equal(r.d.load.generations, CAP);
+  assert.deepEqual(capacity(r), { limit: CAP, held: CAP, refusedSince: since, refusals: 3, sustained: true });
   // The first and the last spent epoch, offered again: probed, each under the generation it has.
   for (const e of [spent[0]!, spent.at(-1)!]) assert.equal(await offer(r, w, clock, e), "probe_failed");
   assert.equal(r.calls.length, calls + 2);
   assert.deepEqual(r.bindings, spent);
+  assert.equal(capacity(r).refusedSince, since, "a held epoch that fails again does not end the run");
+  // Exhaustion is not final. The lowest held epoch now authenticates, under the generation it has:
+  // it leaves the cache, the run ends, and the new epoch is probed and accepted.
+  clock.jump(LIMITS.barMs + 1_000);
+  heal[0]!();
+  const from = r.events.length;
+  assert.equal(await offer(r, w, clock, spent[0]!, 0), "accepted", "a held epoch is accepted without a new binding");
+  assert.deepEqual(r.bindings, spent);
+  assert.deepEqual(r.events.slice(from).filter((e) => e.kind === "capacity_restored"), [{ kind: "capacity_restored", since, refusals: 3 }]);
+  assert.deepEqual(capacity(r), { limit: CAP, held: CAP - 1, refusedSince: undefined, refusals: 0, sustained: false });
+  assert.equal(await offer(r, w, clock, epoch, 0), "accepted", "the epoch that was refused three times");
+  assert.deepEqual(r.bindings, [...spent, epoch]);
+  assert.equal(r.d.load.generations, 0, "everything below the new mark is released");
+  assert.equal(r.events.filter((e) => e.kind === "probe_refused").length, 3);
+  assert.equal(r.events.filter((e) => e.kind === "capacity_restored").length, 1);
 }));
 
 test("K4 a connector result that comes after its probe was given up: a remote is closed and binds nothing, the policy is not told, and the next healthy epoch is accepted", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
@@ -614,3 +648,30 @@ for (const from of ["the connector's abort listener", "the report of the accepta
     assert.equal(await r.mirror(), undefined, "no mirror is announced");
     assert.deepEqual(r.bindings, [epoch], "bound once");
   }));
+
+// mjolnir-zyuz. A refusal that only the order of two steps explained: the probe after an acceptance
+// was started before the accepted epoch had left the cache.
+test(`K13 ${CAP - 1} spent epochs, then a healthy epoch whose connector offers a greater healthy one: the first takes the last place and is accepted, the second is probed after that and accepted, and nothing is refused`, { timeout: 180_000 }, () => scenario(async ({ clock, w, r, after }) => {
+  for (let i = 0; i < CAP - 1; i++) {
+    const s = await spentEpoch(w, r);
+    after.push(s.close);
+    assert.equal(await offer(r, w, clock, s.epoch), "probe_failed", `spent epoch ${i}`);
+  }
+  assert.equal(r.d.load.generations, CAP - 1);
+  clock.jump(LIMITS.windowMs + 1_000);
+  const a = await bare(w);
+  const b = await bare(w);
+  after.push(a.close, b.close);
+  assert.ok(b.epoch > a.epoch);
+  // The greater epoch is offered from inside the connector call for the lower one.
+  r.plan.set(a.epoch, (e, signal) => (r.d.announce(w.rel(b.epoch)), r.real(e, signal)));
+  const from = r.events.length;
+  r.d.announce(w.rel(a.epoch));
+  await until(() => outcomeOf(r, from, b.epoch) !== undefined, "the outcome of the greater epoch");
+  assert.deepEqual(
+    r.events.slice(from).filter((e) => OUTCOMES.includes(e.kind) || e.kind === "capacity_restored").map((e) => [e.kind, (e as any).epoch]),
+    [["accepted", a.epoch], ["accepted", b.epoch]],
+  );
+  assert.deepEqual(capacity(r), { limit: CAP, held: 0, refusedSince: undefined, refusals: 0, sustained: false });
+  assert.equal(r.policy.acceptedEpoch, b.epoch);
+}));

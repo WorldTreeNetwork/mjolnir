@@ -71,6 +71,14 @@ export const BRIDGE_LIMITS = Object.freeze({
    * key accounting is ever rebound within the policy's life.
    */
   probeGenerations: LIMITS.candidates,
+  /**
+   * A run of `generation_limit` refusals is reported as sustained once it has lasted this long with
+   * no room made in between (`probe_refused.sustained`, `DecryptBridge.capacity`). It is C1's
+   * longest wait before one candidate is tried again (the bar after a failed authentication and
+   * the cap of the timeout backoff), so a refusal that only two events in the wrong order explain
+   * is over well before it. Sustained is not permanent: see `capacity`.
+   */
+  exhaustedAfterMs: LIMITS.barMs,
   /** Re-opens of a parked (removed, then listed again) track per rolling window, per name, per epoch. */
   reopensPerWindow: LIMITS.resubscribesPerTrack,
   /** Manifest writes in flight per publisher; further refreshes coalesce into one pending write. */
@@ -133,7 +141,16 @@ export type BridgeEvent =
   | { kind: "frame_refused"; track: string; group: bigint; index: number; result: string }
   | { kind: "track_failed"; track: string; error: string; action: string }
   | { kind: "accepted" | "refreshed" | "probe_failed" | "probe_timeout" | "probe_ended" | "instance_ended"; epoch: string }
-  | { kind: "probe_refused"; epoch: string; reason: "generation_limit" }
+  /**
+   * A new epoch was not probed: the reader holds `BRIDGE_LIMITS.probeGenerations` reached epochs
+   * and none can be let go. One such report is not a permanent state. `since` is the policy clock
+   * of the first refusal of the present run, `refusals` how many the run has had with this one,
+   * and `sustained` whether the run has lasted `BRIDGE_LIMITS.exhaustedAfterMs`. A run ends with
+   * `capacity_restored`.
+   */
+  | { kind: "probe_refused"; epoch: string; reason: "generation_limit"; since: number; refusals: number; sustained: boolean }
+  /** The cache has room again after a run of refusals (a held epoch was accepted): the run, as it ended. */
+  | { kind: "capacity_restored"; since: number; refusals: number }
   | { kind: "listing_refused"; track: string; reason: string }
   | { kind: "listing_duplicate"; track: string }
   | { kind: "group_refused"; track: string; start: bigint; error: string }
@@ -676,6 +693,8 @@ export class DecryptBridge {
    * below the accepted mark; a new epoch is refused (`probe_refused`) when the cache is full.
    */
   #gens = new Map<string, Generation.Consumer>();
+  /** The present run of `generation_limit` refusals: the clock of its first, and how many so far. */
+  #full: { since: number; refusals: number } | undefined;
   #probe: Probe | undefined;
   /** The single outstanding connector call (settled or not), so pending connections never pile up. */
   #connecting: Promise<unknown> | undefined;
@@ -787,6 +806,30 @@ export class DecryptBridge {
       tasks: this.#tasks.size,
       connecting: this.#connecting ? 1 : 0,
     };
+  }
+
+  /**
+   * Diagnostics: the cache of reached epochs and the present run of `generation_limit` refusals.
+   * `refusedSince` is the policy clock of the run's first refusal, undefined when no new epoch was
+   * refused since the cache last had room. `sustained` is true once the run has lasted
+   * `BRIDGE_LIMITS.exhaustedAfterMs`; a page that shows it reads this on a timer, since a run grows
+   * old without a report.
+   *
+   * What a run means. While it lasts, an epoch this reader has not reached is not probed, however
+   * long it is offered and whether or not the connection is replaced. Epochs it holds are probed
+   * as before, under the generation each has. The run ends when one of them is accepted: that one
+   * leaves the cache, with every held epoch below it. So a run is over when its cause is, and it
+   * is never over by the passing of time alone.
+   */
+  get capacity(): Readonly<{ limit: number; held: number; refusedSince: number | undefined; refusals: number; sustained: boolean }> {
+    const run = this.#closed ? undefined : this.#full;
+    return Object.freeze({
+      limit: BRIDGE_LIMITS.probeGenerations,
+      held: this.#gens.size,
+      refusedSince: run?.since,
+      refusals: run?.refusals ?? 0,
+      sustained: run !== undefined && this.#now() - run.since >= BRIDGE_LIMITS.exhaustedAfterMs,
+    });
   }
 
   #emit(e: BridgeEvent): void {
@@ -913,8 +956,14 @@ export class DecryptBridge {
     let reader: ProtectedReader | undefined;
     // Fail closed: C1 treats it like a manifest subscription ended early.
     const refuse = () => {
-      this.#p.probeEnded(sub, this.#now());
-      finish({ kind: "probe_refused", epoch, reason: "generation_limit" });
+      const at = this.#now();
+      this.#p.probeEnded(sub, at);
+      const run = (this.#full ??= { since: at, refusals: 0 });
+      run.refusals++;
+      finish({
+        kind: "probe_refused", epoch, reason: "generation_limit",
+        since: run.since, refusals: run.refusals, sustained: at - run.since >= BRIDGE_LIMITS.exhaustedAfterMs,
+      });
     };
     // No room for an epoch that has no generation yet: refused before any transport. Nothing is
     // bound here. Only this probe can bind until it is done, so room found now is still there
@@ -1055,6 +1104,12 @@ export class DecryptBridge {
     };
     this.#session = session;
     this.#emit({ kind: "accepted", epoch });
+    // The accepted epoch left the cache, with all below it: a run of refusals ends here.
+    const run = this.#full;
+    if (run && this.#gens.size < BRIDGE_LIMITS.probeGenerations) {
+      this.#full = undefined;
+      this.#emit({ kind: "capacity_restored", since: run.since, refusals: run.refusals });
+    }
     // A report is the caller's code. If it closed the bridge, the session was ended with it.
     if (session.ended) return;
     let h = this.#p.track(sub, MANIFEST, 0n, es.gate, this.#now());
@@ -1714,6 +1769,7 @@ export class DecryptBridge {
       for (const es of this.#epochs.values()) this.#releaseEpoch(es);
       this.#epochs.clear();
       this.#gens.clear();
+      this.#full = undefined;
     }
     return this.#tasks.settle(BRIDGE_LIMITS.settleRounds);
   }
