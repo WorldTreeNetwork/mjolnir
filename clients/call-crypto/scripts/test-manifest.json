@@ -40,7 +40,7 @@
         "reader-policy.random.test.ts": 11,
         "writable-signal.test.ts": 2,
         "call/call.test.ts": 105,
-        "call/session.test.ts": 113,
+        "call/session.test.ts": 115,
         "call/encode-probe.test.ts": 36,
         "call/pacing.test.ts": 67,
         "call/pacing.random.test.ts": 8,
@@ -50,7 +50,8 @@
         "page/ports.test.ts": 40,
         "page/peer-view.test.ts": 27,
         "page/copy.test.ts": 16,
-        "page/encoder-gate.test.ts": 6
+        "page/encoder-gate.test.ts": 6,
+        "page/app.test.mjs": 8
       }
     },
     "page-policy": {
@@ -87,7 +88,7 @@
         "dial.pinned.test.ts": 17,
         "writable-signal.test.ts": 2,
         "call/call.test.ts": 105,
-        "call/session.test.ts": 112,
+        "call/session.test.ts": 114,
         "call/encode-probe.test.ts": 36,
         "call/pacing.test.ts": 67,
         "call/pacing.random.test.ts": 8,

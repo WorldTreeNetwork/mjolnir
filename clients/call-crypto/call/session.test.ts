@@ -1483,6 +1483,50 @@ function assertOnlyWanted(h: ReturnType<typeof harness>, off: Off) {
   assert.equal(h.renditions.filter((r) => off.includes(r.kind === "audio" ? "microphone" : (r.kind as "camera"))).length, 0, "no encoder for a device that is off");
 }
 
+test("mjolnir-hqdn.8: what `wants` and `devices` hand out is a copy: writing to it changes no choice and starts nothing", async () => {
+  const h = harness();
+  Object.assign(h.session.wants, { camera: false, microphone: false, screen: true });
+  Object.assign(h.session.devices, { camera: "live", microphone: "off", screen: "live" });
+  assert.deepEqual(h.session.wants, { camera: true, microphone: true, screen: false });
+  assert.deepEqual(h.session.devices, { camera: "waiting", microphone: "waiting", screen: "off" });
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  h.publishers[0].resolve(h.publisher());
+  await tick();
+  assert.deepEqual(kinds(h), ["camera", "microphone"]);
+  for (const a of h.acquires) a.d.resolve(new FakeTrack());
+  assert.equal(await join, true);
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.8: the publisher failed on a connection that is there, then Reconnect: camera and microphone both start if both are on, and only what is on", async () => {
+  for (const off of [[], ...CASES] as Off[]) {
+    const h = harness();
+    const first = h.session.join();
+    await tick();
+    h.dials[0].d.resolve(new FakeTransport());
+    await tick();
+    h.publishers[0].reject(new Error("start failed"));
+    assert.equal(await first, false);
+    assert.equal(h.states.at(-1), "publish_failed");
+    assert.ok(h.session.connectionId > 0, "the connection is still there");
+    for (const k of off) await h.session[k](false);
+    assert.deepEqual(kinds(h), [], "nothing is asked for without a publisher");
+    const again = h.session.retry();
+    await tick();
+    h.dials[1].d.resolve(new FakeTransport());
+    await tick();
+    h.publishers[1].resolve(h.publisher());
+    await tick();
+    for (const a of h.acquires) a.d.resolve(new FakeTrack());
+    assert.equal(await again, true);
+    assertOnlyWanted(h, off);
+    await h.session.leave();
+  }
+});
+
 test("mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired", async () => {
   for (const off of CASES) {
     const h = harness();

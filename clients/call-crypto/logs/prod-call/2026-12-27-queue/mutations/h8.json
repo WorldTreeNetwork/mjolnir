@@ -1,0 +1,113 @@
+[
+ [
+  "1 wants: the live record is handed out",
+  "return { ...this.#want };",
+  "return this.#want;"
+ ],
+ [
+  "1b devices: the live record is handed out",
+  "return { ...this.#phase };",
+  "return this.#phase;"
+ ],
+ [
+  "2 the microphone is restored only when retrying a failed publisher with an existing connection",
+  [
+   "  async #startWanted() {\n    await Promise.all([this.#want.camera ? this.camera(true) : undefined, this.#want.microphone ? this.microphone(true) : undefined]);",
+   "    await this.#startWanted();\n    return !this.#root.closed;"
+  ],
+  [
+   "  async #startWanted(only = false) {\n    await Promise.all([this.#want.camera && !only ? this.camera(true) : undefined, this.#want.microphone ? this.microphone(true) : undefined]);",
+   "    await this.#startWanted(had !== undefined);\n    return !this.#root.closed;"
+  ]
+ ],
+ [
+  "4 adapter: the microphone argument is inverted",
+  "return this.#core.microphone(on);",
+  "return this.#core.microphone(!on);"
+ ],
+ [
+  "5 adapter: audio is asked for with the camera",
+  "{ video: true, audio: false })\n            : kind",
+  "{ video: true, audio: true })\n            : kind"
+ ],
+ [
+  "5b adapter: video is asked for with the microphone",
+  "getUserMedia({ audio: true, video: false })",
+  "getUserMedia({ audio: true, video: true })"
+ ],
+ [
+  "5c adapter: audio is asked for with the screen",
+  "getDisplayMedia({ video: true, audio: false })",
+  "getDisplayMedia({ video: true, audio: true })"
+ ],
+ [
+  "6 adapter: Reconnect switches the microphone on",
+  "    this.#retryPeerVideo();\n    return this.#core.retry();",
+  "    this.#retryPeerVideo();\n    void this.#core.microphone(true);\n    return this.#core.retry();"
+ ],
+ [
+  "6b page: Reconnect switches the camera on",
+  "() => void session.retry());",
+  "() => void (session.camera(true), session.retry()));"
+ ],
+ [
+  "7 page: the wrong button is painted",
+  "toggles[kind].setAttribute(\"aria-pressed\", String(on));\n",
+  "toggles[kind === \"camera\" ? \"microphone\" : kind].setAttribute(\"aria-pressed\", String(on));\n"
+ ],
+ [
+  "7b page: the words go on the wrong button",
+  "toggles[kind].textContent = deviceButton(",
+  "toggles[kind === \"microphone\" ? \"camera\" : kind].textContent = deviceButton("
+ ],
+ [
+  "7c page: the words go on the wrong line",
+  "const node = lines[kind];",
+  "const node = lines[kind === \"screen\" ? \"camera\" : kind];"
+ ],
+ [
+  "8 page: Retry video stays enabled while the camera is off",
+  "if (kind === \"camera\") retry.disabled = !on;",
+  ""
+ ],
+ [
+  "8b page: Retry video follows every device",
+  "if (kind === \"camera\") retry.disabled = !on;",
+  "retry.disabled = !on;"
+ ],
+ [
+  "9 page: the Camera button is routed to the microphone",
+  "void session.camera(!session.wants.camera)",
+  "void session.microphone(!session.wants.microphone)"
+ ],
+ [
+  "9b page: the Microphone button is routed to the camera",
+  "void session.microphone(!session.wants.microphone)",
+  "void session.camera(!session.wants.camera)"
+ ],
+ [
+  "9c page: the Screen button is routed to the camera",
+  "void session.screen(!session.wants.screen)",
+  "void session.camera(!session.wants.camera)"
+ ],
+ [
+  "10 page: a refreshed admission starts the camera",
+  "    const res = a.refresh(next, nowSec(), sameKey);\n",
+  "    const res = a.refresh(next, nowSec(), sameKey);\n    void ctx.session?.camera(true);\n"
+ ],
+ [
+  "c page: the device callback always records off",
+  "        seen[kind].phase = phase;\n        paint(kind);",
+  "        seen[kind].phase = \"off\";\n        paint(kind);"
+ ],
+ [
+  "d page: the camera's button text for every kind",
+  "deviceButton(kind, phase, outgoing)",
+  "deviceButton(\"camera\", phase, outgoing)"
+ ],
+ [
+  "page: a hand-made first paint that is not the session's",
+  "seen[kind].phase = session.devices[kind];",
+  "seen[kind].phase = \"off\";"
+ ]
+]

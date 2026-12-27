@@ -1,0 +1,57 @@
+## h8.json
+CAUGHT [call/session.ts] 1 wants: the live record is handed out: 1 failing
+      ✖ mjolnir-hqdn.8: what `wants` and `devices` hand out is a copy: writing to it changes no choice and starts nothing
+CAUGHT [call/session.ts] 1b devices: the live record is handed out: 2 failing
+      ✖ mjolnir-hqdn.8: what `wants` and `devices` hand out is a copy: writing to it changes no choice and starts nothing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+CAUGHT [call/session.ts] 2 the microphone is restored only when retrying a failed publisher with an existing connection: 1 failing
+      ✖ mjolnir-hqdn.8: the publisher failed on a connection that is there, then Reconnect: camera and microphone both start if both are on, and o
+CAUGHT [page/call-session.ts] 4 adapter: the microphone argument is inverted: 2 failing
+      ✖ page: the microphone button switches the microphone and nothing else, and only its own line and button change
+      ✖ page: after a first dial that failed, what was switched off before Reconnect stays off and only the rest is asked for
+CAUGHT [page/call-session.ts] 5 adapter: audio is asked for with the camera: 7 failing
+      ✖ page: Join asks for the camera and the microphone, each in its own request and nothing else; every line and button says so while asking an
+      ✖ page: the camera button switches the camera and nothing else, and only its own line and button change
+CAUGHT [page/call-session.ts] 5b adapter: video is asked for with the microphone: 7 failing
+      ✖ page: Join asks for the camera and the microphone, each in its own request and nothing else; every line and button says so while asking an
+      ✖ page: the camera button switches the camera and nothing else, and only its own line and button change
+CAUGHT [page/call-session.ts] 5c adapter: audio is asked for with the screen: 1 failing
+      ✖ page: the screen button switches the screen and nothing else, and only its own line and button change
+CAUGHT [page/call-session.ts] 6 adapter: Reconnect switches the microphone on: 4 failing
+      ✖ page: Reconnect and a refreshed admission switch nothing on or off, whatever is on
+      ✖ page: after a first dial that failed, what was switched off before Reconnect stays off and only the rest is asked for
+CAUGHT [page/app.ts] 6b page: Reconnect switches the camera on: 4 failing
+      ✖ page: Reconnect and a refreshed admission switch nothing on or off, whatever is on
+      ✖ page: after a first dial that failed, what was switched off before Reconnect stays off and only the rest is asked for
+CAUGHT [page/app.ts] 7 page: the wrong button is painted: 3 failing
+      ✖ page: the camera button switches the camera and nothing else, and only its own line and button change
+      ✖ page: Retry video asks for the camera alone, and for nothing while the camera is off
+CAUGHT [page/app.ts] 7b page: the words go on the wrong button: 6 failing
+      ✖ page: Join asks for the camera and the microphone, each in its own request and nothing else; every line and button says so while asking an
+      ✖ page: the camera button switches the camera and nothing else, and only its own line and button change
+CAUGHT [page/app.ts] 7c page: the words go on the wrong line: 8 failing
+      ✖ page: Join asks for the camera and the microphone, each in its own request and nothing else; every line and button says so while asking an
+      ✖ page: the camera button switches the camera and nothing else, and only its own line and button change
+CAUGHT [page/app.ts] 8 page: Retry video stays enabled while the camera is off: 1 failing
+      ✖ page: the camera button switches the camera and nothing else, and only its own line and button change
+CAUGHT [page/app.ts] 8b page: Retry video follows every device: 2 failing
+      ✖ page: the microphone button switches the microphone and nothing else, and only its own line and button change
+      ✖ page: the screen button switches the screen and nothing else, and only its own line and button change
+CAUGHT [page/app.ts] 9 page: the Camera button is routed to the microphone: 3 failing
+      ✖ page: the camera button switches the camera and nothing else, and only its own line and button change
+      ✖ page: Retry video asks for the camera alone, and for nothing while the camera is off
+CAUGHT [page/app.ts] 9b page: the Microphone button is routed to the camera: 2 failing
+      ✖ page: the microphone button switches the microphone and nothing else, and only its own line and button change
+      ✖ page: after a first dial that failed, what was switched off before Reconnect stays off and only the rest is asked for
+CAUGHT [page/app.ts] 9c page: the Screen button is routed to the camera: 1 failing
+      ✖ page: the screen button switches the screen and nothing else, and only its own line and button change
+CAUGHT [page/app.ts] 10 page: a refreshed admission starts the camera: 1 failing
+      ✖ page: Reconnect and a refreshed admission switch nothing on or off, whatever is on
+CAUGHT [page/app.ts] c page: the device callback always records off: 6 failing
+      ✖ page: Join asks for the camera and the microphone, each in its own request and nothing else; every line and button says so while asking an
+      ✖ page: the camera button switches the camera and nothing else, and only its own line and button change
+CAUGHT [page/app.ts] d page: the camera's button text for every kind: 6 failing
+      ✖ page: Join asks for the camera and the microphone, each in its own request and nothing else; every line and button says so while asking an
+      ✖ page: the camera button switches the camera and nothing else, and only its own line and button change
+CAUGHT [page/app.ts] page: a hand-made first paint that is not the session's: 1 failing
+      ✖ page: after a first dial that failed, what was switched off before Reconnect stays off and only the rest is asked for
