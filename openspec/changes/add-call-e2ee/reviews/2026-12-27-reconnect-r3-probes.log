@@ -1,0 +1,60 @@
+# reconnect r3 probes, run 2026-12-26 against product sources at main ec874cb9, bun 1.3.14, pinned moq 4a6f522
+# harness: one copy of the pinned @moq packages plus hang/json/video/loc and publish/src from the same pin (see the media probe's header)
+# P2a is expected to fail: it is the gate for mjolnir-rurh.9.2.8
+
+## 2026-12-27-reconnect-r3-probe-media.ts  (bun test ./p1.test.ts)
+bun test v1.3.14 (0d9b296a)
+p1.test.ts:
+P1a gen2 manifest lists: audio, catalog.json, screen, video
+P1a fresh reader of gen2 received: {"video":["before-video","offline-video","live-video"],"screen":["before-screen"],"audio":["before-audio","offline-audio","live-audio"]}
+P1b gen2 manifest lists: audio, catalog.json, video
+P1b fresh reader of gen2 received: ["g2-video","g2-audio"]; tracks the mirror does not serve: screen
+P1b gen3 manifest lists: catalog.json, video
+P1b fresh reader of gen3 received: ["g3-video"]; tracks the mirror does not serve: audio, screen; sources acquired in total: 3
+P1c bridge started on a local path still held by the previous broadcast: start() rejected: Stream: broadcast is closed
+ 3 pass
+ 0 fail
+Ran 3 tests across 1 file. [2.70s]
+
+## 2026-12-27-reconnect-r3-probe-reader-capacity.ts  (bun test ./p2.test.ts)
+bun test v1.3.14 (0d9b296a)
+p2.test.ts:
+P2a misses: [["probe_ended",256]]; generations held: 256; connector calls: 256
+P2a healthy publisher offered: now=probe_refused, +61 s=probe_refused, +1 h 1 min=probe_refused; connector calls: 256
+72 |   // offer() advances the reader's clock AFTER the offer: the second is 61 s after the first, the third one hour after the second.
+73 |   const second = first === "accepted" ? first : await offer(r, w, clock, epoch, 3_600_000);
+74 |   const third = second === "accepted" ? second : await offer(r, w, clock, epoch, 0);
+75 |   console.log(`P2a healthy publisher offered: now=${first}, +61 s=${second}, +1 h 1 min=${third}; connector calls: ${r.state.connects}`);
+76 |   try {
+77 |     assert.equal(first, "accepted", `first offer: ${first}`);
+                ^
+AssertionError: first offer: probe_refused
++ actual - expected
+
++ 'probe_refused'
+- 'accepted'
+
+ generatedMessage: false,
+     actual: "probe_refused",
+   expected: "accepted",
+   operator: "strictEqual",
+       code: "ERR_ASSERTION"
+
+(fail) P2a 256 epochs the reader never reached: a healthy publisher is then accepted [2725.70ms]
+P2b after 255 misses: accepted; generations held after: 0
+
+ 2 pass
+ 1 fail
+Ran 3 tests across 1 file. [5.49s]
+
+## 2026-12-27-reconnect-r3-probe-publisher-start.ts  (bun test ./p3.test.ts)
+bun test v1.3.14 (0d9b296a)
+p3.test.ts:
+P3a states: connecting > connected > reconnect_failed; join(): pending; dials: 1; factory calls: 1; Reconnect after the drop: pending; same promise as join(): true
+P3b start() settled after 300 ms: false; after retire(): true; announced on the relay origin: false
+P3c publish_failed 1 (timeout); ready 2
+P3d cancelled 1 (loss); cancelled 2 (loss); ready 3
+
+ 7 pass
+ 0 fail
+Ran 7 tests across 1 file. [580.00ms]
