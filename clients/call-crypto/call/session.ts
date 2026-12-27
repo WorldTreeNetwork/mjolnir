@@ -815,12 +815,13 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     avail.conditions(attempt, { enabled: true });
     // This attempt is over and holds nothing. For a screen share that also ends the choice: a
     // share is on only while it is being asked for or held, so the next press asks again, whatever
-    // ended this one (a missing API, a refusal, a setup that failed, the capture ending).
-    const over = (failure: VideoFailure) =>
-      this.#step(() => {
-        avail.failed(attempt, failure);
-        if (kind === "screen") this.#setWant("screen", false);
-      });
+    // ended this one (a missing API, a refusal, a setup that failed, the capture ending). Each of
+    // those four calls it inside a step (the press; `#hold`, for the browser's answer; the two
+    // below), so the code and the choice are reported together.
+    const over = (failure: VideoFailure) => {
+      avail.failed(attempt, failure);
+      if (kind === "screen") this.#setWant("screen", false);
+    };
     const c = this.#ports.caps();
     if (!(kind === "screen" ? c.screen : c.videoPublish)) return over("api_missing");
     const track = await this.#hold(kind, life, (e) => over(captureFailure(e)));
