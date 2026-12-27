@@ -1,0 +1,128 @@
+[
+ [
+  "wait: withdrawing a wait does nothing",
+  "    return () => void this.#waits[kind].delete(wait);",
+  "    return () => {};"
+ ],
+ [
+  "wait: a wait that was called stays held",
+  "      this.#waits[kind].clear();\n",
+  ""
+ ],
+ [
+  "wait: called at every answer, not at the last",
+  "    if (n.requests === 0) {\n      this.#cleared[kind] += 1;",
+  "    if (n.requests >= 0) {\n      this.#cleared[kind] += 1;"
+ ],
+ [
+  "wait: held although nothing is outstanding",
+  "    if (this.#n[kind].requests === 0) return undefined;\n    // A fresh function per wait",
+  "    // A fresh function per wait"
+ ],
+ [
+  "wait: the same function given twice is one wait",
+  "    const wait = () => go();",
+  "    const wait = go;"
+ ],
+ [
+  "wait: waits of all devices are called by the camera's answer",
+  "      const waits = [...this.#waits[kind]];\n      this.#waits[kind].clear();",
+  "      const waits = [...this.#waits.camera];\n      this.#waits.camera.clear();"
+ ],
+ [
+  "cleared: never grows",
+  "      this.#cleared[kind] += 1;\n",
+  ""
+ ],
+ [
+  "cleared: grows at every answer",
+  "    if (n.requests === 0) {\n      this.#cleared[kind] += 1;",
+  "    this.#cleared[kind] += 1;\n    if (n.requests === 0) {"
+ ],
+ [
+  "cleared: one number for every device",
+  "    return this.#cleared[kind];",
+  "    return this.#cleared.camera;"
+ ],
+ [
+  "waiting: counts the camera's waits only",
+  "    return this.#waits.camera.size + this.#waits.microphone.size + this.#waits.screen.size;",
+  "    return this.#waits.camera.size;"
+ ],
+ [
+  "review of repair 4, P1: a session registers with the page for every device as it begins, wanted or not",
+  "    this.#behind = { camera: behind(\"camera\"), microphone: behind(\"microphone\"), screen: behind(\"screen\") };\n",
+  "    this.#behind = { camera: behind(\"camera\"), microphone: behind(\"microphone\"), screen: behind(\"screen\") };\n    for (const k of [\"camera\", \"microphone\", \"screen\"] as const) dev.whenAnswered(k, () => this.#sync(k));\n"
+ ],
+ [
+  "leave: a wait stays with the page when its start is given up or the call is left (it ends, and is not withdrawn)",
+  "      life.adopt(() => {\n        withdraw();\n        done();\n      });",
+  "      life.adopt(() => {\n        done();\n      });"
+ ],
+ [
+  "leave: a wait goes on until the browser answers, whatever happened to its start (the reviewed tree)",
+  "      life.adopt(() => {\n        withdraw();\n        done();\n      });",
+  "      life.adopt(() => {});"
+ ],
+ [
+  "review of repair 4, P2: a start that was given up asks anyway when the answer comes, if the device is on again",
+  [
+   "      life.adopt(() => {\n        withdraw();\n        done();\n      });",
+   "      if (life.closed) {\n        this.#sync(kind);\n        return undefined;\n      }\n    }\n    // Counted before the step"
+  ],
+  [
+   "      life.adopt(() => {});",
+   "      if (life.closed && (this.#root.closed || !this.#want[kind])) {\n        this.#sync(kind);\n        return undefined;\n      }\n    }\n    // Counted before the step"
+  ]
+ ],
+ [
+  "turn: a start that was given up asks at once, if the device is on again",
+  "      if (life.closed) {\n        this.#sync(kind);\n        return undefined;\n      }\n    }\n    // Counted before the step",
+  "      if (life.closed && (this.#root.closed || !this.#want[kind])) {\n        this.#sync(kind);\n        return undefined;\n      }\n    }\n    // Counted before the step"
+ ],
+ [
+  "turn: a start whose wait ended asks whether or not it was given up",
+  "      if (life.closed) {\n        this.#sync(kind);\n        return undefined;\n      }\n    }\n    // Counted before the step",
+  "    }\n    // Counted before the step"
+ ],
+ [
+  "turn: the wait is not awaited: asks at once behind an earlier request",
+  "      await this.#turn(kind, life);",
+  "      void this.#turn(kind, life);"
+ ],
+ [
+  "turn: the start is not woken by the answer",
+  "      const withdraw = this.#dev.whenAnswered(kind, done);",
+  "      const withdraw = this.#dev.whenAnswered(kind, () => {});"
+ ],
+ [
+  "behind: nothing is behind anything: a later session asks at once",
+  "(dev.of(kind).requests > 0 ? dev.cleared(kind) : undefined)",
+  "(dev.of(kind).requests > 0 ? undefined : undefined)"
+ ],
+ [
+  "behind: every device is behind the camera's requests",
+  "(dev.of(kind).requests > 0 ? dev.cleared(kind) : undefined)",
+  "(dev.of(\"camera\").requests > 0 ? dev.cleared(kind) : undefined)"
+ ],
+ [
+  "behind: a session that began behind a request stays behind after the answer",
+  "this.#behind[kind] !== undefined && d.cleared(kind) === this.#behind[kind]",
+  "this.#behind[kind] !== undefined"
+ ],
+ [
+  "behind: a session that began with nothing outstanding waits behind its own requests",
+  "this.#behind[kind] !== undefined && d.cleared(kind) === this.#behind[kind]",
+  "d.of(kind).requests > 0"
+ ],
+ [
+  "queued: a waiting start is not counted as a request",
+  "      this.#queued[kind] += 1;\n      await this.#turn(kind, life);",
+  "      await this.#turn(kind, life);\n      this.#queued[kind] += 1;"
+ ],
+ [
+  "queued: a start that was given up stays counted",
+  "      this.#queued[kind] -= 1;\n      // Given up while it waited",
+  "      if (!life.closed) this.#queued[kind] -= 1;\n      // Given up while it waited"
+ ]
+]

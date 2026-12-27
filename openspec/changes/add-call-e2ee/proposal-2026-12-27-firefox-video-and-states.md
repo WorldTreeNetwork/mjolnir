@@ -1,23 +1,25 @@
 # Firefox sends video, and the page says what is happening
 
 Date: 2026-12-27 (UTC). Beads `mjolnir-rurh.5.2` and `mjolnir-rurh.5.3`. Status: implemented in
-`clients/call-crypto` source and tested as described in §5 and §8. **Reviewed four times, sent
-back four times
+`clients/call-crypto` source and tested as described in §5 and §8. **Reviewed five times, sent
+back five times
 ([first review](reviews/2026-12-27-firefox-video-and-states-review.md),
 [review of the repair](reviews/2026-12-27-firefox-video-and-states-repair-review.md),
 [review of the second repair](reviews/2026-12-27-firefox-video-and-states-repair-2-review.md),
-[review of the third repair](reviews/2026-12-27-firefox-video-and-states-repair-3-review.md)), and
-repaired four times (§8, §9, §10, §11); the fourth repair is not reviewed. **The third repair's tree
+[review of the third repair](reviews/2026-12-27-firefox-video-and-states-repair-3-review.md),
+[review of the fourth repair](reviews/2026-12-27-firefox-video-and-states-repair-4-review.md)), and
+repaired five times (§8, §9, §10, §11, §12); the fifth repair is not reviewed. **The third repair's tree
 (`c5bf74ed`) was built into artifact `ba38e312c76910872938` and deployed to production on 2026-12-27
 by its owner
-([record](../../../clients/call-crypto/logs/artifacts/ba38e312c76910872938.md)); the fourth repair
-is not in a release artifact and not deployed, so production has the fault §11 is about. Where §1
+([record](../../../clients/call-crypto/logs/artifacts/ba38e312c76910872938.md)); the fourth and fifth
+repairs are not in a release artifact and not deployed, so production has the fault §11 is about. Where §1
 to §10 say that production serves build `97c932fb005241886828`, that was so when they were written.
 
 §2.1, §2.2, §2.4 and §3.2 describe the code as it is after the second repair and say where it
 changed them. §5 is the record of the first round, §8 of the first repair and §9 of the second;
 they are unchanged except where marked. §11 is the fourth repair: it changes where two of §10.2's
-four facts are counted and nothing else of §10. Where the earlier sections and §10 differ, §10 is current: in particular
+four facts are counted and nothing else of §10. §12 is the fifth: it changes how a call waits behind
+an earlier call's request (§11.2) so that the wait keeps nothing of a call that was left. Where the earlier sections and §10 differ, §10 is current: in particular
 the words of a person's own camera, microphone and screen-share lines quoted in §1 to §9 are those
 of their time, and §10.4 has the present ones. **The decisions for the owner are in §9.6**, in plain
 words, rewritten in the third repair; §8.5 is superseded by it.
@@ -1135,3 +1137,111 @@ single call behaves the same way with a prompt nobody answers (§10), which the 
 
 Not touched, as instructed: `bridge.ts`, `owned-reader.ts`, `call/pacing.ts`. `page/app.ts` did not
 need to change: it already painted from what the session reports, from the session's first moment.
+
+## 12. Fifth repair, 2026-12-27
+
+The review of the fourth repair
+([`reviews/2026-12-27-firefox-video-and-states-repair-4-review.md`](reviews/2026-12-27-firefox-video-and-states-repair-4-review.md))
+found the false "off" of §11 fixed and closed `mjolnir-hqdn.9`. It sent the tree back on one finding
+and asked for one test:
+
+- **P1, `mjolnir-hqdn.11`.** §11.2's wait kept every later call reachable after Leave. The page's
+  counts held a promise per waiting device until the browser answered the earlier request, and each
+  session hung a reaction on it as it began, for all three devices, wanted or not. So one unanswered
+  share request kept every call that was joined and left afterwards: the session, its callbacks,
+  and through its token callback the admission and the call key. Nothing was disclosed and nothing
+  was published; the page held what the specification says Leave discards.
+- **P2, `mjolnir-hqdn.12`.** No test answered the earlier request after the waiting device had been
+  switched off and on again. A change that let a start that was given up ask anyway passed all 305
+  tests and asked the browser four times.
+
+Commits on `main`: `0f90b04f` (the fix and its tests) and the commit that adds this section, the
+specification text, the driver and the evidence. Evidence:
+[`logs/prod-call/2026-12-27-repair-5.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-repair-5.md).
+The page of `0f90b04f` is build `9b5b9c52e62cdd99ac4b`. Most browser runs were made on build
+`24796a91b513b66dc16a`: the same fix before two rebases that brought the other lane's changes to
+the reader; `call/` and `page/` are the same in both.
+
+### 12.1 What the page's counts hold of a call, and for how long
+
+| What | Held from | Taken away |
+|---|---|---|
+| The call's watcher (it is told when a count changes) | the call's first moment | by Leave, as in §11 |
+| The wait of one start that is queued behind an earlier call's request | the press, or the Join, that starts the device | when the earlier requests for that device are all answered; **or at once** when that start is given up: the device is switched off, a newer start replaces it, or the call is left |
+| Anything for a device the call never asks for | never | |
+
+Whether the earlier requests have been answered since the call began is no longer something the
+call is told. The counts keep one number per device that grows each time the last outstanding
+request is answered (`DeviceCounts.cleared`). A call notes that number as it begins, if a request
+was outstanding then, and compares when it is about to ask. That needs no callback, so a call that
+wants no device has nothing registered on its account.
+
+A start that does have to wait registers one wait (`DeviceCounts.whenAnswered`), as part of the
+lifetime of its own attempt, and that lifetime withdraws it. This is the same ownership every
+other late result in the session already has (one lifetime per attempt; the header of
+`call/session.ts`). The earlier request is untouched: it stays counted until its own answer, and its track
+is stopped by the call that asked.
+
+What still keeps a call after Leave, and has to: its own request to the browser, if one is pending.
+`getUserMedia` cannot be withdrawn, and its promise holds the call that made it until it settles.
+That is one call per pending request, the one that made it, and no later one.
+
+### 12.2 Tests, and the mutation that proves each
+
+`call/call.test.ts` 100 to 101, `call/session.test.ts` 99 to 113; 320 tests in the seven node
+suites (305 before).
+
+| What | Test | A mutation it catches |
+|---|---|---|
+| A call that was left is held by nothing in the counts while the earlier request is unanswered: one that wanted no device, one with three starts waiting, one whose join failed. When the answers come, no port, event or token callback of any of them is called | `mjolnir-hqdn.11: a session that was left is held by nothing in the page's counts …` | "a session registers with the page for every device as it begins, wanted or not" (the reviewed tree's fault); "a wait stays with the page when its start is given up or the call is left" |
+| The review's probe: twenty calls joined and left with both devices off while a share request is unanswered; only weak references kept, to each session and to an object its token callback holds; after collection none is left | `mjolnir-hqdn.11: the review's probe: twenty sessions …` | the same two. On `602440e6` this test fails with "20 sessions, 20 token closures", the review's 20 of 20 |
+| A start that is given up withdraws its wait in that moment: switched off, replaced by a newer start (Retry video), a share stopped | `mjolnir-hqdn.11: a start that is given up withdraws its wait in that moment …` | "a wait goes on until the browser answers, whatever happened to its start" |
+| Switched off in the very turn in which the earlier request is answered: nothing is asked for | `mjolnir-hqdn.11: switched off in the very turn …` | "a start whose wait ended asks whether or not it was given up" |
+| Off and on three times while waiting, then the earlier request granted, or refused: one request, one encoder, over that request's track. Camera, microphone and screen share | six tests `mjolnir-hqdn.12: <device> switched off and on three times …` | "review of repair 4, P2: a start that was given up asks anyway when the answer comes, if the device is on again" (the review's own; it now fails all six) |
+| The same, ending off, or left: the browser is never asked | three tests `mjolnir-hqdn.12: <device> switched off and on while it waits, and off at the end, or the call left …` | "a start that was given up asks at once, if the device is on again" |
+| The counts' own part: a wait is called once with the last answer; a withdrawn wait is not held and not called; the number grows once per round | `call/call.test.ts`: `mjolnir-hqdn.9: a wait is called with the last answer …`, `mjolnir-hqdn.11: a wait that was withdrawn is not held …` | ten mutations of `DeviceCounts` |
+| Each device waits behind its own earlier request only | `mjolnir-hqdn.9: a start waits behind an earlier request for its own device, and behind no other device's` | "the camera waits for the microphone's earlier request" (it survived the new code until this test was added) |
+
+The collection test runs under Node, where it asks V8 to collect. Under Bun it is skipped with a
+reason: Bun's collector kept some of the control group, so it could show nothing there. The list
+of expected counts says so: 113 tests of `call/session.test.ts` under Node, 112 under Bun.
+
+Mutations, each applied alone to an archive of the fix, the seven node suites run against each:
+24 of 24 written for this repair are caught, and 13 of 13 that restate, against the present code,
+the fourth repair's mutations whose text this repair rewrote. Of the fourth repair's 46, 33 apply
+as written and are caught; with its 13 carried third-repair mutations, and the third repair's 68
+that still apply as written, that is 151 caught, none survived, no run cut short
+([`mutations.txt`](../../../clients/call-crypto/logs/prod-call/2026-12-27-repair-5/mutations.txt)).
+Two mutations of the first draft survived and showed code that did nothing (a wait that tidied up
+after being called); that code was removed instead of being tested.
+
+### 12.3 In a browser
+
+`browser/prod-call/leave-retention.mjs` is the review's reproduction, in Brave (the collector is
+asked through the DevTools protocol, which Playwright offers for Chromium browsers only): a call
+that connects, Share pressed and the browser's answer held, Leave; then four calls from the same
+invite, each with camera and microphone switched off in the turn of Join, the connection refused
+and Share never pressed, each left. The driver keeps weak references to each of those calls'
+camera buttons, which the page reaches only through the call's session, and asks for collection
+three times.
+
+| Page | Buttons of left calls still reachable while the share request is unanswered | After the request is refused |
+|---|---|---|
+| Production, `c5bf74ed` (before the fourth repair) | 0 of 4 | 0 of 4 |
+| `602440e6` (the fourth repair, as reviewed) | **4 of 4** | 0 of 4 |
+| The fix, first build, two runs | 0 of 4, 0 of 4 | 0 of 4, 0 of 4 |
+| The fix, first build, twelve later calls | 0 of 12 | 0 of 12 |
+| The fix, final build (`0f90b04f`), two runs | 0 of 4, 0 of 4 | 0 of 4, 0 of 4 |
+
+The control in every run, a failed call left with nothing outstanding, was collected. No left call
+asked the browser for anything when the answer came. The other browser checks of §11.4 were run
+again on the first build, twenty-one runs, all passing at the first try; the four rejoin runs
+also on the final build. The record has them.
+
+### 12.4 Unchanged, and not in this repair
+
+What the page says is as in §11: the lines, the phases, one request per device at a time, a
+request that is never answered (§11.5). `page/app.ts` and `page/call-session.ts` are unchanged.
+`mjolnir-hqdn.10` has its own record
+([`logs/prod-call/2026-12-27-hqdn-10.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-hqdn-10.md)):
+the cause is in the viewer's reader, outside this change.

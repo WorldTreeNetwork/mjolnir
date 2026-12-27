@@ -1,0 +1,123 @@
+{
+ "startedAt": "2026-12-27T09:46:02.822Z",
+ "page": "http://localhost:18130/call",
+ "browser": "brave",
+ "laterCalls": 4,
+ "people": {
+  "owner": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  },
+  "guest": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  }
+ },
+ "steps": [
+  {
+   "at": 2336,
+   "name": "control: a failed call left with nothing outstanding",
+   "detail": {
+    "buttonsStillReachable": 0,
+    "of": 1
+   }
+  },
+  {
+   "at": 2849,
+   "name": "first call: Share pressed, the browser has not answered",
+   "detail": {
+    "screen": "starting",
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 1
+    }
+   }
+  },
+  {
+   "at": 3163,
+   "name": "4 later calls joined and left: what each said of its devices",
+   "detail": [
+    {
+     "camera": "off",
+     "microphone": "stopping",
+     "screen": "stopping"
+    },
+    {
+     "camera": "off",
+     "microphone": "off",
+     "screen": "stopping"
+    },
+    {
+     "camera": "off",
+     "microphone": "off",
+     "screen": "stopping"
+    },
+    {
+     "camera": "off",
+     "microphone": "off",
+     "screen": "stopping"
+    }
+   ]
+  },
+  {
+   "at": 3638,
+   "name": "collected three times while the share request is unanswered",
+   "detail": {
+    "buttonsStillReachable": 0,
+    "of": 4,
+    "requestStillUnanswered": true
+   }
+  },
+  {
+   "at": 4614,
+   "name": "the request refused, collected three times",
+   "detail": {
+    "buttonsStillReachable": 0,
+    "of": 4,
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 1
+    }
+   }
+  },
+  {
+   "at": 4614,
+   "name": "result",
+   "detail": {
+    "control": "0/1",
+    "whilePending": "0/4",
+    "afterRefusal": "0/4"
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 1807,
+   "who": "guest",
+   "text": "call: relay connect failed",
+   "count": 5
+  },
+  {
+   "at": 2883,
+   "who": "guest",
+   "text": "call: H.264 encoder candidate could not be tested; the browser's own answer is used (avc1.640028 prefer-hardware 640x480: realtime=cancelled quality=not_tried)",
+   "count": 1
+  }
+ ],
+ "result": {
+  "control": "0/1",
+  "whilePending": "0/4",
+  "afterRefusal": "0/4"
+ },
+ "checks": {
+  "controlIsCollected": true,
+  "laterCallsSaidTheShareIsStillAskedFor": true,
+  "requestWasStillUnanswered": true,
+  "nothingOfALeftCallIsKeptWhileTheRequestIsUnanswered": true,
+  "nothingIsKeptAfterTheAnswer": true,
+  "noLeftCallAskedTheBrowser": true
+ },
+ "pass": true
+}

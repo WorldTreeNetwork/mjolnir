@@ -1,0 +1,117 @@
+{
+ "startedAt": "2026-12-27T09:14:32.804Z",
+ "page": "https://call.worldtree.network/call",
+ "browser": "brave",
+ "laterCalls": 4,
+ "people": {
+  "owner": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  },
+  "guest": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  }
+ },
+ "steps": [
+  {
+   "at": 4561,
+   "name": "control: a failed call left with nothing outstanding",
+   "detail": {
+    "buttonsStillReachable": 0,
+    "of": 1
+   }
+  },
+  {
+   "at": 4899,
+   "name": "first call: Share pressed, the browser has not answered",
+   "detail": {
+    "screen": "starting",
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 1
+    }
+   }
+  },
+  {
+   "at": 5346,
+   "name": "4 later calls joined and left: what each said of its devices",
+   "detail": [
+    {
+     "camera": "off",
+     "microphone": "off",
+     "screen": "off"
+    },
+    {
+     "camera": "off",
+     "microphone": "off",
+     "screen": "off"
+    },
+    {
+     "camera": "off",
+     "microphone": "off",
+     "screen": "off"
+    },
+    {
+     "camera": "off",
+     "microphone": "off",
+     "screen": "off"
+    }
+   ]
+  },
+  {
+   "at": 5821,
+   "name": "collected three times while the share request is unanswered",
+   "detail": {
+    "buttonsStillReachable": 0,
+    "of": 4,
+    "requestStillUnanswered": true
+   }
+  },
+  {
+   "at": 6802,
+   "name": "the request refused, collected three times",
+   "detail": {
+    "buttonsStillReachable": 0,
+    "of": 4,
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 1
+    }
+   }
+  },
+  {
+   "at": 6802,
+   "name": "result",
+   "detail": {
+    "control": "0/1",
+    "whilePending": "0/4",
+    "afterRefusal": "0/4"
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 3972,
+   "who": "guest",
+   "text": "call: relay connect failed",
+   "count": 5
+  }
+ ],
+ "result": {
+  "control": "0/1",
+  "whilePending": "0/4",
+  "afterRefusal": "0/4"
+ },
+ "checks": {
+  "controlIsCollected": true,
+  "laterCallsSaidTheShareIsStillAskedFor": false,
+  "requestWasStillUnanswered": true,
+  "nothingOfALeftCallIsKeptWhileTheRequestIsUnanswered": true,
+  "nothingIsKeptAfterTheAnswer": true,
+  "noLeftCallAskedTheBrowser": true
+ },
+ "pass": false
+}

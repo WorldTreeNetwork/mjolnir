@@ -1,0 +1,67 @@
+[
+ [
+  "repair 4's 'counts: an answer tells nobody', as the code now reads",
+  "      for (const go of waits) go();\n    }\n    this.#tell(kind);",
+  "      for (const go of waits) go();\n    }"
+ ],
+ [
+  "repair 4's 'counts: the first of two answers ends the wait', as the code now reads",
+  "    if (n.requests === 0) {\n      this.#cleared[kind] += 1;",
+  "    {\n      this.#cleared[kind] += 1;"
+ ],
+ [
+  "repair 4's 'counts: the last answer does not end the wait', as the code now reads",
+  "    if (n.requests === 0) {\n      this.#cleared[kind] += 1;",
+  "    if (n.requests < 0) {\n      this.#cleared[kind] += 1;"
+ ],
+ [
+  "repair 4's 'counts: an answer for one device ends the wait for the camera', as the code now reads",
+  "      this.#cleared[kind] += 1;\n      // Taken out before any is called: a wait is called once, and holds nothing here afterwards.\n      const waits = [...this.#waits[kind]];\n      this.#waits[kind].clear();",
+  "      this.#cleared.camera += 1;\n      // Taken out before any is called: a wait is called once, and holds nothing here afterwards.\n      const waits = [...this.#waits.camera];\n      this.#waits.camera.clear();"
+ ],
+ [
+  "repair 4's 'wait: the browser is asked again while an earlier request is unanswered', as the code now reads",
+  "    if (this.#behind[kind] !== undefined && d.cleared(kind) === this.#behind[kind]) {",
+  "    if (false) {"
+ ],
+ [
+  "repair 4's 'wait: a new session does not look for earlier requests', as the code now reads",
+  "    const behind = (kind: MediaKind) => (dev.of(kind).requests > 0 ? dev.cleared(kind) : undefined);",
+  "    const behind = (kind: MediaKind) => (dev.of(kind).requests < 0 ? dev.cleared(kind) : undefined);"
+ ],
+ [
+  "repair 4's 'wait: the camera waits for the microphone's earlier request', as the code now reads",
+  "    this.#behind = { camera: behind(\"camera\"),",
+  "    this.#behind = { camera: behind(\"microphone\"),"
+ ],
+ [
+  "repair 4's 'wait: the screen share waits for the camera's earlier request', as the code now reads",
+  "screen: behind(\"screen\") };",
+  "screen: behind(\"camera\") };"
+ ],
+ [
+  "repair 4's 'wait: with the earlier answers in, every later press still waits a turn', as the code now reads",
+  "    if (this.#behind[kind] !== undefined && d.cleared(kind) === this.#behind[kind]) {",
+  "    if (this.#behind[kind] !== undefined) {"
+ ],
+ [
+  "repair 4's 'wait: a request that waits is not counted', as the code now reads",
+  "      this.#queued[kind] += 1;\n      await this.#turn(kind, life);",
+  "      await this.#turn(kind, life);"
+ ],
+ [
+  "repair 4's 'wait: a request that waited stays counted', as the code now reads",
+  "      // Counted as queued up to the very moment it is counted as asked: nothing in between.\n      this.#queued[kind] -= 1;\n",
+  "      // Counted as queued up to the very moment it is counted as asked: nothing in between.\n"
+ ],
+ [
+  "repair 4's 'wait: a request that waits does not wait', as the code now reads",
+  "      await this.#turn(kind, life);\n",
+  ""
+ ],
+ [
+  "repair 4's 'wait: a request that waited is given up even when still wanted', as the code now reads",
+  "      // Given up while it waited, or in the very turn of the answer: nothing is asked for.\n      if (life.closed) {",
+  "      // Given up while it waited, or in the very turn of the answer: nothing is asked for.\n      if (true) {"
+ ]
+]
