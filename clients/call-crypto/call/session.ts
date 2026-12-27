@@ -54,7 +54,10 @@
 // settles, after which the continuation's `check()` throws and nothing is allocated. A device
 // request (`getUserMedia`, `getDisplayMedia`) that is pending when the session is left stays counted
 // for the page (media-state.ts `DeviceCounts`): a session started in the same tab meanwhile shows it
-// and waits for its answer before it asks for that device itself (mjolnir-hqdn.9). Release
+// and waits for its answer before it asks for that device itself (mjolnir-hqdn.9). That pending
+// request keeps the session that made it, as any pending platform promise does, and no other: a
+// later session is reachable from the page's counts only through its watcher and through the wait
+// of a start that is still wanted, and Leave takes both away at once (mjolnir-hqdn.11). Release
 // promises started after `leave()` has taken its snapshot (only possible for a late result that
 // adopts into an already closed attempt) run, but are not awaited by `leave()`. Nothing here claims
 // that JavaScript erases CryptoKey material or that garbage collection is immediate.
@@ -287,10 +290,11 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
    */
   readonly #dev: DeviceCounts;
   /**
-   * Per device: settles when the requests that earlier sessions of this page had outstanding as
-   * this one began have all been answered. Undefined when there were none, and again once they are.
+   * Per device: the page's `cleared` number as this session began, when requests of earlier
+   * sessions were outstanding then; undefined when none were. A number and no callback: a session
+   * that never asks for the device has nothing registered with the page on its account.
    */
-  #earlier: Record<MediaKind, Promise<void> | undefined>;
+  readonly #behind: Record<MediaKind, number | undefined>;
   /** Per device: requests of this session that are waiting for those before the browser is asked. */
   #queued: Record<MediaKind, number> = { camera: 0, microphone: 0, screen: 0 };
   /** What was last reported for each device: `devicePhase` of the facts above, the choice and the code. */
@@ -314,12 +318,8 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     this.#screen = { avail: new VideoAvailability(ports.timers, fenced((s) => (ev.video("screen", s), this.#sync("screen")))) };
     this.#audio = new AudioAvailability(fenced((s) => (ev.audio(s), this.#sync("microphone"))));
     const dev = (this.#dev = ports.devices ?? PAGE_DEVICES);
-    const earlier = (kind: MediaKind) => {
-      const p = dev.unanswered(kind);
-      void p?.then(() => (this.#earlier[kind] = undefined));
-      return p;
-    };
-    this.#earlier = { camera: earlier("camera"), microphone: earlier("microphone"), screen: earlier("screen") };
+    const behind = (kind: MediaKind) => (dev.of(kind).requests > 0 ? dev.cleared(kind) : undefined);
+    this.#behind = { camera: behind("camera"), microphone: behind("microphone"), screen: behind("screen") };
     // With nothing outstanding in the page: on and waiting, and no screen share. With a request of
     // an earlier session outstanding: whatever that makes it, from the first moment.
     this.#phase = { camera: this.#now("camera"), microphone: this.#now("microphone"), screen: this.#now("screen") };
@@ -409,12 +409,14 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     // A request an earlier session of this page made has not been answered. The browser is not
     // asked for the same device a second time meanwhile: this request waits for that answer, and
     // counts as a request from now, so the device reads starting and never off. If `life` ends
-    // while it waits (switched off, or Leave), the browser is not asked at all.
-    const earlier = this.#earlier[kind];
-    if (earlier) {
+    // while it waits (switched off, a newer start, or Leave), the wait ends then and there and
+    // the browser is not asked at all.
+    if (this.#behind[kind] !== undefined && d.cleared(kind) === this.#behind[kind]) {
       this.#queued[kind] += 1;
-      await earlier;
+      await this.#turn(kind, life);
+      // Counted as queued up to the very moment it is counted as asked: nothing in between.
       this.#queued[kind] -= 1;
+      // Given up while it waited, or in the very turn of the answer: nothing is asked for.
       if (life.closed) {
         this.#sync(kind);
         return undefined;
@@ -442,6 +444,25 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
       d.released(kind);
     });
     return kept ? track : undefined;
+  }
+
+  /**
+   * Wait, as part of `life`, for this start's turn: settles when the requests that earlier sessions
+   * of this page left outstanding for `kind` have been answered, or as soon as `life` ends,
+   * whichever comes first. In the second case the wait is withdrawn from the page's counts in that
+   * same moment, so a start that was given up, and a session that was left, are held by nothing
+   * there while the browser has still not answered (mjolnir-hqdn.11). The caller reads `life` to
+   * know which it was.
+   */
+  #turn(kind: MediaKind, life: Lifetime): Promise<void> {
+    return new Promise((done) => {
+      const withdraw = this.#dev.whenAnswered(kind, done);
+      if (!withdraw) return done();
+      life.adopt(() => {
+        withdraw();
+        done();
+      });
+    });
   }
 
   /**

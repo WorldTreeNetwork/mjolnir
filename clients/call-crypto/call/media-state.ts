@@ -259,10 +259,20 @@ export function devicePhase(f: DeviceFacts): DevicePhase {
  *
  * It holds these counts and nothing else: no choice, no label, no invite, no key and no track. A
  * track stays with the session that asked for it, which stops it.
+ *
+ * What it holds of a session, and for how long (review of repair 4, P1, mjolnir-hqdn.11). A session
+ * is reachable from here through two things only, and takes both away itself: its watcher, for as
+ * long as it has not been left, and the wait of one start that is queued behind an earlier
+ * session's request (`whenAnswered`), for as long as that start is still wanted. Leave, switching
+ * the device off and a newer start each withdraw the wait at that moment, not when the browser
+ * answers. So an unanswered request keeps nothing of a call that has been left: not the session,
+ * not its callbacks, not its credential. Whether earlier requests have been answered since some
+ * moment is read as a number (`cleared`), which needs no callback at all.
  */
 export class DeviceCounts {
   readonly #n: Record<DeviceKind, { requests: number; held: number }> = { camera: { requests: 0, held: 0 }, microphone: { requests: 0, held: 0 }, screen: { requests: 0, held: 0 } };
-  readonly #answers: Record<DeviceKind, (() => void)[]> = { camera: [], microphone: [], screen: [] };
+  readonly #cleared: Record<DeviceKind, number> = { camera: 0, microphone: 0, screen: 0 };
+  readonly #waits: Record<DeviceKind, Set<() => void>> = { camera: new Set(), microphone: new Set(), screen: new Set() };
   readonly #watchers = new Set<(kind: DeviceKind) => void>();
 
   /** The counts for `kind` now. A copy. */
@@ -281,7 +291,13 @@ export class DeviceCounts {
     const n = this.#n[kind];
     n.requests -= 1;
     if (held) n.held += 1;
-    if (n.requests === 0) for (const go of this.#answers[kind].splice(0)) go();
+    if (n.requests === 0) {
+      this.#cleared[kind] += 1;
+      // Taken out before any is called: a wait is called once, and holds nothing here afterwards.
+      const waits = [...this.#waits[kind]];
+      this.#waits[kind].clear();
+      for (const go of waits) go();
+    }
     this.#tell(kind);
   }
 
@@ -292,12 +308,31 @@ export class DeviceCounts {
   }
 
   /**
-   * Settles when no request for `kind` is outstanding. Undefined when none is outstanding now. A
-   * request the browser never answers never settles it.
+   * How many times the requests for `kind` have all been answered: it grows by one each time the
+   * last outstanding one is. A session that began while some were outstanding keeps the number of
+   * that moment; they have all been answered once the number is greater.
    */
-  unanswered(kind: DeviceKind): Promise<void> | undefined {
+  cleared(kind: DeviceKind): number {
+    return this.#cleared[kind];
+  }
+
+  /**
+   * Call `go` once, when no request for `kind` is outstanding any more. Returns the way to withdraw
+   * the wait: after it `go` is not called and nothing of the caller is kept here. Undefined, and
+   * `go` is never called, when no request is outstanding now. A request the browser never answers
+   * never calls it; the caller withdraws when it stops waiting.
+   */
+  whenAnswered(kind: DeviceKind, go: () => void): (() => void) | undefined {
     if (this.#n[kind].requests === 0) return undefined;
-    return new Promise((go) => this.#answers[kind].push(go));
+    // A fresh function per wait, so the same `go` given twice is two waits, withdrawn one by one.
+    const wait = () => go();
+    this.#waits[kind].add(wait);
+    return () => void this.#waits[kind].delete(wait);
+  }
+
+  /** How many waits are held: none of a session that has been left, none of a start that was given up. */
+  get waiting(): number {
+    return this.#waits.camera.size + this.#waits.microphone.size + this.#waits.screen.size;
   }
 
   /** `fn(kind)` after every change of a count of `kind`. Returns a disposer. */

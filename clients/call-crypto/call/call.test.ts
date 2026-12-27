@@ -817,40 +817,83 @@ test("mjolnir-hqdn.9: everyone watching is told of every change, after it, with 
   assert.deepEqual(b, [...all, "camera 1/0"]);
 });
 
-test("mjolnir-hqdn.9: 'every request answered' settles with the last answer for that device, whatever the answer, and not before", async () => {
+test("mjolnir-hqdn.9: a wait is called with the last answer for that device, whatever the answer, once, and not before", () => {
   const c = new DeviceCounts();
-  assert.equal(c.unanswered("camera"), undefined, "nothing outstanding: nothing to wait for");
+  const seen: string[] = [];
+  assert.equal(c.whenAnswered("camera", () => seen.push("never")), undefined, "nothing outstanding: nothing to wait for");
+  assert.equal(c.waiting, 0);
   c.asked("camera");
   c.asked("camera");
   c.asked("microphone");
-  const seen: string[] = [];
-  void c.unanswered("camera")!.then(() => seen.push("camera"));
-  void c.unanswered("camera")!.then(() => seen.push("camera again"));
-  void c.unanswered("microphone")!.then(() => seen.push("microphone"));
-  assert.equal(c.unanswered("screen"), undefined, "by device");
-  const turn = () => new Promise<void>((r) => setImmediate(r));
+  assert.equal(typeof c.whenAnswered("camera", () => seen.push("camera")), "function");
+  c.whenAnswered("camera", () => seen.push("camera again"));
+  c.whenAnswered("microphone", () => seen.push("microphone"));
+  assert.equal(c.whenAnswered("screen", () => seen.push("never")), undefined, "by device");
+  assert.equal(c.waiting, 3);
+  assert.deepEqual([c.cleared("camera"), c.cleared("microphone"), c.cleared("screen")], [0, 0, 0]);
   c.answered("camera", true);
-  await turn();
-  assert.deepEqual(seen, [], "one of two answered");
+  assert.deepEqual([...seen], [], "one of two answered");
+  assert.equal(c.cleared("camera"), 0);
   // Stopping a track is not an answer, and neither is another device's.
   c.released("camera");
-  await turn();
-  assert.deepEqual(seen, []);
+  assert.deepEqual([...seen], []);
   c.answered("microphone", false);
-  await turn();
   assert.deepEqual(seen, ["microphone"]);
+  assert.deepEqual([c.cleared("camera"), c.cleared("microphone")], [0, 1], "by device");
   c.answered("camera", false);
-  await turn();
   assert.deepEqual(seen, ["microphone", "camera", "camera again"]);
-  assert.equal(c.unanswered("camera"), undefined);
+  assert.equal(c.cleared("camera"), 1);
+  assert.equal(c.waiting, 0, "a wait that was called is no longer held");
   // A track that is held is not a request: there is no answer to wait for.
   c.asked("microphone");
   c.answered("microphone", true);
-  assert.equal(c.unanswered("microphone"), undefined);
-  // A request that is never answered never settles it: nothing here gives up on the browser.
+  assert.equal(c.whenAnswered("microphone", () => seen.push("never")), undefined);
+  assert.equal(c.cleared("microphone"), 2, "once more for each time the last one is answered");
+  // Called once: the next round of requests does not call an old wait again.
+  c.asked("camera");
+  c.answered("camera", false);
+  assert.deepEqual(seen, ["microphone", "camera", "camera again"]);
+  // A request that is never answered never calls it: nothing here gives up on the browser.
   c.asked("screen");
-  let done = false;
-  void c.unanswered("screen")!.then(() => (done = true));
-  for (let i = 0; i < 5; i++) await turn();
-  assert.equal(done, false);
+  c.whenAnswered("screen", () => seen.push("screen"));
+  assert.deepEqual(seen, ["microphone", "camera", "camera again"]);
+  assert.equal(c.waiting, 1);
+});
+
+test("mjolnir-hqdn.11: a wait that was withdrawn is not held and not called; the others are", () => {
+  const c = new DeviceCounts();
+  const seen: string[] = [];
+  c.asked("screen");
+  const go = () => void seen.push("same");
+  const first = c.whenAnswered("screen", go)!;
+  const second = c.whenAnswered("screen", go)!;
+  const third = c.whenAnswered("screen", () => seen.push("third"))!;
+  assert.equal(c.waiting, 3, "the same function given twice is two waits");
+  first();
+  assert.equal(c.waiting, 2, "withdrawn one by one");
+  first();
+  assert.equal(c.waiting, 2, "withdrawing twice withdraws once");
+  third();
+  assert.equal(c.waiting, 1);
+  // Withdrawing is not an answer: the request is still counted, and nothing is called.
+  assert.equal(c.of("screen").requests, 1);
+  assert.equal(c.cleared("screen"), 0);
+  assert.deepEqual([...seen], []);
+  c.answered("screen", false);
+  assert.deepEqual(seen, ["same"], "only the wait that was kept");
+  assert.equal(c.waiting, 0);
+  second();
+  assert.equal(c.waiting, 0, "withdrawing after the call does nothing");
+  // A wait withdrawn from inside another wait's call is not called in that round either way wrongly:
+  // each is called at most once.
+  c.asked("camera");
+  let stopB: (() => void) | undefined;
+  c.whenAnswered("camera", () => {
+    seen.push("a");
+    stopB?.();
+  });
+  stopB = c.whenAnswered("camera", () => seen.push("b"));
+  c.answered("camera", true);
+  assert.deepEqual(seen, ["same", "a", "b"], "taken out before any is called: one call each");
+  assert.equal(c.waiting, 0);
 });

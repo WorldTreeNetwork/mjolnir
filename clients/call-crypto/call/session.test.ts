@@ -8,6 +8,8 @@ import { Lifetime } from "./lifetime.ts";
 import { CallSession, Cancelled, type Attempt, type Announcement, type AnnouncementStream, type CaptureTrack, type Reader, type ReaderFacts, type Rendition, type SessionPorts } from "./session.ts";
 import type { Capabilities } from "./codec-policy.ts";
 import { DeviceCounts, PAGE_DEVICES } from "./media-state.ts";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 
 type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
 function deferred<T>(): Deferred<T> {
@@ -2511,6 +2513,331 @@ test("mjolnir-hqdn.9: sessions that are given no counts share the page's, as the
 });
 
 // ---------- mjolnir-hqdn.8: release order (review of repair 3, P2) ----------
+
+test("mjolnir-hqdn.9: a start waits behind an earlier request for its own device, and behind no other device's", async () => {
+  for (const pending of ["camera", "microphone"] as const) {
+    const other = pending === "camera" ? "microphone" : "camera";
+    const first = harness();
+    await asked(first);
+    acquire(first, other).d.reject(denied());
+    await tick();
+    await first.session.leave();
+    assert.equal(first.devices!.of(pending).requests, 1);
+    assert.equal(first.devices!.of(other).requests, 0);
+    const h = harness({ devices: first.devices });
+    assert.deepEqual([h.session.devices[pending], h.session.devices[other]], ["starting", "waiting"]);
+    await asked(h);
+    assert.deepEqual(h.acquires.map((a) => a.kind), [other], `only the ${pending} is still being asked for: the ${other} is asked for at once`);
+    assert.equal(first.devices!.waiting, 1);
+    acquire(first, pending).d.reject(denied());
+    await tick();
+    assert.deepEqual(h.acquires.map((a) => a.kind), [other, pending]);
+    await h.session.leave();
+  }
+});
+
+// ---------- mjolnir-hqdn.11: what the page keeps of a call that has been left ----------
+// Review of repair 4, P1: every later session stayed reachable from the page's counts, through the
+// wait for an earlier session's answer, until the browser answered: its callbacks and the token
+// callback with it, also when it never asked for a device. Now a session is reachable from the
+// counts through its watcher and through the wait of a start that is still wanted, and takes both
+// away itself.
+
+/** Everything a session can do to the outside: one number per port and per event. */
+const touched = (h: ReturnType<typeof harness>) =>
+  [h.dials, h.readers, h.publishers, h.publisherAts, h.acquires, h.renditions, h.logs, h.intents, h.phases, h.states, h.audioStates, h.videoStates, h.receive, h.peers, h.inputsClosed].map((a) => a.length).join(",");
+
+/** A first session that asked for all three devices and was left with every request unanswered. */
+async function leftAsking() {
+  const first = harness();
+  await asked(first);
+  void first.session.screen(true);
+  await tick();
+  await first.session.leave();
+  assert.equal(pageCounts(first), "1/0 1/0 1/0");
+  assert.deepEqual([first.devices!.watchers, first.devices!.waiting], [0, 0], "a session waits for its own request through the browser's promise, not through the page");
+  return first;
+}
+
+test("mjolnir-hqdn.11: a session that was left is held by nothing in the page's counts while an earlier request is still unanswered: no watcher, no wait, and none of its callbacks is called when the answer comes", async () => {
+  const first = await leftAsking();
+  const page = first.devices!;
+  const tokens: string[] = [];
+  const later: ReturnType<typeof harness>[] = [];
+  const open = (name: string) => {
+    const h = harness({ devices: page, token: () => (tokens.push(name), "TOKEN_SENTINEL_1") });
+    later.push(h);
+    return h;
+  };
+
+  // 1. Never wanted a device: both switched off before Join, no share. Nothing waits for anything.
+  const quiet = open("quiet");
+  await quiet.session.camera(false);
+  await quiet.session.microphone(false);
+  assert.deepEqual([page.watchers, page.waiting], [1, 0], "a session that asks for nothing has no wait in the page");
+  await asked(quiet);
+  assert.equal(quiet.acquires.length, 0);
+  assert.deepEqual([page.watchers, page.waiting], [1, 0]);
+  await quiet.session.leave();
+  assert.deepEqual([page.watchers, page.waiting], [0, 0]);
+
+  // 2. Wanted camera and microphone, and pressed Share: three starts wait. Left while they wait.
+  const waiting = open("waiting");
+  await asked(waiting);
+  void waiting.session.screen(true);
+  await tick();
+  assert.equal(waiting.acquires.length, 0);
+  assert.deepEqual([page.watchers, page.waiting], [1, 3], "one wait for each start that is still wanted");
+  await waiting.session.leave();
+  assert.deepEqual([page.watchers, page.waiting], [0, 0], "Leave takes them away at once, with the request still unanswered");
+
+  // 3. A join that never got a connection, left: the reviewer's later calls.
+  const failed = open("failed");
+  await failed.session.camera(false);
+  await failed.session.microphone(false);
+  const join = failed.session.join();
+  await tick();
+  failed.dials[0].d.reject(new Error("refused"));
+  assert.equal(await join, false);
+  await failed.session.leave();
+  assert.deepEqual([page.watchers, page.waiting], [0, 0]);
+
+  // The original requests are still counted, and still the first session's to stop.
+  assert.equal(pageCounts(first), "1/0 1/0 1/0");
+  const before = later.map(touched);
+  const asked0 = tokens.length;
+  const tracks = [new FakeTrack(), new FakeTrack()];
+  acquire(first, "camera").d.resolve(tracks[0]!);
+  acquire(first, "microphone").d.reject(denied());
+  acquire(first, "screen").d.resolve(tracks[1]!);
+  for (let i = 0; i < 5; i++) await tick();
+  assert.deepEqual(tracks.map((t) => t.stops), [1, 1], "late tracks are stopped by the session that asked");
+  assert.equal(pageCounts(first), "0/0 0/0 0/0");
+  assert.deepEqual(later.map(touched), before, "no port and no event of a left session was called by the answer");
+  assert.equal(tokens.length, asked0, "and no token callback");
+  assert.equal(later.reduce((n, h) => n + h.acquires.length, 0), 0, "none of them ever asked the browser");
+});
+
+test("mjolnir-hqdn.11: a start that is given up withdraws its wait in that moment: switched off, replaced by a newer start, a share stopped", async () => {
+  const first = await leftAsking();
+  const page = first.devices!;
+  const h = harness({ devices: page });
+  await asked(h);
+  assert.equal(page.waiting, 2, "camera and microphone");
+  await h.session.camera(false);
+  assert.equal(page.waiting, 1, "switched off: its wait is gone before the browser has answered anything");
+  void h.session.camera(true);
+  await tick();
+  assert.equal(page.waiting, 2);
+  // Pressed again while on (Retry video does this): the newer start waits, the older no longer does.
+  void h.session.retryVideo();
+  await tick();
+  assert.equal(page.waiting, 2, "one wait per device, not one per press");
+  void h.session.screen(true);
+  await tick();
+  assert.equal(page.waiting, 3);
+  await h.session.screen(false);
+  assert.equal(page.waiting, 2);
+  assert.deepEqual(h.session.devices, { camera: "starting", microphone: "starting", screen: "stopping" }, "the earlier share request is still unanswered");
+  assert.equal(h.acquires.length, 0);
+  // The answers: each wait that is still there is called once, and holds nothing afterwards.
+  acquire(first, "camera").d.reject(denied());
+  await tick();
+  assert.equal(page.waiting, 1);
+  assert.deepEqual(h.acquires.map((a) => a.kind), ["camera"]);
+  acquire(first, "microphone").d.reject(denied());
+  acquire(first, "screen").d.reject(denied());
+  await tick();
+  assert.equal(page.waiting, 0);
+  assert.deepEqual(h.acquires.map((a) => a.kind), ["camera", "microphone"], "one request each; none for the share that was stopped");
+  assert.deepEqual(h.session.devices, { camera: "starting", microphone: "starting", screen: "off" });
+  // From here on nothing is behind anything: a press asks at once and registers no wait.
+  await h.session.camera(false);
+  void h.session.camera(true);
+  assert.equal(h.acquires.length, 3);
+  assert.equal(page.waiting, 0);
+  await h.session.leave();
+  assert.deepEqual([page.watchers, page.waiting], [0, 0]);
+});
+
+test("mjolnir-hqdn.11: switched off in the very turn in which the earlier request is answered: the start whose wait was just called asks for nothing", async () => {
+  const first = await leftAsking();
+  const page = first.devices!;
+  const h = harness({ devices: page });
+  await h.session.microphone(false);
+  await asked(h);
+  assert.equal(page.waiting, 1);
+  // As a page would, pressing from the callback that tells it of the change: after the wait was
+  // called, before the start it woke has run.
+  let pressed = 0;
+  const stop = page.watch((kind) => {
+    if (kind !== "camera" || page.of("camera").requests !== 0 || pressed++) return;
+    void h.session.camera(false);
+  });
+  acquire(first, "camera").d.reject(denied());
+  for (let i = 0; i < 3; i++) await tick();
+  stop();
+  assert.equal(pressed > 0, true);
+  assert.equal(h.acquires.length, 0, "it was switched off before it asked");
+  assert.equal(h.session.devices.camera, "off");
+  assert.equal(pageCounts(h).split(" ")[0], "0/0");
+  await h.session.leave();
+  assert.deepEqual([page.watchers, page.waiting], [0, 0]);
+});
+
+/** Ask the runtime to collect garbage, over several turns. False when it cannot be asked to. */
+async function collect(): Promise<boolean> {
+  const g = globalThis as { gc?: () => void; Bun?: { gc(full: boolean): void } };
+  let gc = g.Bun ? () => g.Bun!.gc(true) : g.gc;
+  if (!gc) {
+    try {
+      setFlagsFromString("--expose-gc");
+      gc = runInNewContext("gc") as () => void;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof gc !== "function") return false;
+  for (let i = 0; i < 6; i++) {
+    gc();
+    await tick();
+  }
+  return true;
+}
+
+/**
+ * The review's probe: `n` sessions of one page, each with both devices off, joined and left, and
+ * nothing of them kept by the test but weak references to the session and to an object that only
+ * its token callback holds (as the page's token callback holds the admission and the call key).
+ */
+async function leftSessions(page: DeviceCounts, n: number) {
+  const refs: { session: WeakRef<object>; marker: WeakRef<object> }[] = [];
+  for (let i = 0; i < n; i++) {
+    const marker = { secret: `call key ${i}` };
+    const h = harness({ devices: page, token: () => (marker.secret.length > 0 ? "TOKEN_SENTINEL_1" : "") });
+    await h.session.camera(false);
+    await h.session.microphone(false);
+    const join = h.session.join();
+    await tick();
+    h.dials[0]!.d.resolve(new FakeTransport());
+    await tick();
+    h.publishers[0]!.resolve(h.publisher());
+    assert.equal(await join, true);
+    await h.session.leave();
+    refs.push({ session: new WeakRef(h.session), marker: new WeakRef(marker) });
+  }
+  return refs;
+}
+const alive = (refs: { session: WeakRef<object>; marker: WeakRef<object> }[]) => `${refs.filter((r) => r.session.deref()).length} sessions, ${refs.filter((r) => r.marker.deref()).length} token closures`;
+
+test("mjolnir-hqdn.11: the review's probe: twenty sessions joined and left while an earlier share request is unanswered are all collected, their token callbacks with them", async (t) => {
+  // Bun's collector reads the stack conservatively and has kept some of a group that nothing held.
+  // Not run there, rather than run with an outcome that depends on what the stack happens to hold.
+  // What is held is shown without a collector by the test of the counts' watchers and waits above.
+  if ((process.versions as { bun?: string }).bun) return t.skip("Bun: collection cannot be relied on to show this");
+  // Control: the same twenty with nothing outstanding. A runtime that keeps some of those cannot show anything here.
+  const control = await leftSessions(new DeviceCounts(), 20);
+  if (!(await collect())) return t.skip("this runtime cannot be asked to collect");
+  if (alive(control) !== "0 sessions, 0 token closures") return t.skip(`this runtime kept ${alive(control)} with nothing outstanding`);
+  t.diagnostic("control: 0 of 20 sessions kept with nothing outstanding");
+
+  const page = new DeviceCounts();
+  page.asked("screen"); // an earlier session's share request, never answered so far
+  const refs = await leftSessions(page, 20);
+  await collect();
+  assert.equal(alive(refs), "0 sessions, 0 token closures", "kept by the page while the request is unanswered");
+  assert.deepEqual([page.watchers, page.waiting], [0, 0]);
+  assert.equal(page.of("screen").requests, 1, "the request itself is still counted");
+  page.answered("screen", false);
+  await collect();
+  assert.equal(alive(refs), "0 sessions, 0 token closures");
+});
+
+// ---------- mjolnir-hqdn.12: switched off and on again while waiting ----------
+// Review of repair 4, P2: nothing answered after the cycling. With "a wait that was given up asks
+// anyway, if the device is on again" every suite passed and the browser was asked four times.
+
+for (const kind of ["camera", "microphone", "screen"] as const) {
+  const press = (h: ReturnType<typeof harness>, on: boolean) => (kind === "camera" ? h.session.camera(on) : kind === "microphone" ? h.session.microphone(on) : h.session.screen(on));
+  const others = (["camera", "microphone", "screen"] as const).filter((k) => k !== kind);
+  /** Second session of the page, everything else switched off, `kind` on and waiting, then off and on three times. */
+  const cycled = async () => {
+    const first = await leftAsking();
+    const h = harness({ devices: first.devices });
+    for (const k of others) if (k !== "screen") await (k === "camera" ? h.session.camera(false) : h.session.microphone(false));
+    if (kind !== "screen") await asked(h);
+    else {
+      await h.session.camera(false);
+      await h.session.microphone(false);
+      await asked(h);
+      void press(h, true);
+      await tick();
+    }
+    assert.equal(first.devices!.waiting, 1);
+    for (let i = 0; i < 3; i++) {
+      await press(h, false);
+      assert.equal(first.devices!.waiting, 0, "given up: nothing waits");
+      assert.equal(h.session.devices[kind], "stopping");
+      void press(h, true);
+      await tick();
+      assert.equal(first.devices!.waiting, 1, "one wait, however often it was switched");
+      assert.equal(h.session.devices[kind], "starting");
+    }
+    assert.equal(h.acquires.length, 0, "the browser was not asked while the earlier request was unanswered");
+    return { first, h };
+  };
+  const answerOthers = async (first: ReturnType<typeof harness>) => {
+    for (const k of others) acquire(first, k).d.reject(denied());
+    await tick();
+  };
+  const made = (h: ReturnType<typeof harness>) => h.renditions.filter((r) => r.kind === (kind === "microphone" ? "audio" : kind));
+
+  for (const answer of ["granted", "refused"] as const) {
+    test(`mjolnir-hqdn.12: ${kind} switched off and on three times while it waits for an earlier request, which is then ${answer}: the browser is asked once, and only that request's track is encoded`, async () => {
+      const { first, h } = await cycled();
+      const late = new FakeTrack();
+      if (answer === "granted") acquire(first, kind).d.resolve(late);
+      else acquire(first, kind).d.reject(denied());
+      await tick();
+      assert.equal(late.stops, answer === "granted" ? 1 : 0);
+      assert.deepEqual(h.acquires.map((a) => a.kind), [kind], "one request: the three starts that were given up ask for nothing");
+      assert.equal(pageCounts(h).split(" ")[["camera", "microphone", "screen"].indexOf(kind)], "1/0");
+      assert.equal(h.session.devices[kind], "starting");
+      assert.equal(made(h).length, 0);
+      const own = new FakeTrack();
+      acquire(h, kind).d.resolve(own);
+      await tick();
+      assert.equal(made(h).length, 1, "one encoder");
+      assert.equal(made(h)[0]!.track, own, "over the track of the one request that was made");
+      assert.equal(own.stops, 0);
+      await answerOthers(first);
+      assert.deepEqual(h.acquires.map((a) => a.kind), [kind], "and nothing for what is off");
+      assert.equal(first.devices!.waiting, 0);
+      await h.session.leave();
+      assert.equal(own.stops, 1);
+      assert.equal(pageCounts(h), "0/0 0/0 0/0");
+    });
+  }
+
+  test(`mjolnir-hqdn.12: ${kind} switched off and on while it waits, and off at the end, or the call left: the browser is never asked`, async () => {
+    for (const end of ["off", "left"] as const) {
+      const { first, h } = await cycled();
+      if (end === "off") await press(h, false);
+      else await h.session.leave();
+      assert.equal(first.devices!.waiting, 0);
+      acquire(first, kind).d.resolve(new FakeTrack());
+      await answerOthers(first);
+      for (let i = 0; i < 3; i++) await tick();
+      assert.equal(h.acquires.length, 0, `ended ${end}`);
+      assert.equal(made(h).length, 0);
+      assert.equal(pageCounts(h), "0/0 0/0 0/0");
+      if (end === "off") {
+        assert.equal(h.session.devices[kind], "off");
+        await h.session.leave();
+      }
+    }
+  });
+}
 
 test("mjolnir-hqdn.8: a late track stopped beside its replacement leaves the replacement counted: still starting, not waiting", async () => {
   const h = harness();
