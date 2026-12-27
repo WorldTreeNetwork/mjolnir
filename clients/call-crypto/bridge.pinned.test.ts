@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Path, Time } from "@moq/net";
 import { Broadcast, Epoch } from "@moq/e2ee";
-import { cred, dec, editTrack, enc, follow, js, MARK, ms, readFrames, sleep, SUB, until, world } from "./pinned-support.ts";
+import { cred, dec, editTrack, enc, follow, js, manualClock, MARK, ms, readFrames, sleep, SUB, until, world } from "./pinned-support.ts";
 
 test("B01 end-to-end: manifest discovery, acceptance, plaintext only in the local mirror", async () => {
   const w = await world();
@@ -143,8 +143,16 @@ test("B04 forged greater epochs: absent broadcast times out/ends, wrong key bars
   w.dec.close();
 });
 
-test("B05 auth failure inside accepted instance: same generation resubscribe keeps marks/mirror", async () => {
-  const w = await world();
+// B05 has no real-time expectation (mjolnir-rurh.9.15). The reader's clock is manual and never
+// moves, so no deadline of the reader's (the 1.5 s probe deadline, the quiet and loss rules) can
+// run out however slow the machine is; each step waits for the event before it, not for a time.
+// What is left of real time is WAIT: how long a step may take before the test gives up on it. It
+// is a failure detector and nothing is measured against it. On a machine too slow to make one
+// step in ten seconds the test fails with the name of that step.
+const WAIT = 10_000;
+test("B05 auth failure inside accepted instance: same generation resubscribe keeps marks/mirror", { timeout: 60_000 }, async () => {
+  const clock = manualClock();
+  const w = await world({ clock });
   const { b, epoch } = await w.startPublisher();
   // Corrupt exactly one transport index on the video track once; later subscriptions are clean.
   let corrupt = 1;
@@ -196,17 +204,27 @@ test("B05 auth failure inside accepted instance: same generation resubscribe kee
   );
   videoPhysical = String(await w.c.consume(epoch as any).name("video"));
   w.dec.announce(w.rel(epoch));
-  await until(() => w.events.some((e) => e.kind === "manifest_applied"), "manifest");
+  await until(() => w.events.some((e) => e.kind === "manifest_applied"), "manifest", WAIT);
   const video = await w.mirrored("video");
-  await until(() => w.dec.policy.inspect().tracks.some((t) => t.name === "video"), "video tracked");
+  await until(() => w.dec.policy.inspect().tracks.some((t) => t.name === "video"), "video tracked", WAIT);
   w.write("video", 60_000, 3).finish();
-  await until(() => w.events.some((e) => e.kind === "track_failed" && e.track === "video"), "video auth failure");
+  await until(() => w.events.some((e) => e.kind === "track_failed" && e.track === "video"), "video auth failure", WAIT);
   const failed = w.events.find((e) => e.kind === "track_failed")!;
   assert.deepEqual(failed, { kind: "track_failed", track: "video", error: "Failure:authentication", action: "resubscribe" });
   // Frame 0 delivered before the failure; the resubscription re-offers the group from 0: the
   // retained mark refuses index 0 as duplicate and continues strictly above it.
+  //
+  // The rest of the group is read before a newer group is written (mjolnir-rurh.9.15). Written
+  // while the resubscription was still on its way, group 61000 raced it to the reader, and when
+  // the newer group won the older one was rightly given up, twice over. These tracks have the
+  // pin's default max age, zero, so a mirror reader's delay budget is zero and the pin wakes a
+  // reader holding 60000 with StreamCode.Old once a successor exists (`Subscriber.#staleAt`,
+  // track.ts): that was the failure seen. And with a max age that keeps the group, C1 refuses
+  // its remaining frames as too_old, because 60000 is 1000 keys below a mark at 61000 and
+  // video's window is 120. Which group wins is the scheduler's choice, so the test does not ask.
+  const got = await readFrames(video, 3, WAIT);
   w.write("video", 61_000, 1).finish();
-  const got = await readFrames(video, 4);
+  got.push(...(await readFrames(video, 1, WAIT)));
   assert.deepEqual(got.map((s) => s.split(":").slice(2, 4).join(":")), ["60000:0", "60000:1", "60000:2", "61000:0"]);
   assert.ok(w.events.some((e) => e.kind === "frame_refused" && e.track === "video" && e.result === "duplicate"));
   const t = w.dec.policy.inspect().tracks.find((x) => x.name === "video")!;
@@ -214,6 +232,7 @@ test("B05 auth failure inside accepted instance: same generation resubscribe kee
   assert.equal(w.events.filter((x) => x.kind === "accepted").length, 1); // never un-accepted
   b.retire();
   w.dec.close();
+  clock.stop();
 });
 
 test("B06 second device: greater epoch under the same label is accepted, lower state released", async () => {
