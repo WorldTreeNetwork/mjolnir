@@ -1,0 +1,371 @@
+// Probe capacity (bead mjolnir-rurh.9.2.8, reported as mjolnir-hfnd; gate B5 of
+// openspec/changes/add-call-e2ee/proposal-2026-12-27-reconnect-r3.md section 3, finding F3 of
+// reviews/2026-12-27-reconnect-r3-review.md).
+//
+// The reader keeps one consuming generation per probed epoch for the policy's life, at most
+// BRIDGE_LIMITS.probeGenerations (256), so that an epoch is never rebound to fresh key accounting.
+// An epoch the connector never reached has no key accounting to protect and must not hold a slot.
+//
+// Real pinned DecryptBridge, EncryptBridge, InstancePolicy and @moq/e2ee; in-process origins; the
+// reader's clock is manual. No network, browser, relay or codec.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Broadcast as NetBroadcast, Origin, Path, Time } from "@moq/net";
+import { Broadcast, Epoch } from "@moq/e2ee";
+import { BRIDGE_LIMITS, DecryptBridge, followConnector, type BridgeEvent, type DecryptOptions } from "./bridge.ts";
+import { encodeManifest } from "./manifest.ts";
+import { InstancePolicy, LIMITS } from "./reader-policy.ts";
+import { LABEL, editTrack, js, manualClock, ms, sleep, until, world } from "./pinned-support.ts";
+
+const CAP = BRIDGE_LIMITS.probeGenerations;
+const MANIFEST = "bridge.tracks";
+/** Between two probes: 12 probes fit in the policy's 60 s window. */
+const GAP = 5_100;
+type Connector = DecryptOptions["connect"];
+type World = Awaited<ReturnType<typeof world>>;
+type Clock = ReturnType<typeof manualClock>;
+const bound = (t: any, k: PropertyKey) => ((v) => (typeof v === "function" ? v.bind(t) : v))(Reflect.get(t, k, t));
+
+/** A reader whose connector is chosen per epoch, with every binding and connector call counted. */
+function reader(w: World, clock: Clock) {
+  const events: BridgeEvent[] = [];
+  /** Epochs a consuming generation was bound for, in order: one entry per `credential.consume`. */
+  const bindings: string[] = [];
+  /** Epochs the connector was called for, in order. */
+  const calls: string[] = [];
+  const plan = new Map<string, Connector>();
+  const real = followConnector(w.relay, w.abs);
+  const policy = new InstancePolicy({ profile: "moq-e2ee-01-wip", kid: 1, label: LABEL, opaque: w.opaque });
+  const d = new DecryptBridge({
+    policy,
+    credential: new Proxy(w.c, {
+      get(t, k) {
+        if (k !== "consume") return bound(t, k);
+        return (epoch: any) => (bindings.push(String(epoch)), t.consume(epoch));
+      },
+    }),
+    connect: (epoch, signal) => (calls.push(epoch), (plan.get(epoch) ?? real)(epoch, signal)),
+    local: new Origin.Producer(),
+    localPath: Path.from("mirror/capacity"),
+    now: clock.now,
+    timers: clock.timers,
+    report: (e) => events.push(e),
+  });
+  return { d, policy, events, bindings, calls, plan, listed: [] as string[] };
+}
+type Reader = ReturnType<typeof reader>;
+
+const OUTCOMES = ["probe_ended", "probe_refused", "probe_failed", "probe_timeout", "accepted"];
+const outcomeOf = (r: Reader, from: number, epoch: string) => r.events.slice(from).find((e) => OUTCOMES.includes(e.kind) && (e as any).epoch === epoch);
+const list = (r: Reader, w: World, ...extra: string[]) => r.d.reconcile([...r.listed, ...extra].map(w.rel));
+
+/** The ways a probe ends without the reader ever holding a remote for its epoch. */
+const MISSES = ["none", "throws", "aborted", "rejects", "late", "stuck"] as const;
+type Miss = (typeof MISSES)[number];
+
+/** A remote that only records being closed. */
+function spyRemote() {
+  const net = new NetBroadcast.Producer();
+  const state = { closed: 0 };
+  const remote = new Proxy(net.consume(), {
+    get: (t, k) => (k === "close" ? () => (state.closed++, t.close()) : bound(t, k)),
+  });
+  return { remote, state, net };
+}
+
+/**
+ * Offer one epoch the reader never reaches, in the way `kind` says, take it away again and let the
+ * probe budget recover. Asserts that the miss bound nothing, during or after it.
+ */
+async function miss(r: Reader, w: World, clock: Clock, epoch: string, kind: Miss) {
+  const bindings = r.bindings.length;
+  const held = r.d.load.generations;
+  let release: (() => void) | undefined;
+  const spy = kind === "late" ? spyRemote() : undefined;
+  const onAbort = (signal: AbortSignal, fn: () => void) => (signal.aborted ? fn() : signal.addEventListener("abort", fn, { once: true }));
+  r.plan.set(
+    epoch,
+    {
+      // The page's connector with no current connection (page/ports.ts): no remote, at once.
+      none: async () => undefined,
+      throws: async () => { throw new Error("connector failed"); },
+      // A connector that honours the signal, resolving or rejecting when the probe's deadline aborts it.
+      aborted: (_e: string, signal: AbortSignal) => new Promise<undefined>((res) => onAbort(signal, () => res(undefined))),
+      rejects: (_e: string, signal: AbortSignal) => new Promise<undefined>((_res, rej) => onAbort(signal, () => rej(new DOMException("aborted", "AbortError")))),
+      // Connectors that ignore the signal: one yields a remote after the deadline, one nothing.
+      late: () => new Promise<NetBroadcast.Consumer>((res) => (release = () => res(spy!.remote))),
+      stuck: () => new Promise<undefined>((res) => (release = () => res(undefined))),
+    }[kind] as Connector,
+  );
+  const from = r.events.length;
+  const called = r.calls.length;
+  list(r, w, epoch);
+  await until(() => r.calls.length > called, `connector called for a ${kind} miss`);
+  assert.equal(r.calls.at(-1), epoch);
+  if (kind !== "none" && kind !== "throws") {
+    await sleep(5);
+    assert.equal(outcomeOf(r, from, epoch), undefined, `${kind}: no outcome before the deadline`);
+    clock.jump(LIMITS.probeDeadlineMs + 2);
+  }
+  await until(() => outcomeOf(r, from, epoch) !== undefined, `outcome of a ${kind} miss`);
+  const outcome = outcomeOf(r, from, epoch)!.kind;
+  assert.equal(outcome, kind === "none" || kind === "throws" ? "probe_ended" : "probe_timeout", kind);
+  if (release) {
+    // The call is still outstanding. Its result comes after the probe was given up.
+    assert.equal(r.d.load.connecting, 1, `${kind}: the connector call is still outstanding`);
+    const state = js(r.policy.inspect());
+    const reports = r.events.length;
+    release();
+    await until(() => r.d.load.connecting === 0, `${kind}: the connector call settled`);
+    await sleep(5);
+    if (spy) assert.equal(spy.state.closed, 1, "a remote that comes late is closed, once");
+    assert.equal(js(r.policy.inspect()), state, `${kind}: the late result changes nothing in the policy`);
+    assert.equal(r.events.length, reports, `${kind}: and is not reported`);
+  }
+  assert.equal(r.bindings.length, bindings, `a ${kind} miss binds no generation`);
+  assert.equal(r.d.load.generations, held, `a ${kind} miss holds no generation`);
+  list(r, w);
+  r.plan.delete(epoch);
+  clock.jump(GAP);
+  return outcome;
+}
+
+/**
+ * An epoch that is reached and spent. A real generation of the world's credential seals one manifest
+ * frame; the connector returns that broadcast with one byte of the ciphertext flipped, so the open
+ * the reader attempts with this epoch's keys fails authentication (as V8 of c2-review does).
+ */
+async function spentEpoch(w: World, r: Reader) {
+  const gen = w.c.produce();
+  const net = new NetBroadcast.Producer();
+  const bc = new Broadcast.Producer(net, gen);
+  const out = await bc.createTrack(MANIFEST, { timescale: Time.Timescale.MILLI });
+  const g = out.createGroup(10n);
+  await g.writeFrame(ms(10), encodeManifest(new Map()));
+  g.finish();
+  const physical = String(await gen.name(MANIFEST));
+  const flip = (f: any) => {
+    if (!f) return f;
+    const payload = f.payload.slice();
+    payload[0] ^= 1;
+    return { ...f, payload };
+  };
+  const epoch = gen.epoch as string;
+  r.plan.set(epoch, async () => editTrack(net.consume(), () => physical, flip));
+  return { epoch, close: () => bc.close() };
+}
+
+/** Offer one epoch, wait for the probe's outcome, take it away again unless it was accepted. */
+async function offer(r: Reader, w: World, clock: Clock, epoch: string, gap = GAP) {
+  const from = r.events.length;
+  list(r, w, epoch);
+  await until(() => outcomeOf(r, from, epoch) !== undefined, `outcome for ${epoch}`, 6000);
+  const kind = outcomeOf(r, from, epoch)!.kind;
+  if (kind === "accepted") r.listed.push(epoch);
+  else list(r, w);
+  clock.jump(gap);
+  return kind;
+}
+
+/** A publisher of the world's credential that writes one empty manifest snapshot and nothing else. */
+async function bare(w: World) {
+  const gen = w.c.produce();
+  const route = w.relay.route(w.abs(gen.epoch), { hidden: true, instance: { id: Epoch.instance(gen.epoch), epoch: 0n } });
+  const bc = new Broadcast.Producer(route.broadcast, gen);
+  const manifest = await bc.createTrack(MANIFEST, { timescale: Time.Timescale.MILLI });
+  const g = manifest.createGroup(100n);
+  await g.writeFrame(ms(100), encodeManifest(new Map()));
+  g.finish();
+  route.announce();
+  return { epoch: gen.epoch as string, close: () => (bc.close(), route.withdraw()) };
+}
+
+/**
+ * One reader in one world. `after` collects what the scenario has to close; all of it is closed
+ * whether the scenario passes or not, so a failing one leaves nothing running under the next.
+ */
+async function scenario(fn: (x: { clock: Clock; w: World; r: Reader; after: (() => unknown)[] }) => Promise<void>) {
+  const clock = manualClock();
+  const w = await world({ clock });
+  const r = reader(w, clock);
+  const after: (() => unknown)[] = [];
+  try {
+    await fn({ clock, w, r, after });
+  } finally {
+    for (const c of after) await Promise.resolve().then(c).catch(() => {});
+    await r.d.close();
+    await w.dec.close();
+    clock.stop();
+  }
+}
+const fresh = (w: World) => w.c.produce().epoch as string;
+
+test(`K1 ${CAP + 1} epochs the reader never reached, in six ways: none binds a generation, and a healthy publisher is then accepted at once`, { timeout: 180_000 }, () => scenario(async ({ clock, w, r, after }) => {
+  const kinds: Record<string, number> = {};
+  for (let i = 0; i <= CAP; i++) {
+    const k = await miss(r, w, clock, fresh(w), MISSES[i % MISSES.length]!);
+    kinds[k] = (kinds[k] ?? 0) + 1;
+  }
+  console.log(`K1 misses: ${JSON.stringify(kinds)}; generations held: ${r.d.load.generations}; bindings: ${r.bindings.length}; connector calls: ${r.calls.length}`);
+  assert.equal(r.calls.length, CAP + 1, "every miss was a real probe that called the connector");
+  assert.deepEqual(r.bindings, []);
+  assert.equal(r.d.load.generations, 0);
+  const { b, epoch } = await w.startPublisher();
+  after.push(() => b.retire());
+  assert.equal(await offer(r, w, clock, epoch, 0), "accepted", "the first offer of a healthy publisher");
+  assert.deepEqual(r.bindings, [epoch], "bound once the connector returned its remote");
+  assert.equal(r.events.filter((e) => e.kind === "probe_refused").length, 0);
+}));
+
+test(`K2 an accepted epoch and a spent epoch above it, then ${CAP + 1} misses: the spent epoch keeps its one generation and its bar, the accepted one its session, and a greater healthy epoch is accepted`, { timeout: 180_000 }, () => scenario(async ({ clock, w, r, after }) => {
+  const low = await bare(w);
+  after.push(low.close);
+  assert.equal(await offer(r, w, clock, low.epoch), "accepted");
+  // Reached and spent: a remote was returned and an open with this epoch's keys failed.
+  const s = await spentEpoch(w, r);
+  after.push(s.close);
+  const spent = s.epoch;
+  assert.equal(await offer(r, w, clock, spent), "probe_failed");
+  assert.deepEqual(r.bindings, [low.epoch, spent]);
+  assert.deepEqual(r.d.load.generations, 1, "the accepted epoch's generation is its session's; the spent one is held");
+  for (let i = 0; i <= CAP; i++) await miss(r, w, clock, fresh(w), MISSES[i % MISSES.length]!);
+  assert.deepEqual(r.bindings, [low.epoch, spent], "no miss bound anything");
+  assert.equal(r.d.load.generations, 1);
+  // Offered again above the mark: probed under the generation it was first bound to.
+  clock.jump(LIMITS.windowMs + 1_000);
+  const calls = r.calls.filter((e) => e === spent).length;
+  assert.equal(await offer(r, w, clock, spent, 1_000), "probe_failed");
+  assert.equal(r.calls.filter((e) => e === spent).length, calls + 1, "it was probed, not refused");
+  assert.deepEqual(r.bindings, [low.epoch, spent], "and not bound a second time");
+  // Its bar is the policy's, 60 s from that failure, and misses in between do not move it.
+  const bar = () => r.policy.inspect().bars.find((x) => x.epoch === spent);
+  const barred = bar();
+  assert.equal(barred?.until, clock.now() - 1_000 + LIMITS.barMs);
+  for (const kind of ["none", "late", "aborted"] as const) await miss(r, w, clock, fresh(w), kind);
+  assert.deepEqual(bar(), barred);
+  const before = r.calls.length;
+  list(r, w, spent);
+  clock.jump(1_000);
+  await sleep(60);
+  assert.equal(r.calls.length, before, "a barred epoch is not probed");
+  list(r, w);
+  // The accepted epoch below went on through all of it.
+  assert.equal(r.policy.acceptedEpoch, low.epoch);
+  assert.equal(r.policy.mark, low.epoch);
+  assert.equal(r.d.load.epochs, 1);
+  assert.deepEqual(r.events.filter((e) => e.kind === "accepted" || e.kind === "instance_ended").map((e) => e.kind), ["accepted"]);
+  assert.equal(r.events.filter((e) => e.kind === "probe_refused").length, 0);
+  // A greater healthy epoch is accepted, and what is below the new mark is released.
+  clock.jump(LIMITS.windowMs + 1_000);
+  const { b, epoch } = await w.startPublisher();
+  after.push(() => b.retire());
+  assert.equal(await offer(r, w, clock, epoch, 0), "accepted");
+  assert.deepEqual(r.bindings, [low.epoch, spent, epoch]);
+  assert.equal(r.d.load.generations, 0);
+  assert.equal(r.d.load.epochs, 1);
+}));
+
+test(`K3 ${CAP} epochs that were reached and spent still fill the cache: a new epoch is refused before any transport, now, 61 s later and an hour later, and a spent epoch is still probed under its own generation`, { timeout: 180_000 }, () => scenario(async ({ clock, w, r, after }) => {
+  const spent: string[] = [];
+  for (let i = 0; i < CAP; i++) {
+    const s = await spentEpoch(w, r);
+    spent.push(s.epoch);
+    after.push(s.close);
+    assert.equal(await offer(r, w, clock, s.epoch), "probe_failed", `spent epoch ${i}`);
+  }
+  assert.deepEqual(r.bindings, spent);
+  assert.equal(r.d.load.generations, CAP);
+  const { b, epoch } = await w.startPublisher();
+  after.push(() => b.retire());
+  const calls = r.calls.length;
+  const refused: string[] = [];
+  for (const gap of [61_000, 3_600_000, GAP]) {
+    refused.push(await offer(r, w, clock, epoch, gap));
+    assert.deepEqual(r.events.at(-1), { kind: "probe_refused", epoch, reason: "generation_limit" }, "the limit is its own report");
+  }
+  assert.deepEqual(refused, ["probe_refused", "probe_refused", "probe_refused"]);
+  assert.equal(r.calls.length, calls, "refused before the connector is called");
+  assert.deepEqual(r.bindings, spent, "nothing was evicted to make room");
+  assert.equal(r.d.load.generations, CAP);
+  // The first and the last spent epoch, offered again: probed, each under the generation it has.
+  for (const e of [spent[0]!, spent.at(-1)!]) assert.equal(await offer(r, w, clock, e), "probe_failed");
+  assert.equal(r.calls.length, calls + 2);
+  assert.deepEqual(r.bindings, spent);
+}));
+
+test("K4 a connector result that comes after its probe was given up: a remote is closed and binds nothing, the policy is not told, and the next healthy epoch is accepted", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
+  assert.equal(await miss(r, w, clock, fresh(w), "late"), "probe_timeout");
+  assert.equal(await miss(r, w, clock, fresh(w), "stuck"), "probe_timeout");
+  assert.deepEqual(r.bindings, []);
+  const { b, epoch } = await w.startPublisher();
+  after.push(() => b.retire());
+  assert.equal(await offer(r, w, clock, epoch, 0), "accepted");
+  assert.deepEqual(r.bindings, [epoch]);
+}));
+
+test("K5 a remote that is returned and says nothing is a reached epoch: it holds one generation however often it is probed (the stated limit: such epochs can still fill the cache)", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
+  const silent = fresh(w);
+  const spies: ReturnType<typeof spyRemote>[] = [];
+  r.plan.set(silent, async () => (spies.push(spyRemote()), spies.at(-1)!.remote));
+  for (let i = 0; i < 3; i++) {
+    const from = r.events.length;
+    list(r, w, silent);
+    await until(() => spies.length === i + 1, "the connector returned a remote");
+    clock.jump(LIMITS.probeDeadlineMs + 2);
+    await until(() => outcomeOf(r, from, silent) !== undefined, "the silent probe's outcome");
+    list(r, w);
+    assert.deepEqual(r.bindings, [silent], `probe ${i + 1}: bound once`);
+    assert.equal(r.d.load.generations, 1);
+    assert.equal(spies[i]!.state.closed >= 1, true, "the remote of an ended probe is closed");
+    // Past the backoff of a timed-out probe (3 s doubling) and the probe window.
+    clock.jump(LIMITS.windowMs + 1_000);
+  }
+}));
+
+test("K6 a connector call that never settles: nothing is bound for its epoch, and no other epoch is probed until it settles (the call `offline()` will have to detach)", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
+  const stuck = fresh(w);
+  let settle!: () => void;
+  r.plan.set(stuck, () => new Promise<undefined>((res) => (settle = () => res(undefined))));
+  const from = r.events.length;
+  list(r, w, stuck);
+  await until(() => r.calls.length === 1, "the connector called");
+  clock.jump(LIMITS.probeDeadlineMs + 2);
+  await until(() => outcomeOf(r, from, stuck)?.kind === "probe_timeout", "the probe given up at its deadline");
+  const { b, epoch } = await w.startPublisher();
+  after.push(() => b.retire(), () => settle());
+  const at = r.events.length;
+  list(r, w, epoch);
+  for (let i = 0; i < 5; i++) {
+    clock.jump(GAP);
+    await sleep(20);
+  }
+  assert.deepEqual(r.calls, [stuck], "the healthy epoch is not tried while the old call is outstanding");
+  assert.equal(r.d.load.connecting, 1);
+  assert.deepEqual(r.bindings, []);
+  assert.equal(r.d.load.generations, 0);
+  settle();
+  await until(() => outcomeOf(r, at, epoch)?.kind === "accepted", "accepted once the old call settled");
+  assert.deepEqual(r.bindings, [epoch]);
+}));
+
+test("K7 the bridge is closed while a connector call is outstanding: the policy hears nothing after `close()` returns, a remote that still comes is closed, and nothing is bound", { timeout: 60_000 }, () => scenario(async ({ w, r }) => {
+  const epoch = fresh(w);
+  const spy = spyRemote();
+  let settle!: () => void;
+  r.plan.set(epoch, () => new Promise<NetBroadcast.Consumer>((res) => (settle = () => res(spy.remote))));
+  list(r, w, epoch);
+  await until(() => r.calls.length === 1, "the connector called");
+  const closed = r.d.close();
+  // Taken in the step `close()` returned in: whatever the probe's own continuation does comes later.
+  const state = js(r.policy.inspect());
+  const reports = r.events.length;
+  await closed;
+  await sleep(20);
+  assert.equal(js(r.policy.inspect()), state, "no policy call after close() returned");
+  settle();
+  await sleep(20);
+  assert.equal(spy.state.closed, 1, "the remote that came after the close is closed, once");
+  assert.equal(js(r.policy.inspect()), state);
+  assert.equal(r.events.length, reports);
+  assert.deepEqual(r.bindings, []);
+}));

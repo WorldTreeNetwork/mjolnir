@@ -430,22 +430,37 @@ test("V4 (R4 inverse) __proto__ is encoded and round-trips", () => {
 
 // ---------------------------------------------------------------- round 3 (review 23db37c9)
 
-test("W1 acceptance releases only below-mark generations; those epochs are never probed again", { timeout: 20_000 }, async () => {
+test("W1 an epoch the connector never reached binds no generation; acceptance releases only below-mark generations; those epochs are never probed again", { timeout: 40_000 }, async () => {
   const w = await world();
-  const lowEpochs = [1, 2, 3].map((i) => `${i.toString(16).padStart(8, "0")}-0000-7000-8000-000000000000`);
-  for (const e of lowEpochs) {
+  const low = (i: number) => `${i.toString(16).padStart(8, "0")}-0000-7000-8000-000000000000`;
+  const probed = async (e: string, what: string) => {
     w.dec.announce(w.rel(e));
-    await until(() => w.events.some((x) => (x.kind === "probe_timeout" || x.kind === "probe_ended") && x.epoch === e), `low ${e}`, 5000);
-  }
+    await until(() => w.events.some((x) => (x.kind === "probe_timeout" || x.kind === "probe_ended") && x.epoch === e), `${what} ${e}`, 5000);
+    w.dec.withdraw(w.rel(e));
+  };
+  // Paths nothing is announced at: the connector returns no remote. Until mjolnir-rurh.9.2.8 each
+  // of them was bound a generation all the same, and this test expected three.
+  const missed = [1, 2, 3].map(low);
+  for (const e of missed) await probed(e, "missed");
+  assert.equal(w.dec.load.generations, 0);
+  // Epochs the reader reaches: a broadcast is announced at each path and has no manifest.
+  const reached = [4, 5, 6].map(low);
+  const routes = reached.map((e) => {
+    const route = w.relay.route(w.abs(e), { hidden: true, instance: { id: Epoch.instance(e as Epoch.Valid), epoch: 0n } });
+    route.announce();
+    return route;
+  });
+  for (const e of reached) await probed(e, "reached");
   assert.equal(w.dec.load.generations, 3);
   const { b, epoch } = await w.startPublisher();
   w.dec.announce(w.rel(epoch));
   await until(() => w.events.some((x) => x.kind === "accepted" && x.epoch === epoch), "accepted", 6000);
   assert.equal(w.dec.load.generations, 0); // all three were below the new mark
   const n = w.events.length;
-  for (const e of lowEpochs) w.dec.announce(w.rel(e));
+  for (const e of [...missed, ...reached]) w.dec.announce(w.rel(e));
   await sleep(400);
-  assert.ok(!w.events.slice(n).some((x) => "epoch" in x && lowEpochs.includes((x as any).epoch)), "below-mark epoch probed");
+  assert.ok(!w.events.slice(n).some((x) => "epoch" in x && [...missed, ...reached].includes((x as any).epoch)), "below-mark epoch probed");
+  for (const r of routes) r.withdraw();
   await b.retire();
   await w.dec.close();
 });

@@ -664,9 +664,12 @@ export class DecryptBridge {
   /** Accepted epoch state. At most the current mark's (lower epochs are released on acceptance). */
   #epochs = new Map<string, EpochState>();
   /**
-   * Consuming generations of probed, not (yet) accepted epochs, at most
-   * `BRIDGE_LIMITS.probeGenerations`. Never evicted while reusable: an epoch's generation (and so
-   * its pinned key accounting) is kept for the policy's life and released only once the epoch is
+   * Consuming generations of reached, not (yet) accepted epochs, at most
+   * `BRIDGE_LIMITS.probeGenerations`. An epoch is reached when the connector returned a remote for
+   * it to a probe that was still wanted; only then is it bound (`#startProbe`). An epoch whose
+   * connector returned nothing, failed, was aborted, or answered after its probe was given up
+   * holds nothing here. Never evicted while reusable: a reached epoch's generation (and so its
+   * pinned key accounting) is kept for the policy's life and released only once the epoch is
    * below the accepted mark; a new epoch is refused (`probe_refused`) when the cache is full.
    */
   #gens = new Map<string, Generation.Consumer>();
@@ -827,20 +830,28 @@ export class DecryptBridge {
   }
 
   /**
-   * The one consuming generation for `epoch` for the policy's life, or undefined when the probe
-   * cache is full of reusable epochs (fail closed). An epoch's generation is released only when
-   * the epoch falls below the accepted mark, after which C1 never selects it again; so no
-   * reusable epoch is ever rebound to fresh key accounting.
+   * Whether `epoch` has, or could be given, a consuming generation: it is accepted, already bound,
+   * or the cache has room once everything below the accepted mark is released. Binds nothing.
+   */
+  #room(epoch: string): boolean {
+    if (this.#epochs.has(epoch) || this.#gens.has(epoch)) return true;
+    if (this.#gens.size >= BRIDGE_LIMITS.probeGenerations) this.#releaseBelowMark();
+    return this.#gens.size < BRIDGE_LIMITS.probeGenerations;
+  }
+
+  /**
+   * The one consuming generation for a reached `epoch` for the policy's life, or undefined when
+   * the cache is full of reusable epochs (fail closed). Call it only with a remote for the epoch
+   * in hand: a binding is what the cache counts, and it is kept until the epoch falls below the
+   * accepted mark, after which C1 never selects it again; so no reusable epoch is ever rebound to
+   * fresh key accounting.
    */
   #generation(epoch: string): Generation.Consumer | undefined {
     const accepted = this.#epochs.get(epoch);
     if (accepted) return accepted.generation;
     const known = this.#gens.get(epoch);
     if (known) return known;
-    if (this.#gens.size >= BRIDGE_LIMITS.probeGenerations) {
-      this.#releaseBelowMark();
-      if (this.#gens.size >= BRIDGE_LIMITS.probeGenerations) return undefined;
-    }
+    if (!this.#room(epoch)) return undefined;
     const g = this.#o.credential.consume(epoch as Epoch.Valid);
     this.#gens.set(epoch, g);
     return g;
@@ -883,19 +894,30 @@ export class DecryptBridge {
       finish("probe_timeout");
     }, LIMITS.probeDeadlineMs + 1);
     let reader: ProtectedReader | undefined;
-    const generation = this.#generation(epoch);
-    if (!generation) {
-      // Fail closed without transport: C1 treats it like a manifest subscription ended early.
+    // Fail closed: C1 treats it like a manifest subscription ended early.
+    const refuse = () => {
       this.#p.probeEnded(sub, this.#now());
       this.#emit({ kind: "probe_refused", epoch, reason: "generation_limit" });
-      return finish(undefined);
-    }
+      finish(undefined);
+    };
+    // No room for an epoch that has no generation yet: refused before any transport. Nothing is
+    // bound here. Only this probe can bind until it is done, so room found now is still there
+    // when the connector answers.
+    if (!this.#room(epoch)) return refuse();
     try {
       const remote = await this.#connect(epoch, probe.abort.signal);
+      // Given up while the connector worked (deadline, close): nothing was bound for the epoch, and
+      // whatever the call still yields is closed in `#connect` and never reaches this point.
       if (gone()) return remote?.close();
       if (!remote) {
         this.#p.probeEnded(sub, this.#now());
         return finish("probe_ended");
+      }
+      // The epoch is reached. From here its generation may be used, so from here it is counted.
+      const generation = this.#generation(epoch);
+      if (!generation) {
+        remote.close();
+        return refuse();
       }
       reader = new ProtectedReader(remote, generation);
       probe.reader = reader;
