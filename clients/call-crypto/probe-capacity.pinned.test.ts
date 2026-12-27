@@ -15,7 +15,7 @@ import { Broadcast, Epoch } from "@moq/e2ee";
 import { BRIDGE_LIMITS, DecryptBridge, followConnector, type BridgeEvent, type DecryptOptions } from "./bridge.ts";
 import { encodeManifest } from "./manifest.ts";
 import { InstancePolicy, LIMITS } from "./reader-policy.ts";
-import { LABEL, editTrack, js, manualClock, ms, sleep, until, world } from "./pinned-support.ts";
+import { LABEL, MARK, SUB, editTrack, follow, js, manualClock, ms, readFrames, sleep, until, world } from "./pinned-support.ts";
 
 const CAP = BRIDGE_LIMITS.probeGenerations;
 const MANIFEST = "bridge.tracks";
@@ -67,6 +67,14 @@ function reader(w: World, clock: Clock, timers: Clock["timers"] = clock.timers) 
   const plan = new Map<string, Connector>();
   const real = followConnector(w.relay, w.abs);
   const policy = new InstancePolicy({ profile: "moq-e2ee-01-wip", kid: 1, label: LABEL, opaque: w.opaque });
+  const local = new Origin.Producer();
+  const localPath = Path.from("mirror/capacity");
+  /** A subscription to one name of this reader's local mirror. */
+  const mirrored = async (name: string) => {
+    const m = await follow(local, localPath);
+    assert.ok(m, "mirror announced");
+    return m!.track(name).subscribe(SUB);
+  };
   const d = new DecryptBridge({
     policy,
     credential: new Proxy(w.c, {
@@ -76,13 +84,13 @@ function reader(w: World, clock: Clock, timers: Clock["timers"] = clock.timers) 
       },
     }),
     connect: (epoch, signal) => (calls.push(epoch), (plan.get(epoch) ?? real)(epoch, signal)),
-    local: new Origin.Producer(),
-    localPath: Path.from("mirror/capacity"),
+    local,
+    localPath,
     now: clock.now,
     timers,
     report: (e) => events.push(e),
   });
-  return { d, policy, events, bindings, calls, plan, real, listed: [] as string[] };
+  return { d, policy, events, bindings, calls, plan, real, mirrored, listed: [] as string[] };
 }
 type Reader = ReturnType<typeof reader>;
 
@@ -251,6 +259,12 @@ test(`K1 ${CAP + 1} epochs the reader never reached, in six ways: none binds a g
   assert.equal(await offer(r, w, clock, epoch, 0), "accepted", "the first offer of a healthy publisher");
   assert.deepEqual(r.bindings, [epoch], "bound once the connector returned its remote");
   assert.equal(r.events.filter((e) => e.kind === "probe_refused").length, 0);
+  // Not only the manifest: media of that publisher reaches this reader's mirror.
+  await until(() => r.events.some((e) => e.kind === "manifest_applied"), "manifest applied");
+  const video = await r.mirrored("video");
+  w.write("video", 10_000, 3).finish();
+  const got = await readFrames(video, 3);
+  assert.ok(got.every((x, i) => x.startsWith(`${MARK}:video:10000:${i}:`)), got.join());
 }));
 
 test(`K2 an accepted epoch and a spent epoch above it, then ${CAP + 1} misses: the spent epoch keeps its one generation and its bar, the accepted one its session, and a greater healthy epoch is accepted`, { timeout: 180_000 }, () => scenario(async ({ clock, w, r, after }) => {
@@ -339,23 +353,43 @@ test("K4 a connector result that comes after its probe was given up: a remote is
   assert.deepEqual(r.bindings, [epoch]);
 }));
 
-test("K5 a remote that is returned and says nothing is a reached epoch: it holds one generation however often it is probed (the stated limit: such epochs can still fill the cache)", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
-  const silent = fresh(w);
-  const spies: ReturnType<typeof spyRemote>[] = [];
-  r.plan.set(silent, async () => (spies.push(spyRemote()), spies.at(-1)!.remote));
+test("K5 a remote whose manifest track is open and silent is a reached epoch: it holds one generation while the subscription is open and however often it is probed, and each probe ends at its deadline (the stated limit: such epochs can still fill the cache)", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
+  // A real generation with a real manifest track that never carries a group.
+  const gen = w.c.produce();
+  const silent = gen.epoch as string;
+  const net = new NetBroadcast.Producer();
+  const bc = new Broadcast.Producer(net, gen);
+  await bc.createTrack(MANIFEST, { timescale: Time.Timescale.MILLI });
+  after.push(() => bc.close());
+  const closes: number[] = [];
+  /** `load.generations` at each raw subscription the reader made on a returned remote. */
+  const heldAtSubscribe: number[] = [];
+  r.plan.set(silent, async () => {
+    const i = closes.push(0) - 1;
+    return new Proxy(net.consume(), {
+      get: (t, k) =>
+        k === "close" ? () => (closes[i]!++, t.close()) : k === "track" ? (name: string) => (heldAtSubscribe.push(r.d.load.generations), t.track(name)) : bound(t, k),
+    });
+  });
   for (let i = 0; i < 3; i++) {
     const from = r.events.length;
     list(r, w, silent);
-    await until(() => spies.length === i + 1, "the connector returned a remote");
+    await until(() => closes.length === i + 1, "the connector returned a remote");
+    await until(() => heldAtSubscribe.length === i + 1, "the reader subscribed to the manifest track");
+    await sleep(40);
+    assert.equal(outcomeOf(r, from, silent), undefined, "open and silent: no outcome before the deadline");
+    assert.equal(r.d.load.generations, 1, "held while the subscription is open");
     clock.jump(LIMITS.probeDeadlineMs + 2);
     await until(() => outcomeOf(r, from, silent) !== undefined, "the silent probe's outcome");
+    assert.equal(outcomeOf(r, from, silent)!.kind, "probe_timeout");
     list(r, w);
     assert.deepEqual(r.bindings, [silent], `probe ${i + 1}: bound once`);
     assert.equal(r.d.load.generations, 1);
-    assert.equal(spies[i]!.state.closed >= 1, true, "the remote of an ended probe is closed");
+    assert.equal(closes[i]! >= 1, true, "the remote of an ended probe is closed");
     // Past the backoff of a timed-out probe (3 s doubling) and the probe window.
     clock.jump(LIMITS.windowMs + 1_000);
   }
+  assert.deepEqual(heldAtSubscribe, [1, 1, 1], "the binding is in the cache at every raw subscription");
 }));
 
 test("K6 a connector call that never settles: nothing is bound for its epoch, and no other epoch is probed until it settles (the call `offline()` will have to detach)", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
@@ -464,3 +498,77 @@ for (const c of [
     assert.equal(js({ ...r.policy.inspect(), now: 0 }), js({ ...JSON.parse(before), now: 0 }), "and changes nothing but the policy's clock");
     assert.equal(r.calls.length, 1);
   }, { held: true }));
+
+// mjolnir-3a38. Three ways the retention rule could be broken that K1 to K7, W1 and V8 did not see.
+test("K9 a lower epoch accepted between two probes of a spent higher epoch: the higher one keeps its one generation, its bar and its place above the mark, and is probed again under that generation", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
+  const low = await bare(w);
+  after.push(low.close);
+  const s = await spentEpoch(w, r);
+  after.push(s.close);
+  const spent = s.epoch;
+  assert.ok(spent > low.epoch, "the spent epoch is the greater one");
+  assert.equal(await offer(r, w, clock, spent), "probe_failed");
+  assert.deepEqual(r.bindings, [spent]);
+  assert.equal(r.d.load.generations, 1);
+  const bar = () => r.policy.inspect().bars.find((x) => x.epoch === spent)?.until;
+  const barred = bar();
+  assert.equal(barred, clock.now() - GAP + LIMITS.barMs);
+  // The lower epoch is accepted in between. Nothing above the new mark may be let go.
+  assert.equal(await offer(r, w, clock, low.epoch), "accepted");
+  assert.deepEqual(r.bindings, [spent, low.epoch]);
+  assert.equal(r.d.load.generations, 1, "the spent higher epoch is still held after the acceptance below it");
+  assert.equal(r.d.load.epochs, 1);
+  assert.equal(bar(), barred, "and its bar is unchanged");
+  // Offered again once its bar has passed: probed, and under the generation it was first bound to.
+  clock.jump(LIMITS.windowMs + 1_000);
+  assert.equal(await offer(r, w, clock, spent, 1_000), "probe_failed");
+  assert.deepEqual(r.calls.filter((e) => e === spent).length, 2, "probed a second time, not refused");
+  assert.deepEqual(r.bindings, [spent, low.epoch], "and never bound a second time");
+  assert.equal(r.d.load.generations, 1);
+  assert.equal(bar(), clock.now() - 1_000 + LIMITS.barMs, "the second failure sets the policy's bar again");
+  // The accepted epoch below went on through all of it.
+  assert.equal(r.policy.acceptedEpoch, low.epoch);
+  assert.equal(r.policy.mark, low.epoch);
+  assert.deepEqual(r.events.filter((e) => e.kind === "accepted" || e.kind === "instance_ended").map((e) => e.kind), ["accepted"]);
+}));
+
+test("K10 a healthy epoch is in the cache from the moment its remote is in hand: one generation is held at the raw manifest subscription, and none once it is accepted", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
+  const { b, epoch } = await w.startPublisher();
+  after.push(() => b.retire());
+  const heldAtSubscribe: number[] = [];
+  r.plan.set(epoch, async (e, signal) => {
+    const remote = await r.real(e, signal);
+    return remote && new Proxy(remote, { get: (t, k) => (k === "track" ? (name: string) => (heldAtSubscribe.push(r.d.load.generations), t.track(name)) : bound(t, k)) });
+  });
+  assert.equal(await offer(r, w, clock, epoch, 0), "accepted");
+  assert.equal(heldAtSubscribe[0], 1, "held while the manifest subscription is being made");
+  assert.deepEqual(r.bindings, [epoch]);
+  assert.equal(r.d.load.generations, 0, "the accepted epoch's generation is its session's");
+  assert.equal(r.d.load.epochs, 1);
+}));
+
+for (const kind of ["none", "throws"] as const)
+  test(`K11 a probe that finds no remote (${kind}) backs its epoch off at once: 3 s from that moment, then 6 s, and it is not probed in between`, { timeout: 60_000 }, () => scenario(async ({ clock, w, r }) => {
+    const epoch = fresh(w);
+    r.plan.set(epoch, kind === "none" ? async () => undefined : async () => { throw new Error("connector failed"); });
+    const retryAt = () => r.policy.inspect().candidates.find((x) => x.epoch === epoch)?.retryAt;
+    const t0 = clock.now();
+    list(r, w, epoch);
+    await until(() => outcomeOf(r, 0, epoch) !== undefined, "the first miss");
+    assert.equal(outcomeOf(r, 0, epoch)!.kind, "probe_ended");
+    assert.equal(clock.now(), t0, "the clock did not move");
+    assert.equal(retryAt(), t0 + LIMITS.backoffBaseMs, "backed off 3 s from the miss, not from a later deadline");
+    assert.equal(r.policy.inspect().probe, undefined, "and the policy's probe is over");
+    clock.jump(LIMITS.backoffBaseMs - 1);
+    list(r, w, epoch);
+    await sleep(40);
+    assert.equal(r.calls.length, 1, "not probed again before the backoff has passed");
+    clock.jump(1);
+    const t1 = clock.now();
+    const from = r.events.length;
+    list(r, w, epoch);
+    await until(() => outcomeOf(r, from, epoch) !== undefined, "the second miss");
+    assert.equal(r.calls.length, 2);
+    assert.equal(retryAt(), t1 + 2 * LIMITS.backoffBaseMs);
+    assert.deepEqual(r.bindings, []);
+  }));
