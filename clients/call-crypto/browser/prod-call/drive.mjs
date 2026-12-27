@@ -14,7 +14,7 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { OBSERVE, sampleInPage } from "./observe.mjs";
+import { maskNumbers, OBSERVE, sampleInPage } from "./observe.mjs";
 import { forward } from "./udp-forward.mjs";
 
 const { chromium, firefox } = await import(`${process.env.PW}/index.mjs`);
@@ -73,7 +73,7 @@ async function open(who, kind) {
   const page = await ctx.newPage();
   // Repeated lines are counted, not repeated; paths and track names carry no meaning after the call.
   const say = (type, raw) => {
-    const text = redact(raw).replace(/(broadcast|track|instance)=\S+/g, "$1=…").replace(/@ \/call\/assets\/\S+\//, "@ ").replace(/mirror\/\S+/g, "mirror/…").replace(/\b\d+(ms)?\b/g, (d) => (/^(404|06)$/.test(d) ? d : "#")).trim().slice(0, 600);
+    const text = maskNumbers(redact(raw).replace(/(broadcast|track|instance)=\S+/g, "$1=…").replace(/@ \/call\/assets\/\S+\//, "@ ").replace(/mirror\/\S+/g, "mirror/…")).trim().slice(0, 600);
     const at = Date.now() - t0;
     const seen = out.log.find((l) => l.who === who && l.type === type && l.text === text);
     if (seen) (seen.count++, (seen.last = at));

@@ -157,3 +157,15 @@ export function sampleInPage() {
     csp: JSON.parse(JSON.stringify(rec.csp)),
   };
 }
+
+/**
+ * Runs in the driver, on a console line that has already been redacted: every number becomes `#`.
+ * One exception (mjolnir-rurh.9.2.2): on a `fetch error` line, the key of the refused group keeps
+ * its last five digits and nothing more. Audio group keys are microseconds, 20 ms apart, so
+ * `…20000` or `…40000` is a real audio group, and `…19999` or `…39999` a key that never existed.
+ */
+export function maskNumbers(line) {
+  const plain = (d) => (/^(404|06)$/.test(d) ? d : "#");
+  if (!line.startsWith("fetch error:")) return line.replace(/\b\d+(ms)?\b/g, plain);
+  return line.replace(/\b(group[= ])(\d+)\b|\b\d+(?:ms)?\b/g, (all, name, key) => (name ? `${name}…${key.slice(-5)}` : plain(all)));
+}
