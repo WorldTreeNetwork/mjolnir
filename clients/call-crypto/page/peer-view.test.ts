@@ -522,14 +522,22 @@ test("tracks (repair review, P1): pictures of the outgoing rendition do not clea
   t.sample(2_000, of(rows(200, 2_500), { selected: "screen", paints: 14 }));
   assert.deepEqual(codes(t, 2_000), ["screen:peer_track_reconnecting"], "two more camera pictures after one screen frame prove nothing about the screen share");
   assert.deepEqual(codes(t, 1 + RECONNECT_SHOWN_MS), ["screen:peer_track_unconfirmed"]);
-  // The screen share goes on delivering, so it has caught up and is what is painted: a picture
-  // counts in each sample that also has a newer frame of it.
-  t.sample(2_500, of(rows(300, 3_000), { selected: "screen", paints: 15 }));
-  assert.deepEqual(codes(t, 2_500), ["screen:peer_track_reconnecting"], "one such sample is not yet two");
-  t.sample(3_000, of(rows(400, 3_500), { selected: "screen", paints: 15 }));
-  assert.deepEqual(codes(t, 3_000), ["screen:peer_track_reconnecting"], "a newer frame with no new picture does not count");
-  t.sample(3_500, of(rows(500, 4_000), { selected: "screen", paints: 16 }));
-  assert.deepEqual(codes(t, 3_500), []);
+  // mjolnir-hqdn.6 (review of the second repair, P1): the screen share goes on delivering, sample
+  // after sample, and cannot paint yet; the camera goes on painting. Frames that arrive are not
+  // pictures, and the pictures are the camera's: nothing is cleared, however long it lasts.
+  for (let i = 0; i < 40; i++) {
+    const at = 2_500 + i * 500;
+    t.sample(at, of(rows(300 + i * 100, 3_000 + i * 500), { selected: "screen", paints: 15 + i }));
+    assert.deepEqual(codes(t, at), [at > RECONNECT_SHOWN_MS ? "screen:peer_track_unconfirmed" : "screen:peer_track_reconnecting"], `sample ${i}: a newer screen frame beside a new picture proves nothing about whose picture it is`);
+  }
+  // The tile empties: no outgoing rendition is painted any more. Pictures painted up to the
+  // sample that finds it empty do not count either; those after it are the screen share's.
+  t.sample(22_500, of(rows(4_400, 23_000), { selected: "screen", paints: 60, picture: false }));
+  assert.deepEqual(codes(t, 22_500), ["screen:peer_track_unconfirmed"], "pictures painted before the tile emptied were painted while it was not known whose they were");
+  t.sample(23_000, of(rows(4_500, 23_000), { selected: "screen", paints: 60 + PAINTS_TO_CONFIRM - 1 }));
+  assert.deepEqual(codes(t, 23_000), ["screen:peer_track_unconfirmed"]);
+  t.sample(23_500, of(rows(4_600, 23_000), { selected: "screen", paints: 60 + PAINTS_TO_CONFIRM }));
+  assert.deepEqual(codes(t, 23_500), [], "painted on an emptied tile: the screen share's own pictures");
 
   // The count starts again at the switch: pictures counted for the track before it are not carried over.
   const base = new PeerTracks();
@@ -544,14 +552,45 @@ test("tracks (repair review, P1): pictures of the outgoing rendition do not clea
   back.sample(1_000, of(late(200), { selected: "video", paints: 2 }));
   back.sample(1_500, of(late(200), { selected: "video", paints: 3 }));
   assert.deepEqual(codes(back, 1_500), ["video:peer_track_reconnecting"], "switched to: pictures alone, with no newer frame of it, are the other rendition's");
+  back.sample(2_000, of(late(300), { selected: "video", paints: 4 }));
+  back.sample(2_500, of(late(400), { selected: "video", paints: 5 }));
+  assert.deepEqual(codes(back, 2_500), ["video:peer_track_reconnecting"], "and with newer frames of it, they may still be the other rendition's");
+  // A tile that goes off screen ends it as an empty tile does: nothing is painted there.
+  back.sample(3_000, of(late(500), { selected: "video", paints: 6, visible: false }));
+  assert.deepEqual(codes(back, 3_000), [], "off screen: its own delivery is its evidence");
+
+  // Off screen ends a switch for a track that has delivered nothing yet as well: when the tile
+  // is shown again, the pictures on it are the chosen track's and count.
+  const hidden = new PeerTracks();
+  const silent = (at?: number) => [st("video", "reading"), st("screen", "reading", { failedAt: 100, ...(at === undefined ? {} : { deliveredAt: at }) })];
+  hidden.sample(0, of(silent(), { selected: "video", paints: 0 }));
+  hidden.sample(500, of(silent(), { selected: "screen", paints: 5 }));
+  hidden.sample(1_000, of(silent(), { selected: "screen", paints: 10, visible: false }));
+  hidden.sample(1_500, of(silent(200), { selected: "screen", paints: 10 }));
+  hidden.sample(2_000, of(silent(300), { selected: "screen", paints: 10 + PAINTS_TO_CONFIRM }));
+  assert.deepEqual(codes(hidden, 2_000), [], "shown again after being off screen: what is painted is the chosen track's");
+
+  // Switched there and back while a picture stayed on the tile. Each track was off the tile for
+  // a sample, where its own delivery is its evidence; the one switched to is not cleared by pictures.
+  const twice = new PeerTracks();
+  const both = (camera: number, screen: number) => [st("video", "reading", { failedAt: 100, deliveredAt: camera }), st("screen", "reading", { failedAt: 100, deliveredAt: screen })];
+  twice.sample(0, of(both(0, 0), { selected: "video", paints: 0 }));
+  twice.sample(500, of(both(0, 300), { selected: "screen", paints: 3 }));
+  twice.sample(1_000, of(both(0, 400), { selected: "screen", paints: 6 }));
+  assert.deepEqual(codes(twice, 1_000), ["video:peer_track_reconnecting", "screen:peer_track_reconnecting"], "the camera has delivered nothing; the screen share's pictures may be the camera's");
+  twice.sample(1_500, of(both(500, 400), { selected: "video", paints: 9 }));
+  assert.deepEqual(codes(twice, 1_500), ["video:peer_track_reconnecting"], "the screen share left the tile having delivered; the camera is switched to with a picture there");
+  twice.sample(2_000, of(both(600, 400), { selected: "video", paints: 12 }));
+  assert.deepEqual(codes(twice, 2_000), ["video:peer_track_reconnecting"]);
 
   // A tile with no picture has no outgoing rendition painting: from there pictures count as before.
   const cleared = new PeerTracks();
   cleared.sample(0, of(rows(undefined), { selected: "video", paints: 10 }));
   cleared.sample(500, of(rows(200), { selected: "screen", paints: 10, picture: false }));
   cleared.sample(1_000, of(rows(200), { selected: "screen", paints: 11 }));
+  assert.deepEqual(codes(cleared, 1_000), ["screen:peer_track_reconnecting"]);
   cleared.sample(1_500, of(rows(200), { selected: "screen", paints: 12 }));
-  assert.deepEqual(codes(cleared, 1_500), []);
+  assert.deepEqual(codes(cleared, 1_500), [], "no newer frame is needed: the pictures are evidence enough here");
   // A first choice is not a switch: with none chosen, the player was painting no rendition.
   const first = new PeerTracks();
   first.sample(0, of(rows(200), { selected: undefined, paints: 0 }));

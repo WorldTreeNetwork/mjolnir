@@ -222,7 +222,8 @@ Added by the second repair, because the first repair let trouble vanish in two w
   one catches up, and does not say which it is painting. So from the sample in which the selection
   changes, a painted picture counts for the incoming rendition only when the bridge has also
   delivered a newer frame of that rendition since the last counted one. Two such samples are needed,
-  as before.
+  as before. *(Replaced, §13.1: arriving frames are not evidence of whose picture is painted. No
+  picture counts for the incoming rendition until the tile has had no picture.)*
 
 A muted microphone, a still screen share and an idle catalog deliver nothing, so their recovery
 cannot be observed. They are not called silent or broken: after 10 s the line says the track has not
@@ -670,7 +671,9 @@ costs, and what the other choice would be. Each can be decided without the other
      painted pictures. *Not promised:* when a person's camera and screen share change places, the
      page cannot yet tell which of the two a painted picture came from, so pictures of the camera
      together with data of the screen share can end the screen share's line without the screen
-     having been painted (`mjolnir-hqdn.6`).
+     having been painted (`mjolnir-hqdn.6`). *(Changed, §13.1: the page now counts no picture in
+     that state, so the line cannot end that way. The cost is the other error: a share that did
+     recover keeps its line until its tile is next without a picture or off the screen.)*
 
 7. **What the Reconnect button does.** The boundary is: a connection to the relay **and** this
    device ready to publish. Until both have been reached once, Reconnect tries to join again:
@@ -1245,3 +1248,47 @@ request that is never answered (§11.5). `page/app.ts` and `page/call-session.ts
 `mjolnir-hqdn.10` has its own record
 ([`logs/prod-call/2026-12-27-hqdn-10.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-hqdn-10.md)):
 the cause is in the viewer's reader, outside this change.
+
+## 13. After the fifth repair: the queued findings, 2026-12-27
+
+One subsection per finding, in the order they were taken. None of this is reviewed or deployed.
+
+### 13.1 Which rendition a painted picture belongs to (`mjolnir-hqdn.6`)
+
+The review of the second repair (P1) showed that §3.2's rule for a switch of rendition accepts a
+coincidence. After a person's screen share has failed and the viewer's player changes from their
+camera to it, the camera goes on being painted until the share has a decoded picture that has
+caught up. The rule counted a painted picture for the share whenever a newer frame of the share
+had arrived in the same sample. Frames that arrive are what reaches the decoder, not what it could
+decode: two camera pictures beside two arriving share frames ended the share's trouble line with
+no share picture painted.
+
+The pinned player does not say which rendition it is painting (the field is private; the painted
+frame carries no track). So the page now says only what it can know:
+
+- From a change of the player's choice made while a picture is on the tile, **no picture counts**
+  for the chosen track, however many of its frames arrive.
+- That ends when the tile has no picture, or is off the screen: nothing of the outgoing rendition
+  is painted then. The pictures painted up to the sample that finds the tile empty do not count
+  either; those after it do, two of them as before.
+- Until then the line reads as for any track not seen to recover: "Reconnecting this person's
+  screen share…", and after 10 s "… had a connection problem and has not been seen to recover. It
+  may only be muted or idle. If it should be playing, press Reconnect."
+
+**For the owner (PROPOSED behaviour).** This exchanges one error for the other. Before, the line
+could go while the share was not being shown. Now it can stay while the share is being shown,
+until the tile is next without a picture or off the screen (a hidden tab counts), the person stops
+sharing, or a new stream begins. The state needs a share that failed and a switch to it while the
+camera was on the tile; in that state the page prefers to say "not seen to recover" over saying
+nothing. A third way exists and was not built: compare the size of the painted picture with the
+sizes the two renditions declare. It is evidence only when they differ.
+
+`page/peer-view.ts` `PeerTracks.sample`; the per-tile memory no longer keeps a delivery time.
+Tests, in `page/peer-view.test.ts`, the test the review named (`tracks (repair review, P1):
+pictures of the outgoing rendition do not clear the one the player switched to`), rewritten: forty
+samples in which the share delivers a newer frame beside a new picture and nothing is cleared;
+the tile empties, the pictures up to that sample do not count, the next two do; a tile off the
+screen ends the state also for a track that had delivered nothing yet; switched there and back.
+Ten mutations of the rule, each alone, all caught, among them the rule the review rejected
+(`logs/prod-call/2026-12-27-queue/mutations/h6.json`). Not produced over the wire: the state needs
+a failed share and a switch at the right moment, and the review did not produce it there either.

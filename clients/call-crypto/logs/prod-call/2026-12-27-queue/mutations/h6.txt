@@ -1,0 +1,21 @@
+## h6.json
+CAUGHT [page/peer-view.ts] hqdn.6: during a switch a picture counts when a newer frame of the chosen track came with it (the rule the review rejected): 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] hqdn.6: pictures count during a switch as at any other time: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] hqdn.6: only the sample in which the choice changed is unknown: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] hqdn.6: the pictures painted up to the sample that finds the tile empty count: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] hqdn.6: a switch is over at the next sample: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] hqdn.6: an empty tile does not end a switch: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] hqdn.6: a tile off screen does not end a switch: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] hqdn.6: a change of choice with no picture on the tile starts a switch: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] hqdn.6: nothing is ever unknown: 1 failing
+      ✖ tracks
+CAUGHT [page/peer-view.ts] hqdn.6: a first choice of rendition is a change of rendition: 1 failing
+      ✖ tracks

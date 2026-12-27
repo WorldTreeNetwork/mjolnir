@@ -1,0 +1,52 @@
+[
+ [
+  "hqdn.6: during a switch a picture counts when a newer frame of the chosen track came with it (the rule the review rejected)",
+  "              if (!unknown) tile.confirmed += Math.max(0, s.paints - tile.paints);",
+  "              if (!unknown) tile.confirmed += Math.max(0, s.paints - tile.paints);\n              else if (s.paints > tile.paints && t.deliveredAt > ((tile as any).d ?? t.deliveredAt)) tile.confirmed += 1;\n              (tile as any).d = t.deliveredAt;"
+ ],
+ [
+  "hqdn.6: pictures count during a switch as at any other time",
+  "              if (!unknown) tile.confirmed += Math.max(0, s.paints - tile.paints);",
+  "              tile.confirmed += Math.max(0, s.paints - tile.paints);"
+ ],
+ [
+  "hqdn.6: only the sample in which the choice changed is unknown",
+  "const unknown = this.#switching;",
+  "const unknown = handoff;"
+ ],
+ [
+  "hqdn.6: the pictures painted up to the sample that finds the tile empty count",
+  "const unknown = this.#switching;\n    if (!s.picture || !s.visible) this.#switching = false;\n    else if (handoff) this.#switching = true;",
+  "if (!s.picture || !s.visible) this.#switching = false;\n    else if (handoff) this.#switching = true;\n    const unknown = this.#switching;"
+ ],
+ [
+  "hqdn.6: a switch is over at the next sample",
+  "    else if (handoff) this.#switching = true;",
+  "    else this.#switching = handoff;"
+ ],
+ [
+  "hqdn.6: an empty tile does not end a switch",
+  "    if (!s.picture || !s.visible) this.#switching = false;\n    else if (handoff)",
+  "    if (handoff)"
+ ],
+ [
+  "hqdn.6: a tile off screen does not end a switch",
+  "    if (!s.picture || !s.visible) this.#switching = false;",
+  "    if (!s.picture) this.#switching = false;"
+ ],
+ [
+  "hqdn.6: a change of choice with no picture on the tile starts a switch",
+  "    if (!s.picture || !s.visible) this.#switching = false;\n    else if (handoff) this.#switching = true;",
+  "    if (handoff) this.#switching = true;\n    else if (!s.picture || !s.visible) this.#switching = false;"
+ ],
+ [
+  "hqdn.6: nothing is ever unknown",
+  "const unknown = this.#switching;",
+  "const unknown = false;"
+ ],
+ [
+  "hqdn.6: a first choice of rendition is a change of rendition",
+  "this.#selected !== undefined && s.selected !== this.#selected",
+  "s.selected !== this.#selected"
+ ]
+]

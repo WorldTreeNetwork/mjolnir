@@ -262,8 +262,8 @@ interface Memory {
   reason: string;
   /** Page clock when the page first saw this failure, or the first of a run with no recovery between. */
   seenAt: number;
-  /** For the track on the tile, once a delivery after the failure was seen: what was last seen, and what counted. */
-  tile?: { paints: number; deliveredAt: number; confirmed: number };
+  /** For the track on the tile, once a delivery after the failure was seen: the paint count last seen, and how many counted. */
+  tile?: { paints: number; confirmed: number };
   recovered: boolean;
 }
 type Shown = { kind: TrackKind; state: "reconnecting" | "starting" | "waiting" | "failed"; reason: string; at: number };
@@ -304,12 +304,16 @@ type Shown = { kind: TrackKind; state: "reconnecting" | "starting" | "waiting" |
  *   - another stream is accepted (`accepted` with another epoch): its tracks start over.
  *
  * The player's choice of rendition is not what it paints (pinned watch/src/video/decoder.ts: the
- * outgoing rendition keeps painting until the chosen one has caught up), and the pin does not say
- * which one a picture came from. So when the choice changes from one rendition to another while
- * a picture is on the tile, a picture counts for the chosen track only in a sample in which the
- * bridge also delivered a newer frame of that track: a track that goes on delivering has caught
- * up, one that delivered once and stopped has not. That lasts until the tile has no picture. (The
- * track that was chosen before is then off the tile, where its own delivery is its evidence.)
+ * outgoing rendition keeps painting until the chosen one has a decoded picture that has caught
+ * up), and the pin does not say which one a picture came from: the rendition being painted is a
+ * private field. Frames the bridge delivers are no evidence either. They are what reaches the
+ * decoder, not what it could decode, and a chosen track can go on delivering while the outgoing
+ * one goes on painting (review of the second repair, P1, mjolnir-hqdn.6). So when the choice
+ * changes from one rendition to another while a picture is on the tile, no picture counts for
+ * the chosen track, however many of its frames are delivered, until the tile has had no picture:
+ * with nothing on the tile no outgoing rendition is being painted, and what is painted next is
+ * the chosen one's. Until then the track is not seen to recover, and is said to be exactly that.
+ * (The track that was chosen before is then off the tile, where its own delivery is its evidence.)
  *
  * Nothing ends because time passed, a track was reopened, or the same stream was accepted again.
  * Without evidence a subscribed track stays reconnecting for RECONNECT_SHOWN_MS and is then
@@ -327,7 +331,10 @@ export class PeerTracks {
   #manifestWaiting = false;
   /** The stream the memory is about (`accepted`). */
   #epoch: string | undefined;
-  /** The player's choice at the last sample, and whether it changed while a picture was on the tile. */
+  /**
+   * The player's choice at the last sample, and whether it changed while a picture was on the tile
+   * and that picture has not gone since: then it is not known which rendition is being painted.
+   */
   #selected: string | undefined;
   #switching = false;
 
@@ -361,6 +368,12 @@ export class PeerTracks {
     // no rendition chosen the player paints none, so a first choice is no such change.
     const handoff = s.selected !== undefined && this.#selected !== undefined && s.selected !== this.#selected;
     this.#selected = s.selected;
+    // Pictures painted since the last sample were painted while it was not known whose they are,
+    // if it was not known at that sample. That includes the sample that finds the tile empty:
+    // what was painted before it emptied may still have been the outgoing rendition's. (The
+    // sample in which the choice changes needs no rule: the chosen track is first on the tile
+    // in it, and a track's first sample on the tile counts nothing.)
+    const unknown = this.#switching;
     if (!s.picture || !s.visible) this.#switching = false;
     else if (handoff) this.#switching = true;
     const shown: Shown[] = [];
@@ -409,12 +422,11 @@ export class PeerTracks {
             // The rendition on the tile; or, while the player has chosen none yet, any picture track.
             const onTile = s.selected === undefined ? kind === "video" || kind === "screen" : name === s.selected;
             if (onTile && s.visible) {
-              const tile = (mem.tile ??= { paints: s.paints, deliveredAt: t.deliveredAt, confirmed: 0 });
-              // Newly painted pictures; during a switch, one for a sample that also has a newer frame of this track.
-              if (!this.#switching) tile.confirmed += Math.max(0, s.paints - tile.paints);
-              else if (s.paints > tile.paints && t.deliveredAt > tile.deliveredAt) tile.confirmed += 1;
+              const tile = (mem.tile ??= { paints: s.paints, confirmed: 0 });
+              // Newly painted pictures, where they can only be this track's. Otherwise none counts,
+              // and the count starts from here.
+              if (!unknown) tile.confirmed += Math.max(0, s.paints - tile.paints);
               tile.paints = s.paints;
-              tile.deliveredAt = t.deliveredAt;
               if (tile.confirmed >= PAINTS_TO_CONFIRM) mem.recovered = true;
             } else mem.recovered = true;
           } else delete mem.tile;
