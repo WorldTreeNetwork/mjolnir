@@ -8,8 +8,13 @@ import assert from "node:assert/strict";
 import {
   Pacing,
   ADDRESSES_MAX,
+  AUTOMATIC_ROUNDS_PER_DAY_MAX,
+  AUTOMATIC_ROUNDS_PER_HALF_HOUR_MAX,
   AUTOMATIC_ROUNDS_PER_WINDOW_MAX,
   AUTO_STOP_MS,
+  BUDGET_REFILL_MS,
+  BUDGET_TOKENS,
+  CLOCK_MAX_MS,
   OPENS_PER_DIAL_MAX,
   ROUNDS_PER_WINDOW_MAX,
 } from "./pacing.ts";
@@ -26,12 +31,16 @@ const CANONICAL = [0, 2, 4, 6, 8, 12, ...range(17, 117, 5), ...range(147, 1797, 
 class Sim {
   t = 0;
   j = 0.5;
+  /** Jitter values the module drew. */
+  draws = 0;
+  /** Pause steps `run` performed as the owner would. */
+  pauseSteps = 0;
   readonly p: Pacing;
   readonly starts: Round[] = [];
   #q: { at: number; n: number; fn: () => void }[] = [];
   #n = 0;
   constructor(addresses?: number) {
-    this.p = new Pacing({ now: () => this.t, jitter: () => this.j, addresses });
+    this.p = new Pacing({ now: () => this.t, jitter: () => (this.draws++, this.j), addresses });
   }
   at(ms: number, fn: () => void): void {
     this.#q.push({ at: ms, n: this.#n++, fn });
@@ -51,6 +60,12 @@ class Sim {
       if (b.ok) {
         this.starts.push(b.round);
         onRound(b.round);
+        continue;
+      }
+      if (b.why === "pause_unhandled") {
+        // The owner's pause step (P5, M6), then its acknowledgement.
+        this.pauseSteps++;
+        assert.equal(this.p.pauseHandled(), true);
         continue;
       }
       this.#q.sort((a, b) => a.at - b.at || a.n - b.n);
@@ -156,10 +171,12 @@ test("T11 flaps of any length under 30 s, with and without hints and at either j
         const v = sim.p.view();
         assert.equal(v.state, "paused", label);
         assert.equal(v.outageStartedAt, 0, label);
-        // Every drop is a charge, except one after the stop: that one pauses instead.
+        // Every drop is a charge (P3), the one after the stop too: it is counted and pauses.
+        assert.equal(v.failures, sim.starts.length, label);
         const last = sim.starts.at(-1);
         assert.ok(last);
-        assert.equal(v.failures, sim.starts.length - (last.startedAt + hold >= STOP ? 1 : 0), label);
+        assert.equal(v.pauses, 1, label);
+        assert.equal(sim.draws, sim.starts.length - (last.startedAt + hold >= STOP ? 1 : 0), `${label}: no jitter is drawn for a loss after the stop`);
       }
     }
   }
@@ -557,6 +574,25 @@ test("P2 busy holds the timer, a hint and a click for 5 s from the reply, not fr
   assert.equal(sim.p.view().holdUntil, null);
 });
 
+test("P2 a second busy reply during a hold moves it to 5 s from the later reply; an earlier end is never restored", () => {
+  const sim = new Sim(3);
+  sim.p.join();
+  const r = begun(sim);
+  sim.t = 1 * S;
+  sim.p.answer(r.id, "busy");
+  assert.equal(sim.p.view().holdUntil, 6 * S);
+  sim.t = 4 * S;
+  sim.p.answer(r.id, "busy");
+  assert.equal(sim.p.view().holdUntil, 9 * S, "from the later reply");
+  sim.p.fail(r.id);
+  sim.p.click();
+  assert.deepEqual([sim.p.view().eligibleAt, sim.p.view().holdUntil], [9 * S, 9 * S]);
+  sim.t = 9 * S - 1;
+  assert.equal(sim.p.begin().ok, false);
+  sim.t = 9 * S;
+  assert.equal(begun(sim).trigger, "timer");
+});
+
 test("P2 a stable connection closed as busy: the round that would start at once waits 5 s, whatever is clicked", () => {
   const sim = new Sim();
   sim.p.join();
@@ -763,7 +799,7 @@ test("T15 an installed but unstable call is kept at the stop, and pauses at once
   }
   assert.equal(sim.p.lost(round.id, "lost"), true);
   const v = sim.p.view();
-  assert.deepEqual([v.state, v.eligibleAt, v.wakeAt, v.failures], ["paused", null, null, 82]);
+  assert.deepEqual([v.state, v.eligibleAt, v.wakeAt, v.failures], ["paused", null, null, 83], "the loss is the 83rd failure of the outage");
   assert.deepEqual(sim.p.begin(), { ok: false, why: "paused" });
 });
 
@@ -816,6 +852,7 @@ test("T15 a click after the stop starts a new 30-minute window; its first round 
   assert.deepEqual(v.counts.window, { automaticRounds: 0, clickRounds: 0 });
   assert.equal(sim.p.install(round.id), false, "the round the stop cancelled stays cancelled");
   sim.t = 1807 * S;
+  assert.equal(sim.p.pauseHandled(), true);
   const r = begun(sim);
   assert.deepEqual([r.trigger, r.automatic], ["click", false]);
   sim.p.fail(r.id);
@@ -832,6 +869,7 @@ test("T15 the tab becoming visible after the stop starts a new window; its first
   b.t = 4000 * S;
   b.p.request("visible");
   assert.deepEqual([b.p.view().state, b.p.view().eligibleAt, b.p.view().windowEndsAt], ["waiting", 4000 * S, 4000 * S + STOP]);
+  assert.equal(b.p.pauseHandled(), true);
   assert.equal(begun(b).trigger, "hint");
 });
 
@@ -846,6 +884,7 @@ test("T15 a new window is slow throughout: at most 60 automatic rounds with a hi
   assert.equal(sim.starts.length, 60);
   assert.equal(sim.p.view().state, "paused");
   assert.deepEqual(sim.p.view().counts.window, { automaticRounds: 60, clickRounds: 0 });
+  assert.deepEqual([sim.p.view().pauses, sim.pauseSteps], [2, 1], "the first stop's pause step was done before the window's first round");
 });
 
 test("T15 a click on a call the stop kept starts a new window for its handoff, and a later failure of that call is then retried, not paused", () => {
@@ -875,7 +914,9 @@ test("T15 Leave: nothing starts afterwards, no wake is owed, and the counts stay
   assert.equal(sim.p.fail(round.id), false);
   assert.deepEqual(sim.p.begin(), { ok: false, why: "closed" });
   sim.t = 10_000 * S;
-  assert.deepEqual(sim.p.view(), v);
+  // The budget is the one thing time still moves; nothing can spend it.
+  assert.deepEqual({ ...sim.p.view(), budget: null }, { ...v, budget: null });
+  assert.deepEqual([v.pauses, v.pauseUnhandled], [0, false]);
 });
 
 // ---- the Reconnect button and each hint, in every state this module knows ----
@@ -909,6 +950,8 @@ const CASES: Case[] = [
     visible: 22,
     admission: 22,
   },
+  // No token: a hint cannot beat the budget (150 s is where the timer already waits), a click can.
+  { name: "waiting, budget empty", state: "waiting", make: () => drained(), click: 149, online: 150, visible: 150, admission: 150 },
   { name: "connected, stable", state: "connected", make: () => healthy().sim, click: 100, online: null, visible: null, admission: 100 },
   {
     name: "connected, not yet stable",
@@ -1015,6 +1058,10 @@ test("every state: the Reconnect button and each hint give a round at the stated
         assert.equal(sim.p.begin().ok, false, `${label}: one millisecond early`);
         sim.t = expected;
       }
+      if (c.state === "paused") {
+        assert.deepEqual(sim.p.begin(), { ok: false, why: "pause_unhandled" }, label);
+        assert.equal(sim.p.pauseHandled(), true, label);
+      }
       begun(sim);
       act(sim);
       assert.deepEqual(sim.p.begin(), { ok: false, why: "round_outstanding" }, label);
@@ -1040,23 +1087,506 @@ test("Join opens the outage and its first round starts at once; Join is once", (
   assert.deepEqual([sim.p.view().state, sim.p.view().wakeAt], ["dialing", 777 + STOP]);
 });
 
-// ---- a limit that is stated, not hidden ----
+// ---- a call the stop kept, lost before it is stable (review of 7c63afd5, P1) ----
 
-test("stated limit: a connection that stays 30 s ends the outage, so losses after stable connections are not held to 83 per half hour (P3)", () => {
-  // Each outage: 26 rounds fail at once, the 27th installs, stays exactly 30 s and is lost.
+test("T15 a call the stop kept and then lost before 30 s is counted, once, without a jitter draw or a retry, and the count survives both ways of restarting", () => {
+  for (const restart of ["visible", "click"] as const) {
+    for (const earlier of [0, 82]) {
+      const label = `${earlier} earlier failures, restart by ${restart}`;
+      const { sim, round } = outstandingAfter(earlier);
+      sim.t = STOP - 1;
+      assert.equal(sim.p.install(round.id), true, label);
+      sim.t = STOP + 1;
+      const draws = sim.draws;
+      assert.equal(sim.p.lost(round.id, "lost"), true, label);
+      let v = sim.p.view();
+      assert.deepEqual([v.state, v.failures, v.eligibleAt, v.wakeAt, v.pauses, v.pauseUnhandled], ["paused", earlier + 1, null, null, 1, true], label);
+      assert.equal(sim.draws, draws, `${label}: nothing is scheduled, so no jitter is drawn`);
+      assert.equal(sim.p.lost(round.id, "lost"), false, `${label}: a second report of the same loss`);
+      assert.equal(sim.p.view().failures, earlier + 1, label);
+      if (restart === "visible") sim.p.request("visible");
+      else sim.p.click();
+      v = sim.p.view();
+      assert.deepEqual([v.state, v.failures, v.tier, v.outageStartedAt], ["waiting", earlier + 1, "slow", 0], `${label}: the same outage, 30 minutes in`);
+      assert.equal(sim.p.lost(round.id, "lost"), false, label);
+      assert.equal(sim.p.pauseHandled(), true, label);
+      sim.t = v.eligibleAt ?? NaN;
+      const r = begun(sim);
+      sim.p.fail(r.id);
+      assert.equal(sim.p.view().failures, earlier + 2, `${label}: the next failure counts on from it`);
+    }
+  }
+});
+
+// ---- the pause step is owed even when no view ever showed `paused` (review P1) ----
+
+test("T15 visibility or a click as the first call after the stop slept: the old round is fenced, the pause is recorded, and no round begins until the owner has handled it", () => {
+  for (const first of ["visible", "click"] as const) {
+    const { sim, round } = outstandingAfter(82);
+    assert.equal(round.startedAt, 1797 * S);
+    // The owner awaits a permission prompt across the sleep and fences its result on `pauses`.
+    const pausesWhenAsked = sim.p.view().pauses;
+    assert.deepEqual([pausesWhenAsked, sim.p.view().pauseUnhandled], [0, false]);
+    sim.t = 1801 * S;
+    if (first === "visible") sim.p.request("visible");
+    else sim.p.click();
+    const v = sim.p.view();
+    const floor = first === "visible" ? 1827 * S : 1807 * S;
+    assert.deepEqual(
+      [v.state, v.round, v.windowEndsAt, v.failures, v.eligibleAt, v.wakeAt],
+      ["waiting", null, 1801 * S + STOP, 82, floor, floor],
+      `${first}: the new window is already open; no view showed paused`,
+    );
+    assert.deepEqual([v.pauses, v.pauseUnhandled], [1, true], `${first}: yet the stop was passed without a connection`);
+    assert.equal(v.budget.tokens, 1, `${first}: a new window brings no new credit: 0.9 tokens after the round at 1797 s, and 4 s since`);
+    assert.notEqual(v.pauses, pausesWhenAsked, `${first}: the permission result is from before the pause and is dropped`);
+    assert.equal(sim.p.current(round.id), false, first);
+    assert.equal(sim.p.install(round.id), false, `${first}: the old candidate`);
+    sim.t = floor;
+    assert.deepEqual(sim.p.begin(), { ok: false, why: "pause_unhandled" }, first);
+    assert.equal(sim.p.view().counts.rounds, 83, first);
+    assert.equal(sim.p.pauseHandled(), true, first);
+    assert.equal(sim.p.pauseHandled(), false, `${first}: once`);
+    const r = begun(sim);
+    assert.deepEqual([r.trigger, r.startedAt], [first === "visible" ? "hint" : "click", floor], first);
+    assert.deepEqual([sim.p.view().pauses, sim.p.view().pauseUnhandled], [1, false], first);
+  }
+});
+
+test("T15 a call the stop kept owes no pause step, also when a click is the first call after the sleep; losing it before 30 s owes one", () => {
+  const kept = () => {
+    const { sim, round } = outstandingAfter(82);
+    sim.t = STOP - 1;
+    assert.equal(sim.p.install(round.id), true);
+    sim.t = STOP + 1 * S;
+    return { sim, round };
+  };
+  const a = kept();
+  a.sim.p.click();
+  let v = a.sim.p.view();
+  assert.deepEqual([v.state, v.windowExpired, v.pauses, v.pauseUnhandled, v.eligibleAt], ["connected", false, 0, false, 1807 * S]);
+  a.sim.t = 1807 * S;
+  assert.equal(begun(a.sim).handoff, true, "the handoff needs no acknowledgement: nothing was released");
+
+  const b = kept();
+  assert.equal(b.sim.p.lost(b.round.id, "lost"), true);
+  b.sim.p.request("visible");
+  v = b.sim.p.view();
+  assert.deepEqual([v.state, v.pauses, v.pauseUnhandled, v.failures], ["waiting", 1, true, 83]);
+  b.sim.t = v.eligibleAt ?? NaN;
+  assert.deepEqual(b.sim.p.begin(), { ok: false, why: "pause_unhandled" });
+});
+
+test("T15 a pause is owed from the moment any call finds the stop, is acknowledged once, and each later stop owes another", () => {
+  const { sim } = outstandingAfter(82);
+  sim.t = STOP;
+  assert.deepEqual([sim.p.view().state, sim.p.view().pauses, sim.p.view().pauseUnhandled], ["paused", 1, true]);
+  assert.deepEqual(sim.p.begin(), { ok: false, why: "paused" }, "paused is said first");
+  assert.equal(sim.p.pauseHandled(), true, "handled while still paused: the usual order");
+  sim.p.click();
+  assert.deepEqual([sim.p.view().state, sim.p.view().pauseUnhandled], ["waiting", false]);
+  sim.starts.length = 0;
+  sim.run(STOP + STOP + 1, failAtOnce(sim));
+  assert.ok(sim.starts.length > 0);
+  assert.deepEqual([sim.p.view().state, sim.p.view().pauses, sim.p.view().pauseUnhandled, sim.pauseSteps], ["paused", 2, true, 0]);
+  sim.p.close();
+  assert.deepEqual([sim.p.view().pauses, sim.p.view().pauseUnhandled], [2, false], "Leave owes nothing");
+});
+
+// ---- the stop and stability on the same millisecond (review P2, decided: the stop is first) ----
+
+test("T15 the stop and a connection's 30 s on the same millisecond: the stop is first, so the pending round is cancelled, the connection is kept and the outage is then over; a millisecond either side is as before", () => {
+  // A is installed 30 s before the stop, give or take 1 ms. B is a handoff round outstanding across it.
+  for (const late of [false, true]) {
+    for (const d of [-1, 0, 1]) {
+      const label = `A stable at the stop ${d >= 0 ? "+" : ""}${d} ms, ${late ? "found by a late wake" : "on time"}`;
+      const { sim, round: a } = outstandingAfter(81);
+      assert.equal(a.startedAt, 1767 * S);
+      sim.t = STOP - 30 * S + d;
+      assert.equal(sim.p.install(a.id), true, label);
+      sim.t = 1799 * S;
+      sim.p.click();
+      const b = begun(sim);
+      assert.deepEqual([b.handoff, sim.p.view().wakeAt], [true, d < 0 ? null : STOP], `${label}: the stop is a wake only if it will be applied`);
+      if (!late) {
+        sim.t = STOP - 1;
+        assert.equal(sim.p.current(b.id), true, label);
+      }
+      // The first call at or after the stop is B's install.
+      sim.t = late ? STOP + 500 * S : STOP;
+      const installed = sim.p.install(b.id);
+      const v = sim.p.view();
+      if (d < 0) {
+        assert.equal(installed, true, `${label}: A was stable and the outage over before the stop; B is an ordinary handoff`);
+        assert.deepEqual([v.state, v.outageStartedAt, v.windowExpired, v.pauses], ["connected", null, false, 0], label);
+        continue;
+      }
+      assert.equal(installed, false, `${label}: B was outstanding in the window that ended`);
+      assert.deepEqual([v.state, v.round, v.pauses], ["connected", null, 0], `${label}: A is kept`);
+      if (d === 0 || late) {
+        assert.deepEqual([v.stable, v.outageStartedAt, v.windowExpired, v.failures], [true, null, false, 0], `${label}: and the outage is over`);
+      } else {
+        assert.deepEqual([v.stable, v.outageStartedAt, v.windowExpired], [false, 0, true], label);
+        sim.t = STOP + 1;
+        assert.deepEqual([sim.p.view().stable, sim.p.view().outageStartedAt], [true, null], label);
+      }
+      // A is an ordinary stable call now: its loss redials at once.
+      sim.t += 1 * S;
+      assert.equal(sim.p.lost(a.id, "lost"), true, label);
+      assert.deepEqual([sim.p.view().state, sim.p.view().failures, sim.p.view().eligibleAt], ["waiting", 0, sim.t], label);
+    }
+  }
+});
+
+// ---- a request queued on a connection that is not yet stable (review P1) ----
+
+/** Start a round at every advertised wake and nothing else; returns it, or null when no wake is advertised. */
+function atWake(sim: Sim): Round | null {
+  const wake = sim.p.view().wakeAt;
+  if (wake === null) return null;
+  assert.ok(wake >= sim.t, "a wake in the past");
+  sim.t = wake;
+  return begun(sim);
+}
+
+test("handoff: a click the slow floor holds past the stop is offered at the instant the connection becomes stable, when that comes first, and the advertised wake alone starts it", () => {
+  const { sim, round: a } = outstandingAfter(81);
+  sim.t = 1769 * S;
+  assert.equal(sim.p.install(a.id), true);
+  sim.t = 1796 * S;
+  sim.p.click();
+  const b = begun(sim);
+  sim.p.fail(b.id);
+  sim.p.click();
+  const v = sim.p.view();
+  assert.deepEqual([v.state, v.tier, v.windowEndsAt], ["connected", "slow", STOP]);
+  assert.deepEqual([v.eligibleAt, v.wakeAt], [1799 * S, 1799 * S], "not 1806 s, the slow click floor, which the stop would have dropped");
+  assert.deepEqual(sim.p.begin(), { ok: false, why: "not_before", at: 1799 * S });
+  const r = atWake(sim);
+  assert.ok(r);
+  assert.deepEqual([r.startedAt, r.trigger, r.handoff], [1799 * S, "click", true]);
+  assert.deepEqual([sim.p.view().outageStartedAt, sim.p.view().stable], [null, true]);
+});
+
+test("handoff: the same click when the stop comes before stability is not offered: no wake, and the stop drops it", () => {
+  const { sim, round: a } = outstandingAfter(81);
+  sim.t = 1771 * S;
+  assert.equal(sim.p.install(a.id), true);
+  sim.t = 1796 * S;
+  sim.p.click();
+  sim.p.fail(begun(sim).id);
+  sim.p.click();
+  assert.deepEqual([sim.p.view().eligibleAt, sim.p.view().wakeAt], [null, null], "1806 s is past the stop and A is not stable until 1801 s");
+  assert.equal(atWake(sim), null);
+  sim.t = 1801 * S;
+  assert.deepEqual([sim.p.view().stable, sim.p.view().outageStartedAt], [true, null]);
+  assert.deepEqual(sim.p.begin(), { ok: false, why: "nothing_wanted" });
+});
+
+test("handoff: a click whose fast floor lands after the old window's end is still offered when stability ends the outage first", () => {
+  const { sim, round: a } = outstandingAfter(81);
+  sim.t = 1769 * S;
+  assert.equal(sim.p.install(a.id), true);
+  sim.t = 1798_500;
+  sim.p.click();
+  sim.p.fail(begun(sim).id);
+  sim.p.click();
+  assert.deepEqual([sim.p.view().eligibleAt, sim.p.view().wakeAt], [1800_500, 1800_500], "2 s after the last start; the window that would have ended at 1800 s ended with the outage at 1799 s");
+  const r = atWake(sim);
+  assert.ok(r);
+  assert.deepEqual([r.startedAt, r.trigger, sim.p.view().windowEndsAt, sim.p.view().pauses], [1800_500, "click", null, 0]);
+});
+
+test("handoff: an admission request the slow tier holds to 58 s is offered at 33 s, the fast floor, because the connection is stable at 30 s; a busy hold still applies", () => {
+  for (const busy of [false, true]) {
+    const sim = new Sim(2);
+    sim.p.join();
+    const a = begun(sim);
+    sim.p.dial(a.id, 0);
+    sim.p.answer(a.id, "refused");
+    sim.p.dial(a.id, 1);
+    assert.equal(sim.p.install(a.id), true);
+    sim.t = 28 * S;
+    sim.p.click();
+    const b = begun(sim);
+    if (busy) sim.p.answer(b.id, "busy");
+    sim.p.fail(b.id);
+    sim.p.request("admission");
+    const v = sim.p.view();
+    assert.deepEqual([v.state, v.tier, v.stable], ["connected", "slow", false]);
+    // Busy at 28 s holds to 33 s as well: the same instant.
+    const at = 33 * S;
+    assert.deepEqual([v.eligibleAt, v.wakeAt, v.holdUntil], [at, at, busy ? at : null], "not 58 s");
+    sim.t = 29 * S;
+    assert.deepEqual(sim.p.begin(), { ok: false, why: "not_before", at });
+    const r = atWake(sim);
+    assert.ok(r);
+    assert.deepEqual([r.startedAt, r.trigger, r.automatic, r.handoff], [at, "hint", true, true]);
+  }
+  // The hold outlasts both stability and the floor.
   const sim = new Sim();
   sim.p.join();
-  sim.every(S, () => sim.p.request("online"));
+  const a = begun(sim);
+  sim.p.answer(a.id, "refused");
+  sim.p.install(a.id);
+  sim.t = 25 * S;
+  sim.p.click();
+  const b = begun(sim);
+  sim.t = 29 * S;
+  sim.p.answer(b.id, "busy");
+  sim.p.fail(b.id);
+  sim.p.request("admission");
+  assert.deepEqual([sim.p.view().eligibleAt, sim.p.view().holdUntil], [34 * S, 34 * S], "stable at 30 s, the floor at 30 s, the hold to 34 s");
+});
+
+// ---- a handoff round cancelled after the connection ended (review P1) ----
+
+test("handoff: A ends while B is pending and B is then cancelled: the retry A's loss armed is dropped and the next round waits for the hint floor from B's start, 60 s slow and 10 s fast; A's charge, the refusal and a busy hold stay", () => {
+  // Stable A, B refused by the first relay: the outage A's loss opens is slow.
+  const s1 = new Sim(2);
+  s1.p.join();
+  const a1 = begun(s1);
+  s1.p.install(a1.id);
+  s1.t = 30 * S;
+  s1.p.click();
+  const b1 = begun(s1);
+  s1.p.dial(b1.id, 0);
+  s1.p.answer(b1.id, "refused");
+  s1.p.dial(b1.id, 1);
+  s1.t = 30_001;
+  assert.equal(s1.p.lost(a1.id, "lost"), true);
+  assert.equal(s1.p.abandon(b1.id), true);
+  let v = s1.p.view();
+  assert.deepEqual([v.state, v.tier, v.failures, v.outageStartedAt], ["waiting", "slow", 0, 30_001]);
+  assert.equal(v.eligibleAt, 60 * S, "not 32 s: B was this outage's first round, and cancelling it is not a retry");
+  s1.t = 60 * S - 1;
+  assert.deepEqual(s1.p.begin(), { ok: false, why: "not_before", at: 60 * S });
+  s1.t = 60 * S;
+  assert.equal(begun(s1).trigger, "hint");
+
+  // A not yet stable: its loss is a charge, which stays; its timer does not.
+  for (const cause of ["lost", "busy"] as const) {
+    const s2 = new Sim();
+    s2.p.join();
+    const a2 = begun(s2);
+    s2.p.install(a2.id);
+    s2.t = 5 * S;
+    s2.p.request("admission");
+    const b2 = begun(s2);
+    assert.deepEqual([b2.handoff, b2.trigger], [true, "hint"]);
+    s2.t = 5_001;
+    assert.equal(s2.p.lost(a2.id, cause), true);
+    assert.equal(s2.p.view().failures, 1);
+    assert.equal(s2.p.abandon(b2.id), true);
+    v = s2.p.view();
+    const at = cause === "busy" ? 10_001 : 10 * S;
+    assert.deepEqual([v.state, v.tier, v.failures, v.eligibleAt, v.holdUntil], ["waiting", "fast", 1, at, cause === "busy" ? 10_001 : null], `${cause}: not 7 s`);
+    s2.t = at - 1;
+    assert.equal(s2.p.begin().ok, false, cause);
+    s2.t = at;
+    assert.equal(begun(s2).trigger, "hint", cause);
+  }
+});
+
+// ---- the budget (review P2, adopted): per call, across outages, windows and handoffs ----
+
+/** The reviewer's trace: each outage, 26 rounds fail at once, the 27th installs, stays exactly 30 s and is lost. */
+function holdsThirtySeconds(sim: Sim, until: number, onStart?: (r: Round) => void): { outages: number } {
+  const out = { outages: 1 };
   let n = 0;
-  let outages = 1;
-  sim.run(STOP, (r) => {
+  sim.p.join();
+  sim.every(S, () => sim.p.request("online"));
+  sim.run(until, (r) => {
+    onStart?.(r);
     if (++n < 27) return void sim.p.fail(r.id);
     n = 0;
     sim.p.install(r.id);
-    sim.after(30 * S, () => (outages++, sim.p.lost(r.id, "lost")));
+    sim.after(30 * S, () => (out.outages++, assert.equal(sim.p.lost(r.id, "lost"), true)));
   });
-  assert.equal(sim.starts.length, 334, "27 rounds per 147 s");
-  assert.equal(outages, 13);
+  return out;
+}
+/** That trace stopped right after its 28th round, the first of the second outage, has failed: 147 s, no token. */
+function drained(): Sim {
+  const sim = new Sim();
+  try {
+    holdsThirtySeconds(sim, STOP, (r) => {
+      if (r.id < 28) return;
+      sim.p.fail(r.id);
+      throw new Stop();
+    });
+  } catch (e) {
+    if (!(e instanceof Stop)) throw e;
+  }
+  assert.deepEqual([sim.t, sim.p.view().state, sim.p.view().budget.tokens], [147 * S, "waiting", 0]);
+  return sim;
+}
+
+test("budget: P4's schedule never waits for a token: the same 83 times, at least 1.9 tokens before every start from the 27th on, and the view never says the budget is limiting", () => {
+  const sim = new Sim();
+  sim.p.join();
+  const tokensAfter: number[] = [];
+  sim.every(S, () => {
+    sim.p.request("online");
+    assert.equal(sim.p.view().budget.limiting, false, `at ${sim.t}`);
+  });
+  sim.run(STOP + 1, (r) => {
+    const b = sim.p.view().budget;
+    tokensAfter.push(b.tokens);
+    // Before the k-th start at t the credit is 24 + t / 30 s - (k - 1) tokens.
+    const before = BUDGET_TOKENS + r.startedAt / BUDGET_REFILL_MS - (r.id - 1);
+    assert.equal(b.tokens, Math.floor(before - 1), `round ${r.id}`);
+    if (r.id >= 27) assert.ok(before >= 1.9 - 1e-9 && before < 2, `round ${r.id}: ${before} tokens`);
+    sim.p.fail(r.id);
+  });
+  assert.deepEqual(sim.seconds, CANONICAL);
+  assert.deepEqual(tokensAfter.slice(0, 6), [23, 22, 21, 20, 19, 18]);
+  assert.equal(tokensAfter.at(-1), 0);
+  assert.deepEqual([BUDGET_TOKENS, BUDGET_REFILL_MS], [24, 30_000]);
+});
+
+test("budget: a relay that holds each connection 30 s and then fails 26 rounds, 334 rounds per half hour by the table alone, gets 83: the first 27 as before, then one per token", () => {
+  const sim = new Sim();
+  const { outages } = holdsThirtySeconds(sim, STOP);
+  assert.equal(sim.starts.length, AUTOMATIC_ROUNDS_PER_HALF_HOUR_MAX);
+  assert.equal(sim.starts.length, 83);
+  assert.deepEqual(sim.seconds, [...CANONICAL.slice(0, 27), 147, ...range(150, 1770, 30)]);
   assert.ok(sim.starts.every((r) => r.automatic));
-  assert.ok(sim.p.view().counts.window.automaticRounds <= 83, "each window on its own is within the bound");
+  assert.equal(outages, 4, "three connections were stable and lost: the outages still end and begin as P3 says");
+  assert.equal(sim.p.view().counts.clickRounds, 0);
+});
+
+test("budget: the view says when the budget is what holds the next round, and when the next token comes; without one the first round after a stable loss waits too, at most 30 s", () => {
+  const sim = drained();
+  let v = sim.p.view();
+  // The timer of the outage's first charge is due at 149 s (2 s after the last start); the token at 150 s.
+  assert.deepEqual([v.eligibleAt, v.wakeAt, v.budget], [150 * S, 150 * S, { tokens: 0, nextTokenAt: 150 * S, limiting: true }]);
+  sim.t = 149 * S;
+  assert.deepEqual(sim.p.begin(), { ok: false, why: "not_before", at: 150 * S });
+  sim.t = 150 * S;
+  const r = begun(sim);
+  assert.deepEqual([r.trigger, r.automatic], ["timer", true]);
+  // It installs and is stable; lost at 180 s the token of 180 s is there: "at once" holds.
+  sim.p.install(r.id);
+  sim.t = 180 * S;
+  sim.p.lost(r.id, "lost");
+  v = sim.p.view();
+  assert.deepEqual([v.failures, v.eligibleAt, v.budget.limiting], [0, 180 * S, false]);
+  const first = begun(sim);
+  assert.equal(first.trigger, "loss");
+  // Installed again and lost 31 s later, 1 s after its token was spent on a handoff: the first round waits for the next.
+  sim.p.install(first.id);
+  sim.t = 210 * S;
+  sim.p.request("admission");
+  const h = begun(sim);
+  assert.deepEqual([h.handoff, h.automatic], [true, true]);
+  sim.p.fail(h.id);
+  sim.t = 211 * S;
+  sim.p.lost(first.id, "lost");
+  v = sim.p.view();
+  assert.deepEqual([v.state, v.failures, v.eligibleAt, v.budget], ["waiting", 0, 240 * S, { tokens: 0, nextTokenAt: 240 * S, limiting: true }], "not 212 s");
+});
+
+test("budget: a Reconnect click starts a round at its own floor when no token is left, is counted apart and spends nothing; the busy hold still applies; the next automatic round still waits", () => {
+  const sim = drained();
+  sim.p.click();
+  let v = sim.p.view();
+  assert.deepEqual([v.eligibleAt, v.budget.limiting, v.budget.tokens], [149 * S, false, 0], "the click floor, 2 s after the last start; the token would be 150 s");
+  sim.t = 149 * S;
+  const r = begun(sim);
+  assert.deepEqual([r.trigger, r.automatic], ["click", false]);
+  v = sim.p.view();
+  assert.deepEqual([v.counts.clickRounds, v.counts.window.clickRounds, v.budget.tokens, v.budget.nextTokenAt], [1, 1, 0, 150 * S], "nothing was spent");
+  sim.p.answer(r.id, "busy");
+  sim.p.fail(r.id);
+  sim.p.click();
+  v = sim.p.view();
+  assert.deepEqual([v.eligibleAt, v.holdUntil], [154 * S, 154 * S], "a click does not lower the hold");
+  sim.t = 154 * S;
+  const again = begun(sim);
+  // The timer was due at 154 s too and a token came at 150 s: this one is automatic and spends it.
+  assert.deepEqual([again.trigger, again.automatic, sim.p.view().budget.tokens], ["timer", true, 0]);
+  sim.p.fail(again.id);
+  v = sim.p.view();
+  assert.deepEqual([v.eligibleAt, v.budget.nextTokenAt, v.budget.limiting], [180 * S, 180 * S, true]);
+});
+
+test("budget: requests for an automatic handoff every second on a healthy call, 360 rounds per half hour at the hint floor alone, get 83; the credit is never more than 24 however long the call was quiet", () => {
+  const sim = new Sim();
+  sim.p.join();
+  const a = begun(sim);
+  sim.p.install(a.id);
+  const from = 10_000 * S;
+  sim.t = from;
+  assert.deepEqual(sim.p.view().budget, { tokens: 24, nextTokenAt: null, limiting: false });
+  sim.starts.length = 0;
+  sim.every(S, () => sim.p.request("admission"), from);
+  sim.run(from + STOP, failAtOnce(sim));
+  assert.equal(sim.starts.length, 83);
+  assert.ok(sim.starts.every((r) => r.automatic && r.handoff));
+  // 28 at the 5 s floor, then the k-th waits for 30 s × (k - 24).
+  assert.deepEqual(sim.starts.map((r) => (r.startedAt - from) / S), [...range(0, 135, 5), ...range(150, 1770, 30)]);
+  assert.equal(sim.p.view().state, "connected", "A was never touched");
+});
+
+test("budget: over 24 hours of that relay no half-open half hour holds more than 83 automatic rounds, and the day holds exactly the bound, 2 903", () => {
+  const DAY = 86_400 * S;
+  const sim = new Sim();
+  holdsThirtySeconds(sim, DAY);
+  const at = sim.starts.map((r) => r.startedAt);
+  assert.ok(sim.starts.every((r) => r.automatic));
+  assert.equal(at.length, AUTOMATIC_ROUNDS_PER_DAY_MAX);
+  assert.equal(AUTOMATIC_ROUNDS_PER_DAY_MAX, BUDGET_TOKENS + Math.floor((DAY - 1) / BUDGET_REFILL_MS));
+  assert.equal(AUTOMATIC_ROUNDS_PER_HALF_HOUR_MAX, BUDGET_TOKENS + Math.floor((STOP - 1) / BUDGET_REFILL_MS));
+  let most = 0;
+  for (let i = 0, lo = 0; i < at.length; i++) {
+    while (at[i] - at[lo] >= STOP) lo++;
+    most = Math.max(most, i - lo + 1);
+  }
+  assert.equal(most, 83, "the first half hour; every later one holds 60 or 61");
+  assert.equal(sim.p.view().pauses, 0, "no outage of this trace reaches its stop");
+});
+
+// ---- clock readings (review P2) ----
+
+test("P1 a clock reading that is not a number, or is beyond CLOCK_MAX_MS, is ignored: a numeric string is no wake, and 2**66, where adding a floor changes nothing, cannot start a second round", () => {
+  const sim = failed(6);
+  sim.t = 13 * S;
+  assert.equal(sim.p.view().eligibleAt, 19.5 * S);
+  for (const t of ["20000", "1e9", null, undefined, {}, [25_000], true, 2 ** 66, Number.MAX_VALUE, CLOCK_MAX_MS + 1, Number.MAX_SAFE_INTEGER] as unknown[]) {
+    sim.t = t as number;
+    assert.deepEqual(sim.p.begin(), { ok: false, why: "not_before", at: 19.5 * S }, `clock ${String(t)}`);
+    assert.equal(sim.p.view().counts.rounds, 6);
+  }
+  // The reviewer's trace: 229 automatic rounds at the one instant 2**66.
+  const big = new Sim();
+  big.t = 2 ** 66;
+  big.p.join();
+  for (let i = 0; i < 300; i++) {
+    const b = big.p.begin();
+    if (b.ok) big.p.fail(b.round.id);
+    big.p.request("online");
+  }
+  assert.equal(big.p.view().counts.rounds, 1, "time did not move, so no floor was passed");
+  // The largest accepted reading: every time made from it is still an exact integer.
+  const edge = new Sim();
+  edge.t = CLOCK_MAX_MS;
+  edge.p.join();
+  const r = begun(edge);
+  assert.equal(r.startedAt, CLOCK_MAX_MS);
+  edge.p.fail(r.id);
+  const v = edge.p.view();
+  assert.deepEqual([v.windowEndsAt, v.eligibleAt], [Number.MAX_SAFE_INTEGER, CLOCK_MAX_MS + 2000]);
+  assert.ok(Number.isSafeInteger(v.windowEndsAt) && Number.isSafeInteger(v.eligibleAt));
+});
+
+test("T11 a transport constructed after Leave is still counted, as unaccounted", () => {
+  const sim = new Sim(2);
+  sim.p.join();
+  const r = begun(sim);
+  sim.p.dial(r.id, 0);
+  sim.p.opened(r.id, 0);
+  sim.p.close();
+  sim.p.opened(r.id, 0);
+  sim.p.opened(r.id, 1);
+  assert.deepEqual([sim.p.view().counts.opens, sim.p.view().counts.unaccountedOpens], [3, 2], "the adapter's hedge can fire after the page left; it is not hidden");
 });

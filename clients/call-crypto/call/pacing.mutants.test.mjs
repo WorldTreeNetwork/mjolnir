@@ -6,7 +6,9 @@
 // and both files are run there. The mutant must make the run fail, the tests named in `kills` must
 // be among the failures. Whether the randomized oracle also notices (`oracle`), and whether the
 // adversary test fails (`adversary`: a window with more than 83 automatic rounds, a round after the
-// stop, or P4's case no longer giving exactly 83), is recorded per mutant and checked both ways. The unchanged module is run the same way first and must pass everything.
+// stop, or P4's case no longer giving exactly 83), is recorded per mutant and checked both ways. The
+// third test of the random file, the adversaries against the budget, is named in `kills` like any
+// other. The unchanged module is run the same way first and must pass everything.
 // A `find` text that no longer occurs exactly once fails its test: the list cannot rot silently.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -30,8 +32,8 @@ const MUTANTS = [
     breaks: "a connection lost within 30 s is a charge (the flap that gave 116 rounds)",
     find: "    } else {\n      this.#charge(o, now);\n    }",
     put: "    } else {\n      this.#retry = { first: null, from: now, j: JITTER_MIN, exp: 0 };\n    }",
+    // 116 rounds before the budget; with it the count stays at 83 and the times and the count give it away.
     kills: [/^T11 every round installs and the connection drops at once/, /^T11 flaps of any length/],
-    shows: /116 !== 83/,
     oracle: true,
     adversary: true,
   },
@@ -182,24 +184,24 @@ const MUTANTS = [
   {
     name: "clock-may-step-back",
     breaks: "a clock that steps back cannot bring a round forward",
-    find: "    const now = Number.isFinite(read) && read > this.#now ? read : this.#now;",
-    put: "    const now = Number.isFinite(read) ? read : this.#now;",
+    find: "    const now = read > this.#now && read <= CLOCK_MAX_MS ? read : this.#now;",
+    put: "    const now = read <= CLOCK_MAX_MS ? read : this.#now;",
     kills: [/^P1 a clock that steps back/],
     oracle: true,
   },
   {
     name: "clock-rounded-up",
     breaks: "a fractional clock is rounded down, so a round is never early",
-    find: "    const read = Math.floor(this.#clock());",
-    put: "    const read = Math.ceil(this.#clock());",
+    find: '    const read = typeof raw === "number" ? Math.floor(raw) : NaN;',
+    put: '    const read = typeof raw === "number" ? Math.ceil(raw) : NaN;',
     kills: [/^P1 times are whole milliseconds/],
     oracle: true,
   },
   {
     name: "cancelled-round-retried-at-once",
     breaks: "a cancelled round is re-armed at the hint floor, never sooner",
-    find: "    if (this.#outage !== null && this.#conn === null) this.#want.hint = true;",
-    put: '    if (this.#outage !== null && this.#conn === null) this.#retry = { first: "loss", from: this.#now };',
+    find: "      this.#retry = null;\n      this.#want.hint = true;\n    }",
+    put: '      this.#retry = { first: "loss", from: this.#now };\n    }',
     kills: [/^a round the owner cancelled is not charged/],
     oracle: true,
     adversary: true,
@@ -219,8 +221,7 @@ const MUTANTS = [
     find: "    if (o === null || fast < o.startedAt + SLOW_AFTER_MS) return fast;",
     put: "    if (o === null || fast <= o.startedAt + SLOW_AFTER_MS) return fast;",
     kills: [/^P2 the slow tier begins at exactly 120 s/],
-    // Needs a round due at exactly 120 000 ms into an outage: the generator does not aim there.
-    oracle: false,
+    oracle: true,
   },
   {
     name: "tier-latched-after-120-s",
@@ -294,12 +295,20 @@ const MUTANTS = [
     kills: [/^P2 busy holds the timer, a hint and a click/, /^P2 a stable connection closed as busy/],
     oracle: true,
   },
+  {
+    name: "second-busy-reply-ignored",
+    breaks: "busy holds for 5 s from the reply, the latest one",
+    find: "    if (now + BUSY_HOLD_MS > this.#holdUntil) this.#holdUntil = now + BUSY_HOLD_MS;",
+    put: "    if (this.#holdUntil <= now) this.#holdUntil = now + BUSY_HOLD_MS;",
+    kills: [/^P2 a second busy reply during a hold/],
+    oracle: true,
+  },
   // ---- P5: the 30-minute stop ----
   {
     name: "stop-discards-an-installed-call",
     breaks: "the stop never discards an installed call",
-    find: "      if (this.#conn === null) o.paused = true;",
-    put: "      this.#conn = null;\n      o.paused = true;",
+    find: "      if (this.#conn === null) this.#pause(o);",
+    put: "      this.#conn = null;\n      this.#pause(o);",
     kills: [/^T15 an installed but unstable call is kept at the stop/, /^T15 a call installed before the stop that reaches 30 s/],
     oracle: true,
   },
@@ -314,8 +323,8 @@ const MUTANTS = [
   {
     name: "stop-boundary-inclusive",
     breaks: "the window is half-open: an install at exactly 30 minutes is refused",
-    find: "    if (!o.cut && o.windowEndsAt <= now && o.windowEndsAt < stableAt) {",
-    put: "    if (!o.cut && o.windowEndsAt < now && o.windowEndsAt < stableAt) {",
+    find: "    if (!o.cut && o.windowEndsAt <= now && o.windowEndsAt <= stableAt) {",
+    put: "    if (!o.cut && o.windowEndsAt < now && o.windowEndsAt <= stableAt) {",
     kills: [/^T15 the window is half-open/, /^T15 at 30 minutes/],
     oracle: true,
     adversary: true,
@@ -323,8 +332,8 @@ const MUTANTS = [
   {
     name: "stop-missed-by-a-slept-timer",
     breaks: "the stop is applied before any work on a wake, even if its timer slept",
-    find: "    if (!o.cut && o.windowEndsAt <= now && o.windowEndsAt < stableAt) {",
-    put: "    if (!o.cut && o.windowEndsAt <= now && now < o.windowEndsAt + 60_000 && o.windowEndsAt < stableAt) {",
+    find: "    if (!o.cut && o.windowEndsAt <= now && o.windowEndsAt <= stableAt) {",
+    put: "    if (!o.cut && o.windowEndsAt <= now && now < o.windowEndsAt + 60_000 && o.windowEndsAt <= stableAt) {",
     kills: [/^T15 the stop is applied before any work on a wake/],
     oracle: true,
   },
@@ -420,6 +429,204 @@ const MUTANTS = [
     kills: [/^Join opens the outage/],
     oracle: true,
   },
+  // ---- the review of 7c63afd5 (2026-12-27-reconnect-s1-pacing-review.md) ----
+  {
+    name: "short-loss-after-the-stop-not-counted",
+    breaks: "a call the stop kept and then lost before 30 s is a failure of the outage (review P1)",
+    find: "      o.failures++;\n      this.#pause(o);",
+    put: "      this.#pause(o);",
+    kills: [/^T15 a call the stop kept and then lost before 30 s is counted/, /^T15 an installed but unstable call is kept at the stop/, /^T11 flaps of any length/],
+    oracle: true,
+  },
+  {
+    name: "short-loss-after-the-stop-draws-jitter",
+    breaks: "a loss after the stop schedules nothing, so it draws no jitter",
+    find: "      o.failures++;\n      this.#pause(o);",
+    put: "      this.#charge(o, now);\n      this.#pause(o);",
+    kills: [/^T15 a call the stop kept and then lost before 30 s is counted/, /^T11 flaps of any length/],
+    // The retry it arms is dropped two lines later; only the draw shows, and the oracle cannot see draws.
+    oracle: false,
+  },
+  {
+    name: "cancelled-handoff-keeps-the-retry-of-the-loss",
+    breaks: "cancelling the round that was pending when the connection ended drops the retry the loss armed (review P1)",
+    find: "      this.#retry = null;\n      this.#want.hint = true;",
+    put: "      this.#want.hint = true;",
+    kills: [/^handoff: A ends while B is pending and B is then cancelled/],
+    oracle: true,
+  },
+  {
+    name: "stability-not-projected",
+    breaks: "a request queued on a connection is offered at the instant the connection becomes stable (review P1)",
+    find: '    if (at >= stableAt && stableAt < o.windowEndsAt) return Math.max(stableAt, this.#at("fast", now, hint, click, rationed));\n',
+    put: "",
+    kills: [/^handoff: a click the slow floor holds past the stop is offered/, /^handoff: an admission request the slow tier holds to 58 s/, /^handoff: a click whose fast floor lands after/],
+    oracle: true,
+  },
+  {
+    name: "queued-click-hidden-when-its-floor-is-past-the-old-stop",
+    breaks: "a queued click is offered although its time is past the end of a window that stability ends first (the reviewer's surviving mutant)",
+    find: "    return o.windowEndsAt <= at && o.windowEndsAt <= stableAt ? null : at;",
+    put: "    return o.windowEndsAt <= at ? null : at;",
+    kills: [/^handoff: a click whose fast floor lands after the old window's end/],
+    // Needs a connection that becomes stable within 2 s of the stop and a round started in between:
+    // the generator does not aim there.
+    oracle: false,
+  },
+  {
+    name: "stability-wins-the-tie-with-the-stop",
+    breaks: "the stop is applied first when it and stability fall on the same millisecond (the reviewer's surviving mutant; decided P2)",
+    find: "    if (!o.cut && o.windowEndsAt <= now && o.windowEndsAt <= stableAt) {",
+    put: "    if (!o.cut && o.windowEndsAt <= now && o.windowEndsAt < stableAt) {",
+    kills: [/^T15 the stop and a connection's 30 s on the same millisecond/],
+    oracle: true,
+  },
+  {
+    name: "stop-advertised-though-the-outage-ends-first",
+    breaks: "the stop is a wake only when it will be applied",
+    find: " && o.windowEndsAt <= stableAt && (c === null || l !== null) && wakeAt === null",
+    put: " && (c === null || l !== null) && wakeAt === null",
+    kills: [/^T15 the stop and a connection's 30 s on the same millisecond/],
+    oracle: true,
+  },
+  {
+    name: "open-after-leave-ignored",
+    breaks: "every transport constructor is counted, also one reported after Leave (the reviewer's surviving mutant)",
+    find: "    this.#advance();\n    this.#opens++;",
+    put: "    this.#advance();\n    if (this.#closed) return;\n    this.#opens++;",
+    kills: [/^T11 a transport constructed after Leave/],
+    oracle: true,
+  },
+  {
+    name: "round-begins-before-the-pause-is-handled",
+    breaks: "no round begins after a stop without a connection until the owner has handled the pause (review P1)",
+    find: '    if (this.#pauseOwed) return { ok: false, why: "pause_unhandled" };\n',
+    put: "",
+    kills: [/^T15 visibility or a click as the first call after the stop slept/, /^T15 a call the stop kept owes no pause step/, /^every state: the Reconnect button/],
+    oracle: true,
+  },
+  {
+    name: "restart-forgives-the-pause",
+    breaks: "the pause is owed also when the call that found the stop started the new window",
+    find: "    o.cut = false;\n    o.paused = false;",
+    put: "    o.cut = false;\n    this.#pauseOwed = false;\n    o.paused = false;",
+    kills: [/^T15 visibility or a click as the first call after the stop slept/],
+    oracle: true,
+  },
+  {
+    name: "kept-call-lost-after-the-stop-owes-no-pause",
+    breaks: "a call the stop kept that is lost before 30 s is a pause like any other",
+    find: "      o.failures++;\n      this.#pause(o);",
+    put: "      o.failures++;\n      o.paused = true;",
+    kills: [/^T15 a call the stop kept owes no pause step/, /^T15 a call the stop kept and then lost before 30 s is counted/],
+    oracle: true,
+  },
+  // ---- the budget (decided amendment) ----
+  {
+    name: "automatic-round-spends-nothing",
+    breaks: "every automatic start spends a token",
+    find: "    if (automatic) this.#credit -= BUDGET_REFILL_MS;\n",
+    put: "",
+    kills: [/^budget: a relay that holds each connection 30 s/, /^budget: requests for an automatic handoff every second/, /^budget: P4's schedule never waits/, /^pacing: across outages/],
+    oracle: true,
+  },
+  {
+    name: "click-round-spends-a-token",
+    breaks: "a round a click advanced spends nothing",
+    find: "    if (automatic) this.#credit -= BUDGET_REFILL_MS;\n",
+    put: "    this.#credit -= BUDGET_REFILL_MS;\n",
+    kills: [/^budget: a Reconnect click starts a round at its own floor/],
+    oracle: true,
+  },
+  {
+    name: "click-waits-for-a-token",
+    breaks: "a click is not held by the budget: it keeps its own floor",
+    find: "    if (rationed) at = Math.max(at, now + Math.max(0, BUDGET_REFILL_MS - this.#credit));\n    if (click) at = Math.min(at, this.#lastStart + CLICK_FLOOR_MS[tier]);",
+    put: "    if (click) at = Math.min(at, this.#lastStart + CLICK_FLOOR_MS[tier]);\n    if (rationed) at = Math.max(at, now + Math.max(0, BUDGET_REFILL_MS - this.#credit));",
+    kills: [/^budget: a Reconnect click starts a round at its own floor/, /^every state: the Reconnect button/],
+    oracle: true,
+  },
+  {
+    name: "hint-round-ignores-the-budget",
+    breaks: "a round a hint asks for waits for a token, automatic handoffs included",
+    find: "    if (hint) at = Math.min(at, this.#lastStart + HINT_FLOOR_MS[tier]);\n    if (rationed) at = Math.max(at, now + Math.max(0, BUDGET_REFILL_MS - this.#credit));",
+    put: "    if (rationed) at = Math.max(at, now + Math.max(0, BUDGET_REFILL_MS - this.#credit));\n    if (hint) at = Math.min(at, this.#lastStart + HINT_FLOOR_MS[tier]);",
+    kills: [/^budget: requests for an automatic handoff every second/, /^pacing: across outages/],
+    oracle: true,
+  },
+  {
+    name: "timer-round-ignores-the-budget",
+    breaks: "a timer round, and the first round after a stable loss, wait for a token",
+    find: "    if (hint) at = Math.min(at, this.#lastStart + HINT_FLOOR_MS[tier]);\n    if (rationed) at = Math.max(at, now + Math.max(0, BUDGET_REFILL_MS - this.#credit));",
+    put: "    if (hint) at = Math.min(at, Math.max(this.#lastStart + HINT_FLOOR_MS[tier], rationed ? now + Math.max(0, BUDGET_REFILL_MS - this.#credit) : -Infinity));",
+    kills: [/^budget: a relay that holds each connection 30 s/, /^budget: the view says when the budget is what holds the next round/, /^pacing: across outages/],
+    oracle: true,
+  },
+  {
+    name: "budget-of-25-tokens",
+    breaks: "the budget starts with 24 tokens: 83 automatic rounds in a half hour, not 84",
+    find: "export const BUDGET_TOKENS = 24;",
+    put: "export const BUDGET_TOKENS = 25;",
+    kills: [/^budget: a relay that holds each connection 30 s/, /^budget: requests for an automatic handoff every second/, /^budget: over 24 hours/, /^pacing: across outages/],
+    oracle: true,
+  },
+  {
+    name: "budget-refills-every-29-s",
+    breaks: "one token comes back every 30 s",
+    find: "export const BUDGET_REFILL_MS = 30_000;",
+    put: "export const BUDGET_REFILL_MS = 29_000;",
+    kills: [/^budget: a relay that holds each connection 30 s/, /^budget: over 24 hours/, /^pacing: across outages/],
+    oracle: true,
+  },
+  {
+    name: "budget-not-capped",
+    breaks: "the credit is never more than 24 tokens, however long the call was quiet",
+    find: "    this.#credit = Math.min(BUDGET_TOKENS * BUDGET_REFILL_MS, this.#credit + (now - this.#now));",
+    put: "    this.#credit = this.#credit + (now - this.#now);",
+    kills: [/^budget: requests for an automatic handoff every second/],
+    oracle: true,
+  },
+  {
+    name: "budget-refilled-by-a-new-outage",
+    breaks: "the budget is the call's: a new outage brings no new credit",
+    find: "      o = this.#outage = this.#open(now);",
+    put: "      o = this.#outage = this.#open(now);\n      this.#credit = BUDGET_TOKENS * BUDGET_REFILL_MS;",
+    kills: [/^budget: a relay that holds each connection 30 s/, /^budget: over 24 hours/, /^pacing: across outages/],
+    oracle: true,
+  },
+  {
+    name: "budget-refilled-by-a-new-window",
+    breaks: "a new window after the stop brings no new credit",
+    find: "    o.cut = false;\n    o.paused = false;",
+    put: "    o.cut = false;\n    this.#credit = BUDGET_TOKENS * BUDGET_REFILL_MS;\n    o.paused = false;",
+    kills: [/^T15 visibility or a click as the first call after the stop slept/],
+    oracle: true,
+  },
+  {
+    name: "view-never-says-the-budget-is-limiting",
+    breaks: "the view says when the budget is what holds the next round",
+    find: "      limiting = this.#offered(this.#earliest(now, this.#want.hint, this.#want.click, false)) !== eligibleAt;",
+    put: "      limiting = false;",
+    kills: [/^budget: the view says when the budget is what holds the next round/],
+    oracle: true,
+  },
+  // ---- clock readings (review P2) ----
+  {
+    name: "numeric-string-accepted-as-a-clock",
+    breaks: "a clock reading that is not a number is ignored",
+    find: '    const read = typeof raw === "number" ? Math.floor(raw) : NaN;',
+    put: "    const read = Math.floor(Number(raw));",
+    kills: [/^P1 a clock reading that is not a number, or is beyond CLOCK_MAX_MS/],
+    oracle: true,
+  },
+  {
+    name: "clock-beyond-the-exact-range-accepted",
+    breaks: "a clock reading above CLOCK_MAX_MS is ignored: 2**66 cannot start round after round at one instant",
+    find: "    const now = read > this.#now && read <= CLOCK_MAX_MS ? read : this.#now;",
+    put: "    const now = read > this.#now && Number.isFinite(read) ? read : this.#now;",
+    kills: [/^P1 a clock reading that is not a number, or is beyond CLOCK_MAX_MS/],
+    oracle: true,
+  },
 ];
 
 const work = mkdtempSync(join(tmpdir(), "pacing-mutants-"));
@@ -475,7 +682,7 @@ test("control: the unchanged module passes both files in the copy", async () => 
   const r = await control;
   assert.equal(r.code, 0, r.out.slice(-2000));
   assert.deepEqual(r.failed, []);
-  assert.ok(r.passed.length >= 50, `${r.passed.length} tests ran`);
+  assert.ok(r.passed.length >= 75, `${r.passed.length} tests ran`);
   assert.equal(new Set(MUTANTS.map((m) => m.name)).size, MUTANTS.length, "mutant names are distinct");
   console.log(`# pacing mutants: control passed ${r.passed.length} tests; ${MUTANTS.length} mutants`);
 });
