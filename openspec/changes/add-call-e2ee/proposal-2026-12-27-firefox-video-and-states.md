@@ -1,17 +1,23 @@
 # Firefox sends video, and the page says what is happening
 
 Date: 2026-12-27 (UTC). Beads `mjolnir-rurh.5.2` and `mjolnir-rurh.5.3`. Status: implemented in
-`clients/call-crypto` source and tested as described in §5 and §8. **Reviewed three times, sent
-back three times
+`clients/call-crypto` source and tested as described in §5 and §8. **Reviewed four times, sent
+back four times
 ([first review](reviews/2026-12-27-firefox-video-and-states-review.md),
 [review of the repair](reviews/2026-12-27-firefox-video-and-states-repair-review.md),
-[review of the second repair](reviews/2026-12-27-firefox-video-and-states-repair-2-review.md)), and
-repaired three times (§8, §9, §10); the third repair is not reviewed. Not built into a release
-artifact, not deployed.** Production still serves build `97c932fb005241886828`.
+[review of the second repair](reviews/2026-12-27-firefox-video-and-states-repair-2-review.md),
+[review of the third repair](reviews/2026-12-27-firefox-video-and-states-repair-3-review.md)), and
+repaired four times (§8, §9, §10, §11); the fourth repair is not reviewed. **The third repair's tree
+(`c5bf74ed`) was built into artifact `ba38e312c76910872938` and deployed to production on 2026-12-27
+by its owner
+([record](../../../clients/call-crypto/logs/artifacts/ba38e312c76910872938.md)); the fourth repair
+is not in a release artifact and not deployed, so production has the fault §11 is about. Where §1
+to §10 say that production serves build `97c932fb005241886828`, that was so when they were written.
 
 §2.1, §2.2, §2.4 and §3.2 describe the code as it is after the second repair and say where it
 changed them. §5 is the record of the first round, §8 of the first repair and §9 of the second;
-they are unchanged except where marked. Where they and §10 differ, §10 is current: in particular
+they are unchanged except where marked. §11 is the fourth repair: it changes where two of §10.2's
+four facts are counted and nothing else of §10. Where the earlier sections and §10 differ, §10 is current: in particular
 the words of a person's own camera, microphone and screen-share lines quoted in §1 to §9 are those
 of their time, and §10.4 has the present ones. **The decisions for the owner are in §9.6**, in plain
 words, rewritten in the third repair; §8.5 is superseded by it.
@@ -25,7 +31,9 @@ the first calls on the production page. Evidence for this note:
 [`logs/prod-call/2026-12-27-repair-2.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-repair-2.md)
 (after the second repair) and
 [`logs/prod-call/2026-12-27-repair-3.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-repair-3.md)
-(after the third).
+(after the third) and
+[`logs/prod-call/2026-12-27-repair-4.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-repair-4.md)
+(after the fourth).
 
 ## 1. What was wrong
 
@@ -927,3 +935,204 @@ recorded artifact.
 - **Not proven in a browser:** the screen share's phases with a granted share (no headless browser
   here can grant one); the takeover by another device and publishing again; a refusal by a real
   permission prompt. All have unit tests and mutations.
+
+## 11. Fourth repair, 2026-12-27
+
+The review of the third repair
+([`reviews/2026-12-27-firefox-video-and-states-repair-3-review.md`](reviews/2026-12-27-firefox-video-and-states-repair-3-review.md))
+passed everything in §10 within one call and sent the change back on one finding (P0,
+`mjolnir-hqdn.9`): Join; leave the browser's device requests unanswered; switch the devices off;
+Leave; use the same invite from the returned home view; Join again and at once switch both off. The
+new lines and buttons said "off" while the first call's requests were still unanswered, for all
+three devices and in both browsers. Nothing was published and every late track was stopped. The
+fault is the word: §10.1's own invariant says "off" only while no request is outstanding.
+
+This repair is that one item, and two tests from the review's P2 that guard the same logic. What it
+leaves alone is in §11.6. Commits on `main`: `4cc7931d` (the fix, its tests, the two new driver
+cases), `97b6e162` (a driver check), `67770861` (a step the fix had made redundant, §11.3), and the
+commit that adds this section, the spec text and the evidence. Evidence:
+[`logs/prod-call/2026-12-27-repair-4.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-repair-4.md).
+Everything in §11.3 and §11.4 was run on `67770861`, the tree on `main` after the last rebase. Its
+page is build `d9a0d6ee249130a3405c`.
+
+### 11.1 Who owns the counts now
+
+§10.2 has four facts. Two of them, the requests the browser has not answered and the tracks held
+and not stopped, were counted by each `CallSession` for itself. A request does not end with the
+session that made it (`getUserMedia` cannot be withdrawn), so a session started after Leave began
+at zero while the browser was still being asked.
+
+They are now counted by one object of the page: `DeviceCounts` in `call/media-state.ts`, of which
+the document has one, `PAGE_DEVICES`. Every session of the document counts in it, reads it and is
+told of every change in it, whichever session made the change.
+
+| | Before | Now |
+|---|---|---|
+| The choice (on or off) | the session | the session, unchanged: a new call starts with camera and microphone on and no share |
+| The availability code | the session | the session, unchanged |
+| Requests not answered, tracks held | the session | **the page** |
+| A track | the lifetime of the attempt that asked for it | unchanged: a late track is stopped by the session that asked, and no other session is given it |
+| Leave | returns without waiting for the browser | unchanged |
+
+The page's object holds the two counts per device, who is to be told, and nothing else: no choice,
+no label, no invite, no key, no track. A session stops being told when it is left.
+
+So a session's phases are right from its first moment. With a request of an earlier call
+unanswered, a device that is on reads "starting", one that is off reads "switching off…", and each
+changes when the browser answers that request and the earlier session has stopped the track, not
+before. Each device goes by its own request.
+
+### 11.2 The neighbours of the case
+
+| Case | What happens | What the page says |
+|---|---|---|
+| Joined again, device switched off (the review's steps) | the new session asks for nothing; the earlier session stops the late track | "… switching off…" until that device's own answer, then "… off: you switched it off." |
+| Joined again, device left on | the new session does **not** ask the browser a second time while the earlier request is unanswered. Its request waits for that answer and counts as a request meanwhile; then it asks once. The earlier track is stopped unused; the new session encodes its own | "… starting…" throughout, then live. It never reads "not started yet" or "off" in between |
+| The same, and switched off (or Leave) while waiting | the request that waited is given up: the browser is not asked at all | "… switching off…" until the earlier answer, then off |
+| Two earlier requests for one device (off and on again in the first call) | the new session waits for both answers | as above |
+| A request the browser never answers | nothing here gives up on the browser, and nothing asks it again. Reconnect and Leave do not wait for it | "… starting…" for as long as the device is on, "… switching off…" for as long as it is off, in this call and every later one in the same tab; never "off", never live. A reload of the page ends it |
+| Another invite or label in the same tab | only the counts carry over | the new call starts as any call does, except for a device that is still being asked for |
+| A device nobody is asking for | asked for at once, in the same turn as the press, as before | unchanged |
+
+Why wait instead of asking twice. Two requests for one device at once is what shows two permission
+prompts in a browser that asks each time, and an answer to one of them need not answer the other.
+With one request at a time there is one prompt at a time, and each is answered or still showing.
+Within one call nothing changed: switching a device off and on again while its first request is
+unanswered asks a second time, as in §10 (the review passed it, and one of the tests below depends
+on it).
+
+Not said by the words: that a "starting…" which lasts is waiting for a prompt. The page cannot see
+a prompt. If the owner wants a line for it ("your browser is asking for permission"), that is a
+wording decision and belongs with §9.6 item 6.
+
+One limit, for the screen share only: a share pressed while an earlier call's share request is
+still unanswered waits for that answer, and a browser may then refuse the request because the press
+is no longer recent. The button returns to off with the reason and the next press asks (§10.3 item
+2). Not exercised in a browser.
+
+### 11.3 Tests, and the mutation that proves each
+
+`call/call.test.ts` 100 (was 97), `call/session.test.ts` 99 (was 90). Two harnesses that are given
+the same counts are two calls in one tab, one after the other.
+
+| Case | Test | A mutation it catches |
+|---|---|---|
+| The counts themselves | "each request, answer and stop changes one count of one device, by one"; "everyone watching is told of every change…"; "'every request answered' settles with the last answer…" | 20 of `DeviceCounts`, among them "one stopped track clears every held track" |
+| The review's steps | "left with three requests unanswered and joined again in the same tab: each device reads switching off until its own earlier request is answered, and only then off" | "a new session starts from 'on, nothing asked' whatever is outstanding"; "a session is not told of changes in the page's counts"; "release is counted and reported before the track is stopped" |
+| Left on | "joined again with a device on while an earlier request for it is unanswered: it reads starting, waits for that answer, then asks once itself; the earlier track is stopped and never used" | "the browser is asked again while an earlier request is unanswered"; "a request that waits is not counted"; "a request that waited stays counted"; "with the earlier answers in, every later press still waits a turn" |
+| Two earlier requests | "two earlier requests for one device: the new session waits for both answers" | "the first of two answers ends the wait" |
+| Off, or Leave, while waiting | "switched off, or left, while waiting for an earlier request's answer: … the browser is never asked" | "switched off while waiting, the browser is asked all the same"; "a session that was left goes on watching" |
+| Never answered | "an earlier request the browser never answers: on reads starting, off reads switching off, in every later session; never off, never live; Reconnect and Leave do not wait for it" | "the browser is asked again while an earlier request is unanswered" |
+| Nothing else leaks | "a new session takes nothing from an earlier one but the page's counts: not its choices, failures, share or label" | "the camera waits for the microphone's earlier request" |
+| The page's default | "sessions that are given no counts share the page's, as the page's sessions do" | "each session counts for itself", which is the fault the review found: only this test catches it, because every other test gives its sessions their counts |
+| Overlapping grants (review P2, `mjolnir-hqdn.8`) | "a late track stopped beside its replacement leaves the replacement counted: still starting, not waiting" | the reviewer's "zero all holds on one stop" |
+| Stop before release (review P2, `mjolnir-hqdn.8`) | "a track is stopped before its release is counted or reported: when a device reads off, its track has been stopped" | the reviewer's "decrement and report before stopping" |
+
+Everything below was run on `67770861`, the commit on `main`, after the last rebase.
+
+`scripts/test.sh` with `MOQ_ROOT`, `BUN`, `CALL_PAGE_DIR` (the build above) and `TEST_PORT`: `ALL
+OK`, at the first try, with no browser and no mutation run of this repair going. node 579 tests in
+14 files (was 567), bun 717 in 24 files (was 705), page-parsers 171, r1-harness 47, probes 27,
+runner-probes 19, page-build 16, runner-self 11, events 11, vectors 7, lowered-budget 5,
+watch-pinned 5, lifecycle 4, page-policy 2, header-policy 2, strict tsc clean. Not run, inputs not
+available here: `artifact-stage`, `artifact-acceptance`, `pinned-deps-mutants`.
+`scripts/typecheck-page.sh`: OK (tsc 6.0.3).
+
+Mutations, each applied alone to a fresh archive of `67770861` and run against the seven node
+suites (305 tests unmutated; was 293):
+
+| Set | Mutations | Caught |
+|---|---:|---:|
+| This repair (`r4-device`): the counts 20, a session reading and watching the page's counts 12, waiting for an earlier answer 11, order 3 | 46 | 46 |
+| The third repair's 84 (`r3-device`, `r3-carried`), where the code they change still reads the same | 68 | 68 |
+| The third repair's 84, where it does not: in the form the code now has (`r4-carried`) | 13 | 13 |
+| The third repair's 84, the remaining three: two have a counterpart by another name in `r4-device` ("a stopped track tells nobody", "the counts shown are the camera's for every device"), which is caught; the third is about a step that no longer exists, below | 3 | not applicable |
+
+None survived. One of the third repair's did, on the tree of `4cc7931d`: "a failure of a share is
+reported in two steps". It removes the step that `over` (the end of a camera or share attempt)
+opened for itself. Since the fix, the browser's refusal is reported inside a step of `#hold`, and
+the other three callers were in a step already, so that step did nothing. `67770861` removes it.
+Its counterpart today is "a refusal is reported in two steps" in `r4-device`, which is caught.
+
+The runner is a copy of the second repair's with one change: a mutation that makes tests wait for
+ever (a session waiting for an answer that never comes) is ended after 150 s as a whole process
+group and counted as caught. None reached that limit in the recorded run. The list with the failing
+tests of each is `mutations.txt` in the evidence directory.
+
+**Not tested by a unit test, as before:** `page/app.ts` and `page/call-session.ts` have no node
+suite. That `page/call-session.ts` gives the session no counts of its own, so that the page's are
+used, is checked by the two `rejoin` browser cases and by nothing else.
+
+### 11.4 In real browsers
+
+Firefox 161.0.1 and Brave 159.0.8154.113, headless, synthetic media, the production relay, the
+page built locally and served from this Mac. "Before" is the third repair's build
+`9a5bbb3bfd54e50a8682`. The machine was busy with other people's work throughout (load 4 to 30
+during the final runs).
+
+**The finding** (`device-state.mjs`, new cases `rejoin-off` and `rejoin-on`; the guest's page is the
+one watched, sampled every 50 ms; the browser's answers to the camera, microphone and screen-share
+requests are held back, each on its own):
+
+| Rejoining browser | Build | Review's steps: samples of the second call reading off while its request was unanswered (camera / microphone / screen share) | Left on: requests made while nothing was answered, and the most at once per device |
+|---|---|---|---|
+| Firefox | before | 61 / 78 / 97 | 2 per device, 2 at once |
+| Brave | before | 63 / 78 / 94 | 2 per device, 2 at once |
+| Firefox | final | 0 / 0 / 0 | 1 per device, 1 at once |
+| Brave | final | 0 / 0 / 0 | 1 per device, 1 at once |
+
+Final, the review's steps (22 checks, all pass in both): 60 and 61 samples of the second call
+before any answer, every one with all three requests unanswered and all three devices reading
+switching off; each device read switching off until its own answer and off from it; the page made
+one request per device in all; the three late tracks ended; the owner decoded 0 audio and 0 video
+frames of the guest; Leave showed the home view 51 ms and 36 ms after the press without an answer.
+Then both were switched on and arrived. Final, left on (17 checks, all pass in both): starting in
+every sample while a request was unanswered; after each answer the first call's track ended unused
+and the second call asked once; one live track per device at the end; camera and microphone
+arrived at the owner.
+
+Before, on the old build with the device left on, the page did not say off: it said "on, not
+started yet" while the browser was being asked, and asked the browser twice at once.
+
+**The rest, on the final build, every run at its first try:**
+
+- The eight runs of the third repair (four cases, each browser as owner): all pass every check;
+  1,699 samples, none reading off while a device was asked for or held.
+- `mute-retry.mjs`, seven runs: all pass in full, every privacy check among them.
+- `drive.mjs`, both orders: "Video playing." on both sides in 15 of 15 samples over 71 s, no
+  trouble line, Firefox `avc1.42E01E`, Brave `avc1.640028`.
+
+The same set was run before that on the build of `4cc7931d` alone (`27b18a2e6a0faa31e9c5`). There
+three runs needed a second try, none because the page said something untrue: `mute-retry.mjs` with
+Firefox as owner and both off after a failed dial failed "heard when switched on again"
+(`mjolnir-hqdn.3`, as on the two builds before this one; every privacy check passed); a relay token
+could not be minted; and the driver's own "only Reconnect was pressed" check had a 50 ms margin
+that a busy machine overran (removed in `97b6e162`). The record has the details.
+
+**Not proven in a browser:** a real permission prompt (so whether two requests show two prompts was
+not seen; the page no longer makes two at once across a Leave); the reviewer's native wait in
+Firefox with no gate; the screen-share limit of §11.2.
+
+### 11.5 What a request that is never answered shows
+
+In words, because the review asked: while the choice is on, "Camera starting…" with the button
+"Camera: starting…" (the same for the microphone; "Screen share starting…"). While the choice is
+off, "Camera switching off…" with "Camera: switching off…" ("Screen share stopping…"). This is so
+in the call that asked and in every call joined afterwards in the same tab, until the browser
+answers or the page is reloaded. It never reads "off", because the page is still being asked for
+the device and would be handed a track if the request were granted; that track would be stopped at
+once and nothing of it sent. With the choice on, the later call's own request waits behind the
+unanswered one, so the device does not start in that tab until the first request is answered. A
+single call behaves the same way with a prompt nobody answers (§10), which the review passed.
+
+### 11.6 Not in this repair
+
+| Bead | What |
+|---|---|
+| `mjolnir-hqdn.10` (review P1, before wider use) | With Firefox sending, after a working call is reconnected with both devices off and both are switched on again, the viewer can stay without either stream. The reviewer saw it twice in three tries on the third repair and once in three on the second. Not started |
+| `mjolnir-hqdn.8` | Two of the review's four surviving mutations are answered here (§11.3, last two rows). The other two are in `page/app.ts`, which no node suite covers ("always record off in the device callback", "use the camera's button text for every device"); `device-state.mjs` reads every button and would see both, but that is a browser run, not a unit test. Open, with the earlier nine |
+| `mjolnir-hqdn.6`, `mjolnir-hqdn.3`, `mjolnir-hqdn.2`, `mjolnir-hqdn.7` (its remainder), `mjolnir-rurh.5.2.1` | As in §10.7. Unchanged |
+
+Not touched, as instructed: `bridge.ts`, `owned-reader.ts`, `call/pacing.ts`. `page/app.ts` did not
+need to change: it already painted from what the session reports, from the session's first moment.
+

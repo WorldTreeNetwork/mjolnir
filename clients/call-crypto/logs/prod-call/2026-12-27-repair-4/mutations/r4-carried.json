@@ -53,5 +53,15 @@
   "repair 3's 'session: the screen share starts as waiting', as the code now reads",
   "screen: this.#now(\"screen\") };",
   "screen: \"waiting\" };"
+ ],
+ [
+  "repair 3's 'screen: a failed share leaves the choice on', as the code now reads",
+  "      avail.failed(attempt, failure);\n      if (kind === \"screen\") this.#setWant(\"screen\", false);\n    };",
+  "      avail.failed(attempt, failure);\n    };"
+ ],
+ [
+  "repair 3's 'screen: a failed camera switches the camera's choice off', as the code now reads",
+  "      if (kind === \"screen\") this.#setWant(\"screen\", false);\n    };",
+  "      this.#setWant(kind, false);\n    };"
  ]
 ]

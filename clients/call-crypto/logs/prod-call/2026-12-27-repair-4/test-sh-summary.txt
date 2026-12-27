@@ -1,0 +1,18 @@
+count runner-self: executed 11 of 11 expected in 1 files, 0 failed, 0 skipped
+count events: executed 11 of 11 expected in 1 files, 0 failed, 0 skipped
+count r1-harness: executed 47 of 47 expected in 2 files, 0 failed, 0 skipped
+count lifecycle: executed 4 of 4 expected in 1 files, 0 failed, 0 skipped
+count runner-probes: executed 19 of 19 expected in 1 files, 0 failed, 0 skipped
+count node: executed 579 of 579 expected in 14 files, 0 failed, 0 skipped
+count page-policy: executed 2 of 2 expected in 1 files, 0 failed, 0 skipped
+count header-policy: executed 2 of 2 expected in 1 files, 0 failed, 0 skipped
+count bun: executed 717 of 717 expected in 24 files, 0 failed, 0 skipped
+count probes: executed 27 of 27 expected in 2 files, 0 failed, 0 skipped
+count lowered-budget: executed 5 of 5 expected in 1 files, 0 failed, 0 skipped
+count page-build: executed 16 of 16 expected in 1 files, 0 failed, 0 skipped
+count vectors: executed 7 of 7 expected in 1 files, 0 failed, 0 skipped
+count page-parsers: executed 171 of 171 expected in 2 files, 0 failed, 0 skipped
+count watch-pinned: executed 5 of 5 expected in 1 files, 0 failed, 0 skipped
+# tsc: rc=0
+NOT RUN: artifact-stage artifact-acceptance pinned-deps-mutants
+ALL OK
