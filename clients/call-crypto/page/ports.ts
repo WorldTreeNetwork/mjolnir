@@ -58,7 +58,18 @@ export interface EncoderLike extends Disposable {
 }
 
 export interface PlayerLike extends Disposable {
-  video: { out: { stats: Getter<{ frameCount?: number } | undefined> } };
+  video: {
+    /** `frameCount` counts encoded frames accepted for decoding, not pictures: diagnostics only. */
+    out: { stats: Getter<{ frameCount?: number } | undefined> };
+    /** The rendition the player selected (pinned watch/src/video/source.ts `out.track`). */
+    source?: { out?: { track?: Getter<string | undefined> } };
+  };
+  /**
+   * The canvas renderer of both players (pinned watch/src/video/renderer.ts). `timestamp`: media
+   * time of the frame painted last. `visible`: the tile is on screen in a shown tab; otherwise
+   * nothing is downloaded. `error`: why drawing stopped.
+   */
+  renderer: { out: { timestamp: Getter<{ asMicros(): number } | undefined>; visible: Getter<boolean>; error: Getter<unknown> } };
   /** Absent on the video-only player used for the person's own stream. */
   audio?: { out: { stats: Getter<{ bytesReceived?: number } | undefined> } };
   broadcast?: { out?: { catalog?: Getter<{ video?: { renditions?: Record<string, { codec?: string; enabled?: boolean }> } } | undefined> } };
@@ -71,8 +82,44 @@ export interface ReaderStatus {
   budgetExhausted: boolean;
 }
 
+/** One track as the bridge has it (bridge.ts `TrackState`); passed on to the page as read. */
+export interface TrackStateLike {
+  readonly name: string;
+  readonly phase: string;
+  readonly deliveredAt?: number | undefined;
+  readonly startTimeouts?: number | undefined;
+  readonly failure?: { readonly error?: string; readonly action?: string; readonly at: number } | undefined;
+}
+
+/** One remote person, as sampled twice a second and after each of their reader's reports. */
+export interface PeerSample {
+  label: string;
+  codec?: string | undefined;
+  /** Encoded frames accepted for decoding. Not pictures: shown as a diagnostic number only. */
+  frames: number;
+  /** The person's catalog lists an enabled video rendition; undefined until a catalog arrived. */
+  video?: boolean | undefined;
+  /** Audio bytes the player received so far; undefined when the player counts none. */
+  audio?: number | undefined;
+  /** Media time (µs) of the picture painted last on the tile; undefined when none was. */
+  painted: number | undefined;
+  /** The renderer reports the tile on screen in a shown tab. */
+  visible: boolean;
+  /** The renderer stopped drawing. */
+  renderError: boolean;
+  /** The track name of the rendition the player selected, when known. */
+  rendition: string | undefined;
+  /** `DecryptBridge.tracks`; undefined where the bridge has none to read. */
+  tracks: readonly TrackStateLike[] | undefined;
+  /** `DecryptBridge.manifestRetryAt` is set. */
+  manifestWaiting: boolean;
+}
+
 export interface DecryptLike {
   readonly policy: { status: ReaderStatus };
+  /** Read-only diagnostics (bridge.ts): a fresh copy on every read. */
+  readonly tracks?: readonly TrackStateLike[];
+  readonly manifestRetryAt?: number | undefined;
   announce(path: string): unknown;
   withdraw(path: string): void;
   reconcile(active: string[]): unknown;
@@ -203,12 +250,8 @@ export interface HangDeps<T extends HangTypes> {
 }
 
 export interface FactoryEvents<C = unknown> {
-  /**
-   * Every remote reader, twice a second. `video`: the person's catalog lists an enabled video
-   * rendition; undefined until a catalog has arrived. `audio`: audio bytes the player has received
-   * so far; undefined when the player counts none.
-   */
-  peers(labels: { label: string; codec?: string; frames: number; video?: boolean; audio?: number }[]): void;
+  /** Every remote reader, twice a second, and once more after a reader reported something. */
+  peers(labels: PeerSample[]): void;
   remoteCanvas(label: string, canvas: C | undefined): void;
   /** Every report of a remote reader's DecryptBridge, as emitted (mjolnir-rurh.5.3). Read only. */
   readerReport?(label: string, e: BridgeReport): void;
@@ -236,8 +279,8 @@ const configKey = (c: { codec: string; width?: number; height?: number; framerat
 export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEvents<T["canvas"]>): Factories<T> {
   /** The live generation's Broadcast, cleared by the generation's own release. */
   let broadcast: T["broadcast"] | undefined;
-  const remotes = new Map<string, { label: string; frames: number; codec?: string; video?: boolean; audio?: number }>();
-  const reportPeers = () => ev.peers([...remotes.values()].map((x) => ({ label: x.label, codec: x.codec, frames: x.frames, video: x.video, audio: x.audio })));
+  const remotes = new Map<string, PeerSample>();
+  const reportPeers = () => ev.peers([...remotes.values()].map((x) => ({ ...x })));
 
   const reader = async (label: string, input: () => T["input"] | undefined, opts: { audio: boolean; ownEpoch?: string }, at: Attempt): Promise<Reader> => {
     const cred = d.credential(label);
@@ -249,6 +292,9 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
     at.own(() => listeners.clear());
     let metadataDifference = false;
     let dec: DecryptLike | undefined = undefined;
+    /** Take a sample of this person once the current report has been handled; set once a player exists. */
+    let sampleSoon: (() => void) | undefined;
+    let queued = false;
     const facts = (st: ReaderStatus): ReaderFacts => ({
       playback: st.playback === "ready",
       superseded: st.superseded,
@@ -270,6 +316,7 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       report: at.fence((e: BridgeReport) => {
         if (e.kind === "metadata_difference") metadataDifference = true;
         if (!self) ev.readerReport?.(label, e);
+        sampleSoon?.();
         if (!dec) return;
         const f = facts(dec.policy.status);
         for (const l of listeners) l(f);
@@ -297,25 +344,42 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       ? new d.Player({ origin: d.origins.mirror, name: mirrorPath, video, audio: { muted: false, volume: 1 } })
       : new d.VideoPlayer({ origin: d.origins.mirror, name: mirrorPath, video });
     at.own(() => player.close());
-    const r = { label, frames: 0, codec: undefined as string | undefined, video: undefined as boolean | undefined, audio: undefined as number | undefined };
+    const r: PeerSample = { label, frames: 0, codec: undefined, video: undefined, audio: undefined, painted: undefined, visible: false, renderError: false, rendition: undefined, tracks: undefined, manifestWaiting: false };
     remotes.set(label, r);
     at.own(() => {
       if (remotes.get(label) === r) remotes.delete(label);
     });
     at.fence(() => ev.remoteCanvas(label, canvas))();
     at.own(() => ev.remoteCanvas(label, undefined));
-    const tick = d.setInterval(
-      at.fence(() => {
-        r.frames = player.video.out.stats.peek()?.frameCount ?? 0;
-        const catalog = player.broadcast?.out?.catalog?.peek();
-        const renditions = Object.values(catalog?.video?.renditions ?? {});
-        r.codec = renditions[0]?.codec;
-        r.video = catalog ? renditions.some((v) => v.enabled !== false) : undefined;
-        r.audio = player.audio?.out.stats.peek()?.bytesReceived;
-        reportPeers();
-      }),
-      500,
-    );
+    const sample = at.fence(() => {
+      r.frames = player.video.out.stats.peek()?.frameCount ?? 0;
+      const catalog = player.broadcast?.out?.catalog?.peek();
+      const renditions = Object.values(catalog?.video?.renditions ?? {});
+      r.codec = renditions[0]?.codec;
+      r.video = catalog ? renditions.some((v) => v.enabled !== false) : undefined;
+      r.audio = player.audio?.out.stats.peek()?.bytesReceived;
+      // Pictures, as opposed to input: what the renderer painted, and whether it is painting at all.
+      const painted = player.renderer.out.timestamp.peek()?.asMicros();
+      r.painted = typeof painted === "number" && Number.isFinite(painted) ? painted : undefined;
+      r.visible = player.renderer.out.visible.peek() === true;
+      r.renderError = player.renderer.out.error.peek() !== undefined;
+      r.rendition = player.video.source?.out?.track?.peek();
+      // The bridge's own state for each track (mjolnir-rurh.9.2.7): read on a timer, because a
+      // wait that ends with nothing to report changes it silently, and after each report.
+      r.tracks = bridge.tracks;
+      r.manifestWaiting = bridge.manifestRetryAt !== undefined;
+      reportPeers();
+    });
+    sampleSoon = () => {
+      if (queued) return;
+      queued = true;
+      // After the bridge finished the step it is reporting from, never inside it.
+      queueMicrotask(() => {
+        queued = false;
+        sample();
+      });
+    };
+    const tick = d.setInterval(sample, 500);
     at.own(() => d.clearInterval(tick));
     return handle;
   };

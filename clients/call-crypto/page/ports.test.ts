@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CallSession, type Announcement, type AnnouncementStream, type SessionPorts } from "../call/session.ts";
 import type { Capabilities } from "../call/codec-policy.ts";
-import { hangFactories, PlatformTrack, type BridgeReport, type CredentialLike, type Disposable, type Getter, type HangDeps, type HangTypes, type MediaTrack, type ReaderStatus, type TrackSource } from "./ports.ts";
+import { hangFactories, PlatformTrack, type BridgeReport, type CredentialLike, type Disposable, type Getter, type HangDeps, type HangTypes, type MediaTrack, type PeerSample, type ReaderStatus, type TrackSource, type TrackStateLike } from "./ports.ts";
 
 type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
 function deferred<T>(): Deferred<T> {
@@ -145,6 +145,14 @@ function rig() {
   /** The remote person's catalog as the Player stub reports it. */
   const catalog = new Sig<{ video?: { renditions?: Record<string, { codec?: string; enabled?: boolean }> } } | undefined>(undefined);
   const audioStats = new Sig<{ bytesReceived?: number } | undefined>(undefined);
+  /** The remote player as its stubs report it: input counted, picture painted, tile on screen, drawing error, rendition. */
+  const videoStats = new Sig<{ frameCount?: number } | undefined>({ frameCount: 3 });
+  const painted = new Sig<{ asMicros(): number } | undefined>(undefined);
+  const visible = new Sig<boolean>(true);
+  const renderError = new Sig<unknown>(undefined);
+  const rendition = new Sig<string | undefined>(undefined);
+  /** What the remote reader's bridge states about its tracks. */
+  const bridge = { tracks: [] as TrackStateLike[], manifestRetryAt: undefined as number | undefined, reads: 0 };
   const encoders: { kind: string; catalog: Sig<{ codec?: string; enabled?: boolean } | undefined>; error: Sig<unknown>; active?: Sig<boolean>; resolved?: Sig<{ codec: string; width?: number; height?: number; framerate?: number } | undefined> }[] = [];
   const intervals: { fn: () => void; cleared: boolean }[] = [];
   const canvases: { label: string; canvas: unknown }[] = [];
@@ -202,6 +210,13 @@ function rig() {
     },
     DecryptBridge: class {
       policy = { status };
+      get tracks() {
+        bridge.reads++;
+        return Object.freeze([...bridge.tracks]);
+      }
+      get manifestRetryAt() {
+        return bridge.manifestRetryAt;
+      }
       constructor(o: { report(e: BridgeReport): void; local: string }) {
         log.push(`new DecryptBridge(${o.local})`);
         reports.push({ kind: "decrypt", fn: o.report, local: o.local });
@@ -218,7 +233,8 @@ function rig() {
     InstancePolicy: class {},
     connector: () => () => Promise.resolve(undefined),
     Player: class {
-      video = { out: { stats: new Sig<{ frameCount?: number } | undefined>({ frameCount: 3 }) } };
+      video = { out: { stats: videoStats }, source: { out: { track: rendition } } };
+      renderer = { out: { timestamp: painted, visible, error: renderError } };
       audio = { out: { stats: audioStats } };
       broadcast = { out: { catalog } };
       constructor(props: { audio: { muted: boolean } }) {
@@ -232,6 +248,7 @@ function rig() {
     },
     VideoPlayer: class {
       video = { out: { stats: new Sig<{ frameCount?: number } | undefined>({ frameCount: 2 }) } };
+      renderer = { out: { timestamp: painted, visible, error: renderError } };
       constructor(props: object) {
         log.push(`new VideoPlayer(${"audio" in props ? "audio prop" : "video only"})`);
       }
@@ -349,7 +366,7 @@ function rig() {
     // defineProperty, not Object.assign: assign would copy the getter's current value, not the getter.
     return Object.defineProperties(t, { src: { value: src }, stops: { get: () => src.stops } }) as typeof t & { src: FakeSource; stops: number };
   };
-  return { session, log, knobs, videos, paths, starts, reports, notes, catalog, audioStats, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status, gateRecords };
+  return { session, log, knobs, videos, paths, starts, reports, notes, catalog, audioStats, videoStats, painted, visible, renderError, rendition, bridge, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status, gateRecords };
 }
 type Rig = ReturnType<typeof rig>;
 
@@ -488,9 +505,13 @@ test("ports 5.3: the peers sample says whether the person's catalog offers video
   await tick();
   const sample = () => {
     r.intervals[0].fn();
-    return (r.peers.at(-1) as { label: string; codec?: string; frames: number; video?: boolean; audio?: number }[])[0];
+    return (r.peers.at(-1) as PeerSample[])[0];
   };
-  assert.deepEqual(sample(), { label: "alice", codec: undefined, frames: 3, video: undefined, audio: undefined }, "no catalog yet: nothing is claimed about video");
+  assert.deepEqual(
+    sample(),
+    { label: "alice", codec: undefined, frames: 3, video: undefined, audio: undefined, painted: undefined, visible: true, renderError: false, rendition: undefined, tracks: [], manifestWaiting: false },
+    "no catalog yet: nothing is claimed about video",
+  );
   r.catalog.set({});
   assert.equal(sample().video, false, "a catalog with no video: the person sends none (Firefox 161 on 2026-12-26)");
   r.catalog.set({ video: { renditions: { video: { codec: "avc1.42E01E" } } } });
@@ -502,6 +523,75 @@ test("ports 5.3: the peers sample says whether the person's catalog offers video
   r.audioStats.set({ bytesReceived: 4_096 });
   assert.equal(sample().audio, 4_096);
   await r.session.leave();
+});
+
+test("ports (review 2026-12-27, 1): the sample carries what was painted, apart from the input counter, and whether the tile is drawing at all", async () => {
+  const r = rig();
+  await joinedRig(r);
+  r.streams[0].push("present", "alice/opq/1");
+  await tick();
+  r.paths.find((p) => p.label === "alice")!.d.resolve("OPQ_ALICE");
+  await tick();
+  const sample = () => {
+    r.intervals[0].fn();
+    return (r.peers.at(-1) as PeerSample[])[0];
+  };
+  // The decoder accepts encoded frames and nothing is painted: the input counter grows, `painted` does not.
+  r.videoStats.set({ frameCount: 500 });
+  assert.deepEqual([sample().frames, sample().painted], [500, undefined]);
+  r.painted.set({ asMicros: () => 33_366 });
+  assert.equal(sample().painted, 33_366, "the media time of the picture the renderer painted last");
+  r.videoStats.set({ frameCount: 900 });
+  assert.deepEqual([sample().frames, sample().painted], [900, 33_366], "more input, the same picture");
+  r.painted.set({ asMicros: () => Number.NaN });
+  assert.equal(sample().painted, undefined);
+  // Offscreen or in a background tab; a renderer that stopped; the rendition the player chose.
+  assert.deepEqual([sample().visible, sample().renderError, sample().rendition], [true, false, undefined]);
+  r.visible.set(false);
+  r.renderError.set(new Error("context lost"));
+  r.rendition.set("screen");
+  assert.deepEqual([sample().visible, sample().renderError, sample().rendition], [false, true, "screen"]);
+  await r.session.leave();
+});
+
+test("ports (review 2026-12-27, 5; mjolnir-rurh.9.2.7): the bridge's own track state is read on the timer and after each report", async () => {
+  const r = rig();
+  await joinedRig(r);
+  r.streams[0].push("present", "alice/opq/1");
+  await tick();
+  r.paths.find((p) => p.label === "alice")!.d.resolve("OPQ_ALICE");
+  await tick();
+  r.paths.find((p) => p.label === "me" && p !== r.paths[0])!.d.resolve("OPQ_ME");
+  await tick();
+  const last = () => (r.peers.at(-1) as PeerSample[])[0];
+  // On the timer: a wait that ends with nothing to report changes the state silently.
+  r.bridge.tracks = [{ name: "video", phase: "starting", deliveredAt: undefined, startTimeouts: 0, failure: undefined }];
+  r.intervals[0].fn();
+  assert.deepEqual(last().tracks, r.bridge.tracks);
+  assert.equal(last().manifestWaiting, false);
+  // After a report: once the bridge has finished the step it reports from, never inside it.
+  const remote = r.reports.find((x) => x.kind === "decrypt" && x.local === "mirror")!;
+  const before = r.peers.length;
+  const reads = r.bridge.reads;
+  remote.fn({ kind: "track_failed", track: "video", error: "Refused:start", action: "resubscribe" });
+  // The bridge goes on after its report: here it closes the subscription and records the wait.
+  r.bridge.tracks = [{ name: "video", phase: "opening", deliveredAt: undefined, startTimeouts: 1, failure: { error: "Refused:start", action: "resubscribe", at: 7 } }];
+  r.bridge.manifestRetryAt = 99;
+  remote.fn({ kind: "track_refused", track: "video", reason: "reopen_rate" });
+  assert.deepEqual([r.peers.length, r.bridge.reads], [before, reads], "not read inside the report");
+  await tick();
+  assert.equal(r.peers.length, before + 1, "two reports in one turn, one sample");
+  assert.deepEqual(last().tracks, r.bridge.tracks);
+  assert.equal(last().manifestWaiting, true);
+  // The self reader has no player and takes no sample.
+  const self = r.reports.find((x) => x.kind === "decrypt" && x.local === "selfMirror")!;
+  self.fn({ kind: "track_failed", track: "audio", error: "Refused:start", action: "resubscribe" });
+  await tick();
+  assert.equal(r.peers.length, before + 1);
+  await r.session.leave();
+  remote.fn({ kind: "track_failed", track: "video", error: "Refused:start", action: "resubscribe" });
+  await tick();
+  assert.equal(r.peers.length, before + 1, "fenced after Leave");
 });
 
 test("ports 5.3: a remote reader's bridge reports are passed on as emitted; never the self reader's, and none after Leave", async () => {

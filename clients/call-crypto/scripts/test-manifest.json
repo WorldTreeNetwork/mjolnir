@@ -42,8 +42,8 @@
         "call/call.test.ts": 93,
         "call/session.test.ts": 58,
         "call/encode-probe.test.ts": 31,
-        "page/ports.test.ts": 22,
-        "page/peer-view.test.ts": 12,
+        "page/ports.test.ts": 24,
+        "page/peer-view.test.ts": 20,
         "page/copy.test.ts": 4,
         "page/encoder-gate.test.ts": 5
       }
@@ -79,8 +79,8 @@
         "call/call.test.ts": 93,
         "call/session.test.ts": 58,
         "call/encode-probe.test.ts": 31,
-        "page/ports.test.ts": 22,
-        "page/peer-view.test.ts": 12,
+        "page/ports.test.ts": 24,
+        "page/peer-view.test.ts": 20,
         "page/copy.test.ts": 4,
         "page/encoder-gate.test.ts": 5
       }

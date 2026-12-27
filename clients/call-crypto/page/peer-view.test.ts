@@ -2,48 +2,157 @@
 // What the page says about a remote person (mjolnir-rurh.5.3). Transport-free; node --test and bun.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PeerTracks, PeerVideo, RECONNECT_SHOWN_MS, SETTLE_MS, VIDEO_STALL_MS, WAITING_SHOWN_MS, note, noteLine, safeReason, safeTrack, trackKind } from "./peer-view.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  ACTIONS,
+  FAILURE_CODES,
+  PAINTS_TO_CONFIRM,
+  PeerTracks,
+  PeerVideo,
+  REASONS,
+  RECONNECT_SHOWN_MS,
+  REFUSED_CODES,
+  VIDEO_STALL_MS,
+  note,
+  noteLine,
+  safeReason,
+  safeTrack,
+  trackKind,
+  type TrackStateLike,
+  type TracksSample,
+  type VideoSample,
+} from "./peer-view.ts";
 
-// ---------- remote video ----------
+// ---------- remote video (review 2026-12-27, finding 1) ----------
+/** A tile on screen, offered video, with `painted` as the media time of the picture last painted. */
+const tile = (painted: number | undefined, over: Partial<VideoSample> = {}): VideoSample => ({ offered: true, painted, visible: true, error: false, rendition: "video", ...over });
+
 test("video: no catalog claims nothing; a catalog with no video is off, never playing", () => {
   const v = new PeerVideo();
-  assert.equal(v.update(0, undefined, 0), undefined);
-  assert.equal(v.update(500, false, 0), "peer_video_off", "the 2026-12-26 case: Firefox sent audio and no video");
-  assert.equal(v.update(60_000, false, 0), "peer_video_off");
+  assert.equal(v.update(0, tile(undefined, { offered: undefined })), undefined);
+  assert.equal(v.update(500, tile(undefined, { offered: false })), "peer_video_off", "the 2026-12-26 case: Firefox sent audio and no video");
+  assert.equal(v.update(60_000, tile(1_000, { offered: false })), "peer_video_off");
+  assert.equal(v.paints, 0);
 });
 
-test("video: offered is waiting until a picture is decoded, playing while pictures arrive, stalled after 3 s without one", () => {
+test("video (finding 1): playing is said only while new pictures are painted; input that grows with nothing painted is waiting", () => {
   const v = new PeerVideo();
-  assert.equal(v.update(0, true, 0), "peer_video_waiting");
-  assert.equal(v.update(5_000, true, 0), "peer_video_waiting", "never stalled before the first picture");
-  assert.equal(v.update(5_500, true, 12), "peer_video_playing");
-  assert.equal(v.update(5_500 + VIDEO_STALL_MS, true, 12), "peer_video_playing");
-  assert.equal(v.update(5_501 + VIDEO_STALL_MS, true, 12), "peer_video_stalled");
-  assert.equal(v.update(20_000, true, 13), "peer_video_playing", "one new picture recovers");
+  // The decoder accepts frames (the old counter grew) and the renderer paints nothing.
+  for (let now = 0; now <= 60_000; now += 500) assert.equal(v.update(now, tile(undefined)), "peer_video_waiting", `at ${now}`);
+  assert.equal(v.paints, 0);
+  // One picture left on the canvas, never replaced: still not playing.
+  const still = new PeerVideo();
+  for (let now = 0; now <= 60_000; now += 500) assert.equal(still.update(now, tile(33_000)), "peer_video_waiting", `at ${now}`);
+  assert.equal(still.paints, 0, "the picture already there when watching began is not a new one");
 });
 
-test("video: a camera turned off and on again waits for a new picture; old pictures do not count", () => {
+test("video: waiting until a new picture is painted, playing while they come, stalled after 3 s without one", () => {
   const v = new PeerVideo();
-  v.update(0, true, 40);
-  assert.equal(v.update(500, false, 40), "peer_video_off");
-  assert.equal(v.update(1_000, true, 40), "peer_video_waiting");
-  assert.equal(v.update(1_500, true, 41), "peer_video_playing");
-  // Pictures already decoded when the first catalog is read count as playing.
-  assert.equal(new PeerVideo().update(0, true, 7), "peer_video_playing");
+  assert.equal(v.update(0, tile(undefined)), "peer_video_waiting");
+  assert.equal(v.update(5_000, tile(undefined)), "peer_video_waiting", "never stalled before the first picture");
+  assert.equal(v.update(5_500, tile(40_000)), "peer_video_playing");
+  assert.equal(v.update(5_500 + VIDEO_STALL_MS, tile(40_000)), "peer_video_playing");
+  assert.equal(v.update(5_501 + VIDEO_STALL_MS, tile(40_000)), "peer_video_stalled");
+  assert.equal(v.update(20_000, tile(73_000)), "peer_video_playing", "one new picture recovers");
+  // A sender that started over has smaller media times: still a newly painted picture.
+  assert.equal(v.update(20_500, tile(0)), "peer_video_playing");
+  assert.equal(v.paints, 3);
+  // The renderer dropping its picture is not a picture.
+  assert.equal(v.update(21_000, tile(undefined)), "peer_video_playing");
+  assert.equal(v.paints, 3);
 });
 
-// ---------- bridge reports ----------
-test("note: only the bridge's own error forms pass; an Error message, a URL or an odd track name never does", () => {
-  assert.equal(safeReason("Refused:start"), "Refused:start");
-  assert.equal(safeReason("Failure:replay"), "Failure:replay");
-  assert.equal(safeReason("exhausted"), "exhausted");
-  for (const bad of ["WebTransport https://relay.example:443/?jwt=SENTINEL failed", "Refused:start extra", "Refused:", "a b", "", undefined, 7, "x".repeat(41)]) {
-    assert.equal(safeReason(bad), "other", String(bad));
-  }
+test("video (finding 1): a tile that is not on screen is paused, never stalled; what was painted before does not count afterwards", () => {
+  const v = new PeerVideo();
+  v.update(0, tile(1_000));
+  assert.equal(v.update(500, tile(2_000)), "peer_video_playing");
+  // Scrolled out of view, or the tab in the background: the player downloads nothing.
+  for (let now = 1_000; now <= 60_000; now += 500) assert.equal(v.update(now, tile(2_000, { visible: false })), "peer_video_paused", `at ${now}`);
+  // Back on screen with the old picture still on the canvas: waiting, not playing and not stalled.
+  assert.equal(v.update(60_500, tile(2_000)), "peer_video_waiting");
+  assert.equal(v.update(61_000, tile(2_000)), "peer_video_waiting");
+  assert.equal(v.update(70_000, tile(2_000)), "peer_video_waiting", "nothing was painted since it came back: there is nothing to have stalled");
+  assert.equal(v.update(70_500, tile(3_000)), "peer_video_playing");
+  assert.equal(v.paints, 2);
+});
+
+test("video (finding 1): a camera turned off and on again waits for a new picture; the old one and its time do not count", () => {
+  const v = new PeerVideo();
+  v.update(0, tile(1_000));
+  assert.equal(v.update(500, tile(40_000)), "peer_video_playing");
+  assert.equal(v.update(1_000, tile(40_000, { offered: false })), "peer_video_off");
+  // Offered again, the renderer still holding the last picture of the old offer.
+  assert.equal(v.update(1_500, tile(40_000)), "peer_video_waiting");
+  assert.equal(v.update(2_000, tile(40_000)), "peer_video_waiting", "not playing on the strength of what was painted before");
+  assert.equal(v.update(2_500, tile(41_000)), "peer_video_playing");
+  // The catalog going away drops what was seen as well.
+  assert.equal(v.update(3_000, tile(41_000, { offered: undefined })), undefined);
+  assert.equal(v.update(3_500, tile(41_000)), "peer_video_waiting");
+});
+
+test("video (finding 1): another rendition on the tile is a replacement; a renderer that stopped drawing is said so", () => {
+  const v = new PeerVideo();
+  v.update(0, tile(1_000));
+  assert.equal(v.update(500, tile(2_000)), "peer_video_playing");
+  // The player switched from the camera to the screen share: the first sample of it is only a start.
+  assert.equal(v.update(1_000, tile(9_000, { rendition: "screen" })), "peer_video_waiting");
+  assert.equal(v.update(1_500, tile(9_500, { rendition: "screen" })), "peer_video_playing");
+  assert.equal(v.update(2_000, tile(9_900, { rendition: "screen", error: true })), "peer_video_error");
+  assert.equal(v.update(2_500, tile(9_900, { rendition: "screen" })), "peer_video_waiting");
+  assert.equal(v.paints, 2, "the count of new pictures never goes back");
+});
+
+// ---------- bridge reports (finding 7) ----------
+test("note (finding 7): only typed error codes and known reason words pass; any other text, a single word included, is other", () => {
+  for (const ok of ["Refused:start", "Refused:fail_closed", "Failure:authentication", "Failure:exhausted", "exhausted", "retry_wait", "reopen_rate", "track_limit", "none"]) assert.equal(safeReason(ok), ok);
+  const bad = [
+    "SENTINEL", // a bare word, as an Error message can be
+    "secret",
+    "timeout",
+    "closed", // a refusal code without its class is not a reason word
+    "Failure:replay", // a code the class does not have
+    "Refused:SENTINEL",
+    "Failure:SENTINEL",
+    "Other:start",
+    "WebTransport https://relay.example:443/?jwt=SENTINEL failed",
+    "https://h/?jwt=SENTINEL",
+    "Refused:start extra",
+    "Refused:",
+    "a b",
+    "",
+    undefined,
+    7,
+    "x".repeat(41),
+  ];
+  for (const b of bad) assert.equal(safeReason(b), "other", String(b));
   assert.equal(safeTrack("video/hd"), "video/hd");
   assert.equal(safeTrack(undefined), "");
-  for (const bad of ["a b", "x\ny", "<b>", "é", "t".repeat(65), 5]) assert.equal(safeTrack(bad), "unnamed", String(bad));
+  for (const b of ["a b", "x\ny", "<b>", "é", "t".repeat(65), 5]) assert.equal(safeTrack(b), "unnamed", String(b));
   assert.deepEqual(["audio", "audio/data", "video", "video/hd", "screen", "catalog.json", ""].map(trackKind), ["audio", "audio", "video", "video", "screen", "stream", "stream"]);
+});
+
+test("note (finding 7): the lists hold every code and reason the reader's own sources can report", () => {
+  // Run from clients/call-crypto (scripts/test.sh) or from this directory.
+  const here = existsSync("page/peer-view.ts") ? "page" : ".";
+  const read = (rel: string) => readFileSync(join(here, rel), "utf8");
+  // owned-reader.ts `RefusalCode`.
+  const refusal = /export type RefusalCode = ([^;]+);/.exec(read("../owned-reader.ts"));
+  assert.ok(refusal);
+  assert.deepEqual([...refusal[1]!.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]).sort(), [...REFUSED_CODES].sort());
+  // Every `reason: "word"` literal of the reader, the manifest and the bridge; `"reason" in r` is not one.
+  let found = 0;
+  for (const rel of ["../bridge.ts", "../reader-policy.ts", "../manifest.ts"]) {
+    for (const m of read(rel).matchAll(/reason: "([a-z_]+)"(?! in )/g)) {
+      assert.ok(REASONS.includes(m[1]!), `${rel} reports reason "${m[1]}", which the page would log as other`);
+      found++;
+    }
+  }
+  assert.ok(found >= 10, `read ${found} reasons`);
+  for (const m of read("../manifest.ts").matchAll(/return "([a-z_]+)";/g)) assert.ok(REASONS.includes(m[1]!), `manifest.ts refuses with "${m[1]}"`);
+  // What the reader does next: reader-policy.ts decision kinds.
+  for (const m of read("../reader-policy.ts").matchAll(/kind: "([a-z_]+)"/g)) assert.ok(ACTIONS.includes(m[1]!), `reader-policy.ts decides "${m[1]}"`);
+  assert.deepEqual([...FAILURE_CODES].sort(), ["authentication", "exhausted", "identity", "invalid_secret", "oversize", "reuse"], "@moq/e2ee Failure codes at the pin");
 });
 
 test("note: reports the page shows or logs are kept, checked; every other report is dropped", () => {
@@ -51,123 +160,241 @@ test("note: reports the page shows or logs are kept, checked; every other report
   assert.deepEqual(note({ kind: "track_refused", track: "audio", reason: "exhausted" }), { event: "track_refused", track: "audio", kind: "audio", reason: "exhausted", action: "none" });
   assert.deepEqual(note({ kind: "track_failed", track: "audio", error: "socket closed: https://h/?jwt=SENTINEL", action: "unavailable_retryable" })!.reason, "other");
   assert.equal(note({ kind: "probe_timeout" })!.track, "");
+  assert.equal(note({ kind: "track_refreshed", track: "video" })!.event, "track_refreshed");
+  assert.equal("epoch" in note({ kind: "accepted", epoch: "0198-secret-looking" })!, false, "the epoch is not kept");
   for (const kind of ["frame_refused", "group_ended", "track_parked", "refreshed", "metadata_difference", "anything"]) assert.equal(note({ kind, track: "video" }), undefined, kind);
 });
 
-test("console line: names the person, the event, the track, the reason and what happens next; nothing else", () => {
+test("console line (finding 7): names the person, the event, the track, the reason and what happens next; nothing else", () => {
   const n = note({ kind: "track_failed", track: "video", error: "Refused:start", action: "resubscribe" })!;
   assert.equal(noteLine("guest-Ab12", n), "call: remote guest-Ab12 track_failed track=video reason=Refused:start next=resubscribe");
   assert.equal(noteLine("guest-Ab12", note({ kind: "probe_timeout" })!), "call: remote guest-Ab12 probe_timeout reason=none");
+  assert.equal(noteLine("guest-Ab12", note({ kind: "track_refreshed", track: "video" })!), "call: remote guest-Ab12 track_refreshed track=video reason=none");
   assert.equal(noteLine("a b\n", n), "call: remote unnamed track_failed track=video reason=Refused:start next=resubscribe");
   const leak = noteLine("g", note({ kind: "track_failed", track: "t?jwt=SENTINEL", error: "https://h/?jwt=SENTINEL", action: "x y" })!)!;
   assert.ok(!/SENTINEL|https|jwt/.test(leak), leak);
+  // The review's case: a message that is one short word, in each free-text field.
+  const word = noteLine("g", note({ kind: "track_failed", track: "video", error: "SENTINEL", action: "SENTINEL" })!)!;
+  assert.equal(word, "call: remote g track_failed track=video reason=other next=other");
+  assert.equal(noteLine("g", note({ kind: "track_refused", track: "video", reason: "SENTINEL" })!), "call: remote g track_refused track=video reason=other");
   assert.equal(noteLine("g", note({ kind: "track_reopened", track: "video" })!), undefined, "a track coming back is not a warning");
   assert.equal(noteLine("g", note({ kind: "accepted" })!), undefined);
 });
 
-// ---------- per-person track trouble ----------
-const failed = (track: string, action = "resubscribe") => note({ kind: "track_failed", track, error: "Refused:start", action })!;
+// ---------- per-person track trouble (finding 5) ----------
+/** One track as the bridge states it. Times are the bridge's clock. */
+const st = (name: string, phase: string, over: Partial<TrackStateLike> & { failedAt?: number } = {}): TrackStateLike => {
+  const { failedAt, ...rest } = over;
+  return { name, phase, deliveredAt: undefined, startTimeouts: 0, failure: failedAt === undefined ? undefined : { error: "Refused:start", action: "resubscribe", at: failedAt }, ...rest };
+};
+const of = (tracks: TrackStateLike[] | undefined, over: Partial<TracksSample> = {}): TracksSample => ({ tracks, manifestWaiting: false, selected: "video", visible: true, paints: 0, ...over });
 const codes = (t: PeerTracks, now: number) => t.current(now).map((x) => `${x.kind}:${x.code}`);
+const refused = (track: string, reason: string) => note({ kind: "track_refused", track, reason })!;
 
-test("tracks: a replaced subscription is reconnecting for 10 s; with nothing arriving it becomes silent and is never dropped", () => {
+test("tracks: a stream with no failure has nothing to say in any phase; a muted microphone is not trouble", () => {
   const t = new PeerTracks();
-  assert.deepEqual(t.current(0), []);
-  t.report(1_000, failed("video"));
-  assert.deepEqual(t.current(1_000), [{ kind: "video", code: "peer_track_reconnecting", reason: "Refused:start" }]);
-  t.report(9_000, failed("video"));
-  assert.deepEqual(codes(t, 9_000 + RECONNECT_SHOWN_MS), ["video:peer_track_reconnecting"], "a repeat failure restarts the time");
-  assert.deepEqual(codes(t, 9_001 + RECONNECT_SHOWN_MS), ["video:peer_track_silent"]);
-  // mjolnir-a8tt: a retry may never happen. With no pictures counted, a day later it still says so.
-  for (let now = 20_000; now < 86_400_000; now += 3_600_000) t.media(now, "video", 500);
-  assert.deepEqual(codes(t, 86_400_000), ["video:peer_track_silent"]);
+  t.sample(0, of([st("audio", "idle"), st("video", "reading", { deliveredAt: 5 }), st("screen", "starting"), st("catalog.json", "opening"), st("old", "parked")]));
+  assert.deepEqual(codes(t, 0), []);
+  assert.deepEqual(codes(t, 3_600_000), []);
+  t.sample(0, of(undefined));
+  t.sample(0, of([]));
+  assert.deepEqual(codes(t, 0), []);
 });
 
-test("tracks: trouble ends when media of that kind is counted after the failure, not by media from before it", () => {
+test("tracks (finding 5): a failed track is reconnecting, then unconfirmed; it is never dropped because time passed", () => {
   const t = new PeerTracks();
-  t.report(10_000, failed("video"));
-  t.report(10_000, failed("audio"));
-  // Pictures still leaving the player's buffer just after the failure prove nothing.
-  t.media(10_500, "video", 101);
-  t.media(11_000, "video", 104);
-  t.media(10_000 + SETTLE_MS - 1, "video", 110);
-  assert.deepEqual(codes(t, 12_000), ["audio:peer_track_reconnecting", "video:peer_track_reconnecting"]);
-  // The first sample after the settle time is only the starting count.
-  t.media(10_000 + SETTLE_MS, "video", 110);
-  t.media(12_500, "video", 110);
-  assert.deepEqual(codes(t, 12_500), ["audio:peer_track_reconnecting", "video:peer_track_reconnecting"]);
-  t.media(13_000, "video", 111);
-  assert.deepEqual(codes(t, 13_000), ["audio:peer_track_reconnecting"], "video came back; audio is judged by its own count");
-  // A counter that starts again from zero (a new player) is a new starting count, not a recovery.
-  t.media(13_000, "audio", 9_000);
-  t.media(13_500, "audio", 0);
-  assert.deepEqual(codes(t, 13_500), ["audio:peer_track_reconnecting"]);
-  t.media(14_000, "audio", 320);
-  assert.deepEqual(codes(t, 14_000), []);
-  // A later failure needs later media.
-  t.report(20_000, failed("audio"));
-  t.media(20_100, "audio", 640);
-  assert.deepEqual(codes(t, 20_100), ["audio:peer_track_reconnecting"]);
+  const failed = [st("audio", "reading", { failedAt: 100, deliveredAt: 90 })];
+  t.sample(1_000, of(failed));
+  assert.deepEqual(t.current(1_000), [{ kind: "audio", code: "peer_track_reconnecting", reason: "Refused:start" }]);
+  assert.deepEqual(codes(t, 1_000 + RECONNECT_SHOWN_MS), ["audio:peer_track_reconnecting"]);
+  // Subscribed again and silent: muted, or not recovered. The page cannot tell and says so.
+  assert.deepEqual(codes(t, 1_001 + RECONNECT_SHOWN_MS), ["audio:peer_track_unconfirmed"]);
+  for (const now of [60_000, 3_600_000]) {
+    t.sample(now, of(failed));
+    assert.deepEqual(codes(t, now), ["audio:peer_track_unconfirmed"], `at ${now}`);
+  }
+  // Idle after a failure (subscribed, nothing sent) is the same.
+  const idle = new PeerTracks();
+  idle.sample(0, of([st("audio", "idle", { failedAt: 100 })]));
+  assert.deepEqual(codes(idle, RECONNECT_SHOWN_MS + 1), ["audio:peer_track_unconfirmed"]);
 });
 
-test("tracks: held for a retry is waiting, then silent; refused or exhausted is failed; a reopened track is only reconnecting again", () => {
+test("tracks (finding 5): trouble ends when the bridge delivered a frame of that same track after its failure, and on nothing else", () => {
   const t = new PeerTracks();
-  t.report(0, failed("audio", "unavailable_retryable"));
-  assert.deepEqual(t.current(RECONNECT_SHOWN_MS + 1), [{ kind: "audio", code: "peer_track_waiting", reason: "Refused:start" }]);
-  assert.deepEqual(codes(t, WAITING_SHOWN_MS + 1), ["audio:peer_track_silent"]);
-  t.report(0, note({ kind: "track_refused", track: "audio", reason: "retry_wait" })!);
-  assert.deepEqual(codes(t, 1), ["audio:peer_track_waiting"], "a refusal that schedules a retry is not final");
-  t.report(0, note({ kind: "track_refused", track: "video", reason: "exhausted" })!);
-  t.report(0, note({ kind: "track_exhausted", track: "audio" })!);
-  assert.deepEqual(t.current(3_600_000), [
-    { kind: "audio", code: "peer_track_failed", reason: "exhausted" },
-    { kind: "video", code: "peer_track_failed", reason: "exhausted" },
-  ]);
-  t.report(3_600_001, note({ kind: "track_reopened", track: "video" })!);
-  assert.deepEqual(codes(t, 3_600_001), ["audio:peer_track_failed", "video:peer_track_reconnecting"]);
-  assert.deepEqual(codes(t, 3_600_002 + RECONNECT_SHOWN_MS), ["audio:peer_track_failed", "video:peer_track_silent"]);
-  // A track that was never in trouble and is reopened (camera off, then on) shows nothing.
-  t.report(3_700_000, note({ kind: "track_reopened", track: "screen" })!);
-  assert.equal(codes(t, 3_700_000).includes("screen:peer_track_reconnecting"), false);
-});
-
-test("tracks: the same stream accepted again ends nothing (mjolnir-a8tt); a stream with another epoch starts over", () => {
-  const t = new PeerTracks();
-  t.report(0, note({ kind: "accepted", epoch: "E1" })!);
-  t.report(1_000, note({ kind: "track_exhausted", track: "video" })!);
-  t.report(1_000, failed("audio", "unavailable_retryable"));
-  t.report(5_000, note({ kind: "accepted", epoch: "E1" })!);
-  assert.deepEqual(codes(t, 5_000), ["audio:peer_track_reconnecting", "video:peer_track_reconnecting"]);
-  assert.deepEqual(codes(t, 5_001 + RECONNECT_SHOWN_MS), ["audio:peer_track_silent", "video:peer_track_silent"], "the retry that never ran stays visible");
-  t.media(8_000, "audio", 10);
-  t.media(8_500, "audio", 20);
-  assert.deepEqual(codes(t, 5_001 + RECONNECT_SHOWN_MS), ["video:peer_track_silent"]);
-  t.report(60_000, note({ kind: "accepted", epoch: "E2" })!);
+  t.sample(0, of([st("audio", "reading", { failedAt: 100, deliveredAt: 90 })]));
+  // A frame at the very clock of the failure is not after it.
+  t.sample(500, of([st("audio", "reading", { failedAt: 100, deliveredAt: 100 })]));
+  assert.deepEqual(codes(t, 500), ["audio:peer_track_reconnecting"]);
+  // A track reopened, or the same stream accepted again, is not evidence (mjolnir-a8tt).
+  t.report(600, note({ kind: "track_reopened", track: "audio" })!);
+  t.report(600, note({ kind: "accepted", epoch: "e1" })!);
+  t.sample(700, of([st("audio", "reading", { failedAt: 100, deliveredAt: 100 })]));
+  assert.deepEqual(codes(t, 700), ["audio:peer_track_reconnecting"]);
+  t.sample(1_000, of([st("audio", "reading", { failedAt: 100, deliveredAt: 101 })]));
+  assert.deepEqual(codes(t, 1_000), []);
+  // Recovered stays recovered while the failure on record is the same one.
+  t.sample(1_500, of([st("audio", "idle", { failedAt: 100, deliveredAt: 101 })]));
   assert.deepEqual(codes(t, 60_000), []);
-  // An accepted report with no epoch cannot be the same stream.
-  t.report(61_000, failed("video"));
-  t.report(62_000, note({ kind: "accepted" })!);
-  assert.deepEqual(codes(t, 62_000), []);
+  // A new failure of the same track is new trouble.
+  t.sample(2_000, of([st("audio", "reading", { failedAt: 900, deliveredAt: 101 })]));
+  assert.deepEqual(codes(t, 2_000), ["audio:peer_track_reconnecting"]);
 });
 
-test("tracks: a manifest ends trouble for tracks it no longer lists and for the manifest track; a catalog without video ends video trouble", () => {
+test("tracks (finding 5): the rendition on the tile clears only through pictures painted after its frames came back", () => {
   const t = new PeerTracks();
-  t.report(0, note({ kind: "track_exhausted", track: "screen" })!);
-  t.report(0, note({ kind: "track_exhausted", track: "video" })!);
-  t.report(0, note({ kind: "track_refused", track: "bridge.tracks", reason: "ended" })!);
-  assert.deepEqual(codes(t, 0), ["video:peer_track_failed", "screen:peer_track_failed", "stream:peer_track_failed"]);
-  t.report(1, note({ kind: "manifest_applied", names: ["audio", "video", "catalog.json"] })!);
-  assert.deepEqual(codes(t, 1), ["video:peer_track_failed"], "still listed, still failed");
-  t.withdrawn("video");
-  assert.deepEqual(codes(t, 1), []);
-  assert.deepEqual(note({ kind: "manifest_applied", names: ["audio", "a b", 7 as unknown as string] })!.names, ["audio", "unnamed", "unnamed"]);
-  assert.deepEqual(note({ kind: "manifest_applied" })!.names, []);
+  const back = [st("video", "reading", { failedAt: 100, deliveredAt: 200 })];
+  t.sample(0, of([st("video", "starting", { failedAt: 100 })], { paints: 40 }));
+  assert.deepEqual(codes(t, 0), ["video:peer_track_reconnecting"]);
+  // Frames are delivered again; the tile has painted nothing new.
+  t.sample(500, of(back, { paints: 40 }));
+  t.sample(1_000, of(back, { paints: 40 }));
+  assert.deepEqual(codes(t, 1_000), ["video:peer_track_reconnecting"], "delivery alone does not clear the picture the person is looking at");
+  assert.deepEqual(codes(t, 1_000 + RECONNECT_SHOWN_MS), ["video:peer_track_unconfirmed"], "a decoder that gives no picture never clears it");
+  t.sample(1_500, of(back, { paints: 40 + PAINTS_TO_CONFIRM - 1 }));
+  assert.deepEqual(codes(t, 1_500), ["video:peer_track_reconnecting"]);
+  t.sample(2_000, of(back, { paints: 40 + PAINTS_TO_CONFIRM }));
+  assert.deepEqual(codes(t, 2_000), []);
+  // Pictures painted before the frames came back are not counted: they were in hand already.
+  const early = new PeerTracks();
+  early.sample(0, of([st("video", "reading", { failedAt: 100, deliveredAt: 50 })], { paints: 10 }));
+  early.sample(500, of([st("video", "reading", { failedAt: 100, deliveredAt: 50 })], { paints: 30 }));
+  assert.deepEqual(codes(early, 500), ["video:peer_track_reconnecting"]);
+  early.sample(1_000, of(back, { paints: 30 }));
+  assert.deepEqual(codes(early, 1_000), ["video:peer_track_reconnecting"]);
+  early.sample(1_500, of(back, { paints: 30 + PAINTS_TO_CONFIRM }));
+  assert.deepEqual(codes(early, 1_500), []);
+  // A tile that is not on screen paints nothing: there the bridge's delivery is the evidence.
+  const hidden = new PeerTracks();
+  hidden.sample(0, of(back, { visible: false, paints: 0 }));
+  assert.deepEqual(codes(hidden, 0), []);
+  // Once recovered, the same failure is not examined again when the tile comes back on screen.
+  hidden.sample(500, of(back, { visible: true, paints: 0 }));
+  assert.deepEqual(codes(hidden, 500), []);
 });
 
-test("tracks: one line per kind, the worst of its tracks; stream-level probe reports change nothing shown", () => {
+test("tracks (finding 5): camera, screen share, audio and the catalog each recover on their own evidence", () => {
   const t = new PeerTracks();
-  t.report(0, failed("video/hd"));
-  t.report(0, note({ kind: "track_refused", track: "video/sd", reason: "reopen_rate" })!);
-  t.report(0, note({ kind: "probe_timeout" })!);
-  t.report(0, note({ kind: "manifest_refused", reason: "stale" })!);
-  assert.deepEqual(t.current(0), [{ kind: "video", code: "peer_track_failed", reason: "reopen_rate" }]);
+  const all = (camera: number, screen: number, audio: number, catalog: number) => [
+    st("video", "reading", { failedAt: 100, deliveredAt: camera }),
+    st("screen", "reading", { failedAt: 100, deliveredAt: screen }),
+    st("audio", "reading", { failedAt: 100, deliveredAt: audio }),
+    st("catalog.json", "reading", { failedAt: 100, deliveredAt: catalog }),
+  ];
+  // The screen share is on the tile and plays; the camera, audio and catalog have delivered nothing.
+  t.sample(0, of(all(50, 200, 50, 50), { selected: "screen", paints: 0 }));
+  t.sample(500, of(all(50, 200, 50, 50), { selected: "screen", paints: PAINTS_TO_CONFIRM }));
+  assert.deepEqual(codes(t, 500), ["audio:peer_track_reconnecting", "video:peer_track_reconnecting", "stream:peer_track_reconnecting"], "pictures of the screen share clear the screen share only");
+  // A new catalog delivered after the catalog's own failure clears the catalog.
+  t.sample(1_000, of(all(50, 200, 50, 300), { selected: "screen", paints: 9 }));
+  assert.deepEqual(codes(t, 1_000), ["audio:peer_track_reconnecting", "video:peer_track_reconnecting"]);
+  // The camera is not on the tile: its own delivered frames are its evidence.
+  t.sample(1_500, of(all(300, 200, 50, 300), { selected: "screen", paints: 9 }));
+  assert.deepEqual(codes(t, 1_500), ["audio:peer_track_reconnecting"]);
+  // A muted microphone never delivers: unconfirmed, beside video that plays.
+  assert.deepEqual(t.current(1_501 + RECONNECT_SHOWN_MS), [{ kind: "audio", code: "peer_track_unconfirmed", reason: "Refused:start" }]);
+  t.sample(20_000, of(all(300, 200, 400, 300), { selected: "screen", paints: 9 }));
+  assert.deepEqual(codes(t, 20_000), []);
+});
+
+test("tracks: each phase of the bridge's state reads as what the reader is doing", () => {
+  const one = (track: TrackStateLike, report?: ReturnType<typeof refused>) => {
+    const t = new PeerTracks();
+    if (report) t.report(0, report);
+    t.sample(0, of([track]));
+    return codes(t, 0);
+  };
+  assert.deepEqual(one(st("video", "ended", { failedAt: 1 })), ["video:peer_track_failed"]);
+  assert.deepEqual(one(st("video", "ended")), ["video:peer_track_failed"], "a spent key needs no failure on record");
+  assert.deepEqual(one(st("video", "retrying", { failedAt: 1 })), ["video:peer_track_waiting"]);
+  assert.deepEqual(one(st("video", "retrying")), ["video:peer_track_waiting"], "a retry owed from an earlier instance of the stream");
+  assert.deepEqual(one(st("video", "opening", { failedAt: 1 })), ["video:peer_track_reconnecting"]);
+  assert.deepEqual(one(st("video", "starting", { failedAt: 1 })), ["video:peer_track_reconnecting"]);
+  assert.deepEqual(one(st("video", "starting", { failedAt: 1, startTimeouts: 2 })), ["video:peer_track_waiting"], "it timed out starting twice in a row: the reader now waits longer each time");
+  assert.deepEqual(one(st("video", "opening", { failedAt: 1 }), refused("video", "reopen_rate")), ["video:peer_track_failed"]);
+  assert.deepEqual(one(st("video", "opening", { failedAt: 1 }), refused("video", "retry_wait")), ["video:peer_track_waiting"]);
+  assert.deepEqual(one(st("video", "parked", { failedAt: 1 })), [], "the person no longer lists it");
+  assert.deepEqual(one(st("video", "parked"), refused("video", "reopen_rate")), ["video:peer_track_failed"], "listed again and the reopen was refused");
+  assert.deepEqual(one(st("video", "some_new_phase", { failedAt: 1 })), [], "a phase this page does not know claims nothing");
+  // Starting never turns unconfirmed with time: the bridge states that it has not started.
+  const t = new PeerTracks();
+  t.sample(0, of([st("video", "starting", { failedAt: 1 })]));
+  t.sample(60_000, of([st("video", "starting", { failedAt: 1 })]));
+  assert.deepEqual(codes(t, 60_000), ["video:peer_track_reconnecting"]);
+});
+
+test("tracks: a refusal lasts until the track is seen subscribed, a manifest drops it, or a stream is accepted", () => {
+  const t = new PeerTracks();
+  // The reader refused to admit a listed name: it has no state at all, only the report.
+  t.report(0, refused("screen", "track_limit"));
+  t.sample(0, of([st("video", "reading")]));
+  assert.deepEqual(t.current(0), [{ kind: "screen", code: "peer_track_failed", reason: "track_limit" }]);
+  t.sample(3_600_000, of([st("video", "reading")]));
+  assert.deepEqual(codes(t, 3_600_000), ["screen:peer_track_failed"]);
+  t.report(0, note({ kind: "manifest_applied", names: ["video", "screen"] })!);
+  t.sample(0, of([st("video", "reading")]));
+  assert.deepEqual(codes(t, 0), ["screen:peer_track_failed"], "still listed");
+  t.report(0, note({ kind: "manifest_applied", names: ["video"] })!);
+  t.sample(0, of([st("video", "reading")]));
+  assert.deepEqual(codes(t, 0), []);
+  // Seen subscribed.
+  t.report(0, refused("video", "reopen_rate"));
+  t.sample(0, of([st("video", "opening")]));
+  assert.deepEqual(codes(t, 0), ["video:peer_track_failed"]);
+  t.sample(500, of([st("video", "idle")]));
+  t.sample(1_000, of([st("video", "opening")]));
+  assert.deepEqual(codes(t, 1_000), [], "the old refusal does not come back");
+  // A stream accepted: every refusal that still holds is reported again by the reader.
+  t.report(0, refused("screen", "track_limit"));
+  t.report(0, note({ kind: "accepted", epoch: "e2" })!);
+  t.sample(0, of([st("video", "reading")]));
+  assert.deepEqual(codes(t, 0), []);
+  // A refusal with a name the page will not show is not kept under a made-up name.
+  t.report(0, refused("a b", "track_limit"));
+  t.sample(0, of([]));
+  assert.deepEqual(codes(t, 0), []);
+});
+
+test("tracks: the list of tracks itself waiting or refused is trouble of the stream", () => {
+  const t = new PeerTracks();
+  t.sample(0, of([], { manifestWaiting: true }));
+  assert.deepEqual(t.current(0), [{ kind: "stream", code: "peer_track_waiting", reason: "retry_wait" }]);
+  t.report(0, refused("bridge.tracks", "retry_wait"));
+  t.sample(500, of([], { manifestWaiting: false }));
+  assert.deepEqual(codes(t, 500), [], "the retry was taken up");
+  t.report(600, refused("bridge.tracks", "unavailable_retryable"));
+  t.sample(1_000, of([]));
+  assert.deepEqual(codes(t, 1_000), ["stream:peer_track_failed"]);
+  t.report(1_100, note({ kind: "manifest_applied", names: [] })!);
+  assert.deepEqual(codes(t, 1_100), []);
+});
+
+test("tracks: a track that fails again and again does not start over as reconnecting each time; a new stream starts over", () => {
+  const t = new PeerTracks();
+  t.sample(0, of([st("audio", "reading", { failedAt: 100 })]));
+  t.sample(8_000, of([st("audio", "reading", { failedAt: 7_000 })]));
+  assert.deepEqual(codes(t, 8_000), ["audio:peer_track_reconnecting"]);
+  assert.deepEqual(codes(t, RECONNECT_SHOWN_MS + 1), ["audio:peer_track_unconfirmed"], "10 s from the first failure of the run");
+  t.sample(16_000, of([st("audio", "reading", { failedAt: 15_000 })]));
+  assert.deepEqual(codes(t, 16_000), ["audio:peer_track_unconfirmed"]);
+  // Recovered in between: the next failure is a new run.
+  t.sample(17_000, of([st("audio", "reading", { failedAt: 15_000, deliveredAt: 15_500 })]));
+  t.sample(30_000, of([st("audio", "reading", { failedAt: 29_000, deliveredAt: 15_500 })]));
+  assert.deepEqual(codes(t, 30_000), ["audio:peer_track_reconnecting"]);
+  // A new stream has no failures on record.
+  t.sample(31_000, of([st("audio", "reading")]));
+  assert.deepEqual(codes(t, 31_000), []);
+  // The reader gone (no state): nothing is claimed about tracks.
+  t.sample(32_000, of([st("audio", "reading", { failedAt: 31_500 })]));
+  t.sample(32_500, of([]));
+  assert.deepEqual(codes(t, 32_500), []);
+});
+
+test("tracks: one line per kind, the worst of its tracks; names the page will not show are skipped; probe reports change nothing shown", () => {
+  const t = new PeerTracks();
+  t.sample(0, of([st("video", "starting", { failedAt: 1 }), st("video/hd", "ended"), st("audio", "retrying"), st("a b", "ended"), st("video", "ended")]));
+  assert.deepEqual(codes(t, 0), ["audio:peer_track_waiting", "video:peer_track_failed"]);
+  const quiet = new PeerTracks();
+  for (const kind of ["probe_failed", "probe_timeout", "probe_refused", "manifest_refused", "track_failed", "track_refreshed"]) quiet.report(0, note({ kind, track: kind.startsWith("track") ? "video" : undefined, error: "Refused:start", action: "resubscribe" })!);
+  quiet.sample(0, of([st("video", "reading")]));
+  assert.deepEqual(codes(quiet, 0), [], "what is shown comes from the bridge's state; a report alone starts nothing");
 });

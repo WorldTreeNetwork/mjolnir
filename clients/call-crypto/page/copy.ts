@@ -64,8 +64,8 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   video_permission_denied: "Camera permission was denied.",
   video_no_device: "No camera found.",
   video_codec_unsupported: "Your video cannot be sent from this browser: it could not encode H.264 video, which this call requires.",
-  video_encoder_error: "The video encoder failed.",
-  video_unavailable: "Video is not available right now.",
+  video_encoder_error: "Your video is not being sent: this browser's video encoder reported an error.",
+  video_unavailable: "Your video is not being sent right now.",
   // Audio.
   audio_idle: "Microphone off.",
   audio_live: "Microphone live.",
@@ -92,16 +92,21 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   refresh_key_check_failed: "This browser could not check that invite's call key. Nothing was changed.",
   audio_receive_ok: "",
   audio_receive_api_missing: "This browser cannot play call audio here; video still works.",
-  // A remote person's video, from their catalog and the pictures decoded here.
+  // A remote person's video, from their catalog and the pictures painted on their tile here.
   peer_video_off: "No video from this person: their camera is off, or their browser could not send it.",
   peer_video_waiting: "Waiting for this person's video…",
+  // Said only while new pictures are being painted on the tile.
   peer_video_playing: "Video playing.",
-  peer_video_stalled: "This person's video is not arriving right now.",
-  // A remote person's tracks, from the reader's reports. %s is the kind of track (KIND_TEXT).
+  peer_video_stalled: "No new picture from this person for a few seconds.",
+  // The tile is scrolled out of view or the tab is in the background: nothing is downloaded for it.
+  peer_video_paused: "Video paused while this person's picture is not on screen.",
+  peer_video_error: "This person's video cannot be drawn in this browser right now.",
+  // A remote person's tracks, from the reader's state for each. %s is the kind of track (KIND_TEXT).
   peer_track_reconnecting: "Reconnecting this person's %s…",
   peer_track_waiting: "This person's %s failed to start several times. Waiting before trying again.",
-  // Nothing of that kind has arrived since the failure. The page cannot tell whether a retry ran.
-  peer_track_silent: "No %s from this person since a connection problem. If it does not come back, press Reconnect.",
+  // The track is subscribed again, and nothing of it has arrived since the failure. A muted or
+  // idle track looks the same, so the page does not say it is broken.
+  peer_track_unconfirmed: "This person's %s had a connection problem and has not been seen to recover. It may only be muted or idle. If it should be playing, press Reconnect.",
   peer_track_failed: "This person's %s stopped and is not being retried.",
 };
 

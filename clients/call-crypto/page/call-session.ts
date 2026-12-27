@@ -10,7 +10,7 @@ import { Credential } from "@moq/e2ee";
 import * as Publish from "@moq/publish";
 import * as Watch from "@moq/watch";
 import { DecryptBridge, EncryptBridge, followConnector } from "../bridge.ts";
-import { hangFactories, PlatformTrack, type HangTypes } from "./ports.ts";
+import { hangFactories, PlatformTrack, type HangTypes, type PeerSample } from "./ports.ts";
 import { InstancePolicy } from "../reader-policy.ts";
 import { VideoOnlyPlayer } from "./video-player.ts";
 import type { Admission } from "../call/admission.ts";
@@ -42,7 +42,7 @@ export interface SessionEvents {
   audio(s: AudioState): void;
   receive(code: "audio_receive_ok" | "audio_receive_api_missing"): void;
   peer(label: string, facts: ReaderFacts): void;
-  peers(labels: { label: string; codec?: string; frames: number; video?: boolean; audio?: number }[]): void;
+  peers(labels: PeerSample[]): void;
   remoteCanvas(label: string, canvas: HTMLCanvasElement | undefined): void;
   /** A remote person's track failed, is being replaced, or came back (mjolnir-rurh.5.3). */
   peerTrack(label: string, n: TrackNote): void;

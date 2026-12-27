@@ -12,7 +12,7 @@ import type { StartState } from "../call/bootstrap.ts";
 import type { VideoState } from "../call/media-state.ts";
 import { REASON_TEXT, SECURITY_NOTE, MINT_HELP, text, trackText, type PeerCode, type StatusCode } from "./copy.ts";
 import { CallSession } from "./call-session.ts";
-import { PeerTracks, PeerVideo, type PeerVideoCode } from "./peer-view.ts";
+import { PeerTracks, PeerVideo, safeTrack, type PeerVideoCode } from "./peer-view.ts";
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
@@ -200,7 +200,8 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   const screenState = el("p", { id: "screen-state", "data-code": "video_idle" }, "");
   const audioState = el("p", { id: "audio-state", "data-code": "audio_idle" }, text("audio_idle"));
   const receiveState = el("p", { id: "audio-receive-state", "data-code": "" }, "");
-  const peers = el("ul", { id: "peers" });
+  // Counters that change twice a second: diagnostics, kept out of the page's live region.
+  const peers = el("ul", { id: "peers", "aria-live": "off" });
   // One remote person as the page shows them (mjolnir-rurh.5.3): the reader's facts, whether their
   // video is arriving, and any of their tracks that failed and is not known to have come back.
   interface Peer {
@@ -291,25 +292,33 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
         receiveState.textContent = text(code);
       }),
       peers: ui((list) => {
-        peers.replaceChildren(...list.map((x) => el("li", { "data-label": x.label, "data-codec": x.codec ?? "", "data-frames": String(x.frames) }, `${x.label}: ${x.frames} frames ${x.codec ?? ""}`)));
-        // The same half-second sample drives each person's video state and their track trouble:
-        // trouble ends only when media is counted after it, or the person stops offering video.
+        // One sample drives each person's video state and their track trouble. "Playing" is said
+        // from pictures painted on the tile; a track's trouble ends on the bridge's evidence for
+        // that same track, and for the rendition on the tile on pictures painted after it.
         const now = Date.now();
+        const rows: HTMLElement[] = [];
         for (const x of list) {
           const p = person(x.label);
-          p.tracks.media(now, "video", x.frames);
-          if (x.audio !== undefined) p.tracks.media(now, "audio", x.audio);
-          if (x.video === false) p.tracks.withdrawn("video");
-          // A hidden tab decodes no pictures; that is not the other person's video stopping.
-          if (document.visibilityState !== "hidden") p.videoCode = p.video.update(now, x.video, x.frames);
+          p.videoCode = p.video.update(now, { offered: x.video, painted: x.painted, visible: x.visible, error: x.renderError, rendition: x.rendition });
+          p.tracks.sample(now, { tracks: x.tracks, manifestWaiting: x.manifestWaiting, selected: x.rendition, visible: x.visible, paints: p.video.paints });
           renderPeer(x.label, p);
+          const state = (x.tracks ?? []).map((t) => `${safeTrack(t.name)}:${/^[a-z]{1,12}$/.test(t.phase) ? t.phase : "other"}`).join(" ");
+          rows.push(
+            el(
+              "li",
+              { "data-label": x.label, "data-codec": x.codec ?? "", "data-frames": String(x.frames), "data-paints": String(p.video.paints), "data-visible": String(x.visible), "data-rendition": safeTrack(x.rendition), "data-track-state": state },
+              `${x.label}: a new picture in ${p.video.paints} samples, ${x.frames} frames received ${x.codec ?? ""}`,
+            ),
+          );
         }
+        peers.replaceChildren(...rows);
       }),
       remoteCanvas: ui((label, canvas) => {
         stage.querySelector(`figure[data-label="${CSS.escape(label)}"]`)?.remove();
         const p = person(label);
-        // A new reader for this person starts their video state over.
+        // A new reader for this person starts their video state and their tracks over.
         p.video = new PeerVideo();
+        p.tracks = new PeerTracks();
         p.videoCode = p.tile = p.caption = undefined;
         if (!canvas) return renderPeer(label, p);
         p.caption = el("figcaption", {}, label);

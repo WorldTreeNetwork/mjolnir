@@ -81,15 +81,24 @@ test("copy: text is words for a person, never the code, and only the receive-ok 
 });
 
 test("copy: a missing remote video and a failing track read differently from video that plays", () => {
-  const video = [text("peer_video_off"), text("peer_video_waiting"), text("peer_video_stalled"), text("peer_video_playing"), text("ready")];
+  const video = [text("peer_video_off"), text("peer_video_waiting"), text("peer_video_stalled"), text("peer_video_paused"), text("peer_video_error"), text("peer_video_playing"), text("ready")];
   assert.equal(new Set(video).size, video.length);
   assert.ok(!/play/i.test(text("ready")), "a connected stream is not called playing: its video may be missing");
   assert.match(text("peer_video_off"), /No video/);
   assert.match(text("video_codec_unsupported"), /cannot be sent from this browser/);
   for (const kind of Object.keys(KIND_TEXT) as (keyof typeof KIND_TEXT)[]) {
-    for (const code of ["peer_track_reconnecting", "peer_track_waiting", "peer_track_silent", "peer_track_failed"] as const) {
+    for (const code of ["peer_track_reconnecting", "peer_track_waiting", "peer_track_unconfirmed", "peer_track_failed"] as const) {
       const words = trackText({ kind, code });
       assert.ok(words.includes(KIND_TEXT[kind]) && !words.includes("%s"), words);
     }
   }
+  // Review 2026-12-27. A track with no evidence either way is not called broken, and names what
+  // else it may be (finding 5). Only the browser's own refusal reads as "cannot encode" (finding 2).
+  assert.match(text("peer_track_unconfirmed"), /has not been seen to recover.*muted or idle/);
+  assert.ok(!/stopped|failed|No /.test(text("peer_track_unconfirmed")));
+  assert.match(text("video_encoder_error"), /not being sent.*encoder reported an error/);
+  assert.ok(!/H\.264|cannot encode|could not encode/.test(text("video_encoder_error")));
+  assert.match(text("video_unavailable"), /not being sent right now/);
+  assert.ok(!/encode|H\.264|browser/.test(text("video_unavailable")), "missing output and a timer never read as a codec problem");
+  assert.ok(!/play/i.test(text("peer_video_paused") + text("peer_video_stalled") + text("peer_video_waiting")));
 });
