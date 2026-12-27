@@ -1,0 +1,396 @@
+{
+ "engine": "brave",
+ "version": "159.0.8154.113",
+ "questions": 28,
+ "installedIsSubclass": true,
+ "differences": [],
+ "gateTotalMs": 2941,
+ "throwawayEncoders": 11,
+ "perQuestion": [
+  {
+   "question": "hang avc1.640028 prefer-hardware 640x480",
+   "ms": 2687,
+   "throwawayEncoders": 1
+  },
+  {
+   "question": "hang avc1.4D401F prefer-hardware 640x480",
+   "ms": 34,
+   "throwawayEncoders": 1
+  },
+  {
+   "question": "hang avc1.42E01E prefer-hardware 640x480",
+   "ms": 34,
+   "throwawayEncoders": 1
+  },
+  {
+   "question": "hang avc1.640028 prefer-software 640x480",
+   "ms": 18,
+   "throwawayEncoders": 1
+  },
+  {
+   "question": "hang avc1.4D401F prefer-software 640x480",
+   "ms": 8,
+   "throwawayEncoders": 1
+  },
+  {
+   "question": "hang avc1.42E01E prefer-software 640x480",
+   "ms": 8,
+   "throwawayEncoders": 1
+  },
+  {
+   "question": "hang avc1.640028 prefer-hardware 1280x720",
+   "ms": 41,
+   "throwawayEncoders": 1
+  },
+  {
+   "question": "hang avc1.4D401F prefer-hardware 1280x720",
+   "ms": 38,
+   "throwawayEncoders": 1
+  },
+  {
+   "question": "hang avc1.640028 prefer-software 1280x720",
+   "ms": 35,
+   "throwawayEncoders": 1
+  },
+  {
+   "question": "hang avc1.4D401F prefer-software 1280x720",
+   "ms": 20,
+   "throwawayEncoders": 1
+  },
+  {
+   "question": "hang probe with an unknown member",
+   "ms": 8,
+   "throwawayEncoders": 1
+  }
+ ],
+ "decisions": [
+  {
+   "codec": "avc1.640028",
+   "hw": "prefer-hardware",
+   "size": "640x480",
+   "accepted": "realtime",
+   "verified": true,
+   "refusal": null,
+   "realtime": "delayed",
+   "quality": null,
+   "evidence": "none"
+  },
+  {
+   "codec": "avc1.4D401F",
+   "hw": "prefer-hardware",
+   "size": "640x480",
+   "accepted": "realtime",
+   "verified": true,
+   "refusal": null,
+   "realtime": "prompt",
+   "quality": null,
+   "evidence": "none"
+  },
+  {
+   "codec": "avc1.42E01E",
+   "hw": "prefer-hardware",
+   "size": "640x480",
+   "accepted": "realtime",
+   "verified": true,
+   "refusal": null,
+   "realtime": "prompt",
+   "quality": null,
+   "evidence": "none"
+  },
+  {
+   "codec": "avc1.640028",
+   "hw": "prefer-software",
+   "size": "640x480",
+   "accepted": "realtime",
+   "verified": true,
+   "refusal": null,
+   "realtime": "prompt",
+   "quality": null,
+   "evidence": "none"
+  },
+  {
+   "codec": "avc1.4D401F",
+   "hw": "prefer-software",
+   "size": "640x480",
+   "accepted": "realtime",
+   "verified": true,
+   "refusal": null,
+   "realtime": "prompt",
+   "quality": null,
+   "evidence": "none"
+  },
+  {
+   "codec": "avc1.42E01E",
+   "hw": "prefer-software",
+   "size": "640x480",
+   "accepted": "realtime",
+   "verified": true,
+   "refusal": null,
+   "realtime": "prompt",
+   "quality": null,
+   "evidence": "none"
+  },
+  {
+   "codec": "avc1.640028",
+   "hw": "prefer-hardware",
+   "size": "1280x720",
+   "accepted": "realtime",
+   "verified": true,
+   "refusal": null,
+   "realtime": "prompt",
+   "quality": null,
+   "evidence": "none"
+  },
+  {
+   "codec": "avc1.4D401F",
+   "hw": "prefer-hardware",
+   "size": "1280x720",
+   "accepted": "realtime",
+   "verified": true,
+   "refusal": null,
+   "realtime": "prompt",
+   "quality": null,
+   "evidence": "none"
+  },
+  {
+   "codec": "avc1.42E01E",
+   "hw": "prefer-hardware",
+   "size": "1280x720",
+   "accepted": null,
+   "verified": false,
+   "refusal": "native",
+   "realtime": null,
+   "quality": null,
+   "evidence": "native"
+  },
+  {
+   "codec": "avc1.640028",
+   "hw": "prefer-software",
+   "size": "1280x720",
+   "accepted": "realtime",
+   "verified": true,
+   "refusal": null,
+   "realtime": "prompt",
+   "quality": null,
+   "evidence": "none"
+  },
+  {
+   "codec": "avc1.4D401F",
+   "hw": "prefer-software",
+   "size": "1280x720",
+   "accepted": "realtime",
+   "verified": true,
+   "refusal": null,
+   "realtime": "prompt",
+   "quality": null,
+   "evidence": "none"
+  },
+  {
+   "codec": "avc1.42E01E",
+   "hw": "prefer-software",
+   "size": "1280x720",
+   "accepted": null,
+   "verified": false,
+   "refusal": "native",
+   "realtime": null,
+   "quality": null,
+   "evidence": "native"
+  },
+  {
+   "codec": "avc1.42E01E",
+   "hw": "prefer-software",
+   "size": "640x480",
+   "accepted": "realtime",
+   "verified": true,
+   "refusal": null,
+   "realtime": "prompt",
+   "quality": null,
+   "evidence": "none"
+  }
+ ],
+ "live": [
+  {
+   "candidate": "avc1.640028 prefer-hardware",
+   "gateAccepted": "realtime",
+   "throughGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.640028",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-hardware"
+    }
+   },
+   "withoutGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.640028",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-hardware"
+    }
+   }
+  },
+  {
+   "candidate": "avc1.4D401F prefer-hardware",
+   "gateAccepted": "realtime",
+   "throughGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.4D401F",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-hardware"
+    }
+   },
+   "withoutGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.4D401F",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-hardware"
+    }
+   }
+  },
+  {
+   "candidate": "avc1.42E01E prefer-hardware",
+   "gateAccepted": "realtime",
+   "throughGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.42E01E",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-hardware"
+    }
+   },
+   "withoutGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.42E01E",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-hardware"
+    }
+   }
+  },
+  {
+   "candidate": "avc1.640028 prefer-software",
+   "gateAccepted": "realtime",
+   "throughGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.640028",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-software"
+    }
+   },
+   "withoutGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.640028",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-software"
+    }
+   }
+  },
+  {
+   "candidate": "avc1.4D401F prefer-software",
+   "gateAccepted": "realtime",
+   "throughGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.4D401F",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-software"
+    }
+   },
+   "withoutGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.4D401F",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-software"
+    }
+   }
+  },
+  {
+   "candidate": "avc1.42E01E prefer-software",
+   "gateAccepted": "realtime",
+   "throughGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.42E01E",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-software"
+    }
+   },
+   "withoutGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.42E01E",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-software"
+    }
+   }
+  },
+  {
+   "candidate": "avc1.42E01E prefer-software",
+   "gateAccepted": "realtime",
+   "throughGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.42E01E",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-software"
+    }
+   },
+   "withoutGate": {
+    "chunks": 10,
+    "error": null,
+    "nativeConfigureSaw": {
+     "codec": "avc1.42E01E",
+     "size": "320x240",
+     "latencyMode": "realtime",
+     "bitrateMode": "constant",
+     "hw": "prefer-software"
+    }
+   }
+  }
+ ],
+ "consoleLines": 2
+}

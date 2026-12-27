@@ -1,0 +1,80 @@
+{
+ "startedAt": "2026-12-27T02:59:55.785Z",
+ "page": "http://localhost:18130/call",
+ "failedDials": 1,
+ "person": {
+  "engine": "brave",
+  "version": "159.0.8154.113"
+ },
+ "steps": [
+  {
+   "at": 860,
+   "name": "first join",
+   "detail": {
+    "state": "reconnect_failed",
+    "status": "reconnect_failed",
+    "text": "No connection to the relay. Check your network, then press Reconnect.",
+    "video": "video_idle",
+    "refused": 1,
+    "opened": 0
+   }
+  },
+  {
+   "at": 4878,
+   "name": "4 s later, nothing pressed",
+   "detail": {
+    "state": "reconnect_failed",
+    "status": "reconnect_failed",
+    "text": "No connection to the relay. Check your network, then press Reconnect.",
+    "video": "video_idle",
+    "refused": 1,
+    "opened": 0
+   }
+  },
+  {
+   "at": 8396,
+   "name": "after Reconnect",
+   "detail": {
+    "state": "connected",
+    "status": "connected",
+    "text": "In the call.",
+    "video": "video_live",
+    "refused": 1,
+    "opened": 2,
+    "msToConnected": 3508
+   }
+  },
+  {
+   "at": 11406,
+   "name": "3 s later",
+   "detail": {
+    "state": "connected",
+    "status": "connected",
+    "text": "In the call.",
+    "video": "video_live",
+    "refused": 1,
+    "opened": 2
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 855,
+   "who": "person",
+   "text": "call: relay connect failed",
+   "count": 1
+  }
+ ],
+ "checks": {
+  "saidNoConnection": true,
+  "firstDialRefused": true,
+  "reconnectOffered": true,
+  "leaveOffered": true,
+  "noDialOnItsOwn": true,
+  "dialedAgain": true,
+  "connected": true,
+  "publishing": true,
+  "stayedConnected": true
+ },
+ "pass": true
+}
