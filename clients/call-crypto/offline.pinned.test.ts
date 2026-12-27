@@ -1124,11 +1124,115 @@ test("B4 one reader across two real Lite sessions, the publisher back under a gr
   }
 });
 
-// Not shown across `offline()`: "media not yet seen and inside the accepted epoch's window is
-// delivered even when delayed". The Lite transport expires a group as soon as a newer one exists
-// (lite06 L2b), in one session as across two, and a new subscription is offered only the newest
-// group, so a second session never hands this reader a group that is late and below the mark. On
-// one connection the clause is c4-backfill M11 (a group delayed whole on the wire, delivered between
-// two others). What `offline()` adds to it is that the mark and window it is judged against are the
-// ones the epoch had: B1 above (the track's mark across the loss) and the first B4 (an open group
-// continued, its delivered frames refused as duplicates).
+// The fourth clause of B4: media not yet seen and inside the accepted epoch's window is delivered
+// even when it is late, here late by a whole connection (mjolnir-ujhd; the review of S2 showed the
+// case). The publisher keeps its groups for 30 s. One group's stream is held in transit on the
+// first session and is still held when that session is lost; the second session's subscription is
+// offered the publisher's cached groups, the held one among them, below the mark and inside the
+// window. A reader that resumed at its mark, not at the mark less the window, would never read it.
+test("B4 one reader across two real Lite sessions, a group delayed across the loss: with the publisher keeping its groups 30 s, a group whose stream was in transit when the connection was lost is delivered on the next connection, below the mark and inside the window, once, into the mirror held since before", { timeout: 30_000 }, async () => {
+  const runGroup = WireSubscriber.prototype.runGroup;
+  const late = new Map<bigint, Promise<void>>();
+  WireSubscriber.prototype.runGroup = function (this: WireSubscriber, group, stream) {
+    const wait = late.get(group.key);
+    return wait && late.delete(group.key) ? wait.then(() => runGroup.call(this, group, stream)) : runGroup.call(this, group, stream);
+  };
+  const x = await lite();
+  try {
+    const p = await x.publisher("P", 30_000);
+    x.state.current = await x.link();
+    x.dec.reconcile([x.rel(p.epoch)]);
+    await until(() => x.events.some((e) => e.kind === "manifest_applied" && e.names.includes("clock")), "manifest over the first session", 6000);
+    const got = await x.collect();
+    const base = 1_000_000;
+    const one = (start: number) => {
+      const g = p.group(start);
+      p.frame(g, start, 0);
+      g.finish();
+    };
+    one(base);
+    await until(() => got.length === 1, "the first group");
+    // The middle group leaves the publisher in order and does not arrive: its stream is held.
+    let arrive!: () => void;
+    late.set(BigInt(base + 10), new Promise((res) => (arrive = res)));
+    one(base + 10);
+    one(base + 20);
+    await until(() => got.length === 2, "the group after it");
+    assert.deepEqual(got, [`P:${base}:0`, `P:${base + 20}:0`]);
+    const clock = () => x.dec.policy.inspect().tracks.find((t) => t.name === "clock")!;
+    assert.deepEqual(clock().mark, { group: BigInt(base + 20), index: 0 });
+    const window = x.dec.trackWindow("clock")!;
+    assert.ok(window >= 10n, `the held group is inside the window below the mark (window ${window})`);
+
+    await x.lose();
+    // What was in transit on the lost connection arrives nowhere.
+    arrive();
+    await sleep(200);
+    assert.equal(got.length, 2);
+    assert.deepEqual(x.calls, [p.epoch], "nothing is probed during the outage");
+
+    x.state.current = await x.link();
+    x.dec.reconcile([x.rel(p.epoch)]);
+    await until(() => x.count("accepted") === 2, "the same epoch accepted over the second session", 6000);
+    await until(() => got.length === 3, "the delayed group, from the publisher's cache");
+    await sleep(300);
+    assert.deepEqual(got, [`P:${base}:0`, `P:${base + 20}:0`, `P:${base + 10}:0`], "each group once, the late one last, on the mirror subscription held since before the loss");
+    assert.deepEqual(clock().mark, { group: BigInt(base + 20), index: 0 }, "the mark does not go back");
+    assert.equal(x.dec.trackWindow("clock"), window, "the window is the one the name had");
+    // The second session offered the other two cached groups too. Each is refused before C1 is
+    // asked: its mirror group was finished when it was delivered, and the mirror takes a group
+    // number once (`mirror_group`; a group still open in the mirror is refused by C1 as `duplicate`,
+    // as in the test above).
+    assert.deepEqual(x.refused().sort(), [`${base}:0:mirror_group`, `${base + 20}:0:mirror_group`]);
+    assert.deepEqual(x.bindings, [p.epoch], "one consuming generation");
+    assert.equal(clock().resubs, 0, "nothing charged");
+    assert.equal(x.count("track_failed"), 0);
+    assert.equal(x.count("instance_ended"), 1);
+  } finally {
+    WireSubscriber.prototype.runGroup = runGroup;
+    await x.close();
+  }
+});
+
+// A failure that arrives late (mjolnir-ujhd; C1 would take an authentication failure for a probe
+// that was never accepted for a minute after its start, by design). The bridge does not pass one on
+// for a probe it gave up: the probe ended as an end, and a bar must not follow it.
+test("B3 a probe cut by offline() whose pending manifest read then fails authentication: C1 is not called, no bar is set and nothing is reported; the epoch keeps the timeout backoff it was given", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after, held }) => {
+  const recv = OwnedTrack.prototype.recvGroup;
+  let fail: ((e: unknown) => void) | undefined;
+  OwnedTrack.prototype.recvGroup = function (this: OwnedTrack) {
+    if (this.semantic !== MANIFEST || fail) return recv.call(this);
+    return new Promise((_res, rej) => (fail = rej));
+  };
+  try {
+    held.run = true;
+    const { b, epoch } = await w.startPublisher();
+    after.push(() => b.retire());
+    const t0 = clock.now();
+    list(r, w, epoch);
+    await until(() => fail !== undefined, "the probe waits on its manifest subscription");
+    assert.equal(r.policy.inspect().probe, epoch);
+    assert.deepEqual(r.bindings, [epoch]);
+
+    r.d.offline();
+    assert.deepEqual(r.events, [{ kind: "probe_ended", epoch }]);
+    const was = { calls: r.policyCalls.length, reports: r.events.length, state: js(r.policy.inspect()) };
+    clock.jump(1_000);
+    fail!(new Failure("authentication"));
+    await sleep(60);
+    assert.deepEqual(r.policyCalls.slice(was.calls), [], "C1 is not told of the late failure");
+    assert.deepEqual(r.events.slice(was.reports), [], "and nothing is reported");
+    assert.equal(js(r.policy.inspect()), was.state, "the policy is as offline() left it, its clock too");
+    assert.deepEqual(r.policy.inspect().bars, [], "no bar");
+    assert.deepEqual(r.policy.inspect().candidates, [{ epoch, available: false, retryAt: t0 + LIMITS.backoffBaseMs }]);
+    assert.equal(held.pending, 0);
+    // After the backoff the epoch is probed and accepted: nothing bars it.
+    clock.jump(LIMITS.backoffBaseMs);
+    const from = r.events.length;
+    list(r, w, epoch);
+    await until(() => outcomeOf(r, from, epoch)?.kind === "accepted", "accepted after the backoff");
+    assert.deepEqual(r.bindings, [epoch], "under the generation the cut probe bound");
+  } finally {
+    OwnedTrack.prototype.recvGroup = recv;
+  }
+}, { held: true }));

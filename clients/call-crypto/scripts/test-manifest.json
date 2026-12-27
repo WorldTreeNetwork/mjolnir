@@ -79,7 +79,7 @@
         "c5-order.pinned.test.ts": 16,
         "c4-backfill.pinned.test.ts": 69,
         "probe-capacity.pinned.test.ts": 18,
-        "offline.pinned.test.ts": 33,
+        "offline.pinned.test.ts": 35,
         "callouts.pinned.test.ts": 12,
         "writable-signal.test.ts": 2,
         "call/call.test.ts": 100,
