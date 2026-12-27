@@ -4,8 +4,15 @@
 //
 // Every browser call video publisher — camera, screen share, any new rendition — passes this exact
 // codec prefix to the pinned Hang encoder, which keeps its own isConfigSupported, quantizer and
-// realtime probes over full RFC 6381 avc1 strings. There is no selector and no fallback. Hang's
-// `required` prefix filter means only its avc1 candidates are ever tried for this prefix.
+// encode probes over full RFC 6381 avc1 strings. There is no selector and no fallback to another
+// codec. Hang's `required` prefix filter means only its avc1 candidates are ever tried for this prefix.
+//
+// Latency mode (mjolnir-rurh.5.2, 2026-12-27): Hang asks for `latencyMode: "realtime"` only. Where a
+// browser gives no output for H.264 under realtime (Firefox 161 on macOS), encode-probe.ts lets the
+// same avc1 candidates run under `latencyMode: "quality"` instead. That changes how the sender's
+// encoder is tuned and nothing else: the codec family, the Annex B output, the catalog and the
+// encrypted frames a receiver gets are the same, so the reason for H.264 only (the native path
+// decodes H.264) is untouched. VP8 would have worked in that Firefox too and is not used.
 export const CALL_VIDEO_CODEC = "avc1" as const;
 
 /** The avc1 strings Hang 4a6f522 tries (js/publish/src/video/encoder.ts #bestCodec), all profiles. */

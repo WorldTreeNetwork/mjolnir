@@ -42,7 +42,7 @@ export const STATE_TEXT: Record<string, string> = {
   video_api_missing: "This browser cannot encode video here.",
   video_permission_denied: "Camera permission was denied.",
   video_no_device: "No camera found.",
-  video_codec_unsupported: "This browser cannot encode H.264 video, which this call requires.",
+  video_codec_unsupported: "Your video cannot be sent from this browser: it could not encode H.264 video, which this call requires.",
   video_encoder_error: "The video encoder failed.",
   video_unavailable: "Video is not available right now.",
   // Audio.

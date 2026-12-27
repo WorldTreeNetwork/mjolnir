@@ -15,7 +15,8 @@ import { InstancePolicy } from "../reader-policy.ts";
 import { VideoOnlyPlayer } from "./video-player.ts";
 import type { Admission } from "../call/admission.ts";
 import { contextFor } from "../call/credential.ts";
-import { capabilities, classifyH264 } from "../call/codec-policy.ts";
+import { capabilities } from "../call/codec-policy.ts";
+import { installEncoderGate } from "./encoder-gate.ts";
 import type { AudioState, VideoState } from "../call/media-state.ts";
 import { CallSession as Core, type LogCode, type ReaderFacts, type SessionPorts, type SessionState } from "../call/session.ts";
 
@@ -97,6 +98,9 @@ export class CallSession {
     Publish.assets(base);
     Watch.assets(base);
 
+    // Before any encoder exists: Hang's H.264 probes are answered by a real encode (mjolnir-rurh.5.2).
+    const gate = installEncoderGate();
+
     const credential = (label: string) => new Credential({ context: enc.encode(contextFor(p.owner, p.room, label)), kid: p.kid, secret: p.secret });
     const relayOut = new Origin.Producer(); // what we publish (EncryptBridge writes here only)
     const local = new Origin.Producer(); // plaintext, never attached to a session
@@ -171,13 +175,11 @@ export class CallSession {
         if (!tracks[0]) throw Object.assign(new Error("no track"), { name: "NotFoundError" });
         return new PlatformTrack(tracks[0]);
       },
-      // R5: Hang's coded size depends on its internal capture scale and slot ceilings, which this page
-      // cannot observe, so it cannot reproduce Hang's exact probes: always inconclusive (never
-      // `video_codec_unsupported`). Hang's own exhaustion reaches the page as an encoder error.
-      classify: () => {
-        const VE = g.VideoEncoder;
-        return classifyH264(VE ? (cfg) => VE.isConfigSupported(cfg) : undefined, undefined);
-      },
+      // R5: the page cannot derive Hang's coded size, so it never builds probes of its own. The
+      // encoder gate sees the exact probes Hang sends and answers each from a real encode, so the
+      // verdict is `unsupported` only when Hang's own candidates were all refused on explicit
+      // evidence (call/encode-probe.ts `verdict`), and `inconclusive` whenever that cannot be shown.
+      classify: () => gate?.verdict() ?? Promise.resolve("inconclusive"),
       log: (code) => console.warn(LOG_TEXT[code]),
     };
 
