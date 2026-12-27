@@ -141,6 +141,8 @@ export interface TrackNote {
   action: string;
   /** `manifest_applied` only: the track names the person now lists, each checked like `track`. */
   names?: string[];
+  /** `accepted` only: the stream's epoch, or "other" when it is not a plain word. Compared, never shown. */
+  epoch?: string;
 }
 
 const NOTED = new Set<string>(["track_failed", "track_refused", "track_exhausted", "track_reopened", "track_refreshed", "accepted", "manifest_applied", "probe_failed", "probe_timeout", "probe_refused", "manifest_refused"]);
@@ -198,6 +200,7 @@ export function note(e: ReaderReport): TrackNote | undefined {
   const track = safeTrack(e.track);
   const n: TrackNote = { event: e.kind as TrackNote["event"], track, kind: trackKind(track), reason: safeReason(e.error ?? e.reason ?? "none"), action: safeAction(e.action) };
   if (e.kind === "manifest_applied") n.names = Array.isArray(e.names) ? e.names.map(safeTrack) : [];
+  if (e.kind === "accepted") n.epoch = typeof e.epoch === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(e.epoch) ? e.epoch : "other";
   return n;
 }
 
@@ -240,6 +243,8 @@ export interface TracksSample {
   selected?: string | undefined;
   /** The tile is on screen in a shown tab (the video sample's `visible`). */
   visible: boolean;
+  /** A picture is on the tile (the video sample's `painted` is set). */
+  picture: boolean;
   /** `PeerVideo.paints`. */
   paints: number;
 }
@@ -253,10 +258,12 @@ export interface TrackTrouble {
 interface Memory {
   /** `failure.at` this memory is about (bridge clock). Another value is another failure. */
   failureAt: number;
+  /** The failure's checked reason, kept because the bridge's row can lose it (see "kept" below). */
+  reason: string;
   /** Page clock when the page first saw this failure, or the first of a run with no recovery between. */
   seenAt: number;
-  /** `paints` when a delivery after the failure was first seen, for the track on the tile. */
-  paintBase?: number;
+  /** For the track on the tile, once a delivery after the failure was seen: what was last seen, and what counted. */
+  tile?: { paints: number; deliveredAt: number; confirmed: number };
   recovered: boolean;
 }
 type Shown = { kind: TrackKind; state: "reconnecting" | "waiting" | "failed"; reason: string; at: number };
@@ -282,14 +289,32 @@ type Shown = { kind: TrackKind; state: "reconnecting" | "waiting" | "failed"; re
  * visible tile it also takes pictures painted after that delivery was seen; while the player has
  * not chosen a rendition yet, that holds for every picture track. A camera never
  * clears a screen share, video never clears audio, and a catalog clears itself only when a
- * catalog frame was delivered after its own failure.
+ * catalog frame was delivered after its own failure. A track that is not on a visible tile
+ * (another rendition, a tile off screen, a hidden tab, audio) has delivery as its only evidence.
+ *
+ * A failure is kept until that evidence, by stream and track name (review of the repair, P1). The
+ * bridge's own record of it does not last that long: when the connection is replaced, the list of
+ * tracks is empty for a while and the same stream then comes back with new rows that carry no
+ * failure. So a failure with no recovery is remembered here across rows that are missing or have
+ * lost it, and is given up only when
+ *   - a frame of the track is delivered after it (and painted, on the tile),
+ *   - the person no longer lists the track (a manifest without it, or a parked row), or
+ *   - another stream is accepted (`accepted` with another epoch): its tracks start over.
+ *
+ * The player's choice of rendition is not what it paints (pinned watch/src/video/decoder.ts: the
+ * outgoing rendition keeps painting until the chosen one has caught up), and the pin does not say
+ * which one a picture came from. So when the choice changes from one rendition to another while
+ * a picture is on the tile, a picture counts for the chosen track only in a sample in which the
+ * bridge also delivered a newer frame of that track: a track that goes on delivering has caught
+ * up, one that delivered once and stopped has not. That lasts until the tile has no picture. (The
+ * track that was chosen before is then off the tile, where its own delivery is its evidence.)
  *
  * Nothing ends because time passed, a track was reopened, or the same stream was accepted again.
  * Without evidence a subscribed track stays reconnecting for RECONNECT_SHOWN_MS and is then
  * `unconfirmed`: it had a problem and has not been seen to recover, which is also what a muted or
  * idle track looks like, so the text says exactly that. The time runs from the first failure of
  * a run with no recovery between, so a track that fails again and again does not start over as
- * reconnecting each time. A new stream has no failures: its tracks start over.
+ * reconnecting each time.
  */
 export class PeerTracks {
   #memory = new Map<string, Memory>();
@@ -298,18 +323,27 @@ export class PeerTracks {
   #shown: Shown[] = [];
   #manifestRefused: string | undefined;
   #manifestWaiting = false;
+  /** The stream the memory is about (`accepted`). */
+  #epoch: string | undefined;
+  /** The player's choice at the last sample, and whether it changed while a picture was on the tile. */
+  #selected: string | undefined;
+  #switching = false;
 
   report(_now: number, n: TrackNote): void {
     switch (n.event) {
       case "accepted":
-        // Whether the stream is new is read from the track state, not from here: a stream
-        // accepted again keeps its failures, a new one has none.
+        // The same stream accepted again keeps its failures: its new rows have none on record,
+        // and nothing was delivered. Another stream has none.
+        if (this.#epoch !== undefined && n.epoch !== this.#epoch) this.#memory.clear();
+        this.#epoch = n.epoch;
         this.#manifestRefused = undefined;
         this.#refused.clear();
         return;
       case "manifest_applied":
         this.#manifestRefused = undefined;
         for (const name of [...this.#refused.keys()]) if (!n.names?.includes(name)) this.#refused.delete(name);
+        // Withdrawn by the person: nothing is expected of it any more.
+        for (const name of [...this.#memory.keys()]) if (!n.names?.includes(name)) this.#memory.delete(name);
         return;
       case "track_refused":
         if (n.track === MANIFEST) {
@@ -321,6 +355,12 @@ export class PeerTracks {
 
   sample(now: number, s: TracksSample): void {
     this.#manifestWaiting = s.manifestWaiting;
+    // Whatever was painted up to a change from one rendition to another was the other one's. With
+    // no rendition chosen the player paints none, so a first choice is no such change.
+    const handoff = s.selected !== undefined && this.#selected !== undefined && s.selected !== this.#selected;
+    this.#selected = s.selected;
+    if (!s.picture || !s.visible) this.#switching = false;
+    else if (handoff) this.#switching = true;
     const shown: Shown[] = [];
     const seen = new Set<string>();
     for (const t of s.tracks ?? []) {
@@ -333,14 +373,17 @@ export class PeerTracks {
       const failureAt = typeof t.failure?.at === "number" ? t.failure.at : undefined;
       let mem = this.#memory.get(name);
       if (failureAt === undefined) {
-        this.#memory.delete(name);
-        mem = undefined;
+        // No failure on the row. One that was never seen to recover is kept: the row is new.
+        if (mem?.recovered) {
+          this.#memory.delete(name);
+          mem = undefined;
+        }
       } else if (!mem || mem.failureAt !== failureAt) {
-        mem = { failureAt, seenAt: mem && !mem.recovered ? mem.seenAt : now, recovered: false };
+        mem = { failureAt, reason: safeReason(t.failure?.error ?? "none"), seenAt: mem && !mem.recovered ? mem.seenAt : now, recovered: false };
         this.#memory.set(name, mem);
       }
+      const reason = mem?.reason ?? "none";
       const starting = (): Shown => ({ kind, state: (t.startTimeouts ?? 0) >= 2 ? "waiting" : "reconnecting", reason, at: now });
-      const reason = safeReason(t.failure?.error ?? "none");
       switch (t.phase) {
         case "ended":
           shown.push({ kind, state: "failed", reason: "exhausted", at: now });
@@ -351,7 +394,8 @@ export class PeerTracks {
         case "opening":
         case "parked":
           if (refused !== undefined) shown.push({ kind, state: refused === "retry_wait" ? "waiting" : "failed", reason: refused, at: now });
-          else if (mem && t.phase === "opening") shown.push(starting());
+          else if (t.phase === "parked") this.#memory.delete(name);
+          else if (mem) shown.push(starting());
           break;
         case "starting":
           if (mem) shown.push(starting());
@@ -363,17 +407,27 @@ export class PeerTracks {
             // The rendition on the tile; or, while the player has chosen none yet, any picture track.
             const onTile = s.selected === undefined ? kind === "video" || kind === "screen" : name === s.selected;
             if (onTile && s.visible) {
-              mem.paintBase ??= s.paints;
-              if (s.paints >= mem.paintBase + PAINTS_TO_CONFIRM) mem.recovered = true;
+              const tile = (mem.tile ??= { paints: s.paints, deliveredAt: t.deliveredAt, confirmed: 0 });
+              // Newly painted pictures; during a switch, one for a sample that also has a newer frame of this track.
+              if (!this.#switching) tile.confirmed += Math.max(0, s.paints - tile.paints);
+              else if (s.paints > tile.paints && t.deliveredAt > tile.deliveredAt) tile.confirmed += 1;
+              tile.paints = s.paints;
+              tile.deliveredAt = t.deliveredAt;
+              if (tile.confirmed >= PAINTS_TO_CONFIRM) mem.recovered = true;
             } else mem.recovered = true;
-          } else delete mem.paintBase;
+          } else delete mem.tile;
           if (!mem.recovered) shown.push({ kind, state: "reconnecting", reason, at: mem.seenAt });
           break;
         }
         // Any phase this page does not know: nothing is said.
       }
     }
-    for (const name of [...this.#memory.keys()]) if (!seen.has(name)) this.#memory.delete(name);
+    for (const [name, mem] of [...this.#memory]) {
+      if (seen.has(name)) continue;
+      // The row is gone. A failure that was not seen to recover is still what is known about the
+      // track, until the stream says otherwise. (A refusal reported for the name outranks it below.)
+      if (!mem.recovered) shown.push({ kind: trackKind(name), state: "reconnecting", reason: mem.reason, at: mem.seenAt });
+    }
     // A listed name the reader was refused has no state at all: only the report says so.
     for (const [name, refused] of this.#refused) if (!seen.has(name)) shown.push({ kind: trackKind(name), state: refused === "retry_wait" ? "waiting" : "failed", reason: refused, at: now });
     this.#shown = shown;
