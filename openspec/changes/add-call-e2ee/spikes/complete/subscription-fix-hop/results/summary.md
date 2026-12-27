@@ -194,3 +194,47 @@ page errors: 0 []; bridge refusals: {}
 joins with at least one FETCH: 0 of 5; total FETCH sent by the reader: 0; relay received 0, opened 0; publisher received 0
 joins where, on at least one subscription, runGroup was entered for the first group before the start() promise resolved (observed callback order, whole ms, equal times count as no): 0 of 5
 page errors: 0 []; bridge refusals: {'frame_refused:too_old': 13}
+
+## review2-held-brave: 3 joins, 0 errored, browser ['159.0.8154.113']
+| # | reader sent | relay received | relay opened | publisher received | catalog | video | audio | manifest | group callback before start() callback (fixed build only) | oldest group delivered c/v/a | hold |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | bridge.tracks, catalog.json, video, audio | yes/yes/yes | held until a group of each of 4 subscriptions arrived |
+| 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | bridge.tracks, catalog.json, video, audio | yes/yes/yes | held until a group of each of 4 subscriptions arrived |
+| 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | bridge.tracks, catalog.json, audio, video | yes/yes/yes | held until a group of each of 4 subscriptions arrived |
+joins with at least one FETCH: 0 of 3; total FETCH sent by the reader: 0; relay received 0, opened 0; publisher received 0
+joins where, on at least one subscription, runGroup was entered for the first group before the start() promise resolved (observed callback order, whole ms, equal times count as no): 3 of 3
+page errors: 0 []; bridge refusals: {}
+
+## review2-held-firefox: 3 joins, 0 errored, browser ['161.0.1']
+| # | reader sent | relay received | relay opened | publisher received | catalog | video | audio | manifest | group callback before start() callback (fixed build only) | oldest group delivered c/v/a | hold |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | bridge.tracks, catalog.json, video, audio | yes/yes/yes | held until a group of each of 4 subscriptions arrived |
+| 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | bridge.tracks, catalog.json, video, audio | yes/yes/yes | held until a group of each of 4 subscriptions arrived |
+| 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | bridge.tracks, catalog.json, video, audio | yes/yes/yes | held until a group of each of 4 subscriptions arrived |
+joins with at least one FETCH: 0 of 3; total FETCH sent by the reader: 0; relay received 0, opened 0; publisher received 0
+joins where, on at least one subscription, runGroup was entered for the first group before the start() promise resolved (observed callback order, whole ms, equal times count as no): 3 of 3
+page errors: 0 []; bridge refusals: {}
+
+## review2-natural-brave: 5 joins, 0 errored, browser ['159.0.8154.113']
+| # | reader sent | relay received | relay opened | publisher received | catalog | video | audio | manifest | group callback before start() callback (fixed build only) | oldest group delivered c/v/a | hold |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | catalog.json | no/no/no | not held |
+| 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | audio | no/no/no | not held |
+| 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | catalog.json | no/no/no | not held |
+| 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |  | no/no/no | not held |
+| 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | catalog.json, video | no/no/no | not held |
+joins with at least one FETCH: 0 of 5; total FETCH sent by the reader: 0; relay received 0, opened 0; publisher received 0
+joins where, on at least one subscription, runGroup was entered for the first group before the start() promise resolved (observed callback order, whole ms, equal times count as no): 4 of 5
+page errors: 0 []; bridge refusals: {}
+
+## review2-natural-firefox: 5 joins, 0 errored, browser ['161.0.1']
+| # | reader sent | relay received | relay opened | publisher received | catalog | video | audio | manifest | group callback before start() callback (fixed build only) | oldest group delivered c/v/a | hold |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |  | no/no/no | not held |
+| 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |  | no/no/no | not held |
+| 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |  | no/no/no | not held |
+| 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |  | no/no/no | not held |
+| 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |  | no/no/no | not held |
+joins with at least one FETCH: 0 of 5; total FETCH sent by the reader: 0; relay received 0, opened 0; publisher received 0
+joins where, on at least one subscription, runGroup was entered for the first group before the start() promise resolved (observed callback order, whole ms, equal times count as no): 0 of 5
+page errors: 0 []; bridge refusals: {'frame_refused:too_old': 14}

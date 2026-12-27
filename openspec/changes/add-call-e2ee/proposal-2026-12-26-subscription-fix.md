@@ -1,12 +1,15 @@
 # Subscription fix: no backward FETCH walk from the call page's reader
 
-Date: 2026-12-26. Bead `mjolnir-rurh.9.2`. Status: implemented in `clients/call-crypto`, repaired after review, for a fresh independent review.
+Date: 2026-12-26. Bead `mjolnir-rurh.9.2`. Status: implemented in `clients/call-crypto`, repaired after review, re-reviewed (ACCEPT WITH CHANGES), and changed again as that review asked: §9. Where §9 corrects a sentence of §2 to §8, the sentence is corrected in place and says so.
 
 | Step | Commit | What |
 |---|---|---|
 | First version | `66441396` | §2.1 and §2.2 |
 | Review, SEND BACK | `f975da28` | [`reviews/2026-12-26-subscription-fix-review.md`](reviews/2026-12-26-subscription-fix-review.md) |
 | Repair | `6fc6572a` | §2.3, §2.4, §2.5, the tests of §5.1 and this text |
+| Review of the repair, ACCEPT WITH CHANGES | `f11d33da` | [`reviews/2026-12-26-subscription-fix-repair-review.md`](reviews/2026-12-26-subscription-fix-repair-review.md) |
+| The changes that review asks for | the commits named in §9.8 | §9: START wait that backs off, loss rule, rules checked on manifest groups, `DecryptBridge.tracks`, corrected claims |
+| A separate fault, bead `mjolnir-a8tt` | the commit named in §10.3 | §10: a retry owed when the instance ends |
 
 Measured background: [`c4-s0-backfill-finding.md`](spikes/complete/c4-s0-backfill-finding.md) and [`c4-sm-prep.md`](spikes/complete/c4-sm-prep.md).
 
@@ -65,19 +68,19 @@ Five changes in the reader, all in our bridge (`cc/owned-reader.ts`, `cc/bridge.
 **2.3 Room under the reader cap** (`OwnedTrack.room`; the loop of `DecryptBridge.#runTrack`). *Review finding 1.* The bridge reads each group in its own task, and `OwnedTrack` refuses a receive while 128 group readers are live (`GROUP_READERS_PER_TRACK`, `Refused:cap`). The gate of 2.1 lets groups collect in the pin while START is late. In the first version the bridge then took them all at once, hit the cap and failed the track. Now the loop waits for `room()` before every receive. `room()` resolves at once below the cap, and otherwise when a live group reader is released or the track closes. Groups not yet taken stay in the pin, in key order.
 
 - The cap is unchanged, and `OwnedTrack.recvGroup` still refuses a receive at the cap (test P10 in `cc/owned-reader.pinned.test.ts`). The bridge no longer makes that receive.
-- Readers that never finish. A reader is released when its group ends, when the pin gives the group up, or when the track or session closes. The pin gives a handed-out group up as `Old` 30 s after a newer group arrived (rule 2, stale). So 128 readers that never progress hold the track for at most that long, and then it goes on with no failure charged (test S3). Before, the 129th group failed the track at once; the replacement met the same groups and the retry budget ran out. There is no timer of ours on this wait.
+- Readers that never finish. A reader is released when its group ends, when the pin gives the group up, or when the track or session closes. The pin gives a handed-out group up as `Old` 30 s after a newer group arrived (rule 2, stale). So 128 readers that never progress hold the track for at most that long, and then it goes on with no failure charged (test S3). *Corrected, §9.5:* "at most that long" holds for a publisher that declares a 30 s max age, when a newer group arrived and the clocks advance; the bridge has no timeout of its own if nothing releases a reader. And whole groups that waited behind the stuck ones are not all played: in S3 the newest of three was, and the two older ones had gone stale. Before, the 129th group failed the track at once; the replacement met the same groups and the retry budget ran out. There is no timer of ours on this wait.
 
-**2.4 Quiet rule** (`DecryptBridge.#quietFloor`, `BRIDGE_LIMITS.quietFloorMs` = 10 s). *Review finding 2.* When no frame of a track has been delivered for 10 s, the floor rises from `mark − window` to the mark itself. It is applied in two places: by a timer when it falls due, and when a group is taken, before the next receive. Rule 1 says the pin asks only on that next receive, so the second place holds even if the timer is late, as on a throttled page.
+**2.4 Quiet rule** (`DecryptBridge.#quietFloor`, `BRIDGE_LIMITS.quietFloorMs` = 10 s). *Review finding 2.* When no frame of a track has been delivered for 10 s, the floor rises from `mark − window` to the mark itself. It is applied in two places: by a timer when it falls due, and when a group is taken, before the next receive. Rule 1 says the pin asks only on that next receive, so the second place holds even if the timer is late, as on a throttled page. *Corrected, §9.5:* the pin also asks when its own timer fires 30 s after a gap opened, with no receive of ours in between, so the second place does not cover a track that stays silent. §9.3 adds a third place, a manifest group being taken.
 
 - Only the mark and the bridge's own monotonic clock decide it. No key of a received group does. The alternative of §6 that moves the floor on an unauthenticated key stays rejected.
 - Why 10 s. By rule 3 a gap below the mark can be asked only 30 s or more after the group above it arrived. A gap inside the window can still be read then only if the mark has moved less than 120 ms of keys in those 30 s, which means the track has been quiet. 10 s is below 30 s with room to spare, and long enough that a group arriving that late is of no use to a player.
 - The catalog's window is 0, so its floor is already the mark and the rule changes nothing there.
 
-**2.5 START deadline** (`OwnedTrack.arrived`, `OwnedTrack.started`, `BRIDGE_LIMITS.startWaitMs` = 10 s). *Review, liveness section.* With the gate of 2.1, a relay that sends groups and never sends START holds a track silent with no report. Now, once the pin knows a group of the track, START has 10 s. After that the subscription fails with `Refused:start`, and the existing path takes over: `track_failed` is reported, C1 charges the failure and grants a replacement or a clocked retry.
+**2.5 START deadline** (`OwnedTrack.arrived`, `OwnedTrack.started`, `BRIDGE_LIMITS.startWaitMs` = 10 s). *Review, liveness section.* *Changed, §9.1:* the 10 s are now the first wait only; each subscription of a name that timed out in a row waits twice as long, up to 60 s. With the gate of 2.1, a relay that sends groups and never sends START holds a track silent with no report. Now, once the pin knows a group of the track, START has 10 s. After that the subscription fails with `Refused:start`, and the existing path takes over: `track_failed` is reported, C1 charges the failure and grants a replacement or a clocked retry.
 
 - "Knows a group" is the pin's public `largest()` (`track.ts:4263`). It resolves when START names a newest group or the feed delivers one, and it reads nothing.
 - A track with no group yet is not timed. The relay sends START with the first group it can serve (`rs/moq-net/src/lite/publisher.rs:5569` to `5608`), so a track that has produced nothing, such as the audio of someone who joined muted, has no START for as long as that lasts. Timing the wait from the subscription would fail such tracks every 10 s.
-- 10 s is `LIMITS.windowMs / LIMITS.resubscribesPerTrack` (60 s / 6). Failures that far apart never fill C1's budget of 6 replacements per 60 s, so this failure alone never makes a track `unavailable_retryable`.
+- 10 s is `LIMITS.windowMs / LIMITS.resubscribesPerTrack` (60 s / 6). *Corrected, §9.5.* This said that failures that far apart "never fill" C1's budget of 6 replacements per 60 s. They do fill it: six charges 10 s apart are six inside 60 s. What holds is narrower. With at least 10 s between charges, the oldest charge has left the window when the seventh replacement is asked, so these timeouts alone never block a replacement. They are charged to the same budget as every other failure of the name, and mixed with others they do block one: the track is then `unavailable_retryable` until C1's clock admits it (test T5).
 - Only media and catalog subscriptions are timed (`#runTrack`). See known gap 4 in §8.
 
 Size of the repair (`git diff --numstat`): 74 lines added and 2 removed in `bridge.ts`, 34 added and 1 removed in `owned-reader.ts`. The first version was 43 added and 3 removed over the two files.
@@ -89,14 +92,16 @@ Each row names the limit in the implementation that gives the bound. "Asked" mea
 | Case | FETCHes | The limit behind it | Test |
 |---|---|---|---|
 | A. Join, new generation, resubscription, with START late | 0 | No read before START (2.1). After START the pin floors fills at the start it names (rule 2). | J2, G1, R1 |
-| A with more than 128 groups collected before START | 0, and every group plays | As above, and the bridge takes groups only while fewer than 128 readers are live (2.3). | S1 |
+| A with more than 128 groups collected before START | 0. In S1 every group of the backlog reached the mirror; that is a result of S1, not a guarantee for every backlog (§9.5) | As above, and the bridge takes groups only while fewer than 128 readers are live (2.3). | S1 |
 | B. Catalog quiet, then one change | 0 | Catalog window 0: the floor is the mark, and the old gap is below it (2.2). | Q1 |
 | C. A group lost while the feed goes on | 0 | The gap can be asked 30 s after the loss (rule 3). The mark is then 30 s of keys higher, and the gap is below `mark − window` (2.2). | L1 |
 | B on media: quiet 40 s, then resumed | 0 | The floor is at the mark 10 s into the quiet (2.4). The gaps inside the window are below it before the resuming group arrives. | M1 |
 | The same with the resuming group's first frame late or lost | 0, however late | As M1. The bound does not depend on when a frame is authenticated, because the floor moved before the group arrived. | M2, M3 |
-| **Known gap.** A group lost in transit above the mark, then no delivered frame for 30 s or more | At most the number of keys between the mark and the lost group | Not ours. See below. | M4 |
+| A group lost in transit above the mark, then no delivered frame for 30 s or more, **as it was before §9.2** | The keys between the mark and the lost group, when the bridge's timers are on time and that gap is the only one asked and every answer is a refusal. Not a maximum otherwise (§9.5) | None of ours. See below. | M4 as it was |
+| The same **with the loss rule of §9.2** | 0, when one of the rule's three checks runs within 20 s of the rule falling due | The subscription is replaced 10 s after the lost group was taken. | M4, M5, M6, M7 |
+| **Known gap.** The same on a page where no timer fires and no group of the track or of the manifest arrives for those 20 s | The keys of the gap above the mark and of the gaps inside the window below it | None of ours (§9.6). | M4 control, known gap |
 
-**The known gap.** The header of the lost group is above the mark. Nothing authenticated says where the feed stands above the mark, so the floor cannot pass the gap between the mark and that header without trusting the header's key. A failed group is not a "next group" (rule 2), so that gap never becomes stale by itself. The pin asks it once the live feed's 30 s are over, and walks it (rule 4) until a later group is delivered and moves the floor, or the keys run out. The pin asks each key once, so the walk cannot exceed the gap.
+**The known gap, as it stood before §9.2.** *Scoped as the review of the repair asks; §9.5.* The numbers below are for bridge timers that fire on time and for one gap in which every FETCH is refused. With the bridge's timers held back the same loss also walked the gaps below the mark (2858 sent in 500 ms of host time in the reviewer's run, 2381 of them below the mark), and the size of the gap above the mark is whatever the silence before the lost group made it (39 999 999 keys after 40 s of quiet). The header of the lost group is above the mark. Nothing authenticated says where the feed stands above the mark, so the floor cannot pass the gap between the mark and that header without trusting the header's key. A failed group is not a "next group" (rule 2), so that gap never becomes stale by itself. The pin asks it once the live feed's 30 s are over, and walks it (rule 4) until a later group is delivered and moves the floor, or the keys run out. The pin asks each key once while every answer is a refusal, so that walk cannot exceed the gap. A key whose fill was answered with a group, and whose group was then dropped from the cache before this reader took it, is asked a second time (`#askMiss`, `track.ts:3754` to `3765`); no run here had a served FETCH.
 
 - How large: the group spacing in key units, less one. 19 999 for audio groups 20 ms apart. About 2 000 000 for video groups 2 s apart. For the catalog, the milliseconds since its last change.
 - How fast: one request out at a time, so one FETCH per round trip to the publisher.
@@ -112,15 +117,15 @@ Closing it needs a change in the pin. That is a separate decision and is not mad
 
 The first version said "no media". That was wrong: review finding 1 showed a late START could silence audio for about a minute. The list below is what is true after the repair, each with its test.
 
-- **A backlog behind a late START plays in full.** 151 audio groups collected while START was held: all 151 and the next fresh one reached the local mirror, with no failure and no refusal (S1). Before the repair: seven `Refused:cap` failures, six replacements spent, and audio stopped at its first group (S1 control).
+- **A backlog behind a late START: in S1 it played in full.** 151 audio groups collected while START was held: all 151 and the next fresh one reached the local mirror, with no failure and no refusal (S1). *Corrected, §9.5:* this is what S1 measured, with groups 20 ms apart taken as fast as they could be read. A group that waits in the pin until a newer one has been there for 30 s is skipped as stale, not played (S3). Before the repair: seven `Refused:cap` failures, six replacements spent, and audio stopped at its first group (S1 control).
 - **Groups cached before the join are still offered.** The start is still the oldest.
 - **A group that arrives after its successors, inside the 120 ms window, is still delivered while the track flows** (W1, first half; pin-only P8). An interrupted group is still resumed at its next frame after a resubscription (R1).
-- **Given up by the quiet rule:** a group below the mark that arrives more than 10 s after the newest delivered frame of its track. It is not read, so C1 never sees it and no `too_old` is reported for it (W1, second half). Before, it was read and delivered if it was inside the window.
+- **Given up by the quiet rule:** a group below the mark that reaches the reader after the rule was applied. It is not read, so C1 never sees it and no `too_old` is reported for it (W1, second half). Before, it was read and delivered if it was inside the window. *Corrected, §9.5:* this said "arrives more than 10 s after the newest delivered frame". The 10 s are when the rule falls due, not a deadline on arrival. The rule takes effect at the next check (§9.3). A group that arrives after the 10 s and before that check is handed over by the receive that was already waiting, and plays (W1 with timers throttled). What is given up is content below the mark that is still inside C1's window, for example for a listener catching up after a pause. Whether that is audible was not tested.
 - **A wait for START.** The first frame of a subscription is not shown until START has been processed. START is the publisher's first answer on the subscribe stream, so this is the order the pin itself assumes. In the relay runs of §5.4 the wait was 4 ms at the median and 16 ms at most, on loopback.
 - **A track with groups and no START** now fails after 10 s and is replaced (T1). Before `66441396` it gave media and a walk. In the first version it gave nothing and no report. It still gives no media until some subscription gets its START. Reading without START after the deadline was not chosen: see §6.
-- **Readers that never finish** hold a track for up to 30 s instead of failing it at once (S3, and 2.3).
+- **Readers that never finish** hold a track for up to 30 s instead of failing it at once (S3, and 2.3, with the conditions stated there). The whole groups behind them are not all played (S3).
 - **Fewer `too_old` reports.** A group below the floor is no longer handed to the bridge, so the bridge no longer reports `frame_refused: too_old` for it.
-- **The page shows none of this.** The page's per-person state is built from the accepted instance only (`cc/page/ports.ts:228` to `234`). A failed or waiting track does not change it, for this failure or any other. Known gap 3 in §8.
+- **The page shows none of this.** The page's per-person state is built from the accepted instance only (`cc/page/ports.ts:228` to `234`). A failed or waiting track does not change it, for this failure or any other. Known gap 3 in §8. *§9.4:* the bridge now has the state to show (`DecryptBridge.tracks`); showing it is separate work in the page.
 
 Seen in the relay runs of §5.4: when the newest cached group reaches the reader first, C1 marks it and refuses the older cached group as `too_old`. That is the same before and after. With the gate, both groups have sometimes arrived by the time reading starts, and the pin then hands them over in order, so the older one is delivered. In the 10 natural Brave joins the oldest cached group was delivered on catalog, video and audio in 2, 1 and 0 joins before, and in 1, 4 and 2 after. With START held it was 0, 1 and 0 of 3 before, and 3, 3 and 3 of 3 after.
 
@@ -294,10 +299,249 @@ The same decision would cover the relay's side, which carries the same library i
 
 ## 8. Known gaps and open questions
 
-1. **A group lost in transit above the mark, then silence** (§3, test M4). Bounded by the gap's keys, not by a count. Needs the pin.
+1. **A group lost in transit above the mark, then silence** (§3, test M4). ~~Bounded by the gap's keys, not by a count. Needs the pin.~~ *§9.2:* 0 FETCH when the loss rule is checked in time. Still open on a page where nothing checks it for 20 s (§9.6), and that part needs the pin (§9.7).
 2. **The r2 ceilings.** `QUIET_CEILING` is met by M1 to M3. `LOSS_CEILING` is met by L1 and not by M4. `PREFIX_CEILING` and `STEADY_CEILING` are met by J2, G1, R1 and J1. Nothing here moves a ceiling.
 3. **The page does not show a failed or waiting track.** `ReaderFacts` (`cc/call/session.ts:87`) has no per-track fact, and `facts()` (`cc/page/ports.ts:228`) reads only `policy.status`, which describes the accepted instance. So a track that failed for a missing START, for authentication or for an exhausted key leaves the page at "Playing." The failure is in the bridge's reports (`track_failed`) and in `policy.inspect().tracks`. Proposed: add a per-track fact to `ReaderFacts` from a pair of bridge reports (a track waiting, a track playing again), and a line of page copy. That changes the page's state contract and its tests, so it is not part of this repair.
 4. **The manifest of an accepted instance is not timed for START.** A manifest subscription replaced after a failure (`#restart`, `cc/bridge.ts`) waits for START with no deadline. The first manifest read of a probe has its own 1500 ms deadline.
-5. **Timers.** The quiet rule and the START deadline use the bridge's timers. A page that throttles timers applies the quiet rule late, except at a resumption (2.4). The START deadline is then late by the same amount.
+5. **Timers.** The quiet rule and the START deadline use the bridge's timers. A page that throttles timers applies the quiet rule late, except at a resumption (2.4). The START deadline is then late by the same amount. *§9.3:* the quiet and loss rules are now also checked on every manifest group. The START deadline still has only its timer.
 6. **The page artifact.** This edits page source again. The accepted artifact (source digest `6fcc0d65…d018`) does not match. Neither does artifact `f7f1e7c9cdaccb98af73`, recorded in commit `ab00702a` while this repair was being written (`cc/logs/artifacts/f7f1e7c9cdaccb98af73.md`): its source digest is `674f24e3…a3733`, the first version, so it has the faults of review findings 1 and 2 and the silent wait of §2.5. The digest is now `ccf108aa479160de987ac2916d24f4da55a3f8e74f9cfad31f9a100dc2a644e7` (`python3 clients/call-crypto/scripts/check-page.py --sources .`). Nothing was rebuilt or accepted.
 7. **P4 is not steady.** The pin-only test P4 (no product code in it) asserts that no FETCH is served after a track ends in mid-walk. On this Mac it served one in 2 of 4 runs of the file as it was before this repair, and 0 in the other two and in every run after. It was not changed. A failure of P4 in a later run is this, not the repair.
+
+## 9. After the review of the repair (2026-12-26)
+
+The review of `6fc6572a` ([`reviews/2026-12-26-subscription-fix-repair-review.md`](reviews/2026-12-26-subscription-fix-repair-review.md)) is ACCEPT WITH CHANGES, with four findings. This section is the changes it asks for. Each part names the finding it answers. Everything is in `cc/bridge.ts` and `cc/owned-reader.ts`; the pin is still not patched and nothing new is sent on the wire except the subscribe and unsubscribe of a replaced subscription.
+
+Review findings, by the review's own headings:
+
+| | Finding | Answer here |
+|---|---|---|
+| F1 | Medium. The START deadline can repeatedly cancel a valid response | §9.1, §9.4 |
+| F2 | Medium. The loss bound assumes a timely timer and one all-refused gap | §9.2, §9.3, §9.5, §9.7 |
+| F3 | Low. The playback and quiet claims exceed what the reader guarantees | §9.3, §9.5 |
+| F4 | Low. Six replacements can be in use without a blocked retry | §9.5 |
+
+### 9.1 The wait for START backs off (F1)
+
+`startWaitFor(n)` in `cc/bridge.ts`: the wait is 10 s × 2ⁿ, at most `BRIDGE_LIMITS.startWaitMaxMs` = 60 s, where n is the number of subscriptions of that name, in a row, that timed out waiting for START. So the waits are 10, 20, 40, 60, 60, ... s. n goes back to 0 when a subscription hands over a group, which it does only once its START was processed. n is kept per name for the session (`Media.startTimeouts`).
+
+- **A steady delay.** The reviewer's case, every START 10.1 s late: the first subscription of a track times out at 10 s, its successor waits 20 s, gets its START 10.1 s after it subscribed, and plays. One failure per track, where the fixed wait gave four by 40.1 s (test T2). In general a steady delay of D is met by the first subscription whose wait is at least D.
+- **A START that never comes.** Subscriptions fail after 10, 20, 40, 60 and 60 s in turn, and each is replaced at once (test T3, 190 s). A dead subscription is still replaced, at most 60 s after it was opened.
+- **After a success the wait starts over.** A later subscription that gets no START fails after 10 s again (test T4).
+- **What is still cut off.** A START that is always later than 60 s is never read. A START later than the wait its subscription has costs that subscription: its buffered groups and the late answer are discarded, as the review describes. The deadline acts only on a subscription that has not started; it cannot interrupt one that is reading.
+- **The price.** A subscription that is really dead is noticed later the more often its name has timed out: after 20, 40 or 60 s instead of 10.
+- **Not changed.** The deadline has only its timer (§8, 5). A manifest subscription replaced after a failure is still not timed (§8, 4).
+
+### 9.2 The loss rule: no walk above the mark (F2)
+
+The known gap of §3: a group above the mark fails in transit and nothing is delivered after it. The floor cannot pass the gap between the mark and that group, because only the group's unauthenticated key says where it is. The pin asks that gap 30 s after it opened and walks it key by key.
+
+The bound is made without the floor. `BRIDGE_LIMITS.lossWaitMs` = 10 s.
+
+1. **Record** (`DecryptBridge.#lostGroup`). When a group's read ends with a stream error and the group is above the mark, the bridge keeps the highest such key and the time the earliest such group was taken (`Media.lost`). The record is dropped when the mark reaches the key.
+2. **Act** (`DecryptBridge.#rules`). If the mark is still below that key 10 s after the group was taken, the bridge replaces the subscription: it closes it and opens the name again on the same C1 handle, the way a re-listing reopens a parked track. No failure is reported, C1's budget is not charged, and a `track_refreshed` report names the track and the lost key.
+
+Why this bounds the walk: a closed subscription reads nothing, so the pin withdraws every fill it asked for it, and its successor is a new reader with no failed group.
+
+- **Measured.** M4 as it was sent 1999 FETCHes for a gap of 1999 keys and 3999 for 3999. Now 0 at both sizes, at 29 s and at 71 s, counted where the reader sends them and where the publisher serves them. With 40 s of quiet before the lost group (a gap of 39 999 999 keys): 0 (M5).
+- **The lost key decides nothing that is read.** It is compared with the mark, to drop the record. A received key still never moves the floor. By reading, not by test: a relay that keeps sending failing groups above the mark can make the bridge subscribe again once per 10 s per track; it cannot hide a group.
+- **What the successor is sent.** The publisher's cached groups again, from the oldest. In M4 that included the lost group, which arrived whole the second time and was read. It was **not delivered**: the bridge ended that group's mirror group when it failed, and an ended mirror group is not opened again (`frame_refused`, result `mirror_group`). So the rule does not recover the lost group. For the pin the group is now a whole arrival, and the gap below it goes stale in the ordinary way.
+- **If the group is lost every time it is sent:** one replacement per 10 s for as long as that lasts, each with 0 FETCH: 7 replacements in 71 s in the test. The rate is bounded by construction: a successor has to take a group and wait 10 s again.
+- **A group that stalls and then fails.** A group that has not failed counts as an arrival, so the gap below it goes stale with it and is not asked (40 s stalled: 0 FETCH). When it fails after more than 10 s, the rule is already due, and it is applied in the step that reports the failure (M6: 0 FETCH sent in the run of §9.8).
+- **Not recorded:** a group the pin gave up under its budget (`old`), and a group the cache let go of before it was read (`TooFarBehind`, the error the 128 stuck readers of S3 end with). Both happen only to a group that a newer one superseded 30 s before, and the gap below is stale with that newer group. S3 still passes with no replacement.
+- **A loss the feed passes is left alone.** In L1 and M3 the next group is delivered, the mark passes the lost key, and nothing is replaced.
+- **What the user loses.** Nothing that played before: the rule acts on a track that has delivered nothing for 10 s. A group that arrives while the replacement is being opened is delivered by the successor, one subscribe later; that delay was not measured over a network. The successor's floor is at the mark, so the mark's own group is read again and refused (`frame_refused`), which adds reports and no media.
+
+### 9.3 The rules are checked on manifest groups too (F2, F3)
+
+The quiet rule and the loss rule are one check (`DecryptBridge.#rules`), run at three moments:
+
+1. by the subscription's timer, when a rule falls due;
+2. when a group of the track is taken, before the next receive;
+3. **new:** when a manifest group is taken (`#readManifest`), for every track of the session.
+
+The product's publisher writes a manifest group every second (`EncryptBridge`, `refreshMs` default 1000; `cc/page/ports.ts` does not set it). So a page whose timers are held back still checks both rules about once a second while the publisher is there. The review's observation "no next group means no bridge loop check during the silence" was true of moments 1 and 2.
+
+- The rules fall due 10 s after the last delivered frame, or after the lost group was taken. The pin asks 30 s after the gap opened. A check that runs within 20 s of a rule falling due is in time.
+- **Measured.** With no bridge timer ever firing: one manifest group 10 s after the loss, then 71 s: 0 FETCH at both ends (M4, timers throttled). A new audio group 15 s after the loss, its first frame held: the rule is applied when that group is taken, 0 FETCH (M7). A manifest group after 10 s of quiet: a late group below the mark is not read (W1, timers throttled, manifest first).
+- These tests model throttling as "the bridge's timers never fire and the pin's do", which is the reviewer's model and harsher than a browser that delays every timer alike. No browser was throttled.
+
+### 9.4 What a page needs to show a track that is not playing (F1; §8, 3)
+
+`DecryptBridge.tracks`: a read-only list, one `TrackState` per media or catalog track of the current session, a fresh frozen copy per read. Documented at the type in `cc/bridge.ts`.
+
+| Field | Meaning |
+|---|---|
+| `phase` | `idle` (subscribed, no group of the track yet: not a fault), `starting` (a group is known, START is not processed, nothing is read), `reading`, `retrying` (C1 set a time for the next subscription), `opening` (none open at this instant), `parked`, `ended` |
+| `deliveredAt` | the bridge clock at the newest delivered frame, or undefined |
+| `startTimeouts`, `startWaitMs`, `startDue` | the backoff of §9.1: how often in a row, the wait now, and when the current wait ends |
+| `failure` | the last `track_failed` of the name: error, C1's action, time |
+| `retryAt` | when C1 admits the name again, in `retrying` |
+
+Also `OwnedTrack.known` (a group of the track has been seen, nothing read for it) and the report `track_refreshed`. Nothing is displayed by this change: `cc/page/` is not touched by it. (Another change, `b1b2c9d7`, has since made the page show failed and waiting tracks from the bridge's reports; §9.6, 5.) A page reads `tracks` on a bridge report and on a timer, since a wait that ends well reports nothing.
+
+### 9.5 Claims corrected (F2, F3, F4)
+
+Each is corrected where it stood, marked *Corrected, §9.5*, and in the code comment that repeated it.
+
+| Was | Is |
+|---|---|
+| §2.5, and the comment on `startWaitMs`: failures 10 s apart "never fill" C1's budget | They fill it (six in 60 s). Alone they never block a replacement, because the oldest charge has left the window when the seventh is asked. Mixed with other failures of the name they do block: T5 has two START timeouts and five authentication failures inside 60 s, six replacements granted, then `unavailable_retryable` until the first charge is 60 s old, then the track plays again |
+| §3 and §4: with a backlog behind a late START "every group plays" | S1's backlog reached the mirror whole. That is S1's result. In S3, of three whole groups that waited behind 128 stuck readers for 30.5 s, only the newest reached the mirror; the two older ones were skipped as stale. S3 now asserts this |
+| §2.3: stuck readers hold a track "for at most" 30 s | With a 30 s max age, a newer group having arrived, and clocks that advance. The bridge has no timeout of its own |
+| §4 and the comment on the quiet rule: a group below the mark that "arrives more than 10 s after" the newest delivered frame is given up | The rule takes effect at a check, not at an arrival deadline. With no timer firing and no group taken in between, a group 30 ms below the mark that arrived 10.01 s into the quiet was handed over and played (W1, timers throttled) |
+| §2.4: applying the rule when a group is taken "holds even if the timer is late" | Only for a track on which a group arrives. In a silence the pin asks from its own timer. §9.3 adds the manifest check |
+| §3: the known gap costs "at most the number of keys between the mark and the lost group" | True for timely bridge timers and one gap whose every answer is a refusal. Not a maximum otherwise; the row is rewritten |
+| §3: "the pin asks each key once" | Once while every answer is a refusal. A key whose fill was served and then evicted before the reader took it is asked a second time |
+
+### 9.6 What stays open
+
+1. **No check for 20 s.** A page on which no timer fires, and to which no group of the track and no manifest group comes, for 20 s after a rule fell due, applies neither rule. The pin then walks the gap above the mark and the gaps inside the window below it, limited by nothing but their keys (M4 control, known gap: 2861 FETCHes served in the run of §9.8 before the test closed it, 476 above the mark and 2385 below; 3012 and 3062 in two earlier runs. The test stops the walk, so the number says how far it got, not where it ends). A paused publisher with a throttled reader would be such a page; that combination was not produced in a browser.
+2. **A walk the bridge cannot see.** The loss rule acts on a group whose read fails in the bridge. The pin also asks for runs a relay declares dropped (§3, last paragraph). No test makes a relay do that.
+3. **The relay's own requests** (§7). Unchanged.
+4. **`LOSS_CEILING`** of r2 (2 FETCHes per lost group) is met by L1, M4, M5, M6 and M7 with 0, and not in the case of item 1.
+5. **The page.** Commit `b1b2c9d7` (another change, landed while this one was written) shows failed and waiting tracks from the bridge's reports. It does not read `DecryptBridge.tracks`, and `track_refreshed` is not among the reports it notes.
+6. **The page artifact.** These are page sources again; the build on production (`97c932fb005241886828`) is the repair without this section. Nothing was rebuilt, accepted or deployed here.
+
+### 9.7 Option 3 of §7, a subscription without fills: decided, not done here (F2)
+
+The review asks for option 3 before wider deployment. It is the right end state, and it is not in this change.
+
+**Why it is right.** With fills off the reader sends no FETCH at all, whatever the timers do and whatever arrives. That closes item 1 and item 2 of §9.6, which no rule in our own code can: every rule here needs a moment to run in. It gives up recovery by a successful fill, which the product has never had (every FETCH in every run was refused; a group lost above the mark is not even asked, only the keys below it). It would also make the START gate, the quiet rule and the loss rule unnecessary as protection against fills; the floors would stay as read filters.
+
+**Why not here.**
+
+- The JavaScript pin has no way to carry a patch. `cc/scripts/pinned-deps.sh` takes the six packages from the pinned commit with `git archive` and accepts them only if all 1379 files match `pinned-deps.lock` by hash. The page artifact is built from the same frozen tree (`producer-pins.json`, `tree_sha256`). A first patch needs a patch step and a new lock in both paths, and their tests (`pinned-deps.test.sh`, `artifact.test.sh`).
+- Every result obtained on the pin has to be produced again on the patched tree: the pinned test files, the vectors, the page artifact and its acceptance. `proposal-2026-12-26-c4-rekey-r3.md` §5.9 option B lists the same cost for another patch.
+- The patch is then carried at every pin move or sent upstream. Only Duke or his named submitter opens an upstream PR (`native/vendor/moq-webrtc/VENDOR.md`).
+- The Rust side has a carry already (`native/mjolnir_relay/carry/`, `moq-carry.sh`), but a relay change is a relay build and deploy, and the review wants both hops verified with FETCH counted at each.
+
+That is several reviewed steps and a new artifact. The local rule closes the measured case now. Follow-up bead: `mjolnir-rurh.9.2.6`, which holds the outline below.
+
+**Patch outline** (pin paths under `js/net/src/`, line numbers at `4a6f522`):
+
+1. `track.ts:346`, `Subscription`: a field `fills?: boolean`, default true. Carried through `subscriptionDefaults` (`track.ts:400` to `428`), `Subscriber.update` (`track.ts:5015`) and `fork` (`track.ts:4321`). Local only: nothing in SUBSCRIBE or SUBSCRIBE_UPDATE changes.
+2. `Subscriber.#askFills` (`track.ts:3526`): return undefined when the reader's subscription has `fills: false`. It is the one place a group reader's misses become requests (called at `track.ts:3734`, `3839`, `4537`, `4806`, `4907`).
+3. `Subscriber.#askHead` (`track.ts:3781`): return false for such a reader, so a group without its head is skipped instead of fetched.
+4. `Subscriber.#askFetch` (`track.ts:3715`) is the explicit fetch API and stays.
+5. Tests in the pin's own suite: a lost group with silence, a late START, and a quiet resumption each send no FETCH with `fills: false`; and with it a group that arrives after its successor is still delivered from the live feed, a join still gets the cached groups, and a resubscription still continues an interrupted group.
+6. In `cc/`: `SUB` gets `fills: false`. C4 is rerun with the gate, the quiet rule and the loss rule each switched off in turn, to see which of them is still needed.
+7. The relay: the same option in `rs/moq-net/src/model/track/miss.rs` (`Misses::judge`), as a third file in `relay/carry/`, only if a walk of the relay's own is ever seen (§7: none was).
+8. Verify what the review lists: live reordered groups, cached starts, continuation, and both relay hops with the harness of §5.4.
+
+### 9.8 What was checked
+
+All of this on the Mac of §5 (macOS, `aarch64-apple-darwin`, Bun 1.3.14, Node 26.3.0), 2026-12-26 and 27. `node_modules` was copied from the main checkout and passed `cc/scripts/pinned-deps.sh verify` (1379 files against the lock).
+
+**Tests added or changed** (`cc/c4-backfill.pinned.test.ts` 48 → 61, `cc/owned-reader.pinned.test.ts` 14 → 15):
+
+| Test | What it shows | Result in the recorded run |
+|---|---|---|
+| T2 | every START 10.1 s late | one `Refused:start` each on the catalog and video, then both play; 0 FETCH |
+| T3 | START never comes, 190 s | video fails after 10, 20, 40, 60, 60 s, each time `resubscribe`; released, it plays and the wait is 10 s again; 0 FETCH |
+| T4 | the wait starts over after a START | a later subscription with no START fails after 10 s, not 20 |
+| T5 | START timeouts share C1's budget | 2 START timeouts and 5 authentication failures in 60 s: six replacements, then `unavailable_retryable`; plays again at C1's time |
+| M4 product, gaps of 1999 and 3999 keys | lost newest group, then 71 s of silence | 0 FETCH sent and served at 29 s and at 71 s; one `track_refreshed`; nothing charged |
+| M4 product, lost every time | the group fails on every subscription | 0 FETCH; 7 replacements in 71 s; the group was sent 8 times |
+| M5 | 40 s of quiet, then the resuming group lost | 0 FETCH; 39 999 999 keys in the gap |
+| M4 product, timers throttled | no bridge timer fires; one manifest group | 0 FETCH at both ends |
+| M7 | timers throttled; the next audio group 15 s later, first frame held | 0 FETCH |
+| M6 | a group stalls 40 s, then fails | 0 FETCH sent and served |
+| M4 control, known gap | timers throttled, no group of any track | the walk of §9.6, item 1 |
+| M4 control, bridge clock still | no rule can fall due | a walk (46 FETCHes before the test closed it) |
+| L1 product, M3 product | a loss the feed passes | now also assert no `track_refreshed` |
+| S3 | 128 stuck readers | now also asserts that of three whole groups behind them only the newest reached the mirror, and that nothing was replaced |
+| W1, timers throttled | a late group 10.01 s into the quiet | it is delivered: the rule is not a deadline |
+| W1, timers throttled, manifest first | the same after one manifest group | it is not read |
+| P10c | `OwnedTrack.known` | false until a group was seen; a track that ends with none stays unknown |
+
+**Each change removed alone** from `cc/bridge.ts`, the C4 file run, the file put back:
+
+| Removed | Tests that then fail |
+|---|---|
+| The backoff (a fixed 10 s wait) | T2, T3 |
+| The reset of the wait on a processed START | T2, T3, T4, T5 |
+| The loss record | both M4 products, M4 lost every time, M5, M4 throttled, M7, M6 |
+| Applying the loss rule when the failure is reported | M6 |
+| The check on a manifest group | M4 throttled, W1 throttled with a manifest group |
+| The exclusion of `TooFarBehind` | S3 |
+| Dropping the record when the mark passes it | L1 product, M3 product |
+| The check when a group of the track is taken | M2 throttled, M7 |
+| Re-arming the rules timer | both M4 products, M4 lost every time, M5, W1 product |
+
+T5 and "W1, timers throttled" state behaviour that was already there; no change makes them fail.
+
+**The package's runner** (`cc/scripts/test.sh`), after these changes and those of §10, rebased on `origin/main` `7bf55ffa`: `ALL OK`. bun 483 of 483 in 19 files (of them `c4-backfill` 61, `owned-reader` 15, `session-close` 15), node 329 of 329 in 10 files, probes 27, lowered-budget 5, vectors 7, strict TypeScript rc 0, page-build 1 run and 15 skipped for want of an artifact. Not run for want of inputs: page-parsers, watch-pinned, artifact-stage, artifact-acceptance, pinned-deps-mutants. The same code before the rebase, on `bd050324`: `ALL OK`, bun 448 (428 before this work) and node 294; the difference is the tests `b1b2c9d7` and `526e934a` added. The commits were then moved onto `2948d1db`, which adds one review document, and the runner was not run again.
+
+**Through the relay.** The harness of §5.4 ran on this Mac without Docker: 5 natural and 3 held joins in each of Brave (Chromium 159) and Firefox 161, on the page bundled from the final `bridge.ts` and `owned-reader.ts`. All 16: 0 FETCH at the reader, at the relay on both hops and at the publisher; no page error. One Firefox launch timed out before a join and that join was run again. Record: `spikes/complete/subscription-fix-hop/README.md`, "Run after the review of the repair", and `results/review2-*.jsonl`.
+
+**Not checked.**
+
+- No browser was throttled, and no fault was injected through the relay. The relay joins last 6 s and exercise none of the 10 s rules; they show an ordinary join is unchanged.
+- The delay a replacement adds over a real network (§9.2, last point).
+- Option 3 (§9.7) is not built.
+- No page artifact was built, accepted or deployed, and nothing was run against production.
+- Steps of the runner that need the frozen moq workspace or an artifact did not run here (listed in its last line).
+
+Commits on `main`: `48d3f6b9` (code and tests of §9.1 to §9.5), and the commit that adds this text and the relay record.
+
+## 10. A retry owed when the instance ends (2026-12-27, bead `mjolnir-a8tt`)
+
+Separate from §9. This answers finding 1 (P0) of [`reviews/2026-12-27-reconnect-proposal-review.md`](reviews/2026-12-27-reconnect-proposal-review.md), which the reviewer reproduced on the pinned bridge. The change is in `cc/bridge.ts` only. `cc/reader-policy.ts` (C1) is not touched.
+
+### 10.1 The fault
+
+A name whose subscription failed seven times inside 60 s has used C1's six replacements. C1 then holds the name back until its oldest charge is 60 s old and grants one clocked retry, which only `retryTrack` takes up. C1 keeps that grant when the instance ends, as it keeps the name's mark and budget. The bridge kept "this name is waiting" in the session, which the next instance starts without.
+
+- **A media or catalog name.** In the instance accepted next for the same epoch, `track()` answered `retry_wait`. The bridge set a timer; when it fired, `retryTrack` issued a handle and charged it, and `#restart` dropped the handle because the session had no entry for the name. From then on C1 held a live handle that nothing read, and every snapshot was refused as `live`. The track never played again in that epoch.
+- **The manifest.** `#accept` asked `track()`, got `retry_wait` and ended the instance. Every later acceptance of the epoch did the same, whatever the clock said.
+
+### 10.2 The change
+
+1. **A listed name C1 holds back** is recorded as waiting (`Session.owed`) and its retry is taken up through `retryTrack`: at once if its time has passed, needing no timer, else at its time. When the retry issues a handle, the name gets its session state on that handle. The mirror track, the mark and the consuming generation belong to the epoch and were never dropped, so the mirror subscription a watcher already holds goes on.
+2. **A waiting name that is no longer listed** stops waiting and its timer is cancelled. Nothing is charged. C1 still holds the retry, and a later listing meets it again.
+3. **The manifest.** An instance accepted while the manifest's retry is owed is kept. If the time has passed, the retry is taken at once and the probe's own subscription is read on. If not, the instance reads no manifest until then: C1 has issued no handle to judge a frame with, so the probe's subscription is closed, and at the time the retry opens the manifest again.
+4. **One retry timer per name.** Before, each snapshot that listed a waiting, re-listed name set another.
+5. **Read-only state.** `DecryptBridge.tracks` lists a waiting name as `retrying` with its `retryAt`. `DecryptBridge.manifestRetryAt` is the manifest's wait. A retry that is taken up at once is not reported as `track_refused`; one that waits is, once, with reason `retry_wait`.
+
+What the review asked to be preserved: the budget (the retry is the one charge, made by C1 when it starts, and nothing is charged while a name waits or is delisted), the mark, the mirror, and the consuming generation (one throughout, by the test).
+
+### 10.3 What was checked
+
+`cc/session-close.pinned.test.ts`, 9 → 15, on the fixture of the reviewer's run (`cc/pinned-support.ts` `world`, video at 1000, a manifest every 50 ms) with a reader clock that moves only when the test moves it (`manualClock`), so the seven failures are charged at one instant. Before the failures video delivers one group to a mirror subscription that is then held to the end.
+
+| Test | Case | Asserted |
+|---|---|---|
+| S4, before | video owed; the epoch accepted again 5 s later | shown `retrying` with C1's time; one `track_refused`; no subscription and no charge until that time; then one subscription |
+| S4, after | accepted again 61 s later | subscribed at once with no clock movement; no `track_refused` |
+| S5, before | the manifest owed; accepted again 5 s later | the instance is not ended; `manifestRetryAt` is C1's time; no manifest frame applied until then; then one new manifest subscription |
+| S5, after | accepted again 61 s later | the probe's subscription is read on; no further one |
+| S6 | video waiting, then taken off the manifest | it stops waiting; no subscription at its time; listed again, one subscription |
+| S7 | video waiting in its own instance, delisted and listed again | one retry timer however many snapshots list it |
+
+In all of them: C1's count for the name is 6 before and 1 after the retry (the six old charges are out of the window by then); the mark after re-acceptance is the mark the ended instance left; the next frame on the held mirror subscription is the fresh one; one consuming generation; one `instance_ended`. In S4 and S5 the group delivered before the failures is offered to the new subscription and both its frames are refused. In S6 and S7 the publisher's track was made again and may not offer it.
+
+All six fail on the bridge as it was. Each part removed alone, S3 to S7 run, the file put back:
+
+| Removed | Tests that then fail |
+|---|---|
+| Session state for the owed name (the handle is dropped, as before) | S4 both, S6 |
+| The manifest's retry on acceptance (the instance is ended, as before) | S5 both |
+| Waiting when the manifest's retry is not due | S5 before |
+| Taking a due retry at once (a timer instead) | S4 after, S6 |
+| Ending the wait of a delisted name | S6 |
+| Cancelling the timer of a delisted name | S6 |
+| Skipping C1 for a name that already waits | S4 before |
+| One timer per name | S7 |
+| Waiting names in `tracks` | S4 before, S6 |
+
+As first written S7 failed in 3 of about 12 runs, on the assertion that the old group is offered again: after the publisher's track is made again it sometimes is not. S6 made the same assertion. In both it now applies only if the group was offered. After that, S4 to S7 passed 12 runs in a row.
+
+**Not checked, and not changed.**
+
+- A waiting instance (S5, before) has no subscription for up to 60 s and so cannot notice that its transport died until the retry opens the manifest. Nothing in this change ends it sooner.
+- A retry of a name that is parked in its own instance is still taken at its time and held for the next listing, as before (S7 goes through this).
+- The other findings of that review (2 to 12) are about the page and the session layer and are not touched. Finding 10 notes that a cached manifest can accept an epoch before a fresh snapshot lists anything; that is as it was.
+- No browser, relay or production run was made for this section.
+
+Commit on `main`: `0e24a286`.
+

@@ -50,6 +50,21 @@ After the review, the repaired reader (room under the reader cap, quiet rule, ST
 
 All 16 joins: 0 FETCHes at the reader, the relay (both hops) and the publisher; no page error; every track's mark at the last group written. The 6 s observation is shorter than the repair's two 10 s timers, so these joins do not exercise the quiet rule or the START deadline. They show that a join through the relay is unchanged by the repair.
 
+## Run after the review of the repair
+
+After the changes of design note §9 and §10 (START backoff, loss rule, rule checks on manifest groups, the retry owed across instances), the reader was run the same way on 2026-12-27 (UTC): 5 natural joins and 3 held joins in each of Brave and Firefox, files `results/review2-natural-*.jsonl` and `results/review2-held-*.jsonl`. Differences from the first table:
+
+| Item | Value |
+|---|---|
+| Mjolnir revision | `bd050324` plus the working tree of that change (`cc/bridge.ts` and `cc/owned-reader.ts` as later committed) |
+| Page | `hop.ts`, unchanged, bundled against the working-tree `bridge.ts` and `owned-reader.ts`; bundle sha256 `1efeed42d4b4b31369165c24d0f3fd07ffa0ae26ce9a1f9a436ffa52b9895dd8`. `variant` is `after` in these files too |
+| Binary | The same existing `harness` as the repair run, sha256 `f89697ddb89d54a8685684cf5bd059e0d1f9c7c59f286d9eba6a399ec2c7eda6`, not rebuilt |
+| Browsers | Brave with Chromium 159.0.8154.113, Firefox 161.0.1, headless, `playwright-core` 1.61.1 |
+
+All 16 joins: 0 FETCHes at the reader, at the relay (received and opened) and at the publisher; no page error; in the held joins the oldest cached group of every track was delivered. The 5 natural Firefox joins reported 14 `frame_refused: too_old`, the same kind as the 13 of the repair run. One Firefox launch timed out before any join was made (second held round); that join was run again and is line 3 of `review2-held-firefox.jsonl`, numbered 2. The package's test runner was running on the same machine during that one join.
+
+As in the repair run, 6 s of observation is shorter than every 10 s rule, and no fault is injected. These joins show that a join through the relay is unchanged. They do not exercise the START backoff, the loss rule or the owed retry.
+
 ## Not done
 
 No fault was injected, so no lost group, no delayed first frame, no backlog behind a late START and no missing START. No instrumented relay: request totals only, as §3 of `c4-sm-prep.md` allows with the stock log. Safari was not tried. This is not slice S-M and no S-M cell is scored by it.
