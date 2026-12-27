@@ -21,9 +21,18 @@
 import { CALL_VIDEO_CODEC } from "../call/codec-policy.ts";
 import type { Attempt, CaptureTrack, Publisher, Reader, ReaderFacts, Rendition, SessionPorts } from "../call/session.ts";
 
-/** Pinned bridge report kinds this file reads (bridge.ts `BridgeEvent`). */
+/**
+ * Pinned bridge report fields this file reads or passes on (bridge.ts `BridgeEvent`). Only `kind`
+ * is acted on here; the rest is handed to `readerReport` unchanged for the page to show and log.
+ */
 export interface BridgeReport {
   kind: string;
+  track?: string;
+  error?: string;
+  action?: string;
+  reason?: string;
+  epoch?: string;
+  names?: readonly string[];
 }
 
 export interface Disposable {
@@ -50,7 +59,9 @@ export interface EncoderLike extends Disposable {
 
 export interface PlayerLike extends Disposable {
   video: { out: { stats: Getter<{ frameCount?: number } | undefined> } };
-  broadcast?: { out?: { catalog?: Getter<{ video?: { renditions?: Record<string, { codec?: string }> } } | undefined> } };
+  /** Absent on the video-only player used for the person's own stream. */
+  audio?: { out: { stats: Getter<{ bytesReceived?: number } | undefined> } };
+  broadcast?: { out?: { catalog?: Getter<{ video?: { renditions?: Record<string, { codec?: string; enabled?: boolean }> } } | undefined> } };
 }
 
 export interface ReaderStatus {
@@ -186,8 +197,15 @@ export interface HangDeps<T extends HangTypes> {
 }
 
 export interface FactoryEvents<C = unknown> {
-  peers(labels: { label: string; codec?: string; frames: number }[]): void;
+  /**
+   * Every remote reader, twice a second. `video`: the person's catalog lists an enabled video
+   * rendition; undefined until a catalog has arrived. `audio`: audio bytes the player has received
+   * so far; undefined when the player counts none.
+   */
+  peers(labels: { label: string; codec?: string; frames: number; video?: boolean; audio?: number }[]): void;
   remoteCanvas(label: string, canvas: C | undefined): void;
+  /** Every report of a remote reader's DecryptBridge, as emitted (mjolnir-rurh.5.3). Read only. */
+  readerReport?(label: string, e: BridgeReport): void;
 }
 
 type Factories<T extends HangTypes> = Pick<SessionPorts<T["input"], MediaTrack<T["source"]>>, "reader" | "publisher" | "video" | "audio">;
@@ -212,8 +230,8 @@ const configKey = (c: { codec: string; width?: number; height?: number; framerat
 export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEvents<T["canvas"]>): Factories<T> {
   /** The live generation's Broadcast, cleared by the generation's own release. */
   let broadcast: T["broadcast"] | undefined;
-  const remotes = new Map<string, { label: string; frames: number; codec?: string }>();
-  const reportPeers = () => ev.peers([...remotes.values()].map((x) => ({ label: x.label, codec: x.codec, frames: x.frames })));
+  const remotes = new Map<string, { label: string; frames: number; codec?: string; video?: boolean; audio?: number }>();
+  const reportPeers = () => ev.peers([...remotes.values()].map((x) => ({ label: x.label, codec: x.codec, frames: x.frames, video: x.video, audio: x.audio })));
 
   const reader = async (label: string, input: () => T["input"] | undefined, opts: { audio: boolean; ownEpoch?: string }, at: Attempt): Promise<Reader> => {
     const cred = d.credential(label);
@@ -245,6 +263,7 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       localPath: mirrorPath,
       report: at.fence((e: BridgeReport) => {
         if (e.kind === "metadata_difference") metadataDifference = true;
+        if (!self) ev.readerReport?.(label, e);
         if (!dec) return;
         const f = facts(dec.policy.status);
         for (const l of listeners) l(f);
@@ -272,7 +291,7 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       ? new d.Player({ origin: d.origins.mirror, name: mirrorPath, video, audio: { muted: false, volume: 1 } })
       : new d.VideoPlayer({ origin: d.origins.mirror, name: mirrorPath, video });
     at.own(() => player.close());
-    const r = { label, frames: 0, codec: undefined as string | undefined };
+    const r = { label, frames: 0, codec: undefined as string | undefined, video: undefined as boolean | undefined, audio: undefined as number | undefined };
     remotes.set(label, r);
     at.own(() => {
       if (remotes.get(label) === r) remotes.delete(label);
@@ -282,7 +301,11 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
     const tick = d.setInterval(
       at.fence(() => {
         r.frames = player.video.out.stats.peek()?.frameCount ?? 0;
-        r.codec = Object.values(player.broadcast?.out?.catalog?.peek()?.video?.renditions ?? {})[0]?.codec;
+        const catalog = player.broadcast?.out?.catalog?.peek();
+        const renditions = Object.values(catalog?.video?.renditions ?? {});
+        r.codec = renditions[0]?.codec;
+        r.video = catalog ? renditions.some((v) => v.enabled !== false) : undefined;
+        r.audio = player.audio?.out.stats.peek()?.bytesReceived;
         reportPeers();
       }),
       500,

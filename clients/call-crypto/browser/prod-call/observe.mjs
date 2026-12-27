@@ -143,6 +143,10 @@ export function sampleInPage() {
     audioReceive: codeOf("#audio-receive-state"),
     peers: [...document.querySelectorAll("#peers li")].map((l) => ({ codec: l.dataset.codec, frames: Number(l.dataset.frames) })),
     peerStates: [...document.querySelectorAll("#peer-states li")].map((l) => l.dataset.states),
+    // What the page tells this viewer about each remote person (mjolnir-rurh.5.3).
+    peerVideo: [...document.querySelectorAll("#peer-states li")].map((l) => l.dataset.video ?? null),
+    peerTracks: [...document.querySelectorAll("#peer-states li")].map((l) => l.dataset.tracks ?? null),
+    tiles: [...document.querySelectorAll("#stage figure")].map((f) => ({ video: f.dataset.video ?? null, captionHasText: (f.querySelector("figcaption")?.textContent ?? "").includes(" — ") })),
     canvas,
     audio,
     decoders: JSON.parse(JSON.stringify(rec.decoders)),

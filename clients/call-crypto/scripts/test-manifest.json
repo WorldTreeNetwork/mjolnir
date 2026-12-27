@@ -42,7 +42,9 @@
         "call/call.test.ts": 93,
         "call/session.test.ts": 56,
         "call/encode-probe.test.ts": 17,
-        "page/ports.test.ts": 19
+        "page/ports.test.ts": 21,
+        "page/peer-view.test.ts": 12,
+        "page/copy.test.ts": 4
       }
     },
     "page-policy": {
@@ -76,7 +78,9 @@
         "call/call.test.ts": 93,
         "call/session.test.ts": 56,
         "call/encode-probe.test.ts": 17,
-        "page/ports.test.ts": 19
+        "page/ports.test.ts": 21,
+        "page/peer-view.test.ts": 12,
+        "page/copy.test.ts": 4
       }
     },
     "probes": {

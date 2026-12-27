@@ -4,13 +4,33 @@
 // No string here ever interpolates a secret, token, invite or URL.
 // The invalid-invite recovery strings live in page/boot.ts (entry chunk, no static import); review them too.
 
+import type { RefreshError } from "../call/admission.ts";
+import type { ImportError } from "../call/credential.ts";
+import type { AudioCode, VideoCode, VideoReason } from "../call/media-state.ts";
+import type { OwnerInviteError } from "../call/owner-invites.ts";
+import type { RelayError } from "../call/relay-config.ts";
+import type { SessionState } from "../call/session.ts";
+import type { PeerVideoCode, TrackCode, TrackKind } from "./peer-view.ts";
+
+/** States the page itself sets (app.ts), besides the codes the call modules return. */
+export type PageCode = "invite_needed" | "bootstrap_scrub_failed" | "call_ended" | "left" | "owner_setup" | "owner_ready" | "guest_ready" | "refresh_ok" | "refresh_ok_owner" | "refresh_key_check_failed";
+/** A remote person's stream, from the reader's facts. */
+export type PeerCode = "ready" | "older_stream_only" | "unavailable_retryable" | "metadata_difference";
+export type ReceiveCode = "audio_receive_ok" | "audio_receive_api_missing";
+/**
+ * Every code the page can put on screen. STATE_TEXT is typed by it, so a code with no text does not
+ * compile (scripts/test.sh and scripts/typecheck-page.sh), and page/copy.test.ts checks the same
+ * against the sources at run time. `guest_ready` once reached the screen as its raw name.
+ */
+export type StatusCode = PageCode | SessionState | VideoCode | AudioCode | RefreshError | ImportError | OwnerInviteError | RelayError | PeerCode | ReceiveCode | PeerVideoCode | TrackCode;
+
 export const SECURITY_NOTE =
   "End-to-end protected: the relay carries encrypted media it cannot read. " +
   "If you opened this call from a link, your browser has already saved that link — including the call key and admission token — " +
   "in its history before this page ran. This page clears the address bar but cannot erase browser history. " +
   "Anyone who can run code on this site, or who holds the link, can join as the invited person.";
 
-export const STATE_TEXT: Record<string, string> = {
+export const STATE_TEXT: Record<StatusCode, string> = {
   invite_needed: "No call key. Start a new call, or paste an invite.",
   bootstrap_scrub_failed: "This page could not clear the invite from the address bar, so it will not join.",
   invite_invalid: "That invite is not valid. Ask for a new one.",
@@ -19,11 +39,11 @@ export const STATE_TEXT: Record<string, string> = {
   relay_config_invalid: "This call page has no usable relay configured.",
   connecting: "Connecting…",
   connected: "In the call.",
-  reconnect_failed: "Lost the connection to the relay.",
+  reconnect_failed: "No connection to the relay. Check your network, then press Reconnect.",
   reconnecting: "Reconnecting…",
   superseded_by_another_instance: "You joined this call from another device or tab, so this one stopped publishing. You can still watch.",
   resuming: "Publishing from this device again…",
-  ready: "Playing.",
+  ready: "Stream connected.",
   older_stream_only: "Only an older stream from this person is available.",
   unavailable_retryable: "Waiting for this person's stream.",
   metadata_difference: "This person's stream settings changed; some tracks may not play.",
@@ -34,6 +54,7 @@ export const STATE_TEXT: Record<string, string> = {
   left: "You left the call. Reloading or reopening needs the invite again.",
   owner_setup: "Call key created. Paste your own admission to join.",
   owner_ready: "Ready. Invite guests now or from inside the call.",
+  guest_ready: "Ready. Join the call when you want to.",
   // Video (amendment §1).
   video_idle: "Camera off.",
   video_starting: "Starting camera…",
@@ -71,9 +92,22 @@ export const STATE_TEXT: Record<string, string> = {
   refresh_key_check_failed: "This browser could not check that invite's call key. Nothing was changed.",
   audio_receive_ok: "",
   audio_receive_api_missing: "This browser cannot play call audio here; video still works.",
+  // A remote person's video, from their catalog and the pictures decoded here.
+  peer_video_off: "No video from this person: their camera is off, or their browser could not send it.",
+  peer_video_waiting: "Waiting for this person's video…",
+  peer_video_playing: "Video playing.",
+  peer_video_stalled: "This person's video is not arriving right now.",
+  // A remote person's tracks, from the reader's reports. %s is the kind of track (KIND_TEXT).
+  peer_track_reconnecting: "Reconnecting this person's %s…",
+  peer_track_waiting: "This person's %s failed to start several times. Waiting before trying again.",
+  // Nothing of that kind has arrived since the failure. The page cannot tell whether a retry ran.
+  peer_track_silent: "No %s from this person since a connection problem. If it does not come back, press Reconnect.",
+  peer_track_failed: "This person's %s stopped and is not being retried.",
 };
 
-export const REASON_TEXT: Record<string, string> = {
+export const KIND_TEXT: Record<TrackKind, string> = { audio: "audio", video: "video", screen: "screen share", stream: "stream" };
+
+export const REASON_TEXT: Record<NonNullable<VideoReason>, string> = {
   startup_timeout: "It did not start within 10 seconds.",
   unknown: "The reason is unknown.",
   non_avc1_catalog: "The encoder produced a codec other than H.264.",
@@ -81,6 +115,8 @@ export const REASON_TEXT: Record<string, string> = {
   catalog_withdrawn: "The video stopped being published.",
 };
 
-export const text = (code: string) => STATE_TEXT[code] ?? code;
+export const text = (code: StatusCode): string => STATE_TEXT[code] ?? code;
+/** The text for one track of a remote person that is in trouble. */
+export const trackText = (t: { kind: TrackKind; code: TrackCode }): string => text(t.code).replace("%s", KIND_TEXT[t.kind]);
 
 export const MINT_HELP = (room: string, label: string) => `mj relay token ${room} ${label} --json`;

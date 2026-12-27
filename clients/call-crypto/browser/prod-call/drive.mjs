@@ -124,13 +124,21 @@ async function mint(command, prefix) {
   return { json: r.stdout, label: m[2] };
 }
 
+const cspCount = (page) => page.evaluate(() => globalThis[Symbol.for("mjolnir.prodcall")].csp.length);
 const shot = async (page, name) => {
   // Playwright's own mask and caret options inject a <style>, which this page's CSP reports. Hide
   // the commands and text boxes through the CSSOM instead, which the policy allows.
+  // In Firefox the screenshot itself still injects a <style>, whatever options it is given (tried
+  // 2026-12-27 with 161.0.1: viewport or full page, caret, animations, scale; Brave injects none).
+  // The page's policy blocks and reports it. So the reports are counted around each screenshot,
+  // and a report the screenshot made is recorded as the tool's, not the page's.
   const hide = (v) => page.evaluate((v) => document.querySelectorAll("code, textarea").forEach((e) => (e.style.visibility = v)), v);
+  const before = await cspCount(page);
   await hide("hidden");
   await page.screenshot({ path: join(outDir, name), fullPage: true, caret: "initial" });
   await hide("");
+  await sleep(300);
+  step(`screenshot ${name}`, { cspReportsBefore: before, cspReportsMadeByTheScreenshot: (await cspCount(page)) - before });
 };
 
 let failed;
@@ -219,6 +227,20 @@ try {
     out.muteTraces = { ...out.muteTraces, [`${from} muted, heard by ${to}`]: trace };
     const first = trace[1], end = trace.at(-1);
     step(`mute check: ${from} microphone, heard by ${to}`, { pageSaysAfterMute: code, wentSilent: silent, lastSoundMsAfterMute: lastSound, decodedAtClick: trace[0].decoded, decodedAt1s: first?.decoded, decodedAtEnd: end.decoded, soundAgainMsAfterUnmute: again.loud > 0 ? Date.now() - back : null });
+  }
+  // What a viewer is told when the other person's camera goes off and comes back (mjolnir-rurh.5.3).
+  // `data-video` on the person's line: peer_video_playing, peer_video_off, peer_video_waiting, peer_video_stalled.
+  for (const [from, to] of [["owner", "guest"], ["guest", "owner"]]) {
+    const seen = async () => ({ video: await attr(sides[to], "#peer-states li", "data-video"), line: await sides[to].locator("#peer-states li").first().textContent({ timeout: 2000 }).catch(() => null), tile: await attr(sides[to], "#stage figure", "data-video") });
+    const before = await until(seen, (x) => x.video === "peer_video_playing", 15000);
+    await sides[from].click("#toggle-camera");
+    const clicked = Date.now();
+    const off = await until(seen, (x) => x.video === "peer_video_off", 20000);
+    const offMs = Date.now() - clicked;
+    await sides[from].click("#toggle-camera");
+    const back = Date.now();
+    const on = await until(seen, (x) => x.video === "peer_video_playing", 30000);
+    step(`camera check: ${from} camera off and on, as told to ${to}`, { before: before.video, afterOff: off.video, offMs, tileAfterOff: off.tile, saysNoVideo: /No video/.test(off.line ?? ""), saysPlayingWhileOff: /Video playing/.test(off.line ?? ""), afterOn: on.video, onMs: Date.now() - back });
   }
   out.final = await read();
   await guest.click("#leave");

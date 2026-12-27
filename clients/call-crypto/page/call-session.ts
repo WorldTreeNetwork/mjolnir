@@ -17,6 +17,7 @@ import type { Admission } from "../call/admission.ts";
 import { contextFor } from "../call/credential.ts";
 import { capabilities } from "../call/codec-policy.ts";
 import { installEncoderGate } from "./encoder-gate.ts";
+import { note, noteLine, type TrackNote } from "./peer-view.ts";
 import type { AudioState, VideoState } from "../call/media-state.ts";
 import { CallSession as Core, type LogCode, type ReaderFacts, type SessionPorts, type SessionState } from "../call/session.ts";
 
@@ -41,8 +42,10 @@ export interface SessionEvents {
   audio(s: AudioState): void;
   receive(code: "audio_receive_ok" | "audio_receive_api_missing"): void;
   peer(label: string, facts: ReaderFacts): void;
-  peers(labels: { label: string; codec?: string; frames: number }[]): void;
+  peers(labels: { label: string; codec?: string; frames: number; video?: boolean; audio?: number }[]): void;
   remoteCanvas(label: string, canvas: HTMLCanvasElement | undefined): void;
+  /** A remote person's track failed, is being replaced, or came back (mjolnir-rurh.5.3). */
+  peerTrack(label: string, n: TrackNote): void;
 }
 
 // Feature detection: the DOM lib declares these always present; Partial models a browser without them.
@@ -82,6 +85,9 @@ const isVideo = (t: MediaStreamTrack): t is Publish.Video.StreamTrack => t.kind 
 const isAudio = (t: MediaStreamTrack): t is Publish.Audio.StreamTrack => t.kind === "audio";
 type Track = PlatformTrack<MediaStreamTrack>;
 
+/** Console lines about remote tracks per session; a subscription that keeps failing must not flood it. */
+const NOTE_LINES = 200;
+
 const LOG_TEXT: Record<LogCode, string> = {
   relay_connect_failed: "call: relay connect failed",
   reader_failed: "call: remote reader failed",
@@ -106,6 +112,7 @@ export class CallSession {
     const local = new Origin.Producer(); // plaintext, never attached to a session
     const mirror = new Origin.Producer(); // decrypted remote media, never attached to a session
     const selfMirror = new Origin.Producer(); // self reader output, never attached and never read
+    let lines = 0;
     // Allocating factories (page/ports.ts): attempt-owned, node-tested against constructor stubs.
     const factories = hangFactories<Bound>(
       {
@@ -137,7 +144,19 @@ export class CallSession {
         setInterval: (fn: () => void, ms: number) => window.setInterval(fn, ms),
         clearInterval: (h: unknown) => window.clearInterval(h as number),
       },
-      { peers: ev.peers, remoteCanvas: ev.remoteCanvas },
+      {
+        peers: ev.peers,
+        remoteCanvas: ev.remoteCanvas,
+        // The reader's own reports, checked (peer-view.ts `note`): one console line with the reason,
+        // and the page's per-person indication. Nothing here feeds back into the reader.
+        readerReport: (label, e) => {
+          const n = note(e);
+          if (!n) return;
+          const line = noteLine(label, n);
+          if (line && lines < NOTE_LINES) console.warn(++lines === NOTE_LINES ? `${line} (no further lines about remote tracks in this call)` : line);
+          ev.peerTrack(label, n);
+        },
+      },
     );
 
     const ports: SessionPorts<Origin.Producer, Track> = {

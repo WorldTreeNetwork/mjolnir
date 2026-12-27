@@ -9,8 +9,10 @@ import { OwnerInvites } from "../call/owner-invites.ts";
 import { Admission } from "../call/admission.ts";
 import { parseRelays } from "../call/relay-config.ts";
 import type { StartState } from "../call/bootstrap.ts";
-import { REASON_TEXT, SECURITY_NOTE, MINT_HELP, text } from "./copy.ts";
+import type { VideoState } from "../call/media-state.ts";
+import { REASON_TEXT, SECURITY_NOTE, MINT_HELP, text, trackText, type PeerCode, type StatusCode } from "./copy.ts";
 import { CallSession } from "./call-session.ts";
+import { PeerTracks, PeerVideo, type PeerVideoCode } from "./peer-view.ts";
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
@@ -65,12 +67,12 @@ export async function start(root: HTMLElement, startState: StartState) {
   return renderHome(ctx, startState.kind === "invite_error" ? startState.error : "invite_needed");
 }
 
-function render(ctx: Ctx, state: string, ...body: Node[]) {
+function render(ctx: Ctx, state: StatusCode, ...body: Node[]) {
   ctx.root.dataset.state = state;
   ctx.root.replaceChildren(el("p", { class: "note", id: "security-note" }, SECURITY_NOTE), el("p", { id: "status", "data-code": state }, text(state)), ...body);
 }
 
-function status(ctx: Ctx, code: string) {
+function status(ctx: Ctx, code: StatusCode) {
   const s = ctx.root.querySelector<HTMLElement>("#status");
   if (s) {
     s.dataset.code = code;
@@ -79,7 +81,7 @@ function status(ctx: Ctx, code: string) {
 }
 
 // ---- no credential: owner start, or guest paste ----
-function renderHome(ctx: Ctx, state: string) {
+function renderHome(ctx: Ctx, state: StatusCode) {
   const startBtn = el("button", { id: "start-call", type: "button" }, "Start a protected call");
   const paste = el("textarea", { id: "invite-paste", rows: "3", autocomplete: "off", spellcheck: "false", placeholder: "Paste an invite" });
   const join = el("button", { id: "invite-join", type: "button" }, "Use invite");
@@ -199,12 +201,42 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   const audioState = el("p", { id: "audio-state", "data-code": "audio_idle" }, text("audio_idle"));
   const receiveState = el("p", { id: "audio-receive-state", "data-code": "" }, "");
   const peers = el("ul", { id: "peers" });
-  const peerStates = new Map<string, string[]>();
+  // One remote person as the page shows them (mjolnir-rurh.5.3): the reader's facts, whether their
+  // video is arriving, and any of their tracks that failed and is not known to have come back.
+  interface Peer {
+    states: PeerCode[];
+    video: PeerVideo;
+    videoCode?: PeerVideoCode;
+    tracks: PeerTracks;
+    tile?: HTMLElement;
+    caption?: HTMLElement;
+    shown?: string;
+  }
+  const people = new Map<string, Peer>();
+  const person = (label: string): Peer => {
+    let p = people.get(label);
+    if (!p) people.set(label, (p = { states: [], video: new PeerVideo(), tracks: new PeerTracks() }));
+    return p;
+  };
   const peerFacts = el("ul", { id: "peer-states" });
-  const renderPeerStates = () =>
-    peerFacts.replaceChildren(
-      ...[...peerStates].map(([label, st]) => el("li", { "data-label": label, "data-states": st.join(" ") }, `${label}: ${st.map((c) => text(c)).join(" · ")}`)),
-    );
+  /** Rewrites a person's line and tile caption only when what they say changed. */
+  const renderPeer = (label: string, p: Peer) => {
+    const trouble = p.tracks.current(Date.now());
+    const parts = [...p.states.map((c) => text(c)), ...(p.videoCode ? [text(p.videoCode)] : []), ...trouble.map(trackText)];
+    const tracks = trouble.map((t) => `${t.kind}:${t.code}`).join(" ");
+    const shown = `${p.states.join(" ")}|${p.videoCode ?? ""}|${tracks}`;
+    if (p.caption && p.tile) {
+      p.tile.dataset.video = p.videoCode ?? "";
+      const caption = `${label}${p.videoCode && p.videoCode !== "peer_video_playing" ? ` — ${text(p.videoCode)}` : ""}`;
+      if (p.caption.textContent !== caption) p.caption.textContent = caption;
+    }
+    if (p.shown === shown) return;
+    p.shown = shown;
+    const li = el("li", { "data-label": label, "data-states": p.states.join(" "), "data-video": p.videoCode ?? "", "data-tracks": tracks }, `${label}: ${parts.join(" · ")}`);
+    const old = peerFacts.querySelector(`[data-label="${CSS.escape(label)}"]`);
+    if (old) old.replaceWith(li);
+    else peerFacts.append(li);
+  };
   const stage = el("div", { id: "stage" });
   const cam = el("button", { id: "toggle-camera", type: "button", "aria-pressed": "true" }, "Camera");
   const mic = el("button", { id: "toggle-mic", type: "button", "aria-pressed": "true" }, "Microphone");
@@ -216,7 +248,7 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   // The owner keeps the invitation action in the call (R8); a guest has none.
   const invites = ctx.invites ? [inviteSection(ctx, ctx.invites, p.room)] : [];
   render(ctx, "connecting", el("p", { id: "deadline" }, ""), videoState, screenState, audioState, receiveState, el("div", { class: "controls" }, cam, mic, scr, retry, reconnect, resume), stage, peers, peerFacts, ...invites, refreshBox(ctx), leaveButton(ctx));
-  const show = (node: HTMLElement, code: string, reason?: string, codec?: string) => {
+  const show = (node: HTMLElement, code: StatusCode, reason?: VideoState["reason"], codec?: string) => {
     node.dataset.code = code;
     if (codec) node.dataset.codec = codec;
     else delete node.dataset.codec;
@@ -240,11 +272,17 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
         resume.disabled = code === "resuming";
       }),
       peer: ui((label, f) => {
-        const states = [f.playback ? "ready" : f.olderStreamOnly ? "older_stream_only" : "unavailable_retryable"];
+        const states: PeerCode[] = [f.playback ? "ready" : f.olderStreamOnly ? "older_stream_only" : "unavailable_retryable"];
         if (f.playback && f.retryable) states.push("unavailable_retryable");
         if (f.metadataDifference) states.push("metadata_difference");
-        peerStates.set(label, states);
-        renderPeerStates();
+        const p = person(label);
+        p.states = states;
+        renderPeer(label, p);
+      }),
+      peerTrack: ui((label, n) => {
+        const p = person(label);
+        p.tracks.report(Date.now(), n);
+        renderPeer(label, p);
       }),
       video: ui((kind, s) => show(kind === "camera" ? videoState : screenState, s.code, s.reason, s.codec)),
       audio: ui((s) => show(audioState, s.code)),
@@ -252,12 +290,32 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
         receiveState.dataset.code = code;
         receiveState.textContent = text(code);
       }),
-      peers: ui((list) =>
-        peers.replaceChildren(...list.map((x) => el("li", { "data-label": x.label, "data-codec": x.codec ?? "", "data-frames": String(x.frames) }, `${x.label}: ${x.frames} frames ${x.codec ?? ""}`))),
-      ),
+      peers: ui((list) => {
+        peers.replaceChildren(...list.map((x) => el("li", { "data-label": x.label, "data-codec": x.codec ?? "", "data-frames": String(x.frames) }, `${x.label}: ${x.frames} frames ${x.codec ?? ""}`)));
+        // The same half-second sample drives each person's video state and their track trouble:
+        // trouble ends only when media is counted after it, or the person stops offering video.
+        const now = Date.now();
+        for (const x of list) {
+          const p = person(x.label);
+          p.tracks.media(now, "video", x.frames);
+          if (x.audio !== undefined) p.tracks.media(now, "audio", x.audio);
+          if (x.video === false) p.tracks.withdrawn("video");
+          // A hidden tab decodes no pictures; that is not the other person's video stopping.
+          if (document.visibilityState !== "hidden") p.videoCode = p.video.update(now, x.video, x.frames);
+          renderPeer(x.label, p);
+        }
+      }),
       remoteCanvas: ui((label, canvas) => {
-        stage.querySelector(`[data-label="${CSS.escape(label)}"]`)?.remove();
-        if (canvas) stage.append(canvas);
+        stage.querySelector(`figure[data-label="${CSS.escape(label)}"]`)?.remove();
+        const p = person(label);
+        // A new reader for this person starts their video state over.
+        p.video = new PeerVideo();
+        p.videoCode = p.tile = p.caption = undefined;
+        if (!canvas) return renderPeer(label, p);
+        p.caption = el("figcaption", {}, label);
+        p.tile = el("figure", { "data-label": label, "data-video": "" }, canvas, p.caption);
+        stage.append(p.tile);
+        renderPeer(label, p);
       }),
     },
   );

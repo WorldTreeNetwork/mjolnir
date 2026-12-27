@@ -140,7 +140,11 @@ function rig() {
   const knobs: Knobs = {};
   const paths: { label: string; d: Deferred<string> }[] = [];
   const starts: Deferred<void>[] = [];
-  const reports: { kind: string; fn: (e: BridgeReport) => void }[] = [];
+  const reports: { kind: string; fn: (e: BridgeReport) => void; local?: string }[] = [];
+  const notes: { label: string; e: BridgeReport }[] = [];
+  /** The remote person's catalog as the Player stub reports it. */
+  const catalog = new Sig<{ video?: { renditions?: Record<string, { codec?: string; enabled?: boolean }> } } | undefined>(undefined);
+  const audioStats = new Sig<{ bytesReceived?: number } | undefined>(undefined);
   const encoders: { kind: string; catalog: Sig<{ codec?: string; enabled?: boolean } | undefined>; error: Sig<unknown>; active?: Sig<boolean>; resolved?: Sig<{ codec: string; width?: number; height?: number; framerate?: number } | undefined> }[] = [];
   const intervals: { fn: () => void; cleared: boolean }[] = [];
   const canvases: { label: string; canvas: unknown }[] = [];
@@ -198,7 +202,7 @@ function rig() {
       policy = { status };
       constructor(o: { report(e: BridgeReport): void; local: string }) {
         log.push(`new DecryptBridge(${o.local})`);
-        reports.push({ kind: "decrypt", fn: o.report });
+        reports.push({ kind: "decrypt", fn: o.report, local: o.local });
       }
       announce() {}
       withdraw() {}
@@ -213,6 +217,8 @@ function rig() {
     connector: () => () => Promise.resolve(undefined),
     Player: class {
       video = { out: { stats: new Sig<{ frameCount?: number } | undefined>({ frameCount: 3 }) } };
+      audio = { out: { stats: audioStats } };
+      broadcast = { out: { catalog } };
       constructor(props: { audio: { muted: boolean } }) {
         if (knobs.playerThrows) throw new Error("Player constructor threw");
         log.push(`new Player(muted=${props.audio.muted})`);
@@ -293,6 +299,7 @@ function rig() {
   const factories = hangFactories(deps, {
     peers: (list) => void peers.push(list),
     remoteCanvas: (label, canvas) => void canvases.push({ label, canvas }),
+    readerReport: (label, e) => void notes.push({ label, e }),
   });
   let inputs = 0;
   const ports: SessionPorts<number, StubTrack> = {
@@ -333,7 +340,7 @@ function rig() {
     // defineProperty, not Object.assign: assign would copy the getter's current value, not the getter.
     return Object.defineProperties(t, { src: { value: src }, stops: { get: () => src.stops } }) as typeof t & { src: FakeSource; stops: number };
   };
-  return { session, log, knobs, videos, paths, starts, reports, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status };
+  return { session, log, knobs, videos, paths, starts, reports, notes, catalog, audioStats, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status };
 }
 type Rig = ReturnType<typeof rig>;
 
@@ -463,6 +470,51 @@ test("ports: a remote reader's compound release survives throwing closes; its in
   assert.deepEqual(r.canvases.at(-1), { label: "alice", canvas: undefined });
 });
 
+test("ports 5.3: the peers sample says whether the person's catalog offers video, so a missing video can be told from a playing one", async () => {
+  const r = rig();
+  await joinedRig(r);
+  r.streams[0].push("present", "alice/opq/1");
+  await tick();
+  r.paths.find((p) => p.label === "alice")!.d.resolve("OPQ_ALICE");
+  await tick();
+  const sample = () => {
+    r.intervals[0].fn();
+    return (r.peers.at(-1) as { label: string; codec?: string; frames: number; video?: boolean; audio?: number }[])[0];
+  };
+  assert.deepEqual(sample(), { label: "alice", codec: undefined, frames: 3, video: undefined, audio: undefined }, "no catalog yet: nothing is claimed about video");
+  r.catalog.set({});
+  assert.equal(sample().video, false, "a catalog with no video: the person sends none (Firefox 161 on 2026-12-26)");
+  r.catalog.set({ video: { renditions: { video: { codec: "avc1.42E01E" } } } });
+  assert.deepEqual([sample().video, sample().codec], [true, "avc1.42E01E"]);
+  r.catalog.set({ video: { renditions: { video: { codec: "avc1.42E01E", enabled: false } } } });
+  assert.equal(sample().video, false, "a rendition the sender disabled (camera muted) is not offered video");
+  // The audio bytes the player has received are passed on, so the page can tell audio that came
+  // back after a failed track from audio that did not (mjolnir-a8tt).
+  r.audioStats.set({ bytesReceived: 4_096 });
+  assert.equal(sample().audio, 4_096);
+  await r.session.leave();
+});
+
+test("ports 5.3: a remote reader's bridge reports are passed on as emitted; never the self reader's, and none after Leave", async () => {
+  const r = rig();
+  await joinedRig(r);
+  r.streams[0].push("present", "alice/opq/1");
+  await tick();
+  r.paths.find((p) => p.label === "alice")!.d.resolve("OPQ_ALICE");
+  await tick();
+  r.paths.find((p) => p.label === "me" && p !== r.paths[0])!.d.resolve("OPQ_ME");
+  await tick();
+  const remote = r.reports.find((x) => x.kind === "decrypt" && x.local === "mirror")!;
+  const self = r.reports.find((x) => x.kind === "decrypt" && x.local === "selfMirror")!;
+  const failed = { kind: "track_failed", track: "video", error: "Refused:start", action: "resubscribe" };
+  remote.fn(failed);
+  self.fn({ kind: "track_failed", track: "audio", error: "Refused:start", action: "resubscribe" });
+  assert.deepEqual(r.notes, [{ label: "alice", e: failed }]);
+  await r.session.leave();
+  remote.fn({ kind: "track_refused", track: "video", reason: "exhausted" });
+  assert.equal(r.notes.length, 1, "fenced after Leave");
+});
+
 test("ports R4: without the audio receive gate a remote reader is video-only: no Player, no audio prop; released on Leave", async () => {
   const r = rig();
   r.knobs.noAudioWatch = true;
@@ -475,6 +527,7 @@ test("ports R4: without the audio receive gate a remote reader is video-only: no
   assert.ok(!r.log.some((l) => l.startsWith("new Player")), "the full Watch.Player (audio graph) is never constructed");
   r.intervals[0].fn();
   assert.match(JSON.stringify(r.peers.at(-1)), /"label":"alice","frames":2/); // video stats still reported
+  assert.equal((r.peers.at(-1) as { audio?: number }[])[0].audio, undefined, "a video-only player counts no audio");
   await r.session.leave();
   assert.ok(r.log.includes("close VideoPlayer"));
 });

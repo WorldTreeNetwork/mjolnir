@@ -8,4 +8,7 @@ textarea { width: 100%; box-sizing: border-box; font: 0.85rem ui-monospace, mono
 button { margin: 0.25rem 0.5rem 0.25rem 0; padding: 0.4rem 0.8rem; }
 code { display: block; padding: 0.4rem; border: 1px solid var(--line); overflow-x: auto; }
 #stage { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.5rem; }
-#stage canvas { width: 100%; background: #000; }
+#stage figure { margin: 0; }
+#stage canvas { display: block; width: 100%; background: #000; }
+#stage figcaption { color: var(--muted); font-size: 0.9rem; padding: 0.25rem 0; }
+#stage figure:not([data-video="peer_video_playing"]) canvas { opacity: 0.35; }
