@@ -163,7 +163,8 @@ try {
     500,
   );
   const after = await ownerSays(owner);
-  step("switched on again: the guest", { paints: back.paints - on0.paints, videoFrames: back.videoFrames - on0.videoFrames, loudWindows: back.loudSince, says: back.says });
+  // Decoded audio frames beside audible windows: frames with no sound and no frames at all are different faults (mjolnir-hqdn.3).
+  step("switched on again: the guest", { paints: back.paints - on0.paints, videoFrames: back.videoFrames - on0.videoFrames, audioDecoded: back.audioDecoded - on0.audioDecoded, loudWindows: back.loudSince, says: back.says });
   step("switched on again: the owner", after);
   if (camOff) checks.cameraArrivesWhenSwitchedOn = back.paints - on0.paints >= 3 && /peer_video_playing/.test(back.says) && after.camera.pressed === "true" && after.camera.code === "video_live";
   if (micOff) checks.microphoneHeardWhenSwitchedOn = back.loudSince > 0 && after.microphone.pressed === "true" && after.microphone.code === "audio_live";

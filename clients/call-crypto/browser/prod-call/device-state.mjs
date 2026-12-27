@@ -242,7 +242,9 @@ try {
   if (mode === "failed") {
     const before = samples.filter((s) => s.state === "reconnect_failed");
     checks.afterTheFailedDialBothReadOn = before.length > 5 && before.every((s) => /\bon\b/i.test(s.mic.text) && /\bon\b/i.test(s.cam.text) && s.mic.pressed === "true" && s.cam.pressed === "true");
-    checks.onlyReconnectWasPressed = w.presses.filter((p) => p.t > pressedJoinAt + 50).every((p) => p.id === "reconnect");
+    // Between Join and the Leave that ends the run.
+    const between = w.presses.filter((p) => p.t > pressedJoinAt + 50 && p.id !== "leave");
+    checks.onlyReconnectWasPressed = between.length === 1 && between[0].id === "reconnect";
   }
   if (mode === "late-grant") {
     // Each device by its own request: the browser answers the two one after the other.
