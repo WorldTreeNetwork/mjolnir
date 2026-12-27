@@ -312,6 +312,32 @@ test("P10b room(): open below the live-group cap, pending at it, opened by a rel
   r.close();
 });
 
+test("P10c known: false until arrived() has seen a group, without a read; a track that ends with no group stays unknown", async () => {
+  const s = await fixture([]);
+  const r = new ProtectedReader(s.net.consume(), s.consuming);
+  const t = await r.open("video", SUB);
+  const seen = t.arrived();
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(t.known, false, "no group yet");
+  const o = s.w.appendGroup(ms(2000));
+  await o.writeFrame(ms(2000), new Uint8Array([2, 0]));
+  o.finish();
+  await seen;
+  assert.equal(t.known, true);
+  assert.equal(t.live.size, 0, "nothing was received for it");
+  assert.equal((await t.recvGroup())!.start, 2000n, "the group is still there to be received");
+  // A track with no group that closes: arrived() resolves, and it stays unknown.
+  const empty = await fixture([]);
+  const r2 = new ProtectedReader(empty.net.consume(), empty.consuming);
+  const t2 = await r2.open("video", SUB);
+  const ended = t2.arrived();
+  t2.close();
+  await ended;
+  assert.equal(t2.known, false);
+  r.close();
+  r2.close();
+});
+
 test("P11 same consuming generation across close and resubscribe; old handles stay dead", async () => {
   const s = await fixture();
   const r1 = new ProtectedReader(s.net.consume(), s.consuming);

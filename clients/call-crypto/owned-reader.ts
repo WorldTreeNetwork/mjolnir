@@ -161,6 +161,7 @@ export class OwnedTrack {
   #receiving = false;
   #closed = false;
   #started = false;
+  #known = false;
   #floor = 0n;
   #cap: number;
   #room: Promise<void> | undefined;
@@ -197,7 +198,12 @@ export class OwnedTrack {
    * ends first resolves too, so check `closed` and `started` afterwards.
    */
   async arrived(): Promise<void> {
-    await this.#raw.largest();
+    if ((await this.#raw.largest()) !== undefined) this.#known = true;
+  }
+
+  /** True once `arrived()` has seen a group of this track. Read-only; nothing is read for it. */
+  get known(): boolean {
+    return this.#known;
   }
 
   /**

@@ -27,7 +27,7 @@ import { Subscriber as WireSubscriber } from "./node_modules/@moq/net/src/lite/s
 import { SubscribeStart } from "./node_modules/@moq/net/src/lite/subscribe.ts";
 import { Fetch as FetchMessage } from "./node_modules/@moq/net/src/lite/fetch.ts";
 import { createMockTransportPair, manual } from "./node_modules/@moq/net/src/mock.ts";
-import { BRIDGE_LIMITS, DecryptBridge, EncryptBridge, followConnector, type BridgeEvent } from "./bridge.ts";
+import { BRIDGE_LIMITS, DecryptBridge, EncryptBridge, followConnector, startWaitFor, type BridgeEvent } from "./bridge.ts";
 import { GROUP_READERS_PER_TRACK, OwnedTrack } from "./owned-reader.ts";
 import { InstancePolicy } from "./reader-policy.ts";
 import { cred, editTrack, enc, readFrames, sleep, until } from "./pinned-support.ts";
@@ -49,6 +49,8 @@ const oldest = (budget: number): Sub => ({ delay: { max: ms(budget) } });
 const fetches: Fetched[] = [];
 const open = new Map<string, Fetched>();
 let startGate: Promise<void> | undefined;
+/** Every SUBSCRIBE_START decoded while this is set reaches the reader that many ms later, on the manual clock. */
+let startDelayMs = 0;
 let substitute: Sub | undefined;
 /** Control: the product's wait for SUBSCRIBE_START and its read floor answered as if never made. */
 let unfixed = false;
@@ -72,6 +74,8 @@ const traced = (t: OwnedTrack, what: "floor" | "recv", group?: bigint) => {
 const beat = new Set<bigint>();
 /** Group keys whose stream is reset at the reader after its header, before its first frame. */
 const resetInTransit = new Set<bigint>();
+/** The same, every time the group is sent: on the first subscription and on every one after it. */
+const resetAlways = new Set<bigint>();
 const reset$ = (stream: any) =>
   new Proxy(stream, {
     get(t, k) {
@@ -93,6 +97,23 @@ const hold$ = (stream: any, release: Promise<void>) => {
       if (k === "tryDecode") return (d: unknown) => (held ? undefined : v.call(t, d));
       if (k === "decodeMaybe") return async (d: unknown) => (await release, v.call(t, d));
       return v.bind(t);
+    },
+  });
+};
+/** Group keys whose frames are kept back at the reader after the header, and whose stream is reset when the promise resolves. */
+const stalledGroups = new Map<bigint, Promise<void>>();
+const stall$ = (stream: any, release: Promise<void>) => {
+  let held = true;
+  void release.then(() => (held = false));
+  const fail = () => { throw new Error("group stream reset in transit"); };
+  return new Proxy(stream, {
+    get(t, k) {
+      const v = Reflect.get(t, k, t);
+      if (typeof v !== "function") return v;
+      if (k === "stop") return v.bind(t);
+      if (k === "tryDecode") return () => (held ? undefined : fail());
+      if (k === "decodeMaybe") return async () => (await release, fail());
+      return held ? v.bind(t) : fail;
     },
   });
 };
@@ -119,7 +140,8 @@ before(() => {
   };
   SubscribeStart.decode = async (r, v) => {
     const start = await saved.decode.call(SubscribeStart, r, v);
-    await startGate;
+    if (startDelayMs > 0) await clockSleep(Duration.millis(startDelayMs));
+    else await startGate;
     return start;
   };
   WireSubscriber.prototype.runGroup = function (this: WireSubscriber, group, stream) {
@@ -130,7 +152,10 @@ before(() => {
     arrived.get(group.subscribe)!.add(group.key);
     const held = heldFrames.get(group.key);
     if (held) return saved.runGroup.call(this, group, hold$(stream, held));
-    return saved.runGroup.call(this, group, resetInTransit.delete(group.key) ? reset$(stream) : stream);
+    const stalled = stalledGroups.get(group.key);
+    if (stalled && stalledGroups.delete(group.key)) return saved.runGroup.call(this, group, stall$(stream, stalled));
+    const lost = resetAlways.has(group.key) || resetInTransit.delete(group.key);
+    return saved.runGroup.call(this, group, lost ? reset$(stream) : stream);
   };
   Track.Consumer.prototype.subscribe = function (this: Track.Consumer, s?: Sub) {
     const product = s?.ranges === undefined && s?.delay?.max?.asMillis() === 60_000;
@@ -231,7 +256,9 @@ function reset(sub?: Sub, control = false) {
   fetches.length = 0;
   beat.clear();
   resetInTransit.clear();
+  resetAlways.clear();
   heldFrames.clear();
+  stalledGroups.clear();
   lateGroups.clear();
   arrived.clear();
   trace.length = 0;
@@ -242,6 +269,7 @@ function reset(sub?: Sub, control = false) {
   substitute = sub;
   unfixed = control;
   startGate = undefined;
+  startDelayMs = 0;
 }
 
 // ---------------------------------------------------------------- product bridges
@@ -287,10 +315,14 @@ async function call(sub?: Sub, control = false) {
     const generation = c.produce();
     const epoch = String(generation.epoch);
     for (const n of [...Object.keys(SCALE), "bridge.tracks"]) names.set(String(await c.consume(generation.epoch).name(n)), n);
-    const bridge = new EncryptBridge({ local: pubLocal, localPath: LOCAL, relay: pubSession, path: abs(epoch), generation, refreshMs: 60_000 });
+    // The publisher's refresh timer never fires by itself here. `refresh()` is one tick of it: one
+    // new manifest group, as the product's publisher writes every second.
+    let tick: (() => void) | undefined;
+    const timers = { set: (fn: () => void) => ((tick = fn), fn), clear: () => {} };
+    const bridge = new EncryptBridge({ local: pubLocal, localPath: LOCAL, relay: pubSession, path: abs(epoch), generation, refreshMs: 60_000, timers });
     await bridge.start();
     await until(() => bridge.snapshot.size === 3 && bridge.load.copies === 0, "publisher sealed its cache");
-    return { bridge, epoch };
+    return { bridge, epoch, refresh: () => tick?.() };
   };
   const readerSession = new Origin.Producer();
   const pair = createMockTransportPair(LITE06);
@@ -389,6 +421,12 @@ async function call(sub?: Sub, control = false) {
       return hold;
     },
     failures: (name: Name) => events.filter((e) => e.kind === "track_failed" && e.track === name) as Extract<BridgeEvent, { kind: "track_failed" }>[],
+    refreshed: (name: Name) => events.filter((e) => e.kind === "track_refreshed" && e.track === name) as Extract<BridgeEvent, { kind: "track_refreshed" }>[],
+    /** The bridge's read-only state of one track (`DecryptBridge.tracks`). */
+    state: (name: Name) => dec.tracks.find((t) => t.name === name),
+    /** The bridge's clock, as `DecryptOptions.now` reads it. */
+    now: () => Number(clockNow().since(Instant.ZERO).asNanos()) / 1e6,
+    applied,
     /** Every frame the local mirror hands out for `name`, as it is read. */
     mirrored: async (name: Name) => {
       const f = subLocal.follow(Path.from("mirror/alice"));
@@ -661,6 +699,8 @@ test("L1 product: a steady feed with one lost group on the catalog and on video:
   // Bound 0: the pin asks for the gap below a lost group once the 30 s it waits for the live feed
   // are over. By then the mark is 30 s of groups higher, and the gap is below the read floor.
   assert.equal(fetches.length, NONE);
+  // The loss rule leaves it alone: the feed delivered above the lost group, so nothing is replaced.
+  assert.deepEqual(s.events.filter((e) => e.kind === "track_refreshed"), []);
   await s.close(); await p.bridge.retire();
 });
 
@@ -830,6 +870,11 @@ test(`M3 product: audio resumes with a group lost in transit, and the next one a
   assert.deepEqual(lost, { served: NONE, sentByReader: NONE });
   assert.equal(fetches.length, NONE);
   assert.equal(sent, NONE);
+  // The next group was delivered inside the loss rule's wait, so the subscription stays; a full
+  // wait later it is still the same one.
+  s.clock.jump(ms(BRIDGE_LIMITS.lossWaitMs + 200));
+  await sleep(150);
+  assert.deepEqual(s.refreshed("audio"), []);
   await s.close(); await p.bridge.retire();
 });
 
@@ -849,13 +894,18 @@ test(`M3 control (no quiet rule): the same, recovery held until ${REFUSALS} FETC
   await s.close(); await p.bridge.retire();
 });
 
-/** Keys between the mark and the group lost above it in M4: the one gap the quiet rule cannot close. */
+/** Keys between the mark and the group lost above it in M4. */
 const TAIL_GAP = 2_000n;
+const LOSS_WAIT = BRIDGE_LIMITS.lossWaitMs;
 
-/** Audio every 20 ms, then one more group 2 ms on that is lost in transit, then silence. */
-async function lostTail(still: boolean) {
+/**
+ * Audio every 20 ms, then one more group `gap` keys on that is lost in transit, then silence.
+ * `always`: the group is lost again each time it is sent. `throttled`: no bridge timer ever fires.
+ */
+async function lostTail(o: { still?: boolean; gap?: bigint; always?: boolean; throttled?: boolean } = {}) {
   const s = await call();
-  stillClock = still;
+  stillClock = o.still ?? false;
+  noTimers = o.throttled ?? false;
   s.write("catalog.json", CATALOG); s.write("video", VIDEO); s.write("audio", AUDIO);
   const p = await s.publish();
   await s.join(p.epoch);
@@ -866,41 +916,208 @@ async function lostTail(still: boolean) {
     await s.reached("audio", key);
   }
   s.clock.jump(ms(2));
-  const lost = key + TAIL_GAP;
+  const lost = key + (o.gap ?? TAIL_GAP);
+  if (o.always) resetAlways.add(lost);
   s.lose("audio", lost);
-  await until(() => s.events.some((e) => e.kind === "group_ended" && e.track === "audio" && e.group === lost), "the last group lost");
+  await until(() => lostCount(s, lost) === 1, "the last group lost");
   await settle();
   assert.equal(fetches.length, 0, "the loss asks nothing at once");
   return { s, p, mark: key, lost };
 }
+type World = Awaited<ReturnType<typeof call>>;
+/** How many wire subscriptions were sent group `key`. */
+const sentTimes = (key: bigint) => [...arrived.values()].filter((keys) => keys.has(key)).length;
+/** How many times audio group `key` ended with a stream error at the reader. */
+const lostCount = (s: World, key: bigint) => s.events.filter((e) => e.kind === "group_ended" && e.track === "audio" && e.group === key).length;
+const charged = (s: World, name: Name) => s.dec.policy.inspect().tracks.find((t) => t.name === name)?.resubs;
 
-test(`M4 product, known gap: the last group before a silence is lost in transit: only the gap above the mark is asked, at most its ${TAIL_GAP - 1n} keys`, { timeout: 90_000 }, async () => {
-  const { s, p, mark, lost } = await lostTail(false);
-  s.clock.jump(ms(29_000));
-  await settle();
-  const at29 = fetches.length;
-  s.clock.jump(ms(42_000));
-  await settle();
-  const audio = s.of(p.epoch, "audio");
-  report("M4 product, known gap: last group lost, then 71 s of silence", { at29s: at29, ...tally(audio), sentByReader: sent });
-  // Not 0, and not closed by this change. The lost group's header is above the mark, and nothing
-  // authenticated says where the feed stands, so the floor cannot pass the gap below that header.
-  // The pin asks each key of the gap once. What bounds it here is the size of the gap in keys.
-  assert.equal(at29, NONE, "nothing while the live feed still owes the gap");
-  assert.ok(audio.length <= Number(TAIL_GAP - 1n), `${audio.length} FETCHes`);
-  assert.equal(fetches.length, audio.length, "no other track asked");
-  for (const f of audio) assert.ok(f.group > mark && f.group < lost, `FETCH for ${f.group} is not between the mark ${mark} and the lost group ${lost}`);
-  // The track is not harmed: the next group plays.
+for (const gap of [TAIL_GAP, 2n * TAIL_GAP]) {
+  test(`M4 product: the last group before a silence is lost in transit, ${gap - 1n} keys above the mark: the subscription is replaced ${LOSS_WAIT} ms later, uncharged: 0 FETCH`, { timeout: 90_000 }, async () => {
+    const { s, p, mark, lost } = await lostTail({ gap });
+    assert.deepEqual(s.mark("audio"), { group: mark, index: 0 });
+    s.clock.jump(ms(LOSS_WAIT - 200));
+    await sleep(100);
+    assert.deepEqual(s.refreshed("audio"), [], "nothing is replaced short of the wait");
+    s.clock.jump(ms(400));
+    await until(() => s.refreshed("audio").length === 1, "the audio subscription replaced");
+    // The successor starts at the oldest group again, so the publisher's cache is sent once
+    // more, and this time the lost group arrives whole. It is not delivered: the bridge ended
+    // its mirror group when it failed, and an ended mirror group is not opened again.
+    await until(() => sentTimes(lost) === 2, "the lost group sent to the successor");
+    await until(() => s.events.some((e) => e.kind === "frame_refused" && e.track === "audio" && e.group === lost), "the lost group read by the successor");
+    s.clock.jump(ms(29_000 - LOSS_WAIT - 200));
+    await settle();
+    const at29 = { served: fetches.length, sentByReader: sent };
+    s.clock.jump(ms(42_000));
+    await settle();
+    report(`M4 product: last group lost ${gap - 1n} keys above the mark, then 71 s of silence`, { at29s: at29, ...tally(s.of(p.epoch, "audio")), sentByReader: sent, refreshed: s.refreshed("audio").length });
+    // Bound 0. Before the loss rule the pinned reader asked every key between the mark and the
+    // lost group once the live feed's 30 s were over: 1999 FETCHes for this gap at 2 ms, 3999 at
+    // 4 ms. Closing the subscription before then withdraws the gap with it.
+    assert.deepEqual(at29, { served: NONE, sentByReader: NONE });
+    assert.equal(fetches.length, NONE);
+    assert.equal(sent, NONE, "counted where the reader sends them");
+    assert.deepEqual(s.refreshed("audio"), [{ kind: "track_refreshed", track: "audio", group: lost }]);
+    assert.deepEqual(s.failures("audio"), [], "a replacement by the loss rule is not a failure");
+    assert.equal(charged(s, "audio"), 0, "and C1's budget is not charged");
+    assert.deepEqual(s.mark("audio"), { group: mark, index: 0 });
+    assert.deepEqual(s.events.filter((e) => e.kind === "frame_refused" && e.track === "audio" && e.group === lost).map((e) => (e as any).result), ["mirror_group"]);
+    // The track goes on.
+    s.write("audio", lost + 71_000_000n);
+    await s.reached("audio", lost + 71_000_000n);
+    await s.close(); await p.bridge.retire();
+  });
+}
+
+test(`M4 product, the group is lost every time it is sent: at most one replacement per ${LOSS_WAIT} ms, 0 FETCH for 71 s`, { timeout: 90_000 }, async () => {
+  const { s, p, mark, lost } = await lostTail({ always: true });
+  const STEPS = 7;
+  for (let i = 1; i <= STEPS; i++) {
+    s.clock.jump(ms(LOSS_WAIT + 200));
+    await sleep(150);
+    await settle();
+    assert.ok(s.refreshed("audio").length <= i, `${s.refreshed("audio").length} replacements after ${i} waits`);
+  }
+  const replaced = s.refreshed("audio").length;
+  report("M4 product: the group lost every time it is sent, 71 s", { ...tally(s.of(p.epoch, "audio")), sentByReader: sent, refreshed: replaced, lostTimes: lostCount(s, lost) });
+  assert.ok(replaced >= 1, "the first loss is answered");
+  assert.equal(lostCount(s, lost), replaced + 1, "each successor was sent the group once and lost it");
+  assert.equal(fetches.length, NONE);
+  assert.equal(sent, NONE);
+  assert.deepEqual(s.mark("audio"), { group: mark, index: 0 });
+  assert.deepEqual(s.failures("audio"), []);
+  assert.equal(charged(s, "audio"), 0);
+  // The track is not harmed: once the group, or a later one, gets through, it plays.
+  resetAlways.clear();
   s.write("audio", lost + 71_000_000n);
   await s.reached("audio", lost + 71_000_000n);
   await s.close(); await p.bridge.retire();
 });
 
-test("M4 control (no quiet rule): the same loss also walks the gaps below the mark", { timeout: 90_000 }, async () => {
-  const { s, p, mark } = await lostTail(true);
+test(`M5 product: audio quiet for 40 s, the resuming group lost every time it is sent, then silence: the gap of 40 s of keys above the mark is never asked: 0 FETCH`, { timeout: 90_000 }, async () => {
+  const { s, p, last, next } = await quietAudioHeld(false);
+  resetAlways.add(next);
+  s.write("audio", next);
+  await until(() => lostCount(s, next) === 1, "the resuming group lost");
+  for (let i = 0; i < 4; i++) {
+    s.clock.jump(ms(LOSS_WAIT + 200));
+    await sleep(150);
+    await settle();
+  }
+  report("M5 product: resuming group lost after 40 s of quiet, then 41 s of silence", { ...tally(s.of(p.epoch, "audio")), sentByReader: sent, refreshed: s.refreshed("audio").length, keysInGap: String(next - last - 1n) });
+  // Bound 0. The gap between the mark and the lost group holds 39,999,999 keys. Before the loss
+  // rule the pinned reader walked it from the top once the live feed's 30 s were over.
+  assert.equal(fetches.length, NONE);
+  assert.equal(sent, NONE);
+  assert.ok(s.refreshed("audio").length >= 1);
+  assert.deepEqual(s.mark("audio"), { group: last, index: 0 });
+  await s.close(); await p.bridge.retire();
+});
+
+test("M4 product, timers throttled: no bridge timer ever fires and a manifest group arrives: both rules are applied when it is taken: 0 FETCH at both ends", { timeout: 90_000 }, async () => {
+  const { s, p, lost } = await lostTail({ throttled: true });
+  s.clock.jump(ms(LOSS_WAIT + 200));
+  await sleep(200);
+  assert.deepEqual(s.refreshed("audio"), [], "no timer fired, so no rule was applied yet");
+  // One tick of the publisher's refresh. The product's publisher writes one every second.
+  const seen = s.applied();
+  p.refresh();
+  await until(() => s.applied() > seen, "the manifest group taken");
+  await until(() => s.refreshed("audio").length === 1, "the audio subscription replaced");
+  await until(() => sentTimes(lost) === 2, "the lost group sent to the successor");
+  s.clock.jump(ms(71_000));
+  await sleep(500);
+  await settle();
+  report("M4 product, timers throttled, one manifest group 10 s after the loss", { ...tally(s.of(p.epoch, "audio")), sentByReader: sent, refreshed: s.refreshed("audio").length });
+  assert.equal(fetches.length, NONE, "counted where the publisher serves them");
+  assert.equal(sent, NONE, "counted where the reader sends them");
+  await s.close(); await p.bridge.retire();
+});
+
+test("M7 product, timers throttled: the next audio group arrives 15 s after the loss with its first frame held: the loss rule is applied when that group is taken, before the receive that would ask: 0 FETCH", { timeout: 90_000 }, async () => {
+  const { s, p, mark, lost } = await lostTail({ throttled: true, always: true });
+  s.clock.jump(ms(15_000));
+  await sleep(100);
+  assert.deepEqual(s.refreshed("audio"), [], "no timer fired");
+  const next = lost + 15_000_000n;
+  heldFrames.set(next, new Promise(() => {}));
+  s.write("audio", next);
+  await until(() => s.refreshed("audio").length === 1, "the audio subscription replaced when the group was taken");
+  await until(() => sentTimes(next) === 2, "the group sent to the successor");
+  // Past the 30 s after which the first subscription's reader would have asked the gap above the
+  // mark: the group that ended the silence has not failed, so that gap was not stale, and no
+  // frame of it was authenticated, so no floor had moved.
+  s.clock.jump(ms(20_000));
+  await sleep(500);
+  await settle();
+  report("M7 product, timers throttled: a group with a held first frame 15 s after the loss", { ...tally(s.of(p.epoch, "audio")), sentByReader: sent, refreshed: s.refreshed("audio").length });
+  assert.equal(fetches.length, NONE);
+  assert.equal(sent, NONE);
+  assert.deepEqual(s.mark("audio"), { group: mark, index: 0 });
+  await s.close(); await p.bridge.retire();
+});
+
+test("M4 control, known gap (timers throttled and no group of any track): neither rule is applied, and the pinned reader walks above the mark and below it", { timeout: 90_000 }, async () => {
+  const { s, p, mark, lost } = await lostTail({ throttled: true });
+  s.clock.jump(ms(71_000));
+  const audio = () => s.of(p.epoch, "audio");
+  await until(() => audio().some((f) => f.group < mark) && audio().some((f) => f.group > mark), "a FETCH on each side of the mark", 30_000);
+  await sleep(500);
+  const got = audio();
+  const above = got.filter((f) => f.group > mark).length;
+  report("M4 control, known gap: timers throttled, no manifest group, 71 s (stopped by closing)", { ...tally(got), above, below: got.length - above, sentByReader: sent, servedByPublisher: fetches.length });
+  // What is left open: a page on which no timer fires, and to which no group of the track and no
+  // manifest group comes, for 20 s after a rule fell due. The count is what this fixture sent
+  // before the test closed it. Nothing in the reader limits it but the keys of the gaps.
+  assert.equal(fetches.length, got.length, "no other track asked");
+  for (const f of got) assert.ok(f.group > mark - 120_000n && f.group < lost && f.group !== mark, `FETCH for ${f.group}`);
+  // Counted at both ends: one request may be out per gap, five below the mark and one above.
+  assert.ok(sent >= fetches.length && sent <= fetches.length + AUDIO_GAPS + 1, `reader sent ${sent}, publisher served ${fetches.length}`);
+  await s.close(); await p.bridge.retire();
+});
+
+test("M4 control (no quiet rule, no loss rule): the same loss walks the gap above the mark and the gaps below it", { timeout: 90_000 }, async () => {
+  const { s, p, mark } = await lostTail({ still: true });
   s.clock.jump(ms(71_000));
   await until(() => s.of(p.epoch, "audio").some((f) => f.group < mark), "a FETCH below the mark", 30_000);
-  report("M4 control (no quiet rule): last group lost, then 71 s of silence (stopped by closing)", tally(s.of(p.epoch, "audio")));
+  report("M4 control (bridge clock still): last group lost, then 71 s of silence (stopped by closing)", tally(s.of(p.epoch, "audio")));
+  await s.close(); await p.bridge.retire();
+});
+
+test(`M6 product: a group above the mark stalls for 40 s and then fails: the loss rule is applied when the failure is reported, not ${LOSS_WAIT} ms after it`, { timeout: 90_000 }, async () => {
+  const s = await call();
+  s.write("catalog.json", CATALOG); s.write("video", VIDEO); s.write("audio", AUDIO);
+  const p = await s.publish();
+  await s.join(p.epoch);
+  let key = AUDIO;
+  for (let i = 0; i < AUDIO_GAPS; i++) {
+    s.clock.jump(ms(20));
+    s.write("audio", (key += AUDIO_STEP));
+    await s.reached("audio", key);
+  }
+  s.clock.jump(ms(2));
+  const stalled = key + TAIL_GAP;
+  let fail!: () => void;
+  stalledGroups.set(stalled, new Promise((r) => (fail = r)));
+  s.write("audio", stalled);
+  await until(() => headerAt(stalled), "the stalled group's header at the reader");
+  s.clock.jump(ms(40_000));
+  await settle();
+  // A group that has not failed is an arrival: the gap below it went stale with it.
+  assert.equal(fetches.length, NONE, "a stalled group asks nothing");
+  assert.deepEqual(s.refreshed("audio"), []);
+  fail();
+  await until(() => s.refreshed("audio").length === 1, "the audio subscription replaced");
+  await settle();
+  const audio = s.of(p.epoch, "audio");
+  report("M6 product: a group stalled 40 s, then failed", { ...tally(audio), sentByReader: sent });
+  // The gap is 40 s old when the group fails, so the pinned reader may ask at once. The rule runs
+  // in the step that reports the failure. What can be sent before it is one request, the one
+  // the pinned reader has out for the gap: it sends the next only after an answer.
+  assert.ok(sent <= 1, `reader sent ${sent}`);
+  assert.ok(fetches.length <= 1, `publisher served ${fetches.length}`);
+  for (const f of audio) assert.ok(f.group > key && f.group < stalled, `FETCH for ${f.group}`);
+  assert.deepEqual(s.failures("audio"), []);
   await s.close(); await p.bridge.retire();
 });
 
@@ -1085,6 +1302,7 @@ test(`S3 product: the same stuck readers are released when the pin gives their g
   }
   await sleep(100);
   assert.deepEqual(s.mark("audio"), { group: AUDIO, index: 0 });
+  const mirror = await s.mirrored("audio");
   const ended = () => s.events.filter((e) => e.kind === "group_ended" && e.track === "audio").length;
   s.clock.jump(ms(MAX_AGE_MS + 500));
   await until(() => ended() === GROUP_READERS_PER_TRACK, "every stuck group ended");
@@ -1093,17 +1311,26 @@ test(`S3 product: the same stuck readers are released when the pin gives their g
   s.clock.jump(ms(20));
   s.write("audio", key + AUDIO_STEP);
   await s.reached("audio", key + AUDIO_STEP);
+  await until(() => mirror.got.has(`audio:${key + AUDIO_STEP}:0`), "the fresh group at the mirror");
   await settle();
-  report("S3 product: stuck readers released by the pin", { ended: ended(), failures: s.failures("audio").length, fetches: fetches.length });
+  const whole = [key - 2n * AUDIO_STEP, key - AUDIO_STEP, key];
+  const played = whole.filter((k) => mirror.got.has(`audio:${k}:0`));
+  report("S3 product: stuck readers released by the pin", { ended: ended(), failures: s.failures("audio").length, fetches: fetches.length, wholeGroupsBehindThem: whole.map(String), ofThoseAtTheMirror: played.map(String) });
   assert.deepEqual(s.failures("audio"), []);
   assert.equal(fetches.length, NONE);
+  // Not every group plays. Three whole groups waited behind the stuck ones for 30.5 s. The two
+  // older ones had a successor that arrived a whole budget before they could be taken, so the
+  // pinned reader skipped them as stale; only the newest was delivered.
+  assert.deepEqual(played, [key], "of the three whole groups that waited, the newest alone reached the mirror");
+  assert.deepEqual(s.refreshed("audio"), [], "a group the cache let go of is not a loss for the loss rule");
+  mirror.close();
   release();
   await s.close(); await p.bridge.retire();
 });
 
 // ---------------------------------------------------------------- what the quiet rule keeps and gives up
 
-test("W1 product: while audio flows a group that arrives after its successors, inside the 120 ms window, is delivered, however long the call; after BRIDGE_LIMITS.quietFloorMs of quiet a group below the mark is no longer read", { timeout: 60_000 }, async () => {
+test("W1 product: while audio flows a group that arrives after its successors, inside the 120 ms window, is delivered, however long the call; once the quiet rule was applied (here by its timer, after BRIDGE_LIMITS.quietFloorMs of quiet) a group below the mark is no longer read", { timeout: 60_000 }, async () => {
   const s = await call();
   s.write("catalog.json", CATALOG); s.write("video", VIDEO); s.write("audio", AUDIO);
   const p = await s.publish();
@@ -1149,6 +1376,77 @@ test("W1 product: while audio flows a group that arrives after its successors, i
   await s.close(); await p.bridge.retire();
 });
 
+/**
+ * W1 up to the quiet: audio flows, two groups are held back by the network, the first of them is
+ * delivered late inside the window, and then nothing is delivered for quietFloorMs + 10 ms. From
+ * the quiet on no bridge timer fires. The second late group, 30 ms of keys below the mark, is
+ * still held; `release` lets it reach the reader.
+ */
+async function quietWithLateGroup() {
+  const s = await call();
+  s.write("catalog.json", CATALOG); s.write("video", VIDEO); s.write("audio", AUDIO);
+  const p = await s.publish();
+  await s.join(p.epoch);
+  const mirror = await s.mirrored("audio");
+  s.clock.jump(ms(BRIDGE_LIMITS.quietFloorMs + 1000));
+  const K = AUDIO + 11_000_000n;
+  const at = (n: bigint) => K + n * 1000n;
+  const releases: Record<string, () => void> = {};
+  s.write("audio", at(0n));
+  await s.reached("audio", at(0n));
+  for (const n of [20n, 30n]) {
+    lateGroups.set(at(n), new Promise((r) => (releases[String(n)] = r)));
+    s.clock.jump(ms(10));
+    s.write("audio", at(n));
+  }
+  for (const n of [40n, 60n]) {
+    s.clock.jump(ms(10));
+    s.write("audio", at(n));
+    await s.reached("audio", at(n));
+  }
+  releases["20"]!();
+  await until(() => mirror.got.has(`audio:${at(20n)}:0`), "the late group inside the window at the mirror");
+  // Let the bridge's timer for this subscription run once more, then stop every bridge timer.
+  await sleep(50);
+  noTimers = true;
+  s.clock.jump(ms(BRIDGE_LIMITS.quietFloorMs + 10));
+  await sleep(50);
+  return { s, p, mirror, late: at(30n), mark: at(60n), release: releases["30"]! };
+}
+
+test("W1 product, timers throttled: the quiet rule takes effect at a check, not at a deadline: with no timer firing and no group taken since, a group below the mark that arrives after quietFloorMs of quiet is still handed over and plays", { timeout: 60_000 }, async () => {
+  const { s, p, mirror, late, mark, release } = await quietWithLateGroup();
+  release();
+  await until(() => mirror.got.has(`audio:${late}:0`), "the late group at the mirror");
+  await settle();
+  report("W1 product, timers throttled: a late group 10.01 s into the quiet", { mirrored: [...mirror.got].sort() });
+  // The receive that was pending when the group arrived hands it over before any check runs.
+  // C1 accepts it: it is inside the window. Nothing is asked for it.
+  assert.deepEqual(s.mark("audio"), { group: mark, index: 0 });
+  assert.deepEqual(s.events.filter((e) => e.kind === "frame_refused" && e.track === "audio"), []);
+  assert.equal(fetches.length, NONE);
+  mirror.close();
+  await s.close(); await p.bridge.retire();
+});
+
+test("W1 product, timers throttled, a manifest group taken first: the quiet rule is applied on it, and the late group below the mark is not read", { timeout: 60_000 }, async () => {
+  const { s, p, mirror, late, mark, release } = await quietWithLateGroup();
+  const seen = s.applied();
+  p.refresh();
+  await until(() => s.applied() > seen, "the manifest group taken");
+  release();
+  await until(() => headerAt(late), "the late group at the reader");
+  await settle();
+  await sleep(200);
+  report("W1 product, timers throttled, a manifest group before the late group", { mirrored: [...mirror.got].sort() });
+  assert.ok(!mirror.got.has(`audio:${late}:0`), "a group below the mark was read after the rule was applied");
+  assert.deepEqual(s.events.filter((e) => e.kind === "frame_refused" && e.track === "audio"), [], "it is not read, so C1 never sees it");
+  assert.deepEqual(s.mark("audio"), { group: mark, index: 0 });
+  assert.equal(fetches.length, NONE);
+  mirror.close();
+  await s.close(); await p.bridge.retire();
+});
+
 // ---------------------------------------------------------------- a SUBSCRIBE_START that never comes
 
 test("T1 product: groups arrive and SUBSCRIBE_START does not: after BRIDGE_LIMITS.startWaitMs each subscription fails once and its replacement plays; a track with no group is not timed; 0 FETCH", { timeout: 60_000 }, async () => {
@@ -1188,6 +1486,192 @@ test("T1 product: groups arrive and SUBSCRIBE_START does not: after BRIDGE_LIMIT
   report("T1 product: START withheld from subscriptions that have a group", { failed: failed().map((e) => `${(e as any).track}:${(e as any).error}`), fetches: fetches.length });
   assert.equal(fetches.length, NONE);
   assert.equal(await s.dec.close(), true);
+  await s.close(); await p.bridge.retire();
+});
+
+const START_WAIT = BRIDGE_LIMITS.startWaitMs;
+const startFailure = (track: string) => ({ kind: "track_failed", track, error: "Refused:start", action: "resubscribe" });
+/** A join stopped where the catalog and video groups are at the reader and their STARTs are held; audio has no group. */
+async function startsWithheld(s: World, epoch: string) {
+  beat.clear();
+  const hold = gate();
+  s.dec.announce(`alice/${String(await s.c.path("call"))}/${epoch}`);
+  await until(() => beat.size >= 1, "the manifest group reached the reader with its START held");
+  await sleep(40);
+  hold.cycle();
+  await until(() => beat.size >= 3, "the catalog and video groups reached the reader with their STARTs held");
+  await until(() => s.state("catalog.json")?.phase === "starting" && s.state("video")?.phase === "starting", "both subscriptions timed");
+  return hold;
+}
+
+test("T2 product: every SUBSCRIBE_START takes a steady 10.1 s: the first subscription of a track times out once, its successor waits twice as long and plays; no failure after that; 0 FETCH", { timeout: 60_000 }, async () => {
+  const DELAY = START_WAIT + 100;
+  const s = await call();
+  s.write("catalog.json", CATALOG); s.write("video", VIDEO);
+  const p = await s.publish();
+  beat.clear();
+  const hold = gate();
+  s.dec.announce(`alice/${String(await s.c.path("call"))}/${p.epoch}`);
+  await until(() => beat.size >= 1, "the manifest group reached the reader with its START held");
+  await sleep(40);
+  // The manifest's START goes through. Every START decoded from here on is DELAY late.
+  startDelayMs = DELAY;
+  hold.release();
+  await until(() => s.state("catalog.json")?.phase === "starting" && s.state("video")?.phase === "starting", "both subscriptions timed");
+  const failed = () => s.events.filter((e) => e.kind === "track_failed");
+  s.clock.jump(ms(START_WAIT - 100));
+  await sleep(100);
+  assert.deepEqual(failed(), [], "nothing fails short of the first wait");
+  // 10.05 s: the first wait is over, 50 ms before the answer.
+  s.clock.jump(ms(150));
+  await until(() => failed().length === 2, "the first subscription of each track timed out");
+  assert.deepEqual(failed().map((e) => JSON.stringify(e)).sort(), ["catalog.json", "video"].map((t) => JSON.stringify(startFailure(t))).sort());
+  await until(() => s.state("video")?.phase === "starting" && s.state("catalog.json")?.phase === "starting", "the successors timed");
+  assert.deepEqual({ ...s.state("video") }, { name: "video", phase: "starting", deliveredAt: undefined, startTimeouts: 1, startWaitMs: 2 * START_WAIT, startDue: s.now() + 2 * START_WAIT, failure: { error: "Refused:start", action: "resubscribe", at: s.now() }, retryAt: undefined });
+  // Fresh video while the successor waits.
+  s.write("video", VIDEO + 10_000_000n);
+  // 20.25 s: past the fixed wait a successor used to get (20.05 s), and past its answer (20.15 s).
+  s.clock.jump(ms(DELAY + 100));
+  await s.reached("video", VIDEO + 10_000_000n);
+  await s.reached("catalog.json", CATALOG);
+  assert.equal(failed().length, 2, "the successor's answer came inside its doubled wait");
+  assert.deepEqual({ ...s.state("video") }, { name: "video", phase: "reading", deliveredAt: s.now(), startTimeouts: 0, startWaitMs: START_WAIT, startDue: undefined, failure: { error: "Refused:start", action: "resubscribe", at: START_WAIT + 50 }, retryAt: undefined });
+  // To 40.25 s and beyond: with a fixed 10 s wait video failed four times by 40.1 s.
+  for (let i = 1; i <= 4; i++) {
+    s.clock.jump(ms(10_000));
+    s.write("video", VIDEO + 10_000_000n + BigInt(i) * 10_000_000n);
+    await s.reached("video", VIDEO + 10_000_000n + BigInt(i) * 10_000_000n);
+  }
+  await settle();
+  report("T2 product: every START 10.1 s late", { failed: failed().map((e) => `${(e as any).track}:${(e as any).error}`), charged: charged(s, "video"), fetches: fetches.length });
+  assert.equal(failed().length, 2);
+  assert.equal(charged(s, "video"), 1);
+  assert.equal(fetches.length, NONE);
+  assert.equal(await s.dec.close(), true);
+  await s.close(); await p.bridge.retire();
+});
+
+test("T3 product: SUBSCRIBE_START never comes: a subscription fails after 10, 20, 40, 60 and 60 s in turn, each replaced at once, the budget never spent; released, the next one plays and the wait starts over; 0 FETCH", { timeout: 90_000 }, async () => {
+  const s = await call();
+  s.write("catalog.json", CATALOG); s.write("video", VIDEO);
+  const p = await s.publish();
+  const hold = await startsWithheld(s, p.epoch);
+  const waits = [10_000, 20_000, 40_000, 60_000, 60_000];
+  assert.deepEqual(waits.map((_, i) => startWaitFor(i)), waits);
+  assert.equal(startWaitFor(1000), BRIDGE_LIMITS.startWaitMaxMs);
+  for (const [i, wait] of waits.entries()) {
+    const v = s.state("video")!;
+    assert.deepEqual([v.phase, v.startTimeouts, v.startWaitMs, v.startDue], ["starting", i, wait, s.now() + wait], `subscription ${i + 1}`);
+    s.clock.jump(ms(wait - 200));
+    await sleep(100);
+    assert.equal(s.failures("video").length, i, `subscription ${i + 1} is not failed 200 ms short of its ${wait} ms`);
+    s.clock.jump(ms(400));
+    await until(() => s.failures("video").length === i + 1 && s.failures("catalog.json").length === i + 1, `subscription ${i + 1} failed`);
+    await until(() => s.state("video")?.phase === "starting" && s.state("catalog.json")?.phase === "starting", "the successors timed");
+  }
+  assert.deepEqual(s.failures("video"), waits.map(() => startFailure("video")), "every one was replaced at once: failures this far apart leave the budget room");
+  assert.equal(s.mark("catalog.json"), undefined, "nothing was read without START");
+  assert.equal(s.mark("video"), undefined);
+  assert.deepEqual(s.failures("audio"), [], "a track with no group is not timed");
+  assert.equal(s.state("audio")?.phase, "idle");
+  // The STARTs of the current subscriptions, and of audio, are let through.
+  hold.release();
+  s.write("audio", AUDIO);
+  await until(() => Object.keys(SCALE).every((n) => s.mark(n as Name) !== undefined), "a frame of every track delivered");
+  await settle();
+  assert.deepEqual([s.state("video")!.phase, s.state("video")!.startTimeouts, s.state("video")!.startWaitMs], ["reading", 0, START_WAIT]);
+  report("T3 product: START withheld for 190 s", { videoFailures: s.failures("video").length, charged: charged(s, "video"), fetches: fetches.length });
+  assert.equal(fetches.length, NONE);
+  assert.equal(await s.dec.close(), true);
+  await s.close(); await p.bridge.retire();
+});
+
+/** Video, with the transport index of frame 1 corrupted as many times as `corrupt.n` says (as B05, R1). */
+async function corruptible() {
+  const s = await call();
+  s.write("catalog.json", CATALOG); s.write("video", VIDEO); s.write("audio", AUDIO);
+  const p = await s.publish();
+  const physical = await s.physical(p.epoch, "video");
+  const corrupt = { n: 0 };
+  s.setEdit((remote) => editTrack(remote, () => physical, (f) => (f && f.index === 1 && corrupt.n-- > 0 ? { ...f, index: 7 } : f)));
+  return { s, p, corrupt };
+}
+
+test("T4 product: after a SUBSCRIBE_START that came inside a doubled wait, the wait starts over: a later subscription that gets none fails after 10 s, not 20", { timeout: 60_000 }, async () => {
+  const { s, p, corrupt } = await corruptible();
+  const hold = await startsWithheld(s, p.epoch);
+  s.clock.jump(ms(START_WAIT + 100));
+  await until(() => s.failures("video").length === 1, "the first video subscription timed out");
+  await until(() => s.state("video")?.phase === "starting", "its successor timed");
+  assert.deepEqual([s.state("video")!.startTimeouts, s.state("video")!.startWaitMs], [1, 2 * START_WAIT]);
+  hold.release();
+  await until(() => Object.keys(SCALE).every((n) => s.mark(n as Name) !== undefined), "a frame of every track delivered");
+  assert.deepEqual([s.state("video")!.startTimeouts, s.state("video")!.startWaitMs], [0, START_WAIT], "a processed START puts the wait back");
+  // A later failure of another kind, and its replacement gets no START.
+  beat.clear();
+  const again = gate();
+  corrupt.n = 1;
+  const V1 = VIDEO + 1_000_000n;
+  s.clock.jump(ms(1000));
+  s.write("video", V1, 3);
+  await until(() => s.failures("video").length === 2, "video authentication failure");
+  assert.equal(s.failures("video")[1]!.error, "Failure:authentication");
+  await until(() => s.state("video")?.phase === "starting", "the replacement timed");
+  s.clock.jump(ms(START_WAIT - 200));
+  await sleep(100);
+  assert.equal(s.failures("video").length, 2, "not failed short of the first wait");
+  s.clock.jump(ms(400));
+  await until(() => s.failures("video").length === 3, "the replacement timed out after the first wait");
+  assert.deepEqual(s.failures("video")[2], startFailure("video"));
+  again.release();
+  await until(() => s.mark("video")?.group === V1 && s.mark("video")?.index === 2, "video resumed");
+  assert.equal(fetches.length, NONE);
+  await s.close(); await p.bridge.retire();
+});
+
+test("T5 product: START timeouts share the name's budget with every other failure: two of them and five authentication failures inside 60 s make the track unavailable_retryable, and it plays again when C1's clock admits it", { timeout: 60_000 }, async () => {
+  const { s, p, corrupt } = await corruptible();
+  await s.join(p.epoch);
+  beat.clear();
+  const hold = gate();
+  // 1 s: an authentication failure. Its replacement gets no START.
+  corrupt.n = 1;
+  const V1 = VIDEO + 1_000_000n;
+  s.clock.jump(ms(1000));
+  const first = s.now();
+  s.write("video", V1, 3);
+  await until(() => s.failures("video").length === 1, "video authentication failure");
+  await until(() => s.state("video")?.phase === "starting", "the replacement timed");
+  // 11.1 s and 31.2 s: two START timeouts, 10 s and 20 s after their subscriptions.
+  for (const [i, wait] of [START_WAIT, 2 * START_WAIT].entries()) {
+    s.clock.jump(ms(wait + 100));
+    await until(() => s.failures("video").length === 2 + i, `START timeout ${i + 1}`);
+    await until(() => s.state("video")?.phase === "starting", "the replacement timed");
+  }
+  assert.equal(charged(s, "video"), 3, "one charge per replacement, whatever failed");
+  // START comes now, and the group fails authentication four more times.
+  corrupt.n = 4;
+  hold.release();
+  await until(() => s.failures("video").length === 7, "seven failures");
+  const actions = s.failures("video").map((e) => `${e.error}:${e.action}`);
+  report("T5 product: mixed failures of one name inside 60 s", { actions, charged: charged(s, "video"), state: s.state("video") });
+  assert.deepEqual(actions, [
+    "Failure:authentication:resubscribe", "Refused:start:resubscribe", "Refused:start:resubscribe",
+    "Failure:authentication:resubscribe", "Failure:authentication:resubscribe", "Failure:authentication:resubscribe",
+    "Failure:authentication:unavailable_retryable",
+  ]);
+  assert.equal(charged(s, "video"), 6, "the budget is full");
+  // The first charge was made at 1 s, so C1 admits the name again at 61 s.
+  assert.deepEqual({ ...s.state("video") }, { name: "video", phase: "retrying", deliveredAt: first, startTimeouts: 0, startWaitMs: START_WAIT, startDue: undefined, failure: { error: "Failure:authentication", action: "unavailable_retryable", at: s.now() }, retryAt: first + 60_000 });
+  assert.deepEqual(s.mark("video"), { group: V1, index: 0 });
+  s.clock.jump(ms(first + 60_000 - s.now() - 200));
+  await sleep(100);
+  assert.equal(s.state("video")?.phase, "retrying", "not before C1's time");
+  s.clock.jump(ms(400));
+  await until(() => s.mark("video")?.group === V1 && s.mark("video")?.index === 2, "video resumed at the clocked retry");
+  assert.equal(s.state("video")?.phase, "reading");
+  assert.equal(s.failures("video").length, 7);
+  assert.equal(fetches.length, NONE);
   await s.close(); await p.bridge.retire();
 });
 
