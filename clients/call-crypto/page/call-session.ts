@@ -217,6 +217,10 @@ export class CallSession {
   reconnect() {
     return this.#core.reconnect();
   }
+  /** The Reconnect button: reconnect once joined, join again before that (mjolnir-hqdn). */
+  retry() {
+    return this.#core.retry();
+  }
   resume() {
     return this.#core.resume();
   }

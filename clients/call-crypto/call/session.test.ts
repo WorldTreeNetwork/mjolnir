@@ -573,6 +573,55 @@ test("R3: reconnect is refused before a successful join", async () => {
   assert.equal(h.dials.length, 0);
 });
 
+test("mjolnir-hqdn: the Reconnect button joins again after a failed first dial, and reconnects once joined", async () => {
+  const h = harness();
+  const first = h.session.join();
+  await tick();
+  h.dials[0].d.reject(new Error("WebTransport construction failed"));
+  assert.equal(await first, false);
+  assert.equal(h.states.at(-1), "reconnect_failed");
+  // The instruction on screen says "press Reconnect": pressing it dials a second time.
+  const pressed = h.session.retry();
+  await tick();
+  assert.equal(h.dials.length, 2, "a second dial");
+  assert.equal(h.states.at(-1), "connecting");
+  // Pressed again while that join is pending: shared, not doubled.
+  const again = h.session.retry();
+  await tick();
+  assert.equal(h.dials.length, 2);
+  h.dials[1].d.resolve(new FakeTransport());
+  await tick();
+  h.publishers[0].resolve(h.publisher());
+  await tick();
+  for (const a of h.acquires) a.d.resolve(new FakeTrack());
+  assert.deepEqual([await pressed, await again], [true, true]);
+  assert.ok(h.states.includes("connected"));
+  // Joined: now the button is a reconnect, which keeps the old connection until the new one is up.
+  const re = h.session.retry();
+  await tick();
+  assert.deepEqual([h.dials.length, h.states.at(-1)], [3, "reconnecting"]);
+  h.dials[2].d.resolve(new FakeTransport());
+  assert.equal(await re, true);
+  // After Leave it does nothing.
+  await h.session.leave();
+  assert.equal(await h.session.retry(), false);
+  assert.equal(h.dials.length, 3);
+});
+
+test("mjolnir-hqdn: after a join that connected and could not publish, the button joins again", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  h.publishers[0].reject(new Error("start failed"));
+  assert.equal(await join, false);
+  assert.equal(await h.session.reconnect(), false, "reconnect itself is still refused before a successful join (R3)");
+  void h.session.retry();
+  await tick();
+  assert.equal(h.dials.length, 2);
+});
+
 test("own and removed labels are never read as remotes; concurrent events build one reader per label", async () => {
   const h = harness();
   await joined(h);

@@ -345,7 +345,9 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
     void session.screen(on);
   });
   retry.addEventListener("click", () => void session.camera(true));
-  reconnect.addEventListener("click", () => void session.reconnect());
+  // Before the first successful join there is no connection to replace: the button joins again
+  // (mjolnir-hqdn), so a failed first dial has an exit other than Leave.
+  reconnect.addEventListener("click", () => void session.retry());
   resume.addEventListener("click", () => void session.resume());
   tickDeadline(ctx);
   // The session fences every await itself: a leave or expiry during join releases late results.

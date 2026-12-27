@@ -394,6 +394,16 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     return this.#reconnecting;
   }
 
+  /**
+   * What the page's Reconnect button does (mjolnir-hqdn). After a successful join it reconnects.
+   * Before one — the first dial failed, or publishing could not start — there is nothing to
+   * reconnect, so it joins again; a join that is still pending is shared, never doubled. This is
+   * the whole of it: no timer and no retry of its own.
+   */
+  retry(): Promise<boolean> {
+    return this.#joined ? this.reconnect() : this.join();
+  }
+
   async #reconnect(): Promise<boolean> {
     const old = this.#conn;
     this.#emit("reconnecting");
