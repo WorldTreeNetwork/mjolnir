@@ -720,3 +720,115 @@ Run again on `078aa156`, after the page repair (`5eaba6c4` to `ceae3085`, anothe
 - No page artifact was built, accepted or deployed, and nothing was run against production.
 
 Surfaces another change may read: `DecryptBridge.tracks` and `TrackState` are unchanged. New: `OwnedTrack.backlog`, `BRIDGE_LIMITS.lossMaxMs`. Changed: the reports of a re-listed name that waits (§11.5).
+
+## 12. An epoch the reader never reached holds no consuming generation (2026-12-27, bead `mjolnir-rurh.9.2.8`)
+
+Separate from §9 to §11. This answers finding F3 of [`reviews/2026-12-27-reconnect-r3-review.md`](reviews/2026-12-27-reconnect-r3-review.md) and the capacity gate of [`proposal-2026-12-27-reconnect-r3.md`](proposal-2026-12-27-reconnect-r3.md) §3 (test B5). The defect was reported as `mjolnir-hfnd`. It is in today's reader and needs no reconnect code to reach. The change is in `cc/bridge.ts` only; C1 (`cc/reader-policy.ts`) is not touched. Commit on `main`: `06cde8d1`.
+
+### 12.1 The fault
+
+The decrypting bridge keeps one consuming generation per probed epoch for the policy's life, at most `BRIDGE_LIMITS.probeGenerations` = 256, and refuses a new epoch when all are held. The reason for keeping them is sound: an epoch that is bound a second time gets fresh key and counter accounting, so a generation that did work must never be dropped and made again.
+
+The bridge bound the generation before it asked the connector for a remote. An epoch whose connector returned nothing had done no work with any key and held a slot all the same.
+
+**Reproduced on `main`** with the reviewer's probe (`reviews/2026-12-27-reconnect-r3-probe-reader-capacity.ts`, P2a), real `DecryptBridge` and policy, manual clock:
+
+```
+misses: probe_ended ×256; generations held: 256; connector calls: 256
+healthy publisher: now → probe_refused, +61 s → probe_refused, +1 h 1 min → probe_refused; connector calls still 256
+after 255 misses instead (P2b): accepted
+```
+
+A relay that announces paths it never serves reaches this today. With reconnect every reconnection of a publisher is a new epoch, so an ordinary bad evening would.
+
+### 12.2 The change
+
+In `DecryptBridge.#startProbe`:
+
+1. **Room is checked before the connector is asked, and nothing is bound there** (`#room`). An epoch that has a generation, or is accepted, always has room. Otherwise the cache must have a free slot after everything below the accepted mark is released. No room: `probe_refused` with reason `generation_limit`, and C1 hears `probeEnded`, as before, with no transport.
+2. **The generation is bound when the connector has returned a remote to a probe that is still wanted**, in the step that hands the remote to the reader. This is the one place a binding is made.
+3. Nothing else moved. C1 is called at the same moments with the same arguments. Nothing is ever evicted.
+
+After the fix the same probe: 256 misses hold 0 generations, and the healthy publisher is accepted at the first offer.
+
+### 12.3 What is guaranteed, and its limits
+
+**An epoch is counted only once it is reached.** Reached means: the connector returned a remote for it while its probe was still wanted. These bind nothing and hold nothing:
+
+- the connector returns no remote (the page's connector with no current connection);
+- the connector throws or rejects;
+- the connector is aborted at the probe's deadline and then resolves or rejects;
+- the connector ignores the abort and returns a remote later: the remote is closed, the policy is not told, nothing is reported;
+- the connector never settles;
+- the bridge is closed while the call is outstanding.
+
+**A reached epoch keeps its one generation**, however often it is probed, until it is below the accepted mark. A cache full of reached epochs still refuses a new epoch, before the connector is called, with its own report. Nothing is reset by a miss, a refusal, or the passage of time.
+
+**Limits, stated.**
+
+- **A remote that is returned and says nothing is a reached epoch.** The reader has subscribed to it with that epoch's generation, and the bridge does not try to prove that no key was used. 256 such epochs with no acceptance above them still fill the cache. That is a refusal by design. The reconnect review accepts this limit (F3).
+- **Nothing above the mark is ever reclaimed.** The bead allowed reclaiming a binding whose reader was cancelled before any open. That is not built: with the binding made in the step that opens the manifest, there is no bound generation without an open.
+- **A full cache is still final for that policy.** Recovery is a new reader on a new join, which the page has to offer explicitly. This change adds no way out and no page text.
+- **A connector call that never settles still blocks every later probe** (§12.5). It no longer costs a generation.
+
+### 12.4 Tests
+
+`cc/probe-capacity.pinned.test.ts`, new, 7 tests. Real bridge, policy and `@moq/e2ee`; in-process origins; manual reader clock. Every `credential.consume` and every connector call is counted. A miss is made in six ways: no remote, a throw, aborted and resolving, aborted and rejecting, a remote after the deadline, nothing after the deadline.
+
+| Test | Case | Asserted |
+|---|---|---|
+| K1 | 257 misses, the six ways in turn, no acceptance | no binding and no held generation after each miss; 257 connector calls; a healthy publisher accepted at the first offer; no `probe_refused` |
+| K2 | an accepted epoch; an epoch above it that was reached and spent; then 257 misses | the spent epoch is bound once in all, also after it is offered again and fails again; its 60 s bar is C1's and three more misses do not move it; while barred it is not probed; the accepted epoch has one `accepted`, no `instance_ended`, and stays the mark; then a greater healthy epoch is accepted and the cache is empty |
+| K3 | 256 epochs that were reached and spent | a new healthy epoch refused now, 61 s later and an hour later, each with `probe_refused` / `generation_limit`, the connector not called; nothing evicted; the first and last spent epoch still probed, each under its one generation |
+| K4 | a remote after the deadline; nothing after the deadline | the remote closed once; C1's state identical before and after the late result; no report; nothing bound; the next healthy epoch accepted |
+| K5 | a returned remote that says nothing, probed three times | bound once; one held generation (the limit of §12.3) |
+| K6 | a connector call that never settles | nothing bound for its epoch; a healthy epoch is not tried while the call is outstanding, and is accepted when it settles |
+| K7 | `close()` while a connector call is outstanding | C1's state identical from the step `close()` returned in; a remote that still comes is closed once; nothing bound |
+
+A spent epoch in these tests is genuinely spent: a real generation of the reader's credential seals a manifest frame, and the connector returns it with one ciphertext byte flipped, so the open with that epoch's keys fails authentication. A frame sealed for another epoch does not do: the owned reader refuses it as `association` before any key is used.
+
+**W1 changed** (`cc/c2-review.pinned.test.ts`). It announced three epochs at paths nothing is published on and expected three generations. The connector returns no remote for those, so that expectation asserted the defect. W1 now expects none there, and for its proof that acceptance releases what is below the mark it seeds three lower epochs that are reached (a broadcast announced at each path, with no manifest). V8 of the same file is unchanged and still passes: its 255 fillers are returned, empty remotes, which are reached epochs.
+
+**On the bridge as it was:** K1, K2, K4 and K6 fail (run on it before the fix), and so do K7 and the new W1 with the binding put back before the connector call. K3, K5 and V8 pass there, as they should: they state what must not change.
+
+**Each change made alone**, each test run by itself, the file put back:
+
+| Changed | Tests that then fail |
+|---|---|
+| Bound before the connector is asked (as before) | K1, K2, K4, K6, K7, W1 |
+| A remote that comes after the probe was given up is not closed | K1, K2, K4, K7 |
+| No check that the probe is still wanted when the connector answers | K7 |
+| No check for room before the connector is asked | K3 |
+| A full cache drops its oldest entry | K3, V8 |
+| A binding is not kept (made again at the next probe) | K2, K3, K5, W1, V8 |
+| The limit reported as an ordinary ended probe | K3, V8 |
+
+One line has no test: the refusal after the connector answered (`#generation` returning nothing with a remote in hand). Room is checked before the call and only the one live probe can bind, so it cannot be reached; it is kept so that the bridge fails closed if that ever stops being true.
+
+### 12.5 For `offline()` (reconnect r3, commit S2)
+
+`offline()` is not built here. What S2 can rely on, and where it goes:
+
+1. **A probe given up before its connector answered holds nothing.** Before, it held a generation. Now the only thing such a probe owns is its record (`#probe`: the policy's subscription, a timer, an abort controller). `offline()` can end it exactly as `close()` and the deadline do: mark it done, abort, clear the timer, close its reader if it has one. Those steps are written twice today (`finish` inside `#startProbe`, and inline in `close()`); S2 will want them as one function.
+2. **A probe given up after the remote was returned keeps its generation.** That is deliberate and `offline()` must not undo it: it must not clear the cache, and nothing may be reset on reconnect. Such entries go when a greater epoch is accepted.
+3. **The outstanding connector call is one field, `#connecting`, written only in `#connect`.** Its completion is already fenced: the handler clears the field only if it still holds that same call, and a remote that arrives after the abort is closed and never reaches the probe (K4 and K7 run those lines). So detaching a stalled call is `this.#connecting = undefined` in `offline()`; the old call settling later then changes nothing.
+4. **Its queued invocation is not fenced.** `#connect` invokes the connector from a microtask without looking at the signal, so a probe given up in the same step still has its connector called once, with an aborted signal. The check belongs on that line, with S2's test B1.
+5. **K6 is the test S2 changes.** It states today's behaviour: a healthy epoch is not tried while an old call is outstanding. After `offline()` it is probed while the old promise is still pending. K6's other assertions stay: nothing is bound for the stuck epoch, before or after.
+6. **A probe cut by a loss is still charged by C1 as a timeout** (r3 §4.7). This change does not alter what C1 charges.
+
+### 12.6 What was checked
+
+On the Mac of §5 (macOS, `aarch64-apple-darwin`, Bun 1.3.14, Node 26.3.0), 2026-12-26 and 27 local time.
+
+- **The reviewer's probe**, copied into `cc/` and run unchanged. Before: P2a fails as in §12.1, P2b and P2c pass. After: all three pass; P2a's 256 misses hold 0 generations and the healthy publisher is accepted at the first offer with the 257th connector call.
+- **Counts.** `cc/probe-capacity.pinned.test.ts` 7, new. `cc/c2-review.pinned.test.ts` 20, unchanged in number (W1 rewritten).
+- **Repeats**, after the change, ten fresh runs of each file, one file per run: `probe-capacity` 7 of 7, `c2-review` 20 of 20, `session-close` 18 of 18, `owned-reader` 15 of 15, `bridge` 10 of 10, `c4-backfill` 69 of 69, in all ten. No failure in 60 runs.
+- **The package's runner** (`cc/scripts/test.sh`) on `06cde8d1`: `ALL OK`. bun 586 of 586 in 23 files, node 462 of 462 in 14 files, runner-self 11, events 11, R1 harness 47, lifecycle 4, runner probes 19, page policy 2, header policy 2, probes 27, lowered-budget 5, vectors 7, strict TypeScript rc 0, page-build 1 run and 15 skipped for want of an artifact. Not run for want of inputs: page-parsers, watch-pinned, artifact-stage, artifact-acceptance, pinned-deps-mutants. The counts are higher than in §11.7 because the reconnect pacing module (`7c63afd5`, another change) landed in between.
+
+**Not checked.**
+
+- Nothing was run in a browser, through the relay or against production, and no artifact was built.
+- The page does nothing new with `probe_refused` / `generation_limit` (bead `mjolnir-zyuz`).
+- Whether the pinned library uses any key for a subscription that receives no frame was not examined; a returned, silent remote is counted as reached without that proof (§12.3).
+- `offline()` and everything in §12.5 that is S2's.
+- The precondition table of `proposal-2026-12-27-reconnect-r3.md` §3 still lists this item as open; that document was not edited here.
