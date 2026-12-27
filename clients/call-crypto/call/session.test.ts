@@ -2730,11 +2730,11 @@ async function leftSessions(page: DeviceCounts, n: number) {
 }
 const alive = (refs: { session: WeakRef<object>; marker: WeakRef<object> }[]) => `${refs.filter((r) => r.session.deref()).length} sessions, ${refs.filter((r) => r.marker.deref()).length} token closures`;
 
-test("mjolnir-hqdn.11: the review's probe: twenty sessions joined and left while an earlier share request is unanswered are all collected, their token callbacks with them", async (t) => {
+test("mjolnir-hqdn.11: the review's probe: twenty sessions joined and left while an earlier share request is unanswered are all collected, their token callbacks with them", { skip: (process.versions as { bun?: string }).bun ? "Bun: collection cannot be relied on to show this" : false }, async (t) => {
   // Bun's collector reads the stack conservatively and has kept some of a group that nothing held.
   // Not run there, rather than run with an outcome that depends on what the stack happens to hold.
   // What is held is shown without a collector by the test of the counts' watchers and waits above.
-  if ((process.versions as { bun?: string }).bun) return t.skip("Bun: collection cannot be relied on to show this");
+  // Skipped where the test is registered: Bun 1.3.14 throws NotImplementedError from t.skip() inside a test.
   // Control: the same twenty with nothing outstanding. A runtime that keeps some of those cannot show anything here.
   const control = await leftSessions(new DeviceCounts(), 20);
   if (!(await collect())) return t.skip("this runtime cannot be asked to collect");
