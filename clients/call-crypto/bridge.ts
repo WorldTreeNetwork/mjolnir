@@ -1154,9 +1154,14 @@ export class DecryptBridge {
    * so a re-listing continues the same mirror groups strictly above the mark. A frame is marked
    * only in the same synchronous step that writes it to the mirror, so cancelling an in-flight
    * read cannot mark a frame the mirror lacks.
+   *
+   * A clocked retry the name waits for is not taken while it is parked: its timer is cancelled
+   * here, so C1 is not charged for a name that is not subscribed. C1 keeps the retry, and
+   * `#reopen` meets it when the name is listed again.
    */
   #park(session: Session, name: string, m: Media): void {
     m.parked = true;
+    this.#unschedule(session, name);
     m.track?.close();
     m.track = undefined;
     this.#emit({ kind: "track_parked", track: name });
@@ -1165,7 +1170,8 @@ export class DecryptBridge {
   /**
    * Re-open a parked name. A live (never failed) handle re-opens uncharged to C1's failure
    * budget, rate-bounded per name per epoch; a handle a failure retired goes through C1's charged
-   * `track()` / `retry_wait`, exactly as a failure resubscription would.
+   * `track()` / `retry_wait`, exactly as a failure resubscription would. Either way the name is
+   * listed again from here on, and counts as one re-open.
    */
   #reopen(session: Session, name: string, m: Media): void {
     const es = session.es;
@@ -1174,19 +1180,22 @@ export class DecryptBridge {
     const times = (es.reopens.get(name) ?? []).filter((t) => t > now - LIMITS.windowMs);
     es.reopens.set(name, times);
     if (times.length >= BRIDGE_LIMITS.reopensPerWindow) return this.#emit({ kind: "track_refused", track: name, reason: "reopen_rate" });
+    let owed: number | undefined;
     if (!m.handle.current) {
       const r = this.#restartHandle(session, name);
-      if (!(r instanceof TrackHandle)) {
-        this.#emit({ kind: "track_refused", track: name, reason: "reason" in r ? r.reason : r.kind });
-        if (r.kind === "unavailable_retryable" && r.reason === "retry_wait") this.#scheduleRetry(session, name, r.retryAt);
-        return;
-      }
-      m.handle = r;
+      if (r instanceof TrackHandle) m.handle = r;
+      else if (r.kind === "unavailable_retryable" && r.reason === "retry_wait") owed = r.retryAt;
+      else return this.#emit({ kind: "track_refused", track: name, reason: "reason" in r ? r.reason : r.kind });
     }
     times.push(now);
     m.parked = false;
     this.#emit({ kind: "track_reopened", track: name });
-    this.#tasks.spawn(this.#runTrack(session, name, m));
+    if (owed === undefined) return void this.#tasks.spawn(this.#runTrack(session, name, m));
+    // C1 owes the name its clocked retry. Listed again, it is no longer parked and takes the
+    // retry up: now if its time has passed, else at its time, when `#restart` subscribes it.
+    m.retryAt = owed;
+    this.#retry(session, name);
+    if (m.retryAt !== undefined) this.#emit({ kind: "track_refused", track: name, reason: "retry_wait" });
   }
 
   #mirror(es: EpochState, name: string): MirrorTrack {

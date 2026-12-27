@@ -413,25 +413,64 @@ test("S6 video is taken off the manifest while its owed retry waits in a new ins
   }
 });
 
-test("S7 one retry timer per name: video waits for its clocked retry, is taken off the manifest and listed again; every snapshot that lists it meets the wait, and one timer is set", { timeout: 20000 }, async () => {
+// mjolnir-7xer (review 2026-12-27 of the follow-ups, P2): the same wait in the instance the failures
+// happened in. A name that is off the manifest is not subscribed, so its retry is not taken and
+// C1 is not charged until it is listed.
+test("S7 video waits for its clocked retry in its own instance and is taken off the manifest across that time: no retry is taken and nothing is charged; listed again after the time, it is subscribed at once", { timeout: 20000 }, async () => {
   const s = await owedRetry("video", false);
   try {
-    // On the frozen clock the retry timer is the only one set for the whole window and 1 ms.
+    s.w.local.video.abort(new Error("off"));
+    await until(() => s.state()?.phase === "parked", "parked");
+    assert.equal(s.state()?.retryAt, undefined);
+    s.clock.jump(s.retryAt - s.clock.now() + 100);
+    await sleep(200);
+    assert.equal(s.opens.video, 7, "a name that is not listed is not subscribed");
+    assert.equal(s.of("video").resubs, 6, "C1 was not asked: the six charges are as they were");
+    assert.equal(s.state()?.phase, "parked");
+    const refused = s.count("track_refused", "video");
+    s.w.local.video = s.w.plain.broadcast.createTrack("video", { timescale: 1000 as Time.Timescale });
+    await until(() => s.opens.video === 8, "listed again after its time: subscribed");
+    assert.equal(s.of("video").resubs, 1, "the retry is the one charge, made when the name is listed");
+    assert.equal(s.count("track_refused", "video"), refused, "a retry taken up at once is not reported as a refusal");
+    await until(() => s.state()?.phase === "idle" || s.state()?.phase === "reading", "video subscribed");
+    await s.fresh(true);
+    await sleep(200);
+    assert.equal(s.opens.video, 8);
+    assert.equal(s.count("instance_ended"), 0);
+    assert.equal(s.generations.size, 1, "one consuming generation throughout");
+  } finally {
+    await s.close();
+  }
+});
+
+test("S10 video waits for its clocked retry in its own instance, is taken off the manifest and listed again before that time: it is listed and waiting, refused once, and subscribed at its time", { timeout: 20000 }, async () => {
+  const s = await owedRetry("video", false);
+  try {
+    // On the frozen clock a retry timer is the only one set for the whole window and 1 ms.
     const timers = () => s.clock.delays.filter((n) => n === LIMITS.windowMs + 1).length;
     assert.equal(timers(), 1);
     s.w.local.video.abort(new Error("off"));
     await until(() => s.state()?.phase === "parked", "parked");
+    const refused = s.count("track_refused", "video");
     s.w.local.video = s.w.plain.broadcast.createTrack("video", { timescale: 1000 as Time.Timescale });
-    await until(() => s.count("track_refused", "video") >= 4, "four snapshots listed the name while it waits");
-    assert.equal(timers(), 1, "one timer, however many snapshots list the name");
+    await until(() => s.state()?.phase === "retrying", "listed again: waiting for its retry");
+    assert.equal(s.state()?.retryAt, s.retryAt);
+    await sleep(200); // several more manifest snapshots
+    assert.equal(s.count("track_refused", "video"), refused + 1, "one refusal, however many snapshots list the name");
+    assert.equal(timers(), 2, "the timer cancelled when it was delisted, and one more when it was listed");
     assert.equal(s.opens.video, 7);
-    s.clock.jump(s.retryAt - s.clock.now() + 100);
+    assert.equal(s.of("video").resubs, 6, "nothing charged while it waits");
+    s.clock.jump(s.retryAt - s.clock.now() - 100);
+    await sleep(100);
+    assert.equal(s.opens.video, 7, "not before C1's time");
+    s.clock.jump(200);
     await until(() => s.opens.video === 8, "subscribed at the retry");
     assert.equal(s.of("video").resubs, 1);
     await s.fresh(true);
     await sleep(200);
     assert.equal(s.opens.video, 8);
     assert.equal(s.count("instance_ended"), 0);
+    assert.equal(s.generations.size, 1, "one consuming generation throughout");
   } finally {
     await s.close();
   }
