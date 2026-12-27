@@ -256,7 +256,8 @@ type Shown = { kind: TrackKind; state: "reconnecting" | "waiting" | "failed"; re
  *
  * Recovery is evidence about that track and no other: the bridge delivered a frame of it after
  * the failure (`deliveredAt > failure.at`, both on the bridge's clock). For the rendition on a
- * visible tile it also takes pictures painted after that delivery was seen. A camera never
+ * visible tile it also takes pictures painted after that delivery was seen; while the player has
+ * not chosen a rendition yet, that holds for every picture track. A camera never
  * clears a screen share, video never clears audio, and a catalog clears itself only when a
  * catalog frame was delivered after its own failure.
  *
@@ -336,7 +337,9 @@ export class PeerTracks {
         case "reading": {
           if (!mem || mem.recovered) break;
           if (typeof t.deliveredAt === "number" && t.deliveredAt > mem.failureAt) {
-            if (name === s.selected && s.visible) {
+            // The rendition on the tile; or, while the player has chosen none yet, any picture track.
+            const onTile = s.selected === undefined ? kind === "video" || kind === "screen" : name === s.selected;
+            if (onTile && s.visible) {
               mem.paintBase ??= s.paints;
               if (s.paints >= mem.paintBase + PAINTS_TO_CONFIRM) mem.recovered = true;
             } else mem.recovered = true;

@@ -174,9 +174,13 @@ try {
 
   const sides = { owner: host, guest };
   const read = async () => Object.fromEntries(await Promise.all(Object.entries(sides).map(async ([w, p]) => [w, await p.evaluate(sampleInPage)])));
-  // Media both ways: decoded frames and audible remote audio on each side.
-  const first = await until(read, (s) => Object.values(s).every((x) => x.peers.some((p) => p.frames > 0) && x.audio.some((a) => a.loudWindows > 0)), 30000);
-  step("media seen on both sides", Object.fromEntries(Object.entries(first).map(([w, x]) => [w, { frames: x.peers.map((p) => p.frames), loudWindows: x.audio.map((a) => a.loudWindows) }])));
+  // Media both ways: pictures painted on the tile (not merely frames accepted by the decoder), the
+  // page saying so, and audible remote audio, on each side. A build from before `data-paints`
+  // (production at 97c932fb) has no painted count: there the frame counter is all there is.
+  const painted = (x) => x.peers.some((p) => (Number.isNaN(p.paints) ? p.frames > 0 : p.paints > 0 && x.peerVideo.includes("peer_video_playing")));
+  const first = await until(read, (s) => Object.values(s).every((x) => painted(x) && x.audio.some((a) => a.loudWindows > 0)), 30000);
+  step("media seen on both sides", Object.fromEntries(Object.entries(first).map(([w, x]) => [w, { painted: painted(x), paints: x.peers.map((p) => p.paints), frames: x.peers.map((p) => p.frames), peerVideo: x.peerVideo, loudWindows: x.audio.map((a) => a.loudWindows) }])));
+  if (!Object.values(first).every(painted)) throw new Error("no painted pictures on both sides within 30 s");
 
   const begin = Date.now();
   let hot = 0;
@@ -185,7 +189,7 @@ try {
     await sleep(EVERY);
     const s = await read();
     out.samples.push({ at: Date.now() - begin, ...s });
-    console.log(`  ${((Date.now() - begin) / 1000).toFixed(0)}s ` + Object.entries(s).map(([w, x]) => `${w}: ${x.state} frames=${x.peers.map((p) => p.frames)} canvasDelta=${x.canvas.map((c) => c.delta)} rms=${x.audio.map((a) => a.maxRms)} hz=${x.audio.map((a) => a.peakHz)} streams=${JSON.stringify(x.streams)}`).join(" | "));
+    console.log(`  ${((Date.now() - begin) / 1000).toFixed(0)}s ` + Object.entries(s).map(([w, x]) => `${w}: ${x.state} frames=${x.peers.map((p) => p.frames)} paints=${x.peers.map((p) => p.paints)} video=${x.peerVideo} tracks=${x.peerTracks} canvasDelta=${x.canvas.map((c) => c.delta)} rms=${x.audio.map((a) => a.maxRms)} hz=${x.audio.map((a) => a.peakHz)} streams=${JSON.stringify(x.streams)}`).join(" | "));
     const fetches = Math.max(...Object.keys(s).map((w) => (s[w].streams.Fetch ?? 0) - (last[w].streams.Fetch ?? 0)));
     hot = fetches > FETCH_LIMIT ? hot + 1 : 0;
     last = s;

@@ -141,7 +141,9 @@ export function sampleInPage() {
     video: { code: codeOf("#video-state"), codec: q("#video-state")?.dataset.codec ?? null, text: q("#video-state")?.textContent ?? null },
     microphone: codeOf("#audio-state"),
     audioReceive: codeOf("#audio-receive-state"),
-    peers: [...document.querySelectorAll("#peers li")].map((l) => ({ codec: l.dataset.codec, frames: Number(l.dataset.frames) })),
+    // `frames`: encoded frames the decoder accepted (input, not pictures). `paints`: samples in which
+    // the page saw a newly painted picture on the tile, the evidence its "Video playing." rests on.
+    peers: [...document.querySelectorAll("#peers li")].map((l) => ({ codec: l.dataset.codec, frames: Number(l.dataset.frames), paints: Number(l.dataset.paints ?? NaN), visible: l.dataset.visible ?? null, rendition: l.dataset.rendition ?? null, trackState: l.dataset.trackState ?? null })),
     peerStates: [...document.querySelectorAll("#peer-states li")].map((l) => l.dataset.states),
     // What the page tells this viewer about each remote person (mjolnir-rurh.5.3).
     peerVideo: [...document.querySelectorAll("#peer-states li")].map((l) => l.dataset.video ?? null),

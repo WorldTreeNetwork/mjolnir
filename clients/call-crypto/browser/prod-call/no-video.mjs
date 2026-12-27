@@ -5,11 +5,18 @@
 // `mj relay token`. A session lasts a few seconds (the `silent` case: about 15 s).
 //
 //   PW=<dir of playwright-core> MJ=<mj binary with `relay token`> PAGE=<call page URL> \
-//     node no-video.mjs <brave|firefox> <refused|errors|silent> [...more cases]
+//     node no-video.mjs <brave|firefox> <refused|errors|empty|noframe|silent> [...more cases]
 //
 //   refused  isConfigSupported answers supported:false for every H.264 config
+//            -> video_codec_unsupported: the one case the browser itself says no
 //   errors   isConfigSupported answers true; every H.264 encoder then reports an EncodingError
+//            -> video_encoder_error, never video_codec_unsupported
+//   empty    isConfigSupported answers true; an H.264 encoder's flush completes with no chunk
+//            -> never video_codec_unsupported (review 2026-12-27, finding 2)
+//   noframe  the gate's synthetic test picture cannot be allocated (VideoFrame from a buffer throws)
+//            -> never video_codec_unsupported; the gate makes no claim (the same finding)
 //   silent   isConfigSupported answers true; an H.264 encoder never puts out a chunk and never errors
+//            -> video_unavailable after the 10 s rule, never video_codec_unsupported
 //
 // Secrets: the token goes from `mj` into the page's text box and nowhere else. Prints one JSON line
 // per case with codes and booleans only.
@@ -31,6 +38,17 @@ const STUBS = {
     flush() { return this.__bad ? Promise.reject(new DOMException("The given encoding is not supported.", "EncodingError")) : super.flush(); }
     get state() { return this.__bad ? "configured" : super.state; }
   }; })();`,
+  empty: `(() => { const N = VideoEncoder; globalThis.VideoEncoder = class extends N {
+    configure(c) { if (!String(c.codec).startsWith("avc1")) return super.configure(c); this.__bad = true; }
+    encode(f, o) { if (!this.__bad) return super.encode(f, o); }
+    flush() { return this.__bad ? Promise.resolve() : super.flush(); }
+    get state() { return this.__bad ? "configured" : super.state; }
+  }; })();`,
+  // Only a frame built from raw bytes fails, as an allocation failure would: frames from a camera or a canvas still work.
+  noframe: `(() => { const N = VideoFrame; globalThis.VideoFrame = new Proxy(N, { construct(t, args, nt) {
+    if (ArrayBuffer.isView(args[0]) || args[0] instanceof ArrayBuffer) throw new RangeError("Array buffer allocation failed");
+    return Reflect.construct(t, args, nt);
+  } }); })();`,
   silent: `(() => { const N = VideoEncoder; globalThis.VideoEncoder = class extends N {
     configure(c) { if (!String(c.codec).startsWith("avc1")) return super.configure(c); this.__bad = true; }
     encode(f, o) { if (!this.__bad) return super.encode(f, o); }
@@ -71,11 +89,12 @@ for (const name of cases) {
     // The first settled state, then what it says a little later (a late codec verdict replaces a timeout).
     let s = await read();
     const seen = [];
-    const until = name === "silent" ? 14000 : 25000;
+    // Watched for the whole time, whatever is shown first: a diagnosis that arrives late is seen too.
+    const until = name === "refused" ? 25000 : 17000;
     while (Date.now() - t0 < until) {
       s = await read();
       if (seen.at(-1)?.code !== s.code) seen.push({ code: s.code, atMs: Date.now() - t0 });
-      if (name !== "silent" && s.code === "video_codec_unsupported") break;
+      if (name === "refused" && s.code === "video_codec_unsupported") break;
       await sleep(200);
     }
     // The microphone starts on its own; give it its time, so "audio still live" is a real check.
@@ -85,7 +104,19 @@ for (const name of cases) {
     out.saysCannotBeSent = /cannot be sent from this browser/.test(s.text ?? "");
     out.saysTenSeconds = /10 seconds/.test(s.text ?? "");
     out.consoleLines = { refusedCandidates: lines.filter((l) => /candidate refused/.test(l)).length, kinds: [...new Set(lines.map((l) => /refused, (\w+) /.exec(l)?.[1]).filter(Boolean))], outcomes: [...new Set(lines.map((l) => /realtime=\w+ quality=\w+/.exec(l)?.[0]).filter(Boolean))] };
-    const want = name === "silent" ? s.code === "video_unavailable" && out.saysTenSeconds && !seen.some((x) => x.code === "video_codec_unsupported") : s.code === "video_codec_unsupported" && out.saysCannotBeSent;
+    out.saysEncoderError = /encoder reported an error/.test(s.text ?? "");
+    out.saysNotBeingSent = /not being sent/.test(s.text ?? "");
+    out.everSaidUnsupported = seen.some((x) => x.code === "video_codec_unsupported");
+    out.consoleLines.untested = lines.filter((l) => /could not be tested/.test(l)).length;
+    const want = {
+      refused: () => s.code === "video_codec_unsupported" && out.saysCannotBeSent,
+      errors: () => s.code === "video_encoder_error" && out.saysEncoderError && !out.everSaidUnsupported,
+      // Hang itself reports "no supported codec" once every candidate was refused: an encoder error.
+      empty: () => (s.code === "video_encoder_error" || s.code === "video_unavailable") && out.saysNotBeingSent && !out.everSaidUnsupported,
+      // No claim by the gate: whatever Hang's own probe then finds, it is not "unsupported".
+      noframe: () => ["video_live", "video_encoder_error", "video_unavailable"].includes(s.code) && !out.everSaidUnsupported && out.consoleLines.untested > 0,
+      silent: () => s.code === "video_unavailable" && out.saysTenSeconds && !out.everSaidUnsupported,
+    }[name]();
     out.pass = want && s.audio === "audio_live" && s.status === "connected";
     await page.click("#leave");
   } catch (e) {

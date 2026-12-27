@@ -263,6 +263,14 @@ test("tracks (finding 5): the rendition on the tile clears only through pictures
   assert.deepEqual(codes(early, 1_000), ["video:peer_track_reconnecting"]);
   early.sample(1_500, of(back, { paints: 30 + PAINTS_TO_CONFIRM }));
   assert.deepEqual(codes(early, 1_500), []);
+  // The player has not chosen a rendition yet (the catalog has only just come back): a picture
+  // track still clears through pictures, not through delivery alone. Audio is not a picture.
+  const unchosen = new PeerTracks();
+  const both = [st("video", "reading", { failedAt: 100, deliveredAt: 200 }), st("audio", "reading", { failedAt: 100, deliveredAt: 200 })];
+  unchosen.sample(0, of(both, { selected: undefined, paints: 0 }));
+  assert.deepEqual(codes(unchosen, 0), ["video:peer_track_reconnecting"]);
+  unchosen.sample(500, of(both, { selected: "video", paints: PAINTS_TO_CONFIRM }));
+  assert.deepEqual(codes(unchosen, 500), []);
   // A tile that is not on screen paints nothing: there the bridge's delivery is the evidence.
   const hidden = new PeerTracks();
   hidden.sample(0, of(back, { visible: false, paints: 0 }));
