@@ -660,3 +660,48 @@ The new port is `FeedReader { reconcile(active: readonly string[]): "complete" |
 - T17's "feed loss dispatched by a fake": the fake is the test's `onEnd` listener calling `cut()`. That the loss step runs once per connection, and what else it does, is S6's.
 - r2's T17 cases not named in r3's row or F4's gate are not built.
 - `C/scripts/check-page.py` hashes every non-test file under `C/call/`, so `sources_sha256` moved although nothing imports the module. No artifact was built, nothing was run in a browser or through a relay.
+
+## S4 implementation notes
+
+Added with commit S4: `C/call/dial.ts` (the port and the rule for "usable"), `C/page/dial.ts` (the adapter over the pinned `@moq/net`) and `C/dial.pinned.test.ts` (A1a–d and disposal). Nothing above is changed. Nothing on the page imports either module: today's page dials in `C/page/call-session.ts` as before. S4 depends on S3's `Feed` and on S1's `Cause`, and on no later commit.
+
+**What S4 is.** `dialer()` returns the `dial` of §4.2 with that signature. It resolves to `{ ok: true, transport }` or `{ ok: false, cause }` and never rejects. The transport (`Line`) is the attempt's own, session, input and output together. `usable(transport, feed)` is D3's rule, read at the instant of the call.
+
+The `Transport` of §4.2 has five more members, because D3 cannot be answered from `close`, `ended` and `closed`:
+
+| Member | For |
+|---|---|
+| `setup()` | the peer's SETUP has been read (`peerImplementation` settled, its value ignored) |
+| `discovering()` | the relay answers announce requests (`input.discovery` of the attempt's own input) |
+| `onChange(fn)` | any of `ended`, `setup`, `discovering` may have changed: D3's "discovery is watched continuously" |
+| `announcements()` | the feed, for S3's `collect` |
+| `connector(pathFor)` (on `Line`) | what a `DecryptBridge` asks for a broadcast; ended with the line |
+
+**What S4 claims, by rule.** Each line is a test.
+
+- **D1.** The pin gets the signal and the limit of the attempt. At 9 999 ms the dial is pending; at 10 000 ms it has failed and what it had opened is closed. A limit already spent, or a signal already aborted, dials nothing. The pin reads a timeout of 0 as "wait for ever", so the adapter never passes one.
+- **D2.** Twelve session codes, at a close and at a failed dial, give the causes of D2. The same numbers as stream errors, the pin's own `ProtocolViolation` with a session code, a timeout, a wrapped session error and our own abort, whatever its reason, are `lost`. What the adapter returns holds no reason, error or URL.
+- **D3.** A peer that never answers is never usable. Neither of RV's two cases is: synced with SETUP pending, and synced with the discovery response reset; the second was not usable at any change either, nor in the step in which the stream says it is synced. Discovery lost on a usable line is told while the session stays open.
+- **D4, the adapter's part.** A session that comes after the limit or after the abort is aborted and is no line, also when no timer was dispatched. A failed dial has closed its input and output. A session that is over before the dial resolves is a line whose `ended()` says so at once (T1's fixture). Nothing is ever drained.
+- **D5.** A serves E1, read at its relay's end through a real `DecryptBridge`, while B is usable beside it and has announced nothing; after the swap only B serves E2, and A never announced E2 nor B E1. With B refused and with B late, A goes on serving E1.
+- **Disposal** (the S2 review's condition for S4). `close()` is one synchronous step: the session is aborted, every connector call made on the line is over and settles with undefined, input and output are closed. A call also ends with its reader's own signal, alone. A broadcast found after its call was given up is closed and not handed over.
+
+**Readings taken where the text left a choice.**
+
+1. **The feed is opened on the line, not on the input.** An origin that no session feeds yet calls its empty set synced, and S3's `Feed` keeps "synced" once it has it. A feed opened before the dial resolved would have been drained of nothing.
+2. **Who closes input and output.** §4.2 says they are closed when an attempt is not installed; the adapter does it, in a failed dial and in `close()`. The caller may close them again.
+3. **`closed` is what the relay said, `ended()` may answer sooner.** After our own `close()`, `ended()` is `lost` in that step, and stays so unless the pin already knew better. The core knows that it closed the line and charges nothing for it (D3, D4).
+
+**For S6.**
+
+- **A typed cause can come after discovery is lost.** When a relay closes with a code, the streams can fail first; `discovering()` is then false while `ended()` is still undefined, and the code follows. Closing the line at that moment loses the code: a `refused` would be charged as `lost`, on the fast tier. D4 asks for the typed cause to be kept. S4 shows that the line keeps it while it is not closed; whether the loss step waits for it, and how long (the pin waits 100 ms for the same reason during SETUP), is S6's to decide and to test.
+- **SETUP also settles when a session dies without one.** The pin then has `setup()` true an instant before `closed` settles. No notification in A1c was usable in that window, since the feed was not synced; a relay that syncs, breaks the protocol before its SETUP and is caught in that instant would be installed and lost in the next step, like any connection that dies just after its install.
+- **The limit is the caller's too.** After the dial resolves, neither the signal nor the 10 s does anything here: a candidate that is not usable in time is closed by whoever holds it (D3, D4).
+
+**Checks.** `C/dial.pinned.test.ts`: 17 tests under bun. 51 single-place changes to the two modules, one at a time in a scratch copy: 50 fail a named test. The one that does not is equivalent today: the change told when the session closes is told a second time by the pin's detach from the input. `C/page/dial.ts` is added to the explicit roots of both typechecks (`C/scripts/test.sh`, `C/scripts/typecheck-page.sh`).
+
+**Not in S4.** No browser, relay or network: the pair is the pin's in-memory transport, so how a real browser orders a stream's failure and the close code is not shown (C4, C5). `C/scripts/typecheck-page.sh` was not run: the frozen moq workspace it needs is not on this machine; the package's own strict typecheck covers both modules. No page build and no artifact; `sources_sha256` moved, as with S3.
+
+**S5 was not started.** Its gate (F6) needs real captures and encoders in two browsers and a real-device pass (C1 standalone), and its adapter needs the pinned Hang publish sources, which this machine's dependency tree does not hold.
+
+**The three P2 of the call-out order review, before S6.** Read again in `cef9ecb8` and run on 2026-12-27: with `C/bridge.ts` and `C/owned-reader.ts` as they were before it, X1 to X4 (`mjolnir-rurh.9.2.9`), R1, R2, R3 and R5 (`.10`) and W2 (`.11`) fail; with today's sources they pass. W1 (`.11`) passes on both: it pins a decision, not a change.
