@@ -134,7 +134,13 @@ test(`K3 ${CAP} epochs that were reached and spent still fill the cache: a new e
   clock.jump(LIMITS.barMs + 1_000);
   heal[0]!();
   const from = r.events.length;
+  // What each of the two reports of that acceptance finds when it reads `capacity` (mjolnir-zyuz).
+  const read: [string, ReturnType<typeof capacity>][] = [];
+  r.hook.fn = (e) => void ((e.kind === "accepted" || e.kind === "capacity_restored") && read.push([e.kind, capacity(r)]));
   assert.equal(await offer(r, w, clock, spent[0]!, 0), "accepted", "a held epoch is accepted without a new binding");
+  r.hook.fn = undefined;
+  const over = { limit: CAP, held: CAP - 1, refusedSince: undefined, refusals: 0, sustained: false };
+  assert.deepEqual(read, [["accepted", over], ["capacity_restored", over]], "the run is over before either report is made: no callback reads exhaustion that has ended");
   assert.deepEqual(r.bindings, spent);
   assert.deepEqual(r.events.slice(from).filter((e) => e.kind === "capacity_restored"), [{ kind: "capacity_restored", since, refusals: 3 }]);
   assert.deepEqual(capacity(r), { limit: CAP, held: CAP - 1, refusedSince: undefined, refusals: 0, sustained: false });

@@ -21,11 +21,14 @@ import { Broadcast as NetBroadcast, Origin, Path, Time } from "@moq/net";
 import { accept, connect } from "./node_modules/@moq/net/src/connection/index.ts";
 import { Duration } from "@moq/clock";
 import { createMockTransportPair } from "./node_modules/@moq/net/src/mock.ts";
-import { Broadcast, Failure } from "@moq/e2ee";
-import { DecryptBridge, EncryptBridge, followConnector, type BridgeEvent } from "./bridge.ts";
+// The reader side of a Lite session, to hold one group's stream in transit (as c4-backfill does).
+import { Subscriber as WireSubscriber } from "./node_modules/@moq/net/src/lite/subscriber.ts";
+import { Broadcast, Epoch, Failure } from "@moq/e2ee";
+import { BRIDGE_LIMITS, DecryptBridge, EncryptBridge, followConnector, type BridgeEvent } from "./bridge.ts";
+import { encodeManifest } from "./manifest.ts";
 import { OwnedTrack, ProtectedReader } from "./owned-reader.ts";
 import { InstancePolicy, LIMITS, TrackHandle, type Subscription } from "./reader-policy.ts";
-import { MARK, cred, enc, js, manualClock, readFrames, sleep, until, world } from "./pinned-support.ts";
+import { MARK, cred, enc, js, manualClock, ms, readFrames, sleep, until, world } from "./pinned-support.ts";
 import { CAP, GAP, MANIFEST, bound, capacity, fresh, heldTimers, list, offer, outcomeOf, scenario, spentEpoch, spyRemote, bare, type Reader } from "./support/probe-support.ts";
 
 type Held = ReturnType<typeof heldTimers>;
@@ -568,7 +571,10 @@ test("B3 the handles C1 issued before offline(), submitted after it: the accepte
 // apart and never compared with one another: connector calls that returned a remote, manifest
 // opens, video opens, and retries C1 charged (`retryTrack` calls that returned a handle).
 type Name = "video" | typeof MANIFEST;
-async function owed(name: Name, failures: 6 | 7) {
+type World = Awaited<ReturnType<typeof world>>;
+type Clock = ReturnType<typeof manualClock>;
+/** `onEvent`, if given, runs inside every report of the reader, after the report is recorded. */
+async function owed(name: Name, failures: 6 | 7, onEvent?: (e: BridgeEvent, w: World, clock: Clock) => void) {
   const clock = manualClock();
   const open = ProtectedReader.prototype.open;
   const recv = OwnedTrack.prototype.recvGroup;
@@ -591,6 +597,14 @@ async function owed(name: Name, failures: 6 | 7) {
     return recv.call(this);
   };
   const w = await world({ tracks: { video: 1000 }, clock });
+  if (onEvent) {
+    const push = w.events.push.bind(w.events);
+    w.events.push = (...es: BridgeEvent[]) => {
+      const n = push(...es);
+      for (const e of es) onEvent(e, w, clock);
+      return n;
+    };
+  }
   const counters = { connector: 0, charged: { video: 0, [MANIFEST]: 0 } as Record<string, number> };
   w.setEdit((remote: unknown) => (counters.connector++, remote));
   const retryTrack = InstancePolicy.prototype.retryTrack;
@@ -735,6 +749,75 @@ for (const name of ["video", MANIFEST] as Name[])
         }
       });
 
+// mjolnir-oqx9: the loss comes from inside a report. A report's callback is the caller's code, and
+// the loss step may run in it. What follows the report in the bridge must then not happen: no timer
+// for the instance that ended, no second charge; and C1's retry is still there for the next.
+for (const name of ["video", MANIFEST] as Name[])
+  test(`B2 ${name} fails a seventh time and the reader is taken offline from that track_failed report: no timer is set for the instance that ended, and the retry C1 owes is taken once, at its time, on the next connection`, { timeout: 30_000 }, async () => {
+    let cut: { timers: number } | undefined;
+    const s = await owed(name, 7, (e, w, clock) => {
+      if (cut || e.kind !== "track_failed" || e.track !== name || e.action !== "unavailable_retryable") return;
+      w.dec.offline();
+      cut = { timers: clock.delays.length };
+    });
+    try {
+      assert.ok(cut, "offline() was called from the report");
+      assert.equal(s.count("instance_ended"), 1);
+      assert.deepEqual(s.w.dec.tracks, []);
+      const before = s.read();
+      s.clock.jump(5000);
+      await sleep(60);
+      assert.equal(s.clock.delays.length, cut.timers, "no timer was set after offline() returned: not the retry's, not any other");
+      assert.deepEqual(s.read(), before, "and nothing was opened or charged");
+      await s.reaccept(2);
+      await sleep(200);
+      assert.equal(name === "video" ? s.state()?.retryAt : s.w.dec.manifestRetryAt, s.retryAt, "the retry C1 kept is met by the next instance, at the time it had");
+      assert.deepEqual(s.read().charged, { video: 0, [MANIFEST]: 0 });
+      s.clock.jump(s.retryAt - s.clock.now() + 100);
+      await playing(s);
+      await s.fresh();
+      await sleep(200);
+      assert.deepEqual(s.read(), B2[name][7].early, "the counters of a loss that came after the report");
+      assert.equal(s.count("track_failed", name), 7);
+      assert.equal(s.count("instance_ended"), 1);
+      assert.equal(s.count("accepted"), 2);
+    } finally {
+      await s.close();
+    }
+  });
+
+test(`B2 ${MANIFEST} owes its retry, and the reader is taken offline from the track_refused report of the next acceptance: no timer is set for that instance, and the retry is taken once, at its time, by the one after`, { timeout: 30_000 }, async () => {
+  let armed = false;
+  let cut: { timers: number } | undefined;
+  const s = await owed(MANIFEST, 7, (e, w, clock) => {
+    if (!armed || cut || e.kind !== "track_refused" || e.track !== MANIFEST) return;
+    w.dec.offline();
+    cut = { timers: clock.delays.length };
+  });
+  try {
+    s.w.dec.offline();
+    s.clock.jump(5000);
+    armed = true;
+    s.w.dec.reconcile([s.path]);
+    await until(() => cut !== undefined, "the second acceptance refused the manifest its handle, and the report took the reader offline");
+    await sleep(100);
+    assert.equal(s.count("accepted"), 2);
+    assert.equal(s.count("instance_ended"), 2);
+    assert.equal(s.clock.delays.length, cut!.timers, "no timer was set after offline() returned");
+    assert.equal(s.w.dec.manifestRetryAt, undefined);
+    assert.deepEqual(s.read().charged, { video: 0, [MANIFEST]: 0 });
+    s.clock.jump(s.retryAt - s.clock.now() + 100);
+    await s.reaccept(3);
+    await playing(s);
+    await s.fresh();
+    await sleep(200);
+    assert.deepEqual(s.read().charged, { video: 0, [MANIFEST]: 1 }, "one retry charged, in the third instance");
+    assert.equal(s.count("track_failed", MANIFEST), 7);
+  } finally {
+    await s.close();
+  }
+});
+
 for (const name of ["video", MANIFEST] as Name[])
   test(`B2 ${name} owes its retry, the connection is lost, the same epoch is accepted again and the connection is lost a second time during the wait: the retry is still taken at its time, once, and video plays`, { timeout: 30_000 }, async () => {
     const s = await owed(name, 7);
@@ -824,10 +907,12 @@ async function lite(alpn = "moq-lite-06") {
   const pubSession = new Origin.Producer();
   const closers: (() => unknown)[] = [];
   /** A publisher instance with a source of its own: `tag` says which instance wrote a frame. */
-  const publisher = async (tag: string) => {
+  const publisher = async (tag: string, maxAgeMs?: number) => {
     const pubLocal = new Origin.Producer();
     const plain = pubLocal.route(LOCAL, { hidden: true });
-    const clock = plain.broadcast.createTrack("clock", { timescale: Time.Timescale.MILLI });
+    // With a max age the publisher keeps finished groups that long and offers them to a new
+    // subscription; without one (the pin's default, zero) only the newest group is offered.
+    const clock = plain.broadcast.createTrack("clock", { timescale: Time.Timescale.MILLI, ...(maxAgeMs === undefined ? {} : { maxAge: Duration.millis(maxAgeMs) }) });
     plain.announce();
     const generation = c.produce();
     const b = new EncryptBridge({ local: pubLocal, localPath: LOCAL, relay: pubSession, path: abs(generation.epoch), generation, refreshMs: 50 });

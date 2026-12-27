@@ -680,6 +680,28 @@ type Probe = { sub: Subscription; epoch: string; reader: ProtectedReader | undef
 
 const owned = new WeakSet<InstancePolicy>();
 
+/**
+ * The reader side: C1's policy, driven over one connection at a time.
+ *
+ * Calling out. This class calls code that is not its own: the `report` callback, the connector and
+ * the abort listeners on its signal, the remote objects the connector returns (their `close`,
+ * `subscribe` and reads), the local origin, the timers and the clock. Any of it may call back in
+ * (`offline()`, `close()`, `reconcile()`, `announce()`) before it returns. So every transition
+ * that ends or replaces a probe or an instance is made in one order:
+ *
+ *   1. commit — the C1 call, then this class's own state: the slot (`#probe`, `#session`,
+ *      `#connecting`) is given up or handed over, the session is marked ended, and its timers are
+ *      cleared. No foreign code runs in this step.
+ *   2. release — the reader is closed and the connector's signal aborted.
+ *   3. report — after 1 and 2, so that a callback reads the state the report describes.
+ *   4. continue — work that follows a report is done only if the session the report was for is
+ *      still the live one (`#say`, `session.ended`); the kick is last.
+ *
+ * A report about a session that another call ended in the meantime is not made. A probe's outcome
+ * and the end of an instance are always reported, once. What a `report` callback throws is
+ * discarded (`#emit`). The calls made at an `await` are made with the state at rest, and each
+ * continuation checks that its probe, session or subscription is still the current one.
+ */
 export class DecryptBridge {
   #o: DecryptOptions;
   #p: InstancePolicy;
@@ -843,8 +865,28 @@ export class DecryptBridge {
     });
   }
 
+  /**
+   * Make one report. The callback is the caller's code: it may call back into this bridge, and an
+   * exception it throws is caught and discarded here, so an observer cannot leave a transition of
+   * the reader half done.
+   */
   #emit(e: BridgeEvent): void {
-    if (!this.#closed) this.#report(e);
+    if (this.#closed) return;
+    try {
+      this.#report(e);
+    } catch {
+      // A report is an observation. What its callback throws changes nothing here.
+    }
+  }
+
+  /**
+   * A report made for `session`, and whether the session is still the live one when the callback
+   * has returned. Work that follows a report is done only then: the callback may have taken the
+   * reader offline or closed it.
+   */
+  #say(session: Session, e: BridgeEvent): boolean {
+    this.#emit(e);
+    return !session.ended;
   }
 
   // Announcement feed (relative `<label>/<opaque>/<epoch>` paths), forwarded to C1.
@@ -879,14 +921,16 @@ export class DecryptBridge {
    */
   #kick(): void {
     if (this.#closed || this.#offline) return;
+    // The one wake is armed before a probe is started, never after. A probe can end in the step
+    // that starts it (a refusal with no room) and ask for the next one from there, and its report
+    // can take the reader offline: either way the wake that stands when this returns is the last
+    // one armed, or none.
     this.#timers.clear(this.#wake);
-    this.#wake = undefined;
-    if (!this.#probe && !this.#connecting) {
-      const now = this.#now();
-      const epoch = this.#p.nextCandidate(now);
-      if (epoch && epoch !== this.#session?.es.epoch) this.#tasks.spawn(this.#startProbe(epoch, now));
-    }
     this.#wake = this.#timers.set(() => this.#kick(), 250);
+    if (this.#probe || this.#connecting) return;
+    const now = this.#now();
+    const epoch = this.#p.nextCandidate(now);
+    if (epoch && epoch !== this.#session?.es.epoch) this.#tasks.spawn(this.#startProbe(epoch, now));
   }
 
   /** The accepted epoch (C1's mark as this bridge knows it), if any. */
@@ -932,7 +976,9 @@ export class DecryptBridge {
 
   /**
    * Take a probe out of the bridge: it is done, its timer is cleared and the probe slot is free.
-   * Runs nobody else's code. False when it was done already.
+   * Runs nobody else's code. False when it was done already. Giving a probe up is always this,
+   * then `#release`, in that order (a deadline, an end, a failure, a refusal, `offline()`,
+   * `close()`); what C1 is told about the probe comes before both.
    */
   #detach(probe: Probe): boolean {
     if (probe.done) return false;
@@ -952,26 +998,22 @@ export class DecryptBridge {
     probe.abort.abort();
   }
 
-  /**
-   * Give a probe up, the one way it is done (a deadline, an end, a failure, a refusal, `offline()`,
-   * `close()`): detach it, then release what it started. The bridge's own state is changed first,
-   * so the connector's code finds the probe already gone. What C1 is told about the probe is the
-   * caller's, before this. False when it was done already.
-   */
-  #giveUp(probe: Probe): boolean {
-    if (!this.#detach(probe)) return false;
-    this.#release(probe);
-    return true;
-  }
-
   async #startProbe(epoch: string, now: number): Promise<void> {
     const sub = this.#p.subscribe(epoch, now);
     if (!sub) return;
     const probe: Probe = { sub, epoch, reader: undefined, timer: undefined, done: false, abort: new AbortController() };
     this.#probe = probe;
     const gone = () => probe.done || this.#closed;
-    const finish = (e: BridgeEvent) => {
-      if (!this.#giveUp(probe)) return;
+    // Every exit below has the same order. C1 is told the outcome by the caller; then `finish`
+    // detaches the probe; only then is anything closed or aborted (a remote the probe was handed
+    // and did not open, the probe's reader, the connector's signal), the outcome reported and the
+    // next probe asked for. The remote, the signal's listeners and the report are other code and
+    // may call back: they find the outcome recorded and no probe.
+    const finish = (e: BridgeEvent, unopened?: NetBroadcast.Consumer) => {
+      const mine = this.#detach(probe);
+      unopened?.close();
+      if (!mine) return;
+      this.#release(probe);
       this.#emit(e);
       this.#kick();
     };
@@ -984,15 +1026,18 @@ export class DecryptBridge {
     }, LIMITS.probeDeadlineMs + 1);
     let reader: ProtectedReader | undefined;
     // Fail closed: C1 treats it like a manifest subscription ended early.
-    const refuse = () => {
+    const refuse = (unopened?: NetBroadcast.Consumer) => {
       const at = this.#now();
       this.#p.probeEnded(sub, at);
       const run = (this.#full ??= { since: at, refusals: 0 });
       run.refusals++;
-      finish({
-        kind: "probe_refused", epoch, reason: "generation_limit",
-        since: run.since, refusals: run.refusals, sustained: at - run.since >= BRIDGE_LIMITS.exhaustedAfterMs,
-      });
+      finish(
+        {
+          kind: "probe_refused", epoch, reason: "generation_limit",
+          since: run.since, refusals: run.refusals, sustained: at - run.since >= BRIDGE_LIMITS.exhaustedAfterMs,
+        },
+        unopened,
+      );
     };
     // No room for an epoch that has no generation yet: refused before any transport. Nothing is
     // bound here. Only this probe can bind until it is done, so room found now is still there
@@ -1012,29 +1057,28 @@ export class DecryptBridge {
       // that comes in between can no longer be accepted, so it is not opened and nothing is bound
       // for it: the same rule as C1's, applied here before the first use of the epoch's keys.
       if (this.#now() - now >= LIMITS.probeDeadlineMs) {
-        remote.close();
         this.#p.tick(this.#now());
-        return finish({ kind: "probe_timeout", epoch });
+        return finish({ kind: "probe_timeout", epoch }, remote);
       }
       // The epoch is reached. From here its generation may be used, so from here it is counted.
+      // (Room was found before the connector was called and only this probe could bind since, so
+      // the refusal here is a second line and nothing reaches it.)
       const generation = this.#generation(epoch);
-      if (!generation) {
-        remote.close();
-        return refuse();
-      }
-      reader = new ProtectedReader(remote, generation);
-      probe.reader = reader;
-      const manifest = await reader.open(MANIFEST, SUB);
+      if (!generation) return refuse(remote);
+      const opened = new ProtectedReader(remote, generation);
+      reader = opened;
+      probe.reader = opened;
+      const manifest = await opened.open(MANIFEST, SUB);
       for (;;) {
-        if (gone()) return reader.close();
+        if (gone()) return opened.close();
         const g = await manifest.recvGroup();
-        if (gone()) return reader.close();
+        if (gone()) return opened.close();
         if (!g) {
           this.#p.probeEnded(sub, this.#now());
           return finish({ kind: "probe_ended", epoch });
         }
         const f = await g.read();
-        if (gone()) return reader.close();
+        if (gone()) return opened.close();
         if (!f) {
           g.close();
           continue;
@@ -1043,26 +1087,31 @@ export class DecryptBridge {
         const acc = this.#p.authenticated(sub, MANIFEST, this.#now());
         if (acc !== "accepted") return finish({ kind: "probe_ended", epoch });
         // The handoff. C1 has accepted, and the session takes the reader and C1's handle before
-        // anyone else's code runs: `#accept` installs it ahead of its first report, and the
-        // connector's signal is aborted only after that. A `close()` called from a report or
-        // from an abort listener therefore finds a session to end and leaves nothing behind.
+        // anyone else's code runs: `#accept` installs it ahead of everything it closes or reports,
+        // and the connector's signal is aborted only after that, whatever `#accept` does. A
+        // `close()` or `offline()` called from any of them therefore finds a session to end and
+        // leaves nothing behind. The reader is the session's from here, not this probe's.
         this.#detach(probe);
-        this.#accept(sub, epoch, reader, manifest, g, f);
-        probe.abort.abort();
+        reader = undefined;
+        try {
+          this.#accept(sub, epoch, opened, manifest, g, f);
+        } finally {
+          probe.abort.abort();
+        }
         // The next probe, after the transfer: the accepted epoch has left the cache and everything
         // below it is released, so the room this acceptance made is there for it.
         this.#kick();
         return;
       }
     } catch (e) {
-      reader?.close();
-      if (gone()) return;
-      if (authFailure(e)) {
-        this.#p.rejectCandidate(sub, this.#now());
-        return finish({ kind: "probe_failed", epoch });
-      }
-      this.#p.probeEnded(sub, this.#now());
-      return finish({ kind: "probe_ended", epoch });
+      // Given up while the read was pending: the outcome was recorded by whoever gave it up, and
+      // an error that arrives now, an authentication failure included, changes nothing in C1.
+      if (gone()) return void reader?.close();
+      // The outcome first, in C1; `finish` then closes the reader.
+      const failed = authFailure(e);
+      if (failed) this.#p.rejectCandidate(sub, this.#now());
+      else this.#p.probeEnded(sub, this.#now());
+      return finish({ kind: failed ? "probe_failed" : "probe_ended", epoch });
     }
   }
 
@@ -1113,12 +1162,16 @@ export class DecryptBridge {
   }
 
   #accept(sub: Subscription, epoch: string, reader: ProtectedReader, manifest: OwnedTrack, first: OwnedGroup, f: OwnedFrame): void {
+    // 1. The bridge's own state, whole, before any code that is not the bridge's: the previous
+    // instance is ended here and the new one installed, with its epoch and generation. C1 made
+    // the same switch when it accepted.
     const prior = this.#session;
-    if (prior) this.#teardown(prior);
+    if (prior) this.#detachSession(prior);
     // A greater accepted epoch releases every lower epoch's state (C1 released its marks too).
+    const lower: EpochState[] = [];
     for (const [e, s] of this.#epochs)
       if (e < epoch) {
-        this.#releaseEpoch(s);
+        lower.push(s);
         this.#epochs.delete(e);
       }
     let es = this.#epochs.get(epoch);
@@ -1143,15 +1196,23 @@ export class DecryptBridge {
       opens: Promise.resolve(), retries: new Set(), retrying: new Map(), ended: false,
     };
     this.#session = session;
-    this.#emit({ kind: "accepted", epoch });
-    // The accepted epoch left the cache, with all below it: a run of refusals ends here.
+    // The accepted epoch left the cache, with all below it. If that made room, a run of refusals
+    // ends here, before anyone is told of the acceptance: `capacity` never shows a run that is
+    // over. An acceptance that frees no room (the same mark again, a full cache above it) keeps it.
     const run = this.#full;
-    if (run && this.#gens.size < BRIDGE_LIMITS.probeGenerations) {
-      this.#full = undefined;
-      this.#emit({ kind: "capacity_restored", since: run.since, refusals: run.refusals });
-    }
-    // A report is the caller's code. If it closed the bridge, the session was ended with it.
+    const restored = run && this.#gens.size < BRIDGE_LIMITS.probeGenerations ? run : undefined;
+    if (restored) this.#full = undefined;
+    // 2. Let go of what the previous instance and the lower epochs held: its reader with every
+    // subscription, their mirrors and their route. The previous remote is the connector's code.
+    // If it took the reader offline or closed it, that ended the instance installed above, with
+    // its reader, and there is nothing more to do here or to report.
+    prior?.reader.close();
+    for (const s of lower) this.#releaseEpoch(s);
     if (session.ended) return;
+    // 3. The reports, each followed by the same question.
+    if (!this.#say(session, { kind: "accepted", epoch })) return;
+    if (restored && !this.#say(session, { kind: "capacity_restored", since: restored.since, refusals: restored.refusals })) return;
+    // 4. The manifest of the instance.
     let h = this.#p.track(sub, MANIFEST, 0n, es.gate, this.#now());
     if (!(h instanceof TrackHandle) && h.kind === "unavailable_retryable" && h.reason === "retry_wait") {
       // An earlier instance of this epoch ended while the manifest waited for its clocked retry.
@@ -1163,17 +1224,17 @@ export class DecryptBridge {
       // the manifest again.
       h = this.#p.retryTrack(sub, MANIFEST, this.#now());
       if (!(h instanceof TrackHandle) && h.kind === "unavailable_retryable" && h.reason === "retry_wait") {
-        this.#emit({ kind: "track_refused", track: MANIFEST, reason: h.reason });
+        // The wait and its timer first, then the probe's subscription is let go, then the report.
+        this.#scheduleRetry(session, MANIFEST, h.retryAt);
         first.close();
         manifest.close();
-        return this.#scheduleRetry(session, MANIFEST, h.retryAt);
+        if (!session.ended) this.#emit({ kind: "track_refused", track: MANIFEST, reason: h.reason });
+        return;
       }
     }
-    if (!(h instanceof TrackHandle)) {
-      this.#emit({ kind: "track_refused", track: MANIFEST, reason: h.kind });
-      return this.#endSession(session);
-    }
+    if (!(h instanceof TrackHandle)) return this.#endSession(session, { kind: "track_refused", track: MANIFEST, reason: h.kind });
     this.#manifestFrame(session, h, f);
+    if (session.ended) return;
     this.#tasks.spawn(this.#readManifest(session, h, manifest, first));
   }
 
@@ -1191,7 +1252,9 @@ export class DecryptBridge {
     const es = session.es;
     const res = es.gate.offer(f.group, f.index, f.plaintext);
     if (res.kind === "refused") return this.#emit({ kind: "manifest_refused", epoch: es.epoch, group: f.group, reason: res.reason });
-    this.#emit({ kind: "manifest_applied", epoch: es.epoch, group: res.group, names: [...res.snapshot.keys()] });
+    // The gate holds the snapshot from here. Its names are admitted after the report, one by one,
+    // and only if the report left the instance live.
+    if (!this.#say(session, { kind: "manifest_applied", epoch: es.epoch, group: res.group, names: [...res.snapshot.keys()] })) return;
     this.#applySnapshot(session, res.snapshot);
   }
 
@@ -1220,7 +1283,11 @@ export class DecryptBridge {
         // The publisher writes a manifest group every refresh (1 s unless it was configured
         // otherwise). Each one is a moment that needs no timer of this page to check the quiet
         // and loss rules of every track, so a page whose timers are throttled applies them too.
-        for (const [name, m] of session.media) if (m.track) this.#rules(session, name, m, m.track);
+        for (const [name, m] of session.media) {
+          if (m.track) this.#rules(session, name, m, m.track);
+          // A rule may close a subscription or report: the instance may be over when it returns.
+          if (session.ended) return g.close();
+        }
         await this.#drainManifestGroup(session, h, g);
       }
     } catch (e) {
@@ -1241,9 +1308,18 @@ export class DecryptBridge {
    * (rate-bounded per epoch).
    */
   #applySnapshot(session: Session, snap: Snapshot): void {
+    if (session.ended) return;
     const es = session.es;
     if (!es.route) es.route = this.#o.local.route(this.#o.localPath, { hidden: true });
-    for (const [name, m] of session.media) if (!snap.has(name) && !m.parked) this.#park(session, name, m);
+    // Parking closes a subscription and reports; so do the steps below. After each of them the
+    // instance may be over (the report's callback, or the remote, took the reader offline or
+    // closed it), and then nothing more of this snapshot is applied: no name admitted, no mirror
+    // made, nothing announced.
+    for (const [name, m] of session.media)
+      if (!snap.has(name) && !m.parked) {
+        this.#park(session, name, m);
+        if (session.ended) return;
+      }
     // A name that waits for an owed retry and is no longer listed stops waiting: its timer is
     // cancelled and nothing is charged. C1 keeps the retry; a later listing meets it again below.
     for (const name of [...session.owed.keys()])
@@ -1252,6 +1328,7 @@ export class DecryptBridge {
         this.#unschedule(session, name);
       }
     for (const [name, meta] of snap) {
+      if (session.ended) return;
       const known = session.media.get(name);
       if (known) {
         this.#updateMeta(es, name, meta);
@@ -1271,6 +1348,7 @@ export class DecryptBridge {
           // already. It is recorded as waiting and the retry is taken up: now if its time has
           // passed, else at its time (`#retry`). `#restart` then gives it its session state.
           this.#updateMeta(es, name, meta);
+          if (session.ended) return;
           session.owed.set(name, r.retryAt);
           this.#retry(session, name);
           if (!session.owed.has(name)) continue; // taken up at once: nothing was refused
@@ -1280,11 +1358,13 @@ export class DecryptBridge {
       }
       // Admitted: only now allocate metadata and the mirror track.
       this.#updateMeta(es, name, meta);
+      if (session.ended) return;
       this.#mirror(es, name);
       const media = this.#media(r);
       session.media.set(name, media);
       this.#tasks.spawn(this.#runTrack(session, name, media));
     }
+    if (session.ended) return;
     if (!es.announced) {
       es.announced = true;
       es.route.announce();
@@ -1300,12 +1380,12 @@ export class DecryptBridge {
 
   #updateMeta(es: EpochState, name: string, meta: TrackMeta): void {
     const prior = es.meta.get(name);
+    es.meta.set(name, meta);
     // A later snapshot cannot change a tracker's window (fixed for the mark's life): report it.
     if (prior && windowFor(name, prior) !== windowFor(name, meta)) {
       const d = metadataDifference(name, meta, undefined, windowFor(name, prior));
       if (d) this.#emit(d);
     }
-    es.meta.set(name, meta);
   }
 
   /**
@@ -1322,9 +1402,10 @@ export class DecryptBridge {
   #park(session: Session, name: string, m: Media): void {
     m.parked = true;
     this.#unschedule(session, name);
-    m.track?.close();
+    const track = m.track;
     m.track = undefined;
-    this.#emit({ kind: "track_parked", track: name });
+    track?.close();
+    if (!session.ended) this.#emit({ kind: "track_parked", track: name });
   }
 
   /**
@@ -1334,6 +1415,7 @@ export class DecryptBridge {
    * listed again from here on, and counts as one re-open.
    */
   #reopen(session: Session, name: string, m: Media): void {
+    if (session.ended) return;
     const es = session.es;
     if (es.exhausted.has(name)) return this.#emit({ kind: "track_refused", track: name, reason: "exhausted" });
     const now = this.#now();
@@ -1349,13 +1431,13 @@ export class DecryptBridge {
     }
     times.push(now);
     m.parked = false;
-    this.#emit({ kind: "track_reopened", track: name });
-    if (owed === undefined) return void this.#tasks.spawn(this.#runTrack(session, name, m));
     // C1 owes the name its clocked retry. Listed again, it is no longer parked and takes the
     // retry up: now if its time has passed, else at its time, when `#restart` subscribes it.
-    m.retryAt = owed;
+    if (owed !== undefined) m.retryAt = owed;
+    if (!this.#say(session, { kind: "track_reopened", track: name })) return;
+    if (owed === undefined) return void this.#tasks.spawn(this.#runTrack(session, name, m));
     this.#retry(session, name);
-    if (m.retryAt !== undefined) this.#emit({ kind: "track_refused", track: name, reason: "retry_wait" });
+    if (!session.ended && m.retryAt !== undefined) this.#emit({ kind: "track_refused", track: name, reason: "retry_wait" });
   }
 
   #mirror(es: EpochState, name: string): MirrorTrack {
@@ -1409,12 +1491,13 @@ export class DecryptBridge {
   }
 
   async #runTrack(session: Session, name: string, m: Media): Promise<void> {
+    if (session.ended) return;
     const h = m.handle;
     const es = session.es;
     if (es.exhausted.has(name)) return this.#emit({ kind: "track_refused", track: name, reason: "exhausted" });
     const meta = es.meta.get(name)!;
     const diff = metadataDifference(name, meta, undefined, h.window);
-    if (diff) this.#emit(diff);
+    if (diff && !this.#say(session, diff)) return;
     let track: OwnedTrack;
     try {
       const opened = session.opens.then(() => session.reader.open(name, SUB));
@@ -1551,7 +1634,11 @@ export class DecryptBridge {
     const now = this.#now();
     const mark = m.handle.mark;
     const quiet = m.delivered + BRIDGE_LIMITS.quietFloorMs - now;
-    if (quiet <= 0 && mark) track.floor(mark.group);
+    if (quiet <= 0 && mark) {
+      track.floor(mark.group);
+      // The floor is set on the remote's subscription, which is the connector's code.
+      if (session.ended || m.track !== track) return BRIDGE_LIMITS.quietFloorMs;
+    }
     let left = quiet > 0 ? quiet : BRIDGE_LIMITS.quietFloorMs;
     const lost = m.lost;
     if (lost && mark && mark.group >= lost.group) m.lost = undefined;
@@ -1562,7 +1649,7 @@ export class DecryptBridge {
         m.lost = undefined;
         m.track = undefined;
         track.close();
-        this.#emit({ kind: "track_refreshed", track: name, group: lost.group });
+        if (session.ended || !this.#say(session, { kind: "track_refreshed", track: name, group: lost.group })) return left + 1;
         this.#tasks.spawn(this.#runTrack(session, name, m));
       }
     }
@@ -1597,6 +1684,7 @@ export class DecryptBridge {
 
   /** A session-owned timer: cleared when the session's transport work is torn down. */
   #later(session: Session, fn: () => void, ms: number): void {
+    if (session.ended || this.#closed) return;
     const id = this.#timers.set(() => {
       session.retries.delete(id);
       if (!session.ended && !this.#closed) fn();
@@ -1657,14 +1745,13 @@ export class DecryptBridge {
         // Permanent for this epoch's generation: stop the subscription, never re-open it.
         es.exhausted.add(name);
         const m = session.media.get(name);
-        if (m?.track) {
-          m.track.close();
-          m.track = undefined;
-        }
-        this.#emit({ kind: "track_exhausted", track: name, group: g.start });
+        const stopped = m?.track;
+        if (m) m.track = undefined;
+        stopped?.close();
+        if (!session.ended) this.#emit({ kind: "track_exhausted", track: name, group: g.start });
         return;
       }
-      this.#emit({ kind: "group_ended", track: name, group: g.start, cause: cls, error: errName(e) });
+      if (!this.#say(session, { kind: "group_ended", track: name, group: g.start, cause: cls, error: errName(e) })) return;
       if (cls === "transport" && !superseded(e)) this.#lostGroup(session, name, track, g.start, taken);
     } finally {
       g.close();
@@ -1681,19 +1768,25 @@ export class DecryptBridge {
     const action = this.#p.trackFailure(h, this.#now());
     if (action.kind === "ignored") return;
     const m = session.media.get(name);
-    // Recorded before the report, so a listener that reads `tracks` in its callback sees it.
-    if (m) m.failure = { error: errName(e), action: action.kind, at: this.#now() };
-    this.#emit({ kind: "track_failed", track: name, error: errName(e), action: action.kind });
+    // The whole outcome is recorded before anything is closed or anyone is told: the failure, the
+    // subscription gone from the name, and for a clocked retry its time and its timer. A listener
+    // that reads `tracks` in its callback sees it, and one that takes the reader offline there
+    // finds that timer among the session's and cancels it.
+    const failed = m?.track;
     if (m) {
-      m.track?.close();
+      m.failure = { error: errName(e), action: action.kind, at: this.#now() };
       m.track = undefined;
     }
-    if (action.kind === "resubscribe") {
-      const r = this.#restartHandle(session, name);
-      if (!(r instanceof TrackHandle)) return this.#emit({ kind: "track_refused", track: name, reason: r.kind });
-      return this.#restart(session, name, r);
-    }
-    this.#scheduleRetry(session, name, action.retryAt);
+    if (action.kind !== "resubscribe") this.#scheduleRetry(session, name, action.retryAt);
+    failed?.close();
+    if (session.ended || !this.#say(session, { kind: "track_failed", track: name, error: errName(e), action: action.kind })) return;
+    if (action.kind !== "resubscribe") return;
+    // The replacement C1 allowed is asked for after the report, and only on a live instance: C1
+    // charges it when it issues the handle, and an instance that ended in between leaves the
+    // permission with C1 for the next.
+    const r = this.#restartHandle(session, name);
+    if (!(r instanceof TrackHandle)) return this.#emit({ kind: "track_refused", track: name, reason: r.kind });
+    this.#restart(session, name, r);
   }
 
   #restartHandle(session: Session, name: string): ReturnType<InstancePolicy["track"]> {
@@ -1704,6 +1797,7 @@ export class DecryptBridge {
   }
 
   #restart(session: Session, name: string, h: TrackHandle): void {
+    if (session.ended) return;
     if (name !== MANIFEST) {
       let m = session.media.get(name);
       if (!m) {
@@ -1748,6 +1842,8 @@ export class DecryptBridge {
 
   /** Record the time of the clocked retry of `name` and set its timer, one per name. */
   #scheduleRetry(session: Session, name: string, at: number): void {
+    // Never for an instance that is over: its timers were cleared once, and C1 keeps the retry.
+    if (session.ended || this.#closed) return;
     const media = session.media.get(name);
     if (name === MANIFEST) session.manifestRetryAt = at;
     else if (media) media.retryAt = at;
@@ -1770,23 +1866,35 @@ export class DecryptBridge {
     session.retrying.delete(name);
   }
 
-  #endSession(session: Session): void {
+  /**
+   * The accepted instance is over, by the bridge's own finding (its manifest ended, C1 refused it
+   * a handle, the session closed under a track). C1 hears it and the bridge holds no session and
+   * none of its timers before the reader is closed; `first`, if given, is reported ahead of
+   * `instance_ended`. Both reports are made whatever the closing reader's remote did meanwhile:
+   * the instance ended here, once, and nothing else reports it.
+   */
+  #endSession(session: Session, first?: BridgeEvent): void {
     if (session.ended) return;
     this.#p.endInstance(session.sub, this.#now());
-    this.#emit({ kind: "instance_ended", epoch: session.es.epoch });
-    this.#teardown(session);
+    this.#detachSession(session);
     if (this.#session === session) this.#session = undefined;
+    session.reader.close();
+    if (first) this.#emit(first);
+    this.#emit({ kind: "instance_ended", epoch: session.es.epoch });
     this.#kick();
   }
 
-  /** Cancel a session's transport work. Epoch state (gate, marks via C1, mirrors) is kept. */
-  #teardown(session: Session): void {
+  /**
+   * End a session inside the bridge: it is ended, every timer it set is cleared and no name holds
+   * a subscription. Runs nobody else's code. Its reader, with every subscription, is closed by the
+   * caller after this. Epoch state (gate, marks via C1, mirrors) is kept.
+   */
+  #detachSession(session: Session): void {
     session.ended = true;
     for (const id of session.retries) this.#timers.clear(id);
     session.retries.clear();
     session.retrying.clear();
     for (const m of session.media.values()) m.track = undefined;
-    session.reader.close();
   }
 
   /**
@@ -1831,12 +1939,12 @@ export class DecryptBridge {
     this.#p.reconcile([]);
     if (probe) this.#detach(probe);
     if (session) {
-      session.ended = true;
+      this.#detachSession(session);
       this.#session = undefined;
     }
     // From here on, other code may run.
     if (probe) this.#release(probe);
-    if (session) this.#teardown(session);
+    if (session) session.reader.close();
     if (probe) this.#emit({ kind: "probe_ended", epoch: probe.epoch });
     if (session) this.#emit({ kind: "instance_ended", epoch: session.es.epoch });
   }
@@ -1850,18 +1958,27 @@ export class DecryptBridge {
    */
   close(): Promise<boolean> {
     if (!this.#closed) {
-      if (this.#session) this.#p.endInstance(this.#session.sub, this.#now());
+      const probe = this.#probe;
+      const session = this.#session;
+      if (session) this.#p.endInstance(session.sub, this.#now());
+      // Everything the bridge holds is let go of here, in the bridge, before anything is closed:
+      // the readers, the connector's abort listeners and the mirrors' consumers then find a
+      // closed bridge that retains nothing.
       this.#closed = true;
       this.#timers.clear(this.#wake);
-      if (this.#probe) this.#giveUp(this.#probe);
-      if (this.#session) {
-        this.#teardown(this.#session);
+      this.#wake = undefined;
+      if (probe) this.#detach(probe);
+      if (session) {
+        this.#detachSession(session);
         this.#session = undefined;
       }
-      for (const es of this.#epochs.values()) this.#releaseEpoch(es);
+      const epochs = [...this.#epochs.values()];
       this.#epochs.clear();
       this.#gens.clear();
       this.#full = undefined;
+      if (probe) this.#release(probe);
+      if (session) session.reader.close();
+      for (const es of epochs) this.#releaseEpoch(es);
     }
     return this.#tasks.settle(BRIDGE_LIMITS.settleRounds);
   }
