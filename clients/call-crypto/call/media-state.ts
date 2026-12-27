@@ -23,12 +23,16 @@ export type VideoCode =
   | "video_codec_unsupported"
   | "video_encoder_error"
   | "video_unavailable";
-export type VideoReason = "startup_timeout" | "unknown" | "non_avc1_catalog" | "capture_ended" | "catalog_withdrawn" | undefined;
+export type VideoReason = "startup_timeout" | "unknown" | "non_avc1_catalog" | "capture_ended" | "catalog_withdrawn" | "setup_failed" | undefined;
 export type AudioCode = "audio_idle" | "audio_live" | "audio_disabled" | "audio_api_missing" | "audio_permission_denied" | "audio_no_device" | "audio_unavailable";
 export type DataCode = "data_idle" | "data_live" | "data_unavailable";
 
 /** Explicit, observable video failures. Note: no "timeout" here — that is the bound's job alone. */
-export type VideoFailure = "api_missing" | "permission_denied" | "no_device" | "encoder_error" | "codec_unsupported" | "capture_ended" | "unknown";
+/**
+ * `encoder_error` is the encoder's own report. `setup_failed` is the page failing to build the
+ * capture or the encoder at all, which says nothing about the encoder.
+ */
+export type VideoFailure = "api_missing" | "permission_denied" | "no_device" | "encoder_error" | "codec_unsupported" | "capture_ended" | "setup_failed" | "unknown";
 
 export interface Timers {
   set(fn: () => void, ms: number): unknown;
@@ -148,6 +152,7 @@ export class VideoAvailability {
       encoder_error: { code: "video_encoder_error" },
       codec_unsupported: { code: "video_codec_unsupported" },
       capture_ended: { code: "video_unavailable", reason: "capture_ended" },
+      setup_failed: { code: "video_unavailable", reason: "setup_failed" },
       unknown: { code: "video_unavailable", reason: "unknown" },
     };
     this.#emit(code[failure]);

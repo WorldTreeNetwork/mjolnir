@@ -623,6 +623,42 @@ test("mjolnir-hqdn: after a join that connected and could not publish, the butto
   assert.equal(h.dials.length, 2);
 });
 
+test("repair review, P1: a retried join that cannot dial does not say there is no connection while the earlier one carries the call", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  const first = new FakeTransport();
+  h.dials[0].d.resolve(first);
+  await tick();
+  h.publishers[0].reject(new Error("start failed"));
+  assert.equal(await join, false);
+  assert.equal(h.states.at(-1), "publish_failed");
+  // Kept: the retry's dial is refused, connection 1 is still installed and was never closed.
+  const retry = h.session.retry();
+  await tick();
+  assert.equal(h.states.at(-1), "connecting");
+  h.dials[1].d.reject(new Error("refused"));
+  assert.equal(await retry, false);
+  assert.equal(first.closes, 0);
+  assert.equal(h.states.at(-1), "publish_failed", "what was true before the retry is still what is true");
+  assert.ok(!h.states.slice(h.states.lastIndexOf("connecting")).includes("reconnect_failed"));
+  // Dropped: connection 1 is lost while the next retry is dialing, and that dial is refused too.
+  const again = h.session.retry();
+  await tick();
+  first.drop();
+  await tick();
+  h.dials[2].d.reject(new Error("refused"));
+  assert.equal(await again, false);
+  assert.equal(h.states.at(-1), "reconnect_failed", "now there is none");
+  // A first join with no connection at all is unchanged.
+  const none = harness();
+  const j = none.session.join();
+  await tick();
+  none.dials[0].d.reject(new Error("refused"));
+  assert.equal(await j, false);
+  assert.equal(none.states.at(-1), "reconnect_failed");
+});
+
 test("own and removed labels are never read as remotes; concurrent events build one reader per label", async () => {
   const h = harness();
   await joined(h);
@@ -1039,6 +1075,9 @@ test("R1b: a video Encoder constructor throw after Capture closes the Capture an
   assert.deepEqual(released, ["capture"]);
   assert.equal(track.stops, 1);
   assert.deepEqual(h.logs, ["rendition_failed"]);
+  // Review of the repair, P1: nothing was built, so no encoder is blamed.
+  assert.equal(h.videoStates.at(-1), "camera:video_unavailable:setup_failed");
+  assert.ok(!h.videoStates.includes("camera:video_encoder_error"));
 });
 
 test("R1b: an audio Encoder constructor throw after Capture closes the Capture and stops the track", async () => {
@@ -1247,6 +1286,54 @@ test("R5 (review 2026-12-27, 2): encoder errors are video_encoder_error, an unde
   const bad = harness({ classify: () => Promise.reject(new Error("x")) });
   await joinedCamera(bad);
   assert.equal(bad.videoStates.at(-1), "camera:video_starting");
+});
+
+test("repair review, P2: a diagnosis is the attempt's it was asked in, and is never set over video that is being sent", async () => {
+  type V = "supported" | "unsupported" | "encoder_error" | "inconclusive";
+  const make = () => {
+    const verdicts: Deferred<V>[] = [];
+    const h = harness({
+      classify: () => {
+        const d = deferred<V>();
+        verdicts.push(d);
+        return d.promise;
+      },
+    });
+    return { h, verdicts };
+  };
+  // The review's reproduction: two config IDs, a live catalog, then the old refusal.
+  for (const verdict of ["unsupported", "encoder_error"] as const) {
+    const { h, verdicts } = make();
+    const { r } = await joinedCamera(h);
+    r.config!("avc1.640028/1280x720@30");
+    r.config!("avc1.4D401F/640x352@30"); // a new attempt
+    r.catalog!("avc1.4D401F");
+    assert.equal(h.videoStates.at(-1), "camera:video_live");
+    const n = h.videoStates.length;
+    verdicts[0]!.resolve(verdict);
+    await tick();
+    assert.deepEqual(h.videoStates.slice(n), [], `${verdict}: asked for the first config, live under the second`);
+  }
+  // A new config that is not live yet: the old diagnosis is still not the new attempt's.
+  for (const verdict of ["unsupported", "encoder_error"] as const) {
+    const pending = make();
+    const p = await joinedCamera(pending.h);
+    p.r.config!("avc1.640028/1280x720@30");
+    p.r.config!("avc1.4D401F/640x352@30");
+    const before = pending.h.videoStates.length;
+    pending.verdicts[0]!.resolve(verdict);
+    await tick();
+    assert.deepEqual(pending.h.videoStates.slice(before), [], `${verdict}: not live yet under the second config`);
+  }
+  // The same attempt, already sending: a refusal that arrives now is about something else.
+  const live = make();
+  const l = await joinedCamera(live.h);
+  l.r.catalog!("avc1.640028");
+  const at = live.h.videoStates.length;
+  live.verdicts[0]!.resolve("unsupported");
+  await tick();
+  assert.deepEqual(live.h.videoStates.slice(at), []);
+  assert.equal(live.h.videoStates.at(-1), "camera:video_live");
 });
 
 test("R5: capture ended by the browser's own control after live: video_unavailable capture_ended", async () => {

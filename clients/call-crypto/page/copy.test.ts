@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { KIND_TEXT, REASON_TEXT, STATE_TEXT, text, trackText, type StatusCode } from "./copy.ts";
+import { KIND_TEXT, REASON_TEXT, SCREEN_TEXT, STATE_TEXT, text, trackText, videoLine, type StatusCode } from "./copy.ts";
 
 // Run from clients/call-crypto (scripts/test.sh) or from this directory.
 const here = existsSync("page/copy.ts") ? "page" : ".";
@@ -101,4 +101,62 @@ test("copy: a missing remote video and a failing track read differently from vid
   assert.match(text("video_unavailable"), /not being sent right now/);
   assert.ok(!/encode|H\.264|browser/.test(text("video_unavailable")), "missing output and a timer never read as a codec problem");
   assert.ok(!/play/i.test(text("peer_video_paused") + text("peer_video_stalled") + text("peer_video_waiting")));
+});
+
+// ---------- review of the repair, P1: every line is true of the state it is shown in ----------
+const VIDEO_CODES = union("../call/media-state.ts", "VideoCode");
+
+test("copy (repair review): the screen share's line never speaks of the camera, and the camera's never of the screen", () => {
+  for (const code of VIDEO_CODES) {
+    assert.ok(Object.hasOwn(SCREEN_TEXT, code), `screen share has no text for ${code}`);
+    const [camera, screen] = [videoLine("camera", code as never), videoLine("screen", code as never)];
+    assert.ok(!/camera/i.test(screen), `${code}, screen share: "${screen}"`);
+    assert.ok(!/screen|shar/i.test(camera), `${code}, camera: "${camera}"`);
+    if (code !== "video_idle") assert.notEqual(screen, camera, `${code}: the two lines stand side by side and must differ`);
+  }
+  // The line the review saw beside "Camera live (H.264)." after a refused screen share.
+  assert.equal(videoLine("screen", "video_permission_denied"), "Screen sharing was not allowed, or the picker was closed.");
+  assert.equal(videoLine("camera", "video_permission_denied"), "Camera permission was denied.");
+  // A screen share that works, one that was stopped, and one that timed out, beside a live camera.
+  assert.equal(videoLine("screen", "video_live"), "Sharing your screen (H.264).");
+  assert.equal(videoLine("screen", "video_disabled"), "Screen sharing stopped.");
+  assert.equal(videoLine("screen", "video_unavailable", "startup_timeout"), "Your screen share is not being sent right now. It did not start within 10 seconds.");
+  assert.equal(videoLine("camera", "video_unavailable", "startup_timeout"), "Your camera video is not being sent right now. It did not start within 10 seconds.");
+  // Nothing was ever shared: no line, and no reason dangling after an empty one.
+  assert.equal(videoLine("screen", "video_idle"), "");
+  assert.equal(videoLine("screen", "video_idle", "unknown"), "");
+});
+
+test("copy (repair review): a camera that is switched off says so, not that it is muted", () => {
+  assert.equal(videoLine("camera", "video_disabled"), "Camera off: you switched it off.");
+  assert.ok(!/muted/i.test(videoLine("camera", "video_disabled")), "the device is not held at all");
+});
+
+test("copy (repair review): a refused codec names the settings that were tried; a setup failure does not blame the encoder", () => {
+  for (const slot of ["camera", "screen"] as const) {
+    const refusedLine = videoLine(slot, "video_codec_unsupported");
+    assert.match(refusedLine, /refused every H\.264 setting this page tried/, slot);
+    assert.ok(!/could not encode/.test(refusedLine), "it says what was refused, not what the browser can do in general");
+    const setup = videoLine(slot, "video_unavailable", "setup_failed");
+    assert.match(setup, /It could not be set up in this browser\.$/, slot);
+    assert.ok(!/encoder/i.test(setup), `${slot}: no encoder existed to report anything: "${setup}"`);
+    assert.match(videoLine(slot, "video_encoder_error"), /video encoder reported an error/);
+  }
+});
+
+test("copy (repair review): no connection is said only of having none; a publishing failure says watching goes on", () => {
+  assert.match(text("reconnect_failed"), /^No connection to the relay\./);
+  assert.match(text("publish_failed"), /could not be published/);
+  assert.match(text("publish_failed"), /You can still watch\./);
+  assert.ok(!/no connection/i.test(text("publish_failed")));
+  assert.match(text("reconnect_kept"), /current connection is still active/);
+});
+
+test("copy (repair review): a track that is starting is not said to wait for a retry, and neither line counts failures", () => {
+  const starting = trackText({ kind: "video", code: "peer_track_starting" });
+  const waiting = trackText({ kind: "screen", code: "peer_track_waiting" });
+  assert.equal(starting, "Waiting for this person's video to start.");
+  assert.equal(waiting, "Waiting to retry this person's screen share.");
+  for (const line of [starting, waiting]) assert.ok(!/several|times|again and again|failed/i.test(line), `"${line}" claims a history the state does not hold`);
+  assert.equal(trackText({ kind: "stream", code: "peer_track_waiting" }), "Waiting to retry this person's stream.");
 });

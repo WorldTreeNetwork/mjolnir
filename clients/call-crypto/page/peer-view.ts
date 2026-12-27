@@ -129,7 +129,7 @@ export interface ReaderReport {
   names?: readonly string[];
 }
 
-export type TrackCode = "peer_track_reconnecting" | "peer_track_waiting" | "peer_track_unconfirmed" | "peer_track_failed";
+export type TrackCode = "peer_track_reconnecting" | "peer_track_starting" | "peer_track_waiting" | "peer_track_unconfirmed" | "peer_track_failed";
 export type TrackKind = "audio" | "video" | "screen" | "stream";
 /** One checked report: every shown field is a fixed word or matches a narrow pattern. */
 export interface TrackNote {
@@ -266,7 +266,7 @@ interface Memory {
   tile?: { paints: number; deliveredAt: number; confirmed: number };
   recovered: boolean;
 }
-type Shown = { kind: TrackKind; state: "reconnecting" | "waiting" | "failed"; reason: string; at: number };
+type Shown = { kind: TrackKind; state: "reconnecting" | "starting" | "waiting" | "failed"; reason: string; at: number };
 
 /**
  * The tracks of one person that are not known to be playing as subscribed (finding 5).
@@ -278,7 +278,9 @@ type Shown = { kind: TrackKind; state: "reconnecting" | "waiting" | "failed"; re
  *                                  failed; waiting when the refusal is `retry_wait`.
  *   parked, no refusal             not listed by the person any more: nothing is expected.
  *   opening or starting, failure   reconnecting: a replacement subscription is being set up;
- *                                  waiting once two subscriptions in a row timed out starting.
+ *                                  starting once two subscriptions in a row timed out: one is
+ *                                  open now and has not started. Nothing is scheduled then, so
+ *                                  this is not called waiting to retry.
  *   idle or reading, failure       recovered or not, by evidence, as below.
  *   no failure in this stream      nothing to say, whatever the phase.
  * A refusal is forgotten when the track is seen subscribed, when a manifest no longer lists it,
@@ -383,7 +385,7 @@ export class PeerTracks {
         this.#memory.set(name, mem);
       }
       const reason = mem?.reason ?? "none";
-      const starting = (): Shown => ({ kind, state: (t.startTimeouts ?? 0) >= 2 ? "waiting" : "reconnecting", reason, at: now });
+      const starting = (): Shown => ({ kind, state: (t.startTimeouts ?? 0) >= 2 ? "starting" : "reconnecting", reason, at: now });
       switch (t.phase) {
         case "ended":
           shown.push({ kind, state: "failed", reason: "exhausted", at: now });
@@ -435,7 +437,7 @@ export class PeerTracks {
 
   /** Current trouble, one entry per kind (the worst), in a fixed order. */
   current(now: number): TrackTrouble[] {
-    const rank: Record<TrackCode, number> = { peer_track_reconnecting: 1, peer_track_waiting: 2, peer_track_unconfirmed: 3, peer_track_failed: 4 };
+    const rank: Record<TrackCode, number> = { peer_track_reconnecting: 1, peer_track_starting: 2, peer_track_waiting: 3, peer_track_unconfirmed: 4, peer_track_failed: 5 };
     const worst = new Map<TrackKind, TrackTrouble>();
     const add = (kind: TrackKind, code: TrackCode, reason: string) => {
       const had = worst.get(kind);
@@ -443,7 +445,8 @@ export class PeerTracks {
     };
     for (const t of this.#shown) {
       // Only a subscribed track with no evidence either way carries a time; for the others `at` is the sample's.
-      const code: TrackCode = t.state === "failed" ? "peer_track_failed" : t.state === "waiting" ? "peer_track_waiting" : now - t.at > RECONNECT_SHOWN_MS ? "peer_track_unconfirmed" : "peer_track_reconnecting";
+      const code: TrackCode =
+        t.state === "failed" ? "peer_track_failed" : t.state === "waiting" ? "peer_track_waiting" : t.state === "starting" ? "peer_track_starting" : now - t.at > RECONNECT_SHOWN_MS ? "peer_track_unconfirmed" : "peer_track_reconnecting";
       add(t.kind, code, t.reason);
     }
     if (this.#manifestRefused !== undefined) add("stream", "peer_track_failed", this.#manifestRefused);

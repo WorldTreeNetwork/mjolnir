@@ -10,7 +10,7 @@ import { Admission } from "../call/admission.ts";
 import { parseRelays } from "../call/relay-config.ts";
 import type { StartState } from "../call/bootstrap.ts";
 import type { VideoState } from "../call/media-state.ts";
-import { REASON_TEXT, SECURITY_NOTE, MINT_HELP, text, trackText, type PeerCode, type StatusCode } from "./copy.ts";
+import { SECURITY_NOTE, MINT_HELP, text, trackText, videoLine, type PeerCode, type StatusCode } from "./copy.ts";
 import { CallSession } from "./call-session.ts";
 import { PeerTracks, PeerVideo, safeTrack, type PeerVideoCode } from "./peer-view.ts";
 
@@ -253,11 +253,16 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   // The owner keeps the invitation action in the call (R8); a guest has none.
   const invites = ctx.invites ? [inviteSection(ctx, ctx.invites, p.room)] : [];
   render(ctx, "connecting", el("p", { id: "deadline" }, ""), videoState, screenState, audioState, receiveState, el("div", { class: "controls" }, cam, mic, scr, retry, reconnect, resume), stage, peers, peerFacts, ...invites, refreshBox(ctx), leaveButton(ctx));
-  const show = (node: HTMLElement, code: StatusCode, reason?: VideoState["reason"], codec?: string) => {
+  const show = (node: HTMLElement, code: StatusCode, words = text(code)) => {
     node.dataset.code = code;
-    if (codec) node.dataset.codec = codec;
+    node.textContent = words;
+  };
+  /** The camera's line or the screen share's, each in its own words (copy.ts `videoLine`). */
+  const showVideo = (slot: "camera" | "screen", s: VideoState) => {
+    const node = slot === "camera" ? videoState : screenState;
+    show(node, s.code, videoLine(slot, s.code, s.reason));
+    if (s.codec) node.dataset.codec = s.codec;
     else delete node.dataset.codec;
-    node.textContent = `${text(code)}${reason ? ` ${REASON_TEXT[reason] ?? ""}` : ""}`;
   };
   // Session events are fenced by this context's epoch as well as by the session (review 07711e22):
   // none can write into a later home or call view after endCall/replacement moved the epoch.
@@ -293,7 +298,7 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
         p.tracks.report(Date.now(), n);
         renderPeer(label, p);
       }),
-      video: ui((kind, s) => show(kind === "camera" ? videoState : screenState, s.code, s.reason, s.codec)),
+      video: ui((kind, s) => showVideo(kind, s)),
       audio: ui((s) => show(audioState, s.code)),
       receive: ui((code) => {
         receiveState.dataset.code = code;

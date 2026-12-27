@@ -360,7 +360,14 @@ test("tracks: each phase of the bridge's state reads as what the reader is doing
   assert.deepEqual(one(st("video", "retrying")), ["video:peer_track_waiting"], "a retry owed from an earlier instance of the stream");
   assert.deepEqual(one(st("video", "opening", { failedAt: 1 })), ["video:peer_track_reconnecting"]);
   assert.deepEqual(one(st("video", "starting", { failedAt: 1 })), ["video:peer_track_reconnecting"]);
-  assert.deepEqual(one(st("video", "starting", { failedAt: 1, startTimeouts: 2 })), ["video:peer_track_waiting"], "it timed out starting twice in a row: the reader now waits longer each time");
+  // Review of the repair, P1: a third start that is open now is not a scheduled retry.
+  assert.deepEqual(one(st("video", "starting", { failedAt: 1, startTimeouts: 2 })), ["video:peer_track_starting"], "it timed out starting twice in a row; a subscription is open and has not started");
+  assert.deepEqual(one(st("video", "opening", { failedAt: 1, startTimeouts: 2 })), ["video:peer_track_starting"]);
+  assert.deepEqual(one(st("video", "starting", { failedAt: 1, startTimeouts: 1 })), ["video:peer_track_reconnecting"]);
+  // The worse of two tracks of one kind: a scheduled wait outranks an open start.
+  const two = new PeerTracks();
+  two.sample(0, of([st("video", "starting", { failedAt: 1, startTimeouts: 2 }), st("video/hd", "retrying", { failedAt: 1 })]));
+  assert.deepEqual(codes(two, 0), ["video:peer_track_waiting"]);
   assert.deepEqual(one(st("video", "opening", { failedAt: 1 }), refused("video", "reopen_rate")), ["video:peer_track_failed"]);
   assert.deepEqual(one(st("video", "opening", { failedAt: 1 }), refused("video", "retry_wait")), ["video:peer_track_waiting"]);
   assert.deepEqual(one(st("video", "parked", { failedAt: 1 })), [], "the person no longer lists it");
@@ -469,7 +476,7 @@ test("tracks (repair review, P1): a failure with no recovery is kept across a re
   p.report(0, accepted("e1"));
   p.sample(0, of([st("video", "reading", { failedAt: 100 })]));
   p.sample(100, of([st("video", "starting", { startTimeouts: 2 })]));
-  assert.deepEqual(p.current(100), [{ kind: "video", code: "peer_track_waiting", reason: "Refused:start" }]);
+  assert.deepEqual(p.current(100), [{ kind: "video", code: "peer_track_starting", reason: "Refused:start" }]);
   p.sample(200, of([st("video", "retrying")]));
   assert.deepEqual(p.current(200), [{ kind: "video", code: "peer_track_waiting", reason: "Refused:start" }]);
   p.sample(300, of([st("video", "ended")]));

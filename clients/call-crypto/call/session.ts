@@ -401,10 +401,15 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
       this.#emit("transport_api_missing");
       return false;
     }
+    // A join that connected and could not publish left its connection in place (below): a retry
+    // dials again while that one goes on carrying what is watched.
+    const had = this.#conn;
     this.#emit("connecting");
     const conn = await this.#dial();
     if (!conn) {
-      this.#emit("reconnect_failed");
+      // "No connection" only when there is none. With the earlier connection still current, what
+      // is true is what was true before the retry: this device is not publishing.
+      this.#emit(had !== undefined && this.#conn === had ? "publish_failed" : "reconnect_failed");
       return false;
     }
     // Outer fence: #dial's own check ran before its return; Leave may have run since (07711e22).
@@ -703,7 +708,8 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
       r = this.#ports.video(kind, track, this.#attempt(life));
     } catch {
       this.#ports.log("rendition_failed");
-      avail.failed(attempt, "encoder_error");
+      // The capture or the encoder could not be built: no encoder has reported anything.
+      avail.failed(attempt, "setup_failed");
       // Releases the track and any Capture the factory registered before its Encoder threw.
       life.close();
       return;
@@ -736,8 +742,11 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
       }),
     );
     // Not awaited: the diagnosis may take as long as the encoder selection does, and a join or a
-    // camera switch must not wait for it (review 2026-12-27, finding 6). It reports through the
-    // attempt's own fence whenever it arrives, and never after the attempt ended.
+    // camera switch must not wait for it (review 2026-12-27, finding 6). It is a diagnosis of the
+    // attempt it was asked in, and of no later one: a new encoder config, a mute, a replacement
+    // and Leave each start another attempt, and `failed` drops what is not the current one's. It
+    // is also never set over video that is being sent (review of the repair, P2).
+    const asked = attempt;
     let classified: ReturnType<SessionPorts<I, Tr>["classify"]>;
     try {
       classified = this.#ports.classify(track);
@@ -746,9 +755,9 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     }
     void classified.then(
       (verdict) => {
-        if (life.closed) return;
-        if (verdict === "unsupported") avail.failed(attempt, "codec_unsupported");
-        else if (verdict === "encoder_error") avail.failed(attempt, "encoder_error");
+        if (avail.state.code === "video_live") return;
+        if (verdict === "unsupported") avail.failed(asked, "codec_unsupported");
+        else if (verdict === "encoder_error") avail.failed(asked, "encoder_error");
       },
       () => {},
     );

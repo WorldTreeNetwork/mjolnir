@@ -39,6 +39,7 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   relay_config_invalid: "This call page has no usable relay configured.",
   connecting: "Connecting…",
   connected: "In the call.",
+  // Said only when this page holds no connection: a failed first dial, or the one it had was lost.
   reconnect_failed: "No connection to the relay. Check your network, then press Reconnect.",
   reconnecting: "Reconnecting…",
   superseded_by_another_instance: "You joined this call from another device or tab, so this one stopped publishing. You can still watch.",
@@ -49,23 +50,25 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   metadata_difference: "This person's stream settings changed; some tracks may not play.",
   reconnect_kept: "Could not reconnect. The current connection is still active.",
   transport_api_missing: "This browser cannot open the call connection (WebTransport is missing).",
-  publish_failed: "Your media could not be published to the call.",
+  // The connection is there and this device is not publishing: watching goes on.
+  publish_failed: "Your media could not be published to the call. You can still watch. Press Reconnect to try again.",
   call_ended: "The call has ended.",
   left: "You left the call. Reloading or reopening needs the invite again.",
   owner_setup: "Call key created. Paste your own admission to join.",
   owner_ready: "Ready. Invite guests now or from inside the call.",
   guest_ready: "Ready. Join the call when you want to.",
-  // Video (amendment §1).
+  // Video (amendment §1), as the CAMERA's line says it. The screen share has its own words for the
+  // same codes (SCREEN_TEXT): the page shows both lines side by side, so each names its own device.
   video_idle: "Camera off.",
   video_starting: "Starting camera…",
   video_live: "Camera live (H.264).",
-  video_disabled: "Camera muted.",
-  video_api_missing: "This browser cannot encode video here.",
+  video_disabled: "Camera off: you switched it off.",
+  video_api_missing: "Your camera cannot be sent: this browser cannot encode video here.",
   video_permission_denied: "Camera permission was denied.",
   video_no_device: "No camera found.",
-  video_codec_unsupported: "Your video cannot be sent from this browser: it could not encode H.264 video, which this call requires.",
-  video_encoder_error: "Your video is not being sent: this browser's video encoder reported an error.",
-  video_unavailable: "Your video is not being sent right now.",
+  video_codec_unsupported: "Your camera video cannot be sent from this browser: it refused every H.264 setting this page tried, and this call requires H.264.",
+  video_encoder_error: "Your camera video is not being sent: this browser's video encoder reported an error.",
+  video_unavailable: "Your camera video is not being sent right now.",
   // Audio.
   audio_idle: "Microphone off.",
   audio_live: "Microphone live.",
@@ -108,7 +111,10 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   peer_video_error: "This person's video cannot be shown in this browser right now.",
   // A remote person's tracks, from the reader's state for each. %s is the kind of track (KIND_TEXT).
   peer_track_reconnecting: "Reconnecting this person's %s…",
-  peer_track_waiting: "This person's %s failed to start several times. Waiting before trying again.",
+  // A subscription is open and has not started; earlier ones timed out. Nothing is scheduled.
+  peer_track_starting: "Waiting for this person's %s to start.",
+  // The reader holds off until a set time, whatever the cause, and then tries again.
+  peer_track_waiting: "Waiting to retry this person's %s.",
   // The track is subscribed again, and nothing of it has arrived since the failure. A muted or
   // idle track looks the same, so the page does not say it is broken.
   peer_track_unconfirmed: "This person's %s had a connection problem and has not been seen to recover. It may only be muted or idle. If it should be playing, press Reconnect.",
@@ -117,12 +123,37 @@ export const STATE_TEXT: Record<StatusCode, string> = {
 
 export const KIND_TEXT: Record<TrackKind, string> = { audio: "audio", video: "video", screen: "screen share", stream: "stream" };
 
+/**
+ * The screen share's line, code by code. `video_idle` is silent: nothing was ever shared.
+ * `video_permission_denied` covers a refusal and a closed picker alike: the browser reports both
+ * the same way.
+ */
+export const SCREEN_TEXT: Record<VideoCode, string> = {
+  video_idle: "",
+  video_starting: "Starting screen share…",
+  video_live: "Sharing your screen (H.264).",
+  video_disabled: "Screen sharing stopped.",
+  video_api_missing: "This browser cannot share a screen in this call.",
+  video_permission_denied: "Screen sharing was not allowed, or the picker was closed.",
+  video_no_device: "Nothing to share was found.",
+  video_codec_unsupported: "Your screen share cannot be sent from this browser: it refused every H.264 setting this page tried, and this call requires H.264.",
+  video_encoder_error: "Your screen share is not being sent: this browser's video encoder reported an error.",
+  video_unavailable: "Your screen share is not being sent right now.",
+};
+
 export const REASON_TEXT: Record<NonNullable<VideoReason>, string> = {
   startup_timeout: "It did not start within 10 seconds.",
   unknown: "The reason is unknown.",
   non_avc1_catalog: "The encoder produced a codec other than H.264.",
   capture_ended: "The capture was stopped.",
-  catalog_withdrawn: "The video stopped being published.",
+  catalog_withdrawn: "It stopped being published.",
+  setup_failed: "It could not be set up in this browser.",
+};
+
+/** One sender line: the camera's or the screen share's own words for a code, then the reason. */
+export const videoLine = (slot: "camera" | "screen", code: VideoCode, reason?: VideoReason): string => {
+  const words = slot === "camera" ? STATE_TEXT[code] : SCREEN_TEXT[code];
+  return `${words}${words && reason ? ` ${REASON_TEXT[reason] ?? ""}` : ""}`;
 };
 
 export const text = (code: StatusCode): string => STATE_TEXT[code] ?? code;
