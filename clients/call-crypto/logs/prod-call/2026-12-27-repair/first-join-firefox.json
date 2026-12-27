@@ -1,5 +1,5 @@
 {
- "startedAt": "2026-12-27T03:00:07.504Z",
+ "startedAt": "2026-12-27T03:24:18.004Z",
  "page": "http://localhost:18130/call",
  "failedDials": 1,
  "person": {
@@ -8,7 +8,7 @@
  },
  "steps": [
   {
-   "at": 2544,
+   "at": 2467,
    "name": "first join",
    "detail": {
     "state": "reconnect_failed",
@@ -20,7 +20,7 @@
    }
   },
   {
-   "at": 6566,
+   "at": 6493,
    "name": "4 s later, nothing pressed",
    "detail": {
     "state": "reconnect_failed",
@@ -32,7 +32,7 @@
    }
   },
   {
-   "at": 8603,
+   "at": 8517,
    "name": "after Reconnect",
    "detail": {
     "state": "connected",
@@ -41,11 +41,11 @@
     "video": "video_live",
     "refused": 1,
     "opened": 1,
-    "msToConnected": 2013
+    "msToConnected": 1988
    }
   },
   {
-   "at": 11615,
+   "at": 11559,
    "name": "3 s later",
    "detail": {
     "state": "connected",
@@ -59,25 +59,25 @@
  ],
  "console": [
   {
-   "at": 2529,
+   "at": 2451,
    "who": "person",
    "text": "call: relay connect failed",
    "count": 1
   },
   {
-   "at": 7985,
+   "at": 7904,
    "who": "person",
    "text": "call: H.264 encoder candidate refused, buffers (avc1.640028 prefer-hardware 640x480: realtime=error quality=delayed)",
    "count": 1
   },
   {
-   "at": 8492,
+   "at": 8408,
    "who": "person",
    "text": "call: H.264 encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
    "count": 1
   },
   {
-   "at": 8492,
+   "at": 8408,
    "who": "person",
    "text": "call: H.264 realtime encoding gave no output here; sending video in quality latency mode (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
    "count": 1

@@ -1,5 +1,5 @@
 {
- "startedAt": "2026-12-27T02:59:55.785Z",
+ "startedAt": "2026-12-27T03:24:06.324Z",
  "page": "http://localhost:18130/call",
  "failedDials": 1,
  "person": {
@@ -8,7 +8,7 @@
  },
  "steps": [
   {
-   "at": 860,
+   "at": 836,
    "name": "first join",
    "detail": {
     "state": "reconnect_failed",
@@ -20,7 +20,7 @@
    }
   },
   {
-   "at": 4878,
+   "at": 4847,
    "name": "4 s later, nothing pressed",
    "detail": {
     "state": "reconnect_failed",
@@ -32,7 +32,7 @@
    }
   },
   {
-   "at": 8396,
+   "at": 8368,
    "name": "after Reconnect",
    "detail": {
     "state": "connected",
@@ -40,12 +40,12 @@
     "text": "In the call.",
     "video": "video_live",
     "refused": 1,
-    "opened": 2,
-    "msToConnected": 3508
+    "opened": 1,
+    "msToConnected": 3506
    }
   },
   {
-   "at": 11406,
+   "at": 11380,
    "name": "3 s later",
    "detail": {
     "state": "connected",
@@ -53,13 +53,13 @@
     "text": "In the call.",
     "video": "video_live",
     "refused": 1,
-    "opened": 2
+    "opened": 1
    }
   }
  ],
  "console": [
   {
-   "at": 855,
+   "at": 831,
    "who": "person",
    "text": "call: relay connect failed",
    "count": 1

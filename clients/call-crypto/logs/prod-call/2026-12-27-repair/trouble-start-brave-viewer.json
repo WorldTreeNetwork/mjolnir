@@ -1,5 +1,5 @@
 {
- "startedAt": "2026-12-27T02:53:32.547Z",
+ "startedAt": "2026-12-27T03:22:23.295Z",
  "page": "http://localhost:18130/call",
  "mode": "start",
  "viewer": {
@@ -12,7 +12,7 @@
  },
  "steps": [
   {
-   "at": 3668,
+   "at": 4211,
    "name": "sender joined",
    "detail": {
     "state": "connected",
@@ -20,7 +20,7 @@
    }
   },
   {
-   "at": 5111,
+   "at": 5783,
    "name": "viewer: the video SUBSCRIBE reply is held, the others let go",
    "detail": {
     "repliesLetGoBeforeTheTrackList": 1,
@@ -43,26 +43,26 @@
    }
   },
   {
-   "at": 5114,
+   "at": 5785,
    "name": "viewer joined",
    "detail": {
     "state": "connected"
    }
   },
   {
-   "at": 15042,
+   "at": 15789,
    "name": "viewer: the reader reported the failure",
    "detail": {
-    "msAfterJoin": 10579,
+    "msAfterJoin": 10754,
     "tracks": "video:peer_track_reconnecting",
     "says": "peer_video_waiting",
     "text": "[HOST]: Stream connected. · Waiting for this person's video… · Reconnecting this person's video…",
-    "trackState": "catalog.json:reading video:opening audio:reading",
+    "trackState": "catalog.json:reading video:starting audio:reading",
     "streamsHeld": 2
    }
   },
   {
-   "at": 27255,
+   "at": 27982,
    "name": "viewer: 12 s with the replacement held",
    "detail": {
     "tracks": [
@@ -80,7 +80,7 @@
    }
   },
   {
-   "at": 28223,
+   "at": 28624,
    "name": "viewer: released, in order",
    "detail": [
     {
@@ -91,14 +91,14 @@
      "trackState": "catalog.json:reading video:reading audio:reading"
     },
     {
-     "msAfterRelease": 422,
+     "msAfterRelease": 312,
      "tracks": "video:peer_track_unconfirmed",
      "says": "peer_video_playing",
      "paints": 1,
      "trackState": "catalog.json:reading video:reading audio:reading"
     },
     {
-     "msAfterRelease": 944,
+     "msAfterRelease": 623,
      "tracks": "",
      "says": "peer_video_playing",
      "paints": 3,
@@ -107,10 +107,10 @@
    ]
   },
   {
-   "at": 28223,
+   "at": 28624,
    "name": "viewer: released",
    "detail": {
-    "msToClear": 947,
+    "msToClear": 625,
     "paintsAtRelease": 0,
     "paintsAtFirstClear": 3,
     "says": "peer_video_playing",
@@ -120,7 +120,7 @@
    }
   },
   {
-   "at": 28223,
+   "at": 28625,
    "name": "viewer: console lines about the remote person",
    "detail": [
     "call: remote [HOST] track_failed track=video reason=Refused:start next=resubscribe x1"
@@ -129,7 +129,7 @@
  ],
  "series": [
   {
-   "at": 5115,
+   "at": 5785,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -142,7 +142,7 @@
    "held": 1
   },
   {
-   "at": 5371,
+   "at": 6039,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -155,7 +155,7 @@
    "held": 1
   },
   {
-   "at": 5625,
+   "at": 6295,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -168,7 +168,7 @@
    "held": 1
   },
   {
-   "at": 5880,
+   "at": 6548,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -181,7 +181,7 @@
    "held": 1
   },
   {
-   "at": 6134,
+   "at": 6800,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -194,7 +194,7 @@
    "held": 1
   },
   {
-   "at": 6388,
+   "at": 7055,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -207,7 +207,7 @@
    "held": 1
   },
   {
-   "at": 6643,
+   "at": 7308,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -220,7 +220,7 @@
    "held": 1
   },
   {
-   "at": 6896,
+   "at": 7563,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -233,7 +233,7 @@
    "held": 1
   },
   {
-   "at": 7151,
+   "at": 7818,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -246,7 +246,7 @@
    "held": 1
   },
   {
-   "at": 7404,
+   "at": 8073,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -259,7 +259,7 @@
    "held": 1
   },
   {
-   "at": 7659,
+   "at": 8328,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -272,7 +272,7 @@
    "held": 1
   },
   {
-   "at": 7914,
+   "at": 8581,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -285,7 +285,7 @@
    "held": 1
   },
   {
-   "at": 8168,
+   "at": 8834,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -298,7 +298,7 @@
    "held": 1
   },
   {
-   "at": 8421,
+   "at": 9088,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -311,7 +311,7 @@
    "held": 1
   },
   {
-   "at": 8676,
+   "at": 9343,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -324,7 +324,7 @@
    "held": 1
   },
   {
-   "at": 8930,
+   "at": 9599,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -337,7 +337,7 @@
    "held": 1
   },
   {
-   "at": 9185,
+   "at": 9853,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -350,7 +350,7 @@
    "held": 1
   },
   {
-   "at": 9439,
+   "at": 10105,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -363,7 +363,7 @@
    "held": 1
   },
   {
-   "at": 9693,
+   "at": 10358,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -376,7 +376,7 @@
    "held": 1
   },
   {
-   "at": 9946,
+   "at": 10611,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -389,7 +389,7 @@
    "held": 1
   },
   {
-   "at": 10201,
+   "at": 10863,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -402,7 +402,7 @@
    "held": 1
   },
   {
-   "at": 10455,
+   "at": 11118,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -415,7 +415,7 @@
    "held": 1
   },
   {
-   "at": 10709,
+   "at": 11371,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -428,7 +428,7 @@
    "held": 1
   },
   {
-   "at": 10963,
+   "at": 11626,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -441,7 +441,7 @@
    "held": 1
   },
   {
-   "at": 11218,
+   "at": 11880,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -454,7 +454,7 @@
    "held": 1
   },
   {
-   "at": 11472,
+   "at": 12134,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -467,7 +467,7 @@
    "held": 1
   },
   {
-   "at": 11725,
+   "at": 12388,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -480,7 +480,7 @@
    "held": 1
   },
   {
-   "at": 11980,
+   "at": 12642,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -493,7 +493,7 @@
    "held": 1
   },
   {
-   "at": 12234,
+   "at": 12897,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -506,7 +506,7 @@
    "held": 1
   },
   {
-   "at": 12493,
+   "at": 13149,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -519,7 +519,7 @@
    "held": 1
   },
   {
-   "at": 12747,
+   "at": 13402,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -532,7 +532,7 @@
    "held": 1
   },
   {
-   "at": 13001,
+   "at": 13656,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -545,7 +545,7 @@
    "held": 1
   },
   {
-   "at": 13255,
+   "at": 13910,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -558,7 +558,7 @@
    "held": 1
   },
   {
-   "at": 13510,
+   "at": 14165,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -571,7 +571,7 @@
    "held": 1
   },
   {
-   "at": 13765,
+   "at": 14419,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -584,7 +584,7 @@
    "held": 1
   },
   {
-   "at": 14020,
+   "at": 14672,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -597,7 +597,7 @@
    "held": 1
   },
   {
-   "at": 14276,
+   "at": 14926,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -610,7 +610,7 @@
    "held": 1
   },
   {
-   "at": 14530,
+   "at": 15279,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -623,7 +623,7 @@
    "held": 1
   },
   {
-   "at": 14784,
+   "at": 15534,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "",
@@ -636,7 +636,7 @@
    "held": 1
   },
   {
-   "at": 15040,
+   "at": 15787,
    "phase": "first wait",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -644,12 +644,12 @@
    "paints": 0,
    "frames": 0,
    "visible": "true",
-   "trackState": "catalog.json:reading video:opening audio:reading",
+   "trackState": "catalog.json:reading video:starting audio:reading",
    "canvasDelta": 0,
    "held": 2
   },
   {
-   "at": 15294,
+   "at": 16041,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -662,7 +662,7 @@
    "held": 2
   },
   {
-   "at": 15547,
+   "at": 16295,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -675,7 +675,7 @@
    "held": 2
   },
   {
-   "at": 15802,
+   "at": 16547,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -688,7 +688,7 @@
    "held": 2
   },
   {
-   "at": 16057,
+   "at": 16801,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -701,7 +701,7 @@
    "held": 2
   },
   {
-   "at": 16312,
+   "at": 17053,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -714,7 +714,7 @@
    "held": 2
   },
   {
-   "at": 16566,
+   "at": 17305,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -727,7 +727,7 @@
    "held": 2
   },
   {
-   "at": 16820,
+   "at": 17560,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -740,7 +740,7 @@
    "held": 2
   },
   {
-   "at": 17075,
+   "at": 17816,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -753,7 +753,7 @@
    "held": 2
   },
   {
-   "at": 17329,
+   "at": 18070,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -766,7 +766,7 @@
    "held": 2
   },
   {
-   "at": 17582,
+   "at": 18323,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -779,7 +779,7 @@
    "held": 2
   },
   {
-   "at": 17837,
+   "at": 18578,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -792,7 +792,7 @@
    "held": 2
   },
   {
-   "at": 18092,
+   "at": 18832,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -805,7 +805,7 @@
    "held": 2
   },
   {
-   "at": 18344,
+   "at": 19085,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -818,7 +818,7 @@
    "held": 2
   },
   {
-   "at": 18599,
+   "at": 19340,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -831,7 +831,7 @@
    "held": 2
   },
   {
-   "at": 18854,
+   "at": 19595,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -844,7 +844,7 @@
    "held": 2
   },
   {
-   "at": 19109,
+   "at": 19851,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -857,7 +857,7 @@
    "held": 2
   },
   {
-   "at": 19363,
+   "at": 20104,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -870,7 +870,7 @@
    "held": 2
   },
   {
-   "at": 19617,
+   "at": 20359,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -883,7 +883,7 @@
    "held": 2
   },
   {
-   "at": 19873,
+   "at": 20614,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -896,7 +896,7 @@
    "held": 2
   },
   {
-   "at": 20128,
+   "at": 20868,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -909,7 +909,7 @@
    "held": 2
   },
   {
-   "at": 20380,
+   "at": 21122,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -922,7 +922,7 @@
    "held": 2
   },
   {
-   "at": 20635,
+   "at": 21377,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -935,7 +935,7 @@
    "held": 2
   },
   {
-   "at": 20890,
+   "at": 21630,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -948,7 +948,7 @@
    "held": 2
   },
   {
-   "at": 21145,
+   "at": 21882,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -961,7 +961,7 @@
    "held": 2
   },
   {
-   "at": 21400,
+   "at": 22136,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -974,7 +974,7 @@
    "held": 2
   },
   {
-   "at": 21655,
+   "at": 22389,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -987,7 +987,7 @@
    "held": 2
   },
   {
-   "at": 21909,
+   "at": 22643,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1000,7 +1000,7 @@
    "held": 2
   },
   {
-   "at": 22163,
+   "at": 22898,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1013,7 +1013,7 @@
    "held": 2
   },
   {
-   "at": 22418,
+   "at": 23153,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1026,7 +1026,7 @@
    "held": 2
   },
   {
-   "at": 22673,
+   "at": 23408,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1039,7 +1039,7 @@
    "held": 2
   },
   {
-   "at": 22927,
+   "at": 23661,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1052,7 +1052,7 @@
    "held": 2
   },
   {
-   "at": 23181,
+   "at": 23915,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1065,7 +1065,7 @@
    "held": 2
   },
   {
-   "at": 23436,
+   "at": 24168,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1078,7 +1078,7 @@
    "held": 2
   },
   {
-   "at": 23691,
+   "at": 24421,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1091,7 +1091,7 @@
    "held": 2
   },
   {
-   "at": 23946,
+   "at": 24675,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1104,7 +1104,7 @@
    "held": 2
   },
   {
-   "at": 24200,
+   "at": 24927,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1117,7 +1117,7 @@
    "held": 2
   },
   {
-   "at": 24455,
+   "at": 25180,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1130,7 +1130,7 @@
    "held": 2
   },
   {
-   "at": 24710,
+   "at": 25435,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1143,7 +1143,7 @@
    "held": 2
   },
   {
-   "at": 24963,
+   "at": 25689,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1156,7 +1156,7 @@
    "held": 2
   },
   {
-   "at": 25218,
+   "at": 25944,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1169,7 +1169,7 @@
    "held": 2
   },
   {
-   "at": 25472,
+   "at": 26199,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1182,7 +1182,7 @@
    "held": 2
   },
   {
-   "at": 25725,
+   "at": 26453,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1195,7 +1195,7 @@
    "held": 2
   },
   {
-   "at": 25980,
+   "at": 26708,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1208,7 +1208,7 @@
    "held": 2
   },
   {
-   "at": 26235,
+   "at": 26962,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1221,7 +1221,7 @@
    "held": 2
   },
   {
-   "at": 26489,
+   "at": 27216,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1234,7 +1234,7 @@
    "held": 2
   },
   {
-   "at": 26744,
+   "at": 27470,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1247,7 +1247,7 @@
    "held": 2
   },
   {
-   "at": 26997,
+   "at": 27723,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1260,7 +1260,7 @@
    "held": 2
   },
   {
-   "at": 27252,
+   "at": 27979,
    "phase": "held",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_reconnecting",
@@ -1273,162 +1273,126 @@
    "held": 2
   },
   {
-   "at": 27276,
+   "at": 27999,
    "phase": "released",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_unconfirmed",
    "text": "[HOST]: Stream connected. · Waiting for this person's video… · This person's video had a connection problem and has not been seen to recover. It may only be muted or idle. If it should be playing, press Reconnect.",
    "paints": 0,
-   "frames": 13,
+   "frames": 12,
    "visible": "true",
    "trackState": "catalog.json:reading video:reading audio:reading",
    "canvasDelta": 0,
    "held": 0
   },
   {
-   "at": 27382,
+   "at": 28103,
    "phase": "released",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_unconfirmed",
    "text": "[HOST]: Stream connected. · Waiting for this person's video… · This person's video had a connection problem and has not been seen to recover. It may only be muted or idle. If it should be playing, press Reconnect.",
    "paints": 0,
-   "frames": 13,
+   "frames": 12,
    "visible": "true",
    "trackState": "catalog.json:reading video:reading audio:reading",
-   "canvasDelta": 82.95,
+   "canvasDelta": 82.96,
    "held": 0
   },
   {
-   "at": 27487,
+   "at": 28206,
    "phase": "released",
    "video": "peer_video_waiting",
    "tracks": "video:peer_track_unconfirmed",
    "text": "[HOST]: Stream connected. · Waiting for this person's video… · This person's video had a connection problem and has not been seen to recover. It may only be muted or idle. If it should be playing, press Reconnect.",
    "paints": 0,
-   "frames": 13,
+   "frames": 12,
    "visible": "true",
    "trackState": "catalog.json:reading video:reading audio:reading",
    "canvasDelta": 0,
    "held": 0
   },
   {
-   "at": 27592,
-   "phase": "released",
-   "video": "peer_video_waiting",
-   "tracks": "video:peer_track_unconfirmed",
-   "text": "[HOST]: Stream connected. · Waiting for this person's video… · This person's video had a connection problem and has not been seen to recover. It may only be muted or idle. If it should be playing, press Reconnect.",
-   "paints": 0,
-   "frames": 13,
-   "visible": "true",
-   "trackState": "catalog.json:reading video:reading audio:reading",
-   "canvasDelta": 0,
-   "held": 0
-  },
-  {
-   "at": 27698,
+   "at": 28311,
    "phase": "released",
    "video": "peer_video_playing",
    "tracks": "video:peer_track_unconfirmed",
    "text": "[HOST]: Stream connected. · Video playing. · This person's video had a connection problem and has not been seen to recover. It may only be muted or idle. If it should be playing, press Reconnect.",
    "paints": 1,
-   "frames": 13,
+   "frames": 12,
    "visible": "true",
    "trackState": "catalog.json:reading video:reading audio:reading",
    "canvasDelta": 0,
    "held": 0
   },
   {
-   "at": 27802,
+   "at": 28415,
    "phase": "released",
    "video": "peer_video_playing",
    "tracks": "video:peer_track_unconfirmed",
    "text": "[HOST]: Stream connected. · Video playing. · This person's video had a connection problem and has not been seen to recover. It may only be muted or idle. If it should be playing, press Reconnect.",
    "paints": 1,
-   "frames": 13,
+   "frames": 12,
    "visible": "true",
    "trackState": "catalog.json:reading video:reading audio:reading",
    "canvasDelta": 0,
    "held": 0
   },
   {
-   "at": 27906,
+   "at": 28519,
    "phase": "released",
    "video": "peer_video_playing",
    "tracks": "video:peer_track_unconfirmed",
    "text": "[HOST]: Stream connected. · Video playing. · This person's video had a connection problem and has not been seen to recover. It may only be muted or idle. If it should be playing, press Reconnect.",
    "paints": 1,
-   "frames": 13,
+   "frames": 12,
    "visible": "true",
    "trackState": "catalog.json:reading video:reading audio:reading",
    "canvasDelta": 0,
    "held": 0
   },
   {
-   "at": 28011,
-   "phase": "released",
-   "video": "peer_video_playing",
-   "tracks": "video:peer_track_unconfirmed",
-   "text": "[HOST]: Stream connected. · Video playing. · This person's video had a connection problem and has not been seen to recover. It may only be muted or idle. If it should be playing, press Reconnect.",
-   "paints": 1,
-   "frames": 13,
-   "visible": "true",
-   "trackState": "catalog.json:reading video:reading audio:reading",
-   "canvasDelta": 0,
-   "held": 0
-  },
-  {
-   "at": 28115,
-   "phase": "released",
-   "video": "peer_video_playing",
-   "tracks": "video:peer_track_unconfirmed",
-   "text": "[HOST]: Stream connected. · Video playing. · This person's video had a connection problem and has not been seen to recover. It may only be muted or idle. If it should be playing, press Reconnect.",
-   "paints": 1,
-   "frames": 13,
-   "visible": "true",
-   "trackState": "catalog.json:reading video:reading audio:reading",
-   "canvasDelta": 16.82,
-   "held": 0
-  },
-  {
-   "at": 28220,
+   "at": 28622,
    "phase": "released",
    "video": "peer_video_playing",
    "tracks": "",
    "text": "[HOST]: Stream connected. · Video playing.",
    "paints": 3,
-   "frames": 46,
+   "frames": 42,
    "visible": "true",
    "trackState": "catalog.json:reading video:reading audio:reading",
-   "canvasDelta": 1.96,
+   "canvasDelta": 14.54,
    "held": 0
   }
  ],
  "console": [
   {
-   "at": 4325,
+   "at": 4909,
    "who": "sender",
    "text": "call: H.264 encoder candidate refused, buffers (avc1.640028 prefer-hardware 640x480: realtime=error quality=delayed)",
    "count": 1
   },
   {
-   "at": 4831,
+   "at": 5415,
    "who": "sender",
    "text": "call: H.264 encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
    "count": 1
   },
   {
-   "at": 4831,
+   "at": 5416,
    "who": "sender",
    "text": "call: H.264 realtime encoding gave no output here; sending video in quality latency mode (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
    "count": 1
   },
   {
-   "at": 14983,
+   "at": 15617,
    "who": "viewer",
    "text": "call: remote [HOST] track_failed track=video reason=Refused:start next=resubscribe",
    "count": 1
   }
  ],
+ "observed": {
+  "readingWithLineStillShown": true
+ },
  "clearOrder": [
   {
    "msAfterRelease": 0,
@@ -1438,14 +1402,14 @@
    "trackState": "catalog.json:reading video:reading audio:reading"
   },
   {
-   "msAfterRelease": 422,
+   "msAfterRelease": 312,
    "tracks": "video:peer_track_unconfirmed",
    "says": "peer_video_playing",
    "paints": 1,
    "trackState": "catalog.json:reading video:reading audio:reading"
   },
   {
-   "msAfterRelease": 944,
+   "msAfterRelease": 623,
    "tracks": "",
    "says": "peer_video_playing",
    "paints": 3,
@@ -1465,7 +1429,6 @@
   "cleared": true,
   "clearedAfterPaints": true,
   "noClearWithoutPaint": true,
-  "readingBeforeClear": true,
   "canvasChangedAfterRelease": true,
   "oneFailureLine": true,
   "consoleOnlyKnownShapes": true

@@ -4,27 +4,27 @@
  "questions": 28,
  "installedIsSubclass": true,
  "differences": [],
- "gateTotalMs": 2941,
+ "gateTotalMs": 2920,
  "throwawayEncoders": 11,
  "perQuestion": [
   {
    "question": "hang avc1.640028 prefer-hardware 640x480",
-   "ms": 2687,
+   "ms": 2679,
    "throwawayEncoders": 1
   },
   {
    "question": "hang avc1.4D401F prefer-hardware 640x480",
-   "ms": 34,
+   "ms": 36,
    "throwawayEncoders": 1
   },
   {
    "question": "hang avc1.42E01E prefer-hardware 640x480",
-   "ms": 34,
+   "ms": 22,
    "throwawayEncoders": 1
   },
   {
    "question": "hang avc1.640028 prefer-software 640x480",
-   "ms": 18,
+   "ms": 17,
    "throwawayEncoders": 1
   },
   {
@@ -44,12 +44,12 @@
   },
   {
    "question": "hang avc1.4D401F prefer-hardware 1280x720",
-   "ms": 38,
+   "ms": 39,
    "throwawayEncoders": 1
   },
   {
    "question": "hang avc1.640028 prefer-software 1280x720",
-   "ms": 35,
+   "ms": 34,
    "throwawayEncoders": 1
   },
   {

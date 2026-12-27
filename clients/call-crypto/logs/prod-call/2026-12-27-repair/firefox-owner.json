@@ -1,5 +1,5 @@
 {
- "startedAt": "2026-12-27T03:03:53.269Z",
+ "startedAt": "2026-12-27T03:24:37.102Z",
  "page": "http://localhost:18130/call",
  "owner": {
   "engine": "firefox",
@@ -13,7 +13,7 @@
  },
  "steps": [
   {
-   "at": 2473,
+   "at": 2413,
    "name": "mint host",
    "detail": {
     "exit": 0,
@@ -32,7 +32,7 @@
    }
   },
   {
-   "at": 2990,
+   "at": 2707,
    "name": "owner: Use my admission",
    "detail": {
     "state": "owner_ready",
@@ -41,7 +41,7 @@
    }
   },
   {
-   "at": 3206,
+   "at": 3047,
    "name": "mint guest",
    "detail": {
     "exit": 0,
@@ -60,7 +60,7 @@
    }
   },
   {
-   "at": 3430,
+   "at": 3260,
    "name": "owner: Create invite link",
    "detail": {
     "made": true,
@@ -72,7 +72,7 @@
    }
   },
   {
-   "at": 4211,
+   "at": 4445,
    "name": "owner: Join call",
    "detail": {
     "state": "connected",
@@ -81,7 +81,7 @@
    }
   },
   {
-   "at": 5048,
+   "at": 5283,
    "name": "guest: opened the link",
    "detail": {
     "state": "guest_ready",
@@ -91,7 +91,7 @@
    }
   },
   {
-   "at": 5278,
+   "at": 5714,
    "name": "guest: Join call",
    "detail": {
     "state": "connected",
@@ -100,16 +100,16 @@
    }
   },
   {
-   "at": 9544,
+   "at": 9469,
    "name": "media seen on both sides",
    "detail": {
     "owner": {
      "painted": true,
      "paints": [
-      2
+      1
      ],
      "frames": [
-      19
+      12
      ],
      "peerVideo": [
       "peer_video_playing"
@@ -124,7 +124,7 @@
       3
      ],
      "frames": [
-      110
+      107
      ],
      "peerVideo": [
       "peer_video_playing"
@@ -136,7 +136,7 @@
    }
   },
   {
-   "at": 24916,
+   "at": 24841,
    "name": "screenshot firefox-owner-1-owner.png",
    "detail": {
     "cspReportsBefore": 0,
@@ -144,7 +144,7 @@
    }
   },
   {
-   "at": 25261,
+   "at": 25188,
    "name": "screenshot firefox-owner-2-guest.png",
    "detail": {
     "cspReportsBefore": 0,
@@ -152,7 +152,7 @@
    }
   },
   {
-   "at": 40295,
+   "at": 40224,
    "name": "observation ended",
    "detail": {
     "seconds": 31,
@@ -169,61 +169,61 @@
    }
   },
   {
-   "at": 49630,
+   "at": 48795,
    "name": "mute check: owner microphone, heard by guest",
    "detail": {
     "pageSaysAfterMute": "audio_disabled",
     "wentSilent": true,
-    "lastSoundMsAfterMute": 1008,
-    "decodedAtClick": 1727,
-    "decodedAt1s": 1728,
-    "decodedAtEnd": 1728,
-    "soundAgainMsAfterUnmute": 209
+    "lastSoundMsAfterMute": 0,
+    "decodedAtClick": 1703,
+    "decodedAt1s": 1704,
+    "decodedAtEnd": 1704,
+    "soundAgainMsAfterUnmute": 419
    }
   },
   {
-   "at": 58764,
+   "at": 58546,
    "name": "mute check: guest microphone, heard by owner",
    "detail": {
     "pageSaysAfterMute": "audio_disabled",
     "wentSilent": true,
     "lastSoundMsAfterMute": 0,
-    "decodedAtClick": 2224,
-    "decodedAt1s": 2226,
-    "decodedAtEnd": 2226,
-    "soundAgainMsAfterUnmute": 1032
+    "decodedAtClick": 2118,
+    "decodedAt1s": 2118,
+    "decodedAtEnd": 2118,
+    "soundAgainMsAfterUnmute": 1033
    }
   },
   {
-   "at": 61332,
+   "at": 60884,
    "name": "camera check: owner camera off and on, as told to guest",
    "detail": {
     "before": "peer_video_playing",
     "afterOff": "peer_video_off",
-    "offMs": 619,
+    "offMs": 412,
     "tileAfterOff": "peer_video_off",
     "saysNoVideo": true,
     "saysPlayingWhileOff": false,
     "afterOn": "peer_video_playing",
-    "onMs": 1859
+    "onMs": 1853
    }
   },
   {
-   "at": 62881,
+   "at": 62636,
    "name": "camera check: guest camera off and on, as told to owner",
    "detail": {
     "before": "peer_video_playing",
     "afterOff": "peer_video_off",
-    "offMs": 640,
+    "offMs": 641,
     "tileAfterOff": "peer_video_off",
     "saysNoVideo": true,
     "saysPlayingWhileOff": false,
     "afterOn": "peer_video_playing",
-    "onMs": 851
+    "onMs": 1057
    }
   },
   {
-   "at": 62929,
+   "at": 62688,
    "name": "guest: Leave",
    "detail": {
     "state": "left",
@@ -232,7 +232,7 @@
    }
   },
   {
-   "at": 63000,
+   "at": 62757,
    "name": "owner: Leave",
    "detail": {
     "state": "left",
@@ -243,7 +243,7 @@
  ],
  "samples": [
   {
-   "at": 5007,
+   "at": 5008,
    "owner": {
     "state": "connected",
     "status": "In the call.",
@@ -257,8 +257,8 @@
     "peers": [
      {
       "codec": "avc1.640028",
-      "frames": 118,
-      "paints": 15,
+      "frames": 112,
+      "paints": 16,
       "visible": "true",
       "rendition": "video",
       "trackState": "catalog.json:reading video:reading audio:reading"
@@ -283,34 +283,34 @@
      {
       "width": 640,
       "height": 480,
-      "delta": 5.58
+      "delta": 4.96
      }
     ],
     "audio": [
      {
       "context": "running",
-      "currentTime": 8.9,
+      "currentTime": 8.4,
       "windows": 50,
       "frozenWindows": 0,
-      "loudWindows": 28,
-      "maxRms": 0.177,
-      "peakHz": 59
+      "loudWindows": 33,
+      "maxRms": 0.1693,
+      "peakHz": 398
      }
     ],
     "decoders": {
      "VideoDecoder": {
       "made": 1,
-      "outputs": 121,
+      "outputs": 113,
       "errors": []
      },
      "AudioDecoder": {
       "made": 1,
-      "outputs": 435,
+      "outputs": 420,
       "errors": []
      },
      "VideoEncoder": {
       "made": 9,
-      "outputs": 279,
+      "outputs": 271,
       "errors": [
        "EncodingError: The given encoding is not supported.",
        "EncodingError: The given encoding is not supported.",
@@ -337,6 +337,13 @@
       "origin": "https://media-relay.worldtree.network",
       "state": "ready",
       "closed": null
+     },
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "failed: WebTransportError",
+      "closed": {
+       "error": "WebTransportError"
+      }
      }
     ],
     "csp": []
@@ -354,7 +361,7 @@
     "peers": [
      {
       "codec": "avc1.42E01E",
-      "frames": 259,
+      "frames": 257,
       "paints": 17,
       "visible": "true",
       "rendition": "video",
@@ -380,34 +387,34 @@
      {
       "width": 640,
       "height": 480,
-      "delta": 51.21
+      "delta": 52.92
      }
     ],
     "audio": [
      {
       "context": "running",
-      "currentTime": 9,
+      "currentTime": 8.3,
       "windows": 51,
       "frozenWindows": 0,
       "loudWindows": 51,
-      "maxRms": 0.0711,
-      "peakHz": 1002
+      "maxRms": 0.0709,
+      "peakHz": 996
      }
     ],
     "decoders": {
      "VideoDecoder": {
       "made": 1,
-      "outputs": 257,
+      "outputs": 255,
       "errors": []
      },
      "AudioDecoder": {
       "made": 1,
-      "outputs": 454,
+      "outputs": 429,
       "errors": []
      },
      "VideoEncoder": {
       "made": 4,
-      "outputs": 128,
+      "outputs": 118,
       "errors": [],
       "configs": [
        "avc1.640028 640x480 realtime constant prefer-hardware",
@@ -446,8 +453,8 @@
     "peers": [
      {
       "codec": "avc1.640028",
-      "frames": 219,
-      "paints": 29,
+      "frames": 210,
+      "paints": 32,
       "visible": "true",
       "rendition": "video",
       "trackState": "catalog.json:reading video:reading audio:reading"
@@ -472,34 +479,34 @@
      {
       "width": 640,
       "height": 480,
-      "delta": 0.61
+      "delta": 0.34
      }
     ],
     "audio": [
      {
       "context": "running",
-      "currentTime": 13.3,
+      "currentTime": 13,
       "windows": 50,
-      "frozenWindows": 5,
-      "loudWindows": 27,
-      "maxRms": 0.1781,
-      "peakHz": 398
+      "frozenWindows": 3,
+      "loudWindows": 26,
+      "maxRms": 0.1726,
+      "peakHz": 64
      }
     ],
     "decoders": {
      "VideoDecoder": {
       "made": 1,
-      "outputs": 223,
+      "outputs": 210,
       "errors": []
      },
      "AudioDecoder": {
       "made": 1,
-      "outputs": 704,
+      "outputs": 667,
       "errors": []
      },
      "VideoEncoder": {
       "made": 9,
-      "outputs": 429,
+      "outputs": 421,
       "errors": [
        "EncodingError: The given encoding is not supported.",
        "EncodingError: The given encoding is not supported.",
@@ -526,6 +533,13 @@
       "origin": "https://media-relay.worldtree.network",
       "state": "ready",
       "closed": null
+     },
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "failed: WebTransportError",
+      "closed": {
+       "error": "WebTransportError"
+      }
      }
     ],
     "csp": []
@@ -543,8 +557,8 @@
     "peers": [
      {
       "codec": "avc1.42E01E",
-      "frames": 390,
-      "paints": 32,
+      "frames": 386,
+      "paints": 34,
       "visible": "true",
       "rendition": "video",
       "trackState": "catalog.json:reading video:reading audio:reading"
@@ -569,34 +583,34 @@
      {
       "width": 640,
       "height": 480,
-      "delta": 67.75
+      "delta": 69.82
      }
     ],
     "audio": [
      {
       "context": "running",
-      "currentTime": 13.4,
+      "currentTime": 12.9,
       "windows": 50,
-      "frozenWindows": 6,
-      "loudWindows": 30,
-      "maxRms": 0.0712,
-      "peakHz": 1002
+      "frozenWindows": 4,
+      "loudWindows": 29,
+      "maxRms": 0.0708,
+      "peakHz": 996
      }
     ],
     "decoders": {
      "VideoDecoder": {
       "made": 1,
-      "outputs": 413,
+      "outputs": 380,
       "errors": []
      },
      "AudioDecoder": {
       "made": 1,
-      "outputs": 684,
+      "outputs": 650,
       "errors": []
      },
      "VideoEncoder": {
       "made": 4,
-      "outputs": 228,
+      "outputs": 218,
       "errors": [],
       "configs": [
        "avc1.640028 640x480 realtime constant prefer-hardware",
@@ -635,8 +649,606 @@
     "peers": [
      {
       "codec": "avc1.640028",
-      "frames": 319,
-      "paints": 41,
+      "frames": 312,
+      "paints": 48,
+      "visible": "true",
+      "rendition": "video",
+      "trackState": "catalog.json:reading video:reading audio:reading"
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "peerVideo": [
+     "peer_video_playing"
+    ],
+    "peerTracks": [
+     ""
+    ],
+    "tiles": [
+     {
+      "video": "peer_video_playing",
+      "captionHasText": false
+     }
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 3.68
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 18,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 30,
+      "maxRms": 0.178,
+      "peakHz": 398
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 314,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 933,
+      "errors": []
+     },
+     "VideoEncoder": {
+      "made": 9,
+      "outputs": 571,
+      "errors": [
+       "EncodingError: The given encoding is not supported.",
+       "EncodingError: The given encoding is not supported.",
+       "EncodingError: The given encoding is not supported."
+      ],
+      "configs": [
+       "avc1.640028 640x480 realtime constant prefer-hardware",
+       "avc1.640028 640x480 quality constant prefer-hardware",
+       "avc1.42E01E 640x480 realtime constant prefer-hardware",
+       "avc1.42E01E 640x480 quality constant prefer-hardware",
+       "avc1.4D401F 640x480 realtime constant prefer-hardware",
+       "avc1.4D401F 640x480 quality constant prefer-hardware",
+       "avc1.42E01E 320x240 quality quantizer prefer-hardware"
+      ]
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     },
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "failed: WebTransportError",
+      "closed": {
+       "error": "WebTransportError"
+      }
+     }
+    ],
+    "csp": []
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.42E01E",
+      "frames": 553,
+      "paints": 51,
+      "visible": "true",
+      "rendition": "video",
+      "trackState": "catalog.json:reading video:reading audio:reading"
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "peerVideo": [
+     "peer_video_playing"
+    ],
+    "peerTracks": [
+     ""
+    ],
+    "tiles": [
+     {
+      "video": "peer_video_playing",
+      "captionHasText": false
+     }
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 53.76
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 17.9,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 50,
+      "maxRms": 0.0709,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 551,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 910,
+      "errors": []
+     },
+     "VideoEncoder": {
+      "made": 4,
+      "outputs": 318,
+      "errors": [],
+      "configs": [
+       "avc1.640028 640x480 realtime constant prefer-hardware",
+       "avc1.640028 320x240 realtime quantizer prefer-hardware",
+       "avc1.640028 640x480 realtime quantizer prefer-hardware"
+      ]
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 20727,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.42E01E",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 422,
+      "paints": 65,
+      "visible": "true",
+      "rendition": "video",
+      "trackState": "catalog.json:reading video:reading audio:reading"
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "peerVideo": [
+     "peer_video_playing"
+    ],
+    "peerTracks": [
+     ""
+    ],
+    "tiles": [
+     {
+      "video": "peer_video_playing",
+      "captionHasText": false
+     }
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 4.27
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 23.7,
+      "windows": 57,
+      "frozenWindows": 0,
+      "loudWindows": 34,
+      "maxRms": 0.1781,
+      "peakHz": 398
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 428,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 1218,
+      "errors": []
+     },
+     "VideoEncoder": {
+      "made": 9,
+      "outputs": 742,
+      "errors": [
+       "EncodingError: The given encoding is not supported.",
+       "EncodingError: The given encoding is not supported.",
+       "EncodingError: The given encoding is not supported."
+      ],
+      "configs": [
+       "avc1.640028 640x480 realtime constant prefer-hardware",
+       "avc1.640028 640x480 quality constant prefer-hardware",
+       "avc1.42E01E 640x480 realtime constant prefer-hardware",
+       "avc1.42E01E 640x480 quality constant prefer-hardware",
+       "avc1.4D401F 640x480 realtime constant prefer-hardware",
+       "avc1.4D401F 640x480 quality constant prefer-hardware",
+       "avc1.42E01E 320x240 quality quantizer prefer-hardware"
+      ]
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     },
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "failed: WebTransportError",
+      "closed": {
+       "error": "WebTransportError"
+      }
+     }
+    ],
+    "csp": [
+     {
+      "directive": "style-src-elem",
+      "blocked": "inline"
+     }
+    ]
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.42E01E",
+      "frames": 716,
+      "paints": 72,
+      "visible": "true",
+      "rendition": "video",
+      "trackState": "catalog.json:reading video:reading audio:reading"
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "peerVideo": [
+     "peer_video_playing"
+    ],
+    "peerTracks": [
+     ""
+    ],
+    "tiles": [
+     {
+      "video": "peer_video_playing",
+      "captionHasText": false
+     }
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 66.28
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 23.6,
+      "windows": 57,
+      "frozenWindows": 0,
+      "loudWindows": 57,
+      "maxRms": 0.0708,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 710,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 1195,
+      "errors": []
+     },
+     "VideoEncoder": {
+      "made": 4,
+      "outputs": 433,
+      "errors": [],
+      "configs": [
+       "avc1.640028 640x480 realtime constant prefer-hardware",
+       "avc1.640028 320x240 realtime quantizer prefer-hardware",
+       "avc1.640028 640x480 realtime quantizer prefer-hardware"
+      ]
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 25734,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.42E01E",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 518,
+      "paints": 80,
+      "visible": "true",
+      "rendition": "video",
+      "trackState": "catalog.json:reading video:reading audio:reading"
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "peerVideo": [
+     "peer_video_playing"
+    ],
+    "peerTracks": [
+     ""
+    ],
+    "tiles": [
+     {
+      "video": "peer_video_playing",
+      "captionHasText": false
+     }
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 2.14
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 28.7,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 29,
+      "maxRms": 0.1782,
+      "peakHz": 398
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 527,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 1474,
+      "errors": []
+     },
+     "VideoEncoder": {
+      "made": 9,
+      "outputs": 893,
+      "errors": [
+       "EncodingError: The given encoding is not supported.",
+       "EncodingError: The given encoding is not supported.",
+       "EncodingError: The given encoding is not supported."
+      ],
+      "configs": [
+       "avc1.640028 640x480 realtime constant prefer-hardware",
+       "avc1.640028 640x480 quality constant prefer-hardware",
+       "avc1.42E01E 640x480 realtime constant prefer-hardware",
+       "avc1.42E01E 640x480 quality constant prefer-hardware",
+       "avc1.4D401F 640x480 realtime constant prefer-hardware",
+       "avc1.4D401F 640x480 quality constant prefer-hardware",
+       "avc1.42E01E 320x240 quality quantizer prefer-hardware"
+      ]
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     },
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "failed: WebTransportError",
+      "closed": {
+       "error": "WebTransportError"
+      }
+     }
+    ],
+    "csp": [
+     {
+      "directive": "style-src-elem",
+      "blocked": "inline"
+     }
+    ]
+   },
+   "guest": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.640028",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.42E01E",
+      "frames": 866,
+      "paints": 90,
+      "visible": "true",
+      "rendition": "video",
+      "trackState": "catalog.json:reading video:reading audio:reading"
+     }
+    ],
+    "peerStates": [
+     "ready"
+    ],
+    "peerVideo": [
+     "peer_video_playing"
+    ],
+    "peerTracks": [
+     ""
+    ],
+    "tiles": [
+     {
+      "video": "peer_video_playing",
+      "captionHasText": false
+     }
+    ],
+    "canvas": [
+     {
+      "width": 640,
+      "height": 480,
+      "delta": 69.46
+     }
+    ],
+    "audio": [
+     {
+      "context": "running",
+      "currentTime": 28.6,
+      "windows": 50,
+      "frozenWindows": 0,
+      "loudWindows": 50,
+      "maxRms": 0.0709,
+      "peakHz": 1002
+     }
+    ],
+    "decoders": {
+     "VideoDecoder": {
+      "made": 1,
+      "outputs": 860,
+      "errors": []
+     },
+     "AudioDecoder": {
+      "made": 1,
+      "outputs": 1449,
+      "errors": []
+     },
+     "VideoEncoder": {
+      "made": 4,
+      "outputs": 533,
+      "errors": [],
+      "configs": [
+       "avc1.640028 640x480 realtime constant prefer-hardware",
+       "avc1.640028 320x240 realtime quantizer prefer-hardware",
+       "avc1.640028 640x480 realtime quantizer prefer-hardware"
+      ]
+     }
+    },
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "transports": [
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "ready",
+      "closed": null
+     }
+    ],
+    "csp": []
+   }
+  },
+  {
+   "at": 30743,
+   "owner": {
+    "state": "connected",
+    "status": "In the call.",
+    "video": {
+     "code": "video_live",
+     "codec": "avc1.42E01E",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": "audio_live",
+    "audioReceive": "audio_receive_ok",
+    "peers": [
+     {
+      "codec": "avc1.640028",
+      "frames": 621,
+      "paints": 95,
       "visible": "true",
       "rendition": "video",
       "trackState": "catalog.json:reading video:reading audio:reading"
@@ -667,217 +1279,28 @@
     "audio": [
      {
       "context": "running",
-      "currentTime": 18.3,
+      "currentTime": 33.7,
       "windows": 50,
       "frozenWindows": 0,
       "loudWindows": 30,
-      "maxRms": 0.1782,
-      "peakHz": 64
-     }
-    ],
-    "decoders": {
-     "VideoDecoder": {
-      "made": 1,
-      "outputs": 324,
-      "errors": []
-     },
-     "AudioDecoder": {
-      "made": 1,
-      "outputs": 955,
-      "errors": []
-     },
-     "VideoEncoder": {
-      "made": 9,
-      "outputs": 579,
-      "errors": [
-       "EncodingError: The given encoding is not supported.",
-       "EncodingError: The given encoding is not supported.",
-       "EncodingError: The given encoding is not supported."
-      ],
-      "configs": [
-       "avc1.640028 640x480 realtime constant prefer-hardware",
-       "avc1.640028 640x480 quality constant prefer-hardware",
-       "avc1.42E01E 640x480 realtime constant prefer-hardware",
-       "avc1.42E01E 640x480 quality constant prefer-hardware",
-       "avc1.4D401F 640x480 realtime constant prefer-hardware",
-       "avc1.4D401F 640x480 quality constant prefer-hardware",
-       "avc1.42E01E 320x240 quality quantizer prefer-hardware"
-      ]
-     }
-    },
-    "streams": {
-     "Announce": 1,
-     "Track": 4,
-     "Subscribe": 4
-    },
-    "transports": [
-     {
-      "origin": "https://media-relay.worldtree.network",
-      "state": "ready",
-      "closed": null
-     }
-    ],
-    "csp": []
-   },
-   "guest": {
-    "state": "connected",
-    "status": "In the call.",
-    "video": {
-     "code": "video_live",
-     "codec": "avc1.640028",
-     "text": "Camera live (H.264)."
-    },
-    "microphone": "audio_live",
-    "audioReceive": "audio_receive_ok",
-    "peers": [
-     {
-      "codec": "avc1.42E01E",
-      "frames": 560,
-      "paints": 48,
-      "visible": "true",
-      "rendition": "video",
-      "trackState": "catalog.json:reading video:reading audio:reading"
-     }
-    ],
-    "peerStates": [
-     "ready"
-    ],
-    "peerVideo": [
-     "peer_video_playing"
-    ],
-    "peerTracks": [
-     ""
-    ],
-    "tiles": [
-     {
-      "video": "peer_video_playing",
-      "captionHasText": false
-     }
-    ],
-    "canvas": [
-     {
-      "width": 640,
-      "height": 480,
-      "delta": 66.25
-     }
-    ],
-    "audio": [
-     {
-      "context": "running",
-      "currentTime": 18.4,
-      "windows": 50,
-      "frozenWindows": 0,
-      "loudWindows": 50,
-      "maxRms": 0.0712,
-      "peakHz": 1002
-     }
-    ],
-    "decoders": {
-     "VideoDecoder": {
-      "made": 1,
-      "outputs": 563,
-      "errors": []
-     },
-     "AudioDecoder": {
-      "made": 1,
-      "outputs": 935,
-      "errors": []
-     },
-     "VideoEncoder": {
-      "made": 4,
-      "outputs": 328,
-      "errors": [],
-      "configs": [
-       "avc1.640028 640x480 realtime constant prefer-hardware",
-       "avc1.640028 320x240 realtime quantizer prefer-hardware",
-       "avc1.640028 640x480 realtime quantizer prefer-hardware"
-      ]
-     }
-    },
-    "streams": {
-     "Announce": 1,
-     "Track": 4,
-     "Subscribe": 4
-    },
-    "transports": [
-     {
-      "origin": "https://media-relay.worldtree.network",
-      "state": "ready",
-      "closed": null
-     }
-    ],
-    "csp": []
-   }
-  },
-  {
-   "at": 20725,
-   "owner": {
-    "state": "connected",
-    "status": "In the call.",
-    "video": {
-     "code": "video_live",
-     "codec": "avc1.42E01E",
-     "text": "Camera live (H.264)."
-    },
-    "microphone": "audio_live",
-    "audioReceive": "audio_receive_ok",
-    "peers": [
-     {
-      "codec": "avc1.640028",
-      "frames": 427,
-      "paints": 59,
-      "visible": "true",
-      "rendition": "video",
-      "trackState": "catalog.json:reading video:reading audio:reading"
-     }
-    ],
-    "peerStates": [
-     "ready"
-    ],
-    "peerVideo": [
-     "peer_video_playing"
-    ],
-    "peerTracks": [
-     ""
-    ],
-    "tiles": [
-     {
-      "video": "peer_video_playing",
-      "captionHasText": false
-     }
-    ],
-    "canvas": [
-     {
-      "width": 640,
-      "height": 480,
-      "delta": 4.45
-     }
-    ],
-    "audio": [
-     {
-      "context": "running",
-      "currentTime": 24,
-      "windows": 57,
-      "frozenWindows": 0,
-      "loudWindows": 28,
-      "maxRms": 0.1782,
+      "maxRms": 0.169,
       "peakHz": 398
      }
     ],
     "decoders": {
      "VideoDecoder": {
       "made": 1,
-      "outputs": 437,
+      "outputs": 627,
       "errors": []
      },
      "AudioDecoder": {
       "made": 1,
-      "outputs": 1242,
+      "outputs": 1725,
       "errors": []
      },
      "VideoEncoder": {
       "made": 9,
-      "outputs": 750,
+      "outputs": 1042,
       "errors": [
        "EncodingError: The given encoding is not supported.",
        "EncodingError: The given encoding is not supported.",
@@ -904,6 +1327,13 @@
       "origin": "https://media-relay.worldtree.network",
       "state": "ready",
       "closed": null
+     },
+     {
+      "origin": "https://media-relay.worldtree.network",
+      "state": "failed: WebTransportError",
+      "closed": {
+       "error": "WebTransportError"
+      }
      }
     ],
     "csp": [
@@ -926,8 +1356,8 @@
     "peers": [
      {
       "codec": "avc1.42E01E",
-      "frames": 720,
-      "paints": 69,
+      "frames": 1020,
+      "paints": 105,
       "visible": "true",
       "rendition": "video",
       "trackState": "catalog.json:reading video:reading audio:reading"
@@ -952,401 +1382,13 @@
      {
       "width": 640,
       "height": 480,
-      "delta": 62.42
+      "delta": 73.46
      }
     ],
     "audio": [
      {
       "context": "running",
-      "currentTime": 24.1,
-      "windows": 57,
-      "frozenWindows": 0,
-      "loudWindows": 57,
-      "maxRms": 0.071,
-      "peakHz": 1002
-     }
-    ],
-    "decoders": {
-     "VideoDecoder": {
-      "made": 1,
-      "outputs": 714,
-      "errors": []
-     },
-     "AudioDecoder": {
-      "made": 1,
-      "outputs": 1222,
-      "errors": []
-     },
-     "VideoEncoder": {
-      "made": 4,
-      "outputs": 442,
-      "errors": [],
-      "configs": [
-       "avc1.640028 640x480 realtime constant prefer-hardware",
-       "avc1.640028 320x240 realtime quantizer prefer-hardware",
-       "avc1.640028 640x480 realtime quantizer prefer-hardware"
-      ]
-     }
-    },
-    "streams": {
-     "Announce": 1,
-     "Track": 4,
-     "Subscribe": 4
-    },
-    "transports": [
-     {
-      "origin": "https://media-relay.worldtree.network",
-      "state": "ready",
-      "closed": null
-     }
-    ],
-    "csp": []
-   }
-  },
-  {
-   "at": 25731,
-   "owner": {
-    "state": "connected",
-    "status": "In the call.",
-    "video": {
-     "code": "video_live",
-     "codec": "avc1.42E01E",
-     "text": "Camera live (H.264)."
-    },
-    "microphone": "audio_live",
-    "audioReceive": "audio_receive_ok",
-    "peers": [
-     {
-      "codec": "avc1.640028",
-      "frames": 529,
-      "paints": 72,
-      "visible": "true",
-      "rendition": "video",
-      "trackState": "catalog.json:reading video:reading audio:reading"
-     }
-    ],
-    "peerStates": [
-     "ready"
-    ],
-    "peerVideo": [
-     "peer_video_playing"
-    ],
-    "peerTracks": [
-     ""
-    ],
-    "tiles": [
-     {
-      "video": "peer_video_playing",
-      "captionHasText": false
-     }
-    ],
-    "canvas": [
-     {
-      "width": 640,
-      "height": 480,
-      "delta": 6.22
-     }
-    ],
-    "audio": [
-     {
-      "context": "running",
-      "currentTime": 29,
-      "windows": 50,
-      "frozenWindows": 0,
-      "loudWindows": 28,
-      "maxRms": 0.1787,
-      "peakHz": 398
-     }
-    ],
-    "decoders": {
-     "VideoDecoder": {
-      "made": 1,
-      "outputs": 538,
-      "errors": []
-     },
-     "AudioDecoder": {
-      "made": 1,
-      "outputs": 1499,
-      "errors": []
-     },
-     "VideoEncoder": {
-      "made": 9,
-      "outputs": 900,
-      "errors": [
-       "EncodingError: The given encoding is not supported.",
-       "EncodingError: The given encoding is not supported.",
-       "EncodingError: The given encoding is not supported."
-      ],
-      "configs": [
-       "avc1.640028 640x480 realtime constant prefer-hardware",
-       "avc1.640028 640x480 quality constant prefer-hardware",
-       "avc1.42E01E 640x480 realtime constant prefer-hardware",
-       "avc1.42E01E 640x480 quality constant prefer-hardware",
-       "avc1.4D401F 640x480 realtime constant prefer-hardware",
-       "avc1.4D401F 640x480 quality constant prefer-hardware",
-       "avc1.42E01E 320x240 quality quantizer prefer-hardware"
-      ]
-     }
-    },
-    "streams": {
-     "Announce": 1,
-     "Track": 4,
-     "Subscribe": 4
-    },
-    "transports": [
-     {
-      "origin": "https://media-relay.worldtree.network",
-      "state": "ready",
-      "closed": null
-     }
-    ],
-    "csp": [
-     {
-      "directive": "style-src-elem",
-      "blocked": "inline"
-     }
-    ]
-   },
-   "guest": {
-    "state": "connected",
-    "status": "In the call.",
-    "video": {
-     "code": "video_live",
-     "codec": "avc1.640028",
-     "text": "Camera live (H.264)."
-    },
-    "microphone": "audio_live",
-    "audioReceive": "audio_receive_ok",
-    "peers": [
-     {
-      "codec": "avc1.42E01E",
-      "frames": 869,
-      "paints": 88,
-      "visible": "true",
-      "rendition": "video",
-      "trackState": "catalog.json:reading video:reading audio:reading"
-     }
-    ],
-    "peerStates": [
-     "ready"
-    ],
-    "peerVideo": [
-     "peer_video_playing"
-    ],
-    "peerTracks": [
-     ""
-    ],
-    "tiles": [
-     {
-      "video": "peer_video_playing",
-      "captionHasText": false
-     }
-    ],
-    "canvas": [
-     {
-      "width": 640,
-      "height": 480,
-      "delta": 62.53
-     }
-    ],
-    "audio": [
-     {
-      "context": "running",
-      "currentTime": 29.1,
-      "windows": 50,
-      "frozenWindows": 0,
-      "loudWindows": 50,
-      "maxRms": 0.071,
-      "peakHz": 1002
-     }
-    ],
-    "decoders": {
-     "VideoDecoder": {
-      "made": 1,
-      "outputs": 863,
-      "errors": []
-     },
-     "AudioDecoder": {
-      "made": 1,
-      "outputs": 1473,
-      "errors": []
-     },
-     "VideoEncoder": {
-      "made": 4,
-      "outputs": 543,
-      "errors": [],
-      "configs": [
-       "avc1.640028 640x480 realtime constant prefer-hardware",
-       "avc1.640028 320x240 realtime quantizer prefer-hardware",
-       "avc1.640028 640x480 realtime quantizer prefer-hardware"
-      ]
-     }
-    },
-    "streams": {
-     "Announce": 1,
-     "Track": 4,
-     "Subscribe": 4
-    },
-    "transports": [
-     {
-      "origin": "https://media-relay.worldtree.network",
-      "state": "ready",
-      "closed": null
-     }
-    ],
-    "csp": []
-   }
-  },
-  {
-   "at": 30740,
-   "owner": {
-    "state": "connected",
-    "status": "In the call.",
-    "video": {
-     "code": "video_live",
-     "codec": "avc1.42E01E",
-     "text": "Camera live (H.264)."
-    },
-    "microphone": "audio_live",
-    "audioReceive": "audio_receive_ok",
-    "peers": [
-     {
-      "codec": "avc1.640028",
-      "frames": 629,
-      "paints": 87,
-      "visible": "true",
-      "rendition": "video",
-      "trackState": "catalog.json:reading video:reading audio:reading"
-     }
-    ],
-    "peerStates": [
-     "ready"
-    ],
-    "peerVideo": [
-     "peer_video_playing"
-    ],
-    "peerTracks": [
-     ""
-    ],
-    "tiles": [
-     {
-      "video": "peer_video_playing",
-      "captionHasText": false
-     }
-    ],
-    "canvas": [
-     {
-      "width": 640,
-      "height": 480,
-      "delta": 2.77
-     }
-    ],
-    "audio": [
-     {
-      "context": "running",
-      "currentTime": 34,
-      "windows": 50,
-      "frozenWindows": 0,
-      "loudWindows": 30,
-      "maxRms": 0.1729,
-      "peakHz": 398
-     }
-    ],
-    "decoders": {
-     "VideoDecoder": {
-      "made": 1,
-      "outputs": 638,
-      "errors": []
-     },
-     "AudioDecoder": {
-      "made": 1,
-      "outputs": 1749,
-      "errors": []
-     },
-     "VideoEncoder": {
-      "made": 9,
-      "outputs": 1048,
-      "errors": [
-       "EncodingError: The given encoding is not supported.",
-       "EncodingError: The given encoding is not supported.",
-       "EncodingError: The given encoding is not supported."
-      ],
-      "configs": [
-       "avc1.640028 640x480 realtime constant prefer-hardware",
-       "avc1.640028 640x480 quality constant prefer-hardware",
-       "avc1.42E01E 640x480 realtime constant prefer-hardware",
-       "avc1.42E01E 640x480 quality constant prefer-hardware",
-       "avc1.4D401F 640x480 realtime constant prefer-hardware",
-       "avc1.4D401F 640x480 quality constant prefer-hardware",
-       "avc1.42E01E 320x240 quality quantizer prefer-hardware"
-      ]
-     }
-    },
-    "streams": {
-     "Announce": 1,
-     "Track": 4,
-     "Subscribe": 4
-    },
-    "transports": [
-     {
-      "origin": "https://media-relay.worldtree.network",
-      "state": "ready",
-      "closed": null
-     }
-    ],
-    "csp": [
-     {
-      "directive": "style-src-elem",
-      "blocked": "inline"
-     }
-    ]
-   },
-   "guest": {
-    "state": "connected",
-    "status": "In the call.",
-    "video": {
-     "code": "video_live",
-     "codec": "avc1.640028",
-     "text": "Camera live (H.264)."
-    },
-    "microphone": "audio_live",
-    "audioReceive": "audio_receive_ok",
-    "peers": [
-     {
-      "codec": "avc1.42E01E",
-      "frames": 1036,
-      "paints": 107,
-      "visible": "true",
-      "rendition": "video",
-      "trackState": "catalog.json:reading video:reading audio:reading"
-     }
-    ],
-    "peerStates": [
-     "ready"
-    ],
-    "peerVideo": [
-     "peer_video_playing"
-    ],
-    "peerTracks": [
-     ""
-    ],
-    "tiles": [
-     {
-      "video": "peer_video_playing",
-      "captionHasText": false
-     }
-    ],
-    "canvas": [
-     {
-      "width": 640,
-      "height": 480,
-      "delta": 78.25
-     }
-    ],
-    "audio": [
-     {
-      "context": "running",
-      "currentTime": 34.1,
+      "currentTime": 33.6,
       "windows": 50,
       "frozenWindows": 0,
       "loudWindows": 50,
@@ -1357,17 +1399,17 @@
     "decoders": {
      "VideoDecoder": {
       "made": 1,
-      "outputs": 1031,
+      "outputs": 1022,
       "errors": []
      },
      "AudioDecoder": {
       "made": 1,
-      "outputs": 1724,
+      "outputs": 1699,
       "errors": []
      },
      "VideoEncoder": {
       "made": 4,
-      "outputs": 643,
+      "outputs": 633,
       "errors": [],
       "configs": [
        "avc1.640028 640x480 realtime constant prefer-hardware",
@@ -1394,417 +1436,409 @@
  ],
  "log": [
   {
-   "at": 3607,
-   "last": 3607,
+   "at": 3799,
+   "last": 3799,
    "count": 1,
    "who": "owner",
    "type": "console.debug",
-   "text": "https://media-relay.worldtree.network:# connected via WebTransport @ app-CCbI_E1d.js"
+   "text": "https://media-relay.worldtree.network:# WebTransport not open after #; dialing a second @ app-LEPtnhlG.js"
   },
   {
-   "at": 3608,
-   "last": 3608,
+   "at": 3897,
+   "last": 3897,
    "count": 1,
    "who": "owner",
    "type": "console.debug",
-   "text": "https://media-relay.worldtree.network:# negotiated ALPN: moq-lite-06 @ app-CCbI_E1d.js"
+   "text": "https://media-relay.worldtree.network:# connected via WebTransport @ app-LEPtnhlG.js"
   },
   {
-   "at": 3608,
-   "last": 3608,
+   "at": 3898,
+   "last": 3898,
    "count": 1,
    "who": "owner",
    "type": "console.debug",
-   "text": "announced: prefix= @ app-CCbI_E1d.js"
+   "text": "https://media-relay.worldtree.network:# negotiated ALPN: moq-lite-06 @ app-LEPtnhlG.js"
   },
   {
-   "at": 3610,
-   "last": 3610,
+   "at": 3899,
+   "last": 3899,
+   "count": 1,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "announced: prefix= @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 3900,
+   "last": 3900,
    "count": 1,
    "who": "owner",
    "type": "console.warning",
-   "text": "You should append .hang to broadcast name \"local\" to make the catalog format explicit. @ app-CCbI_E1d.js"
+   "text": "You should append .hang to broadcast name \"local\" to make the catalog format explicit. @ app-LEPtnhlG.js"
   },
   {
-   "at": 3704,
-   "last": 3704,
+   "at": 4441,
+   "last": 4441,
    "count": 1,
    "who": "owner",
    "type": "console.debug",
-   "text": "announce: prefix= @ app-CCbI_E1d.js"
+   "text": "announce: prefix= @ app-LEPtnhlG.js"
   },
   {
-   "at": 3704,
-   "last": 3704,
+   "at": 4442,
+   "last": 4442,
    "count": 1,
    "who": "owner",
    "type": "console.debug",
-   "text": "announce: broadcast=… active=true instance=… @ app-CCbI_E1d.js"
+   "text": "announce: broadcast=… active=true instance=… @ app-LEPtnhlG.js"
   },
   {
-   "at": 4212,
-   "last": 59478,
+   "at": 4445,
+   "last": 59037,
    "count": 2,
    "who": "owner",
    "type": "console.warning",
-   "text": "Using MediaStreamTrackProcessor polyfill; performance might suffer. @ app-CCbI_E1d.js"
+   "text": "Using MediaStreamTrackProcessor polyfill; performance might suffer. @ app-LEPtnhlG.js"
   },
   {
-   "at": 4399,
-   "last": 49436,
+   "at": 4642,
+   "last": 48395,
    "count": 2,
    "who": "owner",
    "type": "console.debug",
-   "text": "encoding audio {codec: opus, sampleRate: #, numberOfChannels: #, bitrate: #, opus: Object} @ app-CCbI_E1d.js"
+   "text": "encoding audio {codec: opus, sampleRate: #, numberOfChannels: #, bitrate: #, opus: Object} @ app-LEPtnhlG.js"
   },
   {
-   "at": 4812,
-   "last": 5591,
+   "at": 5049,
+   "last": 6170,
    "count": 2,
    "who": "guest",
    "type": "console.error",
    "text": "Failed to load resource: the server responded with a status of 404 (Not Found) @ /favicon.ico"
   },
   {
-   "at": 4902,
-   "last": 60082,
+   "at": 5145,
+   "last": 59638,
    "count": 2,
    "who": "owner",
    "type": "console.warning",
-   "text": "call: H.# encoder candidate refused, buffers (avc1.# prefer-hardware 640x480: realtime=error quality=delayed) @ app-CCbI_E1d.js"
+   "text": "call: H.# encoder candidate refused, buffers (avc1.# prefer-hardware 640x480: realtime=error quality=delayed) @ app-LEPtnhlG.js"
   },
   {
-   "at": 5199,
-   "last": 5199,
-   "count": 1,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "https://media-relay.worldtree.network:# connected via WebTransport @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5199,
-   "last": 5199,
-   "count": 1,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "https://media-relay.worldtree.network:# negotiated ALPN: moq-lite-06 @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5203,
-   "last": 5203,
-   "count": 1,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "announced: prefix= @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5206,
-   "last": 5206,
-   "count": 1,
-   "who": "guest",
-   "type": "console.warning",
-   "text": "You should append .hang to broadcast name \"local\" to make the catalog format explicit. @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5272,
-   "last": 5272,
-   "count": 1,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "announce: prefix= @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5272,
-   "last": 5272,
-   "count": 1,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "announce: broadcast=… active=true instance=… @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5272,
-   "last": 5272,
-   "count": 1,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "announced: broadcast=… active=true instance=… @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5272,
-   "last": 5397,
-   "count": 4,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "subscribe start: id=# broadcast=… track=… @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5306,
-   "last": 5306,
-   "count": 1,
-   "who": "owner",
-   "type": "console.debug",
-   "text": "announced: broadcast=… active=true instance=… @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5314,
-   "last": 5441,
-   "count": 4,
-   "who": "owner",
-   "type": "console.debug",
-   "text": "track info: broadcast=… track=… @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5315,
-   "last": 62965,
-   "count": 5,
-   "who": "owner",
-   "type": "console.debug",
-   "text": "subscribe start: id=# broadcast=… track=… @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5352,
-   "last": 5501,
-   "count": 4,
-   "who": "owner",
-   "type": "console.debug",
-   "text": "publish ok: broadcast=… track=… @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5353,
-   "last": 5482,
-   "count": 4,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "subscribe ok: id=# broadcast=… track=… @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5356,
-   "last": 5666,
-   "count": 4,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "track info: broadcast=… track=… @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5357,
-   "last": 5706,
-   "count": 4,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "publish ok: broadcast=… track=… @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5395,
-   "last": 5706,
-   "count": 4,
-   "who": "owner",
-   "type": "console.debug",
-   "text": "subscribe ok: id=# broadcast=… track=… @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5409,
-   "last": 60587,
+   "at": 5649,
+   "last": 60144,
    "count": 2,
    "who": "owner",
    "type": "console.warning",
-   "text": "call: H.# encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed) @ app-CCbI_E1d.js"
+   "text": "call: H.# encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed) @ app-LEPtnhlG.js"
   },
   {
-   "at": 5409,
-   "last": 60587,
+   "at": 5649,
+   "last": 60144,
    "count": 2,
    "who": "owner",
    "type": "console.warning",
-   "text": "call: H.# realtime encoding gave no output here; sending video in quality latency mode (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt) @ app-CCbI_E1d.js"
+   "text": "call: H.# realtime encoding gave no output here; sending video in quality latency mode (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt) @ app-LEPtnhlG.js"
   },
   {
-   "at": 5543,
-   "last": 5543,
+   "at": 5672,
+   "last": 5672,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "https://media-relay.worldtree.network:# connected via WebTransport @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5672,
+   "last": 5672,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "https://media-relay.worldtree.network:# negotiated ALPN: moq-lite-06 @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5675,
+   "last": 5675,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announced: prefix= @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5678,
+   "last": 5678,
+   "count": 1,
+   "who": "guest",
+   "type": "console.warning",
+   "text": "You should append .hang to broadcast name \"local\" to make the catalog format explicit. @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5851,
+   "last": 5851,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announce: prefix= @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5852,
+   "last": 5852,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announce: broadcast=… active=true instance=… @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5852,
+   "last": 5852,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announced: broadcast=… active=true instance=… @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5866,
+   "last": 5959,
+   "count": 4,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "subscribe start: id=# broadcast=… track=… @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5895,
+   "last": 5895,
    "count": 1,
    "who": "owner",
    "type": "console.debug",
-   "text": "received catalog hang mirror/… {sync: Object} @ app-CCbI_E1d.js"
+   "text": "announced: broadcast=… active=true instance=… @ app-LEPtnhlG.js"
   },
   {
-   "at": 5556,
-   "last": 59071,
+   "at": 5898,
+   "last": 6061,
+   "count": 4,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "subscribe start: id=# broadcast=… track=… @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5910,
+   "last": 6001,
+   "count": 4,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "track info: broadcast=… track=… @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5911,
+   "last": 6055,
+   "count": 4,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "publish ok: broadcast=… track=… @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5943,
+   "last": 6121,
+   "count": 4,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "track info: broadcast=… track=… @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5944,
+   "last": 6162,
+   "count": 4,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "publish ok: broadcast=… track=… @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5951,
+   "last": 6045,
+   "count": 4,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "subscribe ok: id=# broadcast=… track=… @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 5980,
+   "last": 6162,
+   "count": 4,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "subscribe ok: id=# broadcast=… track=… @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 6017,
+   "last": 57563,
    "count": 2,
    "who": "guest",
    "type": "console.debug",
-   "text": "received catalog hang mirror/… {audio: Object, sync: Object} @ app-CCbI_E1d.js"
+   "text": "encoding audio {codec: opus, sampleRate: #, numberOfChannels: #, bitrate: #, opus: Object} @ app-LEPtnhlG.js"
   },
   {
-   "at": 5570,
-   "last": 62465,
-   "count": 9,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "received catalog hang mirror/… {video: Object, audio: Object, sync: Object} @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5598,
-   "last": 57778,
-   "count": 2,
-   "who": "guest",
-   "type": "console.debug",
-   "text": "encoding audio {codec: opus, sampleRate: #, numberOfChannels: #, bitrate: #, opus: Object} @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5604,
-   "last": 62888,
-   "count": 1118,
-   "who": "guest",
-   "type": "console.warning",
-   "text": "skipping covered group: # -> # @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 5642,
-   "last": 61419,
+   "at": 6072,
+   "last": 61017,
    "count": 2,
    "who": "owner",
    "type": "console.debug",
-   "text": "received catalog hang mirror/… {audio: Object, sync: Object} @ app-CCbI_E1d.js"
+   "text": "received catalog hang mirror/… {audio: Object, sync: Object} @ app-LEPtnhlG.js"
   },
   {
-   "at": 5883,
-   "last": 61123,
-   "count": 18,
+   "at": 6139,
+   "last": 62574,
+   "count": 10,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "received catalog hang mirror/… {video: Object, audio: Object, sync: Object} @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 6250,
+   "last": 62619,
+   "count": 1105,
+   "who": "guest",
+   "type": "console.warning",
+   "text": "skipping covered group: # -> # @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 6303,
+   "last": 61999,
+   "count": 19,
    "who": "owner",
    "type": "console.debug",
    "text": "audio underflow: # @ render-worklet.js"
   },
   {
-   "at": 6764,
-   "last": 57526,
-   "count": 42,
-   "who": "guest",
+   "at": 6330,
+   "last": 6330,
+   "count": 1,
+   "who": "owner",
    "type": "console.warning",
-   "text": "skipping missing groups: track=… # -> # @ app-CCbI_E1d.js"
+   "text": "skipping covered group: # -> # @ app-LEPtnhlG.js"
   },
   {
-   "at": 8391,
-   "last": 62267,
+   "at": 7948,
+   "last": 62256,
+   "count": 40,
+   "who": "guest",
+   "type": "console.warning",
+   "text": "skipping missing groups: track=… # -> # @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 8817,
+   "last": 61906,
    "count": 3,
    "who": "owner",
    "type": "console.debug",
-   "text": "received catalog hang mirror/… {video: Object, audio: Object, sync: Object} @ app-CCbI_E1d.js"
+   "text": "received catalog hang mirror/… {video: Object, audio: Object, sync: Object} @ app-LEPtnhlG.js"
   },
   {
-   "at": 14655,
-   "last": 61035,
-   "count": 15,
+   "at": 18684,
+   "last": 61991,
+   "count": 12,
    "who": "owner",
    "type": "console.warning",
-   "text": "skipping missing groups: track=… # -> # @ app-CCbI_E1d.js"
+   "text": "skipping missing groups: track=… # -> # @ app-LEPtnhlG.js"
   },
   {
-   "at": 24574,
-   "last": 24574,
+   "at": 24500,
+   "last": 24500,
    "count": 1,
    "who": "owner",
    "type": "pageerror",
    "text": "Content-Security-Policy: The page’s settings blocked an inline style (style-src-elem) from being applied because it violates the following directive: “style-src 'self'”. Consider using a hash ('sha256-YjaKGiklmzC6wjXA513HAMmzus8VE61XCOT+SmwNZWA=', requires 'unsafe-hashes' for style attributes) or a nonce.\nundefined"
   },
   {
-   "at": 35508,
-   "last": 35631,
-   "count": 28,
+   "at": 36080,
+   "last": 36129,
+   "count": 8,
    "who": "owner",
    "type": "console.warning",
-   "text": "fetch error: broadcast=… track=… group=# error=not found: group # @ app-CCbI_E1d.js"
+   "text": "fetch error: broadcast=… track=… group=# error=not found: group # @ app-LEPtnhlG.js"
   },
   {
-   "at": 40376,
-   "last": 40376,
+   "at": 40316,
+   "last": 40316,
    "count": 1,
    "who": "guest",
    "type": "console.debug",
-   "text": "received catalog hang mirror/… {video: Object, sync: Object} @ app-CCbI_E1d.js"
+   "text": "received catalog hang mirror/… {video: Object, sync: Object} @ app-LEPtnhlG.js"
   },
   {
-   "at": 49704,
-   "last": 49704,
+   "at": 49464,
+   "last": 49464,
    "count": 1,
    "who": "owner",
    "type": "console.debug",
-   "text": "received catalog hang mirror/… {video: Object, sync: Object} @ app-CCbI_E1d.js"
+   "text": "received catalog hang mirror/… {video: Object, sync: Object} @ app-LEPtnhlG.js"
   },
   {
-   "at": 62913,
-   "last": 62913,
+   "at": 58620,
+   "last": 58620,
    "count": 1,
    "who": "guest",
    "type": "console.debug",
-   "text": "announce: broadcast=… active=false @ app-CCbI_E1d.js"
+   "text": "received catalog hang mirror/… {audio: Object, sync: Object} @ app-LEPtnhlG.js"
   },
   {
-   "at": 62913,
-   "last": 62913,
+   "at": 62676,
+   "last": 62676,
+   "count": 1,
+   "who": "guest",
+   "type": "console.debug",
+   "text": "announce: broadcast=… active=false @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 62676,
+   "last": 62676,
    "count": 4,
    "who": "guest",
    "type": "console.warning",
-   "text": "publish error: broadcast=… track=… error=publisher generation retired @ app-CCbI_E1d.js"
+   "text": "publish error: broadcast=… track=… error=publisher generation retired @ app-LEPtnhlG.js"
   },
   {
-   "at": 62914,
-   "last": 62915,
+   "at": 62677,
+   "last": 62678,
    "count": 4,
    "who": "guest",
    "type": "console.debug",
-   "text": "subscribe close: id=# broadcast=… track=… @ app-CCbI_E1d.js"
+   "text": "subscribe close: id=# broadcast=… track=… @ app-LEPtnhlG.js"
   },
   {
-   "at": 62955,
-   "last": 62955,
+   "at": 62733,
+   "last": 62733,
    "count": 1,
    "who": "owner",
-   "type": "console.warning",
-   "text": "subscribe error: id=# broadcast=… track=… error=remote error: # @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 62958,
-   "last": 62958,
-   "count": 3,
-   "who": "owner",
    "type": "console.debug",
-   "text": "subscribe close: id=# broadcast=… track=… @ app-CCbI_E1d.js"
+   "text": "announce: broadcast=… active=false @ app-LEPtnhlG.js"
   },
   {
-   "at": 62962,
-   "last": 62962,
+   "at": 62733,
+   "last": 62734,
    "count": 4,
    "who": "owner",
    "type": "console.warning",
-   "text": "publish error: broadcast=… track=… error=remote error: # @ app-CCbI_E1d.js"
+   "text": "publish error: broadcast=… track=… error=publisher generation retired @ app-LEPtnhlG.js"
   },
   {
-   "at": 62976,
-   "last": 62976,
+   "at": 62734,
+   "last": 62734,
+   "count": 4,
+   "who": "owner",
+   "type": "console.debug",
+   "text": "subscribe close: id=# broadcast=… track=… @ app-LEPtnhlG.js"
+  },
+  {
+   "at": 62789,
+   "last": 62789,
    "count": 1,
    "who": "guest",
    "type": "console.debug",
-   "text": "datagram receive stopped: The session is closed. @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 62979,
-   "last": 62979,
-   "count": 1,
-   "who": "owner",
-   "type": "console.debug",
-   "text": "announce: broadcast=… active=false @ app-CCbI_E1d.js"
-  },
-  {
-   "at": 62979,
-   "last": 62979,
-   "count": 1,
-   "who": "owner",
-   "type": "console.warning",
-   "text": "subscribe error: id=# broadcast=… track=… error=subscribe abandoned before it was accepted @ app-CCbI_E1d.js"
+   "text": "datagram receive stopped: The session is closed. @ app-LEPtnhlG.js"
   }
  ],
  "braveForwarder": null,
  "assets": [
-  "/call/assets/63c95b6be2b68000d0e7/index.js"
+  "/call/assets/7649413b154075b2e02a/index.js"
  ],
  "muteTraces": {
   "owner muted, heard by guest": [
@@ -1813,90 +1847,81 @@
     "loud": 1,
     "frozen": 0,
     "context": "running",
-    "rms": 0.0708,
+    "rms": 0.0705,
     "hz": "1002",
-    "decoded": 1727
+    "decoded": 1703
    },
    {
     "ms": 1008,
-    "loud": 1,
-    "frozen": 9,
-    "context": "suspended",
-    "rms": 0.0708,
-    "hz": "1002",
-    "decoded": 1728
-   },
-   {
-    "ms": 2013,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 1728
+    "decoded": 1704
    },
    {
-    "ms": 3017,
+    "ms": 2014,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 1728
+    "decoded": 1704
    },
    {
-    "ms": 4023,
+    "ms": 3020,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 1728
+    "decoded": 1704
    },
    {
-    "ms": 5028,
+    "ms": 4026,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 1728
+    "decoded": 1704
    },
    {
-    "ms": 6031,
+    "ms": 5031,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 1728
+    "decoded": 1704
    },
    {
-    "ms": 7037,
+    "ms": 6039,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 1728
+    "decoded": 1704
    },
    {
-    "ms": 8043,
+    "ms": 7045,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 1728
+    "decoded": 1704
    },
    {
-    "ms": 9048,
+    "ms": 8053,
     "loud": 0,
-    "frozen": 11,
+    "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 1728
+    "decoded": 1704
    }
   ],
   "guest muted, heard by owner": [
@@ -1905,81 +1930,81 @@
     "loud": 47,
     "frozen": 0,
     "context": "running",
-    "rms": 0.169,
-    "hz": "59",
-    "decoded": 2224
+    "rms": 0.1679,
+    "hz": "64",
+    "decoded": 2118
    },
    {
-    "ms": 1008,
-    "loud": 0,
-    "frozen": 8,
-    "context": "suspended",
-    "rms": 0.0007,
-    "hz": "59",
-    "decoded": 2226
-   },
-   {
-    "ms": 2016,
+    "ms": 1621,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 2226
+    "decoded": 2118
    },
    {
-    "ms": 3023,
+    "ms": 2627,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 2226
+    "decoded": 2118
    },
    {
-    "ms": 4030,
+    "ms": 3632,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 2226
+    "decoded": 2118
    },
    {
-    "ms": 5036,
+    "ms": 4639,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 2226
+    "decoded": 2118
    },
    {
-    "ms": 6042,
+    "ms": 5646,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 2226
+    "decoded": 2118
    },
    {
-    "ms": 7049,
+    "ms": 6650,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 2226
+    "decoded": 2118
    },
    {
-    "ms": 8055,
+    "ms": 7655,
     "loud": 0,
     "frozen": 10,
     "context": "suspended",
     "rms": 0,
     "hz": "0",
-    "decoded": 2226
+    "decoded": 2118
+   },
+   {
+    "ms": 8660,
+    "loud": 0,
+    "frozen": 10,
+    "context": "suspended",
+    "rms": 0,
+    "hz": "0",
+    "decoded": 2118
    }
   ]
  },
@@ -1997,8 +2022,8 @@
    "peers": [
     {
      "codec": "avc1.640028",
-     "frames": 1071,
-     "paints": 141,
+     "frames": 1051,
+     "paints": 158,
      "visible": "true",
      "rendition": "video",
      "trackState": "catalog.json:reading video:reading audio:reading"
@@ -2023,34 +2048,34 @@
     {
      "width": 640,
      "height": 480,
-     "delta": 3.91
+     "delta": 1.53
     }
    ],
    "audio": [
     {
      "context": "running",
-     "currentTime": 48,
+     "currentTime": 47,
      "windows": 41,
      "frozenWindows": 5,
-     "loudWindows": 21,
-     "maxRms": 0.1697,
+     "loudWindows": 23,
+     "maxRms": 0.1689,
      "peakHz": 398
     }
    ],
    "decoders": {
     "VideoDecoder": {
      "made": 2,
-     "outputs": 1072,
+     "outputs": 1056,
      "errors": []
     },
     "AudioDecoder": {
      "made": 2,
-     "outputs": 2485,
+     "outputs": 2374,
      "errors": []
     },
     "VideoEncoder": {
      "made": 18,
-     "outputs": 1678,
+     "outputs": 1647,
      "errors": [
       "EncodingError: The given encoding is not supported.",
       "EncodingError: The given encoding is not supported.",
@@ -2080,6 +2105,13 @@
      "origin": "https://media-relay.worldtree.network",
      "state": "ready",
      "closed": null
+    },
+    {
+     "origin": "https://media-relay.worldtree.network",
+     "state": "failed: WebTransportError",
+     "closed": {
+      "error": "WebTransportError"
+     }
     }
    ],
    "csp": [
@@ -2102,7 +2134,7 @@
    "peers": [
     {
      "codec": "avc1.42E01E",
-     "frames": 1649,
+     "frames": 1609,
      "paints": 167,
      "visible": "true",
      "rendition": "video",
@@ -2128,34 +2160,34 @@
     {
      "width": 640,
      "height": 480,
-     "delta": 178.91
+     "delta": 165.43
     }
    ],
    "audio": [
     {
      "context": "running",
      "currentTime": 46.7,
-     "windows": 132,
-     "frozenWindows": 8,
-     "loudWindows": 118,
-     "maxRms": 0.0711,
+     "windows": 138,
+     "frozenWindows": 7,
+     "loudWindows": 106,
+     "maxRms": 0.0709,
      "peakHz": 1002
     }
    ],
    "decoders": {
     "VideoDecoder": {
      "made": 2,
-     "outputs": 1639,
+     "outputs": 1597,
      "errors": []
     },
     "AudioDecoder": {
      "made": 2,
-     "outputs": 2350,
+     "outputs": 2334,
      "errors": []
     },
     "VideoEncoder": {
      "made": 8,
-     "outputs": 1081,
+     "outputs": 1068,
      "errors": [],
      "configs": [
       "avc1.640028 640x480 realtime constant prefer-hardware",
@@ -2179,5 +2211,5 @@
    "csp": []
   }
  },
- "endedAt": "2026-12-27T03:04:56.646Z"
+ "endedAt": "2026-12-27T03:25:40.225Z"
 }

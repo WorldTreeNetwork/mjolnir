@@ -246,8 +246,8 @@ build of the page (`d083838f8ada269806dc`) and the production relay:
 
 The review
 ([`reviews/2026-12-27-firefox-video-and-states-review.md`](reviews/2026-12-27-firefox-video-and-states-review.md))
-sent the change back with eight findings. Commits: `c00bf78a` (gate: 2, 3, 6, 8), `4710694b` (view:
-1, 5, 7), `765ab0a6` (Reconnect: 4), `a30b23b8` (browser checks). Evidence:
+sent the change back with eight findings. Commits on `main`: `5eaba6c4` (gate: 2, 3, 6, 8), `7fc6c751`
+(view: 1, 5, 7), `8dfc3176` (Reconnect: 4), `c8703fa8` (browser checks). Evidence:
 [`logs/prod-call/2026-12-27-repair.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-repair.md).
 
 ### 8.1 Each finding and its change
@@ -275,24 +275,25 @@ two checks are equivalent there.
 `browser/prod-call/gate-compare.mjs` asks the browser and the gate the same 28 questions and compares
 answers and returned configurations. Brave 159: **no difference** in any answer or configuration; the
 live encoder is configured `realtime` exactly as without the gate. What differs is cost only: one
-throwaway encoder per question Hang asks, 11 in that run, 2.9 s in all, of which 2.7 s was the first
-hardware encoder starting cold. Firefox 161: 8 differences, all High and Main going from supported to
+throwaway encoder per configuration Hang asks about, 11 in that run, 2.9 s in all, of which 2.7 s was
+the first hardware encoder starting cold. Firefox 161: 8 differences, all High and Main going from supported to
 refused, which is the change's purpose; Baseline is configured in quality mode.
 
 ### 8.3 In real browsers
 
 Firefox 161.0.1 and Brave 159.0.8154.113, headless, synthetic media, local build
-`63c95b6be2b68000d0e7`, production relay, tokens from `mj relay token`.
+`7649413b154075b2e02a` (the repair rebased onto `6b610036`), production relay, tokens from
+`mj relay token`. Each check was also run before the rebase, with the same result.
 
 - **Withheld `SUBSCRIBE_START`** (`browser/prod-call/trouble.mjs start`), both browsers as viewer.
   The viewer's browser holds back the relay's reply on the video SUBSCRIBE stream only. For the
   10-second start wait the line says "Waiting for this person's video…" and no trouble. Then one
   console line `track_failed track=video reason=Refused:start next=resubscribe` and "Reconnecting
   this person's video…". The replacement is held 12 s more: the line stays, nothing is called
-  playing, nothing is painted. On release the line clears after 0.8 to 0.9 s, at the second or third
+  playing, nothing is painted. On release the line clears after 0.3 to 0.6 s, at the second or third
   painted sample and not before; the driver also sees the canvas pixels change.
 - **Decoder that hands no picture on** (`trouble.mjs nodecode`), both browsers as viewer: the old
-  counter grows by about 430 (Brave) and 290 (Firefox) frames in 15 s, nothing is painted, and the
+  counter grows by about 440 (Brave) and 290 (Firefox) frames in 15 s, nothing is painted, and the
   page says "Waiting for this person's video…" throughout, never "Video playing.".
 - **Failed first join** (`browser/prod-call/first-join.mjs`), both browsers: the first WebTransport
   session is refused; the page says "No connection to the relay. Check your network, then press

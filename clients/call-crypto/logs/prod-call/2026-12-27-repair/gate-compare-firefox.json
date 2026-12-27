@@ -53,47 +53,47 @@
    ]
   }
  ],
- "gateTotalMs": 4412,
+ "gateTotalMs": 4426,
  "throwawayEncoders": 26,
  "perQuestion": [
   {
    "question": "hang avc1.640028 prefer-hardware 640x480",
-   "ms": 635,
+   "ms": 636,
    "throwawayEncoders": 4
   },
   {
    "question": "hang avc1.4D401F prefer-hardware 640x480",
-   "ms": 505,
+   "ms": 512,
    "throwawayEncoders": 2
   },
   {
    "question": "hang avc1.640028 prefer-software 640x480",
-   "ms": 539,
+   "ms": 541,
    "throwawayEncoders": 4
   },
   {
    "question": "hang avc1.4D401F prefer-software 640x480",
-   "ms": 513,
+   "ms": 507,
    "throwawayEncoders": 2
   },
   {
    "question": "hang avc1.640028 prefer-hardware 1280x720",
-   "ms": 579,
+   "ms": 583,
    "throwawayEncoders": 4
   },
   {
    "question": "hang avc1.4D401F prefer-hardware 1280x720",
-   "ms": 510,
+   "ms": 512,
    "throwawayEncoders": 2
   },
   {
    "question": "hang avc1.640028 prefer-software 1280x720",
-   "ms": 580,
+   "ms": 579,
    "throwawayEncoders": 4
   },
   {
    "question": "hang avc1.4D401F prefer-software 1280x720",
-   "ms": 516,
+   "ms": 520,
    "throwawayEncoders": 2
   },
   {
