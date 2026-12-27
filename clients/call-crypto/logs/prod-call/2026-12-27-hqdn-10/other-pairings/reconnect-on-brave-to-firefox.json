@@ -1,0 +1,2919 @@
+{
+ "startedAt": "2026-12-27T08:57:00.165Z",
+ "page": "http://localhost:18130/call",
+ "owner": "brave",
+ "guest": "firefox",
+ "offSeconds": 8,
+ "onSeconds": 30,
+ "people": {
+  "owner": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  },
+  "guest": {
+   "engine": "firefox",
+   "version": "161.0.1"
+  }
+ },
+ "steps": [
+  {
+   "at": 8437,
+   "name": "guest: sees and hears the owner before anything is switched off",
+   "detail": {
+    "videoFrames": 23,
+    "paints": 3,
+    "videoDecoded": 24,
+    "audioDecoded": 144,
+    "loud": 4,
+    "says": "peer_video_playing",
+    "states": "ready",
+    "tracks": "",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 154,
+      "bidiOut": 9,
+      "uniIn": 231,
+      "bidiIn": 9,
+      "lastUniOut": 4868,
+      "lastUniIn": 4873,
+      "lastBidiIn": 2031
+     }
+    ]
+   }
+  },
+  {
+   "at": 11080,
+   "name": "owner: both switched off in the call",
+   "detail": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 242,
+      "bidiOut": 9,
+      "uniIn": 289,
+      "bidiIn": 9,
+      "lastUniOut": 9879,
+      "lastUniIn": 10486,
+      "lastBidiIn": 5057
+     }
+    ]
+   }
+  },
+  {
+   "at": 11294,
+   "name": "owner: reconnected",
+   "detail": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 242,
+      "bidiOut": 9,
+      "uniIn": 300,
+      "bidiIn": 9,
+      "lastUniOut": 9879,
+      "lastUniIn": 10707,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 1,
+      "bidiOut": 1,
+      "uniIn": 1,
+      "bidiIn": 1,
+      "lastUniOut": 10616,
+      "lastUniIn": 10662,
+      "lastBidiIn": 10663
+     }
+    ]
+   }
+  },
+  {
+   "at": 11300,
+   "name": "guest: as the owner reconnected",
+   "detail": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 302,
+      "bidiOut": 9,
+      "uniIn": 242,
+      "bidiIn": 9,
+      "lastUniOut": 7729,
+      "lastUniIn": 6944,
+      "lastBidiIn": 2031
+     }
+    ]
+   }
+  },
+  {
+   "at": 19651,
+   "name": "8 s off after Reconnect",
+   "detail": {
+    "guest": {
+     "videoFrames": 26,
+     "paints": 4,
+     "videoDecoded": 26,
+     "audioDecoded": 149,
+     "loud": 0,
+     "says": "peer_video_off",
+     "states": "ready",
+     "tracks": "stream:peer_track_reconnecting",
+     "trackState": "catalog.json:reading video:reading audio:reading",
+     "streams": {
+      "Announce": 1,
+      "Track": 8,
+      "Subscribe": 8
+     },
+     "sessions": [
+      {
+       "made": 387,
+       "ready": 528,
+       "closed": null,
+       "closeCalled": null,
+       "uniOut": 649,
+       "bidiOut": 17,
+       "uniIn": 373,
+       "bidiIn": 13,
+       "lastUniOut": 16047,
+       "lastUniIn": 15960,
+       "lastBidiIn": 8968
+      }
+     ]
+    },
+    "ownerSessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 244,
+      "bidiOut": 9,
+      "uniIn": 311,
+      "bidiIn": 9,
+      "lastUniOut": 18893,
+      "lastUniIn": 19062,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 21778,
+   "name": "switched on again: the guest",
+   "detail": {
+    "arrived": true,
+    "firstPaintMs": 1021,
+    "firstAudioFrameMs": 502,
+    "firstLoudMs": 502,
+    "paints": 4,
+    "videoFrames": 31,
+    "audioDecoded": 92,
+    "loudWindows": 10,
+    "says": "peer_video_playing",
+    "states": "ready",
+    "tracks": "",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 763,
+      "bidiOut": 17,
+      "uniIn": 471,
+      "bidiIn": 13,
+      "lastUniOut": 18201,
+      "lastUniIn": 18207,
+      "lastBidiIn": 8968
+     }
+    ]
+   }
+  },
+  {
+   "at": 21779,
+   "name": "switched on again: the owner",
+   "detail": {
+    "state": "connected",
+    "camera": {
+     "pressed": "true",
+     "code": "video_live",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 2,
+     "audio": 2,
+     "screen": 0
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    },
+    "encoders": {
+     "video": 71
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 344,
+      "bidiOut": 9,
+      "uniIn": 422,
+      "bidiIn": 9,
+      "lastUniOut": 21183,
+      "lastUniIn": 21181,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 21779,
+   "name": "where",
+   "detail": {
+    "ownerSessions": 2,
+    "ownerOldSessionClosedAfterMs": -1,
+    "relaySubscribedOnOwnersNewSession": 9,
+    "ownerSentGroupsOnNewSessionSinceOn": 100,
+    "guestReceivedGroupsSinceOn": 98,
+    "guestSubscriptionsOpenedSinceOn": 0
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 6114,
+   "who": "guest",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.640028 prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 6627,
+   "who": "guest",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 6627,
+   "who": "guest",
+   "text": "call: H.264 encoder candidate accepted in quality latency mode; realtime gave no output (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
+   "count": 1
+  },
+  {
+   "at": 12211,
+   "who": "owner",
+   "text": "pageerror: TimeoutError: session close timed out",
+   "count": 1
+  },
+  {
+   "at": 12254,
+   "who": "guest",
+   "text": "call: remote [HOST] track_failed track=catalog.json reason=other next=resubscribe",
+   "count": 1
+  }
+ ],
+ "lines": [
+  {
+   "at": 188,
+   "who": "owner",
+   "type": "debug",
+   "text": "https://media-relay.worldtree.network:# connected via WebTransport",
+   "count": 2,
+   "last": 7943
+  },
+  {
+   "at": 188,
+   "who": "owner",
+   "type": "debug",
+   "text": "https://media-relay.worldtree.network:# negotiated ALPN: moq-lite-06",
+   "count": 2,
+   "last": 7943
+  },
+  {
+   "at": 191,
+   "who": "owner",
+   "type": "debug",
+   "text": "announced: prefix=",
+   "count": 2,
+   "last": 7943
+  },
+  {
+   "at": 191,
+   "who": "owner",
+   "type": "warning",
+   "text": "You should append .hang to broadcast name \"local\" to make the catalog format explicit.",
+   "count": 1
+  },
+  {
+   "at": 258,
+   "who": "owner",
+   "type": "debug",
+   "text": "announce: prefix=",
+   "count": 2,
+   "last": 7991
+  },
+  {
+   "at": 258,
+   "who": "owner",
+   "type": "debug",
+   "text": "announce: broadcast=[HOST]/VKLV…/01a2… active=true instance=01a2…",
+   "count": 2,
+   "last": 7991
+  },
+  {
+   "at": 696,
+   "who": "owner",
+   "type": "debug",
+   "text": "encoding audio {codec: opus, sampleRate: #, numberOfChannels: #, bitrate: #, opus: Object}",
+   "count": 2,
+   "last": 16612
+  },
+  {
+   "at": 841,
+   "who": "guest",
+   "type": "debug",
+   "text": "https://media-relay.worldtree.network:# connected via WebTransport",
+   "count": 1
+  },
+  {
+   "at": 842,
+   "who": "guest",
+   "type": "debug",
+   "text": "https://media-relay.worldtree.network:# negotiated ALPN: moq-lite-06",
+   "count": 1
+  },
+  {
+   "at": 842,
+   "who": "guest",
+   "type": "debug",
+   "text": "announced: prefix=",
+   "count": 1
+  },
+  {
+   "at": 844,
+   "who": "guest",
+   "type": "warning",
+   "text": "You should append .hang to broadcast name \"local\" to make the catalog format explicit.",
+   "count": 1
+  },
+  {
+   "at": 1052,
+   "who": "guest",
+   "type": "debug",
+   "text": "announced: broadcast=[HOST]/VKLV…/01a2… active=true instance=92ff…",
+   "count": 1
+  },
+  {
+   "at": 1053,
+   "who": "guest",
+   "type": "debug",
+   "text": "announce: prefix=",
+   "count": 1
+  },
+  {
+   "at": 1053,
+   "who": "guest",
+   "type": "debug",
+   "text": "announce: broadcast=[GUEST]/BGoG…/01a2… active=true instance=01a2…",
+   "count": 1
+  },
+  {
+   "at": 1058,
+   "who": "owner",
+   "type": "debug",
+   "text": "announced: broadcast=[GUEST]/BGoG…/01a2… active=true instance=2251…",
+   "count": 1
+  },
+  {
+   "at": 1066,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe start: id=# broadcast=[GUEST]/BGoG…/01a2… track=3_vM…",
+   "count": 2,
+   "last": 8952
+  },
+  {
+   "at": 2104,
+   "who": "guest",
+   "type": "debug",
+   "text": "track info: broadcast=[GUEST]/BGoG…/01a2… track=3_vM…",
+   "count": 1
+  },
+  {
+   "at": 2104,
+   "who": "guest",
+   "type": "debug",
+   "text": "publish ok: broadcast=[GUEST]/BGoG…/01a2… track=3_vM…",
+   "count": 1
+  },
+  {
+   "at": 2105,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe start: id=# broadcast=[HOST]/VKLV…/01a2… track=Re8w…",
+   "count": 2,
+   "last": 9005
+  },
+  {
+   "at": 2114,
+   "who": "guest",
+   "type": "warning",
+   "text": "Using Medi… polyfill; performance might suffer.",
+   "count": 1
+  },
+  {
+   "at": 2143,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe ok: id=# broadcast=[GUEST]/BGoG…/01a2… track=3_vM…",
+   "count": 2,
+   "last": 8992
+  },
+  {
+   "at": 2176,
+   "who": "owner",
+   "type": "debug",
+   "text": "track info: broadcast=[HOST]/VKLV…/01a2… track=Re8w…",
+   "count": 2,
+   "last": 9048
+  },
+  {
+   "at": 2176,
+   "who": "owner",
+   "type": "debug",
+   "text": "publish ok: broadcast=[HOST]/VKLV…/01a2… track=Re8w…",
+   "count": 2,
+   "last": 9048
+  },
+  {
+   "at": 2177,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe start: id=# broadcast=[GUEST]/BGoG…/01a2… track=hzdx…",
+   "count": 2,
+   "last": 9150
+  },
+  {
+   "at": 2177,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe start: id=# broadcast=[GUEST]/BGoG…/01a2… track=Ncb0…",
+   "count": 2,
+   "last": 9151
+  },
+  {
+   "at": 2177,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe start: id=# broadcast=[GUEST]/BGoG…/01a2… track=8tGD…",
+   "count": 2,
+   "last": 9151
+  },
+  {
+   "at": 2249,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe ok: id=# broadcast=[HOST]/VKLV…/01a2… track=Re8w…",
+   "count": 2,
+   "last": 9091
+  },
+  {
+   "at": 2250,
+   "who": "guest",
+   "type": "debug",
+   "text": "track info: broadcast=[GUEST]/BGoG…/01a2… track=Ncb0…",
+   "count": 1
+  },
+  {
+   "at": 2251,
+   "who": "guest",
+   "type": "debug",
+   "text": "track info: broadcast=[GUEST]/BGoG…/01a2… track=8tGD…",
+   "count": 1
+  },
+  {
+   "at": 2251,
+   "who": "guest",
+   "type": "debug",
+   "text": "track info: broadcast=[GUEST]/BGoG…/01a2… track=hzdx…",
+   "count": 1
+  },
+  {
+   "at": 2293,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe ok: id=# broadcast=[GUEST]/BGoG…/01a2… track=Ncb0…",
+   "count": 2,
+   "last": 9200
+  },
+  {
+   "at": 2293,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe ok: id=# broadcast=[GUEST]/BGoG…/01a2… track=8tGD…",
+   "count": 2,
+   "last": 9199
+  },
+  {
+   "at": 2294,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe ok: id=# broadcast=[GUEST]/BGoG…/01a2… track=hzdx…",
+   "count": 2,
+   "last": 9199
+  },
+  {
+   "at": 2335,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe start: id=# broadcast=[HOST]/VKLV…/01a2… track=5bu4…",
+   "count": 2,
+   "last": 9262
+  },
+  {
+   "at": 2335,
+   "who": "guest",
+   "type": "debug",
+   "text": "publish ok: broadcast=[GUEST]/BGoG…/01a2… track=Ncb0…",
+   "count": 2,
+   "last": 9229
+  },
+  {
+   "at": 2336,
+   "who": "guest",
+   "type": "debug",
+   "text": "publish ok: broadcast=[GUEST]/BGoG…/01a2… track=hzdx…",
+   "count": 2,
+   "last": 9227
+  },
+  {
+   "at": 2338,
+   "who": "guest",
+   "type": "debug",
+   "text": "publish ok: broadcast=[GUEST]/BGoG…/01a2… track=8tGD…",
+   "count": 2,
+   "last": 9206
+  },
+  {
+   "at": 2340,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe start: id=# broadcast=[HOST]/VKLV…/01a2… track=a3Be…",
+   "count": 2,
+   "last": 9264
+  },
+  {
+   "at": 2341,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe start: id=# broadcast=[HOST]/VKLV…/01a2… track=7dSi…",
+   "count": 2,
+   "last": 9267
+  },
+  {
+   "at": 2344,
+   "who": "guest",
+   "type": "debug",
+   "text": "encoding audio {codec: opus, sampleRate: #, numberOfChannels: #, bitrate: #, opus: Object}",
+   "count": 1
+  },
+  {
+   "at": 2382,
+   "who": "owner",
+   "type": "debug",
+   "text": "received catalog hang mirror/[GUEST] {sync: Object}",
+   "count": 1
+  },
+  {
+   "at": 2383,
+   "who": "owner",
+   "type": "debug",
+   "text": "track info: broadcast=[HOST]/VKLV…/01a2… track=5bu4…",
+   "count": 2,
+   "last": 9309
+  },
+  {
+   "at": 2384,
+   "who": "owner",
+   "type": "debug",
+   "text": "publish ok: broadcast=[HOST]/VKLV…/01a2… track=5bu4…",
+   "count": 2,
+   "last": 9434
+  },
+  {
+   "at": 2384,
+   "who": "owner",
+   "type": "debug",
+   "text": "publish ok: broadcast=[HOST]/VKLV…/01a2… track=a3Be…",
+   "count": 2,
+   "last": 9309
+  },
+  {
+   "at": 2385,
+   "who": "owner",
+   "type": "debug",
+   "text": "publish ok: broadcast=[HOST]/VKLV…/01a2… track=7dSi…",
+   "count": 2,
+   "last": 9311
+  },
+  {
+   "at": 2385,
+   "who": "owner",
+   "type": "debug",
+   "text": "track info: broadcast=[HOST]/VKLV…/01a2… track=a3Be…",
+   "count": 2,
+   "last": 9309
+  },
+  {
+   "at": 2385,
+   "who": "owner",
+   "type": "debug",
+   "text": "track info: broadcast=[HOST]/VKLV…/01a2… track=7dSi…",
+   "count": 2,
+   "last": 9309
+  },
+  {
+   "at": 2397,
+   "who": "owner",
+   "type": "debug",
+   "text": "received catalog hang mirror/[GUEST] {audio: Object, sync: Object}",
+   "count": 1
+  },
+  {
+   "at": 2422,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe ok: id=# broadcast=[HOST]/VKLV…/01a2… track=5bu4…",
+   "count": 2,
+   "last": 9353
+  },
+  {
+   "at": 2431,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe ok: id=# broadcast=[HOST]/VKLV…/01a2… track=a3Be…",
+   "count": 2,
+   "last": 9352
+  },
+  {
+   "at": 2431,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe ok: id=# broadcast=[HOST]/VKLV…/01a2… track=7dSi…",
+   "count": 2,
+   "last": 9353
+  },
+  {
+   "at": 2433,
+   "who": "guest",
+   "type": "debug",
+   "text": "received catalog hang mirror/[HOST] {audio: Object, sync: Object}",
+   "count": 3,
+   "last": 16659
+  },
+  {
+   "at": 2612,
+   "who": "owner",
+   "type": "error",
+   "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "count": 1
+  },
+  {
+   "at": 2613,
+   "who": "owner",
+   "type": "warning",
+   "text": "skipping covered group: # -> #",
+   "count": 269,
+   "last": 17726
+  },
+  {
+   "at": 2628,
+   "who": "guest",
+   "type": "debug",
+   "text": "audio underflow: #",
+   "count": 2,
+   "last": 16876
+  },
+  {
+   "at": 2857,
+   "who": "guest",
+   "type": "warning",
+   "text": "call: H.# encoder candidate refused, buffers (avc1.# prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 3370,
+   "who": "guest",
+   "type": "warning",
+   "text": "call: H.# encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 3370,
+   "who": "guest",
+   "type": "warning",
+   "text": "call: H.# encoder candidate accepted in quality latency mode; realtime gave no output (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
+   "count": 1
+  },
+  {
+   "at": 3506,
+   "who": "owner",
+   "type": "debug",
+   "text": "received catalog hang mirror/[GUEST] {video: Object, audio: Object, sync: Object}",
+   "count": 8,
+   "last": 18306
+  },
+  {
+   "at": 3993,
+   "who": "guest",
+   "type": "debug",
+   "text": "received catalog hang mirror/[HOST] {video: Object, audio: Object, sync: Object}",
+   "count": 2,
+   "last": 16708
+  },
+  {
+   "at": 5294,
+   "who": "guest",
+   "type": "debug",
+   "text": "received catalog hang mirror/[HOST] {sync: Object}",
+   "count": 1
+  },
+  {
+   "at": 6654,
+   "who": "owner",
+   "type": "warning",
+   "text": "skipping missing groups: track=video # -> #",
+   "count": 6,
+   "last": 14553
+  },
+  {
+   "at": 7944,
+   "who": "owner",
+   "type": "debug",
+   "text": "announce: broadcast=[HOST]/VKLV…/01a2… active=false",
+   "count": 2,
+   "last": 18598
+  },
+  {
+   "at": 7990,
+   "who": "guest",
+   "type": "debug",
+   "text": "announced: broadcast=[HOST]/VKLV…/01a2… active=false",
+   "count": 1
+  },
+  {
+   "at": 7991,
+   "who": "owner",
+   "type": "debug",
+   "text": "announced: broadcast=[GUEST]/BGoG…/01a2… active=true instance=2982…",
+   "count": 1
+  },
+  {
+   "at": 8030,
+   "who": "owner",
+   "type": "debug",
+   "text": "announced: broadcast=[HOST]/VKLV…/01a2… active=true instance=1064…",
+   "count": 1
+  },
+  {
+   "at": 8031,
+   "who": "guest",
+   "type": "debug",
+   "text": "announced: broadcast=[HOST]/VKLV…/01a2… active=true instance=07cd…",
+   "count": 1
+  },
+  {
+   "at": 8947,
+   "who": "owner",
+   "type": "debug",
+   "text": "datagram receive stopped: The session is closed.",
+   "count": 1
+  },
+  {
+   "at": 8947,
+   "who": "owner",
+   "type": "warning",
+   "text": "publish error: broadcast=[HOST]/VKLV…/01a2… track=7dSi… error=The session is closed. (source=session)",
+   "count": 1
+  },
+  {
+   "at": 8948,
+   "who": "owner",
+   "type": "warning",
+   "text": "publish error: broadcast=[HOST]/VKLV…/01a2… track=5bu4… error=The session is closed. (source=session)",
+   "count": 1
+  },
+  {
+   "at": 8948,
+   "who": "owner",
+   "type": "warning",
+   "text": "publish error: broadcast=[HOST]/VKLV…/01a2… track=Re8w… error=The session is closed. (source=session)",
+   "count": 1
+  },
+  {
+   "at": 8948,
+   "who": "owner",
+   "type": "warning",
+   "text": "publish error: broadcast=[HOST]/VKLV…/01a2… track=a3Be… error=The session is closed. (source=session)",
+   "count": 1
+  },
+  {
+   "at": 8949,
+   "who": "owner",
+   "type": "warning",
+   "text": "subscribe error: id=# broadcast=[GUEST]/BGoG…/01a2… track=8tGD… error=remote error: codea",
+   "count": 1
+  },
+  {
+   "at": 8949,
+   "who": "owner",
+   "type": "warning",
+   "text": "subscribe error: id=# broadcast=[GUEST]/BGoG…/01a2… track=hzdx… error=remote error: codea",
+   "count": 1
+  },
+  {
+   "at": 8949,
+   "who": "owner",
+   "type": "warning",
+   "text": "subscribe error: id=# broadcast=[GUEST]/BGoG…/01a2… track=Ncb0… error=remote error: codea",
+   "count": 1
+  },
+  {
+   "at": 8949,
+   "who": "owner",
+   "type": "warning",
+   "text": "subscribe error: id=# broadcast=[GUEST]/BGoG…/01a2… track=3_vM… error=remote error: codea",
+   "count": 1
+  },
+  {
+   "at": 8995,
+   "who": "guest",
+   "type": "warning",
+   "text": "publish error: broadcast=[GUEST]/BGoG…/01a2… track=8tGD… error=remote error: codeb",
+   "count": 1
+  },
+  {
+   "at": 8996,
+   "who": "guest",
+   "type": "warning",
+   "text": "publish error: broadcast=[GUEST]/BGoG…/01a2… track=Ncb0… error=remote error: codeb",
+   "count": 1
+  },
+  {
+   "at": 8996,
+   "who": "guest",
+   "type": "warning",
+   "text": "publish error: broadcast=[GUEST]/BGoG…/01a2… track=hzdx… error=remote error: codeb",
+   "count": 1
+  },
+  {
+   "at": 8996,
+   "who": "guest",
+   "type": "warning",
+   "text": "subscribe error: id=# broadcast=[HOST]/VKLV…/01a2… track=5bu4… error=remote error: codefe",
+   "count": 1
+  },
+  {
+   "at": 8997,
+   "who": "guest",
+   "type": "warning",
+   "text": "call: remote [HOST] track_failed track=catalog.json reason=other next=resubscribe",
+   "count": 1
+  },
+  {
+   "at": 9000,
+   "who": "guest",
+   "type": "warning",
+   "text": "subscribe error: id=# broadcast=[HOST]/VKLV…/01a2… track=Re8w… error=remote error: codefe",
+   "count": 1
+  },
+  {
+   "at": 9002,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe close: id=# broadcast=[HOST]/VKLV…/01a2… track=a3Be…",
+   "count": 2,
+   "last": 18561
+  },
+  {
+   "at": 9002,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe close: id=# broadcast=[HOST]/VKLV…/01a2… track=7dSi…",
+   "count": 2,
+   "last": 18561
+  },
+  {
+   "at": 9286,
+   "who": "guest",
+   "type": "warning",
+   "text": "fetch error: broadcast=[GUEST]/BGoG…/01a2… track=8tGD… group=…66000 error=error writing data",
+   "count": 1
+  },
+  {
+   "at": 11795,
+   "who": "owner",
+   "type": "warning",
+   "text": "skipping missing groups: track=audio # -> #",
+   "count": 1
+  },
+  {
+   "at": 18560,
+   "who": "guest",
+   "type": "debug",
+   "text": "announce: broadcast=[GUEST]/BGoG…/01a2… active=false",
+   "count": 1
+  },
+  {
+   "at": 18560,
+   "who": "guest",
+   "type": "warning",
+   "text": "publish error: broadcast=[GUEST]/BGoG…/01a2… track=3_vM… error=publisher generation retired",
+   "count": 1
+  },
+  {
+   "at": 18560,
+   "who": "guest",
+   "type": "warning",
+   "text": "publish error: broadcast=[GUEST]/BGoG…/01a2… track=hzdx… error=publisher generation retired",
+   "count": 1
+  },
+  {
+   "at": 18560,
+   "who": "guest",
+   "type": "warning",
+   "text": "publish error: broadcast=[GUEST]/BGoG…/01a2… track=Ncb0… error=publisher generation retired",
+   "count": 1
+  },
+  {
+   "at": 18560,
+   "who": "guest",
+   "type": "warning",
+   "text": "publish error: broadcast=[GUEST]/BGoG…/01a2… track=8tGD… error=publisher generation retired",
+   "count": 1
+  },
+  {
+   "at": 18561,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe close: id=# broadcast=[HOST]/VKLV…/01a2… track=Re8w…",
+   "count": 1
+  },
+  {
+   "at": 18561,
+   "who": "guest",
+   "type": "debug",
+   "text": "subscribe close: id=# broadcast=[HOST]/VKLV…/01a2… track=5bu4…",
+   "count": 1
+  },
+  {
+   "at": 18598,
+   "who": "owner",
+   "type": "warning",
+   "text": "publish error: broadcast=[HOST]/VKLV…/01a2… track=Re8w… error=publisher generation retired",
+   "count": 1
+  },
+  {
+   "at": 18598,
+   "who": "owner",
+   "type": "warning",
+   "text": "publish error: broadcast=[HOST]/VKLV…/01a2… track=5bu4… error=publisher generation retired",
+   "count": 1
+  },
+  {
+   "at": 18598,
+   "who": "owner",
+   "type": "warning",
+   "text": "publish error: broadcast=[HOST]/VKLV…/01a2… track=a3Be… error=publisher generation retired",
+   "count": 1
+  },
+  {
+   "at": 18598,
+   "who": "owner",
+   "type": "warning",
+   "text": "publish error: broadcast=[HOST]/VKLV…/01a2… track=7dSi… error=publisher generation retired",
+   "count": 1
+  },
+  {
+   "at": 18599,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe close: id=# broadcast=[GUEST]/BGoG…/01a2… track=3_vM…",
+   "count": 1
+  },
+  {
+   "at": 18600,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe close: id=# broadcast=[GUEST]/BGoG…/01a2… track=hzdx…",
+   "count": 1
+  },
+  {
+   "at": 18600,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe close: id=# broadcast=[GUEST]/BGoG…/01a2… track=Ncb0…",
+   "count": 1
+  },
+  {
+   "at": 18600,
+   "who": "owner",
+   "type": "debug",
+   "text": "subscribe close: id=# broadcast=[GUEST]/BGoG…/01a2… track=8tGD…",
+   "count": 1
+  }
+ ],
+ "where": {
+  "ownerSessions": 2,
+  "ownerOldSessionClosedAfterMs": -1,
+  "relaySubscribedOnOwnersNewSession": 9,
+  "ownerSentGroupsOnNewSessionSinceOn": 100,
+  "guestReceivedGroupsSinceOn": 98,
+  "guestSubscriptionsOpenedSinceOn": 0
+ },
+ "series": [
+  {
+   "at": 8545,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 4,
+     "Subscribe": 4
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 329,
+      "bidiOut": 9,
+      "uniIn": 243,
+      "bidiIn": 9,
+      "lastUniOut": 8230,
+      "lastUniIn": 7945,
+      "lastBidiIn": 2031
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 328,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11227,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 1,
+      "bidiOut": 1,
+      "uniIn": 1,
+      "bidiIn": 1,
+      "lastUniOut": 10616,
+      "lastUniIn": 10662,
+      "lastBidiIn": 10663
+     }
+    ]
+   }
+  },
+  {
+   "at": 9064,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "unavailable_retryable",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "",
+    "streams": {
+     "Announce": 1,
+     "Track": 5,
+     "Subscribe": 5
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 342,
+      "bidiOut": 11,
+      "uniIn": 243,
+      "bidiIn": 9,
+      "lastUniOut": 8680,
+      "lastUniIn": 7945,
+      "lastBidiIn": 2031
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 2,
+      "bidiOut": 3,
+      "uniIn": 2,
+      "bidiIn": 3,
+      "lastUniOut": 11722,
+      "lastUniIn": 11665,
+      "lastBidiIn": 11721
+     }
+    ]
+   }
+  },
+  {
+   "at": 9587,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 378,
+      "bidiOut": 17,
+      "uniIn": 366,
+      "bidiIn": 13,
+      "lastUniOut": 9278,
+      "lastUniIn": 9272,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 237,
+      "bidiOut": 9,
+      "uniIn": 40,
+      "bidiIn": 9,
+      "lastUniOut": 12117,
+      "lastUniIn": 12293,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 10124,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 406,
+      "bidiOut": 17,
+      "uniIn": 366,
+      "bidiIn": 13,
+      "lastUniOut": 9818,
+      "lastUniIn": 9272,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 237,
+      "bidiOut": 9,
+      "uniIn": 65,
+      "bidiIn": 9,
+      "lastUniOut": 12117,
+      "lastUniIn": 12793,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 10638,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 434,
+      "bidiOut": 17,
+      "uniIn": 367,
+      "bidiIn": 13,
+      "lastUniOut": 10342,
+      "lastUniIn": 9948,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 238,
+      "bidiOut": 9,
+      "uniIn": 94,
+      "bidiIn": 9,
+      "lastUniOut": 12885,
+      "lastUniIn": 13314,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 11152,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 443,
+      "bidiOut": 17,
+      "uniIn": 367,
+      "bidiIn": 13,
+      "lastUniOut": 10803,
+      "lastUniIn": 9948,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 238,
+      "bidiOut": 9,
+      "uniIn": 105,
+      "bidiIn": 9,
+      "lastUniOut": 12885,
+      "lastUniIn": 13817,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 11673,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 468,
+      "bidiOut": 17,
+      "uniIn": 368,
+      "bidiIn": 13,
+      "lastUniOut": 11372,
+      "lastUniIn": 10951,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 239,
+      "bidiOut": 9,
+      "uniIn": 128,
+      "bidiIn": 9,
+      "lastUniOut": 13886,
+      "lastUniIn": 14350,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 12187,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 496,
+      "bidiOut": 17,
+      "uniIn": 368,
+      "bidiIn": 13,
+      "lastUniOut": 11890,
+      "lastUniIn": 10951,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 239,
+      "bidiOut": 9,
+      "uniIn": 156,
+      "bidiIn": 9,
+      "lastUniOut": 13886,
+      "lastUniIn": 14869,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 12701,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 522,
+      "bidiOut": 17,
+      "uniIn": 369,
+      "bidiIn": 13,
+      "lastUniOut": 12388,
+      "lastUniIn": 11951,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 240,
+      "bidiOut": 9,
+      "uniIn": 183,
+      "bidiIn": 9,
+      "lastUniOut": 14887,
+      "lastUniIn": 15384,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 13222,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 527,
+      "bidiOut": 17,
+      "uniIn": 369,
+      "bidiIn": 13,
+      "lastUniOut": 12804,
+      "lastUniIn": 11951,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 241,
+      "bidiOut": 9,
+      "uniIn": 189,
+      "bidiIn": 9,
+      "lastUniOut": 15888,
+      "lastUniIn": 15819,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 13764,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 544,
+      "bidiOut": 17,
+      "uniIn": 370,
+      "bidiIn": 13,
+      "lastUniOut": 13461,
+      "lastUniIn": 12954,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 241,
+      "bidiOut": 9,
+      "uniIn": 204,
+      "bidiIn": 9,
+      "lastUniOut": 15888,
+      "lastUniIn": 16435,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 14278,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 556,
+      "bidiOut": 17,
+      "uniIn": 371,
+      "bidiIn": 13,
+      "lastUniOut": 13805,
+      "lastUniIn": 13954,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 242,
+      "bidiOut": 9,
+      "uniIn": 218,
+      "bidiIn": 9,
+      "lastUniOut": 16890,
+      "lastUniIn": 16820,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 14800,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 574,
+      "bidiOut": 17,
+      "uniIn": 371,
+      "bidiIn": 13,
+      "lastUniOut": 14490,
+      "lastUniIn": 13954,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 242,
+      "bidiOut": 9,
+      "uniIn": 235,
+      "bidiIn": 9,
+      "lastUniOut": 16890,
+      "lastUniIn": 17493,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 15326,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 603,
+      "bidiOut": 17,
+      "uniIn": 372,
+      "bidiIn": 13,
+      "lastUniOut": 15029,
+      "lastUniIn": 14956,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 263,
+      "bidiIn": 9,
+      "lastUniOut": 17891,
+      "lastUniIn": 18002,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 15839,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 629,
+      "bidiOut": 17,
+      "uniIn": 372,
+      "bidiIn": 13,
+      "lastUniOut": 15534,
+      "lastUniIn": 14956,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 289,
+      "bidiIn": 9,
+      "lastUniOut": 17891,
+      "lastUniIn": 18507,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 16353,
+   "phase": "off",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 26,
+    "audioDecoded": 149,
+    "loud": 0,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 649,
+      "bidiOut": 17,
+      "uniIn": 373,
+      "bidiIn": 13,
+      "lastUniOut": 16047,
+      "lastUniIn": 15960,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "false",
+     "code": "audio_disabled",
+     "text": "Microphone off: you switched it off."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "encoders": {
+     "video": 30
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 244,
+      "bidiOut": 9,
+      "uniIn": 311,
+      "bidiIn": 9,
+      "lastUniOut": 18893,
+      "lastUniIn": 19062,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 16955,
+   "phase": "on",
+   "guest": {
+    "videoFrames": 26,
+    "paints": 4,
+    "videoDecoded": 31,
+    "audioDecoded": 164,
+    "loud": 2,
+    "says": "peer_video_off",
+    "states": "ready",
+    "tracks": "stream:peer_track_reconnecting",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 679,
+      "bidiOut": 17,
+      "uniIn": 391,
+      "bidiIn": 13,
+      "lastUniOut": 16639,
+      "lastUniIn": 16649,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "true",
+     "code": "video_live",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 2,
+     "audio": 2,
+     "screen": 0
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    },
+    "encoders": {
+     "video": 40
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 265,
+      "bidiOut": 9,
+      "uniIn": 340,
+      "bidiIn": 9,
+      "lastUniOut": 19643,
+      "lastUniIn": 19635,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 17474,
+   "phase": "on",
+   "guest": {
+    "videoFrames": 37,
+    "paints": 5,
+    "videoDecoded": 42,
+    "audioDecoded": 190,
+    "loud": 2,
+    "says": "peer_video_playing",
+    "states": "ready",
+    "tracks": "",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 707,
+      "bidiOut": 17,
+      "uniIn": 418,
+      "bidiIn": 13,
+      "lastUniOut": 17160,
+      "lastUniIn": 17168,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "true",
+     "code": "video_live",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 2,
+     "audio": 2,
+     "screen": 0
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    },
+    "encoders": {
+     "video": 51
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 291,
+      "bidiOut": 9,
+      "uniIn": 368,
+      "bidiIn": 9,
+      "lastUniOut": 20143,
+      "lastUniIn": 20158,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 17991,
+   "phase": "on",
+   "guest": {
+    "videoFrames": 44,
+    "paints": 6,
+    "videoDecoded": 52,
+    "audioDecoded": 216,
+    "loud": 3,
+    "says": "peer_video_playing",
+    "states": "ready",
+    "tracks": "",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 734,
+      "bidiOut": 17,
+      "uniIn": 444,
+      "bidiIn": 13,
+      "lastUniOut": 17677,
+      "lastUniIn": 17684,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "true",
+     "code": "video_live",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 2,
+     "audio": 2,
+     "screen": 0
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    },
+    "encoders": {
+     "video": 61
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 317,
+      "bidiOut": 9,
+      "uniIn": 394,
+      "bidiIn": 9,
+      "lastUniOut": 20663,
+      "lastUniIn": 20658,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  },
+  {
+   "at": 18506,
+   "phase": "on",
+   "guest": {
+    "videoFrames": 57,
+    "paints": 8,
+    "videoDecoded": 62,
+    "audioDecoded": 241,
+    "loud": 3,
+    "says": "peer_video_playing",
+    "states": "ready",
+    "tracks": "",
+    "trackState": "catalog.json:reading video:reading audio:reading",
+    "streams": {
+     "Announce": 1,
+     "Track": 8,
+     "Subscribe": 8
+    },
+    "sessions": [
+     {
+      "made": 387,
+      "ready": 528,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 763,
+      "bidiOut": 17,
+      "uniIn": 471,
+      "bidiIn": 13,
+      "lastUniOut": 18201,
+      "lastUniIn": 18207,
+      "lastBidiIn": 8968
+     }
+    ]
+   },
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "true",
+     "code": "video_live",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 2,
+     "audio": 2,
+     "screen": 0
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    },
+    "encoders": {
+     "video": 71
+    },
+    "sessions": [
+     {
+      "made": 2718,
+      "ready": 2856,
+      "closed": 11619,
+      "closeCalled": 11620,
+      "uniOut": 243,
+      "bidiOut": 9,
+      "uniIn": 339,
+      "bidiIn": 9,
+      "lastUniOut": 10880,
+      "lastUniIn": 11456,
+      "lastBidiIn": 5057
+     },
+     {
+      "made": 10497,
+      "ready": 10615,
+      "closed": null,
+      "closeCalled": null,
+      "uniOut": 344,
+      "bidiOut": 9,
+      "uniIn": 422,
+      "bidiIn": 9,
+      "lastUniOut": 21183,
+      "lastUniIn": 21181,
+      "lastBidiIn": 12107
+     }
+    ]
+   }
+  }
+ ],
+ "checks": {
+  "mediaBeforeSwitchingOff": true,
+  "nothingArrivedWhileOff": true,
+  "ownerSaysBothLive": true,
+  "cameraArrivesWhenSwitchedOn": true,
+  "microphoneHeardWhenSwitchedOn": true
+ },
+ "pass": true
+}
