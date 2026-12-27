@@ -37,6 +37,7 @@ test("copy: every code of every typed set the page shows has text", () => {
     ["./peer-view.ts", "TrackCode"],
     ["./copy.ts", "PageCode"],
     ["./copy.ts", "PeerCode"],
+    ["./copy.ts", "LimitCode"],
     ["./copy.ts", "ReceiveCode"],
   ];
   let checked = 0;

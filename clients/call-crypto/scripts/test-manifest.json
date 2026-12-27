@@ -51,7 +51,7 @@
         "page/peer-view.test.ts": 27,
         "page/copy.test.ts": 16,
         "page/encoder-gate.test.ts": 6,
-        "page/app.test.mjs": 8
+        "page/app.test.mjs": 10
       }
     },
     "page-policy": {

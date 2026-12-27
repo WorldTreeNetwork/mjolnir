@@ -1,0 +1,27 @@
+## zyuz.json
+CAUGHT [page/ports.ts] zyuz ports: one refusal is taken for exhaustion: 3 failing
+      ✖ page: a reader that has had no room for a while is said of that person to the guest, for as long as it holds; nothing is rebuilt and nothi
+      ✖ page: a reader that has had no room for a while is said of that person to the owner, for as long as it holds; nothing is rebuilt and nothi
+CAUGHT [page/ports.ts] zyuz ports: never read: 3 failing
+      ✖ page: a reader that has had no room for a while is said of that person to the guest, for as long as it holds; nothing is rebuilt and nothi
+      ✖ page: a reader that has had no room for a while is said of that person to the owner, for as long as it holds; nothing is rebuilt and nothi
+CAUGHT [page/ports.ts] zyuz ports: sticky: 3 failing
+      ✖ page: a reader that has had no room for a while is said of that person to the guest, for as long as it holds; nothing is rebuilt and nothi
+      ✖ page: a reader that has had no room for a while is said of that person to the owner, for as long as it holds; nothing is rebuilt and nothi
+CAUGHT [page/app.ts] zyuz page: the two roles are swapped: 2 failing
+      ✖ page: a reader that has had no room for a while is said of that person to the guest, for as long as it holds; nothing is rebuilt and nothi
+      ✖ page: a reader that has had no room for a while is said of that person to the owner, for as long as it holds; nothing is rebuilt and nothi
+CAUGHT [page/app.ts] zyuz page: the line stays when there is room again: 2 failing
+      ✖ page: a reader that has had no room for a while is said of that person to the guest, for as long as it holds; nothing is rebuilt and nothi
+      ✖ page: a reader that has had no room for a while is said of that person to the owner, for as long as it holds; nothing is rebuilt and nothi
+CAUGHT [page/app.ts] zyuz page: a change of it alone does not repaint: 2 failing
+      ✖ page: a reader that has had no room for a while is said of that person to the guest, for as long as it holds; nothing is rebuilt and nothi
+      ✖ page: a reader that has had no room for a while is said of that person to the owner, for as long as it holds; nothing is rebuilt and nothi
+CAUGHT [page/app.ts] zyuz page: it replaces what else is said: 2 failing
+      ✖ page: a reader that has had no room for a while is said of that person to the guest, for as long as it holds; nothing is rebuilt and nothi
+      ✖ page: a reader that has had no room for a while is said of that person to the owner, for as long as it holds; nothing is rebuilt and nothi
+CAUGHT [page/app.ts] zyuz page: it is not said: 2 failing
+      ✖ page: a reader that has had no room for a while is said of that person to the guest, for as long as it holds; nothing is rebuilt and nothi
+      ✖ page: a reader that has had no room for a while is said of that person to the owner, for as long as it holds; nothing is rebuilt and nothi
+CAUGHT [page/copy.ts] zyuz copy: the host is not told what leaving costs: 1 failing
+      ✖ page: a reader that has had no room for a while is said of that person to the owner, for as long as it holds; nothing is rebuilt and nothi

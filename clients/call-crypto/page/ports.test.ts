@@ -186,7 +186,7 @@ function rig() {
   /** The clock the adapter counts video retries on. */
   const clock = { now: 0 };
   /** What the remote reader's bridge states about its tracks. */
-  const bridge = { tracks: [] as TrackStateLike[], manifestRetryAt: undefined as number | undefined, reads: 0 };
+  const bridge = { tracks: [] as TrackStateLike[], manifestRetryAt: undefined as number | undefined, capacity: undefined as { sustained: boolean } | undefined, reads: 0 };
   const encoders: { kind: string; catalog: Sig<{ codec?: string; enabled?: boolean } | undefined>; error: Sig<unknown>; active?: Sig<boolean>; resolved?: Sig<{ codec: string; width?: number; height?: number; framerate?: number } | undefined>; stats?: Sig<{ frames?: number } | undefined> }[] = [];
   /** The timers that ask the microphone's encoder what it produced, apart from the readers' own. */
   const outgoingTimers: { fn: () => void; cleared: boolean; ms: number }[] = [];
@@ -253,6 +253,9 @@ function rig() {
       }
       get manifestRetryAt() {
         return bridge.manifestRetryAt;
+      }
+      get capacity() {
+        return bridge.capacity;
       }
       constructor(o: { report(e: BridgeReport): void; local: string }) {
         log.push(`new DecryptBridge(${o.local})`);
@@ -562,7 +565,7 @@ test("ports 5.3: the peers sample says whether the person's catalog offers video
   };
   assert.deepEqual(
     sample(),
-    { label: "alice", codec: undefined, frames: 3, video: undefined, audio: undefined, painted: undefined, visible: true, renderError: false, decodeError: false, decodeFailures: 0, rendition: undefined, videoRetry: "none", tracks: [], manifestWaiting: false },
+    { label: "alice", codec: undefined, frames: 3, video: undefined, audio: undefined, painted: undefined, visible: true, renderError: false, decodeError: false, decodeFailures: 0, rendition: undefined, videoRetry: "none", tracks: [], manifestWaiting: false, readerFull: false },
     "no catalog yet: nothing is claimed about video",
   );
   r.catalog.set({});
@@ -679,6 +682,14 @@ test("ports (review 2026-12-27, 5; mjolnir-rurh.9.2.7): the bridge's own track s
   r.intervals[0].fn();
   assert.deepEqual(last().tracks, r.bridge.tracks);
   assert.equal(last().manifestWaiting, false);
+  // Room for a new stream (mjolnir-zyuz): a run of refusals grows old with no report, so the timer
+  // sees it; one that is not old yet is nothing to say; and it is over as soon as it reads so.
+  const full = (capacity: { sustained: boolean } | undefined) => {
+    r.bridge.capacity = capacity;
+    r.intervals[0].fn();
+    return last().readerFull;
+  };
+  assert.deepEqual([undefined, { sustained: false }, { sustained: true }, { sustained: false }].map(full), [false, false, true, false]);
   // After a report: once the bridge has finished the step it reports from, never inside it.
   const remote = r.reports.find((x) => x.kind === "decrypt" && x.local === "mirror")!;
   const before = r.peers.length;

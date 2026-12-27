@@ -1429,3 +1429,10 @@ interface. **Sound is not covered**: a microphone that comes back with another s
 channel count should meet the same fault. That was read in the source and not tested.
 
 Record of both: `clients/call-crypto/logs/prod-call/2026-12-27-hqdn-10.md`.
+
+### 13.6 A reader with no room for a new stream (`mjolnir-zyuz`)
+
+The page reads `DecryptBridge.capacity.sustained` for each person in every sample and, while it holds,
+adds the line of proposal-2026-12-27-reconnect-r3.md §4.11, one for a guest and one for the host. It is said
+beside whatever else is said of that person, is never remembered, and changes nothing but words.
+The words are that proposal's; the owner has not been asked about them again.

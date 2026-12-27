@@ -16,6 +16,11 @@ import type { PeerVideoCode, TrackCode, TrackKind } from "./peer-view.ts";
 export type PageCode = "invite_needed" | "bootstrap_scrub_failed" | "call_ended" | "left" | "owner_setup" | "owner_ready" | "guest_ready" | "refresh_ok" | "refresh_ok_owner" | "refresh_key_check_failed";
 /** A remote person's stream, from the reader's facts. */
 export type PeerCode = "ready" | "older_stream_only" | "unavailable_retryable" | "metadata_difference";
+/**
+ * A remote person whose new streams this page's reader has no room for (mjolnir-zyuz). What helps
+ * is a new join, which only the person can decide on: it costs the host their copy of the call.
+ */
+export type LimitCode = "peer_limit_guest" | "peer_limit_host";
 export type ReceiveCode = "audio_receive_ok" | "audio_receive_api_missing";
 /**
  * Every code the page can put on screen. STATE_TEXT is typed by it, so a code with no text does not
@@ -24,7 +29,7 @@ export type ReceiveCode = "audio_receive_ok" | "audio_receive_api_missing";
  */
 /** Said of a microphone that is live in the catalog while this browser produces no audio for it. */
 export type OutgoingCode = "audio_not_sending";
-export type StatusCode = PageCode | SessionState | VideoCode | AudioCode | OutgoingCode | RefreshError | ImportError | OwnerInviteError | RelayError | PeerCode | ReceiveCode | PeerVideoCode | TrackCode;
+export type StatusCode = PageCode | SessionState | VideoCode | AudioCode | OutgoingCode | RefreshError | ImportError | OwnerInviteError | RelayError | PeerCode | LimitCode | ReceiveCode | PeerVideoCode | TrackCode;
 
 export const SECURITY_NOTE =
   "End-to-end protected: the relay carries encrypted media it cannot read. " +
@@ -50,6 +55,9 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   older_stream_only: "Only an older stream from this person is available.",
   unavailable_retryable: "Waiting for this person's stream.",
   metadata_difference: "This person's stream settings changed; some tracks may not play.",
+  // Words of proposal-2026-12-27-reconnect-r3.md §4.11 (reader limit). Said while it lasts.
+  peer_limit_guest: "This person cannot be followed any longer in this session. Open a fresh invite to rejoin.",
+  peer_limit_host: "This person cannot be followed any longer in this session. Leaving ends your copy of this call.",
   reconnect_kept: "Could not reconnect. The current connection is still active.",
   transport_api_missing: "This browser cannot open the call connection (WebTransport is missing).",
   // The connection is there and this device is not publishing: watching goes on.

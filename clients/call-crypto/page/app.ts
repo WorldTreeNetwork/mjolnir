@@ -10,7 +10,7 @@ import { Admission } from "../call/admission.ts";
 import { parseRelays } from "../call/relay-config.ts";
 import type { StartState } from "../call/bootstrap.ts";
 import type { AudioCode, DevicePhase, OutgoingState, VideoCode, VideoReason } from "../call/media-state.ts";
-import { JOIN_NOTICE, SECURITY_NOTE, MINT_HELP, deviceButton, deviceLine, text, trackText, type PeerCode, type StatusCode } from "./copy.ts";
+import { JOIN_NOTICE, SECURITY_NOTE, MINT_HELP, deviceButton, deviceLine, text, trackText, type LimitCode, type PeerCode, type StatusCode } from "./copy.ts";
 import { CallSession } from "./call-session.ts";
 import { PeerTracks, PeerVideo, safeTrack, type PeerVideoCode } from "./peer-view.ts";
 
@@ -214,6 +214,8 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
     video: PeerVideo;
     videoCode?: PeerVideoCode;
     tracks: PeerTracks;
+    /** This page's reader has no room for a new stream of theirs, and has had none for a minute. */
+    limit?: LimitCode;
     tile?: HTMLElement;
     caption?: HTMLElement;
     shown?: string;
@@ -228,9 +230,9 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   /** Rewrites a person's line and tile caption only when what they say changed. */
   const renderPeer = (label: string, p: Peer) => {
     const trouble = p.tracks.current(Date.now());
-    const parts = [...p.states.map((c) => text(c)), ...(p.videoCode ? [text(p.videoCode)] : []), ...trouble.map(trackText)];
+    const parts = [...p.states.map((c) => text(c)), ...(p.videoCode ? [text(p.videoCode)] : []), ...trouble.map(trackText), ...(p.limit ? [text(p.limit)] : [])];
     const tracks = trouble.map((t) => `${t.kind}:${t.code}`).join(" ");
-    const shown = `${p.states.join(" ")}|${p.videoCode ?? ""}|${tracks}`;
+    const shown = `${p.states.join(" ")}|${p.videoCode ?? ""}|${tracks}|${p.limit ?? ""}`;
     if (p.caption && p.tile) {
       p.tile.dataset.video = p.videoCode ?? "";
       const caption = `${label}${p.videoCode && p.videoCode !== "peer_video_playing" ? ` — ${text(p.videoCode)}` : ""}`;
@@ -238,7 +240,7 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
     }
     if (p.shown === shown) return;
     p.shown = shown;
-    const li = el("li", { "data-label": label, "data-states": p.states.join(" "), "data-video": p.videoCode ?? "", "data-tracks": tracks }, `${label}: ${parts.join(" · ")}`);
+    const li = el("li", { "data-label": label, "data-states": p.states.join(" "), "data-video": p.videoCode ?? "", "data-tracks": tracks, "data-limit": p.limit ?? "" }, `${label}: ${parts.join(" · ")}`);
     const old = peerFacts.querySelector(`[data-label="${CSS.escape(label)}"]`);
     if (old) old.replaceWith(li);
     else peerFacts.append(li);
@@ -350,6 +352,9 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
           const p = person(x.label);
           p.videoCode = p.video.update(now, { offered: x.video, painted: x.painted, visible: x.visible, error: x.renderError || x.decodeError, failures: x.decodeFailures, rendition: x.rendition, retry: x.videoRetry });
           p.tracks.sample(now, { tracks: x.tracks, manifestWaiting: x.manifestWaiting, selected: x.rendition, visible: x.visible, picture: x.painted !== undefined, paints: p.video.paints });
+          // What is said is what holds now: whatever still plays goes on, and it is taken back when
+          // the reader has room again. Nothing is rebuilt for it (mjolnir-zyuz).
+          p.limit = x.readerFull ? (ctx.admission?.role === "owner" ? "peer_limit_host" : "peer_limit_guest") : undefined;
           renderPeer(x.label, p);
           const state = (x.tracks ?? []).map((t) => `${safeTrack(t.name)}:${/^[a-z]{1,12}$/.test(t.phase) ? t.phase : "other"}`).join(" ");
           rows.push(
@@ -368,7 +373,7 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
         // A new reader for this person starts their video state and their tracks over.
         p.video = new PeerVideo();
         p.tracks = new PeerTracks();
-        p.videoCode = p.tile = p.caption = undefined;
+        p.videoCode = p.limit = p.tile = p.caption = undefined;
         if (!canvas) return renderPeer(label, p);
         p.caption = el("figcaption", {}, label);
         p.tile = el("figure", { "data-label": label, "data-video": "" }, canvas, p.caption);

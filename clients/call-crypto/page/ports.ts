@@ -138,6 +138,12 @@ export interface PeerSample {
   tracks: readonly TrackStateLike[] | undefined;
   /** `DecryptBridge.manifestRetryAt` is set. */
   manifestWaiting: boolean;
+  /**
+   * The reader has had no room for a new stream of this person for a minute (`DecryptBridge
+   * .capacity.sustained`, mjolnir-zyuz). Read at every sample and never remembered here: it is
+   * over in the sample after a stream the reader still holds was accepted.
+   */
+  readerFull: boolean;
 }
 
 export interface DecryptLike {
@@ -145,6 +151,7 @@ export interface DecryptLike {
   /** Read-only diagnostics (bridge.ts): a fresh copy on every read. */
   readonly tracks?: readonly TrackStateLike[];
   readonly manifestRetryAt?: number | undefined;
+  readonly capacity?: { readonly sustained: boolean };
   announce(path: string): unknown;
   withdraw(path: string): void;
   reconcile(active: string[]): unknown;
@@ -389,7 +396,7 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       ? new d.Player({ origin: d.origins.mirror, name: mirrorPath, video, audio: { muted: false, volume: 1 } })
       : new d.VideoPlayer({ origin: d.origins.mirror, name: mirrorPath, video });
     at.own(() => player.close());
-    const r: PeerSample = { label, frames: 0, codec: undefined, video: undefined, audio: undefined, painted: undefined, visible: false, renderError: false, decodeError: false, decodeFailures: 0, rendition: undefined, videoRetry: "none", tracks: undefined, manifestWaiting: false };
+    const r: PeerSample = { label, frames: 0, codec: undefined, video: undefined, audio: undefined, painted: undefined, visible: false, renderError: false, decodeError: false, decodeFailures: 0, rendition: undefined, videoRetry: "none", tracks: undefined, manifestWaiting: false, readerFull: false };
     // A failure the decoder holds is tried again by building the video path anew, a bounded number
     // of times and once more per press of Reconnect (mjolnir-hqdn.2). Decided on samples only.
     const retry = new VideoRetry();
@@ -506,6 +513,8 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       // wait that ends with nothing to report changes it silently, and after each report.
       r.tracks = bridge.tracks;
       r.manifestWaiting = bridge.manifestRetryAt !== undefined;
+      // Also on a timer: a run of refusals grows old with no report.
+      r.readerFull = bridge.capacity?.sustained === true;
       reportPeers();
     });
     sampleSoon = () => {

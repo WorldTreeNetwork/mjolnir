@@ -1,0 +1,47 @@
+[
+ [
+  "zyuz ports: one refusal is taken for exhaustion",
+  "r.readerFull = bridge.capacity?.sustained === true;",
+  "r.readerFull = bridge.capacity !== undefined;"
+ ],
+ [
+  "zyuz ports: never read",
+  "r.readerFull = bridge.capacity?.sustained === true;",
+  ""
+ ],
+ [
+  "zyuz ports: sticky",
+  "r.readerFull = bridge.capacity?.sustained === true;",
+  "r.readerFull ||= bridge.capacity?.sustained === true;"
+ ],
+ [
+  "zyuz page: the two roles are swapped",
+  "ctx.admission?.role === \"owner\" ? \"peer_limit_host\"",
+  "ctx.admission?.role !== \"owner\" ? \"peer_limit_host\""
+ ],
+ [
+  "zyuz page: the line stays when there is room again",
+  "\"peer_limit_guest\") : undefined;",
+  "\"peer_limit_guest\") : p.limit;"
+ ],
+ [
+  "zyuz page: a change of it alone does not repaint",
+  "|${p.limit ?? \"\"}`;",
+  "`;"
+ ],
+ [
+  "zyuz page: it replaces what else is said",
+  "const parts = [...p.states.map((c) => text(c)), ...(p.videoCode",
+  "const parts = p.limit ? [text(p.limit)] : [...p.states.map((c) => text(c)), ...(p.videoCode"
+ ],
+ [
+  "zyuz page: it is not said",
+  "...(p.limit ? [text(p.limit)] : [])",
+  ""
+ ],
+ [
+  "zyuz copy: the host is not told what leaving costs",
+  "in this session. Leaving ends your copy of this call.",
+  "in this session. Open a fresh invite to rejoin."
+ ]
+]

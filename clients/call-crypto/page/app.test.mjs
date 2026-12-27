@@ -8,7 +8,7 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { installDom } from "../support/page-dom.mjs";
-import { made } from "../support/page-platform.mjs";
+import { OPAQUE, epochOf, made } from "../support/page-platform.mjs";
 
 const PLATFORM = new URL("../support/page-platform.mjs", import.meta.url).href;
 const REPLACED = ["@moq/net", "@moq/e2ee", "@moq/publish", "@moq/watch", "../bridge.ts", "./video-player.ts", "./encoder-gate.ts"];
@@ -234,3 +234,62 @@ test("page: a second call in the same tab starts with the choices of a new page,
   assert.deepEqual(p.all(), { ...LIVE, screen: OFF.screen });
   await p.press("leave");
 });
+
+// ---- a reader with no room for a new stream of a person (mjolnir-zyuz) ----
+const LIMIT = {
+  guest: "This person cannot be followed any longer in this session. Open a fresh invite to rejoin.",
+  owner: "This person cannot be followed any longer in this session. Leaving ends your copy of this call.",
+};
+/** A guest's page on the Join screen. */
+async function guestPage() {
+  const p = await page();
+  const secret = await crypto.subtle.importKey("raw", new Uint8Array(32), "HKDF", false, ["deriveBits"]);
+  const credential = { secret, kid: 1, removedLabels: [], token: owners.token(0), root: `t/${OWNER}/room`, owner: OWNER, room: "room", label: "guest-1", exp: Math.floor(Date.now() / 1000) + 3600 };
+  await start(p.root, { kind: "guest", credential });
+  return p;
+}
+for (const role of ["guest", "owner"])
+  test(`page: a reader that has had no room for a while is said of that person to the ${role}, for as long as it holds; nothing is rebuilt and nothing else changes`, async () => {
+    const p = role === "guest" ? await guestPage() : await page();
+    await p.press("join");
+    for (const label of ["alice", "bob"]) made.inputs[0].push("present", `${label}/${OPAQUE}/${epochOf(900)}`);
+    await turns();
+    const reader = (label) => made.decryptors.find((d) => d.localPath === `mirror/${label}`);
+    const line = (label) => p.root.querySelector("#peer-states").querySelector(`[data-label="${label}"]`);
+    const sample = async () => { reader("alice").report({ kind: "track_reopened", track: "video" }); await turns(); };
+    // One refusal is no exhaustion: a report of it alone says nothing.
+    reader("alice").report({ kind: "probe_refused", epoch: epochOf(901), reason: "generation_limit", since: 0, refusals: 1, sustained: false });
+    await turns();
+    const before = [line("alice").textContent, line("bob").textContent];
+    assert.ok(before[0].startsWith("alice: ") && !before[0].includes("followed any longer"));
+    const readers = made.decryptors.length;
+    const devicesBefore = p.all();
+    asked();
+
+    reader("alice").capacity = { sustained: true };
+    await sample();
+    assert.equal(line("alice").textContent, `${before[0]} · ${LIMIT[role]}`, "what else is said of the person stays");
+    assert.equal(line("alice").dataset.limit, role === "guest" ? "peer_limit_guest" : "peer_limit_host");
+    assert.equal(line("bob").textContent, before[1], "it is said of the person concerned only");
+    // Neither time nor Reconnect takes it back, and no reader is built anew on the same key.
+    await p.press("reconnect");
+    await sample();
+    assert.ok(line("alice").textContent.endsWith(LIMIT[role]));
+    assert.equal(made.decryptors.length, readers);
+    assert.equal(p.root.dataset.state, "connected");
+    assert.deepEqual([asked(), p.all()], [[], devicesBefore]);
+
+    // A stream the reader still held was accepted: there is room, and the line goes.
+    reader("alice").capacity = { sustained: false };
+    reader("alice").report({ kind: "capacity_restored", since: 0, refusals: 2 });
+    await turns();
+    assert.equal(line("alice").textContent, before[0]);
+    assert.equal(line("alice").dataset.limit, "");
+
+    // The way out is the person's own: Leave ends this session, and a guest's page then takes an invite.
+    reader("alice").capacity = { sustained: true };
+    await sample();
+    await p.press("leave");
+    assert.equal(p.root.dataset.state, "left");
+    assert.ok(p.$("invite-paste"));
+  });
