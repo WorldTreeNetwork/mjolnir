@@ -1393,3 +1393,39 @@ the track are untouched, and only the words change.
 **Not covered.** Why Firefox's microphone was sometimes silent on a busy machine is not known: it
 did not recur in six loaded runs, and the driver now records the count that would tell. A receiver
 that decodes sound and cannot play it is not detected. Both stay on the bead.
+
+### 13.4 Neither sound nor picture after the sender's Reconnect (`mjolnir-hqdn.10`)
+
+When a sender reconnects, the relay resets what a viewer reads from the old connection with stream
+code 54, `Unroutable`. The viewer's reader took that as a failure of each track, opened the track
+again on the broadcast that had just ended, spent the track's six replacements in a few
+milliseconds and then waited out the minute. When the catalog was that track, the viewer did not
+learn that the devices were on.
+
+`Unroutable` speaks of the broadcast, never of one track, so `DecryptBridge` now ends the instance on
+it, as it does when the session closes. No track is charged. Repeated ends are paced by the policy as
+before (at once, 3 s, doubling, 60 s). Nothing else in the reader changed: marks, accepted epochs and
+the order of authentication are untouched.
+
+**Not covered** (`mjolnir-hqdn.14`). Once in sixteen runs the relay announced the new instance and sent
+no reset at all, and the viewer waited on the old one for as long as it was watched. Whether a
+withdrawal followed by a new announcement should end the held instance is a question for the
+reader's policy.
+
+### 13.5 A camera that comes back with another profile (`mjolnir-hqdn.13`)
+
+The pinned publisher gives media with another codec a new track name (`video/1`). The catalog that
+names it can reach the player before the manifest that lists it reaches the reader; the mirror then
+answers "not found", and the pinned player neither reports that nor asks again. The sender read
+"Camera live", the viewer "waiting for video", until the page was loaded again.
+
+The page now notes when the player chooses a rendition whose track the reader does not have, and
+builds that person's video path again once the track is there (`page/ports.ts`, with `retryVideo()`
+of §13.2). No timer decides it, and it is not counted as a decoder failure.
+
+A mirror that held such a request until the track came would be the better place, and would cover
+sound as well. The pin can do that, but only for its own transport code: it is not in its public
+interface. **Sound is not covered**: a microphone that comes back with another sample rate or
+channel count should meet the same fault. That was read in the source and not tested.
+
+Record of both: `clients/call-crypto/logs/prod-call/2026-12-27-hqdn-10.md`.

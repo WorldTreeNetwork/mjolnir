@@ -47,7 +47,7 @@
         "call/pacing.mutants.test.mjs": 73,
         "call/feed.test.ts": 20,
         "call/feed.mutants.test.mjs": 39,
-        "page/ports.test.ts": 37,
+        "page/ports.test.ts": 40,
         "page/peer-view.test.ts": 27,
         "page/copy.test.ts": 16,
         "page/encoder-gate.test.ts": 6
@@ -92,7 +92,7 @@
         "call/pacing.test.ts": 67,
         "call/pacing.random.test.ts": 8,
         "call/feed.test.ts": 20,
-        "page/ports.test.ts": 37,
+        "page/ports.test.ts": 40,
         "page/peer-view.test.ts": 27,
         "page/copy.test.ts": 16,
         "page/encoder-gate.test.ts": 6

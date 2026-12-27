@@ -8,6 +8,10 @@
 //
 //   OFF_SECONDS   how long both stay off after Reconnect (default 8)
 //   ON_SECONDS    how long the guest is watched after both are switched on again (default 30)
+//   CODEC_SWITCH=1  the owner's browser accepts only H.264 Constrained Baseline for the first
+//                 camera and only Main or High for the second, so the second camera is sent under
+//                 a new track name (`video/1`): the pinned publisher gives new media a new name
+//   RECONNECT=0   Reconnect is not pressed: the two devices are only switched off and on
 //
 // The steps are mute-retry.mjs `joined both`. What this driver adds is where the media stops when
 // it does not arrive: for every WebTransport session of both pages, the streams opened in each
@@ -21,6 +25,17 @@ const [ownerKind, guestKind, outDir] = process.argv.slice(2);
 if (!ownerKind || !guestKind || !outDir) throw new Error("usage: reconnect-on.mjs <owner> <guest> <out dir>");
 const OFF_SECONDS = Number(process.env.OFF_SECONDS ?? 8);
 const ON_SECONDS = Number(process.env.ON_SECONDS ?? 30);
+const CODEC_SWITCH = process.env.CODEC_SWITCH === "1";
+const RECONNECT = process.env.RECONNECT !== "0";
+
+/** The browser's answer for an H.264 profile the current turn does not allow becomes "unsupported". */
+const CODECS = `(() => {
+  const VE = globalThis.VideoEncoder;
+  if (!VE) return;
+  const turn = (globalThis[Symbol.for("mjolnir.codecs")] = { allow: /^avc1\\.42/ });
+  const ask = VE.isConfigSupported.bind(VE);
+  VE.isConfigSupported = async (c) => (/^avc1/.test(c.codec) && !turn.allow.test(c.codec) ? { supported: false, config: c } : ask(c));
+})();`.replaceAll("\\\\", "\\");
 
 /**
  * Per WebTransport session of a page, in the order they were made: when it was ready and closed,
@@ -68,7 +83,7 @@ const SESSIONS = `(() => {
 
 /** Path segments and track names derived from the call's key are shortened to four characters. */
 const opaque = (t) => t.replace(/[A-Za-z0-9_-]{22,}/g, (m) => `${m.slice(0, 4)}…`).replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, (m) => `epoch…${m.slice(-4)}`);
-const r = await run("reconnect-on", outDir, { owner: ownerKind, guest: guestKind, offSeconds: OFF_SECONDS, onSeconds: ON_SECONDS });
+const r = await run("reconnect-on", outDir, { owner: ownerKind, guest: guestKind, offSeconds: OFF_SECONDS, onSeconds: ON_SECONDS, codecSwitch: CODEC_SWITCH, reconnect: RECONNECT });
 const { checks, step } = r;
 const pressed = (page, id) => attr(page, id, "aria-pressed");
 const sessions = (page) => page.evaluate(() => (globalThis[Symbol.for("mjolnir.sessions")] ?? []).map((s) => ({ ...s })));
@@ -101,7 +116,7 @@ const guestGot = async (page) => {
 };
 
 try {
-  const owner = await r.open("owner", ownerKind, [OBSERVE, DIAL(0, false), DEVICES, SESSIONS]);
+  const owner = await r.open("owner", ownerKind, [...(CODEC_SWITCH ? [CODECS] : []), OBSERVE, DIAL(0, false), DEVICES, SESSIONS]);
   const link = await r.ownerReady(owner);
   const guest = await r.open("guest", guestKind, [OBSERVE, SESSIONS]);
   // Everything either page writes to its console, numbers masked: the reader's and the library's own lines.
@@ -129,14 +144,16 @@ try {
   await sleep(2500);
   await guestGot(guest);
   step("owner: both switched off in the call", await ownerSays(owner));
-  await owner.evaluate(() => {
-    const b = document.querySelector("#reconnect");
-    b.click();
-    b.click();
-  });
-  await until(() => owner.evaluate(() => globalThis[Symbol.for("mjolnir.dials")].ready), (n) => n >= 2, 30000);
-  await until(() => attr(owner, "#app", "data-state"), (s) => s === "connected", 30000);
-  step("owner: reconnected", await ownerSays(owner));
+  if (RECONNECT) {
+    await owner.evaluate(() => {
+      const b = document.querySelector("#reconnect");
+      b.click();
+      b.click();
+    });
+    await until(() => owner.evaluate(() => globalThis[Symbol.for("mjolnir.dials")].ready), (n) => n >= 2, 30000);
+    await until(() => attr(owner, "#app", "data-state"), (s) => s === "connected", 30000);
+    step("owner: reconnected", await ownerSays(owner));
+  }
   step("guest: as the owner reconnected", await guestGot(guest));
 
   const series = [];
@@ -155,6 +172,7 @@ try {
   step(`${OFF_SECONDS} s off after Reconnect`, { guest: offEnd.guest, ownerSessions: offEnd.owner.sessions });
   checks.nothingArrivedWhileOff = series.every((s) => s.guest.loud === 0) && offEnd.guest.videoDecoded === series[0].guest.videoDecoded;
 
+  if (CODEC_SWITCH) await owner.evaluate(() => void (globalThis[Symbol.for("mjolnir.codecs")].allow = /^avc1\.(4D|64)/i));
   await owner.click("#toggle-camera");
   await owner.click("#toggle-mic");
   const on0 = await guestGot(guest);
@@ -192,6 +210,8 @@ try {
   const failed = lines.filter((l) => l.who === "guest" && /^call: remote .* track_failed /.test(l.text));
   r.out.where.viewerTrackFailures = Object.fromEntries(failed.map((l) => [`${/track=(\S+)/.exec(l.text)?.[1]} next=${/next=(\S+)/.exec(l.text)?.[1]}`, l.count]));
   r.out.where.viewerTrackMadeToWait = lines.filter((l) => l.who === "guest" && /track_refused .*reason=retry_wait/.test(l.text)).map((l) => /track=(\S+)/.exec(l.text)?.[1]);
+  // With CODEC_SWITCH the case is only a test if the second camera really went out under a new name.
+  if (CODEC_SWITCH) checks.secondCameraUnderANewName = /video\/\d/.test(end.guest.trackState);
   r.out.where.viewerStreamResets = [...new Set(lines.filter((l) => l.who === "guest" && /^subscribe error: /.test(l.text)).map((l) => /error=(.*)$/.exec(l.text)?.[1]))];
   step("where", r.out.where);
   r.out.series = series;

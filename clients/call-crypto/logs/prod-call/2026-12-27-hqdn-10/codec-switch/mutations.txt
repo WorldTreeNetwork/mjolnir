@@ -1,0 +1,14 @@
+## mutations.json, against page/ports.test.ts (node 26)
+CAUGHT  h13: the rendition's ID is taken for its track's name  <- mjolnir-hqdn.13: a rendition the player chose before the reader had its track gets a new video path once the
+CAUGHT  h13: every choice is a request made too early  <- mjolnir-hqdn.13: a rendition the player chose before the reader had its track gets a new video path once the
+CAUGHT  h13: none is  <- mjolnir-hqdn.13: a rendition the player chose before the reader had its track gets a new video path once the
+CAUGHT  h13: new settings of the same track forget the refusal  <- mjolnir-hqdn.13: a rendition the player chose before the reader had its track gets a new video path once the
+CAUGHT  h13: a refusal that is given up is kept  <- mjolnir-hqdn.13: a rendition the player chose before the reader had its track gets a new video path once the
+CAUGHT  h13: built before the track is there  <- mjolnir-hqdn.13: a rendition the player chose before the reader had its track gets a new video path once the
+CAUGHT  h13: the track's coming builds nothing  <- mjolnir-hqdn.13: a rendition the player chose before the reader had its track gets a new video path once the
+CAUGHT  h13: a decoder failure builds nothing  <- mjolnir-hqdn.13: a rendition the player chose before the reader had its track gets a new video path once the
+CAUGHT  h13: a new path starts with the old one's refusal  <- mjolnir-hqdn.13: one catalog update can name another track under the same rendition, and a new path can have
+CAUGHT  h13: the choice is not watched by its ID  <- mjolnir-hqdn.13: a new video path that again chooses before the track is there waits for it as the first did
+CAUGHT  h13: nor by its entry  <- mjolnir-hqdn.13: one catalog update can name another track under the same rendition, and a new path can have
+CAUGHT  h13: the choice the path was made with is not looked at  <- mjolnir-hqdn.13: one catalog update can name another track under the same rendition, and a new path can have
+CAUGHT  h13: the page is given the ID  <- mjolnir-hqdn.13: a rendition the player chose before the reader had its track gets a new video path once the

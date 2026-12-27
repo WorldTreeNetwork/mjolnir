@@ -1,0 +1,15 @@
+[
+ ["h13: the rendition's ID is taken for its track's name", "return id === undefined ? undefined : (out?.config?.peek()?.track ?? id);", "return id;"],
+ ["h13: every choice is a request made too early", "askedTooEarly = name !== undefined && !hasTrack(name) ? name : undefined;", "askedTooEarly = name;"],
+ ["h13: none is", "askedTooEarly = name !== undefined && !hasTrack(name) ? name : undefined;", "askedTooEarly = undefined;"],
+ ["h13: new settings of the same track forget the refusal", "if (name === asked) return; // the same track with other settings: it was asked for before", ""],
+ ["h13: a refusal that is given up is kept", "askedTooEarly = name !== undefined && !hasTrack(name) ? name : undefined;", "if (name !== undefined && !hasTrack(name)) askedTooEarly = name;"],
+ ["h13: built before the track is there", "const trackCame = askedTooEarly !== undefined && hasTrack(askedTooEarly);", "const trackCame = askedTooEarly !== undefined;"],
+ ["h13: the track's coming builds nothing", "(failed || trackCame)", "failed"],
+ ["h13: a decoder failure builds nothing", "(failed || trackCame)", "trackCame"],
+ ["h13: a new path starts with the old one's refusal", "      asked = askedTooEarly = undefined;\n", ""],
+ ["h13: the choice is not watched by its ID", "      if (source?.track) offs.push(watch(at, source.track, chose));\n", ""],
+ ["h13: nor by its entry", "      if (source?.config) offs.push(watch(at, source.config, chose));\n", ""],
+ ["h13: the choice the path was made with is not looked at", "      chose();\n      const source", "      const source"],
+ ["h13: the page is given the ID", "r.rendition = chosenTrack();", "r.rendition = player.video.source?.out?.track?.peek();"]
+]

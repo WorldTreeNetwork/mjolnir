@@ -70,8 +70,12 @@ export interface PlayerLike extends Disposable {
      * set the renderer's own error.
      */
     out: { stats: Getter<{ frameCount?: number; errors?: number } | undefined>; error?: Getter<unknown> };
-    /** The rendition the player selected, and why selection failed (pinned watch/src/video/source.ts). */
-    source?: { out?: { track?: Getter<string | undefined>; error?: Getter<unknown> } };
+    /**
+     * The rendition the player selected, by its ID in the catalog, its entry there, and why
+     * selection failed (pinned watch/src/video/source.ts). The entry's `track` is the name of the
+     * track it is read from, when that is not the ID (pinned hang/src/catalog/track.ts).
+     */
+    source?: { out?: { track?: Getter<string | undefined>; config?: Getter<{ track?: string } | undefined>; error?: Getter<unknown> } };
   };
   /**
    * The canvas renderer of both players (pinned watch/src/video/renderer.ts). `timestamp`: media
@@ -401,6 +405,30 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
      */
     let visibleUnknownUntil: number | undefined;
     let visibleBefore = false;
+    /**
+     * A rendition the player chose before this reader had its track. A person's catalog and the
+     * list of their tracks arrive on two streams, in either order, and the mirror refuses a track
+     * it does not have yet. The pinned player reads that refusal as the end of the rendition: it
+     * reports no error and does not ask again. So the video path is built anew, once, when the
+     * track is there. It happens when a camera comes back with another H.264 profile: the pinned
+     * publisher gives new media a new track name (`video/1`).
+     */
+    let askedTooEarly: string | undefined;
+    let asked: string | undefined;
+    /** A bridge that does not say which tracks it has is taken to have it: then nothing is built. */
+    const hasTrack = (name: string) => bridge.tracks?.some((t) => t.name === name) ?? true;
+    /** The name of the track the chosen rendition is read from: what the bridge knows it by. */
+    const chosenTrack = (): string | undefined => {
+      const out = player.video.source?.out;
+      const id = out?.track?.peek();
+      return id === undefined ? undefined : (out?.config?.peek()?.track ?? id);
+    };
+    const chose = () => {
+      const name = chosenTrack();
+      if (name === asked) return; // the same track with other settings: it was asked for before
+      asked = name;
+      askedTooEarly = name !== undefined && !hasTrack(name) ? name : undefined;
+    };
     let unbind: (() => void) | undefined;
     at.own(() => unbind?.());
     remotes.set(label, r);
@@ -422,6 +450,11 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       if (player.video.out.error) offs.push(watch(at, player.video.out.error, () => sampleSoon?.()));
       const sourceError = player.video.source?.out?.error;
       if (sourceError) offs.push(watch(at, sourceError, () => sampleSoon?.()));
+      asked = askedTooEarly = undefined;
+      chose();
+      const source = player.video.source?.out;
+      if (source?.track) offs.push(watch(at, source.track, chose));
+      if (source?.config) offs.push(watch(at, source.config, chose));
       unbind = () => {
         for (const off of offs) off();
       };
@@ -435,7 +468,10 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       // Only the decoder's own failure is tried again. A source with no rendition this browser can
       // play says so itself whenever the catalog changes; another decoder would be told the same.
       // First in the sample: everything below is then read from the path in use.
-      if (player.retryVideo && !unbuilt && retry.sample(now(), player.video.out.error?.peek() !== undefined)) {
+      const failed = player.retryVideo !== undefined && !unbuilt && retry.sample(now(), player.video.out.error?.peek() !== undefined);
+      // Not a failure of the decoder, and not counted as one: at most once per choice of a rendition.
+      const trackCame = askedTooEarly !== undefined && hasTrack(askedTooEarly);
+      if (player.retryVideo && !unbuilt && (failed || trackCame)) {
         failuresBefore = failuresNow();
         framesBefore = framesNow();
         unbind?.();
@@ -465,7 +501,7 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       r.renderError = unbuilt || player.renderer.out.error.peek() !== undefined;
       r.decodeError = player.video.out.error?.peek() !== undefined || player.video.source?.out?.error?.peek() !== undefined;
       r.decodeFailures = failuresNow();
-      r.rendition = player.video.source?.out?.track?.peek();
+      r.rendition = chosenTrack();
       // The bridge's own state for each track (mjolnir-rurh.9.2.7): read on a timer, because a
       // wait that ends with nothing to report changes it silently, and after each report.
       r.tracks = bridge.tracks;

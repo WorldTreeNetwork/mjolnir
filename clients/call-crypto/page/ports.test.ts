@@ -144,6 +144,8 @@ interface Knobs {
   videoRetryThrows?: boolean;
   /** A new path's renderer reports the tile off screen until told otherwise, as a real one does. */
   newPathStartsUnseen?: boolean;
+  /** A new path has chosen the rendition `video`, read from this track, by the time it is watched. */
+  newPathReads?: string;
   /** The microphone's encoder has no count of what it produced. */
   audioEncoderHasNoStats?: boolean;
 }
@@ -156,6 +158,8 @@ interface StubPath {
   visible: Sig<boolean>;
   renderError: Sig<unknown>;
   rendition: Sig<string | undefined>;
+  /** The chosen rendition's catalog entry: `track` when it is read from a track named otherwise. */
+  config: Sig<{ track?: string } | undefined>;
 }
 
 function rig() {
@@ -176,8 +180,9 @@ function rig() {
   const visible = new Sig<boolean>(true);
   const renderError = new Sig<unknown>(undefined);
   const rendition = new Sig<string | undefined>(undefined);
+  const config = new Sig<{ track?: string } | undefined>(undefined);
   /** Every video path the remote player stub has had; the first is the signals above. */
-  const videoPaths: StubPath[] = [{ stats: videoStats, decodeError, sourceError, painted, visible, renderError, rendition }];
+  const videoPaths: StubPath[] = [{ stats: videoStats, decodeError, sourceError, painted, visible, renderError, rendition, config }];
   /** The clock the adapter counts video retries on. */
   const clock = { now: 0 };
   /** What the remote reader's bridge states about its tracks. */
@@ -265,7 +270,7 @@ function rig() {
     InstancePolicy: class {},
     connector: () => () => Promise.resolve(undefined),
     Player: class {
-      video = { out: { stats: videoStats, error: decodeError }, source: { out: { track: rendition, error: sourceError } } };
+      video = { out: { stats: videoStats, error: decodeError }, source: { out: { track: rendition, config, error: sourceError } } };
       renderer = { out: { timestamp: painted, visible, error: renderError } };
       audio = { out: { stats: audioStats } };
       broadcast = { out: { catalog } };
@@ -277,9 +282,9 @@ function rig() {
         this.retryVideo = () => {
           log.push("retryVideo");
           if (knobs.videoRetryThrows) throw new Error("retryVideo threw");
-          const p: StubPath = { stats: new Sig<{ frameCount?: number; errors?: number } | undefined>({ frameCount: 0, errors: 0 }), decodeError: new Sig<unknown>(undefined), sourceError: new Sig<unknown>(undefined), painted: new Sig<{ asMicros(): number } | undefined>(undefined), visible: new Sig<boolean>(knobs.newPathStartsUnseen !== true), renderError: new Sig<unknown>(undefined), rendition: new Sig<string | undefined>(undefined) };
+          const p: StubPath = { stats: new Sig<{ frameCount?: number; errors?: number } | undefined>({ frameCount: 0, errors: 0 }), decodeError: new Sig<unknown>(undefined), sourceError: new Sig<unknown>(undefined), painted: new Sig<{ asMicros(): number } | undefined>(undefined), visible: new Sig<boolean>(knobs.newPathStartsUnseen !== true), renderError: new Sig<unknown>(undefined), rendition: new Sig<string | undefined>(knobs.newPathReads && "video"), config: new Sig<{ track?: string } | undefined>(knobs.newPathReads ? { track: knobs.newPathReads } : undefined) };
           videoPaths.push(p);
-          this.video = { out: { stats: p.stats, error: p.decodeError }, source: { out: { track: p.rendition, error: p.sourceError } } };
+          this.video = { out: { stats: p.stats, error: p.decodeError }, source: { out: { track: p.rendition, config: p.config, error: p.sourceError } } };
           this.renderer = { out: { timestamp: p.painted, visible: p.visible, error: p.renderError } };
         };
       }
@@ -940,6 +945,98 @@ const fail = (p: StubPath, errors: number) => {
   p.stats.set({ frameCount: p.stats.peek()?.frameCount ?? 0, errors });
   p.decodeError.set(new Error("decoder failed"));
 };
+
+/** The player chooses the catalog's rendition `video`, read from the track `name`. */
+const choose = (p: StubPath, name: string) => {
+  p.config.set(name === "video" ? {} : { track: name });
+  p.rendition.set("video");
+};
+const listed = (...names: string[]): TrackStateLike[] => names.map((name) => ({ name, phase: "reading", deliveredAt: undefined, startTimeouts: 0, failure: undefined }));
+
+test("mjolnir-hqdn.13: a rendition the player chose before the reader had its track gets a new video path once the track is there, and only then", async () => {
+  const { r, sample, retries } = await withAlice();
+  r.bridge.tracks = listed("catalog.json", "video");
+  choose(r.videoPaths[0], "video");
+  assert.equal(sample(0).rendition, "video");
+  assert.equal(retries(), 0, "the track was there when it was chosen");
+
+  // The camera comes back under a new track name, and the catalog overtakes the list of tracks.
+  // The rendition keeps its ID in the catalog: only its entry names the new track.
+  choose(r.videoPaths[0], "video/1");
+  assert.deepEqual([sample(500).videoRetry, sample(500).rendition], ["none", "video/1"], "the name the bridge knows it by");
+  sample(60_000);
+  assert.equal(retries(), 0, "nothing to read yet: nothing is built");
+  r.bridge.tracks = listed("catalog.json", "video", "video/1");
+  // Its settings change before the next sample: it is still the track that was refused.
+  r.videoPaths[0].config.set({ track: "video/1" });
+  let s = sample(60_500);
+  assert.equal(retries(), 1, "the track came: the path that was refused is replaced at the next sample");
+  assert.deepEqual([s.videoRetry, s.decodeError, s.decodeFailures, s.frames], ["none", false, 0, 3], "it is no decoder failure, and the frames counted before stay");
+  choose(r.videoPaths[1], "video/1");
+  for (let at = 61_000; at < 70_000; at += 500) s = sample(at);
+  assert.equal(retries(), 1, "once");
+
+  // It spent none of the decoder's own tries.
+  fail(r.videoPaths[1], 1);
+  assert.equal(sample(70_000).videoRetry, "trying");
+  sample(71_000);
+  assert.equal(retries(), 2, "one second after the decoder's first failure");
+
+  // A choice that is given up before its track comes leaves nothing behind.
+  choose(r.videoPaths[2], "video/2");
+  sample(72_000);
+  choose(r.videoPaths[2], "video");
+  r.bridge.tracks = listed("catalog.json", "video", "video/1", "video/2");
+  sample(72_500);
+  assert.equal(retries(), 2);
+});
+
+test("mjolnir-hqdn.13: a new video path that again chooses before the track is there waits for it as the first did", async () => {
+  const { r, sample, retries } = await withAlice();
+  choose(r.videoPaths[0], "video/1");
+  r.bridge.tracks = listed("video/1");
+  sample(0);
+  assert.equal(retries(), 1);
+  r.bridge.tracks = [];
+  choose(r.videoPaths[1], "video/1");
+  sample(500);
+  assert.equal(retries(), 1);
+  r.bridge.tracks = listed("video/1");
+  sample(1_000);
+  assert.equal(retries(), 2);
+});
+
+test("mjolnir-hqdn.13: one catalog update can name another track under the same rendition, and a new path can have chosen before it is watched", async () => {
+  const { r, sample, retries } = await withAlice();
+  r.bridge.tracks = listed("video");
+  choose(r.videoPaths[0], "video");
+  sample(0);
+  r.videoPaths[0].config.set({ track: "video/1" }); // the ID stays: only the entry changes
+  assert.equal(sample(500).rendition, "video/1");
+  r.bridge.tracks = listed("video", "video/1");
+  r.knobs.newPathReads = "video/1";
+  sample(1_000);
+  assert.equal(retries(), 1);
+  sample(1_500);
+  sample(2_000);
+  assert.equal(retries(), 1, "the new path chose the same track, which is there: it was not refused");
+
+  r.knobs.newPathReads = "video/2";
+  r.videoPaths[1].config.set({ track: "video/2" });
+  r.bridge.tracks = listed("video", "video/1", "video/2");
+  sample(2_500);
+  assert.equal(retries(), 2);
+  // The path after that is refused at once: the track it chose went in the meantime.
+  r.bridge.tracks = listed("video");
+  r.knobs.newPathReads = "video/3";
+  fail(r.videoPaths[2], 1);
+  sample(3_000);
+  sample(4_000);
+  assert.equal(retries(), 3, "the decoder's own try");
+  r.bridge.tracks = listed("video", "video/3");
+  sample(4_500);
+  assert.equal(retries(), 4, "what it had chosen when it was made has come");
+});
 
 test("mjolnir-hqdn.2: a decoder failure is tried again by building the video path anew after 1 s, then 5 s, then 15 s, and then no more", async () => {
   const { r, sample, retries, watched } = await withAlice();
