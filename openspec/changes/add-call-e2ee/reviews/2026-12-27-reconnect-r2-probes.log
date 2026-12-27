@@ -1,0 +1,32 @@
+# 2026-12-27T01:47:30Z origin/main 1e081f5d, bun 1.3.14, node v26.3.0, pinned deps verified against scripts/pinned-deps.lock
+$ bun test ./e1e2.test.ts
+bun test v1.3.14 (0d9b296a)
+e1e2.test.ts:
+E1 {
+  a: "01a2b52e-74cb-73b6-a597-98371d5b8461",
+  b: "01a2b52e-74cb-73b6-a597-9e4fb476a827",
+  d: "01a2b52e-74cb-73b6-a597-a3f811dd55e7",
+  e: "01a2b52e-74cb-73b6-a597-a5c78be35492",
+}
+E2 overlap: old generation left announced and live {
+  tookMs: 11,
+  second: [ "PLAINTEXT-MARKER:video:10000:0:0", "PLAINTEXT-MARKER:video:10000:1:1", "PLAINTEXT-MARKER:video:20000:0:2",
+    "PLAINTEXT-MARKER:video:20000:1:3"
+  ],
+  kinds: [ "accepted", "accepted" ],
+}
+E2 old generation retired first {
+  tookMs: 1513,
+  second: [ "PLAINTEXT-MARKER:video:10000:0:0", "PLAINTEXT-MARKER:video:10000:1:1", "PLAINTEXT-MARKER:video:20000:0:2",
+    "PLAINTEXT-MARKER:video:20000:1:3"
+  ],
+  kinds: [ "accepted", "instance_ended", "probe_timeout", "accepted" ],
+}
+ 3 pass
+ 0 fail
+Ran 3 tests across 1 file. [1.64s]
+$ node --test ./e4.test.ts
+E4 {"sameLabelReissue":{"ok":false,"error":"mint_paste_label_used"},"freshLabel":"guest-n2","sameKey":{"ok":true,"same":true},"refreshWithFresh":{"ok":false,"error":"refresh_wrong_label"},"lateSameLabel":{"result":{"ok":true},"endedAt2100":true,"deadline":2000},"newJoin":{"label":"guest-n2","deadline":5000,"admissibleAt2100":true,"sameRoot":true}}
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
