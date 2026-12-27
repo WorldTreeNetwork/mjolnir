@@ -307,6 +307,8 @@ Firefox 161.0.1 and Brave 159.0.8154.113, headless, synthetic media, local build
 
 ### 8.4 Not done in the repair
 
+The first three are the rest of finding 6 and are filed as `mjolnir-rurh.5.2.1`.
+
 - No retry of a probe when the tab becomes visible again, and no release of probes on suspension.
   A probe that times out in a hidden tab gives no diagnosis, which is the safe side.
 - No memory of a refusal across selections: each selection tests again.
