@@ -246,7 +246,7 @@ async function owedRetry(name: "video" | typeof MANIFEST, end = true) {
     return recv.call(this);
   };
   const w = await world({ tracks: { video: 1000 }, clock });
-  const { b, epoch } = await w.startPublisher();
+  const { b, epoch, generation } = await w.startPublisher();
   const path = w.rel(epoch);
   const count = (kind: string, track?: string) => w.events.filter((e) => e.kind === kind && (track === undefined || (e as { track?: string }).track === track)).length;
   const of = (n: string) => w.dec.policy.inspect().tracks.find((t) => t.name === n)!;
@@ -287,7 +287,7 @@ async function owedRetry(name: "video" | typeof MANIFEST, end = true) {
     }
     const applied = () => count("manifest_applied");
     return {
-      w, clock, opens, generations, count, of, mirror, mark, retryAt, path, close, applied,
+      w, clock, opens, generations, count, of, mirror, mark, retryAt, path, close, applied, generation,
       /** The same epoch announced again and accepted. */
       reaccept: () => until(() => (w.dec.reconcile([path]), count("accepted") === 2), "the same epoch accepted again", 6000),
       state: () => w.dec.tracks.find((t) => t.name === "video"),
@@ -432,6 +432,76 @@ test("S7 one retry timer per name: video waits for its clocked retry, is taken o
     await sleep(200);
     assert.equal(s.opens.video, 8);
     assert.equal(s.count("instance_ended"), 0);
+  } finally {
+    await s.close();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// mjolnir-3yr3 (review 2026-12-27 of the follow-ups, P1): the first manifest group is the one the
+// probe took. A stream error while the rest of it is read must be handled as the same error on
+// any later manifest group is: the instance ends, and the epoch is probed and accepted again.
+import { editTrack } from "./pinned-support.ts";
+
+/** The manifest's physical track, with the end of the next group read replaced by a stream reset, once per `arm()`. */
+function resetManifestTail(w: Awaited<ReturnType<typeof world>>, physical: string) {
+  let armed = false;
+  w.setEdit((remote: any) =>
+    editTrack(remote, () => physical, (f: any) => {
+      if (f !== undefined || !armed) return f;
+      armed = false;
+      throw new NetErrors.Stream(StreamCode.Internal);
+    }),
+  );
+  return { arm: () => void (armed = true), spent: () => !armed };
+}
+
+test("S8 a stream error after the first frame of the probe's manifest group: the instance ends like on any later group, the epoch is accepted again, and snapshots and media go on", { timeout: 20000 }, async () => {
+  const w = await world({ tracks: { video: 1000 } });
+  const { b, epoch, generation } = await w.startPublisher();
+  const count = (kind: string) => w.events.filter((e) => e.kind === kind).length;
+  try {
+    const tail = resetManifestTail(w, String(await generation.name(MANIFEST)));
+    tail.arm();
+    w.dec.announce(w.rel(epoch));
+    await until(() => count("accepted") >= 1 && tail.spent(), "accepted, and the first group's end was reset");
+    await until(() => count("instance_ended") === 1, "the instance ended");
+    await until(() => count("accepted") === 2, "the epoch accepted again", 6000);
+    const before = count("manifest_applied");
+    await until(() => count("manifest_applied") >= before + 3, "snapshots go on");
+    const mirror = await w.mirrored("video");
+    w.write("video", 10000, 1).finish();
+    assert.ok((await readFrames(mirror, 1))[0].includes(":video:10000:0:"));
+    assert.equal(count("instance_ended"), 1);
+    assert.equal(count("track_failed"), 0, "a stream error on the manifest is not a track failure");
+    mirror.close();
+  } finally {
+    await w.dec.close();
+    await b.retire();
+  }
+});
+
+test("S9 the same error when the epoch is accepted again with the manifest's retry due and the probe's frame a duplicate: the instance ends, the retry stays spent, the next acceptance reads on and video plays", { timeout: 20000 }, async () => {
+  const s = await owedRetry(MANIFEST);
+  try {
+    const tail = resetManifestTail(s.w, String(await s.generation.name(MANIFEST)));
+    s.clock.jump(LIMITS.windowMs + 1000);
+    const before = s.applied();
+    tail.arm();
+    await s.reaccept();
+    await until(() => tail.spent(), "the first group's end was reset");
+    await until(() => s.count("instance_ended") === 2, "the instance accepted second ended");
+    assert.equal(s.applied(), before, "the probe's frame was the snapshot already applied");
+    assert.equal(s.of(MANIFEST).resubs, 1, "the owed retry was taken, once");
+    // The second end inside 10 s is paced by C1: 3 s.
+    s.clock.jump(LIMITS.backoffBaseMs + 100);
+    await until(() => (s.w.dec.reconcile([s.path]), s.count("accepted") === 3), "accepted a third time", 6000);
+    await until(() => s.applied() > before, "a fresh snapshot is applied");
+    assert.equal(s.of(MANIFEST).resubs, 1, "a new instance starts the manifest uncharged");
+    await until(() => s.state()?.phase === "idle" || s.state()?.phase === "reading", "video subscribed");
+    await s.fresh();
+    assert.equal(s.count("instance_ended"), 2);
+    assert.equal(s.generations.size, 1, "one consuming generation throughout");
   } finally {
     await s.close();
   }

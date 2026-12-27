@@ -1014,7 +1014,7 @@ export class DecryptBridge {
       return this.#endSession(session);
     }
     this.#manifestFrame(session, h, f);
-    this.#tasks.spawn(this.#drainManifestGroup(session, h, first).then(() => this.#readManifest(session, h, manifest)));
+    this.#tasks.spawn(this.#readManifest(session, h, manifest, first));
   }
 
   #releaseEpoch(s: EpochState): void {
@@ -1043,8 +1043,15 @@ export class DecryptBridge {
     }
   }
 
-  async #readManifest(session: Session, h: TrackHandle, track: OwnedTrack): Promise<void> {
+  /**
+   * Read the manifest subscription of `session`. `first` is the group the probe took and read one
+   * frame of: the rest of it is read here, inside the same handler as every later group, so an
+   * error on it ends the instance (or fails the track) instead of leaving an accepted instance
+   * with nothing reading its manifest.
+   */
+  async #readManifest(session: Session, h: TrackHandle, track: OwnedTrack, first?: OwnedGroup): Promise<void> {
     try {
+      if (first) await this.#drainManifestGroup(session, h, first);
       for (;;) {
         const g = await track.recvGroup();
         if (session.ended || !h.current) return g?.close();
