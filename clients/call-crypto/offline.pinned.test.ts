@@ -563,6 +563,40 @@ test("B3 the handles C1 issued before offline(), submitted after it: the accepte
   assert.ok((await readFrames(video, 1))[0]!.startsWith(`${MARK}:video:11000:0:`), "the new instance delivers");
 }, { held: true }));
 
+// mjolnir-nrtl. C1's candidate table holds LIMITS.candidates records, a limit of its own beside the
+// generation cache. `offline()` withdraws them all (`reconcile([])`), and the next connection's set
+// lists some again. A record listed again keeps what it had: here, the count of its timeouts.
+for (const fillers of [LIMITS.candidates - 2, LIMITS.candidates - 1] as const)
+  test(`B1 the candidate table ${fillers === LIMITS.candidates - 1 ? "full" : "one short of full"} (${fillers + 1} records) across a loss: an epoch that missed once, listed again beside a new greater one after its wait has run out, backs off 6 s on its second miss, not 3 s`, { timeout: 60_000 }, async () => {
+    const c = cred();
+    const opaque = String(await c.path("call"));
+    const rel = (e: string) => `alice/${opaque}/${e}`;
+    const p = new InstancePolicy({ profile: "moq-e2ee-01-wip", kid: 1, label: "alice", opaque });
+    const epochs = Array.from({ length: fillers + 2 }, () => c.produce().epoch as string).sort();
+    // The epoch under test is the greatest but one; the greatest is offered only after the loss.
+    const [later, b] = [epochs.pop()!, epochs.pop()!];
+    let now = 1_000_000;
+    const missOnce = (epoch: string) => {
+      assert.equal(p.nextCandidate(now), epoch);
+      const sub = p.subscribe(epoch, now);
+      assert.ok(sub, "probe started");
+      assert.equal(p.probeEnded(sub as Subscription, now), true);
+      return p.inspect().candidates.find((x) => x.epoch === epoch)!.retryAt - now;
+    };
+    assert.equal(p.reconcile([rel(b)]), "complete");
+    assert.equal(missOnce(b), LIMITS.backoffBaseMs, "the first miss: 3 s");
+    // The connection that is about to be lost lists it with the rest.
+    assert.equal(p.reconcile([b, ...epochs].map(rel)), "complete");
+    assert.equal(p.inspect().candidates.length, fillers + 1);
+    now += LIMITS.backoffBaseMs + 1_000;
+    p.tick(now);
+    // The loss, as `offline()` tells C1; then the next connection's set.
+    assert.equal(p.reconcile([]), "complete");
+    assert.equal(p.reconcile([rel(b), rel(later)]), "complete");
+    assert.equal(missOnce(later), LIMITS.backoffBaseMs, "the new epoch is the greater: probed first, its first miss");
+    assert.equal(missOnce(b), 2 * LIMITS.backoffBaseMs, "the epoch listed again remembers its first miss");
+  });
+
 // B2. mjolnir-a8tt through offline(): a name that failed until its budget was spent is owed one
 // clocked retry, and that retry must not be lost when the instance ends by a loss of the connection
 // and the epoch is accepted again. The fixture is that of session-close.pinned.test.ts (S4, S5) with

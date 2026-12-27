@@ -502,7 +502,11 @@ export class InstancePolicy {
       } else overflow = true;
     }
     const kept = new Set(top);
-    for (const [e, c] of this.#candidates) if (!kept.has(e)) c.available = false;
+    // Every record takes its place in the new set before any new epoch is admitted. Admitting one
+    // into a full table forgets the withdrawn records whose wait has run out, and a record that
+    // the set lists again must not be among them: it would come back as new, without the count
+    // of its timeouts (after `reconcile([])` every record is withdrawn until this line).
+    for (const [e, c] of this.#candidates) c.available = kept.has(e);
     let fits = !overflow;
     for (const e of top) if (this.#admit(e) === "full") fits = false;
     this.#incomplete = !fits;
