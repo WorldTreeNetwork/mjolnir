@@ -1,0 +1,538 @@
+diff --git a/rs/moq-net/src/lite/subscriber.rs b/rs/moq-net/src/lite/subscriber.rs
+index ff46d7a..b22d0dd 100644
+--- a/rs/moq-net/src/lite/subscriber.rs
++++ b/rs/moq-net/src/lite/subscriber.rs
+@@ -2877,6 +2877,7 @@ impl kio::Task for SourceServe {
+ 						instance: self.instance.clone(),
+ 						node: self.node,
+ 						name: request.name().to_string(),
++						fetched: Default::default(),
+ 					};
+ 					// One machine per track serves its lone subscription and any number
+ 					// of fetches concurrently.
+@@ -5501,6 +5502,7 @@ mod tests {
+ 				instance: None,
+ 				node: None,
+ 				name: "video".to_string(),
++				fetched: Default::default(),
+ 			};
+ 			let broadcast = crate::broadcast::Info::new().produce();
+ 			let request = broadcast.reserve_track("video").unwrap();
+@@ -5576,6 +5578,7 @@ mod tests {
+ 			instance: None,
+ 			node: None,
+ 			name: "video".to_string(),
++			fetched: Default::default(),
+ 		};
+ 		let broadcast = crate::broadcast::Info::new().produce();
+ 		let request = broadcast.reserve_track("video").unwrap();
+@@ -5687,6 +5690,7 @@ mod tests {
+ 			instance: None,
+ 			node: None,
+ 			name: "video".to_string(),
++			fetched: Default::default(),
+ 		};
+ 		let broadcast = crate::broadcast::Info::new().produce();
+ 		let request = broadcast.reserve_track("video").unwrap();
+@@ -5743,6 +5747,7 @@ mod tests {
+ 			instance: None,
+ 			node: None,
+ 			name: "video".to_string(),
++			fetched: Default::default(),
+ 		};
+ 		let broadcast = crate::broadcast::Info::new().produce();
+ 		let request = broadcast.reserve_track("video").unwrap();
+@@ -6095,6 +6100,7 @@ mod tests {
+ 				instance: None,
+ 				node: None,
+ 				name: "video".to_string(),
++				fetched: Default::default(),
+ 			};
+ 			let broadcast = crate::broadcast::Info::new().produce();
+ 			let request = broadcast.reserve_track("video").unwrap();
+@@ -6174,6 +6180,7 @@ mod tests {
+ 			instance: None,
+ 			node: None,
+ 			name: "video".to_string(),
++			fetched: Default::default(),
+ 		};
+ 		let broadcast = crate::broadcast::Info::new().produce();
+ 		let serve_loop = ServeLoop::new(
+@@ -6243,6 +6250,7 @@ mod tests {
+ 			instance: None,
+ 			node: None,
+ 			name: "video".to_string(),
++			fetched: Default::default(),
+ 		};
+ 		let broadcast = crate::broadcast::Info::new().produce();
+ 		let request = broadcast.reserve_track("video").unwrap();
+@@ -6365,6 +6373,7 @@ mod tests {
+ 			instance: None,
+ 			node: None,
+ 			name: "video".to_string(),
++			fetched: Default::default(),
+ 		};
+ 		let broadcast = crate::broadcast::Info::new().produce();
+ 		let serving = ServeLoop::new(&serve, broadcast.reserve_track("video").unwrap(), Default::default());
+@@ -6439,6 +6448,7 @@ mod tests {
+ 				instance: None,
+ 				node: None,
+ 				name: "video".to_string(),
++				fetched: Default::default(),
+ 			};
+ 			let broadcast = crate::broadcast::Info::new().produce();
+ 			let serving = ServeLoop::new(
+@@ -6611,6 +6621,7 @@ mod tests {
+ 				instance: None,
+ 				node: None,
+ 				name: "video".to_string(),
++				fetched: Default::default(),
+ 			},
+ 			request,
+ 		);
+@@ -6684,13 +6695,15 @@ mod tests {
+ 					instance: None,
+ 					node: None,
+ 					name: "video".into(),
++					fetched: Default::default(),
+ 				};
+ 				let info = track::Info::default().with_timescale(None);
+ 				let track = track::Producer::new(Arc::new(crate::broadcast::Info::default()), "video", info.clone());
+ 				let dynamic = track.requests();
+ 				let fetch = track.consume().fetch_group(4, None);
+ 				let request = dynamic.requested_fill_group().await.unwrap();
+-				let mut run = FetchServeRun::new(serve, request, FetchInfo::Known(info));
++				let fetched = serve.fetched.clone();
++				let mut run = FetchServeRun::new(serve, request, FetchInfo::Known(info), true);
+ 				let waiter = kio::Waiter::noop();
+ 				assert!(kio::Task::poll(&mut run, &waiter).is_pending(), "{version}: {end}");
+ 				assert_eq!(session.log.bi_opens(), 0);
+@@ -6708,6 +6721,20 @@ mod tests {
+ 					assert!(kio::Task::poll(&mut run, &waiter).is_ready(), "{version}: {end}");
+ 				}
+ 				drop(run);
++				let sent = u64::from(end == "credit");
++				let count = |count: &atomic::AtomicU64| count.load(atomic::Ordering::Relaxed);
++				assert_eq!(
++					[
++						&fetched.own,
++						&fetched.forwarded,
++						&fetched.served,
++						&fetched.refused,
++						&fetched.withdrawn
++					]
++					.map(count),
++					[0, sent, 0, 0, sent],
++					"{version}: {end}: only a FETCH that was sent counts"
++				);
+ 				// An abandoned FETCH says so on both halves, so the publisher serving it reads a
+ 				// cancellation rather than a fault.
+ 				let cancelled = match end {
+@@ -6720,6 +6747,133 @@ mod tests {
+ 		}
+ 	}
+ 
++	/// What the counts line logs, field by field, as any subscriber sees it.
++	#[derive(Clone, Default)]
++	struct Lines(Arc<std::sync::Mutex<Vec<(tracing::Level, Vec<(String, String)>)>>>);
++
++	impl tracing::Subscriber for Lines {
++		fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
++			true
++		}
++
++		fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
++			tracing::span::Id::from_u64(1)
++		}
++
++		fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
++		fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
++		fn enter(&self, _: &tracing::span::Id) {}
++		fn exit(&self, _: &tracing::span::Id) {}
++
++		fn event(&self, event: &tracing::Event<'_>) {
++			struct Fields(Vec<(String, String)>);
++			impl tracing::field::Visit for Fields {
++				fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
++					self.0.push((field.name().to_string(), format!("{value:?}")));
++				}
++			}
++			let mut fields = Fields(Vec::new());
++			event.record(&mut fields);
++			self.0.lock().unwrap().push((*event.metadata().level(), fields.0));
++		}
++	}
++
++	/// Every FETCH sent is counted by who asked and how it ended, and the copy's one line
++	/// says so once its last holder is gone, with counts and nothing that names the track.
++	#[kio::test]
++	async fn upstream_fetches_are_counted_by_asker_and_outcome() {
++		use crate::lite::test_transport::ScriptedSession;
++
++		let fetched = Arc::new(UpstreamFetches::default());
++		let waiter = kio::Waiter::noop();
++		// How often each pair runs, all different so no two counts can be swapped unseen.
++		for (forwarded, outcome, times) in [
++			(false, "served", 1),
++			(false, "refused", 2),
++			(false, "withdrawn", 4),
++			(true, "served", 8),
++			(true, "refused", 16),
++			(true, "withdrawn", 32),
++		] {
++			for _ in 0..times {
++				let session = match outcome {
++					"served" => ScriptedSession::eof(vec![0, 1, b'x']),
++					"refused" => ScriptedSession::per_stream_reset(vec![Vec::new()]),
++					_ => ScriptedSession::new(Vec::new()),
++				};
++				let info = track::Info::default()
++					.with_timescale(Timescale::MILLI)
++					.with_max_age(None);
++				let track = track::Producer::new(
++					Arc::new(crate::broadcast::Info::default()),
++					"secret-track",
++					info.clone(),
++				);
++				track.received();
++				let requests = track.requests();
++				let mut reader = None;
++				let mut fetching = None;
++				match forwarded {
++					true => fetching = Some(track.consume().fetch_group(1, None)),
++					// A gap no feed will bring is the reader's own miss.
++					false => {
++						for key in [0, 2] {
++							track
++								.create_group(group::Info { start: key })
++								.unwrap()
++								.finish()
++								.unwrap();
++						}
++						track.set_unfed(true);
++						let delay = track::Delay::default().with_max(Duration::from_secs(30));
++						let mut subscribed = track.subscribe(Subscription::default().with_delay(delay));
++						while subscribed.poll_recv_group(&waiter).is_ready() {}
++						reader = Some(subscribed);
++					}
++				}
++				let Poll::Ready(Ok(fill)) = requests.poll_requested_groups(&waiter) else {
++					panic!("{outcome}: group 1 is asked");
++				};
++				assert_eq!((fill.is_fetch(), fill.start().group), (forwarded, 1));
++				let serve = TrackServe {
++					validity: Default::default(),
++					route: None,
++					source: None,
++					subscriber: pipelining(crate::driver::Transport::new(session), VERSION),
++					path: Path::from_static("secret-room"),
++					instance: None,
++					node: None,
++					name: "secret-track".into(),
++					fetched: fetched.clone(),
++				};
++				let mut run = FillServeRun::new(serve, fill, FetchInfo::Known(info));
++				// A served fill then waits for its reader to pick the group up.
++				let done = kio::Task::poll(&mut run, &waiter).is_ready();
++				assert!(!done || outcome != "withdrawn", "{forwarded}: nothing answered yet");
++				drop((reader, fetching));
++				assert!(kio::Task::poll(&mut run, &waiter).is_ready(), "{forwarded} {outcome}");
++			}
++		}
++
++		let lines = Lines::default();
++		tracing::subscriber::with_default(lines.clone(), || drop(fetched));
++		let field = |name: &str, value: &str| (name.to_string(), value.to_string());
++		assert_eq!(
++			*lines.0.lock().unwrap(),
++			[(
++				tracing::Level::INFO,
++				vec![
++					field("message", "upstream fetches"),
++					field("own", "7"),
++					field("forwarded", "56"),
++					field("served", "9"),
++					field("refused", "18"),
++					field("withdrawn", "36"),
++				]
++			)]
++		);
++	}
++
+ 	/// A track still waiting on TRACK_INFO ends once nobody wants it, whether its TRACK
+ 	/// transport header never finished, its request is stuck in
+ 	/// send, or its peer never answers.
+@@ -6768,6 +6922,7 @@ mod tests {
+ 					instance: None,
+ 					node: None,
+ 					name: "video".to_string(),
++					fetched: Default::default(),
+ 				},
+ 				request,
+ 			);
+@@ -6822,6 +6977,7 @@ mod tests {
+ 			instance: None,
+ 			node: None,
+ 			name: "video".to_string(),
++			fetched: Default::default(),
+ 		};
+ 		(waiting, TrackServeRun::new(serve, request))
+ 	}
+@@ -7224,6 +7380,7 @@ mod tests {
+ 				instance: None,
+ 				node: None,
+ 				name: "video".to_string(),
++				fetched: Default::default(),
+ 			},
+ 			request,
+ 		);
+@@ -7419,6 +7576,7 @@ mod tests {
+ 				instance: None,
+ 				node: None,
+ 				name: "video".to_string(),
++				fetched: Default::default(),
+ 			},
+ 			request,
+ 		);
+@@ -7472,6 +7630,7 @@ mod tests {
+ 			instance: None,
+ 			node: None,
+ 			name: "catalog.json".to_string(),
++			fetched: Default::default(),
+ 		};
+ 
+ 		let broadcast = crate::broadcast::Info::new().produce();
+@@ -7541,6 +7700,7 @@ mod tests {
+ 			instance: None,
+ 			node: None,
+ 			name: "audio".to_string(),
++			fetched: Default::default(),
+ 		};
+ 
+ 		let broadcast = crate::broadcast::Info::new().produce();
+@@ -7607,6 +7767,7 @@ mod tests {
+ 				instance: None,
+ 				node: None,
+ 				name: "audio".to_string(),
++				fetched: Default::default(),
+ 			};
+ 
+ 			let broadcast = crate::broadcast::Info::new().produce();
+@@ -7706,6 +7867,7 @@ mod tests {
+ 			instance: None,
+ 			node: None,
+ 			name: "audio".to_string(),
++			fetched: Default::default(),
+ 		};
+ 
+ 		let broadcast = crate::broadcast::Info::new().produce();
+@@ -7769,6 +7931,7 @@ mod tests {
+ 				instance: None,
+ 				node: None,
+ 				name: "audio".to_string(),
++				fetched: Default::default(),
+ 			};
+ 
+ 			let broadcast = crate::broadcast::Info::new().produce();
+@@ -7889,6 +8052,7 @@ mod tests {
+ 					instance: None,
+ 					node: None,
+ 					name: "catalog.json".to_string(),
++					fetched: Default::default(),
+ 				},
+ 				session,
+ 				producer,
+@@ -7965,6 +8129,7 @@ mod tests {
+ 				instance: None,
+ 				node: None,
+ 				name: "video".into(),
++				fetched: Default::default(),
+ 			};
+ 			let broadcast = crate::broadcast::Info::new().produce();
+ 			let mut serving = ServeLoop::new(&serve, broadcast.reserve_track("video").unwrap(), Default::default());
+@@ -8039,6 +8204,7 @@ mod tests {
+ 				instance: None,
+ 				node: None,
+ 				name: "video".into(),
++				fetched: Default::default(),
+ 			};
+ 			let broadcast = crate::broadcast::Info::new().produce();
+ 			let mut serving = ServeLoop::new(&serve, broadcast.reserve_track("video").unwrap(), Default::default());
+@@ -10804,6 +10970,8 @@ struct TrackServe {
+ 	/// The node to ask for (lite-07), or none to let the peer select.
+ 	node: Option<crate::route::NodeId>,
+ 	name: String,
++	/// The FETCHes sent for this copy, logged once the last holder lets go of it.
++	fetched: Arc<UpstreamFetches>,
+ }
+ 
+ impl TrackServe {
+@@ -13210,12 +13378,84 @@ impl kio::Task for FillServeRun {
+ 				debug_assert!(false, "fill group {key} left unanswered");
+ 				return Poll::Ready(());
+ 			}
+-			let run = FetchServeRun::new(self.serve.clone(), self.fill.group(key), self.info.clone());
++			let run = FetchServeRun::new(
++				self.serve.clone(),
++				self.fill.group(key),
++				self.info.clone(),
++				self.fill.is_fetch(),
++			);
+ 			self.run = Some((key, run));
+ 		}
+ 	}
+ }
+ 
++/// How the FETCHes one upstream copy sent ended, logged as a single info line when the copy
++/// is let go. Counts only: neither the broadcast nor the track is named.
++#[derive(Default)]
++struct UpstreamFetches {
++	/// Sent for this side's own readers, which missed a group.
++	own: atomic::AtomicU64,
++	/// Sent because a [`track::Consumer::fetch_group`] asked, as a peer's FETCH does.
++	forwarded: atomic::AtomicU64,
++	served: atomic::AtomicU64,
++	/// Ended by the peer or the session.
++	refused: atomic::AtomicU64,
++	/// Given up by this side before it was served.
++	withdrawn: atomic::AtomicU64,
++}
++
++impl Drop for UpstreamFetches {
++	fn drop(&mut self) {
++		tracing::info!(
++			own = *self.own.get_mut(),
++			forwarded = *self.forwarded.get_mut(),
++			served = *self.served.get_mut(),
++			refused = *self.refused.get_mut(),
++			withdrawn = *self.withdrawn.get_mut(),
++			"upstream fetches"
++		);
++	}
++}
++
++/// One FETCH sent, counted as withdrawn unless it ends another way first.
++struct FetchCount {
++	fetched: Arc<UpstreamFetches>,
++	ended: bool,
++}
++
++impl FetchCount {
++	fn sent(fetched: &Arc<UpstreamFetches>, forwarded: bool) -> Self {
++		let kind = match forwarded {
++			true => &fetched.forwarded,
++			false => &fetched.own,
++		};
++		kind.fetch_add(1, atomic::Ordering::Relaxed);
++		Self {
++			fetched: fetched.clone(),
++			ended: false,
++		}
++	}
++
++	fn end(&mut self, served: bool) {
++		if std::mem::replace(&mut self.ended, true) {
++			return;
++		}
++		let outcome = match served {
++			true => &self.fetched.served,
++			false => &self.fetched.refused,
++		};
++		outcome.fetch_add(1, atomic::Ordering::Relaxed);
++	}
++}
++
++impl Drop for FetchCount {
++	fn drop(&mut self) {
++		if !self.ended {
++			self.fetched.withdrawn.fetch_add(1, atomic::Ordering::Relaxed);
++		}
++	}
++}
++
+ /// Serves one downstream fetch end-to-end on its own bidi stream: send FETCH,
+ /// then fill the group from the bare FRAME messages that follow. The track's
+ /// info comes from its TRACK_INFO, which the response waits for unread if it
+@@ -13229,6 +13469,10 @@ struct FetchServeRun {
+ 	session: Transport,
+ 	info: FetchInfo,
+ 	group: u64,
++	/// Whether a reader's FETCH asked for it, rather than this side's own miss.
++	forwarded: bool,
++	/// Set once the FETCH is written.
++	count: Option<FetchCount>,
+ 	state: FetchRunState,
+ 	/// Holds the session busy until the fetch ends.
+ 	_working: crate::session::Working,
+@@ -13273,7 +13517,7 @@ impl FetchRunState {
+ }
+ 
+ impl FetchServeRun {
+-	fn new(serve: TrackServe, request: track::GroupFill, info: FetchInfo) -> Self {
++	fn new(serve: TrackServe, request: track::GroupFill, info: FetchInfo, forwarded: bool) -> Self {
+ 		let session = serve.subscriber.session.clone();
+ 		let group = request.key();
+ 		Self {
+@@ -13285,11 +13529,22 @@ impl FetchServeRun {
+ 			session,
+ 			info,
+ 			group,
++			forwarded,
++			count: None,
+ 			state: FetchRunState::Open { request: Some(request) },
+ 		}
+ 	}
+ }
+ 
++impl FetchServeRun {
++	/// Count how the FETCH ended, if it was sent.
++	fn end(&mut self, served: bool) {
++		if let Some(count) = &mut self.count {
++			count.end(served);
++		}
++	}
++}
++
+ impl Drop for FetchServeRun {
+ 	fn drop(&mut self) {
+ 		// Dropped because the session stopped allowing the broadcast, or because the
+@@ -13451,6 +13706,7 @@ impl kio::Task for FetchServeRun {
+ 						self.state = FetchRunState::Done;
+ 						return Poll::Ready(());
+ 					}
++					self.count = Some(FetchCount::sent(&self.serve.fetched, self.forwarded));
+ 					self.state = FetchRunState::Send {
+ 						request: Some(request),
+ 						stream,
+@@ -13465,6 +13721,7 @@ impl kio::Task for FetchServeRun {
+ 						else {
+ 							unreachable!()
+ 						};
++						self.end(false);
+ 						stream.writer.abort(&err);
+ 						request.expect("request pending").reject(err);
+ 						return Poll::Ready(());
+@@ -13505,6 +13762,7 @@ impl kio::Task for FetchServeRun {
+ 							else {
+ 								unreachable!()
+ 							};
++							self.end(false);
+ 							stream.writer.abort(&err);
+ 							stream.reader.abort(&err);
+ 							request.expect("request pending").reject(err);
+@@ -13535,6 +13793,7 @@ impl kio::Task for FetchServeRun {
+ 					));
+ 					if let Err(err) = answered {
+ 						tracing::debug!(track = %self.serve.name, group = self.group, %err, "fetch refused");
++						self.end(false);
+ 						stream.writer.abort(&err);
+ 						request.reject(err);
+ 						return Poll::Ready(());
+@@ -13608,6 +13867,7 @@ impl kio::Task for FetchServeRun {
+ 					else {
+ 						unreachable!()
+ 					};
++					self.end(res.is_ok());
+ 					match res {
+ 						// Whole at a GROUP_END's end, else closed; an end the group refuses aborts it.
+ 						Ok(end) => {

@@ -99,7 +99,9 @@ The relay build consumes the public moq commit
 SHA-256 `0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070`,
 then the in-repo successor delta
 `native/mjolnir_relay/carry/runtime-setup-account.patch`
-SHA-256 `2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b5ec4e66`.
+SHA-256 `2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b5ec4e66`,
+then `native/mjolnir_relay/carry/runtime-fetch-count.patch`
+SHA-256 `1253aeceff43edf52497eac20f293e7904b11368ff9c1ac088224cdf16f51bc9`.
 There is no fork URL. Those carried files stay MIT OR Apache-2.0.
 `native/mjolnir_relay/moq-carry.sh` reproduces the tree. The vendored
 WebRTC directory remains the only WebRTC path.

@@ -3,6 +3,7 @@
 # Fetches public base 4a6f52248, applies the accepted runtime.patch and
 # checks tree 414417c3, then applies the declared successor delta
 # runtime-setup-account.patch (review 172ad773 R1) and checks the successor
+# tree, then the moq-net delta runtime-fetch-count.patch with its own hash and
 # tree. Does not publish a fork and does not edit vendor.
 #
 # The production carry lives in ./carry (byte-identical copies of the accepted
@@ -14,8 +15,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 CARRY=$HERE/carry
 DEST=$HERE/../.moq-carry
 ACCEPTED_TREE=414417c3c6e3499ff972e57ca99579f5d074ba0a
-EXPECT_TREE=205fc771098e7e2a73aac400d9466a9f7c6adf61
+ACCOUNT_TREE=205fc771098e7e2a73aac400d9466a9f7c6adf61
+EXPECT_TREE=4a61473e9412767e239959a4f2bbfdae09615471
 EXPECT_SUCCESSOR_PATCH=2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b5ec4e66
+EXPECT_FETCH_COUNT_PATCH=1253aeceff43edf52497eac20f293e7904b11368ff9c1ac088224cdf16f51bc9
 EXPECT_GRAPH_TREE=c107fb07d1067171991b71d53f2314f30e8e168c
 EXPECT_LOCK=55d760026b8efffda43b8d213e2cc6addca8c7d1bce43cd962350503adbd665f
 EXPECT_PATCH=0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070
@@ -30,6 +33,11 @@ PATCH_HASH=$(hash_of "$CARRY/runtime.patch")
 SUCCESSOR_HASH=$(hash_of "$CARRY/runtime-setup-account.patch")
 if [ "$SUCCESSOR_HASH" != "$EXPECT_SUCCESSOR_PATCH" ]; then
   echo "runtime-setup-account.patch hash $SUCCESSOR_HASH" >&2
+  exit 1
+fi
+FETCH_COUNT_HASH=$(hash_of "$CARRY/runtime-fetch-count.patch")
+if [ "$FETCH_COUNT_HASH" != "$EXPECT_FETCH_COUNT_PATCH" ]; then
+  echo "runtime-fetch-count.patch hash $FETCH_COUNT_HASH" >&2
   exit 1
 fi
 LOCK_HASH=$(hash_of "$HERE/Cargo.lock")
@@ -110,18 +118,26 @@ if [ "$TREE" != "$ACCEPTED_TREE" ]; then
     echo "accepted tree $TREE is not $ACCEPTED_TREE" >&2
     exit 1
 fi
-patch -d "$DEST" --batch --fuzz=0 -p1 < "$CARRY/runtime-setup-account.patch"
-if find "$DEST" -name '*.orig' -print | grep -q .; then
-    echo "successor patch left .orig files" >&2
-    exit 1
-fi
-git -C "$DEST" add -A
-TREE=$(git -C "$DEST" write-tree)
-echo "MOQ_CARRY_ACCEPTED_TREE=$ACCEPTED_TREE MOQ_CARRY_SUCCESSOR_TREE=$TREE"
-if [ "$TREE" != "$EXPECT_TREE" ]; then
-    echo "successor tree $TREE is not $EXPECT_TREE" >&2
-    exit 1
-fi
+
+# Applies one declared delta on top of the tree before it and checks the result.
+apply_delta() {
+    local name=$1 expect=$2
+    patch -d "$DEST" --batch --fuzz=0 -p1 < "$CARRY/$name"
+    if find "$DEST" -name '*.orig' -print | grep -q .; then
+        echo "$name left .orig files" >&2
+        exit 1
+    fi
+    git -C "$DEST" add -A
+    TREE=$(git -C "$DEST" write-tree)
+    if [ "$TREE" != "$expect" ]; then
+        echo "$name tree $TREE is not $expect" >&2
+        exit 1
+    fi
+    echo "MOQ_CARRY_DELTA=$name tree=$TREE"
+}
+
+apply_delta runtime-setup-account.patch "$ACCOUNT_TREE"
+apply_delta runtime-fetch-count.patch "$EXPECT_TREE"
 gate_moq_clean "$DEST" || exit 1
 verify_consumed "$TREE" || exit 1
 echo "MOQ_CARRY_TREE=$TREE"
