@@ -1135,4 +1135,3 @@ single call behaves the same way with a prompt nobody answers (§10), which the 
 
 Not touched, as instructed: `bridge.ts`, `owned-reader.ts`, `call/pacing.ts`. `page/app.ts` did not
 need to change: it already painted from what the session reports, from the session's first moment.
-
