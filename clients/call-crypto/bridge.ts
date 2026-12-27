@@ -653,6 +653,9 @@ export type DecryptOptions = Readonly<{
   report?: Report;
 }>;
 
+/** The one probe a reader has in flight: C1's handle for it and everything it started. */
+type Probe = { sub: Subscription; epoch: string; reader: ProtectedReader | undefined; timer: unknown; done: boolean; abort: AbortController };
+
 const owned = new WeakSet<InstancePolicy>();
 
 export class DecryptBridge {
@@ -673,7 +676,7 @@ export class DecryptBridge {
    * below the accepted mark; a new epoch is refused (`probe_refused`) when the cache is full.
    */
   #gens = new Map<string, Generation.Consumer>();
-  #probe: { sub: Subscription; epoch: string; reader?: ProtectedReader; timer: unknown; done: boolean; abort: AbortController } | undefined;
+  #probe: Probe | undefined;
   /** The single outstanding connector call (settled or not), so pending connections never pile up. */
   #connecting: Promise<unknown> | undefined;
   #session: Session | undefined;
@@ -863,26 +866,41 @@ export class DecryptBridge {
     for (const e of [...this.#gens.keys()]) if (e < mark) this.#gens.delete(e);
   }
 
+  /**
+   * Take a probe out of the bridge: it is done, its timer is cleared and the probe slot is free.
+   * Runs nobody else's code. False when it was done already.
+   */
+  #detach(probe: Probe): boolean {
+    if (probe.done) return false;
+    probe.done = true;
+    this.#timers.clear(probe.timer);
+    if (this.#probe === probe) this.#probe = undefined;
+    return true;
+  }
+
+  /**
+   * Give a probe up, the one way it is done (a deadline, an end, a failure, a refusal, `close()`):
+   * detach it, close its reader with every subscription it made, abort its connector call. The
+   * bridge's own state is changed first. The reader's remote and the listeners of the signal are
+   * the connector's code and may call back into this bridge; they find the probe already gone.
+   * What C1 is told about the probe is the caller's, before this. False when it was done already.
+   */
+  #giveUp(probe: Probe): boolean {
+    if (!this.#detach(probe)) return false;
+    probe.reader?.close();
+    probe.abort.abort();
+    return true;
+  }
+
   async #startProbe(epoch: string, now: number): Promise<void> {
     const sub = this.#p.subscribe(epoch, now);
     if (!sub) return;
-    const probe = {
-      sub,
-      epoch,
-      reader: undefined as ProtectedReader | undefined,
-      timer: undefined as unknown,
-      done: false,
-      abort: new AbortController(),
-    };
+    const probe: Probe = { sub, epoch, reader: undefined, timer: undefined, done: false, abort: new AbortController() };
     this.#probe = probe;
     const gone = () => probe.done || this.#closed;
-    const finish = (kind: "probe_timeout" | "probe_failed" | "probe_ended" | undefined) => {
-      if (probe.done) return;
-      probe.done = true;
-      probe.abort.abort();
-      this.#timers.clear(probe.timer);
-      if (this.#probe === probe) this.#probe = undefined;
-      if (kind) this.#emit({ kind, epoch });
+    const finish = (e: BridgeEvent) => {
+      if (!this.#giveUp(probe)) return;
+      this.#emit(e);
       this.#kick();
     };
     // The policy owns the 1500 ms deadline from subscription; this timer releases all probe work:
@@ -890,15 +908,13 @@ export class DecryptBridge {
     probe.timer = this.#timers.set(() => {
       if (gone()) return;
       this.#p.tick(this.#now());
-      probe.reader?.close();
-      finish("probe_timeout");
+      finish({ kind: "probe_timeout", epoch });
     }, LIMITS.probeDeadlineMs + 1);
     let reader: ProtectedReader | undefined;
     // Fail closed: C1 treats it like a manifest subscription ended early.
     const refuse = () => {
       this.#p.probeEnded(sub, this.#now());
-      this.#emit({ kind: "probe_refused", epoch, reason: "generation_limit" });
-      finish(undefined);
+      finish({ kind: "probe_refused", epoch, reason: "generation_limit" });
     };
     // No room for an epoch that has no generation yet: refused before any transport. Nothing is
     // bound here. Only this probe can bind until it is done, so room found now is still there
@@ -911,7 +927,7 @@ export class DecryptBridge {
       if (gone()) return remote?.close();
       if (!remote) {
         this.#p.probeEnded(sub, this.#now());
-        return finish("probe_ended");
+        return finish({ kind: "probe_ended", epoch });
       }
       // C1 ends a probe by its clock, `LIMITS.probeDeadlineMs` after the subscription. The timer
       // above is asked for a millisecond after that and runs whenever the page gets to it. A remote
@@ -920,7 +936,7 @@ export class DecryptBridge {
       if (this.#now() - now >= LIMITS.probeDeadlineMs) {
         remote.close();
         this.#p.tick(this.#now());
-        return finish("probe_timeout");
+        return finish({ kind: "probe_timeout", epoch });
       }
       // The epoch is reached. From here its generation may be used, so from here it is counted.
       const generation = this.#generation(epoch);
@@ -937,8 +953,7 @@ export class DecryptBridge {
         if (gone()) return reader.close();
         if (!g) {
           this.#p.probeEnded(sub, this.#now());
-          reader.close();
-          return finish("probe_ended");
+          return finish({ kind: "probe_ended", epoch });
         }
         const f = await g.read();
         if (gone()) return reader.close();
@@ -948,12 +963,17 @@ export class DecryptBridge {
         }
         // A frame the pinned library opened: authenticated. Only now may the policy hear success.
         const acc = this.#p.authenticated(sub, MANIFEST, this.#now());
-        if (acc !== "accepted") {
-          reader.close();
-          return finish("probe_ended");
-        }
-        finish(undefined);
+        if (acc !== "accepted") return finish({ kind: "probe_ended", epoch });
+        // The handoff. C1 has accepted, and the session takes the reader and C1's handle before
+        // anyone else's code runs: `#accept` installs it ahead of its first report, and the
+        // connector's signal is aborted only after that. A `close()` called from a report or
+        // from an abort listener therefore finds a session to end and leaves nothing behind.
+        this.#detach(probe);
         this.#accept(sub, epoch, reader, manifest, g, f);
+        probe.abort.abort();
+        // The next probe, after the transfer: the accepted epoch has left the cache and everything
+        // below it is released, so the room this acceptance made is there for it.
+        this.#kick();
         return;
       }
     } catch (e) {
@@ -961,10 +981,10 @@ export class DecryptBridge {
       if (gone()) return;
       if (authFailure(e)) {
         this.#p.rejectCandidate(sub, this.#now());
-        return finish("probe_failed");
+        return finish({ kind: "probe_failed", epoch });
       }
       this.#p.probeEnded(sub, this.#now());
-      return finish("probe_ended");
+      return finish({ kind: "probe_ended", epoch });
     }
   }
 
@@ -1035,6 +1055,8 @@ export class DecryptBridge {
     };
     this.#session = session;
     this.#emit({ kind: "accepted", epoch });
+    // A report is the caller's code. If it closed the bridge, the session was ended with it.
+    if (session.ended) return;
     let h = this.#p.track(sub, MANIFEST, 0n, es.gate, this.#now());
     if (!(h instanceof TrackHandle) && h.kind === "unavailable_retryable" && h.reason === "retry_wait") {
       // An earlier instance of this epoch ended while the manifest waited for its clocked retry.
@@ -1684,14 +1706,7 @@ export class DecryptBridge {
       if (this.#session) this.#p.endInstance(this.#session.sub, this.#now());
       this.#closed = true;
       this.#timers.clear(this.#wake);
-      const probe = this.#probe;
-      if (probe) {
-        probe.done = true;
-        probe.abort.abort();
-        this.#timers.clear(probe.timer);
-        probe.reader?.close();
-        this.#probe = undefined;
-      }
+      if (this.#probe) this.#giveUp(this.#probe);
       if (this.#session) {
         this.#teardown(this.#session);
         this.#session = undefined;

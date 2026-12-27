@@ -67,6 +67,15 @@ function reader(w: World, clock: Clock, timers: Clock["timers"] = clock.timers) 
   const plan = new Map<string, Connector>();
   const real = followConnector(w.relay, w.abs);
   const policy = new InstancePolicy({ profile: "moq-e2ee-01-wip", kid: 1, label: LABEL, opaque: w.opaque });
+  /** Every method the bridge (or the test) called on the policy, by name, in order. */
+  const policyCalls: string[] = [];
+  for (const k of Object.getOwnPropertyNames(InstancePolicy.prototype)) {
+    const d = Object.getOwnPropertyDescriptor(InstancePolicy.prototype, k)!;
+    if (k === "constructor" || k === "inspect" || typeof d.value !== "function") continue;
+    Object.defineProperty(policy, k, { value: function (this: InstancePolicy, ...a: unknown[]) { policyCalls.push(k); return d.value.apply(this, a); } });
+  }
+  /** Run on every report, after it is recorded. */
+  const hook: { fn?: (e: BridgeEvent) => void } = {};
   const local = new Origin.Producer();
   const localPath = Path.from("mirror/capacity");
   /** A subscription to one name of this reader's local mirror. */
@@ -88,9 +97,9 @@ function reader(w: World, clock: Clock, timers: Clock["timers"] = clock.timers) 
     localPath,
     now: clock.now,
     timers,
-    report: (e) => events.push(e),
+    report: (e) => (events.push(e), hook.fn?.(e)),
   });
-  return { d, policy, events, bindings, calls, plan, real, mirrored, listed: [] as string[] };
+  return { d, policy, policyCalls, hook, events, bindings, calls, plan, real, mirrored, mirror: () => follow(local, localPath, 100), listed: [] as string[] };
 }
 type Reader = ReturnType<typeof reader>;
 
@@ -571,4 +580,37 @@ for (const kind of ["none", "throws"] as const)
     assert.equal(r.calls.length, 2);
     assert.equal(retryAt(), t1 + 2 * LIMITS.backoffBaseMs);
     assert.deepEqual(r.bindings, []);
+  }));
+
+// mjolnir-lp2s. The connector's signal is aborted when a probe is over, also when it succeeded, and
+// an abort listener is the connector's code: it may call back into the bridge. So may a report.
+const EMPTY = { epochs: 0, generations: 0, media: 0, meta: 0, mirrors: 0, tasks: 0, connecting: 0 };
+for (const from of ["the connector's abort listener", "the report of the acceptance"] as const)
+  test(`K12 close() called from ${from} while a probe succeeds: the accepted instance is ended in the policy, nothing is retained, and no policy call, report or mirror follows`, { timeout: 60_000 }, () => scenario(async ({ w, r, after }) => {
+    const { b, epoch } = await w.startPublisher();
+    after.push(() => b.retire());
+    let at: { calls: number; reports: number; state: string } | undefined;
+    let closed: Promise<boolean> | undefined;
+    const closeNow = () => {
+      if (closed) return;
+      closed = r.d.close();
+      // Taken in the step `close()` returned in.
+      at = { calls: r.policyCalls.length, reports: r.events.length, state: js(r.policy.inspect()) };
+    };
+    if (from === "the connector's abort listener")
+      r.plan.set(epoch, (e, signal) => (signal.addEventListener("abort", closeNow), r.real(e, signal)));
+    else r.hook.fn = (e) => void (e.kind === "accepted" && closeNow());
+    list(r, w, epoch);
+    await until(() => at !== undefined, "close() called from inside the acceptance");
+    assert.equal(await closed, true, "every task of the bridge settled");
+    await sleep(40);
+    assert.equal(r.events.filter((e) => e.kind === "accepted").length, 1, "the probe did succeed");
+    assert.equal(r.policy.acceptedEpoch, undefined, "the policy was told that the accepted instance ended");
+    assert.equal(r.policy.inspect().probe, undefined);
+    assert.deepEqual(r.d.load, EMPTY, "nothing retained");
+    assert.deepEqual(r.policyCalls.slice(at!.calls), [], "no policy call after close() returned");
+    assert.equal(js(r.policy.inspect()), at!.state);
+    assert.equal(r.events.length, at!.reports, "no report after close() returned");
+    assert.equal(await r.mirror(), undefined, "no mirror is announced");
+    assert.deepEqual(r.bindings, [epoch], "bound once");
   }));
