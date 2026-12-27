@@ -58,3 +58,16 @@ P3d cancelled 1 (loss); cancelled 2 (loss); ready 3
  7 pass
  0 fail
 Ran 7 tests across 1 file. [580.00ms]
+
+## 2026-12-27-reconnect-r3-probe-start-order.ts  (bun test ./p4.test.ts; added after review 19f409e9, run 2026-12-26 on product sources at main ec874cb9)
+bun test v1.3.14 (0d9b296a)
+p4.test.ts:
+P4a manifest lists: audio, catalog.json, video; fresh reader received: {"video":["on-before-cam-off"],"audio":["on-before-mute"]}
+P4b started empty: manifest lists: catalog.json; fresh reader: {"video":"not served","audio":"not served"}
+P4b camera enabled: manifest lists: catalog.json, video; fresh reader: {"video":["on-after-toggle"],"audio":"not served"}
+P4b microphone enabled: fresh reader: {"video":["on-after-toggle"],"audio":["mic-after-unmute"]}
+P4c off and replaced during the wait: attach results none; manifest lists: catalog.json; fresh reader: {"video":"not served","audio":"not served"}
+P4c loss during the wait: late attach none; next generation lists: catalog.json, video; fresh reader: {"video":["g4-video"],"audio":"not served"}
+ 3 pass
+ 0 fail
+Ran 3 tests across 1 file. [2.75s]
