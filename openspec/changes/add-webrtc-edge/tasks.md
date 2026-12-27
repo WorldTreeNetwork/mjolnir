@@ -6,7 +6,7 @@ PENDING until a fresh accept of this revision and of the reconciled `.12` contra
 - [x] After `.12` K0–K1 and this accept: admission and connection pool as design D1–D4. Local unit tests in `native/mjolnir_relay/src/edge.rs` cover mint-shaped open claims, protected and wide roots, zero dials on refusal including `/admit`, one dial for two legs, and the DELETE matrix. A disposable relay with coloured frames is not in this slice. Ubuntu binary still open.
 - [x] Two legs, one token, one connection; a second token does not share it. DELETE matrix: owner, repeat, other token, unknown id. Failed renewal leaves the old id. Expiry during catalog wait stops all same-token legs and preserves other-token legs.
 - [x] Coloured frames and fixture tone both ways on a disposable relay. Before expiry, codec miss and missing catalog return `409` with no registered id; expiry takes precedence as `403 bad_token`.
-- [ ] Invalid verify-set reload refuses new admissions and leaves a live session until drain closes the relay connection.
+- [x] Invalid verify-set reload refuses new admissions and leaves a live session until drain closes the relay connection.
 - [x] Ubuntu 24.04 build of this binary. Do not cite `claim8-linux.log` for it; that log is Arch x86_64.
 - [x] Handoff for `.15`: `/admit` response, status codes, `Location`, configured origin, DELETE with the admitting bearer. `RoomJoin` is not this binary.
 
@@ -105,10 +105,26 @@ Still open, with the exact gap:
 ## Existing-relay rollout preparation — user steer 2026-12-02
 
 - [x] Record existing production relay as the initial target, after compatibility checks (`steer.md`).
-- [ ] Finish `.13.5` and `.11.1` focused validation; preserve unrun and failed results.
+- [x] Finish `.13.5` and `.11.1` focused validation; preserve unrun and failed results.
 - [ ] Record the exact candidate gateway artifacts and read-only installed-relay identity, then perform bounded authorized compatibility checks described in D9. Do not reuse the old disposable-pair pass as current installed-relay evidence.
 - [ ] Independently review the compatibility record and any fixes before declaring the release candidate qualified.
 - [ ] Present the concrete release/configuration and rollback for separate deployment approval (`.13.2`). The relay-target choice is decided and does not need to be asked again.
 
 No new UI because this preparation concerns the existing gateway service and its
 release record; the room-client surface remains owned by `.15`.
+
+## Records reconciliation (2026-12-27, `.13.3`)
+
+By reading the source at `c5bf74ed` and the accepted reviews. No test was run for this section.
+
+| Line | State | Basis |
+|---|---|---|
+| Invalid verify-set reload, live session until drain | Ticked | `live_media_survives_invalid_reload_until_drain` (`native/mjolnir_relay/tests/roster_http.rs`), accepted in `reviews/2026-12-02-code-review-b6f55827.md`. It shows the session and publication survive, not RTP continuity. |
+| `.13.5` and `.11.1` focused validation | Ticked | Both beads closed; run record `reviews/2026-12-02-runtime-3893b82f.md`. |
+| R9 | Open | Ceiling, drain and the invalid half are covered. No test shows a good reload admitting callers again after a bad one (`mjolnir-rurh.13.6`). |
+| Every D8 regression | Open | No test found for the path length and depth limits (`.13.6`). |
+| Production-path consolidation | Open | `moq_paths` is now test-only. `Edge::enable_test_dial` is still public, and the token-expiry task still outlives its connection (`.13.6`). |
+| Real-Mint refusal, expiry and isolation on release hashes | Open | Not run on a release candidate. |
+| Upstream `just ci --all` | Open box, gate passed | `.12.1.1` is closed: strict CI run r8, accepted in `f63d333d`. The box stays open only for its second sentence, hook phase C, which was not checked here. |
+| Compatibility record, its review, release presentation, live install | Open | Production has no `mjolnir-edge` and still runs relay `1178ab38…`. Candidate `3a20ef70` predates later edge and relay changes and its build host is gone, so a new candidate is needed first. |
+| Safari on a phone, three networks | Open | Need a person and devices (`.15.1`, `.15.2`). |
