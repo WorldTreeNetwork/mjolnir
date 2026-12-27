@@ -2051,28 +2051,54 @@ test("P3 (R3) skipGroups holds off the quiet-track burst only until the pin forg
   report("P3 FETCHes when a quiet track speaks again", table);
 });
 
+/**
+ * P4's allowance for requests on their way when the track ends. The walk is one request at a time:
+ * the reader sends the next when the last is answered. So when the publisher ends the track one
+ * request can be between the two ends, and the reader can send one more before the end of the
+ * track reaches it.
+ */
+const P4_IN_FLIGHT = 2;
 test("P4 (H6) a walk in progress when the publisher ends the track: abort against finish", { timeout: 60_000 }, async () => {
-  const table: Record<string, number> = {};
+  type Counts = { sent: number; served: number };
+  const now = (): Counts => ({ sent, served: fetches.length });
+  const since = (from: Counts): Counts => ({ sent: sent - from.sent, served: fetches.length - from.served });
+  const inFlight: Record<string, Counts & { unserved: number }> = {};
+  const after: Record<string, Counts> = {};
   for (const withdrawn of [false, true])
     for (const how of ["abort", "finish"] as const) {
       const r = await raw(PRODUCT, [5_000_000], true);
       r.release();
       await until(() => fetches.length > 1000, "walk");
-      const at = fetches.length;
+      // Counted at both ends: where the reader sends a request and where the publisher starts on it.
+      const end = now();
       if (how === "abort") r.track.abort(new Error("retired"));
       else { r.track.finish(); r.track.close(); }
       if (withdrawn) { r.route.broadcast.close(); r.route.withdraw(); }
       const label = `${how}, broadcast ${withdrawn ? "closed and withdrawn" : "left open"}`;
-      // Long enough for a walk that goes on to serve far more than this; the count is a floor then.
-      for (let i = 0; i < 50 && fetches.length - at < 1000; i++) await sleep(20);
-      table[label] = Math.min(fetches.length - at, 1000);
+      // First the requests already on their way: wait until neither end has counted one for
+      // 200 ms. A walk that goes on never gets there, and is cut off at 1000 more.
+      for (let last = -1, still = Date.now(); Date.now() - still < 200 && since(end).served < 1000; await sleep(10)) {
+        const n = sent + fetches.length;
+        if (n !== last) { last = n; still = Date.now(); }
+      }
+      inFlight[label] = { ...since(end), unserved: end.sent - end.served };
+      // Then one second in which a walk that goes on would serve far more than 1000.
+      const drained = now();
+      for (let i = 0; i < 50 && since(drained).served < 1000; i++) await sleep(20);
+      after[label] = since(drained);
       await r.close();
     }
-  report("P4 FETCHes served after the end of the track (1000 = the walk goes on)", table);
-  assert.deepEqual(table, {
-    "abort, broadcast left open": 0, "finish, broadcast left open": 0,
-    "abort, broadcast closed and withdrawn": 0, "finish, broadcast closed and withdrawn": 0,
-  });
+  report("P4 requests on their way when the track ended (sent and served after the end; unserved = sent before it and not yet started)", inFlight);
+  report("P4 FETCHes after those, in one second (1000 served = the walk goes on)", after);
+  const none = { sent: 0, served: 0 };
+  assert.deepEqual(after, {
+    "abort, broadcast left open": none, "finish, broadcast left open": none,
+    "abort, broadcast closed and withdrawn": none, "finish, broadcast closed and withdrawn": none,
+  }, "nothing is sent or served once the requests on their way are done");
+  for (const [label, c] of Object.entries(inFlight)) {
+    assert.ok(c.sent <= P4_IN_FLIGHT, `${label}: the reader sent ${c.sent} after the end of the track`);
+    assert.ok(c.served <= c.unserved + c.sent, `${label}: ${c.served} served, of ${c.unserved} + ${c.sent} sent`);
+  }
 });
 
 test("P5 (U4) a steady feed for 40 s, START first: none lost, one lost, one lost with the gaps declared", { timeout: 60_000 }, async () => {
