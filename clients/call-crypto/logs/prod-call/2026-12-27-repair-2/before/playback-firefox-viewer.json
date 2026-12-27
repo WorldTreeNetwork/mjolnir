@@ -1,0 +1,608 @@
+{
+ "startedAt": "2026-12-27T04:01:25.653Z",
+ "page": "http://localhost:18130/call",
+ "viewer": "firefox",
+ "sender": "brave",
+ "people": {
+  "sender": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  },
+  "viewer": {
+   "engine": "firefox",
+   "version": "161.0.1"
+  }
+ },
+ "steps": [
+  {
+   "at": 8974,
+   "name": "viewer: playing before the failure",
+   "detail": {
+    "says": "peer_video_playing",
+    "caption": "[HOST]",
+    "paints": 6,
+    "frames": 61,
+    "black": false,
+    "kept": 0
+   }
+  },
+  {
+   "at": 14992,
+   "name": "viewer: 6 s after the decoder error",
+   "detail": {
+    "samples": 57,
+    "blackSamples": 57,
+    "blackAndSaysPlaying": 27,
+    "firstBlackMs": 0,
+    "lastBlackAndPlayingMs": 2704,
+    "says": [
+     "peer_video_playing",
+     "peer_video_stalled"
+    ],
+    "captions": [
+     "",
+     "— No new picture from this person for a few seconds."
+    ],
+    "picturesKeptBack": 0
+   }
+  },
+  {
+   "at": 45029,
+   "name": "viewer: pictures let through again",
+   "detail": {
+    "says": "peer_video_stalled",
+    "black": true,
+    "newPaints": 0
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 4058,
+   "who": "viewer",
+   "text": "pageerror: ReferenceError: VideoDecoder is not defined",
+   "count": 1
+  },
+  {
+   "at": 6011,
+   "who": "viewer",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.640028 prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 6515,
+   "who": "viewer",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 6515,
+   "who": "viewer",
+   "text": "call: H.264 realtime encoding gave no output here; sending video in quality latency mode (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
+   "count": 1
+  }
+ ],
+ "series": [
+  {
+   "ms": 0,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 61,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 102,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 61,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 207,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 61,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 310,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 415,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 519,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 625,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 729,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 832,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 935,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1039,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1144,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1247,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1351,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1458,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1562,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1668,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1771,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1875,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1980,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2082,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2186,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2289,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2395,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2498,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2602,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2704,
+   "says": "peer_video_playing",
+   "caption": "[HOST]",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2840,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2964,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3107,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3212,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3317,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3421,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3523,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3627,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3732,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3836,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3940,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4045,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4147,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4250,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4354,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4458,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4562,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4666,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4770,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4872,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4976,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5079,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5183,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5286,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5389,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5492,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5597,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5701,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5806,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5910,
+   "says": "peer_video_stalled",
+   "caption": "[HOST] — No new picture from this person for a few seconds.",
+   "paints": 6,
+   "frames": 65,
+   "black": true,
+   "kept": 0
+  }
+ ],
+ "checks": {
+  "playingBeforeTheFailure": true,
+  "tileWentBlack": true,
+  "neverPlayingOverABlackTile": false,
+  "captionNeverBareOverABlackTile": false,
+  "playingAgainThroughPaintedPictures": false
+ },
+ "pass": false
+}

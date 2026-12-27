@@ -1,0 +1,77 @@
+{
+ "startedAt": "2026-12-27T04:31:48.161Z",
+ "page": "http://localhost:18130/call",
+ "browser": "brave",
+ "people": {
+  "owner": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  }
+ },
+ "steps": [
+  {
+   "at": 4205,
+   "name": "joined, camera live",
+   "detail": {
+    "camera": {
+     "code": "video_live",
+     "text": "Camera live (H.264).",
+     "pressed": "true"
+    },
+    "screen": {
+     "code": "video_idle",
+     "text": "",
+     "pressed": "false"
+    },
+    "status": "connected"
+   }
+  },
+  {
+   "at": 4235,
+   "name": "screen share refused by the browser",
+   "detail": {
+    "camera": {
+     "code": "video_live",
+     "text": "Camera live (H.264).",
+     "pressed": "true"
+    },
+    "screen": {
+     "code": "video_permission_denied",
+     "text": "Camera permission was denied.",
+     "pressed": "false"
+    },
+    "status": "connected",
+    "asked": 1
+   }
+  },
+  {
+   "at": 4268,
+   "name": "camera switched off",
+   "detail": {
+    "camera": {
+     "code": "video_disabled",
+     "text": "Camera muted.",
+     "pressed": "false"
+    },
+    "screen": {
+     "code": "video_permission_denied",
+     "text": "Camera permission was denied.",
+     "pressed": "false"
+    },
+    "status": "connected"
+   }
+  }
+ ],
+ "console": [],
+ "checks": {
+  "screenCaptureWasAskedOnce": true,
+  "cameraLineStillSaysLive": true,
+  "screenLineHasTheRefusal": true,
+  "screenLineDoesNotSpeakOfTheCamera": false,
+  "screenLineSpeaksOfTheScreen": false,
+  "screenButtonIsOff": true,
+  "cameraOffSaysOff": false,
+  "screenLineUnchangedByTheCamera": true
+ },
+ "pass": false
+}

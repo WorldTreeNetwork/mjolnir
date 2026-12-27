@@ -1,0 +1,183 @@
+{
+ "name": "gate-overlap",
+ "engine": "firefox",
+ "version": "161.0.1",
+ "runs": {
+  "control": {
+   "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0",
+   "cameraAnswer": true,
+   "otherAnswer": true,
+   "decisions": [
+    {
+     "framerate": 30,
+     "accepted": "quality",
+     "verified": true,
+     "refusal": null,
+     "realtime": "error",
+     "quality": "prompt"
+    },
+    {
+     "framerate": 15,
+     "accepted": "quality",
+     "verified": true,
+     "refusal": null,
+     "realtime": "error",
+     "quality": "prompt"
+    }
+   ],
+   "batches": [
+    {
+     "batch": "1: camera live at 320x240",
+     "chunks": 10,
+     "error": null,
+     "state": "configured",
+     "nativeConfigureSaw": {
+      "size": "320x240",
+      "framerate": 30,
+      "latencyMode": "quality",
+      "bitrate": 400000
+     }
+    },
+    {
+     "batch": "2: camera, new bitrate at 320x240",
+     "chunks": 10,
+     "error": null,
+     "state": "configured",
+     "nativeConfigureSaw": {
+      "size": "320x240",
+      "framerate": 30,
+      "latencyMode": "quality",
+      "bitrate": 300000
+     }
+    },
+    {
+     "batch": "3: camera, resized back to 640x480",
+     "chunks": 10,
+     "error": null,
+     "state": "configured",
+     "nativeConfigureSaw": {
+      "size": "640x480",
+      "framerate": 30,
+      "latencyMode": "quality",
+      "bitrate": 1500000
+     }
+    },
+    {
+     "batch": "4: a fresh encoder from the camera's probe",
+     "chunks": 10,
+     "error": null,
+     "state": "configured",
+     "nativeConfigureSaw": {
+      "size": "640x480",
+      "framerate": 30,
+      "latencyMode": "quality",
+      "bitrate": 1500000
+     }
+    }
+   ],
+   "consoleLines": [
+    "call: H.264 realtime encoding gave no output here; sending video in quality latency mode (avc1.42E01E prefer-software 640x480: realtime=error quality=prompt)",
+    "call: H.264 realtime encoding gave no output here; sending video in quality latency mode (avc1.42E01E prefer-software 640x480: realtime=error quality=prompt)"
+   ]
+  },
+  "refused": {
+   "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0",
+   "cameraAnswer": true,
+   "otherAnswer": false,
+   "decisions": [
+    {
+     "framerate": 30,
+     "accepted": "quality",
+     "verified": true,
+     "refusal": null,
+     "realtime": "error",
+     "quality": "prompt"
+    },
+    {
+     "framerate": 15,
+     "accepted": null,
+     "verified": false,
+     "refusal": "native",
+     "realtime": null,
+     "quality": null
+    }
+   ],
+   "batches": [
+    {
+     "batch": "1: camera live at 320x240",
+     "chunks": 10,
+     "error": null,
+     "state": "configured",
+     "nativeConfigureSaw": {
+      "size": "320x240",
+      "framerate": 30,
+      "latencyMode": "quality",
+      "bitrate": 400000
+     }
+    },
+    {
+     "batch": "2: camera, new bitrate at 320x240",
+     "chunks": 10,
+     "error": null,
+     "state": "configured",
+     "nativeConfigureSaw": {
+      "size": "320x240",
+      "framerate": 30,
+      "latencyMode": "realtime",
+      "bitrate": 300000
+     }
+    },
+    {
+     "batch": "3: camera, resized back to 640x480",
+     "chunks": 0,
+     "error": "EncodingError",
+     "state": "closed",
+     "nativeConfigureSaw": {
+      "size": "640x480",
+      "framerate": 30,
+      "latencyMode": "realtime",
+      "bitrate": 1500000
+     }
+    },
+    {
+     "batch": "4: a fresh encoder from the camera's probe",
+     "chunks": 0,
+     "error": "EncodingError",
+     "state": "closed",
+     "nativeConfigureSaw": {
+      "size": "640x480",
+      "framerate": 30,
+      "latencyMode": "realtime",
+      "bitrate": 1500000
+     }
+    }
+   ],
+   "consoleLines": [
+    "call: H.264 realtime encoding gave no output here; sending video in quality latency mode (avc1.42E01E prefer-software 640x480: realtime=error quality=prompt)",
+    "call: H.264 encoder candidate refused, native (avc1.42E01E prefer-software 640x480: realtime=not_tried quality=not_tried)"
+   ]
+  }
+ },
+ "checks": {
+  "cameraAcceptedInBothRuns": true,
+  "theOtherQuestionWasRefusedOnlyWhenForced": true,
+  "controlTenChunksInEveryBatch": true,
+  "refusedTenChunksInEveryBatch": false,
+  "oneLatencyModeInTheControlRun": true,
+  "theSameLatencyModeAfterTheRefusal": false
+ },
+ "latencyModes": {
+  "control": [
+   "quality"
+  ],
+  "refused": [
+   "quality",
+   "realtime"
+  ]
+ },
+ "failedChecks": [
+  "refusedTenChunksInEveryBatch",
+  "theSameLatencyModeAfterTheRefusal"
+ ],
+ "pass": false
+}

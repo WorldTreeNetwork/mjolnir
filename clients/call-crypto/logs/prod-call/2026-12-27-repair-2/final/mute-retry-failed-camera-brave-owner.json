@@ -1,0 +1,1098 @@
+{
+ "startedAt": "2026-12-27T05:19:19.802Z",
+ "page": "http://localhost:18130/call",
+ "path": "failed",
+ "off": "camera",
+ "owner": "brave",
+ "guest": "firefox",
+ "people": {
+  "owner": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  },
+  "guest": {
+   "engine": "firefox",
+   "version": "161.0.1"
+  }
+ },
+ "steps": [
+  {
+   "at": 2915,
+   "name": "owner: first join failed, then switched off",
+   "detail": {
+    "state": "reconnect_failed",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_idle",
+     "text": "Microphone off."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 0,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 0,
+     "ready": 0
+    }
+   }
+  },
+  {
+   "at": 3144,
+   "name": "owner: in the call",
+   "detail": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_idle",
+     "text": "Microphone off."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "at": 17033,
+   "name": "12 s with camera off: what reached the guest",
+   "detail": {
+    "videoFrames": 0,
+    "paints": 0,
+    "videoDecoded": 0,
+    "audioDecoded": 604,
+    "loudWindows": 70,
+    "maxRms": 0.1749,
+    "guestSays": [
+     "peer_video_off"
+    ]
+   }
+  },
+  {
+   "at": 17033,
+   "name": "owner at the end of that time",
+   "detail": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "at": 22127,
+   "name": "switched on again: the guest",
+   "detail": {
+    "paints": 3,
+    "videoFrames": 27,
+    "loudWindows": 30,
+    "says": "peer_video_playing"
+   }
+  },
+  {
+   "at": 22127,
+   "name": "switched on again: the owner",
+   "detail": {
+    "state": "connected",
+    "camera": {
+     "pressed": "true",
+     "code": "video_live",
+     "text": "Camera live (H.264)."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 1,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 2874,
+   "who": "owner",
+   "text": "call: relay connect failed",
+   "count": 1
+  },
+  {
+   "at": 5392,
+   "who": "guest",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.640028 prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 5898,
+   "who": "guest",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 5898,
+   "who": "guest",
+   "text": "call: H.264 encoder candidate accepted in quality latency mode; realtime gave no output (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
+   "count": 1
+  }
+ ],
+ "series": [
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 0,
+   "loud": 0,
+   "maxRms": 0,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 36,
+   "loud": 2,
+   "maxRms": 0.165,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 62,
+   "loud": 3,
+   "maxRms": 0.1655,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 88,
+   "loud": 3,
+   "maxRms": 0.1561,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 109,
+   "loud": 3,
+   "maxRms": 0.1542,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 131,
+   "loud": 3,
+   "maxRms": 0.1515,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 162,
+   "loud": 3,
+   "maxRms": 0.1535,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 188,
+   "loud": 4,
+   "maxRms": 0.1715,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 214,
+   "loud": 2,
+   "maxRms": 0.1545,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 241,
+   "loud": 3,
+   "maxRms": 0.1569,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 251,
+   "loud": 3,
+   "maxRms": 0.1569,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 292,
+   "loud": 4,
+   "maxRms": 0.1251,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 321,
+   "loud": 5,
+   "maxRms": 0.1734,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 349,
+   "loud": 3,
+   "maxRms": 0.1741,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 374,
+   "loud": 3,
+   "maxRms": 0.1585,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 396,
+   "loud": 3,
+   "maxRms": 0.1582,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 422,
+   "loud": 3,
+   "maxRms": 0.1738,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 449,
+   "loud": 3,
+   "maxRms": 0.1732,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 473,
+   "loud": 3,
+   "maxRms": 0.1741,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 499,
+   "loud": 3,
+   "maxRms": 0.155,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 522,
+   "loud": 3,
+   "maxRms": 0.1551,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 551,
+   "loud": 1,
+   "maxRms": 0.0357,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 578,
+   "loud": 4,
+   "maxRms": 0.1749,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  },
+  {
+   "videoFrames": 0,
+   "paints": 0,
+   "videoDecoded": 0,
+   "audioDecoded": 604,
+   "loud": 3,
+   "maxRms": 0.1741,
+   "says": "peer_video_off",
+   "row": 1,
+   "owner": {
+    "state": "connected",
+    "camera": {
+     "pressed": "false",
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off."
+    },
+    "microphone": {
+     "pressed": "true",
+     "code": "audio_live",
+     "text": "Microphone live."
+    },
+    "asked": {
+     "video": 0,
+     "audio": 1,
+     "screen": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 1
+    },
+    "dials": {
+     "refused": 1,
+     "constructed": 1,
+     "ready": 1
+    }
+   }
+  }
+ ],
+ "checks": {
+  "cameraButtonStaysOff": true,
+  "cameraLineSaysOff": true,
+  "cameraNeverAskedFor": true,
+  "noLiveCameraTrack": true,
+  "guestGotNoVideoFrame": true,
+  "guestPaintedNothing": true,
+  "guestNeverSaysPlaying": true,
+  "microphoneStillHeard": true,
+  "sessionsOpenedAsExpected": true,
+  "cameraArrivesWhenSwitchedOn": true
+ },
+ "pass": true
+}

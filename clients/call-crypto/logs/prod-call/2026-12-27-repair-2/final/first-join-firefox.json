@@ -1,0 +1,155 @@
+{
+ "startedAt": "2026-12-27T05:17:09.431Z",
+ "page": "http://localhost:18130/call",
+ "person": "firefox",
+ "failedDials": 1,
+ "people": {
+  "person": {
+   "engine": "firefox",
+   "version": "161.0.1"
+  }
+ },
+ "steps": [
+  {
+   "at": 2819,
+   "name": "first join",
+   "detail": {
+    "state": "reconnect_failed",
+    "status": "reconnect_failed",
+    "text": "No connection to the relay. Check your network, then press Reconnect.",
+    "video": "video_idle",
+    "dials": 1,
+    "refused": 1,
+    "hedges": 0,
+    "established": 0,
+    "open": 0,
+    "asked": {
+     "video": 0,
+     "audio": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    }
+   }
+  },
+  {
+   "at": 6845,
+   "name": "4 s later, nothing pressed",
+   "detail": {
+    "state": "reconnect_failed",
+    "status": "reconnect_failed",
+    "text": "No connection to the relay. Check your network, then press Reconnect.",
+    "video": "video_idle",
+    "dials": 1,
+    "refused": 1,
+    "hedges": 0,
+    "established": 0,
+    "open": 0,
+    "asked": {
+     "video": 0,
+     "audio": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    }
+   }
+  },
+  {
+   "at": 8909,
+   "name": "after Reconnect",
+   "detail": {
+    "state": "connected",
+    "status": "connected",
+    "text": "In the call.",
+    "video": "video_live",
+    "dials": 2,
+    "refused": 1,
+    "hedges": 0,
+    "established": 1,
+    "open": 1,
+    "asked": {
+     "video": 1,
+     "audio": 1
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    },
+    "msToConnected": 2038
+   }
+  },
+  {
+   "at": 11924,
+   "name": "3 s later",
+   "detail": {
+    "state": "connected",
+    "status": "connected",
+    "text": "In the call.",
+    "video": "video_live",
+    "dials": 2,
+    "refused": 1,
+    "hedges": 0,
+    "established": 1,
+    "open": 1,
+    "asked": {
+     "video": 1,
+     "audio": 1
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    }
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 1762,
+   "who": "person",
+   "text": "pageerror: ReferenceError: WebTransport is not defined",
+   "count": 1
+  },
+  {
+   "at": 2803,
+   "who": "person",
+   "text": "call: relay connect failed",
+   "count": 1
+  },
+  {
+   "at": 8339,
+   "who": "person",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.640028 prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 8844,
+   "who": "person",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 8844,
+   "who": "person",
+   "text": "call: H.264 encoder candidate accepted in quality latency mode; realtime gave no output (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
+   "count": 1
+  }
+ ],
+ "checks": {
+  "saidNoConnection": true,
+  "firstJoinWasOneDialAndRefused": true,
+  "failedJoinAskedForNoDevice": true,
+  "reconnectOffered": true,
+  "leaveOffered": true,
+  "noDialOnItsOwn": true,
+  "connected": true,
+  "publishing": true,
+  "onePageDialPerPress": true,
+  "atMostOneRacingSessionPerDial": true,
+  "oneSessionLeftOpen": true,
+  "onePublisherStart": true,
+  "stayedConnected": true
+ },
+ "pass": true
+}

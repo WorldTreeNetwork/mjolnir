@@ -1,0 +1,131 @@
+{
+ "startedAt": "2026-12-27T05:16:52.968Z",
+ "page": "http://localhost:18130/call",
+ "person": "brave",
+ "failedDials": 1,
+ "people": {
+  "person": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  }
+ },
+ "steps": [
+  {
+   "at": 1305,
+   "name": "first join",
+   "detail": {
+    "state": "reconnect_failed",
+    "status": "reconnect_failed",
+    "text": "No connection to the relay. Check your network, then press Reconnect.",
+    "video": "video_idle",
+    "dials": 1,
+    "refused": 1,
+    "hedges": 0,
+    "established": 0,
+    "open": 0,
+    "asked": {
+     "video": 0,
+     "audio": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    }
+   }
+  },
+  {
+   "at": 5316,
+   "name": "4 s later, nothing pressed",
+   "detail": {
+    "state": "reconnect_failed",
+    "status": "reconnect_failed",
+    "text": "No connection to the relay. Check your network, then press Reconnect.",
+    "video": "video_idle",
+    "dials": 1,
+    "refused": 1,
+    "hedges": 0,
+    "established": 0,
+    "open": 0,
+    "asked": {
+     "video": 0,
+     "audio": 0
+    },
+    "live": {
+     "video": 0,
+     "audio": 0
+    }
+   }
+  },
+  {
+   "at": 8611,
+   "name": "after Reconnect",
+   "detail": {
+    "state": "connected",
+    "status": "connected",
+    "text": "In the call.",
+    "video": "video_live",
+    "dials": 2,
+    "refused": 1,
+    "hedges": 0,
+    "established": 1,
+    "open": 1,
+    "asked": {
+     "video": 1,
+     "audio": 1
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    },
+    "msToConnected": 3281
+   }
+  },
+  {
+   "at": 11621,
+   "name": "3 s later",
+   "detail": {
+    "state": "connected",
+    "status": "connected",
+    "text": "In the call.",
+    "video": "video_live",
+    "dials": 2,
+    "refused": 1,
+    "hedges": 0,
+    "established": 1,
+    "open": 1,
+    "asked": {
+     "video": 1,
+     "audio": 1
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    }
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 1298,
+   "who": "person",
+   "text": "call: relay connect failed",
+   "count": 1
+  }
+ ],
+ "checks": {
+  "saidNoConnection": true,
+  "firstJoinWasOneDialAndRefused": true,
+  "failedJoinAskedForNoDevice": true,
+  "reconnectOffered": true,
+  "leaveOffered": true,
+  "noDialOnItsOwn": true,
+  "connected": true,
+  "publishing": true,
+  "onePageDialPerPress": true,
+  "atMostOneRacingSessionPerDial": true,
+  "oneSessionLeftOpen": true,
+  "onePublisherStart": true,
+  "stayedConnected": true
+ },
+ "pass": true
+}
