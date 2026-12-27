@@ -1194,6 +1194,95 @@ test("B4 one reader across two real Lite sessions, a group delayed across the lo
   }
 });
 
+// What `offline()` must leave alone, each read across it (mjolnir-tpwg; three changes that reset
+// retained state passed every test above).
+test("B1 offline() keeps C1's bar on a greater epoch and the accepted epoch's manifest gate: both are read the same in the step after it, the barred epoch is not probed on the next connection, and the snapshot already applied is not applied a second time", { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after }) => {
+  const low = await bare(w);
+  after.push(low.close);
+  assert.equal(await offer(r, w, clock, low.epoch, 0), "accepted");
+  await until(() => r.d.applied(low.epoch) === 100n, "the bare epoch's one snapshot applied");
+  const high = await spentEpoch(w, r);
+  after.push(high.close);
+  assert.equal(await offer(r, w, clock, high.epoch, 0), "probe_failed");
+  const bars = r.policy.inspect().bars;
+  assert.deepEqual(bars.map((x) => x.epoch), [high.epoch]);
+  const until0 = bars[0]!.until;
+  assert.equal(until0, clock.now() + LIMITS.barMs);
+
+  r.d.offline();
+  assert.deepEqual(r.policy.inspect().bars, bars, "the bar stands, with its time");
+  assert.equal(r.d.applied(low.epoch), 100n, "the manifest gate of the accepted epoch stands");
+  assert.equal(r.d.load.generations, 1, "and the barred epoch keeps its generation");
+
+  // The next connection lists both, well inside the bar.
+  clock.jump(GAP);
+  const calls = r.calls.length;
+  const applied = count(r, "manifest_applied");
+  const from = r.events.length;
+  r.d.reconcile([w.rel(low.epoch), w.rel(high.epoch)]);
+  await until(() => outcomeOf(r, from, low.epoch)?.kind === "accepted", "the accepted epoch again");
+  await sleep(300);
+  assert.deepEqual(r.calls.slice(calls), [low.epoch], "the barred epoch is not probed");
+  assert.deepEqual(r.policy.inspect().bars, bars);
+  assert.equal(r.d.applied(low.epoch), 100n);
+  assert.equal(count(r, "manifest_applied"), applied, "the snapshot the gate holds is offered again by the new subscription and not applied again");
+  // The bar ends at its time, not sooner and not later for the loss.
+  clock.jump(until0 - clock.now() + 1);
+  await until(() => r.calls.length === calls + 2, "probed again when the bar has run out");
+  assert.equal(r.calls.at(-1), high.epoch);
+}));
+
+/** A hand-driven publisher (that of c2-review W2): manifest snapshots under the test's control. */
+async function manual(w: World) {
+  const gen = w.c.produce();
+  const route = w.relay.route(w.abs(gen.epoch), { hidden: true, instance: { id: Epoch.instance(gen.epoch), epoch: 0n } });
+  const bc = new Broadcast.Producer(route.broadcast, gen);
+  const manifest = await bc.createTrack(MANIFEST, { timescale: Time.Timescale.MILLI });
+  await bc.createTrack("video", { timescale: Time.Timescale.MILLI });
+  route.announce();
+  let n = 100;
+  const snapshot = async (on: boolean) => {
+    const at = n++;
+    const g = manifest.createGroup(BigInt(at));
+    await g.writeFrame(ms(at), encodeManifest(new Map(on ? [["video", { timescale: 1000, maxAgeMs: null, priority: 0 }]] : [])));
+    g.finish();
+    await until(() => w.dec.applied(gen.epoch) === BigInt(at), `snapshot ${at}`);
+  };
+  return { epoch: gen.epoch as string, snapshot, close: () => (bc.close(), route.withdraw()) };
+}
+
+test(`B1 offline() keeps the epoch's re-open history: a name parked and listed again ${BRIDGE_LIMITS.reopensPerWindow} times before the loss is refused its next re-open in the instance after it, inside the same minute`, { timeout: 60_000 }, async () => {
+  const w = await world({ tracks: {} });
+  const m = await manual(w);
+  const kinds = (kind: string, reason?: string) => w.events.filter((e) => e.kind === kind && (reason === undefined || (e as { reason?: string }).reason === reason)).length;
+  try {
+    w.dec.announce(w.rel(m.epoch));
+    await m.snapshot(true);
+    for (let i = 0; i < BRIDGE_LIMITS.reopensPerWindow; i++) {
+      await m.snapshot(false);
+      await m.snapshot(true);
+    }
+    await until(() => kinds("track_reopened") === BRIDGE_LIMITS.reopensPerWindow, "the re-opens the minute allows");
+    assert.equal(kinds("track_refused", "reopen_rate"), 0);
+
+    w.dec.offline();
+    assert.equal(kinds("instance_ended"), 1);
+    w.dec.reconcile([w.rel(m.epoch)]);
+    await until(() => kinds("accepted") === 2, "the same epoch accepted again");
+    // A fresh snapshot lists the name in the new instance; then it is parked and listed once more.
+    await m.snapshot(true);
+    await until(() => w.dec.trackWindow("video") !== undefined, "video admitted in the second instance");
+    await m.snapshot(false);
+    await until(() => kinds("track_parked") === BRIDGE_LIMITS.reopensPerWindow + 1, "parked in the second instance");
+    await m.snapshot(true);
+    await until(() => kinds("track_refused", "reopen_rate") === 1, "refused: the minute's re-opens were spent before the loss");
+    assert.equal(kinds("track_reopened"), BRIDGE_LIMITS.reopensPerWindow, "not re-opened a seventh time");
+  } finally {
+    await w.dec.close();
+    m.close();
+  }
+});
+
 // A failure that arrives late (mjolnir-ujhd; C1 would take an authentication failure for a probe
 // that was never accepted for a minute after its start, by design). The bridge does not pass one on
 // for a probe it gave up: the probe ended as an end, and a bar must not follow it.
