@@ -1,0 +1,4025 @@
+{
+ "startedAt": "2026-12-27T06:28:56.499Z",
+ "page": "http://localhost:18130/call",
+ "case": "worklet",
+ "owner": "firefox",
+ "guest": "brave",
+ "people": {
+  "owner": {
+   "engine": "firefox",
+   "version": "161.0.1"
+  },
+  "guest": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  }
+ },
+ "steps": [
+  {
+   "at": 3224,
+   "name": "owner: the Join screen says",
+   "detail": {
+    "notice": "When you join, your camera and microphone turn on. You can switch either one off with its button as soon as you have pressed Join."
+   }
+  },
+  {
+   "at": 6249,
+   "name": "owner: one second into the hold",
+   "detail": {
+    "t": 1798352942697,
+    "state": "connected",
+    "mic": {
+     "text": "Microphone starting…",
+     "code": "audio_idle",
+     "phase": "starting",
+     "pressed": "true",
+     "button": "Microphone: starting…",
+     "buttonPhase": "starting"
+    },
+    "cam": {
+     "text": "Camera starting…",
+     "code": "video_starting",
+     "phase": "starting",
+     "pressed": "true",
+     "button": "Camera: starting…",
+     "buttonPhase": "starting"
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    },
+    "pending": {
+     "video": 0,
+     "audio": 0
+    }
+   }
+  },
+  {
+   "at": 9803,
+   "name": "owner: 4500 ms into the hold",
+   "detail": {
+    "t": 1798352946208,
+    "state": "connected",
+    "mic": {
+     "text": "Microphone starting…",
+     "code": "audio_idle",
+     "phase": "starting",
+     "pressed": "true",
+     "button": "Microphone: starting…",
+     "buttonPhase": "starting"
+    },
+    "cam": {
+     "text": "Camera live (H.264).",
+     "code": "video_live",
+     "phase": "live",
+     "pressed": "true",
+     "button": "Camera: live",
+     "buttonPhase": "live"
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    },
+    "pending": {
+     "video": 0,
+     "audio": 0
+    },
+    "guestAudioFramesSoFar": 0
+   }
+  },
+  {
+   "at": 10122,
+   "name": "guest: media of the owner arrived",
+   "detail": {
+    "audioMsAfterJoin": 5887,
+    "videoMsAfterJoin": 5521,
+    "audioMsAfterRelease": 319
+   }
+  },
+  {
+   "at": 11683,
+   "name": "owner: at the end",
+   "detail": {
+    "t": 1798352948095,
+    "state": "connected",
+    "mic": {
+     "text": "Microphone live.",
+     "code": "audio_live",
+     "phase": "live",
+     "pressed": "true",
+     "button": "Microphone: live",
+     "buttonPhase": "live"
+    },
+    "cam": {
+     "text": "Camera live (H.264).",
+     "code": "video_live",
+     "phase": "live",
+     "pressed": "true",
+     "button": "Camera: live",
+     "buttonPhase": "live"
+    },
+    "live": {
+     "video": 1,
+     "audio": 1
+    },
+    "pending": {
+     "video": 0,
+     "audio": 0
+    }
+   }
+  },
+  {
+   "at": 13291,
+   "name": "owner: after Leave was pressed",
+   "detail": {
+    "samples": 30,
+    "firstMsAfterThePress": 29,
+    "first": {
+     "t": 1798352948213,
+     "state": "left",
+     "lines": [
+      null,
+      null,
+      null
+     ],
+     "buttons": [
+      null,
+      null,
+      null
+     ],
+     "live": {
+      "video": 0,
+      "audio": 0
+     }
+    },
+    "last": {
+     "t": 1798352949668,
+     "state": "left",
+     "lines": [
+      null,
+      null,
+      null
+     ],
+     "buttons": [
+      null,
+      null,
+      null
+     ],
+     "live": {
+      "video": 0,
+      "audio": 0
+     }
+    }
+   }
+  },
+  {
+   "at": 13362,
+   "name": "owner: every different thing the microphone line and button said, in order",
+   "detail": [
+    "Microphone on, not started yet. It starts as soon as this device can send to the call. [Microphone: on, not started]",
+    "Microphone starting… [Microphone: starting…]",
+    "Microphone live. [Microphone: live]"
+   ]
+  },
+  {
+   "at": 13362,
+   "name": "owner: every different thing the camera line and button said, in order",
+   "detail": [
+    "Camera on, not started yet. It starts as soon as this device can send to the call. [Camera: on, not started]",
+    "Camera starting… [Camera: starting…]",
+    "Camera live (H.264). [Camera: live]"
+   ]
+  },
+  {
+   "at": 13362,
+   "name": "owner: samples",
+   "detail": {
+    "count": 134,
+    "presses": [
+     {
+      "id": "join",
+      "msAfterJoin": 21
+     },
+     {
+      "id": "leave",
+      "msAfterJoin": 7464
+     }
+    ],
+    "microphoneOffWhileHeldOrRequested": 0,
+    "microphoneOffBeforeItArrivedUnpressed": 0,
+    "msMicrophoneReadOffWhileHeld": 0,
+    "cameraOffWhileHeldOrRequested": 0,
+    "cameraOffBeforeItArrivedUnpressed": 0
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 1830,
+   "who": "owner",
+   "text": "pageerror: ReferenceError: WebTransport is not defined",
+   "count": 1
+  },
+  {
+   "at": 5943,
+   "who": "owner",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.640028 prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 6447,
+   "who": "owner",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 6447,
+   "who": "owner",
+   "text": "call: H.264 encoder candidate accepted in quality latency mode; realtime gave no output (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
+   "count": 1
+  },
+  {
+   "at": 11765,
+   "who": "guest",
+   "text": "call: remote [HOST] track_failed track=catalog.json reason=other next=resubscribe",
+   "count": 1
+  },
+  {
+   "at": 11766,
+   "who": "guest",
+   "text": "call: remote [HOST] track_failed track=video reason=other next=resubscribe",
+   "count": 1
+  }
+ ],
+ "samples": [
+  {
+   "ms": 53,
+   "state": "connecting",
+   "mic": {
+    "text": "Microphone on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "audio_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Microphone: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "cam": {
+    "text": "Camera on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "video_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Camera: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "live": {
+    "video": 0,
+    "audio": 0
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 104,
+   "state": "connecting",
+   "mic": {
+    "text": "Microphone on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "audio_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Microphone: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "cam": {
+    "text": "Camera on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "video_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Camera: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "live": {
+    "video": 0,
+    "audio": 0
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 154,
+   "state": "connecting",
+   "mic": {
+    "text": "Microphone on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "audio_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Microphone: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "cam": {
+    "text": "Camera on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "video_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Camera: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "live": {
+    "video": 0,
+    "audio": 0
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 204,
+   "state": "connecting",
+   "mic": {
+    "text": "Microphone on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "audio_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Microphone: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "cam": {
+    "text": "Camera on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "video_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Camera: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "live": {
+    "video": 0,
+    "audio": 0
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 254,
+   "state": "connecting",
+   "mic": {
+    "text": "Microphone on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "audio_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Microphone: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "cam": {
+    "text": "Camera on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "video_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Camera: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "live": {
+    "video": 0,
+    "audio": 0
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 304,
+   "state": "connecting",
+   "mic": {
+    "text": "Microphone on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "audio_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Microphone: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "cam": {
+    "text": "Camera on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "video_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Camera: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "live": {
+    "video": 0,
+    "audio": 0
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 354,
+   "state": "connecting",
+   "mic": {
+    "text": "Microphone on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "audio_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Microphone: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "cam": {
+    "text": "Camera on, not started yet. It starts as soon as this device can send to the call.",
+    "code": "video_idle",
+    "phase": "waiting",
+    "pressed": "true",
+    "button": "Camera: on, not started",
+    "buttonPhase": "waiting"
+   },
+   "live": {
+    "video": 0,
+    "audio": 0
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 461,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 0,
+    "audio": 0
+   },
+   "pending": {
+    "video": 1,
+    "audio": 1
+   }
+  },
+  {
+   "ms": 993,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1107,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1204,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1254,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1304,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1354,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1404,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1461,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1511,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1562,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1612,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1662,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1711,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1762,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1811,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1862,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1912,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 1962,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2012,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2062,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2112,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2163,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2214,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera starting…",
+    "code": "video_starting",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Camera: starting…",
+    "buttonPhase": "starting"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2264,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2314,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2365,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2415,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2464,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2515,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2565,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2615,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2665,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2715,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2766,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2816,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2865,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2916,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 2965,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3016,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3066,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3116,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3166,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3216,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3266,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3316,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3366,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3417,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3466,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3516,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3566,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3616,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3667,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3717,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3767,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3818,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3868,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3918,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 3969,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4018,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4069,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4119,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4168,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4219,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4269,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4319,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4369,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4418,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4469,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4520,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4570,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4620,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4670,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4720,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4771,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4821,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4871,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4922,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 4972,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5022,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5071,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5123,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5173,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5223,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5272,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5323,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5373,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5423,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5473,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5553,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone starting…",
+    "code": "audio_idle",
+    "phase": "starting",
+    "pressed": "true",
+    "button": "Microphone: starting…",
+    "buttonPhase": "starting"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5603,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5653,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5703,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5753,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5803,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5853,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5903,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 5954,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6005,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6054,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6104,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6154,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6205,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6255,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6305,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6355,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6405,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6455,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6505,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6556,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6606,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6655,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6705,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6756,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6806,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6856,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6907,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 6957,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 7007,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 7060,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 7109,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 7160,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 7210,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 7259,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 7310,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 7360,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  },
+  {
+   "ms": 7427,
+   "state": "connected",
+   "mic": {
+    "text": "Microphone live.",
+    "code": "audio_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Microphone: live",
+    "buttonPhase": "live"
+   },
+   "cam": {
+    "text": "Camera live (H.264).",
+    "code": "video_live",
+    "phase": "live",
+    "pressed": "true",
+    "button": "Camera: live",
+    "buttonPhase": "live"
+   },
+   "live": {
+    "video": 1,
+    "audio": 1
+   },
+   "pending": {
+    "video": 0,
+    "audio": 0
+   }
+  }
+ ],
+ "checks": {
+  "joinScreenSaysBothTurnOn": true,
+  "nothingHeardDuringTheHold": true,
+  "audioArrived": true,
+  "videoArrived": true,
+  "afterLeaveNothingIsSaidAboutADevice": true,
+  "afterLeaveNoTrackIsHeld": true,
+  "sampled": true,
+  "microphoneNeverOffWhileHeldOrRequested": true,
+  "cameraNeverOffWhileHeldOrRequested": true,
+  "microphoneNeverOffBeforeItArrivedUnpressed": true,
+  "cameraNeverOffBeforeItArrivedUnpressed": true,
+  "microphoneSaidStartingWhileHeld": true,
+  "microphoneNotLiveBeforeTheRelease": true,
+  "bothLiveAtTheEnd": true
+ },
+ "pass": true
+}

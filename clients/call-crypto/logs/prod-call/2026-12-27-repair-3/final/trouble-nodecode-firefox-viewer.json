@@ -1,0 +1,538 @@
+{
+ "startedAt": "2026-12-27T06:39:41.722Z",
+ "page": "http://localhost:18130/call",
+ "mode": "nodecode",
+ "viewer": {
+  "engine": "firefox",
+  "version": "161.0.1"
+ },
+ "sender": {
+  "engine": "brave",
+  "version": "159.0.8154.113"
+ },
+ "steps": [
+  {
+   "at": 1925,
+   "name": "sender joined",
+   "detail": {
+    "state": "connected",
+    "video": "video_idle"
+   }
+  },
+  {
+   "at": 5285,
+   "name": "viewer joined",
+   "detail": {
+    "state": "connected"
+   }
+  },
+  {
+   "at": 7323,
+   "name": "viewer: frames accepted by the decoder",
+   "detail": {
+    "frames": 40,
+    "paints": 0,
+    "says": "peer_video_waiting"
+   }
+  },
+  {
+   "at": 22469,
+   "name": "viewer: 15 s with a decoder that hands no picture on",
+   "detail": {
+    "framesFrom": 50,
+    "framesTo": 338,
+    "paints": 0,
+    "says": [
+     "peer_video_waiting"
+    ],
+    "decoderOutputsSwallowed": 339,
+    "tile": "peer_video_waiting"
+   }
+  }
+ ],
+ "series": [
+  {
+   "at": 5286,
+   "phase": "arriving",
+   "video": "",
+   "tracks": "",
+   "text": "[HOST]: ",
+   "paints": null,
+   "frames": null,
+   "visible": null,
+   "trackState": null,
+   "canvasDelta": null,
+   "held": null
+  },
+  {
+   "at": 5811,
+   "phase": "arriving",
+   "video": "",
+   "tracks": "",
+   "text": "[HOST]: Stream connected.",
+   "paints": 0,
+   "frames": 0,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:idle audio:reading",
+   "canvasDelta": 63.75,
+   "held": null
+  },
+  {
+   "at": 6313,
+   "phase": "arriving",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 19,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 6816,
+   "phase": "arriving",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 30,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 7321,
+   "phase": "arriving",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 40,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 7824,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 50,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 8328,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 58,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 8831,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 69,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 9337,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 78,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 9839,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 89,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 10343,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 99,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 10847,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 110,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 11351,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 120,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 11877,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 130,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 12381,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 140,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 12885,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 150,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 13388,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 160,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 13892,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 170,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 14395,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 180,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 14898,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 190,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 15401,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 200,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 15904,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 210,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 16407,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 218,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 16912,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 228,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 17417,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 242,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 17920,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 249,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 18424,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 259,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 18927,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 270,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 19436,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 278,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 19940,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 286,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 20443,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 297,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 20946,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 307,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 21450,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 318,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 21953,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 330,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  },
+  {
+   "at": 22456,
+   "phase": "watch",
+   "video": "peer_video_waiting",
+   "tracks": "",
+   "text": "[HOST]: Stream connected. · Waiting for this person's video…",
+   "paints": 0,
+   "frames": 338,
+   "visible": "true",
+   "trackState": "catalog.json:reading video:reading audio:reading",
+   "canvasDelta": 0,
+   "held": null
+  }
+ ],
+ "console": [
+  {
+   "at": 6021,
+   "who": "viewer",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.640028 prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 6526,
+   "who": "viewer",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 6526,
+   "who": "viewer",
+   "text": "call: H.264 encoder candidate accepted in quality latency mode; realtime gave no output (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
+   "count": 1
+  }
+ ],
+ "checks": {
+  "framesGrew": true,
+  "neverSaidPlaying": true,
+  "noPaintCounted": true,
+  "canvasNeverChanged": true,
+  "saidWaiting": true
+ },
+ "pass": true
+}

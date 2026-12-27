@@ -1,0 +1,12 @@
+[
+ [
+  "repair 2's 'the screen share stays wanted after another device took over', as the code now reads",
+  "      this.#setWant(\"screen\", false);\n      life.close();\n    });\n    this.#emit(\"superseded_by_another_instance\");",
+  "      life.close();\n    });\n    this.#emit(\"superseded_by_another_instance\");"
+ ],
+ [
+  "repair 2's 'a setup failure is called an encoder error', as the code now reads",
+  "        over(\"setup_failed\");",
+  "        over(\"encoder_error\");"
+ ]
+]

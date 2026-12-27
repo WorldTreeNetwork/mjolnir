@@ -1,0 +1,96 @@
+{
+ "startedAt": "2026-12-27T06:32:36.858Z",
+ "page": "http://localhost:18130/call",
+ "browser": "firefox",
+ "people": {
+  "owner": {
+   "engine": "firefox",
+   "version": "161.0.1"
+  }
+ },
+ "steps": [
+  {
+   "at": 4859,
+   "name": "joined, camera live",
+   "detail": {
+    "camera": {
+     "code": "video_live",
+     "text": "Camera live (H.264).",
+     "pressed": "true"
+    },
+    "screen": {
+     "code": "video_idle",
+     "text": "",
+     "pressed": "false"
+    },
+    "status": "connected"
+   }
+  },
+  {
+   "at": 4905,
+   "name": "screen share refused by the browser",
+   "detail": {
+    "camera": {
+     "code": "video_live",
+     "text": "Camera live (H.264).",
+     "pressed": "true"
+    },
+    "screen": {
+     "code": "video_permission_denied",
+     "text": "Screen sharing was not allowed, or the picker was closed.",
+     "pressed": "false"
+    },
+    "status": "connected",
+    "asked": 1
+   }
+  },
+  {
+   "at": 4943,
+   "name": "camera switched off",
+   "detail": {
+    "camera": {
+     "code": "video_disabled",
+     "text": "Camera off: you switched it off.",
+     "pressed": "false"
+    },
+    "screen": {
+     "code": "video_permission_denied",
+     "text": "Screen sharing was not allowed, or the picker was closed.",
+     "pressed": "false"
+    },
+    "status": "connected"
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 4110,
+   "who": "owner",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.640028 prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 4613,
+   "who": "owner",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 4614,
+   "who": "owner",
+   "text": "call: H.264 encoder candidate accepted in quality latency mode; realtime gave no output (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
+   "count": 1
+  }
+ ],
+ "checks": {
+  "screenCaptureWasAskedOnce": true,
+  "cameraLineStillSaysLive": true,
+  "screenLineHasTheRefusal": true,
+  "screenLineDoesNotSpeakOfTheCamera": true,
+  "screenLineSpeaksOfTheScreen": true,
+  "screenButtonIsOff": true,
+  "cameraOffSaysOff": true,
+  "screenLineUnchangedByTheCamera": true
+ },
+ "pass": true
+}

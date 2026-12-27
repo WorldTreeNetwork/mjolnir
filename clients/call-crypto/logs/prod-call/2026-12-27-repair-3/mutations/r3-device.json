@@ -1,0 +1,412 @@
+[
+ [
+  "phase: a held track does not count as busy",
+  "  const busy = f.requests > 0 || f.held > 0;",
+  "  const busy = f.requests > 0;"
+ ],
+ [
+  "phase: an outstanding request does not count as busy",
+  "  const busy = f.requests > 0 || f.held > 0;",
+  "  const busy = f.held > 0;"
+ ],
+ [
+  "phase: switched off reads off at once, whatever is asked for or held",
+  "  if (!f.want) return busy || LIVE.has(f.code) ? \"stopping\" : \"off\";",
+  "  if (!f.want) return \"off\";"
+ ],
+ [
+  "phase: switched off and still announced reads off",
+  "  if (!f.want) return busy || LIVE.has(f.code) ? \"stopping\" : \"off\";",
+  "  if (!f.want) return busy ? \"stopping\" : \"off\";"
+ ],
+ [
+  "phase: an announced device reads live although it is switched off",
+  "  if (!f.want) return busy || LIVE.has(f.code) ? \"stopping\" : \"off\";\n  if (LIVE.has(f.code)) return \"live\";",
+  "  if (LIVE.has(f.code)) return \"live\";\n  if (!f.want) return busy || LIVE.has(f.code) ? \"stopping\" : \"off\";"
+ ],
+ [
+  "phase: a failure is not shown as a failure",
+  "  if (!NEUTRAL.has(f.code)) return \"failed\";\n",
+  ""
+ ],
+ [
+  "phase: on and idle with a request or a track reads off (the reviewed defect)",
+  "  return busy ? \"starting\" : \"waiting\";",
+  "  return busy ? \"off\" : \"waiting\";"
+ ],
+ [
+  "phase: on with nothing asked for reads off (the failed first dial)",
+  "  return busy ? \"starting\" : \"waiting\";",
+  "  return busy ? \"starting\" : \"off\";"
+ ],
+ [
+  "phase: on with nothing asked for reads starting",
+  "  return busy ? \"starting\" : \"waiting\";",
+  "  return \"starting\";"
+ ],
+ [
+  "phase: on, asked for or held, reads waiting",
+  "  return busy ? \"starting\" : \"waiting\";",
+  "  return \"waiting\";"
+ ],
+ [
+  "phase: held and not announced reads live",
+  "  return busy ? \"starting\" : \"waiting\";",
+  "  return f.held > 0 ? \"live\" : busy ? \"starting\" : \"waiting\";"
+ ],
+ [
+  "phase: video_starting is a failure",
+  "const NEUTRAL = new Set<string>([\"video_idle\", \"video_starting\", \"video_disabled\",",
+  "const NEUTRAL = new Set<string>([\"video_idle\", \"video_disabled\","
+ ],
+ [
+  "phase: audio_live is not live",
+  "const LIVE = new Set<string>([\"video_live\", \"audio_live\"]);",
+  "const LIVE = new Set<string>([\"video_live\"]);"
+ ],
+ [
+  "session: a request is not counted",
+  "    d.requests += 1;\n    let track: Tr;",
+  "    let track: Tr;"
+ ],
+ [
+  "session: a refused request stays outstanding",
+  "      d.requests -= 1;\n      if (!life.closed) refused(e);",
+  "      if (!life.closed) refused(e);"
+ ],
+ [
+  "session: a late refusal is not reported",
+  "      if (!life.closed) refused(e);\n      this.#sync(kind);\n      return undefined;",
+  "      if (!life.closed) refused(e);\n      return undefined;"
+ ],
+ [
+  "session: a refusal after the attempt ended is reported as a failure",
+  "      if (!life.closed) refused(e);\n      this.#sync(kind);",
+  "      refused(e);\n      this.#sync(kind);"
+ ],
+ [
+  "session: a granted request stays outstanding",
+  "    d.requests -= 1;\n    d.held += 1;",
+  "    d.held += 1;"
+ ],
+ [
+  "session: a granted track is not counted as held",
+  "    d.requests -= 1;\n    d.held += 1;",
+  "    d.requests -= 1;"
+ ],
+ [
+  "session: a stopped track stays held",
+  "      track.stop();\n      d.held -= 1;\n      this.#sync(kind);",
+  "      track.stop();\n      this.#sync(kind);"
+ ],
+ [
+  "session: a stopped track is not reported",
+  "      track.stop();\n      d.held -= 1;\n      this.#sync(kind);",
+  "      track.stop();\n      d.held -= 1;"
+ ],
+ [
+  "session: a late track is not stopped",
+  "      track.stop();\n      d.held -= 1;\n      this.#sync(kind);",
+  "      d.held -= 1;\n      this.#sync(kind);"
+ ],
+ [
+  "session: a late track is given to the encoder",
+  "    return kept ? track : undefined;",
+  "    return track;"
+ ],
+ [
+  "session: a camera code change does not update the phase",
+  "fenced((s) => (ev.video(\"camera\", s), this.#sync(\"camera\")))",
+  "fenced((s) => ev.video(\"camera\", s))"
+ ],
+ [
+  "session: a screen code change does not update the phase",
+  "fenced((s) => (ev.video(\"screen\", s), this.#sync(\"screen\")))",
+  "fenced((s) => ev.video(\"screen\", s))"
+ ],
+ [
+  "session: a microphone code change does not update the phase",
+  "fenced((s) => (ev.audio(s), this.#sync(\"microphone\")))",
+  "fenced((s) => ev.audio(s))"
+ ],
+ [
+  "session: a microphone code change updates the camera's phase",
+  "fenced((s) => (ev.audio(s), this.#sync(\"microphone\")))",
+  "fenced((s) => (ev.audio(s), this.#sync(\"camera\")))"
+ ],
+ [
+  "session: Leave reports phases",
+  "    if (this.#leaving || this.#steps > 0) return;",
+  "    if (this.#steps > 0) return;"
+ ],
+ [
+  "session: Leave marks leaving only after its fences",
+  "    this.#leaving = true;\n    this.#camera.avail.fence(\"leave\");\n    this.#screen.avail.fence(\"leave\");\n    this.#audio.fence(\"leave\");",
+  "    this.#camera.avail.fence(\"leave\");\n    this.#screen.avail.fence(\"leave\");\n    this.#audio.fence(\"leave\");\n    this.#leaving = true;"
+ ],
+ [
+  "session: an unchanged phase is reported again",
+  "    if (next === this.#phase[kind]) return;\n",
+  ""
+ ],
+ [
+  "session: a reported phase is not recorded",
+  "    this.#phase[kind] = next;\n    this.#ev.device(kind, next);",
+  "    this.#ev.device(kind, next);"
+ ],
+ [
+  "session: a recorded phase is not reported",
+  "    this.#phase[kind] = next;\n    this.#ev.device(kind, next);",
+  "    this.#phase[kind] = next;"
+ ],
+ [
+  "session: the phase is worked out from the camera's choice for every device",
+  "    const next = devicePhase({ want: this.#want[kind], ...this.#dev[kind], code });",
+  "    const next = devicePhase({ want: this.#want.camera, ...this.#dev[kind], code });"
+ ],
+ [
+  "session: the phase is worked out from the camera's requests and tracks for every device",
+  "    const next = devicePhase({ want: this.#want[kind], ...this.#dev[kind], code });",
+  "    const next = devicePhase({ want: this.#want[kind], ...this.#dev.camera, code });"
+ ],
+ [
+  "session: the microphone's phase reads the camera's code",
+  "    const code = kind === \"microphone\" ? this.#audio.state.code : (kind === \"camera\" ? this.#camera : this.#screen).avail.state.code;",
+  "    const code = (kind === \"screen\" ? this.#screen : this.#camera).avail.state.code;"
+ ],
+ [
+  "session: the screen's phase reads the camera's code",
+  "(kind === \"camera\" ? this.#camera : this.#screen).avail.state.code;",
+  "this.#camera.avail.state.code;"
+ ],
+ [
+  "session: devices start as off",
+  "#phase: Record<MediaKind, DevicePhase> = { camera: \"waiting\", microphone: \"waiting\", screen: \"off\" };",
+  "#phase: Record<MediaKind, DevicePhase> = { camera: \"off\", microphone: \"off\", screen: \"off\" };"
+ ],
+ [
+  "session: the screen share starts as waiting",
+  "#phase: Record<MediaKind, DevicePhase> = { camera: \"waiting\", microphone: \"waiting\", screen: \"off\" };",
+  "#phase: Record<MediaKind, DevicePhase> = { camera: \"waiting\", microphone: \"waiting\", screen: \"waiting\" };"
+ ],
+ [
+  "session: devices returns the live record",
+  "    return { ...this.#phase };",
+  "    return this.#phase;"
+ ],
+ [
+  "session: the microphone is counted as the camera",
+  "    const track = await this.#hold(\"microphone\", life,",
+  "    const track = await this.#hold(\"camera\", life,"
+ ],
+ [
+  "screen: a failed share leaves the choice on",
+  "        avail.failed(attempt, failure);\n        if (kind === \"screen\") this.#setWant(\"screen\", false);",
+  "        avail.failed(attempt, failure);"
+ ],
+ [
+  "screen: a failed camera switches the camera's choice off",
+  "        if (kind === \"screen\") this.#setWant(\"screen\", false);\n      });",
+  "        this.#setWant(kind, false);\n      });"
+ ],
+ [
+  "screen: a missing API leaves the choice on",
+  "    if (!(kind === \"screen\" ? c.screen : c.videoPublish)) return over(\"api_missing\");",
+  "    if (!(kind === \"screen\" ? c.screen : c.videoPublish)) return avail.failed(attempt, \"api_missing\");"
+ ],
+ [
+  "screen: a missing API is not noticed for the screen",
+  "    if (!(kind === \"screen\" ? c.screen : c.videoPublish)) return over(\"api_missing\");",
+  "    if (!c.videoPublish) return over(\"api_missing\");"
+ ],
+ [
+  "screen: a refusal leaves the choice on",
+  "    const track = await this.#hold(kind, life, (e) => over(captureFailure(e)));",
+  "    const track = await this.#hold(kind, life, (e) => avail.failed(attempt, captureFailure(e)));"
+ ],
+ [
+  "screen: a failed setup leaves the choice on",
+  "        // The capture or the encoder could not be built: no encoder has reported anything.\n        over(\"setup_failed\");",
+  "        // The capture or the encoder could not be built: no encoder has reported anything.\n        avail.failed(attempt, \"setup_failed\");"
+ ],
+ [
+  "screen: a failed setup keeps the track",
+  "        // Releases the track and any Capture the factory registered before its Encoder threw.\n        life.close();\n",
+  ""
+ ],
+ [
+  "screen: an ended capture keeps its track and encoder",
+  "          // Releases the track and the encoder: an ended capture holds nothing.\n          life.close();\n",
+  ""
+ ],
+ [
+  "screen: an ended capture leaves the choice on",
+  "          life.close();\n          over(\"capture_ended\");",
+  "          life.close();\n          avail.failed(attempt, \"capture_ended\");"
+ ],
+ [
+  "copy: the Join notice does not mention the microphone",
+  "export const JOIN_NOTICE = \"When you join, your camera and microphone turn on.",
+  "export const JOIN_NOTICE = \"When you join, your camera turns on."
+ ],
+ [
+  "copy: the microphone's starting line says off",
+  "    starting: \"Microphone starting…\",",
+  "    starting: \"Microphone off.\","
+ ],
+ [
+  "copy: the camera's starting line says off",
+  "    starting: \"Camera starting…\",\n    stopping: \"Camera switching off…\",",
+  "    starting: \"Camera off.\",\n    stopping: \"Camera switching off…\","
+ ],
+ [
+  "copy: the microphone's waiting line says off",
+  "    waiting: \"Microphone on, not started yet. It starts as soon as this device can send to the call.\",",
+  "    waiting: \"Microphone off.\","
+ ],
+ [
+  "copy: switching off reads off",
+  "    stopping: \"Microphone switching off…\",",
+  "    stopping: \"Microphone off.\","
+ ],
+ [
+  "copy: the idle code's words say off",
+  "  audio_idle: \"Microphone not started.\",",
+  "  audio_idle: \"Microphone off.\","
+ ],
+ [
+  "copy: the camera's idle words say off",
+  "  video_idle: \"Camera not started.\",",
+  "  video_idle: \"Camera off.\","
+ ],
+ [
+  "copy: a phase with words of its own is said by the code",
+  "    case \"stopping\":\n      return PHASE_TEXT[kind][phase];",
+  "    case \"stopping\":\n      return byCode;"
+ ],
+ [
+  "copy: the live phase says whatever the code says",
+  "      return LIVE_CODES.includes(code) ? byCode : PHASE_TEXT[kind].starting;",
+  "      return byCode;"
+ ],
+ [
+  "copy: the failed phase says whatever the code says",
+  "      return LIVE_CODES.includes(code) || QUIET_CODES.includes(code) ? PHASE_TEXT[kind].starting : byCode;",
+  "      return byCode;"
+ ],
+ [
+  "copy: the failed phase with a live code says live",
+  "      return LIVE_CODES.includes(code) || QUIET_CODES.includes(code) ? PHASE_TEXT[kind].starting : byCode;",
+  "      return QUIET_CODES.includes(code) ? PHASE_TEXT[kind].starting : byCode;"
+ ],
+ [
+  "copy: the failed phase with an off code says off",
+  "      return LIVE_CODES.includes(code) || QUIET_CODES.includes(code) ? PHASE_TEXT[kind].starting : byCode;",
+  "      return LIVE_CODES.includes(code) ? PHASE_TEXT[kind].starting : byCode;"
+ ],
+ [
+  "copy: the camera's off phase is said by the code",
+  "      if (kind === \"camera\") return STATE_TEXT.video_disabled;\n",
+  ""
+ ],
+ [
+  "copy: the microphone's off phase is said by the code",
+  "      if (kind === \"microphone\") return STATE_TEXT.audio_disabled;\n",
+  "      if (kind === \"microphone\") return byCode;\n"
+ ],
+ [
+  "copy: a share that is off with a live code says sharing",
+  "      return code === \"video_starting\" || code === \"video_live\" ? SCREEN_TEXT.video_disabled : byCode;",
+  "      return byCode;"
+ ],
+ [
+  "copy: a share that is off with a starting code says starting",
+  "      return code === \"video_starting\" || code === \"video_live\" ? SCREEN_TEXT.video_disabled : byCode;",
+  "      return code === \"video_live\" ? SCREEN_TEXT.video_disabled : byCode;"
+ ],
+ [
+  "copy: the failed button says off",
+  "stopping: \"Microphone: switching off…\", failed: \"Microphone: on, not sending\" }",
+  "stopping: \"Microphone: switching off…\", failed: \"Microphone: off\" }"
+ ],
+ [
+  "copy: the starting button says live",
+  "starting: \"Camera: starting…\", live: \"Camera: live\"",
+  "starting: \"Camera: live\", live: \"Camera: live\""
+ ],
+ [
+  "copy: the screen's waiting button says off",
+  "screen: { off: \"Screen share: off\", waiting: \"Screen share: starting…\"",
+  "screen: { off: \"Screen share: off\", waiting: \"Screen share: off\""
+ ],
+ [
+  "copy: the microphone's line for a video code",
+  "  const byCode = kind === \"microphone\" ? text(code) : videoLine(kind, code as VideoCode, reason);",
+  "  const byCode = kind === \"screen\" ? videoLine(kind, code as VideoCode, reason) : text(code);"
+ ],
+ [
+  "step: what changed in a step is never reported",
+  "      for (const kind of [\"camera\", \"microphone\", \"screen\"] as const) this.#sync(kind);\n",
+  ""
+ ],
+ [
+  "step: every change inside a step is reported at once",
+  "    if (this.#leaving || this.#steps > 0) return;",
+  "    if (this.#leaving) return;"
+ ],
+ [
+  "step: a finished step is not counted down",
+  "      this.#steps -= 1;\n      for (const kind of",
+  "      for (const kind of"
+ ],
+ [
+  "step: a failure of a share is reported in two steps",
+  "    const over = (failure: VideoFailure) =>\n      this.#step(() => {\n        avail.failed(attempt, failure);\n        if (kind === \"screen\") this.#setWant(\"screen\", false);\n      });",
+  "    const over = (failure: VideoFailure) => {\n      avail.failed(attempt, failure);\n      if (kind === \"screen\") this.#setWant(\"screen\", false);\n    };"
+ ],
+ [
+  "step: a camera press is reported change by change",
+  "    await this.#step(async () => {\n      this.#setWant(\"camera\", on);\n      this.#stopVideo(this.#camera, on ? \"replace\" : \"mute\");\n      if (on) await this.#startVideo(this.#camera, \"camera\");\n    });",
+  "    this.#setWant(\"camera\", on);\n    this.#stopVideo(this.#camera, on ? \"replace\" : \"mute\");\n    if (on) await this.#startVideo(this.#camera, \"camera\");"
+ ],
+ [
+  "step: a screen press is reported change by change",
+  "    await this.#step(async () => {\n      this.#setWant(\"screen\", start);\n      this.#stopVideo(this.#screen, start ? \"replace\" : \"mute\");\n      if (start) await this.#startVideo(this.#screen, \"screen\");\n    });",
+  "    this.#setWant(\"screen\", start);\n    this.#stopVideo(this.#screen, start ? \"replace\" : \"mute\");\n    if (start) await this.#startVideo(this.#screen, \"screen\");"
+ ],
+ [
+  "step: a microphone press is reported change by change",
+  "    await this.#step(() => this.#microphone(on));",
+  "    await this.#microphone(on);"
+ ],
+ [
+  "step: a takeover by another device is reported change by change",
+  "    this.#step(() => {\n      this.#camera.avail.fence(this.#want.camera ? \"replace\" : \"mute\");\n      this.#screen.avail.fence(\"replace\");\n      this.#audio.fence(this.#want.microphone ? \"leave\" : \"mute\");\n      this.#setWant(\"screen\", false);\n      life.close();\n    });",
+  "    this.#camera.avail.fence(this.#want.camera ? \"replace\" : \"mute\");\n    this.#screen.avail.fence(\"replace\");\n    this.#audio.fence(this.#want.microphone ? \"leave\" : \"mute\");\n    this.#setWant(\"screen\", false);\n    life.close();"
+ ],
+ [
+  "step: a failed setup is reported change by change",
+  "      this.#step(() => {\n        // Releases the track and any Capture the factory registered before its Encoder threw.\n        life.close();\n        // The capture or the encoder could not be built: no encoder has reported anything.\n        over(\"setup_failed\");\n      });",
+  "      life.close();\n      over(\"setup_failed\");"
+ ],
+ [
+  "step: an ended capture is reported change by change",
+  "        this.#step(() => {\n          // Releases the track and the encoder: an ended capture holds nothing.\n          life.close();\n          over(\"capture_ended\");\n        });",
+  "        life.close();\n        over(\"capture_ended\");"
+ ],
+ [
+  "step: the camera is not reported when a step ends",
+  "for (const kind of [\"camera\", \"microphone\", \"screen\"] as const) this.#sync(kind);",
+  "for (const kind of [\"microphone\", \"screen\"] as const) this.#sync(kind);"
+ ],
+ [
+  "step: the microphone is not reported when a step ends",
+  "for (const kind of [\"camera\", \"microphone\", \"screen\"] as const) this.#sync(kind);",
+  "for (const kind of [\"camera\", \"screen\"] as const) this.#sync(kind);"
+ ],
+ [
+  "step: the screen share is not reported when a step ends",
+  "for (const kind of [\"camera\", \"microphone\", \"screen\"] as const) this.#sync(kind);",
+  "for (const kind of [\"camera\", \"microphone\"] as const) this.#sync(kind);"
+ ]
+]

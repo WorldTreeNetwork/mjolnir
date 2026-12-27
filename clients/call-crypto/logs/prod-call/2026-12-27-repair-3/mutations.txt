@@ -1,0 +1,302 @@
+# Mutations of the third repair, each applied alone to a fresh archive of 0ebf465d (main) and run against the seven node suites
+# (call/call, call/encode-probe, call/session, page/copy, page/encoder-gate, page/peer-view, page/ports: 293 tests unmutated).
+# Inputs: mutations/r3-device.json, mutations/r3-carried.json, and four sets of the second repair (../2026-12-27-repair-2/mutations/).
+# Runner: ../2026-12-27-repair-2/mutations/mutate.py. SKIP: the text the mutation changes is no longer in the sources.
+
+## r3-device.json
+CAUGHT [call/media-state.ts] phase: a held track does not count as busy: 12 failing
+      ✖ mjolnir-hqdn.5: a device is off only when the choice is off, nothing is asked for and nothing is held
+      ✖ mjolnir-hqdn.5: switched off with a request outstanding or a track held is switching off, never off and never on
+CAUGHT [call/media-state.ts] phase: an outstanding request does not count as busy: 18 failing
+      ✖ mjolnir-hqdn.5: a device is off only when the choice is off, nothing is asked for and nothing is held
+      ✖ mjolnir-hqdn.5: switched off with a request outstanding or a track held is switching off, never off and never on
+CAUGHT [call/media-state.ts] phase: switched off reads off at once, whatever is asked for or held: 6 failing
+      ✖ mjolnir-hqdn.5: a device is off only when the choice is off, nothing is asked for and nothing is held
+      ✖ mjolnir-hqdn.5: switched off with a request outstanding or a track held is switching off, never off and never on
+CAUGHT [call/media-state.ts] phase: switched off and still announced reads off: 2 failing
+      ✖ mjolnir-hqdn.5: a device is off only when the choice is off, nothing is asked for and nothing is held
+      ✖ mjolnir-hqdn.5: switched off with a request outstanding or a track held is switching off, never off and never on
+CAUGHT [call/media-state.ts] phase: an announced device reads live although it is switched off: 2 failing
+      ✖ mjolnir-hqdn.5: a device is live only when the choice is on and it is announced
+      ✖ mjolnir-hqdn.5: switched off with a request outstanding or a track held is switching off, never off and never on
+CAUGHT [call/media-state.ts] phase: a failure is not shown as a failure: 5 failing
+      ✖ mjolnir-hqdn.5: switched on and not announced is waiting, starting or failed, by what is asked for, held and reported
+      ✖ mjolnir-hqdn.5: a refusal reads as the failure, not as off; switched off after it reads off; switched on asks again
+CAUGHT [call/media-state.ts] phase: on and idle with a request or a track reads off (the reviewed defect): 19 failing
+      ✖ mjolnir-hqdn.5: a device is off only when the choice is off, nothing is asked for and nothing is held
+      ✖ mjolnir-hqdn.5: switched off with a request outstanding or a track held is switching off, never off and never on
+CAUGHT [call/media-state.ts] phase: on with nothing asked for reads off (the failed first dial): 13 failing
+      ✖ mjolnir-hqdn.5: a device is off only when the choice is off, nothing is asked for and nothing is held
+      ✖ mjolnir-hqdn.5: switched off with a request outstanding or a track held is switching off, never off and never on
+CAUGHT [call/media-state.ts] phase: on with nothing asked for reads starting: 3 failing
+      ✖ mjolnir-hqdn.5: switched on and not announced is waiting, starting or failed, by what is asked for, held and reported
+      ✖ mjolnir-hqdn.5: a failed first dial with a device switched off: it reads off throughout, and the other one waiting
+CAUGHT [call/media-state.ts] phase: on, asked for or held, reads waiting: 18 failing
+      ✖ mjolnir-hqdn.5: a device is off only when the choice is off, nothing is asked for and nothing is held
+      ✖ mjolnir-hqdn.5: switched on and not announced is waiting, starting or failed, by what is asked for, held and reported
+CAUGHT [call/media-state.ts] phase: held and not announced reads live: 10 failing
+      ✖ mjolnir-hqdn.5: a device is off only when the choice is off, nothing is asked for and nothing is held
+      ✖ mjolnir-hqdn.5: a device is live only when the choice is on and it is announced
+CAUGHT [call/media-state.ts] phase: video_starting is a failure: 11 failing
+      ✖ mjolnir-hqdn.5: a device is off only when the choice is off, nothing is asked for and nothing is held
+      ✖ mjolnir-hqdn.5: switched on and not announced is waiting, starting or failed, by what is asked for, held and reported
+CAUGHT [call/media-state.ts] phase: audio_live is not live: 8 failing
+      ✖ mjolnir-hqdn.5: a device is off only when the choice is off, nothing is asked for and nothing is held
+      ✖ mjolnir-hqdn.5: a device is live only when the choice is on and it is announced
+CAUGHT [call/session.ts] session: a request is not counted: 15 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] session: a refused request stays outstanding: 3 failing
+      ✖ mjolnir-hqdn.5: a refusal reads as the failure, not as off; switched off after it reads off; switched on asks again
+      ✖ mjolnir-hqdn.5: a refusal that arrives after the device was switched off ends switching off as off, and reports no failure
+CAUGHT [call/session.ts] session: a late refusal is not reported: 1 failing
+      ✖ mjolnir-hqdn.5: a refusal that arrives after the device was switched off ends switching off as off, and reports no failure
+CAUGHT [call/session.ts] session: a refusal after the attempt ended is reported as a failure: 1 failing
+      ✖ mjolnir-hqdn.7: the refusal of an earlier request does not end a share that was started after it
+CAUGHT [call/session.ts] session: a granted request stays outstanding: 7 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] session: a granted track is not counted as held: 9 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: every failure of a device that is on reads failed, and a later announcement in the same attempt reads live again
+CAUGHT [call/session.ts] session: a stopped track stays held: 7 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] session: a stopped track is not reported: 2 failing
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+      ✖ mjolnir-hqdn.5: the screen share reads starting from the press, live when announced, stopping then off when stopped
+CAUGHT [call/session.ts] session: a late track is not stopped: 19 failing
+      ✖ R1: microphone permission granted after leave stops the late track and builds no encoder
+      ✖ R1: camera replaced while permission is pending: the old attempt's track is stopped
+CAUGHT [call/session.ts] session: a late track is given to the encoder: 5 failing
+      ✖ R1: microphone permission granted after leave stops the late track and builds no encoder
+      ✖ R1: camera replaced while permission is pending: the old attempt's track is stopped
+CAUGHT [call/session.ts] session: a camera code change does not update the phase: 6 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off and on again while the first request is outstanding: never off, the late first track is stopped, the second g
+CAUGHT [call/session.ts] session: a screen code change does not update the phase: 5 failing
+      ✖ mjolnir-hqdn.5: another device takes over, then this one publishes again: what is on reads waiting, starting, live; what is off stays off;
+      ✖ mjolnir-hqdn.5: the screen share reads starting from the press, live when announced, stopping then off when stopped
+CAUGHT [call/session.ts] session: a microphone code change does not update the phase: 5 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off and on again while the first request is outstanding: never off, the late first track is stopped, the second g
+CAUGHT [call/session.ts] session: a microphone code change updates the camera's phase: 5 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off and on again while the first request is outstanding: never off, the late first track is stopped, the second g
+CAUGHT [call/session.ts] session: Leave reports phases: 1 failing
+      ✖ mjolnir-hqdn.5: Leave reports nothing about a device, neither as it starts nor after
+CAUGHT [call/session.ts] session: Leave marks leaving only after its fences: 1 failing
+      ✖ mjolnir-hqdn.5: Leave reports nothing about a device, neither as it starts nor after
+CAUGHT [call/session.ts] session: an unchanged phase is reported again: 14 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] session: a reported phase is not recorded: 18 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] session: a recorded phase is not reported: 13 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] session: the phase is worked out from the camera's choice for every device: 14 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off and on again while the first request is outstanding: never off, the late first track is stopped, the second g
+CAUGHT [call/session.ts] session: the phase is worked out from the camera's requests and tracks for every device: 15 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] session: the microphone's phase reads the camera's code: 3 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: a reconnect in a call says nothing new about any device
+CAUGHT [call/session.ts] session: the screen's phase reads the camera's code: 6 failing
+      ✖ mjolnir-hqdn.5: a reconnect in a call says nothing new about any device
+      ✖ mjolnir-hqdn.5: another device takes over, then this one publishes again: what is on reads waiting, starting, live; what is off stays off;
+CAUGHT [call/session.ts] session: devices start as off: 8 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] session: the screen share starts as waiting: 7 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: a failed first dial leaves both devices on and waiting; Reconnect then starts them without another press
+CAUGHT [call/session.ts] session: devices returns the live record: 1 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+CAUGHT [call/session.ts] session: the microphone is counted as the camera: 50 failing
+      ✖ R1: microphone permission granted after leave stops the late track and builds no encoder
+      ✖ R2: an authenticated greater instance retires this generation, stops capture, never restarts by itself
+CAUGHT [call/session.ts] screen: a failed share leaves the choice on: 4 failing
+      ✖ mjolnir-hqdn.1: a screen share starts only from a press with a publisher, and its choice falls back to off when it is refused or ends
+      ✖ mjolnir-hqdn.7: a browser that cannot share a screen: the choice is off again at once, the line says why, and every press asks again
+CAUGHT [call/session.ts] screen: a failed camera switches the camera's choice off: 3 failing
+      ✖ mjolnir-hqdn.5: a refusal reads as the failure, not as off; switched off after it reads off; switched on asks again
+      ✖ mjolnir-hqdn.5: every failure of a device that is on reads failed, and a later announcement in the same attempt reads live again
+CAUGHT [call/session.ts] screen: a missing API leaves the choice on: 1 failing
+      ✖ mjolnir-hqdn.7: a browser that cannot share a screen: the choice is off again at once, the line says why, and every press asks again
+CAUGHT [call/session.ts] screen: a missing API is not noticed for the screen: 1 failing
+      ✖ mjolnir-hqdn.7: a browser that cannot share a screen: the choice is off again at once, the line says why, and every press asks again
+CAUGHT [call/session.ts] screen: a refusal leaves the choice on: 2 failing
+      ✖ mjolnir-hqdn.1: a screen share starts only from a press with a publisher, and its choice falls back to off when it is refused or ends
+      ✖ mjolnir-hqdn.7: after every way a share can end, the choice and the phase are off and a press starts a new one
+CAUGHT [call/session.ts] screen: a failed setup leaves the choice on: 1 failing
+      ✖ mjolnir-hqdn.7: a share whose encoder cannot be set up: the track is released, the choice is off, and the next press shares
+CAUGHT [call/session.ts] screen: a failed setup keeps the track: 5 failing
+      ✖ R1b: a video Encoder constructor throw after Capture closes the Capture and stops the track
+      ✖ mjolnir-hqdn.5: every failure of a device that is on reads failed, and a later announcement in the same attempt reads live again
+CAUGHT [call/session.ts] screen: an ended capture keeps its track and encoder: 1 failing
+      ✖ mjolnir-hqdn.7: after every way a share can end, the choice and the phase are off and a press starts a new one
+CAUGHT [call/session.ts] screen: an ended capture leaves the choice on: 2 failing
+      ✖ mjolnir-hqdn.1: a screen share starts only from a press with a publisher, and its choice falls back to off when it is refused or ends
+      ✖ mjolnir-hqdn.7: after every way a share can end, the choice and the phase are off and a press starts a new one
+CAUGHT [page/copy.ts] copy: the Join notice does not mention the microphone: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the microphone's starting line says off: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the camera's starting line says off: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the microphone's waiting line says off: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: switching off reads off: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the idle code's words say off: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the camera's idle words say off: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: a phase with words of its own is said by the code: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the live phase says whatever the code says: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the failed phase says whatever the code says: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the failed phase with a live code says live: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the failed phase with an off code says off: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the camera's off phase is said by the code: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the microphone's off phase is said by the code: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: a share that is off with a live code says sharing: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: a share that is off with a starting code says starting: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the failed button says off: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the starting button says live: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the screen's waiting button says off: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the microphone's line for a video code: 1 failing
+      ✖ copy
+CAUGHT [call/session.ts] step: what changed in a step is never reported: 16 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] step: every change inside a step is reported at once: 8 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: every failure of a device that is on reads failed, and a later announcement in the same attempt reads live again
+CAUGHT [call/session.ts] step: a finished step is not counted down: 18 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] step: a failure of a share is reported in two steps: 1 failing
+      ✖ mjolnir-hqdn.7: after every way a share can end, the choice and the phase are off and a press starts a new one
+CAUGHT [call/session.ts] step: a camera press is reported change by change: 3 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: Retry video reads starting from the new request and live when announced; never off, and never live in between
+CAUGHT [call/session.ts] step: a screen press is reported change by change: 5 failing
+      ✖ mjolnir-hqdn.5: another device takes over, then this one publishes again: what is on reads waiting, starting, live; what is off stays off;
+      ✖ mjolnir-hqdn.5: the screen share reads starting from the press, live when announced, stopping then off when stopped
+CAUGHT [call/session.ts] step: a microphone press is reported change by change: 8 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: a refusal reads as the failure, not as off; switched off after it reads off; switched on asks again
+CAUGHT [call/session.ts] step: a takeover by another device is reported change by change: 1 failing
+      ✖ mjolnir-hqdn.5: another device takes over, then this one publishes again: what is on reads waiting, starting, live; what is off stays off;
+CAUGHT [call/session.ts] step: a failed setup is reported change by change: 2 failing
+      ✖ mjolnir-hqdn.5: every failure of a device that is on reads failed, and a later announcement in the same attempt reads live again
+      ✖ mjolnir-hqdn.7: a share whose encoder cannot be set up: the track is released, the choice is off, and the next press shares
+CAUGHT [call/session.ts] step: an ended capture is reported change by change: 1 failing
+      ✖ mjolnir-hqdn.7: after every way a share can end, the choice and the phase are off and a press starts a new one
+CAUGHT [call/session.ts] step: the camera is not reported when a step ends: 12 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] step: the microphone is not reported when a step ends: 12 failing
+      ✖ mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced
+      ✖ mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off
+CAUGHT [call/session.ts] step: the screen share is not reported when a step ends: 4 failing
+      ✖ mjolnir-hqdn.5: another device takes over, then this one publishes again: what is on reads waiting, starting, live; what is off stays off;
+      ✖ mjolnir-hqdn.5: the screen share reads starting from the press, live when announced, stopping then off when stopped
+## p0-session.json
+CAUGHT [call/session.ts] join starts camera and microphone whatever is switched off: 4 failing
+      ✖ mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired
+      ✖ mjolnir-hqdn.1: switched off while the first dial is still pending: the join starts only what is on
+CAUGHT [call/session.ts] resume starts camera and microphone whatever is switched off: 2 failing
+      ✖ mjolnir-hqdn.1: publishing again after another device took over starts only what is on, and never the screen share
+      ✖ mjolnir-hqdn.5: another device takes over, then this one publishes again: what is on reads waiting, starting, live; what is off stays off;
+CAUGHT [call/session.ts] the camera choice is not recorded: 13 failing
+      ✖ mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired
+      ✖ mjolnir-hqdn.1: switched off while the first dial is still pending: the join starts only what is on
+CAUGHT [call/session.ts] the microphone choice is not recorded: 13 failing
+      ✖ mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired
+      ✖ mjolnir-hqdn.1: switched off while the first dial is still pending: the join starts only what is on
+CAUGHT [call/session.ts] start-wanted ignores the camera choice: 6 failing
+      ✖ mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired
+      ✖ mjolnir-hqdn.1: switched off while the first dial is still pending: the join starts only what is on
+CAUGHT [call/session.ts] start-wanted ignores the microphone choice: 6 failing
+      ✖ mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired
+      ✖ mjolnir-hqdn.1: switched off while the first dial is still pending: the join starts only what is on
+CAUGHT [call/session.ts] Retry video switches on a camera that is off: 1 failing
+      ✖ mjolnir-hqdn.1: Retry video restarts a camera that is on and never switches on one that is off
+CAUGHT [call/session.ts] a screen share pressed with no publisher is kept: 1 failing
+      ✖ mjolnir-hqdn.1: a screen share starts only from a press with a publisher, and its choice falls back to off when it is refused or ends
+SKIP the screen share stays wanted after another device took over: old text found once in 0 files
+SKIP a refused screen share stays switched on: old text found once in 0 files
+SKIP an ended screen share stays switched on: old text found once in 0 files
+CAUGHT [call/session.ts] a muted camera is shown as off, not muted, after another device took over: 1 failing
+      ✖ mjolnir-hqdn.1: publishing again after another device took over starts only what is on, and never the screen share
+CAUGHT [call/session.ts] a muted microphone is shown as off, not muted, after another device took over: 1 failing
+      ✖ mjolnir-hqdn.1: publishing again after another device took over starts only what is on, and never the screen share
+CAUGHT [call/session.ts] a microphone switched on before publishing is still shown as muted: 1 failing
+      ✖ mjolnir-hqdn.1: switched off and on again before the join completes: it is on, and started once by the join
+CAUGHT [call/session.ts] a choice is reported even when it did not change: 4 failing
+      ✖ mjolnir-hqdn.1: switched off and on again before the join completes: it is on, and started once by the join
+      ✖ mjolnir-hqdn.1: a screen share starts only from a press with a publisher, and its choice falls back to off when it is refused or ends
+## lines-session.json
+CAUGHT [call/session.ts] a failed retry dial always says no connection: 1 failing
+      ✖ repair review, P1: a retried join that cannot dial does not say there is no connection while the earlier one carries the call
+CAUGHT [call/session.ts] a failed dial always says publishing failed: 2 failing
+      ✖ mjolnir-hqdn: the Reconnect button joins again after a failed first dial, and reconnects once joined
+      ✖ repair review, P1: a retried join that cannot dial does not say there is no connection while the earlier one carries the call
+CAUGHT [call/session.ts] a lost connection still says publishing failed: 1 failing
+      ✖ repair review, P1: a retried join that cannot dial does not say there is no connection while the earlier one carries the call
+CAUGHT [call/session.ts] an unsupported diagnosis goes to the current attempt: 1 failing
+      ✖ repair review, P2: a diagnosis is the attempt's it was asked in, and is never set over video that is being sent
+CAUGHT [call/session.ts] an encoder-error diagnosis goes to the current attempt: 1 failing
+      ✖ repair review, P2: a diagnosis is the attempt's it was asked in, and is never set over video that is being sent
+CAUGHT [call/session.ts] a diagnosis is set over live video: 1 failing
+      ✖ repair review, P2: a diagnosis is the attempt's it was asked in, and is never set over video that is being sent
+SKIP a setup failure is called an encoder error: old text found once in 0 files
+## lines-copy.json
+CAUGHT [page/copy.ts] the screen share uses the camera's words: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] the camera uses the screen share's words: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a reason follows an empty line: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] the reason is left out: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a denied screen share says camera permission: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a switched-off camera says muted: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a starting track says it waits to retry: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a waiting track claims repeated failures: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a publishing failure does not say watching goes on: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] a setup failure blames the encoder: 1 failing
+      ✖ copy
+## lines-media.json
+CAUGHT [call/media-state.ts] a setup failure has the encoder's code: 3 failing
+      ✖ R1b: a video Encoder constructor throw after Capture closes the Capture and stops the track
+      ✖ mjolnir-hqdn.5: every failure of a device that is on reads failed, and a later announcement in the same attempt reads live again
+## r3-carried.json
+CAUGHT [call/session.ts] repair 2's 'the screen share stays wanted after another device took over', as the code now reads: 2 failing
+      ✖ mjolnir-hqdn.1: publishing again after another device took over starts only what is on, and never the screen share
+      ✖ mjolnir-hqdn.5: another device takes over, then this one publishes again: what is on reads waiting, starting, live; what is off stays off;
+CAUGHT [call/session.ts] repair 2's 'a setup failure is called an encoder error', as the code now reads: 3 failing
+      ✖ R1b: a video Encoder constructor throw after Capture closes the Capture and stops the track
+      ✖ mjolnir-hqdn.5: every failure of a device that is on reads failed, and a later announcement in the same attempt reads live again

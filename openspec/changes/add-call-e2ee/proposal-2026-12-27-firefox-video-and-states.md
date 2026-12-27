@@ -1,16 +1,20 @@
 # Firefox sends video, and the page says what is happening
 
 Date: 2026-12-27 (UTC). Beads `mjolnir-rurh.5.2` and `mjolnir-rurh.5.3`. Status: implemented in
-`clients/call-crypto` source and tested as described in §5 and §8. **Reviewed twice, sent back twice
+`clients/call-crypto` source and tested as described in §5 and §8. **Reviewed three times, sent
+back three times
 ([first review](reviews/2026-12-27-firefox-video-and-states-review.md),
-[review of the repair](reviews/2026-12-27-firefox-video-and-states-repair-review.md)), and repaired
-twice (§8, §9); the second repair is not reviewed. Not built into a release artifact, not
-deployed.** Production still serves build `97c932fb005241886828`.
+[review of the repair](reviews/2026-12-27-firefox-video-and-states-repair-review.md),
+[review of the second repair](reviews/2026-12-27-firefox-video-and-states-repair-2-review.md)), and
+repaired three times (§8, §9, §10); the third repair is not reviewed. Not built into a release
+artifact, not deployed.** Production still serves build `97c932fb005241886828`.
 
 §2.1, §2.2, §2.4 and §3.2 describe the code as it is after the second repair and say where it
-changed them. §5 is the record of the first round and §8 of the first repair; both are unchanged
-except where marked. Where they and §9 differ, §9 is current. **The decisions for the owner are in
-§9.6**, in plain words; §8.5 is superseded by it.
+changed them. §5 is the record of the first round, §8 of the first repair and §9 of the second;
+they are unchanged except where marked. Where they and §10 differ, §10 is current: in particular
+the words of a person's own camera, microphone and screen-share lines quoted in §1 to §9 are those
+of their time, and §10.4 has the present ones. **The decisions for the owner are in §9.6**, in plain
+words, rewritten in the third repair; §8.5 is superseded by it.
 
 Background: [`logs/prod-call/2026-12-26.md`](../../../clients/call-crypto/logs/prod-call/2026-12-26.md),
 the first calls on the production page. Evidence for this note:
@@ -19,7 +23,9 @@ the first calls on the production page. Evidence for this note:
 [`logs/prod-call/2026-12-27-repair.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-repair.md)
 (after the repair) and
 [`logs/prod-call/2026-12-27-repair-2.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-repair-2.md)
-(after the second repair).
+(after the second repair) and
+[`logs/prod-call/2026-12-27-repair-3.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-repair-3.md)
+(after the third).
 
 ## 1. What was wrong
 
@@ -513,7 +519,9 @@ suites of the changed files (265 tests unmutated):
 
 None survived. Two of the 42 are caught by a test that hangs and is stopped by the runner's time
 limit ("the probe ignores cancellation", "the join waits for the diagnosis"), as in the review.
-The full list with the failing test of each is `mutations.log` in the evidence directory.
+The full list with the failing test of each is `mutations.txt` in the evidence directory, and the
+mutations themselves with the script that applies them are in `mutations/` beside it. (The list was
+named `mutations.log` and was not in Git until the third repair: the repository ignores `*.log`.)
 
 ### 9.5 Not done, and not proven
 
@@ -555,17 +563,23 @@ Not proven:
 
 ### 9.6 For the owner to decide, in plain words
 
-These replace §8.5. Nothing here is on production. Each point says what the page does now, what it
-costs, and what the other choice would be.
+These replace §8.5. Rewritten in the third repair (§10): the review of the second repair counted
+seven points where eight are separate decisions, and corrected several statements about times and
+about recovery. Nothing here is on production. Each point says what the page does now, what it
+costs, and what the other choice would be. Each can be decided without the others.
 
-1. **Try the video encoder before trusting the browser.** When your camera or screen share starts,
-   the page first runs the browser's H.264 encoder on up to three made-up grey pictures to see
-   whether anything comes out. It does this in every browser, because a browser can say "supported"
-   and then send nothing; Firefox does. *Cost:* video can take longer to start. In Brave it is
-   usually one extra encoder start, up to about 3 seconds the first time in a newly opened browser.
-   How much this adds between pressing Join and the other person seeing you was not measured. If the
-   try cannot be run or runs out of time, the page goes by the browser's own answer, as it did before.
-   *Other choice:* do it only in Firefox, which needs a list of browser names that has to be kept up.
+1. **Try the video encoder with made-up pictures, in every browser.** When your camera or screen
+   share starts, the page runs the browser's H.264 encoder on up to three made-up grey pictures per
+   test, to see whether anything comes out. One test is one setting, and several settings may be
+   tested before one is used. It does this in every browser, because a browser can say "supported"
+   and then send nothing; Firefox does. *Cost:* in Brave on this Mac the reviewer measured, from
+   pressing Join to the first picture drawn, a median of 432 ms with the tests and 382 ms without
+   (seven joins each in an already running browser, the call looped back locally): about 50 ms. The
+   first join in a newly opened browser took about 3.25 s with the tests and without them, in the
+   one pair measured; that is the browser starting its encoder for the first time, not the tests.
+   Over a real relay, on another machine or in Chrome it was not measured. If a test cannot be run
+   or runs out of time, the page goes by the browser's own answer, as it did before. *Other choice:*
+   test only in Firefox, which needs a list of browser names that has to be kept up.
 
 2. **Low delay first, then the "quality" setting; H.264 only.** The page first asks the encoder for
    its low-delay setting. If the browser refuses that or nothing comes out, it tries the same H.264
@@ -575,68 +589,341 @@ costs, and what the other choice would be.
    tried: that is your earlier decision, and it stands. VP8 would have worked in Firefox at low
    delay and was not used. If one setting cannot be tested, another that works may still be used.
 
-3. **Prefer the simplest H.264 profile when a richer one holds pictures back.** In Firefox the High
-   and Main profiles hold 15 pictures before sending the first, about half a second; Baseline holds
-   one to four. So the page passes over High and Main, but only when it measured Baseline doing
-   better in the same go. If that comparison does not succeed, it uses the richer profile. A
-   three-picture test cannot promise the delay stays low in a long call.
+3. **Pass over a richer H.264 profile that holds pictures back, only after Baseline did better.**
+   In Firefox the High and Main profiles hold 15 pictures before sending the first, about half a
+   second; Baseline holds one to four. So the page passes over High and Main in the quality
+   setting, but only when it measured Baseline doing better in the same go. If that comparison does
+   not succeed, it uses the richer profile. The comparison is a short sample of three pictures: it
+   cannot promise the delay stays low in a long call. A profile that works in the low-delay setting
+   is accepted even if its first data came out only when the test asked the encoder to finish.
 
-4. **What you are told when your video cannot be sent.**
+4. **Count an error from the page's own test as an encoder error.**
    - "…it refused every H.264 setting this page tried" only when the browser itself said no to every
      profile and every hardware choice, in both settings.
    - "…this browser's video encoder reported an error" when every one of them was either refused or
      broke with an error, and at least one broke. *Please approve this in so many words:* it counts
-     an error from the page's own try, where the decision of December 6 named only an error from the
-     encoder that is really sending.
-   - "…is not being sent right now. It did not start within 10 seconds." for everything else.
-     Silence by itself is never called "unsupported" or "an error".
-   - If camera and screen share are started so that their tries overlap, the page cannot tell which
+     an error from the page's own test, where the decision of December 6 named only an error from
+     the encoder that is really sending.
+   - A test that runs and gives nothing proves neither of the two, and is called neither.
+   - "…is not being sent right now. It did not start within 10 seconds." is said only of a camera or
+     share that is ready, switched on and asked for, and for which nothing more exact is known. A
+     browser that cannot send video at all, a refused permission, a device that could not be set up
+     and an error from the encoder that is really sending each have their own line and do not wait
+     10 seconds.
+   - If camera and screen share are started so that their tests overlap, the page cannot tell which
      one a result belongs to, and gives neither of them a cause. In practice a screen share started
      while the camera is on gets only the 10-second line.
 
-5. **The words on the page, and switched-off devices.**
-   - *A camera or microphone you switched off is never opened:* not when you join, not when a join
-     is tried again, not by Reconnect, not by "Retry video", not when this device takes publishing
-     back from another. Nothing of it reaches the other person. Both are **on** when you press Join;
-     there is no choosing before that. You can switch either off from the moment the call controls
-     appear, also while it is still connecting. *Other choice:* start with both off, or ask first.
-   - Your own lines name the device: "Camera live (H.264)." / "Camera off: you switched it off." /
-     "Sharing your screen (H.264)." / "Screen sharing was not allowed, or the picker was closed." /
-     "Screen sharing stopped." A refused screen share no longer says anything about the camera.
-   - About another person's picture: "Waiting for this person's video…", "A picture from this person
-     is shown. No newer one has been seen yet.", "Video playing.", "No new picture from this person
-     for a few seconds.", "Video paused while this person's picture is not on screen.", "This
-     person's video cannot be shown in this browser right now."
-   - About another person's connection, per kind (audio, video, screen share): "Reconnecting this
-     person's video…", "Waiting for this person's video to start.", "Waiting to retry this person's
-     video.", "This person's video had a connection problem and has not been seen to recover. It may
-     only be muted or idle. If it should be playing, press Reconnect.", "This person's video stopped
-     and is not being retried."
-   - *One thing to know:* when a person's picture is not on your screen, the page cannot see
-     pictures being painted. For such a tile, and for sound, a connection problem counts as over as
-     soon as data of that kind arrives again. For a picture you can see, the page also waits until
-     it has seen two new pictures painted.
-   - If your browser fails to decode one person's video, that line stays until you reload the page
-     (`mjolnir-hqdn.2`). *Other choice:* fix that before anyone else tests.
+5. **Camera and microphone are both on when you press Join.** This is how the page has worked
+   since before this change; the review asked that it be decided on its own. What the page now does
+   around it (§10):
+   - *Before you join* the Join screen says: "When you join, your camera and microphone turn on. You
+     can switch either one off with its button as soon as you have pressed Join."
+   - *In the call* each device's line and its button say what is really happening to it: on and not
+     started, starting, live, switching off, off, or on and not sending. "Off" is said only when the
+     device is switched off, is not being asked of the browser and is not held by the page.
+   - *A device you switched off is never opened:* not when you join, not when a join is tried
+     again, not by Reconnect, not by "Retry video", not when this device takes publishing back from
+     another.
+   - *If you switch a device off while the browser is still being asked for it,* the browser may
+     answer afterwards. The page says "switching off…" until it does, stops the device the moment
+     the browser hands it over, and sends nothing of it.
+   - *What was already sent stays sent:* if you switch off a device that was live, what left this
+     browser before the press can still finish playing at the other side.
+   *Other choices:* start with both off until you switch them on, or ask on the Join screen. Either
+   is a change of behaviour, not of wording, and was not made here.
 
-6. **What the Reconnect button does.** Until the call has worked once (no connection, or connected
-   but your media could not be published), it tries to join again. After that it replaces the
-   connection and nothing else. It keeps what you switched on and off, your label, the same call key
-   and the invitations you already made. It does not restart a camera or microphone that is already
-   set up, and it never switches anything on. A camera that failed has its own button, "Retry
-   video", which does nothing while the camera is switched off. Nothing retries on its own.
+6. **The words on the page.** Three kinds of statement, which claim different things.
+   - *About your own devices: what this browser has set up.* "Camera live (H.264)." and "Microphone
+     live." mean this browser has the device, is encoding it and has announced it to the call. They
+     do not mean the other person sees or hears it (`mjolnir-hqdn.3`). Also: "Camera starting…",
+     "Microphone starting…", "Camera off: you switched it off.", "Microphone off: you switched it
+     off.", "Sharing your screen (H.264).", "Screen sharing was not allowed, or the picker was
+     closed.", "This browser cannot share a screen in this call.", "Screen sharing stopped." A share
+     that fails says why and its button returns to off. A refused share says nothing about the
+     camera.
+   - *About another person's picture: what is painted on your screen.* "Waiting for this person's
+     video…", "A picture from this person is shown. No newer one has been seen yet." (a still
+     picture), "Video playing." (only while new pictures are being painted on a tile you can see),
+     "No new picture from this person for a few seconds.", "Video paused while this person's picture
+     is not on screen.", "This person's video cannot be shown in this browser right now." That last
+     one, after a decoder failure, stays until you reload the page (`mjolnir-hqdn.2`).
+   - *About another person's connection: what is arriving here,* per kind (audio, video, screen
+     share, and the list of what they send): "Reconnecting this person's video…", "Waiting for this
+     person's video to start.", "Waiting to retry this person's video.", "This person's video had a
+     connection problem and has not been seen to recover. It may only be muted or idle. If it
+     should be playing, press Reconnect.", "This person's video stopped and is not being retried."
+   - *When a problem counts as over.* For sound, for a tile that is not on your screen, and for a
+     picture source that is not the one shown (their camera while their screen share is shown), a
+     connection problem counts as over as soon as data of that kind arrives again: arrival alone,
+     with no proof of playback. For the picture that is shown, the page also waits for two newly
+     painted pictures. *Not promised:* when a person's camera and screen share change places, the
+     page cannot yet tell which of the two a painted picture came from, so pictures of the camera
+     together with data of the screen share can end the screen share's line without the screen
+     having been painted (`mjolnir-hqdn.6`).
 
-7. **The waiting times, each on its own clock.**
+7. **What the Reconnect button does.** The boundary is: a connection to the relay **and** this
+   device ready to publish. Until both have been reached once, Reconnect tries to join again:
+   connect, get ready to publish, and start what is switched on. After that it replaces the
+   connection and nothing else. That boundary can already be behind you while the browser is still
+   asking for permission, or when the camera or the microphone failed: Reconnect then does not
+   start them again. A camera that failed has "Retry video"; a microphone that failed is switched
+   off and on. Reconnect keeps what you switched on and off, your label, the same call key and the
+   invitations you already made, and it never switches anything on. Joining is never tried again on
+   its own: you press Reconnect. Other people's audio and video are retried by the page on its own.
+
+8. **The waiting times, each on its own clock.**
 
    | What | How long | Counted from |
    |---|---|---|
-   | One try of an encoder setting | up to 5 s | the try starting |
-   | All tries for one start of video | 8 s | the first question; a pause of over 1 s starts a new 8 s |
-   | The browser's own answer once those 8 s are used up | 0.25 s | the question |
+   | One test of an encoder setting | up to 5 s | that test starting |
+   | All tests of one run | 8 s | the first question of the run. A new run, with a new 8 s, starts with another start of video and after more than 1 s with no question |
+   | The browser's own answer to a question | until the run's 8 s end, and never less than 0.25 s, also when less than that is left of them | the question |
    | Finding a cause ("refused" or "error") | up to 15 s, then no cause | video starting |
-   | Your line "It did not start within 10 seconds." | 10 s | your camera being ready, switched on and asked for; it does not wait for the times above |
-   | "Waiting for this person's video to start." | after the reader gave up on two starts in a row | each start: once a first group of that track is known, 10 s |
+   | Your line "It did not start within 10 seconds." | 10 s | your camera being ready, switched on and asked for. Independent of the three above |
+   | "Waiting for this person's video to start." | after the reader gave up on two starts in a row | each start: once a first group of that track is known, 10 s. The reader's own clock |
    | "Reconnecting this person's …" before it becomes "has not been seen to recover" | 10 s | the first failure of that run |
-   | A picture you can see counts as recovered | two samples with a new picture, half a second apart | data of that track arriving after the failure |
+   | The shown picture counts as recovered | two looks that each find a newly painted picture. The page looks every half second and also whenever the reader reports, so the two can be less than half a second apart | data of that track arriving after the failure |
    | "No new picture from this person for a few seconds." | 3 s | the last new picture, while a picture is still shown |
    | "Video playing." ending when the picture is gone or the decoder fails | at once | |
+
+## 10. Third repair, 2026-12-27
+
+The review of the second repair
+([`reviews/2026-12-27-firefox-video-and-states-repair-2-review.md`](reviews/2026-12-27-firefox-video-and-states-repair-2-review.md))
+confirmed that a switched-off device is never opened on any path it tried, and sent the change back
+on one privacy finding: the page said "Microphone off." while the microphone was already acquired
+and preparing to send, and after a failed first dial while both devices were still switched on.
+Audio then arrived at the other side without another press. The Join screen did not say that both
+devices start on. This repair is deliberately narrow: that finding (P0, `mjolnir-hqdn.5`), the
+screen button that stayed pressed after two kinds of failure (P2, `mjolnir-hqdn.7`), §9.6, and the
+mutation list that was cited and not in Git. What it leaves alone is in §10.7.
+
+Decided for this repair: camera and microphone stay on at Join (§9.6 item 5 puts that to the
+owner), and the page is made truthful at every moment.
+
+Commits on `main`, in order: `ee133c58` (P0), `75466fe0` (the screen button), `8bbb0600` (the
+repair-2 mutation list), `0ebf465d` (the browser drivers), and the commit that adds this section,
+the spec text and the evidence.
+Evidence:
+[`logs/prod-call/2026-12-27-repair-3.md`](../../../clients/call-crypto/logs/prod-call/2026-12-27-repair-3.md).
+Everything in §10.5 and §10.6 was run on `0ebf465d`, the tree on `main` after the last rebase. Its
+page is build `9a5bbb3bfd54e50a8682`; the last commit that changes the page is `75466fe0`.
+
+### 10.1 The invariant
+
+As it is written in `call/media-state.ts`, above `DevicePhase`:
+
+> The page says a device is "off" only while the person's choice is off, no request for it is
+> outstanding and no track of it is held, and says "live" only while this device is announcing it
+> to the call; at every other moment it says what is happening instead: on and waiting to be able
+> to send, starting, switching off, or the failure.
+
+The fault was one word for three states. The code `audio_idle` was shown as "Microphone off." and
+was the code from the moment the microphone was switched on until its catalog entry appeared: with
+nothing asked of the browser, while the browser was being asked, and while the page held the
+microphone and was loading its capture worklet. `video_idle` ("Camera off.") had the same three
+meanings.
+
+### 10.2 One source, four facts, six phases
+
+What the page says about a device is now a **phase**, worked out by one pure function,
+`devicePhase` in `call/media-state.ts`, from four facts the session holds:
+
+| Fact | Where it comes from |
+|---|---|
+| The choice: on or off | `CallSession` `wants`, the one record of what the person switched on, built in the second repair (§9.2). Nothing else decides whether a device is opened |
+| Requests to the browser for the device that have not been answered | counted in `CallSession` `#hold`, the one place that asks the browser for a device |
+| Tracks of the device the page holds and has not stopped | counted in the same place; a track is counted from the moment the browser hands it over until it is stopped, whoever stops it |
+| The availability code | `VideoAvailability` and `AudioAvailability`, unchanged: live when this device's catalog announces the track, or how the attempt failed |
+
+| Phase | When | Camera and microphone line | Button |
+|---|---|---|---|
+| off | the choice is off, nothing is asked for, nothing is held | "Camera off: you switched it off." / "Microphone off: you switched it off." | "Camera: off" / "Microphone: off" |
+| waiting | the choice is on and nothing has been asked for yet: there is no publisher to carry it (before the connection is up, after a failed dial, after another device took over) | "Camera on, not started yet. It starts as soon as this device can send to the call." (and the same for "Microphone") | "Camera: on, not started" |
+| starting | the choice is on; the browser is being asked, or the page holds the device and it is not announced yet | "Camera starting…" / "Microphone starting…" | "Camera: starting…" |
+| live | the choice is on and this device's catalog announces it | "Camera live (H.264)." / "Microphone live." | "Camera: live" |
+| stopping | the choice is off and a request is still outstanding or a track is still held | "Camera switching off…" / "Microphone switching off…" | "Camera: switching off…" |
+| failed | the choice is on and the attempt failed | the failure's own line, as before ("Camera permission was denied.", …) | "Camera: on, not sending" |
+
+The screen share has the same phases with its own words (§10.4). It is never "waiting" for long: a
+share is asked for in the same step as the press.
+
+Three things follow from deriving it this way, and each has a test:
+
+- **A press is one step.** A press changes the choice, then the code, then what is held, one after
+  the other. The session works the phase out once per press, per answer from the browser and per
+  takeover, from the facts as they stand at its end (`#step`). So a share that fails is never
+  reported as "on and failed" on the way to off, and a retry goes from the failure straight to
+  starting.
+- **The page holds no state of its own.** `page/app.ts` paints each line and each button from the
+  phase and the code the session last reported, and from nothing else. Where the two do not agree
+  for an instant (they are reported one after the other), `deviceLine` in `page/copy.ts` gives the
+  more careful words: never "off" outside the off phase, never "live" outside the live phase.
+- **Leave says nothing.** When Leave is pressed, or the call's time ends, the device lines and
+  buttons are taken off the page at once and the session reports nothing more about a device.
+  Before, the fences of Leave would have shown "starting" for the moment the session took to close.
+
+### 10.3 Each required item
+
+| Item | Change | Tests | Mutations caught | In a browser |
+|---|---|---|---|---|
+| **1a. The Join screen says both devices turn on** | `JOIN_NOTICE` in `page/copy.ts`, shown beside the Join button of the owner and of a guest (`page/app.ts`) | `page/copy.test.ts` "the Join screen says in plain words that both devices turn on" (the exact sentence) | 1 of 1 | `device-state.mjs` reads the notice off the owner's Join screen in every run: absent before, present after |
+| **1b. Starting, never off, from the request until live or off** | §10.2 | `call/call.test.ts`, 4 tests over the whole table (both choices, 0 to 2 requests, 0 to 2 tracks, all 17 codes: 306 rows). `call/session.test.ts`, 14 tests `mjolnir-hqdn.5: …`, one per transition, each asserting the exact phases reported in order: request and grant up to live; off during the request (late grant); off and on again during the request; refusal; a refusal that arrives after off; every failure and the recovery from it; a device the browser cannot send; Retry video; failed first dial then Reconnect; the same with a device off; Reconnect in a call; another device takes over and this one publishes again; the screen share; Leave. `page/copy.test.ts`, 6 tests over every phase with every code and reason (882 rows): no line and no button says off outside the off phase, or live outside the live phase | 84 of 84 (`r3-device`, `r3-carried`; shared with items 1c and 2): 13 of the pure table, 27 of the session's counting and reporting, 13 of the steps, 9 of the screen choice, 20 of the words, 2 carried over from the second repair | §10.5 |
+| **1c. A press during starting switches it off and nothing is sent** | The late grant of the second repair, now counted: the device reads "switching off…" until the browser answers, the track is stopped as it arrives, then it reads off | `call/session.test.ts` "switched off while the browser is still answering…", "a refusal that arrives after the device was switched off…", and the second repair's "switched off while the browser is still handing over the device" (unchanged, passing) | in the set above | `device-state.mjs` `off-during` and `late-grant`, both browsers: nothing of the device arrived in 8 s; switched on afterwards, it arrived |
+| **2. The screen button after a failed start** (`mjolnir-hqdn.7`) | `call/session.ts` `#startVideo`: every exit of a share's attempt that holds nothing goes through one place (`over`), which ends the choice and reports the failure in one step: no screen-sharing API, refusal, nothing to share, a setup that failed, the capture ending. The line keeps the reason | `call/session.test.ts`, 4 tests `mjolnir-hqdn.7: …`: no API, pressed twice (each press is taken as a press to start, the browser is not asked); a failed setup, then a press that shares; every way a share can end, each followed by a press that asks again; the refusal of an earlier request does not end a share started after it | in the set above | Not in a browser: headless browsers here cannot grant a share, and removing `getDisplayMedia` was checked by the reviewer by hand. The refused case still passes in `sender-lines.mjs` |
+| **3. §9.6** | Rewritten: eight decisions, devices-on-at-Join apart from the wording, the times and the recovery rules corrected as the review lists them. The spec stays PROPOSED and gains a requirement for the device state with five scenarios, a scoped scenario for the browser's refusal, and the corrections the review asked for | | | |
+| **4. The mutation list** | `mutations.txt` beside the second repair's evidence (it was `mutations.log`, a name the repository ignores), with the mutations themselves and the script that applies them in `mutations/`. This repair's are in its own evidence directory | | | |
+
+### 10.4 The exact words
+
+Before joining, on the owner's and the guest's Join screen:
+
+> When you join, your camera and microphone turn on. You can switch either one off with its button
+> as soon as you have pressed Join.
+
+In the call (`PHASE_TEXT`, `BUTTON_TEXT` and `STATE_TEXT` in `page/copy.ts`):
+
+| Phase | Camera | Microphone | Screen share |
+|---|---|---|---|
+| off | "Camera off: you switched it off." · button "Camera: off" | "Microphone off: you switched it off." · "Microphone: off" | no line if never shared; "Screen sharing stopped."; or why it ended · "Screen share: off" |
+| waiting | "Camera on, not started yet. It starts as soon as this device can send to the call." · "Camera: on, not started" | "Microphone on, not started yet. It starts as soon as this device can send to the call." · "Microphone: on, not started" | as starting |
+| starting | "Camera starting…" · "Camera: starting…" | "Microphone starting…" · "Microphone: starting…" | "Screen share starting…" · "Screen share: starting…" |
+| live | "Camera live (H.264)." · "Camera: live" | "Microphone live." · "Microphone: live" | "Sharing your screen (H.264)." · "Screen share: live" |
+| stopping | "Camera switching off…" · "Camera: switching off…" | "Microphone switching off…" · "Microphone: switching off…" | "Screen share stopping…" · "Screen share: stopping…" |
+| failed | the failure's line · "Camera: on, not sending" | the failure's line · "Microphone: on, not sending" | a failed share is off (item 2) |
+
+Changed words: "Starting camera…" is now "Camera starting…"; "Microphone muted." is now "Microphone
+off: you switched it off.", like the camera's since the second repair, because the device is not
+held at all; the buttons, which read "Camera", "Microphone" and "Share screen" with only a hidden
+pressed state, now say their state and look pressed or not (`page/style.css`). The idle codes'
+own words ("Camera not started.", "Microphone not started.") are no longer shown by themselves and
+no longer say "off".
+
+"Live" keeps the meaning it had: this device has announced the track. It is not evidence that the
+other person hears or sees it (`mjolnir-hqdn.3`, not in this repair).
+
+### 10.5 In real browsers
+
+Firefox 161.0.1 and Brave 159.0.8154.113, headless, synthetic camera and microphone, this Mac,
+production relay with tokens from `mj relay token`. New driver `browser/prod-call/device-state.mjs`:
+two people, the guest joins first; in the owner's page every 50 ms from the press on Join it records
+the words of the camera and microphone lines, the words and pressed state of their buttons, how many
+tracks of each kind are live in the page, and how many requests to the browser are outstanding; at
+the guest it counts decoded audio frames and painted pictures. Four cases, each with each browser as
+the owner:
+
+| Case | What is done | What must hold |
+|---|---|---|
+| `worklet` | the microphone's capture worklet is held back for 4.5 s after the page has the microphone (the review's steps), then let through; nothing is pressed after Join | no sample reads off while the device is held or asked for; none reads off before its media arrives; the microphone reads starting, line and button, for the whole hold and never live; nothing is heard during the hold; audio and video arrive |
+| `failed` | the first connection is refused; three seconds later Reconnect is pressed, and nothing else | while the join has failed both read on, never off; audio and video arrive after the one press |
+| `off-during` | as `worklet`, and the microphone is switched off during the hold | no audio frame, no audible window in 8 s after the release; the track is stopped; then, switched on, audio arrives |
+| `late-grant` | the browser's answers to both device requests are held; both devices are switched off; the answers are let through | each device reads switching off while its own request is outstanding; the late tracks are stopped at once; nothing arrives in 8 s; then, switched on, both arrive |
+
+Every case ends with Leave: from that press on, no device line or button is on the page and no
+track is held.
+
+Build `9a5bbb3bfd54e50a8682` against the build of the second repair, `2a7635befc8efc4b8728`. "Off
+while held" counts the 50 ms samples in which a device's line or button read off while the page
+held a live track of it or was asking the browser for it.
+
+| Case, owner | Before | After |
+|---|---|---|
+| `worklet`, Brave | "Microphone off." in 101 samples (5,050 ms) while held or asked for; audio at the guest 540 ms after the release with nothing pressed | 0 samples. "Microphone starting…" on line and button for the whole hold; "Microphone live." only after; audio 324 ms after the release |
+| `worklet`, Firefox | 92 samples (4,600 ms); audio 320 ms after the release | 0 samples; audio 319 ms after the release |
+| `failed`, Brave | "Camera off.", "Microphone off." while the join had failed and both were on; read off in 73 and 68 samples before the media arrived after one press on Reconnect | "Camera on, not started yet. …", "Microphone on, not started yet. …"; 0 samples read off; audio after 4.2 s, video after 7.4 s |
+| `failed`, Firefox | the same; 68 and 65 samples | the same; 0 samples |
+| `off-during`, both | not run before: the reviewer passed this path | 0 audio frames and 0 audible windows in 8 s after the release; the track stopped; switched on, audio arrived |
+| `late-grant`, both | not run before: the reviewer passed this path | "switching off…" for each device while its request was outstanding; late tracks stopped at once; 0 audio frames, 0 pictures in 8 s; switched on, both arrived |
+| The Join screen, every run | no notice | the notice of §10.4 |
+| Leave, every run | not checked | no device line or button and no live track in any of 30 samples after the press |
+
+All eight final runs pass every check. The drivers of the second repair were run again on the same
+build: `first-join`, `sender-lines`, `gate-overlap`, `gate-compare`, `playback`, `trouble` (both
+cases) and `no-video` pass in both browsers as they did; the two-way call (`drive.mjs`) passes in
+both orders, "Video playing." on both sides in all 15 samples of 71 s, Firefox sending
+`avc1.42E01E`, Brave `avc1.640028`, no trouble line.
+
+**`mute-retry.mjs`, the explicit-mute driver of the second repair.** Its privacy checks pass in
+every run made, on this build and the one before: with a device off, nothing of it reaches the other
+side and the browser is not asked for it. Each of the seven runs of the second repair's matrix
+has passed in full on the final build, but not every time: the driver's last step, "switched on again, it is heard",
+fails now and then with Firefox as the sender. Run alternately five times each, the build before
+this repair failed it once and the final build twice, in the same way: "Microphone live." on the
+sender's page, video arriving, and no audio frame decoded at the other side in 30 s. That is
+`mjolnir-hqdn.3`, which is not part of this repair; the record has the runs (§3 there) and the bead
+has what is new about it.
+
+The machine was not idle for any of this: other work on it kept the load average between 6 and 27.
+
+### 10.6 Tests and mutations on the final tree
+
+Everything below was run on `0ebf465d`, the commit on `main`, after the last rebase.
+
+`scripts/test.sh` with `MOQ_ROOT`, `BUN`, `CALL_PAGE_DIR` (the build above) and `TEST_PORT`: `ALL
+OK`. node 567 tests in 14 files, bun 705 in 24 files, page-parsers 171, r1-harness 47, probes 27,
+runner-probes 19, page-build 16, runner-self 11, events 11, vectors 7, lowered-budget 5,
+watch-pinned 5, lifecycle 4, page-policy 2, header-policy 2, strict tsc clean. Not run, inputs not
+available here: `artifact-stage`, `artifact-acceptance`, `pinned-deps-mutants`.
+`scripts/typecheck-page.sh`: OK (tsc 6.0.3). The counts include the other agent's reader tests that
+landed meanwhile. The files this repair changed: `call/session.test.ts` 90 (was 72),
+`call/call.test.ts` 97 (was 93), `page/copy.test.ts` 15 (was 9). It was run with nothing else of
+this repair running; the machine was busy with other people's work, and it passed the first time.
+
+Mutations, each applied alone to a fresh archive of `0ebf465d` and run against the seven node
+suites of the second repair (293 tests unmutated):
+
+| Set | Mutations | Caught |
+|---|---:|---:|
+| This repair: the pure table 13, the session's counting and reporting 27, the steps 13, the screen choice 9, the words 20 (`r3-device`, 82); two of the second repair's in the form the code now has (`r3-carried`) | 84 | 84 |
+| The second repair's sets for the files this repair changed (`p0-session`, `lines-session`, `lines-copy`, `lines-media`), where the code they change still reads the same | 29 | 29 |
+| The same sets, where it does not: the refusal and the end of a share (now `over`; caught as "screen: a refusal leaves the choice on" and "screen: an ended capture leaves the choice on"), and the two carried over above | 4 | not applicable |
+
+None survived. The second repair's other sets (the gate, "playing", track trouble: 81 mutations)
+change files this repair did not touch and were not run again. Three mutations of an earlier draft
+survived and were answered before this run: the refusal of an earlier request ending a newer share
+(a test was added: it is one of the reviewer's ten), and two that had become equivalent once a press
+was made one step (the lines they removed were removed from the code). The list with the failing
+tests of each is `mutations.txt` in the evidence directory; the mutations are in `mutations/` there,
+and the script that applies them is with the second repair's.
+
+**Not tested by a unit test:** `page/app.ts`, which paints the lines and buttons and removes them on
+Leave, has no node suite (it needs a page). What it does is checked by `device-state.mjs` in both
+browsers, and mutations of it are not in the sets above. Closing that gap is `mjolnir-hqdn.8`.
+
+### 10.7 Not in this repair
+
+Recorded on their beads with what the review found, and left open. The review marks each "before
+wider use", not "before owner testing".
+
+| Bead | What |
+|---|---|
+| `mjolnir-hqdn.6` | During a change between a person's camera and screen share, pictures of the one together with arriving data of the other can end the screen share's trouble line without the screen having been painted |
+| `mjolnir-hqdn.3` | "Microphone live." says the device is announced, not that it is heard. The reviewer withheld a Firefox encoder's output for 33 s and the line stayed, in the production sources as in this change. Under heavy load playback gaps with signal present were measured |
+| `mjolnir-hqdn.2` | A viewer's decoder failure for one person lasts until reload; Reconnect keeps the failed player |
+| `mjolnir-hqdn.7` | What is left on it after item 2: the two quantizer waits (one unbounded, one not ended by cancellation), and the two driver gaps the review names (`first-join.mjs` infers a publisher start from device requests; `mute-retry.mjs` takes its baseline after Reconnect) |
+| `mjolnir-hqdn.8` (new) | The reviewer's ten surviving mutations around browser wiring and uncommon device transitions. One of them ("let a stale refusal clear a newer share") is caught since item 2; nine are open |
+| `mjolnir-rurh.5.2.1` | Unchanged: retry of a test when a tab is shown again, release on suspension, memory of a refusal |
+
+Not touched, as instructed: `bridge.ts`, `owned-reader.ts`, `call/pacing.ts`. No release artifact, no
+deploy: the page sources changed again, so the next controller deploy needs a newly built and
+recorded artifact.
+
+### 10.8 Found on the way
+
+- **A capture that ends now releases its track and encoder.** Before, a camera or share whose
+  capture ended kept its (ended) track and its encoder until the next press. With tracks counted,
+  that would have read "switching off…" for a share that was already over. The attempt's lifetime
+  is now closed when the capture ends.
+- **A microphone whose capture ends keeps its ended track** until the microphone is switched off or
+  on again. It reads "Audio is not available right now." with the button "Microphone: on, not
+  sending", which is true; the track is not released early. Not changed here.
+- **"Microphone live." and not heard** (`mjolnir-hqdn.3`). Seen again while checking this repair,
+  on the build before it as well (§10.5): a Firefox sender whose microphone was switched off and on
+  says live, and the other side decodes no audio frame at all. So it is not a gap in playback with
+  the signal present, which is what the reviewer measured under load. It happened once in five runs
+  on the old build and twice in five on the new one with the machine moderately busy, and not once
+  in eight in the second repair with the machine idle. Recorded on the bead, not looked into.
+- **Not proven in a browser:** the screen share's phases with a granted share (no headless browser
+  here can grant one); the takeover by another device and publishing again; a refusal by a real
+  permission prompt. All have unit tests and mutations.

@@ -1,0 +1,634 @@
+{
+ "startedAt": "2026-12-27T06:37:16.947Z",
+ "page": "http://localhost:18130/call",
+ "viewer": "brave",
+ "sender": "firefox",
+ "people": {
+  "sender": {
+   "engine": "firefox",
+   "version": "161.0.1"
+  },
+  "viewer": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  }
+ },
+ "steps": [
+  {
+   "at": 10439,
+   "name": "viewer: playing before the failure",
+   "detail": {
+    "says": "peer_video_playing",
+    "caption": "[HOST]",
+    "paints": 7,
+    "frames": 150,
+    "black": false,
+    "kept": 0
+   }
+  },
+  {
+   "at": 16450,
+   "name": "viewer: 6 s after the decoder error",
+   "detail": {
+    "samples": 58,
+    "blackSamples": 57,
+    "blackAndSaysPlaying": 0,
+    "firstBlackMs": 102,
+    "lastBlackAndPlayingMs": null,
+    "says": [
+     "peer_video_error"
+    ],
+    "captions": [
+     "— This person's video cannot be shown in this browser right now."
+    ],
+    "picturesKeptBack": 0
+   }
+  },
+  {
+   "at": 61308,
+   "name": "viewer: after pictures are let through again",
+   "detail": {
+    "recoveredBy": "neither the sender's camera off and on nor the viewer's Reconnect",
+    "says": [
+     "peer_video_error",
+     "peer_video_off"
+    ],
+    "newPaints": 0,
+    "black": true
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 4681,
+   "who": "sender",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.640028 prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 2
+  },
+  {
+   "at": 5185,
+   "who": "sender",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 2
+  },
+  {
+   "at": 5185,
+   "who": "sender",
+   "text": "call: H.264 encoder candidate accepted in quality latency mode; realtime gave no output (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
+   "count": 2
+  },
+  {
+   "at": 40549,
+   "who": "viewer",
+   "text": "pageerror: TimeoutError: session close timed out",
+   "count": 1
+  },
+  {
+   "at": 40613,
+   "who": "sender",
+   "text": "call: remote [GUEST] track_failed track=video reason=other next=resubscribe",
+   "count": 1
+  },
+  {
+   "at": 40616,
+   "who": "sender",
+   "text": "call: remote [GUEST] track_failed track=catalog.json reason=other next=resubscribe",
+   "count": 1
+  }
+ ],
+ "observed": {
+  "recoveredBy": null
+ },
+ "series": [
+  {
+   "ms": 0,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": false,
+   "kept": 0
+  },
+  {
+   "ms": 102,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 207,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 309,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 413,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 517,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 620,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 722,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 824,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 928,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1033,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1136,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1240,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1343,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1448,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1552,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1656,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1761,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1865,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1969,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2073,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2176,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2280,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2382,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2486,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2591,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2693,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2797,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 2898,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3000,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3104,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3207,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3311,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3415,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3518,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3623,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3726,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3828,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 3932,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4036,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4140,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4245,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4350,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4457,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4561,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4665,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4769,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4872,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 4974,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5077,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5181,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5283,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5387,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5491,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5596,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5698,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5802,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 5904,
+   "says": "peer_video_error",
+   "caption": "[HOST] — This person's video cannot be shown in this browser right now.",
+   "paints": 7,
+   "frames": 151,
+   "black": true,
+   "kept": 0
+  }
+ ],
+ "checks": {
+  "playingBeforeTheFailure": true,
+  "tileWentBlack": true,
+  "neverPlayingOverABlackTile": true,
+  "captionNeverBareOverABlackTile": true,
+  "playingOnlyWithNewPaintedPictures": true
+ },
+ "pass": true
+}
