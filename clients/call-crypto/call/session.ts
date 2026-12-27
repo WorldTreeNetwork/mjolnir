@@ -35,6 +35,14 @@
 //     a throwing Encoder). Each release is registered and protected separately, so one throwing
 //     release cannot skip the next. Retirement is registered BEFORE `await start`, so Leave (or a
 //     rejection) wakes the pending start instead of waiting for it.
+//   * What the person switched on or off is kept HERE, in one place (`wants`), and is the only
+//     thing that decides whether a device is acquired (mjolnir-hqdn.1). `camera()`, `microphone()`
+//     and `screen()` record the choice first, with or without a publisher, connection or join.
+//     Every path that starts media for the person — the first join, a join pressed again after a
+//     failure, `resume()` — starts exactly what is wanted at that moment and nothing else. A
+//     transport reconnect starts nothing. A screen share is never kept for later: it starts only
+//     from the person's own press while a publisher exists, and its choice falls back to off when
+//     the capture ends, is refused, or its generation is retired.
 //   * Join's success boundary is: connection installed AND publisher ready. Media availability is
 //     partial and reported separately. A second `join()` shares the pending operation until it
 //     settles; `reconnect()` before that boundary shares the pending join (or is refused when none).
@@ -188,8 +196,16 @@ export interface SessionParams {
   token(): string;
 }
 
+/** The three things a person switches on and off. */
+export type MediaKind = "camera" | "microphone" | "screen";
+
 export interface SessionEvents {
   state(code: SessionState): void;
+  /**
+   * The person's choice for `kind` changed, by their press or because a screen share ended. The
+   * page shows its buttons from this and from `wants`, never from a copy of its own.
+   */
+  intent(kind: MediaKind, on: boolean): void;
   video(kind: "camera" | "screen", s: VideoState): void;
   audio(s: AudioState): void;
   /** Remote audio playback availability for this browser (R4), reported once per join. */
@@ -246,6 +262,11 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
   #audio: AudioAvailability;
   #audioLife: Lifetime | undefined;
   #left: Promise<void> | undefined;
+  /**
+   * What the person has switched on. Camera and microphone start on, as the buttons do; a screen
+   * share starts off. Nothing else in this class decides whether a device is acquired.
+   */
+  #want: Record<MediaKind, boolean> = { camera: true, microphone: true, screen: false };
 
   constructor(p: SessionParams, ev: SessionEvents, ports: SessionPorts<I, Tr>) {
     this.#p = p;
@@ -272,6 +293,25 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
 
   #emit(code: SessionState) {
     if (!this.#root.closed) this.#ev.state(code);
+  }
+
+  /** The person's current choices. */
+  get wants(): Readonly<Record<MediaKind, boolean>> {
+    return { ...this.#want };
+  }
+
+  #setWant(kind: MediaKind, on: boolean) {
+    if (this.#want[kind] === on) return;
+    this.#want[kind] = on;
+    this.#ev.intent(kind, on);
+  }
+
+  /**
+   * Start what the person has switched on, and only that. The one place a join or a resume starts
+   * media: a camera or microphone that is off is not acquired, whatever led here.
+   */
+  async #startWanted() {
+    await Promise.all([this.#want.camera ? this.camera(true) : undefined, this.#want.microphone ? this.microphone(true) : undefined]);
   }
 
   #settle(p: Promise<unknown>) {
@@ -380,7 +420,7 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     if (!(await this.#startPublishing())) return false;
     this.#joined = true;
     // Partial media availability is allowed and reported per slot; it does not change the result.
-    await Promise.all([this.camera(true), this.microphone(true)]);
+    await this.#startWanted();
     return !this.#root.closed;
   }
 
@@ -579,9 +619,12 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
   #supersede(life: Lifetime) {
     if (life.closed || this.#root.closed) return;
     this.#superseded = true;
-    this.#camera.avail.fence("replace");
+    // A camera or microphone that is switched off stays shown as muted; the others stop with the
+    // generation. The screen share is over, and is not started again by a resume.
+    this.#camera.avail.fence(this.#want.camera ? "replace" : "mute");
     this.#screen.avail.fence("replace");
-    this.#audio.fence("leave");
+    this.#audio.fence(this.#want.microphone ? "leave" : "mute");
+    this.#setWant("screen", false);
     life.close();
     this.#emit("superseded_by_another_instance");
   }
@@ -596,7 +639,7 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
       // Keep explicit retry eligibility until a new publisher actually exists.
       // Its own authenticated observer may already have retired it during startup.
       this.#superseded = false;
-      await Promise.all([this.camera(true), this.microphone(true)]);
+      await this.#startWanted();
       const ok = !this.#root.closed && this.#publisher !== undefined;
       if (ok) this.#emit("connected");
       return ok;
@@ -631,13 +674,23 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     try {
       track = await this.#ports.acquire(kind);
     } catch (e) {
-      if (!life.closed) avail.failed(attempt, captureFailure(e));
+      if (!life.closed) {
+        avail.failed(attempt, captureFailure(e));
+        // No screen is being shared: the next press asks again instead of switching "off".
+        if (kind === "screen") this.#setWant("screen", false);
+      }
       return;
     }
     if (!life.adopt(() => track.stop())) return;
     let muted = false;
     let demand = false;
-    life.adopt(track.onEnded(() => !life.closed && avail.failed(attempt, "capture_ended")));
+    life.adopt(
+      track.onEnded(() => {
+        if (life.closed) return;
+        avail.failed(attempt, "capture_ended");
+        if (kind === "screen") this.#setWant("screen", false);
+      }),
+    );
     life.adopt(
       track.onMuted((m) => {
         if (life.closed) return;
@@ -707,28 +760,44 @@ export class CallSession<I, Tr extends CaptureTrack = CaptureTrack> {
     slot.life = undefined;
   }
 
+  /** The person switches the camera on or off. Recorded first; capture starts only with a publisher. */
   async camera(on: boolean) {
     if (this.#root.closed) return;
+    this.#setWant("camera", on);
     this.#stopVideo(this.#camera, on ? "replace" : "mute");
     if (on) await this.#startVideo(this.#camera, "camera");
   }
 
+  /** Start the camera again after a failure. Does nothing for a camera that is switched off. */
+  async retryVideo() {
+    if (this.#want.camera) await this.camera(true);
+  }
+
+  /**
+   * The person starts or stops a screen share. It starts only now, from this press, and only while
+   * a publisher exists to carry it: with none, nothing is recorded and nothing starts later.
+   */
   async screen(on: boolean) {
     if (this.#root.closed) return;
-    this.#stopVideo(this.#screen, on ? "replace" : "mute");
-    if (on) await this.#startVideo(this.#screen, "screen");
+    const start = on && this.#publisher !== undefined;
+    this.#setWant("screen", start);
+    this.#stopVideo(this.#screen, start ? "replace" : "mute");
+    if (start) await this.#startVideo(this.#screen, "screen");
   }
 
   // ---- audio ----
 
+  /** The person switches the microphone on or off. Recorded first; capture starts only with a publisher. */
   async microphone(on: boolean) {
     if (this.#root.closed) return;
+    this.#setWant("microphone", on);
     this.#audioLife?.close();
     this.#audioLife = undefined;
     if (!on) return this.#audio.fence("mute");
+    // Switched on: no longer "muted", whether or not there is a publisher to send it yet.
+    const attempt = this.#audio.newAttempt();
     if (!this.#publisher) return;
     const life = (this.#audioLife = new Lifetime(this.#pubLife ?? this.#root));
-    const attempt = this.#audio.newAttempt();
     if (!this.#ports.caps().audioPublish) return this.#audio.failed(attempt, "api_missing");
     let track: Tr;
     try {

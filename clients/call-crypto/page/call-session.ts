@@ -19,7 +19,7 @@ import { capabilities } from "../call/codec-policy.ts";
 import { installEncoderGate } from "./encoder-gate.ts";
 import { note, noteLine, type TrackNote } from "./peer-view.ts";
 import type { AudioState, VideoState } from "../call/media-state.ts";
-import { CallSession as Core, type LogCode, type ReaderFacts, type SessionPorts, type SessionState } from "../call/session.ts";
+import { CallSession as Core, type LogCode, type MediaKind, type ReaderFacts, type SessionPorts, type SessionState } from "../call/session.ts";
 
 const PROFILE = "moq-e2ee-01-wip";
 const enc = new TextEncoder();
@@ -38,6 +38,8 @@ export interface SessionParams {
 
 export interface SessionEvents {
   state(code: SessionState): void;
+  /** The person's choice for a camera, microphone or screen share changed (mjolnir-hqdn.1). */
+  intent(kind: MediaKind, on: boolean): void;
   video(kind: "camera" | "screen", s: VideoState): void;
   audio(s: AudioState): void;
   receive(code: "audio_receive_ok" | "audio_receive_api_missing"): void;
@@ -200,7 +202,7 @@ export class CallSession {
 
     this.#core = new Core(
       { label: p.label, removedLabels: p.removedLabels, relays: p.relays, token: () => p.admission.token },
-      { state: ev.state, video: ev.video, audio: ev.audio, receive: ev.receive, peer: ev.peer },
+      { state: ev.state, intent: ev.intent, video: ev.video, audio: ev.audio, receive: ev.receive, peer: ev.peer },
       ports,
     );
   }
@@ -210,6 +212,14 @@ export class CallSession {
   }
   get closed() {
     return this.#core.closed;
+  }
+  /** What the person has switched on: the buttons are drawn from this, never from a copy. */
+  get wants() {
+    return this.#core.wants;
+  }
+  /** Start the camera again after a failure; nothing for a camera that is switched off. */
+  retryVideo() {
+    return this.#core.retryVideo();
   }
   join() {
     return this.#core.join();

@@ -185,6 +185,7 @@ function harness(
   /** Optional per-test factory behaviour, run inside the port before the deferred is awaited. */
   const hooks: { publisher?: (at: Attempt) => void; video?: (at: Attempt) => void; audio?: (at: Attempt) => void; reader?: (at: Attempt) => void } = {};
   const logs: string[] = [];
+  const intents: string[] = [];
   const states: string[] = [];
   const inputsClosed: number[] = [];
   const order: string[] = [];
@@ -250,11 +251,11 @@ function harness(
   };
   const session = new CallSession<number>(
     { label: "me", removedLabels: ["gone"], relays: opts.relays ?? ["https://relay.example.test:443"], token: opts.token ?? (() => "TOKEN_SENTINEL_1") },
-    { state: (c) => (states.push(c), opts.onState?.(c, session)), video: (k, v) => void videoStates.push(`${k}:${v.code}${v.reason ? `:${v.reason}` : ""}`), audio: (a) => void audioStates.push(a.code), receive: (c) => void receive.push(c), peer: (label, facts) => void peers.push({ label, facts }) },
+    { state: (c) => (states.push(c), opts.onState?.(c, session)), intent: (k, on) => void intents.push(`${k}:${on ? "on" : "off"}`), video: (k, v) => void videoStates.push(`${k}:${v.code}${v.reason ? `:${v.reason}` : ""}`), audio: (a) => void audioStates.push(a.code), receive: (c) => void receive.push(c), peer: (label, facts) => void peers.push({ label, facts }) },
     ports,
   );
   const publisher = (epoch = "e5") => fakePub(epoch, () => (order.push("retire"), Promise.resolve(true)));
-  return { session, dials, streams, readers, publishers, publisherAts, hooks, videoStates, acquires, renditions, logs, states, inputsClosed, order, publisher, audioStates, receive, peers };
+  return { session, dials, streams, readers, publishers, publisherAts, hooks, videoStates, acquires, renditions, logs, states, intents, inputsClosed, order, publisher, audioStates, receive, peers };
 }
 
 /** The first reader built for a REMOTE label (the self reader has `ownEpoch`). */
@@ -1365,5 +1366,254 @@ test("R2: reconnect status never erases the independent supersession fact", asyn
   assert.equal(h.publishers.length, 2, "resume remains available after reconnect");
   h.publishers[1].reject(new Error("end test"));
   assert.equal(await resume, false);
+  await h.session.leave();
+});
+
+// ---- mjolnir-hqdn.1: what is switched off is not acquired, on any way into a call ----
+// (review 2026-12-27 of the repair, P0: Reconnect sent camera and microphone after both were
+// switched off.) One test per path. `kinds` is every device the session asked the browser for.
+
+const kinds = (h: ReturnType<typeof harness>) => h.acquires.map((a) => a.kind).sort();
+const lastVideo = (h: ReturnType<typeof harness>, kind: string) => h.videoStates.filter((s) => s.startsWith(`${kind}:`)).at(-1);
+type Off = ("camera" | "microphone")[];
+const CASES: Off[] = [["camera"], ["microphone"], ["camera", "microphone"]];
+const on = (off: Off) => (["camera", "microphone"] as const).filter((k) => !off.includes(k)).sort();
+/** After a join with `off` switched off: only the rest was asked for, and the lines say muted. */
+function assertOnlyWanted(h: ReturnType<typeof harness>, off: Off) {
+  assert.deepEqual(kinds(h), on(off), `asked the browser only for what is on (${off.join("+")} off)`);
+  assert.deepEqual(h.session.wants, { camera: !off.includes("camera"), microphone: !off.includes("microphone"), screen: false });
+  if (off.includes("camera")) assert.equal(lastVideo(h, "camera"), "camera:video_disabled");
+  if (off.includes("microphone")) assert.equal(h.audioStates.at(-1), "audio_disabled");
+  assert.equal(h.renditions.filter((r) => off.includes(r.kind === "audio" ? "microphone" : (r.kind as "camera"))).length, 0, "no encoder for a device that is off");
+}
+
+test("mjolnir-hqdn.1: switched off after a failed first join, then Reconnect pressed twice: nothing that is off is acquired", async () => {
+  for (const off of CASES) {
+    const h = harness();
+    const first = h.session.join();
+    await tick();
+    h.dials[0].d.reject(new Error("WebTransport construction failed"));
+    assert.equal(await first, false);
+    for (const k of off) await h.session[k](false);
+    const a = h.session.retry();
+    const b = h.session.retry();
+    await tick();
+    h.dials[1].d.resolve(new FakeTransport());
+    await tick();
+    h.publishers[0].resolve(h.publisher());
+    await tick();
+    assertOnlyWanted(h, off);
+    for (const x of h.acquires) x.d.resolve(new FakeTrack());
+    assert.deepEqual([await a, await b], [true, true]);
+    assert.equal(h.publishers.length, 1, "one publisher for two presses");
+    assertOnlyWanted(h, off);
+    // Switched on: now, and only now, the device is asked for.
+    for (const k of off) void h.session[k](true);
+    await tick();
+    assert.deepEqual(kinds(h), ["camera", "microphone"]);
+    await h.session.leave();
+  }
+});
+
+test("mjolnir-hqdn.1: switched off while the first dial is still pending: the join starts only what is on", async () => {
+  for (const off of CASES) {
+    const h = harness();
+    const join = h.session.join();
+    await tick();
+    for (const k of off) await h.session[k](false);
+    h.dials[0].d.resolve(new FakeTransport());
+    await tick();
+    h.publishers[0].resolve(h.publisher());
+    await tick();
+    assertOnlyWanted(h, off);
+    for (const x of h.acquires) x.d.resolve(new FakeTrack());
+    assert.equal(await join, true);
+    assertOnlyWanted(h, off);
+    await h.session.leave();
+  }
+});
+
+test("mjolnir-hqdn.1: switched off while the publisher is starting: the join starts only what is on", async () => {
+  for (const off of CASES) {
+    const h = harness();
+    const join = h.session.join();
+    await tick();
+    h.dials[0].d.resolve(new FakeTransport());
+    await tick();
+    assert.equal(h.publishers.length, 1, "the publisher is being made");
+    for (const k of off) await h.session[k](false);
+    h.publishers[0].resolve(h.publisher());
+    await tick();
+    assertOnlyWanted(h, off);
+    for (const x of h.acquires) x.d.resolve(new FakeTrack());
+    assert.equal(await join, true);
+    await h.session.leave();
+  }
+});
+
+test("mjolnir-hqdn.1: switched off while the browser is still handing over the device: the late track is stopped and never encoded", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  h.publishers[0].resolve(h.publisher());
+  await tick();
+  assert.deepEqual(kinds(h), ["camera", "microphone"], "both were on, both are being acquired");
+  await h.session.camera(false);
+  await h.session.microphone(false);
+  const tracks = h.acquires.map(() => new FakeTrack());
+  h.acquires.forEach((a, i) => a.d.resolve(tracks[i]!));
+  assert.equal(await join, true);
+  assert.deepEqual(tracks.map((t) => t.stops), [1, 1], "each track is stopped the moment it arrives");
+  assert.equal(h.renditions.length, 0, "no encoder was made for either");
+  assert.equal(lastVideo(h, "camera"), "camera:video_disabled");
+  assert.equal(h.audioStates.at(-1), "audio_disabled");
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.1: switched off and on again before the join completes: it is on, and started once by the join", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  await h.session.camera(false);
+  await h.session.microphone(false);
+  await h.session.camera(true);
+  await h.session.microphone(true);
+  assert.deepEqual(kinds(h), [], "no publisher yet: nothing is acquired, the choice is kept");
+  assert.equal(lastVideo(h, "camera"), "camera:video_idle", "not shown as muted once switched on");
+  assert.equal(h.audioStates.at(-1), "audio_idle");
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  h.publishers[0].resolve(h.publisher());
+  await tick();
+  assert.deepEqual(kinds(h), ["camera", "microphone"]);
+  for (const x of h.acquires) x.d.resolve(new FakeTrack());
+  assert.equal(await join, true);
+  assert.deepEqual(h.intents, ["camera:off", "microphone:off", "camera:on", "microphone:on"], "each change is reported once");
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.1: publishing again after another device took over starts only what is on, and never the screen share", async () => {
+  for (const off of CASES) {
+    const h = harness();
+    const { self } = await joinedWithSelf(h);
+    void h.session.screen(true);
+    await tick();
+    h.acquires.at(-1)!.d.resolve(new FakeTrack());
+    await tick();
+    assert.equal(h.session.wants.screen, true);
+    for (const k of off) await h.session[k](false);
+    const before = h.acquires.length;
+    self.emit({ playback: true, superseded: true });
+    await tick();
+    assert.equal(h.session.wants.screen, false, "the screen share ended with its generation");
+    assert.equal(h.intents.at(-1), "screen:off");
+    if (off.includes("camera")) assert.equal(lastVideo(h, "camera"), "camera:video_disabled", "still shown as muted while not publishing");
+    if (off.includes("microphone")) assert.equal(h.audioStates.at(-1), "audio_disabled");
+    const resume = h.session.resume();
+    await tick();
+    h.publishers[1].resolve(h.publisher("e8"));
+    await tick();
+    assert.deepEqual(h.acquires.slice(before).map((a) => a.kind).sort(), on(off), "only what is on, and no screen");
+    for (const a of h.acquires.slice(before)) a.d.resolve(new FakeTrack());
+    assert.equal(await resume, true);
+    assert.deepEqual(h.session.wants, { camera: !off.includes("camera"), microphone: !off.includes("microphone"), screen: false });
+    await h.session.leave();
+  }
+});
+
+test("mjolnir-hqdn.1: a reconnect in a call acquires nothing, whatever is on or off", async () => {
+  for (const off of [[], ...CASES] as Off[]) {
+    const h = harness();
+    await joined(h);
+    for (const k of off) await h.session[k](false);
+    const before = h.acquires.length;
+    const a = h.session.retry();
+    const b = h.session.retry();
+    await tick();
+    h.dials[1].d.resolve(new FakeTransport());
+    assert.deepEqual([await a, await b], [true, true]);
+    assert.equal(h.acquires.length, before, "a new connection asks for no device");
+    assert.equal(h.publishers.length, 1, "and starts no publisher");
+    assert.deepEqual(h.session.wants, { camera: !off.includes("camera"), microphone: !off.includes("microphone"), screen: false });
+    await h.session.leave();
+  }
+});
+
+test("mjolnir-hqdn.1: after Leave nothing is acquired and no choice is recorded, including by a join that was pending", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  await h.session.camera(false);
+  const left = h.session.leave();
+  h.dials[0].d.resolve(new FakeTransport());
+  assert.equal(await join, false);
+  await left;
+  const told = h.intents.length;
+  void h.session.camera(true);
+  void h.session.microphone(true);
+  void h.session.screen(true);
+  void h.session.retryVideo();
+  await tick();
+  assert.equal(await h.session.retry(), false);
+  assert.deepEqual(kinds(h), []);
+  assert.equal(h.publishers.length, 0);
+  assert.equal(h.intents.length, told, "nothing is reported after Leave");
+});
+
+test("mjolnir-hqdn.1: Retry video restarts a camera that is on and never switches on one that is off", async () => {
+  const h = harness();
+  await joined(h);
+  const before = h.acquires.length;
+  await h.session.camera(false);
+  void h.session.retryVideo();
+  await tick();
+  assert.equal(h.acquires.length, before, "off: nothing is asked for");
+  assert.equal(h.session.wants.camera, false);
+  assert.equal(lastVideo(h, "camera"), "camera:video_disabled");
+  void h.session.camera(true);
+  await tick();
+  void h.session.retryVideo();
+  await tick();
+  assert.deepEqual(h.acquires.slice(before).map((a) => a.kind), ["camera", "camera"], "on: the press and the retry each start it");
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.1: a screen share starts only from a press with a publisher, and its choice falls back to off when it is refused or ends", async () => {
+  const h = harness();
+  const join = h.session.join();
+  await tick();
+  // Pressed before there is anything to carry it: not kept for later.
+  await h.session.screen(true);
+  assert.equal(h.session.wants.screen, false);
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  h.publishers[0].resolve(h.publisher());
+  await tick();
+  assert.deepEqual(kinds(h), ["camera", "microphone"], "the join starts no screen share");
+  for (const x of h.acquires) x.d.resolve(new FakeTrack());
+  assert.equal(await join, true);
+  // Refused by the person or the browser: the button is off again, the reason stays on the line.
+  void h.session.screen(true);
+  await tick();
+  assert.equal(h.session.wants.screen, true);
+  h.acquires.at(-1)!.d.reject(Object.assign(new Error("denied"), { name: "NotAllowedError" }));
+  await tick();
+  assert.equal(h.session.wants.screen, false);
+  assert.equal(lastVideo(h, "screen"), "screen:video_permission_denied");
+  // Granted, then stopped with the browser's own control.
+  void h.session.screen(true);
+  await tick();
+  const share = new FakeTrack();
+  h.acquires.at(-1)!.d.resolve(share);
+  await tick();
+  assert.equal(h.session.wants.screen, true);
+  share.ended?.();
+  assert.equal(h.session.wants.screen, false);
+  assert.equal(lastVideo(h, "screen"), "screen:video_unavailable:capture_ended");
+  assert.deepEqual(h.intents, ["screen:on", "screen:off", "screen:on", "screen:off"]);
+  // A camera that ends on its own stays wanted: that is a failure to show, not a choice.
+  assert.equal(h.session.wants.camera, true);
   await h.session.leave();
 });

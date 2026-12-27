@@ -239,9 +239,13 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
     else peerFacts.append(li);
   };
   const stage = el("div", { id: "stage" });
-  const cam = el("button", { id: "toggle-camera", type: "button", "aria-pressed": "true" }, "Camera");
-  const mic = el("button", { id: "toggle-mic", type: "button", "aria-pressed": "true" }, "Microphone");
-  const scr = el("button", { id: "toggle-screen", type: "button", "aria-pressed": "false" }, "Share screen");
+  // The three buttons show the session's record of what the person switched on (`session.wants`,
+  // then its `intent` events). They hold no state of their own: a button that says off and a
+  // device that is on cannot come from two copies disagreeing (mjolnir-hqdn.1).
+  const cam = el("button", { id: "toggle-camera", type: "button" }, "Camera");
+  const mic = el("button", { id: "toggle-mic", type: "button" }, "Microphone");
+  const scr = el("button", { id: "toggle-screen", type: "button" }, "Share screen");
+  const toggles = { camera: cam, microphone: mic, screen: scr } as const;
   const retry = el("button", { id: "retry-video", type: "button" }, "Retry video");
   const reconnect = el("button", { id: "reconnect", type: "button" }, "Reconnect");
   // Shown only after an authenticated newer instance of this label took over (R2); never automatic.
@@ -266,6 +270,10 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   const session = new CallSession(
     { ...p, admission: ctx.admission!, relays: ctx.relays },
     {
+      intent: ui((kind, on) => {
+        toggles[kind].setAttribute("aria-pressed", String(on));
+        if (kind === "camera") retry.disabled = !on;
+      }),
       state: ui((code) => {
         ctx.root.dataset.state = code;
         status(ctx, code);
@@ -329,22 +337,12 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
     },
   );
   ctx.session = session;
-  cam.addEventListener("click", () => {
-    const on = cam.getAttribute("aria-pressed") !== "true";
-    cam.setAttribute("aria-pressed", String(on));
-    void session.camera(on);
-  });
-  mic.addEventListener("click", () => {
-    const on = mic.getAttribute("aria-pressed") !== "true";
-    mic.setAttribute("aria-pressed", String(on));
-    void session.microphone(on);
-  });
-  scr.addEventListener("click", () => {
-    const on = scr.getAttribute("aria-pressed") !== "true";
-    scr.setAttribute("aria-pressed", String(on));
-    void session.screen(on);
-  });
-  retry.addEventListener("click", () => void session.camera(true));
+  for (const kind of ["camera", "microphone", "screen"] as const) toggles[kind].setAttribute("aria-pressed", String(session.wants[kind]));
+  cam.addEventListener("click", () => void session.camera(!session.wants.camera));
+  mic.addEventListener("click", () => void session.microphone(!session.wants.microphone));
+  scr.addEventListener("click", () => void session.screen(!session.wants.screen));
+  // Tries the camera again after a failure. It never switches on a camera the person switched off.
+  retry.addEventListener("click", () => void session.retryVideo());
   // Before the first successful join there is no connection to replace: the button joins again
   // (mjolnir-hqdn), so a failed first dial has an exit other than Leave.
   reconnect.addEventListener("click", () => void session.retry());
