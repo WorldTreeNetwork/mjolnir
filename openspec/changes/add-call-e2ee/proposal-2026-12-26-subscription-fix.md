@@ -707,6 +707,8 @@ The nine changes of §9.8 were run again on this bridge and fail as listed there
 
 **The package's runner** (`cc/scripts/test.sh`) on `6b610036`: `ALL OK`. bun 494 of 494 in 19 files, node 329 of 329 in 10 files, runner-self 11, events 11, R1 harness 47, lifecycle 4, runner probes 19, page policy 2, header policy 2, probes 27, lowered-budget 5, vectors 7, strict TypeScript rc 0, page-build 1 run and 15 skipped for want of an artifact. Not run for want of inputs: page-parsers, watch-pinned, artifact-stage, artifact-acceptance, pinned-deps-mutants.
 
+Run again on `078aa156`, after the page repair (`5eaba6c4` to `ceae3085`, another change) had landed on `main` underneath it: `ALL OK`, bun 528 of 528 in 20 files, node 363 of 363 in 11 files, the other steps as above. The difference in counts is that change's tests.
+
 **Not checked.**
 
 - Nothing in this section was run in a browser or through the relay. The relay harness of §5.4 was not run again; the joins of §9.8 predate these changes.
