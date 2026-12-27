@@ -7,7 +7,7 @@ What `../moq-carry.sh` (and so `scripts/build-native.sh relay`) consumes. Nothin
 | `runtime.patch` | `0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070` | accepted runtime patch over public moq `4a6f522483168ace392718d68b58a402533c897d`; tree `414417c3c6e3499ff972e57ca99579f5d074ba0a` |
 | `runtime-setup-account.patch` | `2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b5ec4e66` | accepted successor delta; tree `205fc771098e7e2a73aac400d9466a9f7c6adf61` |
 | `runtime-fetch-count.patch` | `969b37ce5375d2b544480a6dd4b8d18c645445a57283eb9e87c52c196b06d906` | delta on `205fc771`: one info line with the upstream FETCH counts; tree `53791c8ad694801478c20a7de241344ddef6fbb5`. Awaiting outside review (`mjolnir-rurh.9.2.3`) |
-| `runtime-gap-give-up.patch` | `6b2a845f0f1fb09b8570a5974df85f7bb607369451f35bd251312adf6706cefb` | delta on `53791c8a`: no FETCH for a gap that is waited out and all but stale; tree `bd68457e1a6762b65c8f07752a2af1c498a6ad97`, what the relay builds. Awaiting outside review (`mjolnir-rurh.9.2.4`) |
+| `runtime-gap-give-up.patch` | `ba3efcce9a4a2a5760c71477fd4ac3b26c56b888229e76f883a57464b044a9fb` | delta on `53791c8a`: no FETCH for a gap that is waited out and all but stale; tree `aa377fe4ea748d21b9b0dd023918575ae8774c21`, what the relay builds. Awaiting outside review (`mjolnir-rurh.9.2.4`) |
 | `consumer-graph.json` | `25dda3949404748d…` | reviewed dependency graph (moq tree `c107fb07`, lock `55d76002…`, relay and vendor trees, iroh 1.5.0, iroh-live `747b1bd`) |
 | `source-gate.sh`, `verify-tree.py` | as accepted | clean-checkout gate and consumed-file tree verifier |
 | `reproduce-runtime.sh` | | the production branch of the accepted `reproduce.sh` (base fetch, `runtime.patch` hash, webrtc and scratch-feature refusals, tree `414417c3`) |
@@ -24,7 +24,7 @@ What `../moq-carry.sh` (and so `scripts/build-native.sh relay`) consumes. Nothin
 - All zeros is a normal line. It tells "no FETCH" from "an older build".
 - Counts only: no broadcast, track, group or token. The connection span (`conn`, or `iroh_client`) is on it as on every other line of that session.
 
-**`runtime-gap-give-up.patch`** (`rs/moq-net/src/model/track/miss.rs`). A gap in a live feed is given up as stale, not asked for upstream, when all three hold: the wait for it is at least the reader's age limit, this reader waited it out, and it is within 1 s (moq's `GRACE`; half the limit if that is less) of being stale. Everything else asks as before: a reader's own FETCH, a wait shorter than the limit, a feed that ended, and a gap split so late that a fill can still be read. Why: `openspec/changes/add-call-e2ee/reviews/2026-12-27-relay-fetch-and-covered-group-findings.md`.
+**`runtime-gap-give-up.patch`** (`rs/moq-net/src/model/track/miss.rs`). A gap in a live feed is given up as stale, not asked for upstream, when all three hold: the wait for it is at least the reader's age limit, this reader waited it out, and it is within 1 s (moq's `GRACE`; half the limit if that is less) of being stale. Everything else asks as before: a reader's own FETCH, a wait shorter than the limit, a feed that ended before the wait was over, and a gap split later than that margin, which leaves a fill time to be read. A feed that ends at the moment the wait is over changes nothing: the gap is given up. Why: `openspec/changes/add-call-e2ee/reviews/2026-12-27-relay-fetch-and-covered-group-findings.md`.
 
 Both carry their tests. Run them on the materialized tree:
 

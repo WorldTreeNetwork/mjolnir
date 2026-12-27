@@ -103,7 +103,7 @@ SHA-256 `2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b5ec4e66`,
 then `native/mjolnir_relay/carry/runtime-fetch-count.patch`
 SHA-256 `969b37ce5375d2b544480a6dd4b8d18c645445a57283eb9e87c52c196b06d906`
 and `native/mjolnir_relay/carry/runtime-gap-give-up.patch`
-SHA-256 `6b2a845f0f1fb09b8570a5974df85f7bb607369451f35bd251312adf6706cefb`.
+SHA-256 `ba3efcce9a4a2a5760c71477fd4ac3b26c56b888229e76f883a57464b044a9fb`.
 There is no fork URL. Those carried files stay MIT OR Apache-2.0.
 `native/mjolnir_relay/moq-carry.sh` reproduces the tree. The vendored
 WebRTC directory remains the only WebRTC path.
