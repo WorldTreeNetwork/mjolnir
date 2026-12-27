@@ -359,7 +359,7 @@ function rig() {
   };
   const session = new CallSession<number, StubTrack>(
     { label: "me", removedLabels: [], relays: ["https://relay.example.test:443"], token: () => "TOKEN_SENTINEL_1" },
-    { state: (c) => void states.push(c), intent: () => {}, video: (k, s) => void videos.push(`${k}:${s.code}`), audio: () => {}, receive: () => {}, peer: () => {} },
+    { state: (c) => void states.push(c), intent: () => {}, device: () => {}, video: (k, s) => void videos.push(`${k}:${s.code}`), audio: () => {}, receive: () => {}, peer: () => {} },
     ports,
   );
   const track = (name: string) => {

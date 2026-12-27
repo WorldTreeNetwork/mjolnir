@@ -11,7 +11,7 @@ import { OwnerInvites } from "./owner-invites.ts";
 import { admitInvite, contextFor, importSecret, sameCallKey, startOwnerCall, type KeyProbe, type Subtle } from "./credential.ts";
 import { Admission } from "./admission.ts";
 import { admissionUrl, parseRelays, redact } from "./relay-config.ts";
-import { STARTUP_BOUND_MS, AudioAvailability, VideoAvailability, captureFailure, summarize, type Timers } from "./media-state.ts";
+import { STARTUP_BOUND_MS, AudioAvailability, VideoAvailability, captureFailure, devicePhase, summarize, type AudioCode, type DevicePhase, type Timers, type VideoCode } from "./media-state.ts";
 import { CALL_VIDEO_CODEC, capabilities, classifyH264, type HangProbe } from "./codec-policy.ts";
 import { bootstrap, type BootWindow } from "./bootstrap.ts";
 
@@ -692,4 +692,69 @@ test("R8: the owner's own label, a label already invited, another room and a dis
   assert.deepEqual(invites.compose(mintJson({ root: `t/${OWNER}/room2`, publish: "guest-b/**" }), 1000), { ok: false, error: "mint_paste_root_mismatch" });
   owner.discard();
   assert.deepEqual(invites.compose(mintJson({ publish: "guest-c/**" }), 1000), { ok: false, error: "invite_unavailable" });
+});
+
+// ---------- mjolnir-hqdn.5: what the page may say about a device, from four facts ----------
+// The whole table: both choices, 0 to 2 outstanding requests, 0 to 2 held tracks, every code.
+
+const DEVICE_CODES: (VideoCode | AudioCode)[] = [
+  "video_idle", "video_starting", "video_live", "video_disabled", "video_api_missing", "video_permission_denied", "video_no_device", "video_codec_unsupported", "video_encoder_error", "video_unavailable",
+  "audio_idle", "audio_live", "audio_disabled", "audio_api_missing", "audio_permission_denied", "audio_no_device", "audio_unavailable",
+];
+const ANNOUNCED = ["video_live", "audio_live"];
+const NOT_A_FAILURE = ["video_idle", "video_starting", "video_disabled", "audio_idle", "audio_disabled"];
+function everyDeviceFact(fn: (f: { want: boolean; requests: number; held: number; code: VideoCode | AudioCode }, phase: DevicePhase) => void) {
+  let rows = 0;
+  for (const want of [true, false]) for (const requests of [0, 1, 2]) for (const held of [0, 1, 2]) for (const code of DEVICE_CODES) {
+    const f = { want, requests, held, code };
+    fn(f, devicePhase(f));
+    rows += 1;
+  }
+  assert.equal(rows, 2 * 3 * 3 * 17);
+}
+
+test("mjolnir-hqdn.5: a device is off only when the choice is off, nothing is asked for and nothing is held", () => {
+  everyDeviceFact((f, phase) => {
+    const reallyOff = !f.want && f.requests === 0 && f.held === 0 && !ANNOUNCED.includes(f.code);
+    assert.equal(phase === "off", reallyOff, JSON.stringify(f));
+  });
+  // The rows the review saw as "off": acquired or being acquired, the code still idle.
+  assert.equal(devicePhase({ want: true, requests: 1, held: 0, code: "audio_idle" }), "starting");
+  assert.equal(devicePhase({ want: true, requests: 0, held: 1, code: "audio_idle" }), "starting");
+  assert.equal(devicePhase({ want: true, requests: 1, held: 0, code: "video_idle" }), "starting");
+  assert.equal(devicePhase({ want: true, requests: 0, held: 1, code: "video_starting" }), "starting");
+});
+
+test("mjolnir-hqdn.5: a device is live only when the choice is on and it is announced", () => {
+  everyDeviceFact((f, phase) => assert.equal(phase === "live", f.want && ANNOUNCED.includes(f.code), JSON.stringify(f)));
+});
+
+test("mjolnir-hqdn.5: switched off with a request outstanding or a track held is switching off, never off and never on", () => {
+  everyDeviceFact((f, phase) => {
+    if (f.want) return assert.ok(phase !== "off" && phase !== "stopping", JSON.stringify(f));
+    const stillThere = f.requests > 0 || f.held > 0 || ANNOUNCED.includes(f.code);
+    assert.equal(phase, stillThere ? "stopping" : "off", JSON.stringify(f));
+  });
+  assert.equal(devicePhase({ want: false, requests: 1, held: 0, code: "video_disabled" }), "stopping");
+  assert.equal(devicePhase({ want: false, requests: 0, held: 1, code: "audio_disabled" }), "stopping");
+  assert.equal(devicePhase({ want: false, requests: 0, held: 0, code: "audio_disabled" }), "off");
+  // An earlier failure does not keep a device that was then switched off from reading off.
+  assert.equal(devicePhase({ want: false, requests: 0, held: 0, code: "video_permission_denied" }), "off");
+});
+
+test("mjolnir-hqdn.5: switched on and not announced is waiting, starting or failed, by what is asked for, held and reported", () => {
+  everyDeviceFact((f, phase) => {
+    if (!f.want || ANNOUNCED.includes(f.code)) return;
+    const busy = f.requests > 0 || f.held > 0;
+    const expected = !NOT_A_FAILURE.includes(f.code) ? "failed" : busy ? "starting" : "waiting";
+    assert.equal(phase, expected, JSON.stringify(f));
+  });
+  // Before there is a publisher: on, nothing asked of the browser. Not off, and not starting.
+  assert.equal(devicePhase({ want: true, requests: 0, held: 0, code: "audio_idle" }), "waiting");
+  assert.equal(devicePhase({ want: true, requests: 0, held: 0, code: "video_idle" }), "waiting");
+  // A failure is shown as the failure whether or not the track is still held.
+  assert.equal(devicePhase({ want: true, requests: 0, held: 1, code: "video_encoder_error" }), "failed");
+  assert.equal(devicePhase({ want: true, requests: 0, held: 0, code: "audio_permission_denied" }), "failed");
+  // Whatever else is asked for meanwhile, a reported failure is shown as the failure.
+  assert.equal(devicePhase({ want: true, requests: 1, held: 0, code: "video_unavailable" }), "failed");
 });

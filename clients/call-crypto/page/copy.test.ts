@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { KIND_TEXT, REASON_TEXT, SCREEN_TEXT, STATE_TEXT, text, trackText, videoLine, type StatusCode } from "./copy.ts";
+import { BUTTON_TEXT, JOIN_NOTICE, KIND_TEXT, PHASE_TEXT, REASON_TEXT, SCREEN_TEXT, STATE_TEXT, deviceLine, text, trackText, videoLine, type StatusCode } from "./copy.ts";
 
 // Run from clients/call-crypto (scripts/test.sh) or from this directory.
 const here = existsSync("page/copy.ts") ? "page" : ".";
@@ -159,4 +159,101 @@ test("copy (repair review): a track that is starting is not said to wait for a r
   assert.equal(waiting, "Waiting to retry this person's screen share.");
   for (const line of [starting, waiting]) assert.ok(!/several|times|again and again|failed/i.test(line), `"${line}" claims a history the state does not hold`);
   assert.equal(trackText({ kind: "stream", code: "peer_track_waiting" }), "Waiting to retry this person's stream.");
+});
+
+// ---------- mjolnir-hqdn.5: a device's line and button, for every phase and every code ----------
+// Review of repair 2, P0: "Microphone off." was shown while the microphone was acquired. The words
+// are chosen by the phase (call/media-state.ts, DevicePhase); these tests go through every phase
+// with every code and reason, including pairs the session never produces together.
+
+const PHASES = union("../call/media-state.ts", "DevicePhase");
+const AUDIO_CODES = union("../call/media-state.ts", "AudioCode");
+const REASONS = [undefined, ...union("../call/media-state.ts", "VideoReason")];
+/** The words claim the device is off. "Switching off" and "stopping" are not that claim. */
+const saysOff = (words: string) => /\boff\b|\bmuted\b|^Screen sharing stopped\.$/i.test(words.replace(/switching off/gi, ""));
+const saysLive = (words: string) => /\blive\b|^Sharing your screen/i.test(words);
+function everyLine(fn: (at: { kind: "camera" | "microphone" | "screen"; phase: string; code: string; line: string; button: string }) => void) {
+  let rows = 0;
+  for (const kind of ["camera", "microphone", "screen"] as const)
+    for (const phase of PHASES)
+      for (const code of kind === "microphone" ? AUDIO_CODES : VIDEO_CODES)
+        for (const reason of kind === "microphone" ? [undefined] : REASONS) {
+          fn({ kind, phase, code, line: deviceLine(kind, phase as never, code as never, reason as never), button: BUTTON_TEXT[kind][phase as never] });
+          rows += 1;
+        }
+  assert.equal(rows, 6 * (10 * 7 + 7 + 10 * 7));
+}
+
+test("copy (mjolnir-hqdn.5): the Join screen says in plain words that both devices turn on", () => {
+  assert.equal(JOIN_NOTICE, "When you join, your camera and microphone turn on. You can switch either one off with its button as soon as you have pressed Join.");
+});
+
+test("copy (mjolnir-hqdn.5): the starting, waiting and switching-off words, exactly", () => {
+  assert.deepEqual(PHASE_TEXT, {
+    camera: { waiting: "Camera on, not started yet. It starts as soon as this device can send to the call.", starting: "Camera starting…", stopping: "Camera switching off…" },
+    microphone: { waiting: "Microphone on, not started yet. It starts as soon as this device can send to the call.", starting: "Microphone starting…", stopping: "Microphone switching off…" },
+    screen: { waiting: "Screen share starting…", starting: "Screen share starting…", stopping: "Screen share stopping…" },
+  });
+  assert.deepEqual(BUTTON_TEXT, {
+    camera: { off: "Camera: off", waiting: "Camera: on, not started", starting: "Camera: starting…", live: "Camera: live", stopping: "Camera: switching off…", failed: "Camera: on, not sending" },
+    microphone: { off: "Microphone: off", waiting: "Microphone: on, not started", starting: "Microphone: starting…", live: "Microphone: live", stopping: "Microphone: switching off…", failed: "Microphone: on, not sending" },
+    screen: { off: "Screen share: off", waiting: "Screen share: starting…", starting: "Screen share: starting…", live: "Screen share: live", stopping: "Screen share: stopping…", failed: "Screen share: on, not sending" },
+  });
+  // What the review saw for 4.5 s, with the code still idle: now it is the phase that speaks.
+  assert.equal(deviceLine("microphone", "starting", "audio_idle"), "Microphone starting…");
+  assert.equal(deviceLine("camera", "starting", "video_idle"), "Camera starting…");
+  assert.equal(deviceLine("camera", "starting", "video_starting"), "Camera starting…");
+  assert.equal(deviceLine("screen", "starting", "video_idle"), "Screen share starting…");
+});
+
+test("copy (mjolnir-hqdn.5): no line and no button says off outside the off phase, whatever the code", () => {
+  everyLine(({ kind, phase, code, line, button }) => {
+    if (phase !== "off") assert.ok(!saysOff(line), `${kind} ${phase} ${code}: "${line}"`);
+    assert.equal(saysOff(button), phase === "off", `${kind} ${phase}: "${button}"`);
+    // In the off phase the camera and the microphone say so, whatever their last attempt reported.
+    if (phase === "off" && kind !== "screen") assert.ok(saysOff(line), `${kind} off ${code}: "${line}"`);
+    // Nothing is starting once a device is off or switching off.
+    if (phase === "off" || phase === "stopping") assert.ok(!/starting/i.test(line + button), `${kind} ${phase} ${code}: "${line}"`);
+  });
+  assert.equal(deviceLine("camera", "off", "video_disabled"), "Camera off: you switched it off.");
+  assert.equal(deviceLine("microphone", "off", "audio_disabled"), "Microphone off: you switched it off.");
+  assert.equal(deviceLine("microphone", "off", "audio_permission_denied"), "Microphone off: you switched it off.");
+});
+
+test("copy (mjolnir-hqdn.5): no line and no button says live outside the live phase, and in it only with a live code", () => {
+  everyLine(({ kind, phase, code, line, button }) => {
+    const liveCode = code === "video_live" || code === "audio_live";
+    assert.equal(saysLive(line), phase === "live" && liveCode, `${kind} ${phase} ${code}: "${line}"`);
+    assert.equal(saysLive(button), phase === "live", `${kind} ${phase}: "${button}"`);
+  });
+  assert.equal(deviceLine("microphone", "live", "audio_live"), "Microphone live.");
+  assert.equal(deviceLine("camera", "live", "video_live"), "Camera live (H.264).");
+  assert.equal(deviceLine("screen", "live", "video_live"), "Sharing your screen (H.264).");
+  // The phase and the code change one after the other: between the two, the careful words.
+  assert.equal(deviceLine("microphone", "live", "audio_idle"), "Microphone starting…");
+  assert.equal(deviceLine("camera", "failed", "video_live"), "Camera starting…");
+});
+
+test("copy (mjolnir-hqdn.5): the camera and the microphone always have a line; a failure reads as its own words in the failed phase", () => {
+  everyLine(({ kind, phase, code, line, button }) => {
+    assert.ok(button.length > 0);
+    if (kind !== "screen") assert.ok(line.length > 0, `${kind} ${phase} ${code} has no line`);
+    if (kind === "screen" && phase !== "off") assert.ok(line.length > 0, `screen ${phase} ${code} has no line`);
+  });
+  assert.equal(deviceLine("camera", "failed", "video_permission_denied"), "Camera permission was denied.");
+  assert.equal(deviceLine("microphone", "failed", "audio_no_device"), "No microphone found.");
+  assert.equal(deviceLine("camera", "failed", "video_unavailable", "startup_timeout"), "Your camera video is not being sent right now. It did not start within 10 seconds.");
+  // A share that was refused or ended is off again, and its line still says why.
+  assert.equal(deviceLine("screen", "off", "video_api_missing"), "This browser cannot share a screen in this call.");
+  assert.equal(deviceLine("screen", "off", "video_unavailable", "setup_failed"), "Your screen share is not being sent right now. It could not be set up in this browser.");
+  assert.equal(deviceLine("screen", "off", "video_permission_denied"), "Screen sharing was not allowed, or the picker was closed.");
+  assert.equal(deviceLine("screen", "off", "video_disabled"), "Screen sharing stopped.");
+  assert.equal(deviceLine("screen", "off", "video_live"), "Screen sharing stopped.");
+  assert.equal(deviceLine("screen", "off", "video_idle"), "", "never shared: nothing to say");
+});
+
+test("copy (mjolnir-hqdn.5): the words for an idle code make no claim that the device is off", () => {
+  for (const code of ["video_idle", "audio_idle", "video_starting"] as const) assert.ok(!saysOff(text(code)), `${code}: "${text(code)}"`);
+  assert.equal(text("video_idle"), "Camera not started.");
+  assert.equal(text("audio_idle"), "Microphone not started.");
 });

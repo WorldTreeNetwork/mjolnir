@@ -18,7 +18,7 @@ import { contextFor } from "../call/credential.ts";
 import { capabilities } from "../call/codec-policy.ts";
 import { installEncoderGate } from "./encoder-gate.ts";
 import { note, noteLine, type TrackNote } from "./peer-view.ts";
-import type { AudioState, VideoState } from "../call/media-state.ts";
+import type { AudioState, DevicePhase, VideoState } from "../call/media-state.ts";
 import { CallSession as Core, type LogCode, type MediaKind, type ReaderFacts, type SessionPorts, type SessionState } from "../call/session.ts";
 
 const PROFILE = "moq-e2ee-01-wip";
@@ -40,6 +40,8 @@ export interface SessionEvents {
   state(code: SessionState): void;
   /** The person's choice for a camera, microphone or screen share changed (mjolnir-hqdn.1). */
   intent(kind: MediaKind, on: boolean): void;
+  /** What may be said about a device changed: off, waiting, starting, live, stopping or failed (mjolnir-hqdn.5). */
+  device(kind: MediaKind, phase: DevicePhase): void;
   video(kind: "camera" | "screen", s: VideoState): void;
   audio(s: AudioState): void;
   receive(code: "audio_receive_ok" | "audio_receive_api_missing"): void;
@@ -202,7 +204,7 @@ export class CallSession {
 
     this.#core = new Core(
       { label: p.label, removedLabels: p.removedLabels, relays: p.relays, token: () => p.admission.token },
-      { state: ev.state, intent: ev.intent, video: ev.video, audio: ev.audio, receive: ev.receive, peer: ev.peer },
+      { state: ev.state, intent: ev.intent, device: ev.device, video: ev.video, audio: ev.audio, receive: ev.receive, peer: ev.peer },
       ports,
     );
   }
@@ -216,6 +218,10 @@ export class CallSession {
   /** What the person has switched on: the buttons are drawn from this, never from a copy. */
   get wants() {
     return this.#core.wants;
+  }
+  /** What may be said about each device now. */
+  get devices() {
+    return this.#core.devices;
   }
   /** Start the camera again after a failure; nothing for a camera that is switched off. */
   retryVideo() {

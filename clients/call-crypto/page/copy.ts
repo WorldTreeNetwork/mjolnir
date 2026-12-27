@@ -6,10 +6,10 @@
 
 import type { RefreshError } from "../call/admission.ts";
 import type { ImportError } from "../call/credential.ts";
-import type { AudioCode, VideoCode, VideoReason } from "../call/media-state.ts";
+import type { AudioCode, DevicePhase, VideoCode, VideoReason } from "../call/media-state.ts";
 import type { OwnerInviteError } from "../call/owner-invites.ts";
 import type { RelayError } from "../call/relay-config.ts";
-import type { SessionState } from "../call/session.ts";
+import type { MediaKind, SessionState } from "../call/session.ts";
 import type { PeerVideoCode, TrackCode, TrackKind } from "./peer-view.ts";
 
 /** States the page itself sets (app.ts), besides the codes the call modules return. */
@@ -59,8 +59,11 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   guest_ready: "Ready. Join the call when you want to.",
   // Video (amendment §1), as the CAMERA's line says it. The screen share has its own words for the
   // same codes (SCREEN_TEXT): the page shows both lines side by side, so each names its own device.
-  video_idle: "Camera off.",
-  video_starting: "Starting camera…",
+  // A device's line is not read from here by its code alone: `deviceLine` chooses by what is really
+  // happening to the device (DevicePhase). "Idle" is no claim that a device is off, and its words
+  // do not say so: a device can be idle while the browser is being asked for it (mjolnir-hqdn.5).
+  video_idle: "Camera not started.",
+  video_starting: "Camera starting…",
   video_live: "Camera live (H.264).",
   video_disabled: "Camera off: you switched it off.",
   video_api_missing: "Your camera cannot be sent: this browser cannot encode video here.",
@@ -70,9 +73,9 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   video_encoder_error: "Your camera video is not being sent: this browser's video encoder reported an error.",
   video_unavailable: "Your camera video is not being sent right now.",
   // Audio.
-  audio_idle: "Microphone off.",
+  audio_idle: "Microphone not started.",
   audio_live: "Microphone live.",
-  audio_disabled: "Microphone muted.",
+  audio_disabled: "Microphone off: you switched it off.",
   audio_api_missing: "This browser cannot encode audio here.",
   audio_permission_denied: "Microphone permission was denied.",
   audio_no_device: "No microphone found.",
@@ -130,7 +133,7 @@ export const KIND_TEXT: Record<TrackKind, string> = { audio: "audio", video: "vi
  */
 export const SCREEN_TEXT: Record<VideoCode, string> = {
   video_idle: "",
-  video_starting: "Starting screen share…",
+  video_starting: "Screen share starting…",
   video_live: "Sharing your screen (H.264).",
   video_disabled: "Screen sharing stopped.",
   video_api_missing: "This browser cannot share a screen in this call.",
@@ -157,6 +160,71 @@ export const videoLine = (slot: "camera" | "screen", code: VideoCode, reason?: V
 };
 
 export const text = (code: StatusCode): string => STATE_TEXT[code] ?? code;
+
+/**
+ * Said on the Join screen, to the owner and to a guest, before anything is switched on. Both
+ * devices start on at Join (owner decision pending, design note §9.6 item 5); the person is told so here.
+ */
+export const JOIN_NOTICE = "When you join, your camera and microphone turn on. You can switch either one off with its button as soon as you have pressed Join.";
+
+/**
+ * A device's line for the phases that have words of their own. `off` for the camera and the
+ * microphone is said in STATE_TEXT (`video_disabled`, `audio_disabled`); `live` and `failed` are
+ * said by the code. THE INVARIANT is in call/media-state.ts (`DevicePhase`): "off" is said only in
+ * phase `off`, "live" only in phase `live`.
+ */
+export const PHASE_TEXT: Record<MediaKind, Record<"waiting" | "starting" | "stopping", string>> = {
+  camera: {
+    waiting: "Camera on, not started yet. It starts as soon as this device can send to the call.",
+    starting: "Camera starting…",
+    stopping: "Camera switching off…",
+  },
+  microphone: {
+    waiting: "Microphone on, not started yet. It starts as soon as this device can send to the call.",
+    starting: "Microphone starting…",
+    stopping: "Microphone switching off…",
+  },
+  screen: {
+    waiting: "Screen share starting…",
+    starting: "Screen share starting…",
+    stopping: "Screen share stopping…",
+  },
+};
+
+/** What each button says, so that its state can be seen and not only heard by a screen reader. */
+export const BUTTON_TEXT: Record<MediaKind, Record<DevicePhase, string>> = {
+  camera: { off: "Camera: off", waiting: "Camera: on, not started", starting: "Camera: starting…", live: "Camera: live", stopping: "Camera: switching off…", failed: "Camera: on, not sending" },
+  microphone: { off: "Microphone: off", waiting: "Microphone: on, not started", starting: "Microphone: starting…", live: "Microphone: live", stopping: "Microphone: switching off…", failed: "Microphone: on, not sending" },
+  screen: { off: "Screen share: off", waiting: "Screen share: starting…", starting: "Screen share: starting…", live: "Screen share: live", stopping: "Screen share: stopping…", failed: "Screen share: on, not sending" },
+};
+
+const LIVE_CODES: readonly string[] = ["video_live", "audio_live"];
+const QUIET_CODES: readonly string[] = ["video_idle", "video_starting", "video_disabled", "audio_idle", "audio_disabled"];
+
+/**
+ * The one line the page shows for a device. The phase decides; the code only adds how a failure
+ * failed, which codec is live, and why a screen share is over. A phase and a code that do not agree
+ * (they change one after the other in the same turn) give the more careful words, never "off" for
+ * a device that is not off and never "live" for one that is not live.
+ */
+export const deviceLine = (kind: MediaKind, phase: DevicePhase, code: VideoCode | AudioCode, reason?: VideoReason): string => {
+  const byCode = kind === "microphone" ? text(code) : videoLine(kind, code as VideoCode, reason);
+  switch (phase) {
+    case "waiting":
+    case "starting":
+    case "stopping":
+      return PHASE_TEXT[kind][phase];
+    case "live":
+      return LIVE_CODES.includes(code) ? byCode : PHASE_TEXT[kind].starting;
+    case "failed":
+      return LIVE_CODES.includes(code) || QUIET_CODES.includes(code) ? PHASE_TEXT[kind].starting : byCode;
+    case "off":
+      if (kind === "camera") return STATE_TEXT.video_disabled;
+      if (kind === "microphone") return STATE_TEXT.audio_disabled;
+      // A share that is over says why it is over; one that never started says nothing.
+      return code === "video_starting" || code === "video_live" ? SCREEN_TEXT.video_disabled : byCode;
+  }
+};
 /** The text for one track of a remote person that is in trouble. */
 export const trackText = (t: { kind: TrackKind; code: TrackCode }): string => text(t.code).replace("%s", KIND_TEXT[t.kind]);
 

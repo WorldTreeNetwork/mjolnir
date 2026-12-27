@@ -186,6 +186,8 @@ function harness(
   const hooks: { publisher?: (at: Attempt) => void; video?: (at: Attempt) => void; audio?: (at: Attempt) => void; reader?: (at: Attempt) => void } = {};
   const logs: string[] = [];
   const intents: string[] = [];
+  /** Every reported device phase, in order, as `kind:phase`. */
+  const phases: string[] = [];
   const states: string[] = [];
   const inputsClosed: number[] = [];
   const order: string[] = [];
@@ -251,11 +253,11 @@ function harness(
   };
   const session = new CallSession<number>(
     { label: "me", removedLabels: ["gone"], relays: opts.relays ?? ["https://relay.example.test:443"], token: opts.token ?? (() => "TOKEN_SENTINEL_1") },
-    { state: (c) => (states.push(c), opts.onState?.(c, session)), intent: (k, on) => void intents.push(`${k}:${on ? "on" : "off"}`), video: (k, v) => void videoStates.push(`${k}:${v.code}${v.reason ? `:${v.reason}` : ""}`), audio: (a) => void audioStates.push(a.code), receive: (c) => void receive.push(c), peer: (label, facts) => void peers.push({ label, facts }) },
+    { state: (c) => (states.push(c), opts.onState?.(c, session)), intent: (k, on) => void intents.push(`${k}:${on ? "on" : "off"}`), device: (k, ph) => void phases.push(`${k}:${ph}`), video: (k, v) => void videoStates.push(`${k}:${v.code}${v.reason ? `:${v.reason}` : ""}`), audio: (a) => void audioStates.push(a.code), receive: (c) => void receive.push(c), peer: (label, facts) => void peers.push({ label, facts }) },
     ports,
   );
   const publisher = (epoch = "e5") => fakePub(epoch, () => (order.push("retire"), Promise.resolve(true)));
-  return { session, dials, streams, readers, publishers, publisherAts, hooks, videoStates, acquires, renditions, logs, states, intents, inputsClosed, order, publisher, audioStates, receive, peers };
+  return { session, dials, streams, readers, publishers, publisherAts, hooks, videoStates, acquires, renditions, logs, states, intents, phases, inputsClosed, order, publisher, audioStates, receive, peers };
 }
 
 /** The first reader built for a REMOTE label (the self reader has `ownEpoch`). */
@@ -1703,4 +1705,394 @@ test("mjolnir-hqdn.1: a screen share starts only from a press with a publisher, 
   // A camera that ends on its own stays wanted: that is a failure to show, not a choice.
   assert.equal(h.session.wants.camera, true);
   await h.session.leave();
+});
+
+// ---------- mjolnir-hqdn.5: what the page may say about each device, at every transition ----------
+// Review of repair 2, P0: the page said "Microphone off." while the microphone was acquired and
+// preparing to send. `h.phases` is every phase the session reported, in order; `devices` is what it
+// says now. The rule under test, at every step of every path: no device reads `off` while it is
+// switched on, asked for or held, and none reads `live` before it is announced.
+
+const said = (h: ReturnType<typeof harness>, kind: string) => h.phases.filter((p) => p.startsWith(`${kind}:`)).map((p) => p.slice(kind.length + 1));
+const acquire = (h: ReturnType<typeof harness>, kind: string) => h.acquires.filter((a) => a.kind === kind).at(-1)!;
+const rendition = (h: ReturnType<typeof harness>, kind: string) => h.renditions.filter((r) => r.kind === kind).at(-1)!.r;
+const denied = () => Object.assign(new Error("denied"), { name: "NotAllowedError" });
+/** Dial and publisher done; the browser has been asked for whatever is on and has not answered. */
+async function asked(h: ReturnType<typeof harness>) {
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  h.publishers[0].resolve(h.publisher());
+  await tick();
+  // In an object: an async function that returns a promise waits for it, and this one is not done.
+  return { join };
+}
+
+test("mjolnir-hqdn.5: from Join to live, each device reads waiting, then starting from the request, and live only when announced", async () => {
+  const h = harness();
+  assert.deepEqual(h.session.devices, { camera: "waiting", microphone: "waiting", screen: "off" }, "before Join: on, nothing asked for");
+  // A copy: nobody outside the session can change what it says.
+  (h.session.devices as Record<string, string>).camera = "off";
+  assert.equal(h.session.devices.camera, "waiting");
+  const join = h.session.join();
+  await tick();
+  h.dials[0].d.resolve(new FakeTransport());
+  await tick();
+  assert.deepEqual(h.phases, [], "connected, no publisher yet: still waiting, nothing new to say");
+  assert.deepEqual(h.session.devices, { camera: "waiting", microphone: "waiting", screen: "off" });
+  h.publishers[0].resolve(h.publisher());
+  await tick();
+  // Request: the browser is being asked. This is the moment the page used to say "off".
+  assert.deepEqual(kinds(h), ["camera", "microphone"]);
+  assert.deepEqual(h.session.devices, { camera: "starting", microphone: "starting", screen: "off" });
+  assert.equal(h.audioStates.at(-1), "audio_idle", "the code is still idle: the phase, not the code, is what is shown");
+  // Grant: held, an encoder being set up, nothing announced.
+  for (const a of h.acquires) a.d.resolve(new FakeTrack());
+  assert.equal(await join, true);
+  assert.deepEqual(h.session.devices, { camera: "starting", microphone: "starting", screen: "off" }, "held and not announced is starting, not live and not off");
+  // Announced: live, one device at a time.
+  rendition(h, "audio").catalog?.("opus");
+  assert.deepEqual(h.session.devices, { camera: "starting", microphone: "live", screen: "off" });
+  rendition(h, "camera").catalog?.("avc1.64001f");
+  assert.deepEqual(h.session.devices, { camera: "live", microphone: "live", screen: "off" });
+  assert.deepEqual(said(h, "camera"), ["starting", "live"]);
+  assert.deepEqual(said(h, "microphone"), ["starting", "live"]);
+  // Switched off while live: the track is stopped in the same step, and then, only then, it is off.
+  const tracks = h.acquires.map((a) => a.d.promise);
+  await h.session.camera(false);
+  await h.session.microphone(false);
+  for (const t of tracks) assert.equal(((await t) as FakeTrack).stops, 1);
+  assert.deepEqual(h.session.devices, { camera: "off", microphone: "off", screen: "off" });
+  assert.deepEqual(said(h, "camera"), ["starting", "live", "off"]);
+  assert.deepEqual(said(h, "microphone"), ["starting", "live", "off"]);
+  assert.deepEqual(said(h, "screen"), [], "the screen share was never touched");
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.5: switched off while the browser is still answering reads switching off until the late track is stopped, then off", async () => {
+  const h = harness();
+  const { join } = await asked(h);
+  await h.session.camera(false);
+  await h.session.microphone(false);
+  // The request is outstanding: a track may still arrive. Not off yet.
+  assert.deepEqual(h.session.devices, { camera: "stopping", microphone: "stopping", screen: "off" });
+  const [cam, mic] = [new FakeTrack(), new FakeTrack()];
+  acquire(h, "camera").d.resolve(cam);
+  await tick();
+  assert.equal(cam.stops, 1, "stopped the moment it arrived");
+  assert.deepEqual(h.session.devices, { camera: "off", microphone: "stopping", screen: "off" }, "each device by its own request");
+  acquire(h, "microphone").d.resolve(mic);
+  assert.equal(await join, true);
+  assert.equal(mic.stops, 1);
+  assert.deepEqual(h.session.devices, { camera: "off", microphone: "off", screen: "off" });
+  assert.equal(h.renditions.length, 0, "nothing of either was ever encoded");
+  assert.deepEqual(said(h, "camera"), ["starting", "stopping", "off"]);
+  assert.deepEqual(said(h, "microphone"), ["starting", "stopping", "off"]);
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.5: switched off and on again while the first request is outstanding: never off, the late first track is stopped, the second goes live", async () => {
+  const h = harness();
+  const { join } = await asked(h);
+  await h.session.camera(false);
+  await h.session.microphone(false);
+  void h.session.camera(true);
+  void h.session.microphone(true);
+  await tick();
+  assert.deepEqual(h.acquires.map((a) => a.kind), ["camera", "microphone", "camera", "microphone"], "each press on asks again");
+  assert.deepEqual(h.session.devices, { camera: "starting", microphone: "starting", screen: "off" });
+  const late = [new FakeTrack(), new FakeTrack()];
+  h.acquires[0]!.d.resolve(late[0]!);
+  h.acquires[1]!.d.resolve(late[1]!);
+  assert.equal(await join, true);
+  assert.deepEqual(late.map((t) => t.stops), [1, 1], "the tracks of the attempts that were switched off are stopped at once");
+  assert.equal(h.renditions.length, 0);
+  assert.deepEqual(h.session.devices, { camera: "starting", microphone: "starting", screen: "off" }, "the second request is still outstanding");
+  const kept = [new FakeTrack(), new FakeTrack()];
+  h.acquires[2]!.d.resolve(kept[0]!);
+  h.acquires[3]!.d.resolve(kept[1]!);
+  await tick();
+  rendition(h, "camera").catalog?.("avc1.64001f");
+  rendition(h, "audio").catalog?.("opus");
+  assert.deepEqual(kept.map((t) => t.stops), [0, 0]);
+  assert.deepEqual(h.session.devices, { camera: "live", microphone: "live", screen: "off" });
+  for (const kind of ["camera", "microphone"]) assert.ok(!said(h, kind).includes("off"), `${kind} was asked for or held throughout: ${said(h, kind).join(" ")}`);
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.5: a refusal reads as the failure, not as off; switched off after it reads off; switched on asks again", async () => {
+  const h = harness();
+  const { join } = await asked(h);
+  acquire(h, "camera").d.reject(denied());
+  acquire(h, "microphone").d.reject(Object.assign(new Error("none"), { name: "NotFoundError" }));
+  assert.equal(await join, true);
+  assert.deepEqual(h.session.devices, { camera: "failed", microphone: "failed", screen: "off" });
+  assert.equal(lastVideo(h, "camera"), "camera:video_permission_denied");
+  assert.equal(h.audioStates.at(-1), "audio_no_device");
+  assert.deepEqual(said(h, "camera"), ["starting", "failed"]);
+  assert.deepEqual(said(h, "microphone"), ["starting", "failed"]);
+  // Nothing is asked for and nothing is held: the choice alone now decides between failed and off.
+  await h.session.camera(false);
+  await h.session.microphone(false);
+  assert.deepEqual(h.session.devices, { camera: "off", microphone: "off", screen: "off" });
+  void h.session.camera(true);
+  void h.session.microphone(true);
+  await tick();
+  assert.equal(h.acquires.length, 4);
+  assert.deepEqual(h.session.devices, { camera: "starting", microphone: "starting", screen: "off" });
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.5: a refusal that arrives after the device was switched off ends switching off as off, and reports no failure", async () => {
+  const h = harness();
+  const { join } = await asked(h);
+  await h.session.camera(false);
+  await h.session.microphone(false);
+  acquire(h, "camera").d.reject(denied());
+  acquire(h, "microphone").d.reject(denied());
+  assert.equal(await join, true);
+  assert.deepEqual(h.session.devices, { camera: "off", microphone: "off", screen: "off" });
+  assert.equal(lastVideo(h, "camera"), "camera:video_disabled", "the refusal belongs to an attempt that was switched off");
+  assert.equal(h.audioStates.at(-1), "audio_disabled");
+  assert.deepEqual(said(h, "camera"), ["starting", "stopping", "off"]);
+  assert.deepEqual(said(h, "microphone"), ["starting", "stopping", "off"]);
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.5: every failure of a device that is on reads failed, and a later announcement in the same attempt reads live again", async () => {
+  // Setup that throws: the track is released, the device is on and not sending.
+  const broken = harness();
+  broken.hooks.video = () => {
+    throw new Error("VideoEncoder is not defined");
+  };
+  broken.hooks.audio = () => {
+    throw new Error("AudioEncoder is not defined");
+  };
+  const tracks = [new FakeTrack(), new FakeTrack()];
+  const { join } = await asked(broken);
+  broken.acquires.forEach((a, i) => a.d.resolve(tracks[i]!));
+  assert.equal(await join, true);
+  assert.deepEqual(tracks.map((t) => t.stops), [1, 1]);
+  assert.deepEqual(broken.session.devices, { camera: "failed", microphone: "failed", screen: "off" });
+  assert.equal(lastVideo(broken, "camera"), "camera:video_unavailable:setup_failed");
+  for (const kind of ["camera", "microphone"]) assert.deepEqual(said(broken, kind), ["starting", "failed"], `${kind}: from starting straight to the failure`);
+  await broken.session.leave();
+
+  const h = harness();
+  const { track, mic, r } = await joinedCamera(h);
+  const audio = rendition(h, "audio");
+  r.catalog?.("avc1.64001f");
+  audio.catalog?.("opus");
+  assert.deepEqual(h.session.devices, { camera: "live", microphone: "live", screen: "off" });
+  // The encoder reports an error: not live. The track is still held; it is not shown as off.
+  r.error?.();
+  audio.error?.();
+  assert.deepEqual(h.session.devices, { camera: "failed", microphone: "failed", screen: "off" });
+  r.catalog?.("avc1.64001f");
+  audio.catalog?.("opus");
+  assert.deepEqual(h.session.devices, { camera: "live", microphone: "live", screen: "off" });
+  // The announcement is withdrawn: no longer live.
+  r.catalog?.(undefined);
+  audio.catalog?.(undefined);
+  assert.deepEqual(h.session.devices, { camera: "failed", microphone: "failed", screen: "off" });
+  r.catalog?.("avc1.64001f");
+  audio.catalog?.("opus");
+  // The capture ends under the page (unplugged, or stopped with the browser's control).
+  track.ended?.();
+  mic.ended?.();
+  assert.deepEqual(h.session.devices, { camera: "failed", microphone: "failed", screen: "off" });
+  assert.deepEqual(h.session.wants, { camera: true, microphone: true, screen: false }, "a failure is not a choice");
+  assert.deepEqual(said(h, "camera"), ["starting", "live", "failed", "live", "failed", "live", "failed"]);
+  assert.deepEqual(said(h, "microphone"), ["starting", "live", "failed", "live", "failed", "live", "failed"]);
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.5: a device the browser cannot send reads failed at once, with nothing asked for", async () => {
+  const h = harness({ caps: { ...ALL, videoPublish: false, audioPublish: false } });
+  assert.equal(await (await asked(h)).join, true);
+  assert.deepEqual(kinds(h), []);
+  assert.deepEqual(h.session.devices, { camera: "failed", microphone: "failed", screen: "off" });
+  assert.equal(lastVideo(h, "camera"), "camera:video_api_missing");
+  assert.equal(h.audioStates.at(-1), "audio_api_missing");
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.5: Retry video reads starting from the new request and live when announced; never off, and never live in between", async () => {
+  const h = harness();
+  const { r } = await joinedCamera(h);
+  r.catalog?.("avc1.64001f");
+  r.error?.();
+  assert.equal(h.session.devices.camera, "failed");
+  const from = h.phases.length;
+  void h.session.retryVideo();
+  await tick();
+  assert.equal(h.acquires.filter((a) => a.kind === "camera").length, 2);
+  assert.equal(h.session.devices.camera, "starting");
+  acquire(h, "camera").d.resolve(new FakeTrack());
+  await tick();
+  assert.equal(h.session.devices.camera, "starting");
+  rendition(h, "camera").catalog?.("avc1.64001f");
+  assert.equal(h.session.devices.camera, "live");
+  assert.deepEqual(h.phases.slice(from), ["camera:starting", "camera:live"], "the camera alone: from failed to starting to live, nothing in between");
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.5: a failed first dial leaves both devices on and waiting; Reconnect then starts them without another press", async () => {
+  const h = harness();
+  const first = h.session.join();
+  await tick();
+  h.dials[0].d.reject(new Error("WebTransport construction failed"));
+  assert.equal(await first, false);
+  // The review's second case: nothing is held here, and both are still switched on. Not off.
+  assert.deepEqual(h.session.devices, { camera: "waiting", microphone: "waiting", screen: "off" });
+  assert.deepEqual(h.phases, []);
+  const again = h.session.retry();
+  await tick();
+  h.dials[1].d.resolve(new FakeTransport());
+  await tick();
+  h.publishers[0].resolve(h.publisher());
+  await tick();
+  assert.deepEqual(h.session.devices, { camera: "starting", microphone: "starting", screen: "off" });
+  for (const a of h.acquires) a.d.resolve(new FakeTrack());
+  assert.equal(await again, true);
+  rendition(h, "camera").catalog?.("avc1.64001f");
+  rendition(h, "audio").catalog?.("opus");
+  assert.deepEqual(said(h, "camera"), ["starting", "live"]);
+  assert.deepEqual(said(h, "microphone"), ["starting", "live"]);
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.5: a failed first dial with a device switched off: it reads off throughout, and the other one waiting", async () => {
+  for (const off of CASES) {
+    const h = harness();
+    const first = h.session.join();
+    await tick();
+    h.dials[0].d.reject(new Error("WebTransport construction failed"));
+    assert.equal(await first, false);
+    for (const k of off) await h.session[k](false);
+    const expected = { camera: off.includes("camera") ? "off" : "waiting", microphone: off.includes("microphone") ? "off" : "waiting", screen: "off" };
+    assert.deepEqual(h.session.devices, expected);
+    const again = h.session.retry();
+    await tick();
+    h.dials[1].d.resolve(new FakeTransport());
+    await tick();
+    h.publishers[0].resolve(h.publisher());
+    await tick();
+    for (const a of h.acquires) a.d.resolve(new FakeTrack());
+    assert.equal(await again, true);
+    for (const k of off) assert.deepEqual(said(h, k), ["off"], `${k} was switched off before anything was asked for`);
+    for (const k of on(off)) assert.deepEqual(said(h, k), ["starting"]);
+    await h.session.leave();
+  }
+});
+
+test("mjolnir-hqdn.5: a reconnect in a call says nothing new about any device", async () => {
+  const h = harness();
+  const { r } = await joinedCamera(h);
+  r.catalog?.("avc1.64001f");
+  rendition(h, "audio").catalog?.("opus");
+  await h.session.microphone(false);
+  const from = h.phases.length;
+  const again = h.session.retry();
+  await tick();
+  h.dials[1].d.resolve(new FakeTransport());
+  assert.equal(await again, true);
+  assert.deepEqual(h.phases.slice(from), [], "the publisher and its tracks carry over");
+  assert.deepEqual(h.session.devices, { camera: "live", microphone: "off", screen: "off" });
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.5: another device takes over, then this one publishes again: what is on reads waiting, starting, live; what is off stays off; the share ends off", async () => {
+  for (const off of [[], ...CASES] as Off[]) {
+    const h = harness();
+    const { self } = await joinedWithSelf(h);
+    rendition(h, "camera").catalog?.("avc1.64001f");
+    rendition(h, "audio").catalog?.("opus");
+    void h.session.screen(true);
+    await tick();
+    assert.equal(h.session.devices.screen, "starting");
+    acquire(h, "screen").d.resolve(new FakeTrack());
+    await tick();
+    rendition(h, "screen").catalog?.("avc1.64001f");
+    assert.deepEqual(h.session.devices, { camera: "live", microphone: "live", screen: "live" });
+    for (const k of off) await h.session[k](false);
+    const from = h.phases.length;
+    self.emit({ playback: true, superseded: true });
+    await tick();
+    // The generation is retired: every track is stopped. What is on is on and not started.
+    const idle = { camera: off.includes("camera") ? "off" : "waiting", microphone: off.includes("microphone") ? "off" : "waiting", screen: "off" };
+    assert.deepEqual(h.session.devices, idle);
+    const resume = h.session.resume();
+    await tick();
+    h.publishers[1].resolve(h.publisher("e8"));
+    await tick();
+    assert.deepEqual(h.session.devices, { camera: off.includes("camera") ? "off" : "starting", microphone: off.includes("microphone") ? "off" : "starting", screen: "off" });
+    for (const a of h.acquires.filter((a) => a.kind !== "screen").slice(2)) a.d.resolve(new FakeTrack());
+    assert.equal(await resume, true);
+    if (!off.includes("camera")) rendition(h, "camera").catalog?.("avc1.64001f");
+    if (!off.includes("microphone")) rendition(h, "audio").catalog?.("opus");
+    assert.deepEqual(h.session.devices, { camera: off.includes("camera") ? "off" : "live", microphone: off.includes("microphone") ? "off" : "live", screen: "off" });
+    const since = h.phases.slice(from);
+    for (const k of on(off)) assert.deepEqual(since.filter((p) => p.startsWith(`${k}:`)), [`${k}:waiting`, `${k}:starting`, `${k}:live`], `${k} stayed on, and is live again only when the new publisher announces it`);
+    for (const k of off) assert.deepEqual(since.filter((p) => p.startsWith(`${k}:`)), [], `${k} was off and stays off`);
+    assert.deepEqual(since.filter((p) => p.startsWith("screen:")), ["screen:off"], "the share ended with its generation");
+    await h.session.leave();
+  }
+});
+
+test("mjolnir-hqdn.5: the screen share reads starting from the press, live when announced, stopping then off when stopped", async () => {
+  const h = harness();
+  await joined(h);
+  void h.session.screen(true);
+  await tick();
+  assert.equal(h.session.devices.screen, "starting");
+  // Stopped while the picker is still open: the late track is stopped, and only then is it off.
+  await h.session.screen(false);
+  assert.equal(h.session.devices.screen, "stopping");
+  const late = new FakeTrack();
+  acquire(h, "screen").d.resolve(late);
+  await tick();
+  assert.equal(late.stops, 1);
+  assert.equal(h.session.devices.screen, "off");
+  void h.session.screen(true);
+  await tick();
+  const share = new FakeTrack();
+  acquire(h, "screen").d.resolve(share);
+  await tick();
+  assert.equal(h.session.devices.screen, "starting");
+  rendition(h, "screen").catalog?.("avc1.64001f");
+  assert.equal(h.session.devices.screen, "live");
+  await h.session.screen(false);
+  assert.equal(share.stops, 1);
+  assert.equal(h.session.devices.screen, "off");
+  // One report per press or answer, of how things stand at its end: a press on is `starting` (the
+  // browser has been asked), and stopping a share that is held is `off` (its track is stopped in
+  // the same step). `stopping` is said only while an answer from the browser is still awaited.
+  assert.deepEqual(said(h, "screen"), ["starting", "stopping", "off", "starting", "live", "off"]);
+  await h.session.leave();
+});
+
+test("mjolnir-hqdn.5: Leave reports nothing about a device, neither as it starts nor after", async () => {
+  const h = harness();
+  const { r } = await joinedCamera(h);
+  r.catalog?.("avc1.64001f");
+  rendition(h, "audio").catalog?.("opus");
+  const from = h.phases.length;
+  await h.session.leave();
+  void h.session.camera(false);
+  void h.session.microphone(true);
+  await tick();
+  assert.deepEqual(h.phases.slice(from), [], "the page takes its device lines away when Leave starts");
+
+  // A request that is outstanding at Leave: its late track is stopped, and nothing is said.
+  const pending = harness();
+  const { join } = await asked(pending);
+  const left = pending.session.leave();
+  const late = [new FakeTrack(), new FakeTrack()];
+  pending.acquires.forEach((a, i) => a.d.resolve(late[i]!));
+  await join;
+  await left;
+  assert.deepEqual(late.map((t) => t.stops), [1, 1]);
+  assert.deepEqual(pending.phases, ["camera:starting", "microphone:starting"]);
 });

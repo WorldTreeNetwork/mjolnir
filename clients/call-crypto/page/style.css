@@ -12,3 +12,8 @@ code { display: block; padding: 0.4rem; border: 1px solid var(--line); overflow-
 #stage canvas { display: block; width: 100%; background: #000; }
 #stage figcaption { color: var(--muted); font-size: 0.9rem; padding: 0.25rem 0; }
 #stage figure:not([data-video="peer_video_playing"]) canvas { opacity: 0.35; }
+/* A device button shows its state: on is solid, off is dashed and muted, a change in progress is italic. */
+.controls button[aria-pressed] { border: 2px solid var(--fg); border-radius: 0.3rem; background: transparent; color: var(--fg); font-weight: 600; }
+.controls button[aria-pressed="false"] { border-style: dashed; border-color: var(--muted); color: var(--muted); font-weight: 400; }
+.controls button[data-phase="starting"], .controls button[data-phase="stopping"], .controls button[data-phase="waiting"] { font-style: italic; }
+.controls button[data-phase="failed"] { border-style: dotted; }

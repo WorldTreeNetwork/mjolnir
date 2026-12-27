@@ -9,8 +9,8 @@ import { OwnerInvites } from "../call/owner-invites.ts";
 import { Admission } from "../call/admission.ts";
 import { parseRelays } from "../call/relay-config.ts";
 import type { StartState } from "../call/bootstrap.ts";
-import type { VideoState } from "../call/media-state.ts";
-import { SECURITY_NOTE, MINT_HELP, text, trackText, videoLine, type PeerCode, type StatusCode } from "./copy.ts";
+import type { AudioCode, DevicePhase, VideoCode, VideoReason } from "../call/media-state.ts";
+import { BUTTON_TEXT, JOIN_NOTICE, SECURITY_NOTE, MINT_HELP, deviceLine, text, trackText, type PeerCode, type StatusCode } from "./copy.ts";
 import { CallSession } from "./call-session.ts";
 import { PeerTracks, PeerVideo, safeTrack, type PeerVideoCode } from "./peer-view.ts";
 
@@ -175,6 +175,7 @@ function renderOwnerReady(ctx: Ctx) {
   render(
     ctx,
     "owner_ready",
+    joinNotice(),
     join,
     invites,
     refreshBox(ctx),
@@ -189,16 +190,20 @@ function renderGuest(ctx: Ctx) {
   if (ctx.admission.ended(nowSec())) return render(ctx, "call_ended", leaveButton(ctx));
   const join = el("button", { id: "join", type: "button" }, "Join call");
   join.addEventListener("click", () => ctx.session || ctx.guest !== g ? undefined : void enterCall(ctx, { secret: g.secret, kid: g.kid, owner: g.owner, room: g.room, label: g.label, removedLabels: g.removedLabels }));
-  render(ctx, "guest_ready", el("p", { id: "deadline" }, ""), join, refreshBox(ctx), leaveButton(ctx));
+  render(ctx, "guest_ready", el("p", { id: "deadline" }, ""), joinNotice(), join, refreshBox(ctx), leaveButton(ctx));
   tickDeadline(ctx);
 }
+
+/** Said beside every Join button: what joining switches on (mjolnir-hqdn.5). */
+const joinNotice = () => el("p", { id: "join-notice", class: "note" }, JOIN_NOTICE);
 
 // ---- in call ----
 async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: string; room: string; label: string; removedLabels: string[] }) {
   if (ctx.session || ctx.ending || !ctx.admission) return; // one session per context
-  const videoState = el("p", { id: "video-state", "data-code": "video_idle" }, text("video_idle"));
-  const screenState = el("p", { id: "screen-state", "data-code": "video_idle" }, "");
-  const audioState = el("p", { id: "audio-state", "data-code": "audio_idle" }, text("audio_idle"));
+  // Each device's line and button are written by `paint` below, from the session, and by nothing else.
+  const videoState = el("p", { id: "video-state" }, "");
+  const screenState = el("p", { id: "screen-state" }, "");
+  const audioState = el("p", { id: "audio-state" }, "");
   const receiveState = el("p", { id: "audio-receive-state", "data-code": "" }, "");
   // Counters that change twice a second: diagnostics, kept out of the page's live region.
   const peers = el("ul", { id: "peers", "aria-live": "off" });
@@ -241,11 +246,13 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   const stage = el("div", { id: "stage" });
   // The three buttons show the session's record of what the person switched on (`session.wants`,
   // then its `intent` events). They hold no state of their own: a button that says off and a
-  // device that is on cannot come from two copies disagreeing (mjolnir-hqdn.1).
-  const cam = el("button", { id: "toggle-camera", type: "button" }, "Camera");
-  const mic = el("button", { id: "toggle-mic", type: "button" }, "Microphone");
-  const scr = el("button", { id: "toggle-screen", type: "button" }, "Share screen");
+  // device that is on cannot come from two copies disagreeing (mjolnir-hqdn.1). What each says in
+  // words comes from the session too (`session.devices`, then `device` events; mjolnir-hqdn.5).
+  const cam = el("button", { id: "toggle-camera", type: "button" }, "");
+  const mic = el("button", { id: "toggle-mic", type: "button" }, "");
+  const scr = el("button", { id: "toggle-screen", type: "button" }, "");
   const toggles = { camera: cam, microphone: mic, screen: scr } as const;
+  const lines = { camera: videoState, microphone: audioState, screen: screenState } as const;
   const retry = el("button", { id: "retry-video", type: "button" }, "Retry video");
   const reconnect = el("button", { id: "reconnect", type: "button" }, "Reconnect");
   // Shown only after an authenticated newer instance of this label took over (R2); never automatic.
@@ -253,16 +260,28 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   // The owner keeps the invitation action in the call (R8); a guest has none.
   const invites = ctx.invites ? [inviteSection(ctx, ctx.invites, p.room)] : [];
   render(ctx, "connecting", el("p", { id: "deadline" }, ""), videoState, screenState, audioState, receiveState, el("div", { class: "controls" }, cam, mic, scr, retry, reconnect, resume), stage, peers, peerFacts, ...invites, refreshBox(ctx), leaveButton(ctx));
-  const show = (node: HTMLElement, code: StatusCode, words = text(code)) => {
-    node.dataset.code = code;
-    node.textContent = words;
+  type Kind = keyof typeof toggles;
+  /** What the session last said about each device: what is happening to it, and how its last attempt went. */
+  const seen: Record<Kind, { phase: DevicePhase; code: VideoCode | AudioCode; reason?: VideoReason; codec?: string }> = {
+    camera: { phase: "waiting", code: "video_idle" },
+    microphone: { phase: "waiting", code: "audio_idle" },
+    screen: { phase: "off", code: "video_idle" },
   };
-  /** The camera's line or the screen share's, each in its own words (copy.ts `videoLine`). */
-  const showVideo = (slot: "camera" | "screen", s: VideoState) => {
-    const node = slot === "camera" ? videoState : screenState;
-    show(node, s.code, videoLine(slot, s.code, s.reason));
-    if (s.codec) node.dataset.codec = s.codec;
+  /**
+   * The line and the button of one device, in the words of copy.ts `deviceLine` and `BUTTON_TEXT`.
+   * The words follow the phase, so neither can say "off" for a device that is being asked for or
+   * held, nor "live" for one that is not announced (the invariant: call/media-state.ts).
+   */
+  const paint = (kind: Kind) => {
+    const { phase, code, reason, codec } = seen[kind];
+    const node = lines[kind];
+    node.dataset.code = code;
+    node.dataset.phase = phase;
+    node.textContent = deviceLine(kind, phase, code, reason);
+    if (codec) node.dataset.codec = codec;
     else delete node.dataset.codec;
+    toggles[kind].dataset.phase = phase;
+    toggles[kind].textContent = BUTTON_TEXT[kind][phase];
   };
   // Session events are fenced by this context's epoch as well as by the session (review 07711e22):
   // none can write into a later home or call view after endCall/replacement moved the epoch.
@@ -278,6 +297,10 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
       intent: ui((kind, on) => {
         toggles[kind].setAttribute("aria-pressed", String(on));
         if (kind === "camera") retry.disabled = !on;
+      }),
+      device: ui((kind, phase) => {
+        seen[kind].phase = phase;
+        paint(kind);
       }),
       state: ui((code) => {
         ctx.root.dataset.state = code;
@@ -298,8 +321,14 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
         p.tracks.report(Date.now(), n);
         renderPeer(label, p);
       }),
-      video: ui((kind, s) => showVideo(kind, s)),
-      audio: ui((s) => show(audioState, s.code)),
+      video: ui((kind, s) => {
+        seen[kind] = { phase: seen[kind].phase, code: s.code, reason: s.reason, codec: s.codec };
+        paint(kind);
+      }),
+      audio: ui((s) => {
+        seen.microphone = { phase: seen.microphone.phase, code: s.code };
+        paint("microphone");
+      }),
       receive: ui((code) => {
         receiveState.dataset.code = code;
         receiveState.textContent = text(code);
@@ -342,7 +371,11 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
     },
   );
   ctx.session = session;
-  for (const kind of ["camera", "microphone", "screen"] as const) toggles[kind].setAttribute("aria-pressed", String(session.wants[kind]));
+  for (const kind of ["camera", "microphone", "screen"] as const) {
+    toggles[kind].setAttribute("aria-pressed", String(session.wants[kind]));
+    seen[kind].phase = session.devices[kind];
+    paint(kind);
+  }
   cam.addEventListener("click", () => void session.camera(!session.wants.camera));
   mic.addEventListener("click", () => void session.microphone(!session.wants.microphone));
   scr.addEventListener("click", () => void session.screen(!session.wants.screen));
@@ -427,6 +460,9 @@ async function endCall(ctx: Ctx, state: "left" | "call_ended") {
   ctx.owner?.discard();
   ctx.session = ctx.owner = ctx.ownerMint = ctx.invites = ctx.admission = ctx.guest = undefined;
   for (const t of ctx.root.querySelectorAll<HTMLTextAreaElement>("textarea")) t.value = "";
+  // The device lines and buttons go now, not when the session has finished closing: from here on
+  // nothing they could say is current, and the session reports nothing more about a device.
+  for (const n of ctx.root.querySelectorAll("#video-state, #screen-state, #audio-state, .controls")) n.remove();
   try {
     await session?.leave();
   } finally {

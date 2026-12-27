@@ -204,6 +204,49 @@ export class AudioAvailability {
   }
 }
 
+/**
+ * What the page says about one device (camera, microphone or screen share): the words of its line
+ * and of its button both come from this, and from nothing else.
+ *
+ * THE INVARIANT (review of repair 2, P0, mjolnir-hqdn.5): the page says a device is "off" only
+ * while the person's choice is off, no request for it is outstanding and no track of it is held,
+ * and says "live" only while this device is announcing it to the call; at every other moment it
+ * says what is happening instead: on and waiting to be able to send, starting, switching off, or
+ * the failure.
+ *
+ *   off       the choice is off; nothing is asked of the browser and nothing is held
+ *   waiting   the choice is on; nothing has been asked for yet (no publisher to carry it)
+ *   starting  the choice is on; the device is being asked for, or is held and not yet announced
+ *   live      the choice is on and the device is announced in this device's catalog
+ *   stopping  the choice is off, and a request is still outstanding or a track is still held:
+ *             the track is stopped the moment it arrives, and nothing of it is sent
+ *   failed    the choice is on and the attempt failed; the code says how
+ */
+export type DevicePhase = "off" | "waiting" | "starting" | "live" | "stopping" | "failed";
+
+export interface DeviceFacts {
+  /** The person's choice (CallSession `wants`): the one source of what should be on. */
+  want: boolean;
+  /** Requests to the browser for this device that have not been answered. */
+  requests: number;
+  /** Tracks of this device the page holds and has not stopped. */
+  held: number;
+  code: VideoCode | AudioCode;
+}
+
+const LIVE = new Set<string>(["video_live", "audio_live"]);
+/** Codes that are no failure: nothing went wrong, or nothing was tried. */
+const NEUTRAL = new Set<string>(["video_idle", "video_starting", "video_disabled", "audio_idle", "audio_disabled", ...LIVE]);
+
+/** Pure. See the invariant above; `page/copy.ts` turns the result into words. */
+export function devicePhase(f: DeviceFacts): DevicePhase {
+  const busy = f.requests > 0 || f.held > 0;
+  if (!f.want) return busy || LIVE.has(f.code) ? "stopping" : "off";
+  if (LIVE.has(f.code)) return "live";
+  if (!NEUTRAL.has(f.code)) return "failed";
+  return busy ? "starting" : "waiting";
+}
+
 /** Map a getUserMedia rejection to a kind-scoped failure. */
 export function captureFailure(err: unknown): "permission_denied" | "no_device" | "api_missing" | "unknown" {
   const name = (err as { name?: unknown } | null)?.name;
