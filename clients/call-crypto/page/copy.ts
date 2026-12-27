@@ -6,7 +6,7 @@
 
 import type { RefreshError } from "../call/admission.ts";
 import type { ImportError } from "../call/credential.ts";
-import type { AudioCode, DevicePhase, VideoCode, VideoReason } from "../call/media-state.ts";
+import type { AudioCode, DevicePhase, OutgoingState, VideoCode, VideoReason } from "../call/media-state.ts";
 import type { OwnerInviteError } from "../call/owner-invites.ts";
 import type { RelayError } from "../call/relay-config.ts";
 import type { MediaKind, SessionState } from "../call/session.ts";
@@ -22,7 +22,9 @@ export type ReceiveCode = "audio_receive_ok" | "audio_receive_api_missing";
  * compile (scripts/test.sh and scripts/typecheck-page.sh), and page/copy.test.ts checks the same
  * against the sources at run time. `guest_ready` once reached the screen as its raw name.
  */
-export type StatusCode = PageCode | SessionState | VideoCode | AudioCode | RefreshError | ImportError | OwnerInviteError | RelayError | PeerCode | ReceiveCode | PeerVideoCode | TrackCode;
+/** Said of a microphone that is live in the catalog while this browser produces no audio for it. */
+export type OutgoingCode = "audio_not_sending";
+export type StatusCode = PageCode | SessionState | VideoCode | AudioCode | OutgoingCode | RefreshError | ImportError | OwnerInviteError | RelayError | PeerCode | ReceiveCode | PeerVideoCode | TrackCode;
 
 export const SECURITY_NOTE =
   "End-to-end protected: the relay carries encrypted media it cannot read. " +
@@ -76,6 +78,9 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   audio_idle: "Microphone not started.",
   audio_live: "Microphone live.",
   audio_disabled: "Microphone off: you switched it off.",
+  // The microphone is on and announced, and this browser has produced no audio for it for five
+  // seconds (mjolnir-hqdn.3). PROPOSED wording.
+  audio_not_sending: "Microphone on, but this browser is not sending any sound. Switch it off and on again.",
   audio_api_missing: "This browser cannot encode audio here.",
   audio_permission_denied: "Microphone permission was denied.",
   audio_no_device: "No microphone found.",
@@ -211,7 +216,7 @@ const QUIET_CODES: readonly string[] = ["video_idle", "video_starting", "video_d
  * (they change one after the other in the same turn) give the more careful words, never "off" for
  * a device that is not off and never "live" for one that is not live.
  */
-export const deviceLine = (kind: MediaKind, phase: DevicePhase, code: VideoCode | AudioCode, reason?: VideoReason): string => {
+export const deviceLine = (kind: MediaKind, phase: DevicePhase, code: VideoCode | AudioCode, reason?: VideoReason, outgoing?: OutgoingState): string => {
   const byCode = kind === "microphone" ? text(code) : videoLine(kind, code as VideoCode, reason);
   switch (phase) {
     case "waiting":
@@ -219,7 +224,8 @@ export const deviceLine = (kind: MediaKind, phase: DevicePhase, code: VideoCode 
     case "stopping":
       return PHASE_TEXT[kind][phase];
     case "live":
-      return LIVE_CODES.includes(code) ? byCode : PHASE_TEXT[kind].starting;
+      if (!LIVE_CODES.includes(code)) return PHASE_TEXT[kind].starting;
+      return notSending(kind, phase, outgoing) ? STATE_TEXT.audio_not_sending : byCode;
     case "failed":
       return LIVE_CODES.includes(code) || QUIET_CODES.includes(code) ? PHASE_TEXT[kind].starting : byCode;
     case "off":
@@ -229,6 +235,13 @@ export const deviceLine = (kind: MediaKind, phase: DevicePhase, code: VideoCode 
       return code === "video_starting" || code === "video_live" ? SCREEN_TEXT.video_disabled : byCode;
   }
 };
+/**
+ * A microphone that is live in the call's catalog while this browser produces no audio for it
+ * (mjolnir-hqdn.3): the one case where "live" would be said of something nobody can hear.
+ */
+const notSending = (kind: MediaKind, phase: DevicePhase, outgoing?: OutgoingState) => kind === "microphone" && phase === "live" && outgoing === "stalled";
+/** What a device's button says: its phase, except that a microphone that is not sending says so. */
+export const deviceButton = (kind: MediaKind, phase: DevicePhase, outgoing?: OutgoingState): string => BUTTON_TEXT[kind][notSending(kind, phase, outgoing) ? "failed" : phase];
 /** The text for one track of a remote person that is in trouble. */
 export const trackText = (t: { kind: TrackKind; code: TrackCode }): string => text(t.code).replace("%s", KIND_TEXT[t.kind]);
 

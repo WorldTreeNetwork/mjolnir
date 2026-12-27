@@ -34,11 +34,14 @@ const pressed = (page, id) => attr(page, id, "aria-pressed");
 const ownerSays = async (page) => ({
   state: await attr(page, "#app", "data-state"),
   camera: { pressed: await pressed(page, "#toggle-camera"), code: await attr(page, "#video-state", "data-code"), text: await textOf(page, "#video-state") },
-  microphone: { pressed: await pressed(page, "#toggle-mic"), code: await attr(page, "#audio-state", "data-code"), text: await textOf(page, "#audio-state") },
+  // `outgoing`: what the page itself says of its encoder's output (mjolnir-hqdn.3; absent before that change).
+  microphone: { pressed: await pressed(page, "#toggle-mic"), code: await attr(page, "#audio-state", "data-code"), text: await textOf(page, "#audio-state"), outgoing: await attr(page, "#audio-state", "data-outgoing") },
   ...(await page.evaluate(() => {
     const v = globalThis[Symbol.for("mjolnir.devices")];
     const d = globalThis[Symbol.for("mjolnir.dials")];
-    return { asked: { ...v.asked }, live: v.live(), dials: { refused: d.refused, constructed: d.constructed, ready: d.ready } };
+    const e = globalThis[Symbol.for("mjolnir.prodcall")]?.decoders.AudioEncoder;
+    // The owner's own audio encoders: when the guest decodes nothing, this says on which side it stopped.
+    return { asked: { ...v.asked }, live: v.live(), dials: { refused: d.refused, constructed: d.constructed, ready: d.ready }, audioEncoders: e ? { made: e.made, outputs: e.outputs, errors: e.errors.length } : null };
   })),
 });
 /** What reached the guest since the last call: frames handed to its decoders, pictures painted, audible windows. */
@@ -151,6 +154,7 @@ try {
   if (camOff) await owner.click("#toggle-camera");
   if (micOff) await owner.click("#toggle-mic");
   const on0 = await guestGot(guest);
+  const ownerOn0 = await ownerSays(owner);
   let loud = 0;
   const back = await until(
     async () => {
@@ -165,7 +169,7 @@ try {
   const after = await ownerSays(owner);
   // Decoded audio frames beside audible windows: frames with no sound and no frames at all are different faults (mjolnir-hqdn.3).
   step("switched on again: the guest", { paints: back.paints - on0.paints, videoFrames: back.videoFrames - on0.videoFrames, audioDecoded: back.audioDecoded - on0.audioDecoded, loudWindows: back.loudSince, says: back.says });
-  step("switched on again: the owner", after);
+  step("switched on again: the owner", { ...after, audioEncodedSinceSwitchedOn: after.audioEncoders && ownerOn0.audioEncoders ? after.audioEncoders.outputs - ownerOn0.audioEncoders.outputs : null });
   if (camOff) checks.cameraArrivesWhenSwitchedOn = back.paints - on0.paints >= 3 && /peer_video_playing/.test(back.says) && after.camera.pressed === "true" && after.camera.code === "video_live";
   if (micOff) checks.microphoneHeardWhenSwitchedOn = back.loudSince > 0 && after.microphone.pressed === "true" && after.microphone.code === "audio_live";
   r.out.series = series;

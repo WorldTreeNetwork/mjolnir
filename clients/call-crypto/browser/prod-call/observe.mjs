@@ -91,7 +91,7 @@ export const OBSERVE = `(() => {
 
   // Output and errors of the browser's own codecs, where the page runs them on the main thread, and
   // each distinct video encoder configuration.
-  for (const name of ["VideoDecoder", "AudioDecoder", "VideoEncoder"]) {
+  for (const name of ["VideoDecoder", "AudioDecoder", "VideoEncoder", "AudioEncoder"]) {
     const D = globalThis[name];
     if (!D) continue;
     const r = (rec.decoders[name] = { made: 0, outputs: 0, errors: [] });

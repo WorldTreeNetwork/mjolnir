@@ -11,7 +11,7 @@ import { OwnerInvites } from "./owner-invites.ts";
 import { admitInvite, contextFor, importSecret, sameCallKey, startOwnerCall, type KeyProbe, type Subtle } from "./credential.ts";
 import { Admission } from "./admission.ts";
 import { admissionUrl, parseRelays, redact } from "./relay-config.ts";
-import { STARTUP_BOUND_MS, AudioAvailability, DeviceCounts, VideoAvailability, captureFailure, devicePhase, summarize, type AudioCode, type DevicePhase, type Timers, type VideoCode } from "./media-state.ts";
+import { OUTGOING_GAP_MS, OUTGOING_STALLED_MS, Outgoing, STARTUP_BOUND_MS, AudioAvailability, DeviceCounts, VideoAvailability, captureFailure, devicePhase, summarize, type AudioCode, type DevicePhase, type Timers, type VideoCode } from "./media-state.ts";
 import { CALL_VIDEO_CODEC, capabilities, classifyH264, type HangProbe } from "./codec-policy.ts";
 import { bootstrap, type BootWindow } from "./bootstrap.ts";
 
@@ -896,4 +896,76 @@ test("mjolnir-hqdn.11: a wait that was withdrawn is not held and not called; the
   c.answered("camera", true);
   assert.deepEqual(seen, ["same", "a", "b"], "taken out before any is called: one call each");
   assert.equal(c.waiting, 0);
+});
+
+// ---- mjolnir-hqdn.3: what a sender can know of its own microphone ----
+
+test("mjolnir-hqdn.3: outgoing audio is unknown until a frame is seen, flowing while the count moves, and stalled after five seconds of looks with no new frame", () => {
+  assert.deepEqual([OUTGOING_STALLED_MS, OUTGOING_GAP_MS], [5_000, 2_000]);
+  const o = new Outgoing();
+  assert.equal(o.state, "unknown");
+  assert.equal(o.sample(0, 0), "unknown", "an encoder that has produced nothing yet: nothing is known");
+  assert.equal(o.sample(1_000, 0), "unknown");
+  assert.equal(o.sample(2_000, 50), "flowing");
+  assert.equal(o.sample(3_000, 100), "flowing");
+  // The count stands still. One second short of five says nothing new; the fifth second says stalled.
+  for (const t of [4_000, 5_000, 6_000, 7_000]) assert.equal(o.sample(t, 100), "flowing", `at ${t}`);
+  assert.equal(o.sample(8_000, 100), "stalled");
+  assert.equal(o.state, "stalled");
+  assert.equal(o.sample(9_000, 100), "stalled");
+  // One new frame is evidence again, and the five seconds start over.
+  assert.equal(o.sample(10_000, 101), "flowing");
+  for (const t of [11_000, 12_000, 13_000, 14_000]) assert.equal(o.sample(t, 101), "flowing", `at ${t}`);
+  assert.equal(o.sample(15_000, 101), "stalled");
+});
+
+test("mjolnir-hqdn.3: an encoder that never produces a frame is stalled after five seconds too, and one already producing at the first look is flowing", () => {
+  const never = new Outgoing();
+  for (const t of [0, 1_000, 2_000, 3_000, 4_000]) assert.equal(never.sample(t, 0), "unknown", `at ${t}`);
+  assert.equal(never.sample(5_000, 0), "stalled");
+  const already = new Outgoing();
+  assert.equal(already.sample(0, 7), "flowing");
+});
+
+test("mjolnir-hqdn.3: a gap between two looks counts for two seconds at most, so a machine that slept has to be seen quiet again", () => {
+  const o = new Outgoing();
+  o.sample(0, 10);
+  // An hour asleep with the count where it was: two seconds of evidence, not an hour.
+  assert.equal(o.sample(3_600_000, 10), "flowing");
+  assert.equal(o.sample(3_601_000, 10), "flowing");
+  assert.equal(o.sample(3_602_000, 10), "flowing");
+  assert.equal(o.sample(3_603_000, 10), "stalled", "2 s for the gap and three looks a second apart");
+  // Looks that are far apart (a hidden tab's timers) still add up: three of them.
+  const hidden = new Outgoing();
+  hidden.sample(0, 10);
+  assert.equal(hidden.sample(60_000, 10), "flowing");
+  assert.equal(hidden.sample(120_000, 10), "flowing");
+  assert.equal(hidden.sample(180_000, 10), "stalled");
+  // And a hidden tab whose encoder went on is flowing at every look.
+  const busy = new Outgoing();
+  busy.sample(0, 10);
+  assert.equal(busy.sample(60_000, 3_010), "flowing");
+  // A clock that went back adds nothing.
+  const back = new Outgoing();
+  back.sample(10_000, 10);
+  for (const t of [9_000, 8_000, 7_000, 6_000, 5_000, 4_000]) assert.equal(back.sample(t, 10), "flowing", `at ${t}`);
+  // And takes nothing away: five seconds of looks from there are five seconds.
+  for (const t of [5_000, 6_000, 7_000, 8_000]) assert.equal(back.sample(t, 10), "flowing", `at ${t}`);
+  assert.equal(back.sample(9_000, 10), "stalled");
+});
+
+test("mjolnir-hqdn.3: no count, or a count that went down, is unknown and starts the five seconds again", () => {
+  const o = new Outgoing();
+  o.sample(0, 10);
+  for (const t of [1_000, 2_000, 3_000, 4_000]) o.sample(t, 10);
+  // A smaller count is another encoder's.
+  assert.equal(o.sample(4_500, 0), "unknown");
+  for (const t of [5_500, 6_500, 7_500, 8_500]) assert.equal(o.sample(t, 0), "unknown", `at ${t}`);
+  assert.equal(o.sample(9_500, 0), "stalled");
+  // An encoder with no count to give: nothing is claimed either way, however long it lasts.
+  assert.equal(o.sample(10_000, undefined), "unknown");
+  assert.equal(o.sample(60_000, undefined), "unknown");
+  assert.equal(o.sample(61_000, 0), "unknown", "and what came before the gap in the count is forgotten");
+  for (const t of [62_000, 63_000, 64_000, 65_000]) assert.equal(o.sample(t, 0), "unknown", `at ${t}`);
+  assert.equal(o.sample(66_000, 0), "stalled");
 });

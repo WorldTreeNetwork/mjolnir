@@ -9,8 +9,8 @@ import { OwnerInvites } from "../call/owner-invites.ts";
 import { Admission } from "../call/admission.ts";
 import { parseRelays } from "../call/relay-config.ts";
 import type { StartState } from "../call/bootstrap.ts";
-import type { AudioCode, DevicePhase, VideoCode, VideoReason } from "../call/media-state.ts";
-import { BUTTON_TEXT, JOIN_NOTICE, SECURITY_NOTE, MINT_HELP, deviceLine, text, trackText, type PeerCode, type StatusCode } from "./copy.ts";
+import type { AudioCode, DevicePhase, OutgoingState, VideoCode, VideoReason } from "../call/media-state.ts";
+import { JOIN_NOTICE, SECURITY_NOTE, MINT_HELP, deviceButton, deviceLine, text, trackText, type PeerCode, type StatusCode } from "./copy.ts";
 import { CallSession } from "./call-session.ts";
 import { PeerTracks, PeerVideo, safeTrack, type PeerVideoCode } from "./peer-view.ts";
 
@@ -262,7 +262,7 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
   render(ctx, "connecting", el("p", { id: "deadline" }, ""), videoState, screenState, audioState, receiveState, el("div", { class: "controls" }, cam, mic, scr, retry, reconnect, resume), stage, peers, peerFacts, ...invites, refreshBox(ctx), leaveButton(ctx));
   type Kind = keyof typeof toggles;
   /** What the session last said about each device: what is happening to it, and how its last attempt went. */
-  const seen: Record<Kind, { phase: DevicePhase; code: VideoCode | AudioCode; reason?: VideoReason; codec?: string }> = {
+  const seen: Record<Kind, { phase: DevicePhase; code: VideoCode | AudioCode; reason?: VideoReason; codec?: string; outgoing?: OutgoingState }> = {
     camera: { phase: "waiting", code: "video_idle" },
     microphone: { phase: "waiting", code: "audio_idle" },
     screen: { phase: "off", code: "video_idle" },
@@ -273,15 +273,18 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
    * held, nor "live" for one that is not announced (the invariant: call/media-state.ts).
    */
   const paint = (kind: Kind) => {
-    const { phase, code, reason, codec } = seen[kind];
+    const { phase, code, reason, codec, outgoing } = seen[kind];
     const node = lines[kind];
     node.dataset.code = code;
     node.dataset.phase = phase;
-    node.textContent = deviceLine(kind, phase, code, reason);
+    // Only the microphone has it: whether this browser is producing its sound (mjolnir-hqdn.3).
+    if (outgoing) node.dataset.outgoing = outgoing;
+    else delete node.dataset.outgoing;
+    node.textContent = deviceLine(kind, phase, code, reason, outgoing);
     if (codec) node.dataset.codec = codec;
     else delete node.dataset.codec;
     toggles[kind].dataset.phase = phase;
-    toggles[kind].textContent = BUTTON_TEXT[kind][phase];
+    toggles[kind].textContent = deviceButton(kind, phase, outgoing);
   };
   // Session events are fenced by this context's epoch as well as by the session (review 07711e22):
   // none can write into a later home or call view after endCall/replacement moved the epoch.
@@ -326,7 +329,11 @@ async function enterCall(ctx: Ctx, p: { secret: CryptoKey; kid: number; owner: s
         paint(kind);
       }),
       audio: ui((s) => {
-        seen.microphone = { phase: seen.microphone.phase, code: s.code };
+        seen.microphone = { phase: seen.microphone.phase, code: s.code, outgoing: seen.microphone.outgoing };
+        paint("microphone");
+      }),
+      outgoingAudio: ui((s) => {
+        seen.microphone.outgoing = s;
         paint("microphone");
       }),
       receive: ui((code) => {

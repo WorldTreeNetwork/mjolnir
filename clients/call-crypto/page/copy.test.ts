@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BUTTON_TEXT, JOIN_NOTICE, KIND_TEXT, PHASE_TEXT, REASON_TEXT, SCREEN_TEXT, STATE_TEXT, deviceLine, text, trackText, videoLine, type StatusCode } from "./copy.ts";
+import { BUTTON_TEXT, JOIN_NOTICE, KIND_TEXT, PHASE_TEXT, REASON_TEXT, SCREEN_TEXT, STATE_TEXT, deviceButton, deviceLine, text, trackText, videoLine, type StatusCode } from "./copy.ts";
 
 // Run from clients/call-crypto (scripts/test.sh) or from this directory.
 const here = existsSync("page/copy.ts") ? "page" : ".";
@@ -256,4 +256,30 @@ test("copy (mjolnir-hqdn.5): the words for an idle code make no claim that the d
   for (const code of ["video_idle", "audio_idle", "video_starting"] as const) assert.ok(!saysOff(text(code)), `${code}: "${text(code)}"`);
   assert.equal(text("video_idle"), "Camera not started.");
   assert.equal(text("audio_idle"), "Microphone not started.");
+});
+
+test("copy (mjolnir-hqdn.3): a microphone that is live while this browser sends no sound says so, on its line and on its button; nothing else changes", () => {
+  const NOT_SENDING = "Microphone on, but this browser is not sending any sound. Switch it off and on again.";
+  assert.equal(text("audio_not_sending"), NOT_SENDING);
+  assert.equal(deviceLine("microphone", "live", "audio_live", undefined, "stalled"), NOT_SENDING);
+  assert.equal(deviceButton("microphone", "live", "stalled"), "Microphone: on, not sending");
+  assert.equal(saysLive(NOT_SENDING), false);
+  let rows = 0;
+  for (const kind of ["camera", "microphone", "screen"] as const)
+    for (const phase of PHASES as readonly string[])
+      for (const code of kind === "microphone" ? AUDIO_CODES : VIDEO_CODES)
+        for (const reason of kind === "microphone" ? [undefined] : REASONS) {
+          const plain = deviceLine(kind, phase as never, code as never, reason as never);
+          const button = BUTTON_TEXT[kind][phase as never];
+          for (const outgoing of [undefined, "unknown", "flowing", "stalled"] as const) {
+            const theCase = kind === "microphone" && phase === "live" && code === "audio_live" && outgoing === "stalled";
+            const at = `${kind} ${phase} ${code} ${outgoing}`;
+            assert.equal(deviceLine(kind, phase as never, code as never, reason as never, outgoing), theCase ? NOT_SENDING : plain, at);
+            // The button follows the phase alone, as the line of a live phase with another code does.
+            const buttonCase = kind === "microphone" && phase === "live" && outgoing === "stalled";
+            assert.equal(deviceButton(kind, phase as never, outgoing), buttonCase ? "Microphone: on, not sending" : button, at);
+            rows += 1;
+          }
+        }
+  assert.equal(rows, 4 * 6 * (10 * 7 + 7 + 10 * 7));
 });

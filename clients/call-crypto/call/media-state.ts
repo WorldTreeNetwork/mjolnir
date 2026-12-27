@@ -204,6 +204,62 @@ export class AudioAvailability {
   }
 }
 
+/** A microphone that is announced and has produced no encoded audio for this long is said not to be sending. */
+export const OUTGOING_STALLED_MS = 5_000;
+/** The most one gap between two looks counts for: a machine that slept has not shown five seconds of nothing. */
+export const OUTGOING_GAP_MS = 2_000;
+export type OutgoingState = "unknown" | "flowing" | "stalled";
+
+/**
+ * Whether this browser is producing encoded audio for a microphone it has switched on
+ * (mjolnir-hqdn.3).
+ *
+ * WHAT THIS IS EVIDENCE OF. A sender has no evidence that anybody hears it: the relay acknowledges
+ * nothing the page can read, and no person in the call reports what they hear. What the sender can
+ * know is one stage earlier: that its own encoder goes on producing frames. The page's microphone
+ * is published as a plain track, which the pinned encoder does not gate for silence, so frames
+ * come fifty times a second for as long as the capture runs, whatever is said or not said. A count
+ * that does not move is therefore a fault in this browser (a capture that delivers nothing, an
+ * audio context that is not running, an encoder that stopped), and nothing downstream can be
+ * heard while it lasts. A count that moves proves only that: produced here.
+ *
+ * `sample` is given the encoder's running count of frames (undefined when it has none to give).
+ * Time without a new frame adds up over looks that are at most OUTGOING_GAP_MS apart, so a tab
+ * whose timers were held back, or a machine that slept, has to be seen quiet again after it wakes.
+ */
+export class Outgoing {
+  #frames: number | undefined;
+  #last: number | undefined;
+  #quiet = 0;
+  #state: OutgoingState = "unknown";
+  get state(): OutgoingState {
+    return this.#state;
+  }
+  sample(now: number, frames: number | undefined): OutgoingState {
+    if (frames === undefined) {
+      this.#frames = this.#last = undefined;
+      this.#quiet = 0;
+      return (this.#state = "unknown");
+    }
+    const before = this.#frames;
+    const gap = this.#last === undefined ? 0 : Math.max(0, now - this.#last);
+    this.#frames = frames;
+    this.#last = now;
+    if (frames > (before ?? 0)) {
+      this.#quiet = 0;
+      return (this.#state = "flowing");
+    }
+    // A count that went down is another encoder's: nothing is known of it yet.
+    if (before !== undefined && frames < before) {
+      this.#quiet = 0;
+      return (this.#state = "unknown");
+    }
+    this.#quiet += Math.min(gap, OUTGOING_GAP_MS);
+    if (this.#quiet >= OUTGOING_STALLED_MS) this.#state = "stalled";
+    return this.#state;
+  }
+}
+
 /**
  * What the page says about one device (camera, microphone or screen share): the words of its line
  * and of its button both come from this, and from nothing else.

@@ -1358,3 +1358,38 @@ the tile of a new path), and `page/video-player.pinned.test.ts`, which runs on t
 path is not enabled afterwards under any visibility policy; no audio object is made, closed or
 made again. Mutations: 32 of the policy and its wiring, 10 of the player, all caught.
 In a browser: `browser/prod-call/decoder-retry.mjs`; the record has the runs.
+
+### 13.3 "Microphone live." while this browser produces no sound (`mjolnir-hqdn.3`)
+
+The microphone's line was read from the catalog, which the pinned encoder publishes before its
+first frame of sound and does not take back when the frames stop. So it said "live" of a
+microphone from which nothing was sent.
+
+**What the page can know.** A sender has no evidence that anybody hears it: the relay acknowledges
+nothing the page can read. It can know one stage before that, that its own encoder goes on
+producing frames. The microphone is published as a plain track, which the pinned encoder does not
+gate for silence, so frames come about fifty times a second whatever is said. A count that stands
+still is a fault in this browser.
+
+**What it does.** `call/media-state.ts` `Outgoing`, fed by `page/ports.ts` once a second with the
+encoder's own running count (`out.stats`), for as long as that microphone's attempt lives:
+
+| | |
+|---|---|
+| `flowing` | the count went up since the last look |
+| `stalled` | five seconds with no new frame |
+| `unknown` | no count to read, a count that went down, or no microphone |
+
+One gap between two looks counts for two seconds at most, so a machine that slept or a tab whose
+timers were held back has to be seen quiet again. Nothing is restarted: the choice, the catalog and
+the track are untouched, and only the words change.
+
+**What is said (PROPOSED wording).** In phase `live` with `stalled`, and nowhere else: line
+"Microphone on, but this browser is not sending any sound. Switch it off and on again.", button
+"Microphone: on, not sending". With `flowing` or `unknown` the line stays "Microphone live."
+
+**For the owner.** One number (five seconds) and one sentence.
+
+**Not covered.** Why Firefox's microphone was sometimes silent on a busy machine is not known: it
+did not recur in six loaded runs, and the driver now records the count that would tell. A receiver
+that decodes sound and cannot play it is not detected. Both stay on the bead.

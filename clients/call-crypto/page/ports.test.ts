@@ -7,8 +7,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CallSession, type Announcement, type AnnouncementStream, type SessionPorts } from "../call/session.ts";
 import type { Capabilities } from "../call/codec-policy.ts";
-import { DeviceCounts } from "../call/media-state.ts";
-import { hangFactories, PlatformTrack, VISIBLE_UNKNOWN_MS, type BridgeReport, type CredentialLike, type Disposable, type Getter, type HangDeps, type HangTypes, type MediaTrack, type PeerSample, type ReaderStatus, type TrackSource, type TrackStateLike } from "./ports.ts";
+import { DeviceCounts, OUTGOING_STALLED_MS, type OutgoingState } from "../call/media-state.ts";
+import { hangFactories, OUTGOING_SAMPLE_MS, PlatformTrack, VISIBLE_UNKNOWN_MS, type BridgeReport, type CredentialLike, type Disposable, type Getter, type HangDeps, type HangTypes, type MediaTrack, type PeerSample, type ReaderStatus, type TrackSource, type TrackStateLike } from "./ports.ts";
 
 type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
 function deferred<T>(): Deferred<T> {
@@ -144,6 +144,8 @@ interface Knobs {
   videoRetryThrows?: boolean;
   /** A new path's renderer reports the tile off screen until told otherwise, as a real one does. */
   newPathStartsUnseen?: boolean;
+  /** The microphone's encoder has no count of what it produced. */
+  audioEncoderHasNoStats?: boolean;
 }
 /** One video path of the remote player stub: what its decoder and renderer report. */
 interface StubPath {
@@ -180,8 +182,11 @@ function rig() {
   const clock = { now: 0 };
   /** What the remote reader's bridge states about its tracks. */
   const bridge = { tracks: [] as TrackStateLike[], manifestRetryAt: undefined as number | undefined, reads: 0 };
-  const encoders: { kind: string; catalog: Sig<{ codec?: string; enabled?: boolean } | undefined>; error: Sig<unknown>; active?: Sig<boolean>; resolved?: Sig<{ codec: string; width?: number; height?: number; framerate?: number } | undefined> }[] = [];
-  const intervals: { fn: () => void; cleared: boolean }[] = [];
+  const encoders: { kind: string; catalog: Sig<{ codec?: string; enabled?: boolean } | undefined>; error: Sig<unknown>; active?: Sig<boolean>; resolved?: Sig<{ codec: string; width?: number; height?: number; framerate?: number } | undefined>; stats?: Sig<{ frames?: number } | undefined> }[] = [];
+  /** The timers that ask the microphone's encoder what it produced, apart from the readers' own. */
+  const outgoingTimers: { fn: () => void; cleared: boolean; ms: number }[] = [];
+  const intervals: { fn: () => void; cleared: boolean; ms: number }[] = [];
+  const outgoing: OutgoingState[] = [];
   const canvases: { label: string; canvas: unknown }[] = [];
   const peers: unknown[] = [];
   const states: string[] = [];
@@ -329,10 +334,11 @@ function rig() {
       }
     },
     AudioEncoder: class {
-      out = { catalog: new Sig<{ codec?: string } | undefined>(undefined), error: new Sig<unknown>(undefined) };
+      out: { catalog: Sig<{ codec?: string } | undefined>; error: Sig<unknown>; stats?: Sig<{ frames?: number } | undefined> } = { catalog: new Sig<{ codec?: string } | undefined>(undefined), error: new Sig<unknown>(undefined) };
       constructor() {
         if (knobs.audioEncoderThrows) throw new Error("Encoder constructor threw");
         log.push("new AudioEncoder");
+        if (!knobs.audioEncoderHasNoStats) this.out.stats = new Sig<{ frames?: number } | undefined>({ frames: 0 });
         encoders.push({ kind: "audio", ...this.out });
       }
       close() {
@@ -349,15 +355,16 @@ function rig() {
         return { verdict: () => rec.d.promise, end: () => void ((rec.ended = true), log.push(`gate end ${rec.n}`)) };
       },
     },
-    setInterval: (fn) => {
-      const h = { fn, cleared: false };
-      intervals.push(h);
-      log.push("setInterval");
+    setInterval: (fn, ms) => {
+      const h = { fn, cleared: false, ms };
+      const mine = ms === OUTGOING_SAMPLE_MS;
+      (mine ? outgoingTimers : intervals).push(h);
+      log.push(mine ? "setInterval outgoing" : "setInterval");
       return h;
     },
     clearInterval: (h) => {
       (h as { cleared: boolean }).cleared = true;
-      log.push("clearInterval");
+      log.push(outgoingTimers.includes(h as (typeof outgoingTimers)[number]) ? "clearInterval outgoing" : "clearInterval");
     },
     now: () => clock.now,
   };
@@ -365,6 +372,7 @@ function rig() {
     peers: (list) => void peers.push(list),
     remoteCanvas: (label, canvas) => void canvases.push({ label, canvas }),
     readerReport: (label, e) => void notes.push({ label, e }),
+    outgoingAudio: (s) => void outgoing.push(s),
   });
   let inputs = 0;
   const ports: SessionPorts<number, StubTrack> = {
@@ -406,7 +414,7 @@ function rig() {
     // defineProperty, not Object.assign: assign would copy the getter's current value, not the getter.
     return Object.defineProperties(t, { src: { value: src }, stops: { get: () => src.stops } }) as typeof t & { src: FakeSource; stops: number };
   };
-  return { session, log, knobs, factories, videoPaths, clock, videos, paths, starts, reports, notes, catalog, audioStats, videoStats, decodeError, sourceError, painted, visible, renderError, rendition, bridge, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status, gateRecords };
+  return { session, log, knobs, factories, outgoing, outgoingTimers, videoPaths, clock, videos, paths, starts, reports, notes, catalog, audioStats, videoStats, decodeError, sourceError, painted, visible, renderError, rendition, bridge, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status, gateRecords };
 }
 type Rig = ReturnType<typeof rig>;
 
@@ -1146,4 +1154,123 @@ test("mjolnir-hqdn.2: a path that was just built has not said where its tile is:
   c.r.videoPaths[1].visible.set(true);
   assert.equal(c.sample(1_100).visible, true);
   await c.r.session.leave();
+});
+
+// ---- mjolnir-hqdn.3: whether this browser goes on producing its microphone's sound ----
+
+/** One look by the timer, a second later. */
+const look = (r: Rig, frames?: number) => {
+  r.clock.now += OUTGOING_SAMPLE_MS;
+  const enc = r.encoders.filter((e) => e.kind === "audio").at(-1)!;
+  if (frames !== undefined) enc.stats!.set({ frames });
+  r.outgoingTimers.at(-1)!.fn();
+};
+
+test("mjolnir-hqdn.3: the microphone's encoder is asked every second what it has produced; the page is told when that starts, stops for five seconds, and starts again, each once", async () => {
+  const r = rig();
+  await joinedRig(r);
+  assert.equal(r.outgoingTimers.length, 1);
+  assert.equal(r.outgoingTimers[0].ms, 1_000);
+  assert.deepEqual(r.outgoing, [], "nothing produced yet: nothing is said");
+  look(r, 50);
+  look(r, 100);
+  assert.deepEqual(r.outgoing, ["flowing"]);
+  // The count stands still: nothing new is said for four seconds, and the fifth says stalled, once.
+  for (let i = 0; i < OUTGOING_STALLED_MS / OUTGOING_SAMPLE_MS - 1; i += 1) look(r);
+  assert.deepEqual(r.outgoing, ["flowing"]);
+  look(r);
+  look(r);
+  assert.deepEqual(r.outgoing, ["flowing", "stalled"]);
+  look(r, 101);
+  assert.deepEqual(r.outgoing, ["flowing", "stalled", "flowing"]);
+  // A count that changes between looks changes nothing by itself: it is read on the timer.
+  r.encoders.find((e) => e.kind === "audio")!.stats!.set({ frames: 500 });
+  assert.deepEqual(r.outgoing, ["flowing", "stalled", "flowing"]);
+});
+
+test("mjolnir-hqdn.3: an encoder that never produced a frame is said to be stalled after five seconds", async () => {
+  const r = rig();
+  await joinedRig(r);
+  // The first look was at the moment the encoder was made; five more, a second apart.
+  for (let i = 0; i < 4; i += 1) look(r);
+  assert.deepEqual(r.outgoing, []);
+  look(r);
+  assert.deepEqual(r.outgoing, ["stalled"]);
+  // The encoder of the same microphone switched on again has its own five seconds.
+  await r.session.microphone(false);
+  const on = r.session.microphone(true);
+  await tick();
+  r.acquires.filter((a) => a.kind === "microphone").at(-1)!.d.resolve(r.track("microphone"));
+  await on;
+  for (let i = 0; i < 4; i += 1) look(r);
+  assert.deepEqual(r.outgoing, ["stalled", "unknown"]);
+  look(r);
+  assert.deepEqual(r.outgoing, ["stalled", "unknown", "stalled"]);
+});
+
+test("mjolnir-hqdn.3: switched off, the microphone's timer is cleared and the page is told nothing is known, once; a look already queued says nothing; switched on again starts from nothing", async () => {
+  const r = rig();
+  await joinedRig(r);
+  look(r, 50);
+  for (let i = 0; i < 5; i += 1) look(r);
+  assert.deepEqual(r.outgoing, ["flowing", "stalled"]);
+  const first = r.outgoingTimers[0];
+  await r.session.microphone(false);
+  assert.equal(first.cleared, true);
+  assert.deepEqual(r.outgoing, ["flowing", "stalled", "unknown"]);
+  // In the order the attempt releases: the encoder is closed first, then the timer, then the word.
+  const tail = r.log.slice(r.log.lastIndexOf("close AudioEncoder"));
+  assert.deepEqual(tail.filter((x) => x === "close AudioEncoder" || x === "clearInterval outgoing"), ["close AudioEncoder", "clearInterval outgoing"]);
+  r.clock.now += 60_000;
+  first.fn();
+  assert.deepEqual(r.outgoing, ["flowing", "stalled", "unknown"], "the cleared timer's look is fenced");
+  // On again: another encoder, another timer, and the five seconds are its own.
+  const on = r.session.microphone(true);
+  await tick();
+  r.acquires.filter((a) => a.kind === "microphone").at(-1)!.d.resolve(r.track("microphone"));
+  await on;
+  assert.equal(r.outgoingTimers.length, 2);
+  assert.equal(r.encoders.filter((e) => e.kind === "audio").length, 2);
+  for (let i = 0; i < 4; i += 1) look(r);
+  assert.deepEqual(r.outgoing, ["flowing", "stalled", "unknown"]);
+  look(r, 3);
+  assert.deepEqual(r.outgoing, ["flowing", "stalled", "unknown", "flowing"]);
+});
+
+test("mjolnir-hqdn.3: Leave tells the page nothing is known and a late look says nothing; a microphone that never said anything says nothing at its end", async () => {
+  const r = rig();
+  await joinedRig(r);
+  look(r, 50);
+  await r.session.leave();
+  assert.deepEqual(r.outgoing, ["flowing", "unknown"]);
+  assert.equal(r.outgoingTimers[0].cleared, true);
+  r.encoders.find((e) => e.kind === "audio")!.stats!.set({ frames: 900 });
+  r.outgoingTimers[0].fn();
+  assert.deepEqual(r.outgoing, ["flowing", "unknown"]);
+  const quiet = rig();
+  await joinedRig(quiet);
+  await quiet.session.leave();
+  assert.deepEqual(quiet.outgoing, []);
+});
+
+test("mjolnir-hqdn.3: an encoder with no count to give is never said to be stalled, and one whose constructor throws starts no timer", async () => {
+  const r = rig();
+  r.knobs.audioEncoderHasNoStats = true;
+  await joinedRig(r);
+  assert.equal(r.outgoingTimers.length, 1);
+  for (let i = 0; i < 20; i += 1) {
+    r.clock.now += OUTGOING_SAMPLE_MS;
+    r.outgoingTimers[0].fn();
+  }
+  assert.deepEqual(r.outgoing, []);
+  const t = rig();
+  t.knobs.audioEncoderThrows = true;
+  const { join } = await toStart(t);
+  t.starts[0].resolve();
+  await tick();
+  t.acquires.find((a) => a.kind === "camera")!.d.resolve(t.track("camera"));
+  t.acquires.find((a) => a.kind === "microphone")!.d.resolve(t.track("microphone"));
+  await join;
+  assert.equal(t.outgoingTimers.length, 0);
+  assert.deepEqual(t.outgoing, []);
 });

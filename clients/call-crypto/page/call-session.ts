@@ -18,7 +18,7 @@ import { contextFor } from "../call/credential.ts";
 import { capabilities } from "../call/codec-policy.ts";
 import { installEncoderGate } from "./encoder-gate.ts";
 import { note, noteLine, type TrackNote } from "./peer-view.ts";
-import type { AudioState, DevicePhase, VideoState } from "../call/media-state.ts";
+import type { AudioState, DevicePhase, OutgoingState, VideoState } from "../call/media-state.ts";
 import { CallSession as Core, type LogCode, type MediaKind, type ReaderFacts, type SessionPorts, type SessionState } from "../call/session.ts";
 
 const PROFILE = "moq-e2ee-01-wip";
@@ -44,6 +44,11 @@ export interface SessionEvents {
   device(kind: MediaKind, phase: DevicePhase): void;
   video(kind: "camera" | "screen", s: VideoState): void;
   audio(s: AudioState): void;
+  /**
+   * Whether this browser goes on producing encoded audio for its microphone (mjolnir-hqdn.3):
+   * evidence that sound is leaving the encoder here, never that anybody hears it.
+   */
+  outgoingAudio(s: OutgoingState): void;
   receive(code: "audio_receive_ok" | "audio_receive_api_missing"): void;
   peer(label: string, facts: ReaderFacts): void;
   peers(labels: PeerSample[]): void;
@@ -154,6 +159,7 @@ export class CallSession {
       {
         peers: ev.peers,
         remoteCanvas: ev.remoteCanvas,
+        outgoingAudio: ev.outgoingAudio,
         // The reader's own reports, checked (peer-view.ts `note`): one console line with the reason,
         // and the page's per-person indication. Nothing here feeds back into the reader.
         readerReport: (label, e) => {

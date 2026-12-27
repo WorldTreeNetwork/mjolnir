@@ -1,0 +1,76 @@
+## h3.json
+CAUGHT [call/media-state.ts] outgoing: stalled only after more than five seconds: 6 failing
+      ✖ mjolnir-hqdn.3: outgoing audio is unknown until a frame is seen, flowing while the count moves, and stalled after five seconds of looks wi
+      ✖ mjolnir-hqdn.3: an encoder that never produces a frame is stalled after five seconds too, and one already producing at the first look is f
+CAUGHT [call/media-state.ts] outgoing: a gap counts in full, so a machine that slept is stalled at once: 1 failing
+      ✖ mjolnir-hqdn.3: a gap between two looks counts for two seconds at most, so a machine that slept has to be seen quiet again
+CAUGHT [call/media-state.ts] outgoing: a clock that went back takes time away: 1 failing
+      ✖ mjolnir-hqdn.3: a gap between two looks counts for two seconds at most, so a machine that slept has to be seen quiet again
+CAUGHT [call/media-state.ts] outgoing: a count that stands still counts as flowing: 8 failing
+      ✖ mjolnir-hqdn.3: outgoing audio is unknown until a frame is seen, flowing while the count moves, and stalled after five seconds of looks wi
+      ✖ mjolnir-hqdn.3: an encoder that never produces a frame is stalled after five seconds too, and one already producing at the first look is f
+CAUGHT [call/media-state.ts] outgoing: a new frame does not start the five seconds again: 1 failing
+      ✖ mjolnir-hqdn.3: outgoing audio is unknown until a frame is seen, flowing while the count moves, and stalled after five seconds of looks wi
+CAUGHT [call/media-state.ts] outgoing: a count that went down is taken as standing still: 1 failing
+      ✖ mjolnir-hqdn.3: no count, or a count that went down, is unknown and starts the five seconds again
+CAUGHT [call/media-state.ts] outgoing: a count that went down keeps the time already counted: 1 failing
+      ✖ mjolnir-hqdn.3: no count, or a count that went down, is unknown and starts the five seconds again
+CAUGHT [call/media-state.ts] outgoing: no count keeps what was known before it: 1 failing
+      ✖ mjolnir-hqdn.3: no count, or a count that went down, is unknown and starts the five seconds again
+CAUGHT [call/media-state.ts] outgoing: no count keeps the time already counted: 1 failing
+      ✖ mjolnir-hqdn.3: no count, or a count that went down, is unknown and starts the five seconds again
+CAUGHT [call/media-state.ts] outgoing: no count is said to be whatever was said before: 1 failing
+      ✖ mjolnir-hqdn.3: no count, or a count that went down, is unknown and starts the five seconds again
+CAUGHT [call/media-state.ts] outgoing: an encoder already producing at the first look is unknown: 2 failing
+      ✖ mjolnir-hqdn.3: an encoder that never produces a frame is stalled after five seconds too, and one already producing at the first look is f
+      ✖ mjolnir-hqdn.3: a gap between two looks counts for two seconds at most, so a machine that slept has to be seen quiet again
+CAUGHT [call/media-state.ts] outgoing: starts as flowing: 6 failing
+      ✖ mjolnir-hqdn.3: outgoing audio is unknown until a frame is seen, flowing while the count moves, and stalled after five seconds of looks wi
+      ✖ mjolnir-hqdn.3: an encoder that never produces a frame is stalled after five seconds too, and one already producing at the first look is f
+CAUGHT [call/media-state.ts] outgoing: the five seconds are fifty: 6 failing
+      ✖ mjolnir-hqdn.3: outgoing audio is unknown until a frame is seen, flowing while the count moves, and stalled after five seconds of looks wi
+      ✖ mjolnir-hqdn.3: an encoder that never produces a frame is stalled after five seconds too, and one already producing at the first look is f
+CAUGHT [call/media-state.ts] outgoing: a gap counts for ten seconds: 2 failing
+      ✖ mjolnir-hqdn.3: outgoing audio is unknown until a frame is seen, flowing while the count moves, and stalled after five seconds of looks wi
+      ✖ mjolnir-hqdn.3: a gap between two looks counts for two seconds at most, so a machine that slept has to be seen quiet again
+CAUGHT [page/copy.ts] copy: not sending is said in any phase: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: not sending is said of any device: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: not sending is said unless flowing: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: not sending is said before the code is live: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the line still says live: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the button still says live: 1 failing
+      ✖ copy
+CAUGHT [page/copy.ts] copy: the words promise more: 1 failing
+      ✖ copy
+CAUGHT [page/ports.ts] ports: the page is told at every look: 5 failing
+      ✖ mjolnir-hqdn.3: the microphone's encoder is asked every second what it has produced; the page is told when that starts, stops for five sec
+      ✖ mjolnir-hqdn.3: an encoder that never produced a frame is said to be stalled after five seconds
+CAUGHT [page/ports.ts] ports: the page is never told: 4 failing
+      ✖ mjolnir-hqdn.3: the microphone's encoder is asked every second what it has produced; the page is told when that starts, stops for five sec
+      ✖ mjolnir-hqdn.3: an encoder that never produced a frame is said to be stalled after five seconds
+CAUGHT [page/ports.ts] ports: nothing is said when the microphone's encoder goes: 2 failing
+      ✖ mjolnir-hqdn.3: switched off, the microphone's timer is cleared and the page is told nothing is known, once; a look already queued says no
+      ✖ mjolnir-hqdn.3: Leave tells the page nothing is known and a late look says nothing; a microphone that never said anything says nothing at 
+CAUGHT [page/ports.ts] ports: a look after the attempt ended is not fenced: 2 failing
+      ✖ mjolnir-hqdn.3: switched off, the microphone's timer is cleared and the page is told nothing is known, once; a look already queued says no
+      ✖ mjolnir-hqdn.3: Leave tells the page nothing is known and a late look says nothing; a microphone that never said anything says nothing at 
+CAUGHT [page/ports.ts] ports: the timer is never cleared: 2 failing
+      ✖ mjolnir-hqdn.3: switched off, the microphone's timer is cleared and the page is told nothing is known, once; a look already queued says no
+      ✖ mjolnir-hqdn.3: Leave tells the page nothing is known and a late look says nothing; a microphone that never said anything says nothing at 
+CAUGHT [page/ports.ts] ports: no look when the encoder is made: 1 failing
+      ✖ mjolnir-hqdn.3: an encoder that never produced a frame is said to be stalled after five seconds
+CAUGHT [page/ports.ts] ports: an encoder with no count counts as zero: 1 failing
+      ✖ mjolnir-hqdn.3: an encoder with no count to give is never said to be stalled, and one whose constructor throws starts no timer
+CAUGHT [page/ports.ts] ports: the wall clock, not the adapter's: 3 failing
+      ✖ mjolnir-hqdn.3: the microphone's encoder is asked every second what it has produced; the page is told when that starts, stops for five sec
+      ✖ mjolnir-hqdn.3: an encoder that never produced a frame is said to be stalled after five seconds
+CAUGHT [page/ports.ts] ports: asked every ten seconds: 3 failing
+      ✖ mjolnir-hqdn.3: the microphone's encoder is asked every second what it has produced; the page is told when that starts, stops for five sec
+      ✖ mjolnir-hqdn.3: an encoder that never produced a frame is said to be stalled after five seconds
+CAUGHT [page/ports.ts] ports: one record of the count for every microphone of the page: 1 failing
+      ✖ mjolnir-hqdn.3: an encoder that never produced a frame is said to be stalled after five seconds

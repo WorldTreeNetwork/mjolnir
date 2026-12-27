@@ -19,6 +19,7 @@
 // The structural types below are the subset of the pinned (moq 4a6f522) APIs this file uses. They
 // are not yet compiled against the pinned Hang declarations; strict page typing is a separate item.
 import { CALL_VIDEO_CODEC } from "../call/codec-policy.ts";
+import { Outgoing, type OutgoingState } from "../call/media-state.ts";
 import type { Attempt, CaptureTrack, Publisher, Reader, ReaderFacts, Rendition, SessionPorts } from "../call/session.ts";
 import { VideoRetry, type VideoRetryState } from "./peer-view.ts";
 
@@ -55,6 +56,8 @@ export interface EncoderLike extends Disposable {
     active?: Getter<boolean>;
     /** The resolved WebCodecs config. Video encoder only. */
     resolved?: Getter<{ codec: string; width?: number; height?: number; framerate?: number } | undefined>;
+    /** Running totals of what the encoder has produced (pinned EncoderOutput.stats). */
+    stats?: Getter<{ frames?: number } | undefined>;
   };
 }
 
@@ -275,6 +278,11 @@ export interface FactoryEvents<C = unknown> {
   remoteCanvas(label: string, canvas: C | undefined): void;
   /** Every report of a remote reader's DecryptBridge, as emitted (mjolnir-rurh.5.3). Read only. */
   readerReport?(label: string, e: BridgeReport): void;
+  /**
+   * Whether this browser is producing encoded audio for the microphone it publishes, when that
+   * changes (mjolnir-hqdn.3); "unknown" when the microphone's encoder is gone.
+   */
+  outgoingAudio?(s: OutgoingState): void;
 }
 
 type Factories<T extends HangTypes> = Pick<SessionPorts<T["input"], MediaTrack<T["source"]>>, "reader" | "publisher" | "video" | "audio" | "classify"> & {
@@ -298,6 +306,8 @@ const kinded = <S>(s: S | undefined): S => {
   if (s === undefined) throw new Error("track_kind");
   return s;
 };
+/** How often the microphone's encoder is asked how many frames it has produced. */
+export const OUTGOING_SAMPLE_MS = 1_000;
 /** How long a video path that was just built may go without having said where its tile is. */
 export const VISIBLE_UNKNOWN_MS = 2_000;
 /** A resolved config's identity: codec, size and frame rate. Bitrate (grants) is never an input. */
@@ -583,8 +593,27 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
     audio: (track, at) =>
       rendition(
         at,
+        // A bare track, never `{ track, kind: "voice" }`: the pinned encoder sends nothing while a
+        // voice is silent, and `Outgoing` reads a count that stands still as a fault.
         () => new d.AudioCapture({ source: kinded(d.audioSource(track.media)) }),
-        (broadcast, capture) => new d.AudioEncoder("audio", { broadcast, capture, enabled: true }),
+        (broadcast, capture) => {
+          const encoder = new d.AudioEncoder("audio", { broadcast, capture, enabled: true });
+          // Whether encoded audio goes on being produced (mjolnir-hqdn.3), for as long as this
+          // attempt lives. Registered before the timer exists, so it is said last: "unknown".
+          const outgoing = new Outgoing();
+          let said: OutgoingState = "unknown";
+          const say = (s: OutgoingState) => {
+            if (s === said) return;
+            said = s;
+            ev.outgoingAudio?.(s);
+          };
+          at.own(() => say("unknown"));
+          const look = at.fence(() => say(outgoing.sample(now(), encoder.out.stats?.peek()?.frames)));
+          const tick = d.setInterval(look, OUTGOING_SAMPLE_MS);
+          at.own(() => d.clearInterval(tick));
+          look();
+          return encoder;
+        },
         (cat) => (cat ? (cat.codec ?? "audio") : undefined),
       ),
   };
