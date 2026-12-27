@@ -3,8 +3,9 @@
 # Fetches public base 4a6f52248, applies the accepted runtime.patch and
 # checks tree 414417c3, then applies the declared successor delta
 # runtime-setup-account.patch (review 172ad773 R1) and checks the successor
-# tree, then the moq-net delta runtime-fetch-count.patch with its own hash and
-# tree. Does not publish a fork and does not edit vendor.
+# tree, then the two moq-net deltas runtime-fetch-count.patch and
+# runtime-gap-give-up.patch, each with its own hash and tree. Does not publish a
+# fork and does not edit vendor.
 #
 # The production carry lives in ./carry (byte-identical copies of the accepted
 # assets; see carry/README.md). It does not depend on the add-relay-metering
@@ -16,9 +17,11 @@ CARRY=$HERE/carry
 DEST=$HERE/../.moq-carry
 ACCEPTED_TREE=414417c3c6e3499ff972e57ca99579f5d074ba0a
 ACCOUNT_TREE=205fc771098e7e2a73aac400d9466a9f7c6adf61
-EXPECT_TREE=4a61473e9412767e239959a4f2bbfdae09615471
+FETCH_COUNT_TREE=4a61473e9412767e239959a4f2bbfdae09615471
+EXPECT_TREE=db1bff3dc406d0b5f9a53174db6a38e440069f08
 EXPECT_SUCCESSOR_PATCH=2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b5ec4e66
 EXPECT_FETCH_COUNT_PATCH=1253aeceff43edf52497eac20f293e7904b11368ff9c1ac088224cdf16f51bc9
+EXPECT_GAP_GIVE_UP_PATCH=6b2a845f0f1fb09b8570a5974df85f7bb607369451f35bd251312adf6706cefb
 EXPECT_GRAPH_TREE=c107fb07d1067171991b71d53f2314f30e8e168c
 EXPECT_LOCK=55d760026b8efffda43b8d213e2cc6addca8c7d1bce43cd962350503adbd665f
 EXPECT_PATCH=0c1ed479325379993540caed18ac1d5ef4a1d93d55b8595fc0fbbf5b73700070
@@ -38,6 +41,11 @@ fi
 FETCH_COUNT_HASH=$(hash_of "$CARRY/runtime-fetch-count.patch")
 if [ "$FETCH_COUNT_HASH" != "$EXPECT_FETCH_COUNT_PATCH" ]; then
   echo "runtime-fetch-count.patch hash $FETCH_COUNT_HASH" >&2
+  exit 1
+fi
+GAP_GIVE_UP_HASH=$(hash_of "$CARRY/runtime-gap-give-up.patch")
+if [ "$GAP_GIVE_UP_HASH" != "$EXPECT_GAP_GIVE_UP_PATCH" ]; then
+  echo "runtime-gap-give-up.patch hash $GAP_GIVE_UP_HASH" >&2
   exit 1
 fi
 LOCK_HASH=$(hash_of "$HERE/Cargo.lock")
@@ -137,7 +145,8 @@ apply_delta() {
 }
 
 apply_delta runtime-setup-account.patch "$ACCOUNT_TREE"
-apply_delta runtime-fetch-count.patch "$EXPECT_TREE"
+apply_delta runtime-fetch-count.patch "$FETCH_COUNT_TREE"
+apply_delta runtime-gap-give-up.patch "$EXPECT_TREE"
 gate_moq_clean "$DEST" || exit 1
 verify_consumed "$TREE" || exit 1
 echo "MOQ_CARRY_TREE=$TREE"

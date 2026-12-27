@@ -1,0 +1,211 @@
+diff --git a/rs/moq-net/src/model/track/miss.rs b/rs/moq-net/src/model/track/miss.rs
+index ce3bb57..7326a7d 100644
+--- a/rs/moq-net/src/model/track/miss.rs
++++ b/rs/moq-net/src/model/track/miss.rs
+@@ -271,6 +271,15 @@ impl Deferred {
+ 		due
+ 	}
+ 
++	/// What [`Self::due`] would take, left in place.
++	fn elapsed(&self, now: crate::time::Instant) -> RangeSet<u64> {
++		self.ages
++			.iter()
++			.take_while(|(at, _)| *at <= now)
++			.map(|(_, start)| *start..self.runs[start].0)
++			.collect()
++	}
++
+ 	fn deadline(&self) -> Option<crate::time::Instant> {
+ 		self.ages.first().map(|(at, _)| *at)
+ 	}
+@@ -780,6 +789,13 @@ impl Misses {
+ 		let low = id.0;
+ 		let top = newest;
+ 		let mut candidates = RangeSet::new();
++		// What this reader waited out in full, where the wait is no shorter than its budget.
++		// Read before a fold or new terms drop the deadlines; ones a changed grace set are not
++		// that wait. A budget past the grace still asks, since a fill can recover the group.
++		let waited = match grace >= drift.budget && self.grace == Some(grace) {
++			true => self.deferred.elapsed(now),
++			false => RangeSet::new(),
++		};
+ 		if terms {
+ 			let mut span = RangeSet::new();
+ 			if low <= top {
+@@ -1081,6 +1097,22 @@ impl Misses {
+ 			asks.remove(run.clone());
+ 			self.give_up_stale(run, drift.budget, given_up);
+ 		}
++		// A gap waited for as long as the budget and all but stale is given up too. A late
++		// group splitting the gap restarts its successor's clock but not the gap's, so the
++		// wait ends moments before the verdict above, and an ask then is withdrawn before it
++		// can be answered. A split later than the margin leaves a fill time to be read.
++		let nearly = drift.budget - ledger::GRACE.min(drift.budget / 2);
++		for run in waited.iter() {
++			let late: Vec<_> = asks
++				.overlapping(run)
++				.map(|ask| ask.start.max(run.start)..ask.end.min(run.end))
++				.filter(|ask| state.drifted(ask.end - 1, &drift.edge, nearly))
++				.collect();
++			for run in late {
++				asks.remove(run.clone());
++				self.give_up_stale(run, drift.budget, given_up);
++			}
++		}
+ 		asks
+ 	}
+ 
+@@ -1929,6 +1961,153 @@ mod tests {
+ 		assert!(!asks.contains(&2), "a refused hole is not asked again");
+ 		assert_eq!(given_up, vec![(2..3, None)], "a refusal is no stale verdict");
+ 	}
++	/// Group 4 opens a gap that group 2 splits `late` after it. What a reader with `budget`
++	/// asks and gives up once the track's `grace` for the gap passed, just as `next` arrives
++	/// if any, and then the track. Nothing is stamped, so only the wall clock calls a group
++	/// stale.
++	fn split_gap(
++		budget: Duration,
++		grace: Duration,
++		late: Duration,
++		next: Option<u64>,
++	) -> (RangeSet<u64>, Vec<u64>, crate::track::Producer) {
++		let broadcast = crate::broadcast::Info::default().produce();
++		let info = crate::track::Info::default().with_max_age(Duration::from_secs(60));
++		let track = broadcast.create_track("late", info).unwrap();
++		track.received();
++		let pool = &broadcast.info().pool;
++		let opened = track.consume().now();
++		let waiter = kio::Waiter::noop();
++		pool.poll(opened, &waiter);
++		let _reader = track.subscribe(Subscription::default().with_delay(Delay::default().with_max(grace)));
++		let arrive = |key| {
++			track
++				.create_group(crate::group::Info { start: key })
++				.unwrap()
++				.finish()
++				.unwrap();
++		};
++		let mut misses = Misses::default();
++		let mut given_up = Vec::new();
++		let mut judge = |given_up: &mut Vec<_>| {
++			let state = track.state.read();
++			let drift = Drift {
++				budget,
++				bounded: false,
++				edge: state.drift_edge(&Servable::ALL),
++				coverage: None,
++			};
++			misses.judge(
++				&state,
++				(0, 0, None),
++				None,
++				None,
++				None,
++				|span| [span].into_iter().collect(),
++				&Delivered::default(),
++				&drift,
++				given_up,
++				&waiter,
++			)
++		};
++		arrive(0);
++		arrive(4);
++		assert!(judge(&mut given_up).is_empty());
++		pool.poll(opened.saturating_add(late), &waiter);
++		arrive(2);
++		assert!(judge(&mut given_up).is_empty());
++		assert!(given_up.is_empty(), "the feed may still deliver both");
++		pool.poll(opened.saturating_add(grace), &waiter);
++		// Its arrival folds the gap into the runs around it.
++		if let Some(next) = next {
++			arrive(next);
++		}
++		let asks = judge(&mut given_up);
++		let mut given_up: Vec<u64> = given_up.into_iter().flat_map(|(run, _)| run).collect();
++		given_up.sort_unstable();
++		(asks, given_up, track)
++	}
++
++	/// A late group splits a gap, and the part below it keeps the gap's age while its new
++	/// successor is younger: it folds just before it is stale.
++	#[kio::test]
++	async fn a_gap_that_waited_out_the_budget_is_given_up_not_asked() {
++		let budget = Duration::from_secs(30);
++		for next in [None, Some(5)] {
++			let (asks, given_up, track) = split_gap(budget, budget, Duration::from_millis(300), next);
++			assert!(asks.is_empty(), "{next:?}: asked {asks:?}");
++			assert_eq!(given_up, [1, 3], "{next:?}");
++
++			// A reader's own FETCH for the same key still reaches the handler.
++			let requests = track.requests();
++			let _fetch = track.consume().fetch_group(1, None);
++			let Poll::Ready(Ok(fill)) = requests.poll_requested_groups(&kio::Waiter::noop()) else {
++				panic!("{next:?}: the FETCH is forwarded");
++			};
++			assert!(fill.is_fetch());
++			assert_eq!(fill.start().group, 1);
++		}
++	}
++
++	#[kio::test]
++	async fn a_gap_that_waited_less_than_the_budget_is_asked() {
++		let budget = Duration::from_secs(30);
++		for next in [None, Some(5)] {
++			let (asks, given_up, _track) = split_gap(budget, budget / 2, Duration::from_millis(300), next);
++			assert_eq!(asks, RangeSet::from_iter([1..2, 3..4]), "{next:?}");
++			assert!(given_up.is_empty(), "{next:?}");
++		}
++	}
++
++	/// The gap waited out the budget, but its successor came so late that a fill still has
++	/// 20 s to be read.
++	#[kio::test]
++	async fn a_gap_split_late_is_asked_while_a_fill_is_readable() {
++		let (budget, late) = (Duration::from_secs(30), Duration::from_secs(20));
++		for next in [None, Some(5)] {
++			let (asks, given_up, _track) = split_gap(budget, budget, late, next);
++			assert_eq!(asks, RangeSet::from_iter([1..2]), "{next:?}");
++			assert_eq!(given_up, [3], "{next:?}: its successor is the budget old");
++		}
++	}
++
++	/// A feed that ends early leaves its gaps to a fill at once, within the reader's budget.
++	#[kio::test]
++	async fn a_gap_still_within_the_budget_is_asked_once_the_feed_ends() {
++		let budget = Duration::from_secs(30);
++		let broadcast = crate::broadcast::Info::default().produce();
++		let info = crate::track::Info::default().with_max_age(Duration::from_secs(60));
++		let track = broadcast.create_track("ended", info).unwrap();
++		track.received();
++		let pool = &broadcast.info().pool;
++		let opened = track.consume().now();
++		let waiter = kio::Waiter::noop();
++		pool.poll(opened, &waiter);
++		let mut reader = track.subscribe(Subscription::default().with_delay(Delay::default().with_max(budget)));
++		let requests = track.requests();
++		for key in [0, 2] {
++			track
++				.create_group(crate::group::Info { start: key })
++				.unwrap()
++				.finish()
++				.unwrap();
++		}
++		while reader.poll_recv_group(&waiter).is_ready() {}
++		assert!(
++			requests.poll_requested_groups(&waiter).is_pending(),
++			"the feed may bring it"
++		);
++
++		pool.poll(opened.saturating_add(budget / 6), &waiter);
++		track.set_unfed(true);
++		while reader.poll_recv_group(&waiter).is_ready() {}
++		let Poll::Ready(Ok(fill)) = requests.poll_requested_groups(&waiter) else {
++			panic!("the gap is asked");
++		};
++		assert!(!fill.is_fetch(), "the reader's own miss");
++		assert_eq!((fill.start().group, fill.end()), (1, 2));
++	}
++
+ 	#[kio::test]
+ 	async fn unchanged_probes_and_late_arrivals_keep_other_gap_deadlines() {
+ 		let broadcast = crate::broadcast::Info::default().produce();
