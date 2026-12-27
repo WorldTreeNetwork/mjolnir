@@ -1,0 +1,52 @@
+[
+ [
+  "player with audio: the pinned video path keeps its place when another is made",
+  "    this.#visible.set(\"never\");\n    this.#canvas.set(undefined);\n    this.#path?.close();",
+  "    this.#path?.close();"
+ ],
+ [
+  "player with audio: only the canvas is taken away (a policy of \"always\" keeps the pinned path downloading)",
+  "    this.#visible.set(\"never\");\n",
+  "    \n"
+ ],
+ [
+  "player with audio: a path made before is not closed when the next is made",
+  "    this.#canvas.set(undefined);\n    this.#path?.close();",
+  "    this.#canvas.set(undefined);"
+ ],
+ [
+  "player with audio: the new path runs on a clock of its own",
+  "this.#path = new VideoPath({ broadcast: this.#player.broadcast, sync: this.#player.sync, video: this.#video });",
+  "this.#path = new VideoPath({ broadcast: this.#player.broadcast, sync: new Sync({}), video: this.#video });"
+ ],
+ [
+  "player with audio: the path made here is left open when the player closes",
+  "    try {\n      this.#path?.close();\n    } finally {\n      this.#player.close();\n    }",
+  "    this.#player.close();"
+ ],
+ [
+  "video only: the old path is left open when the next is made",
+  "    this.#path.peek().close();\n    this.#path.set(",
+  "    this.#path.set("
+ ],
+ [
+  "video only: the new path runs on a clock of its own",
+  "this.#path.set(new VideoPath({ broadcast: this.broadcast, sync: this.sync, video: this.#video }));",
+  "this.#path.set(new VideoPath({ broadcast: this.broadcast, sync: new Sync({}), video: this.#video }));"
+ ],
+ [
+  "video only: retryVideo does nothing",
+  "    this.#path.peek().close();\n    this.#path.set(new VideoPath({ broadcast: this.broadcast, sync: this.sync, video: this.#video }));",
+  "    "
+ ],
+ [
+  "video only: the path in use is left open when the player closes",
+  "    this.#signals.cleanup(() => this.#path.peek().close());\n",
+  "    \n"
+ ],
+ [
+  "a closed path still reads as enabled",
+  "    this.enabled.set(false);\n",
+  "    \n"
+ ]
+]

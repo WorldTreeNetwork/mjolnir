@@ -25,7 +25,16 @@
 // it is one of the typed codes listed below; any other text, however short, is logged as `other`.
 
 // ---------- remote video ----------
-export type PeerVideoCode = "peer_video_off" | "peer_video_waiting" | "peer_video_still" | "peer_video_playing" | "peer_video_stalled" | "peer_video_paused" | "peer_video_error";
+export type PeerVideoCode =
+  | "peer_video_off"
+  | "peer_video_waiting"
+  | "peer_video_still"
+  | "peer_video_playing"
+  | "peer_video_stalled"
+  | "peer_video_paused"
+  | "peer_video_error"
+  | "peer_video_retrying"
+  | "peer_video_gave_up";
 /** No new picture for this long, after one was painted and while one is still on the tile, is "stalled". */
 export const VIDEO_STALL_MS = 3_000;
 
@@ -43,6 +52,69 @@ export interface VideoSample {
   failures?: number | undefined;
   /** The track name of the rendition the player selected, when known. A change is a replacement. */
   rendition?: string | undefined;
+  /** What this page is doing about a failure the decoder holds (`VideoRetry.state`). */
+  retry?: VideoRetryState | undefined;
+}
+
+// ---------- a person's video that failed in this browser (mjolnir-hqdn.2) ----------
+/**
+ * The pinned decoder keeps a failure for its source (watch/src/video/decoder.ts): the same stream,
+ * track and settings are not tried by it again, whatever the sender does and however often the
+ * connection is made anew. So the page builds that person's video path again itself: after each of
+ * these waits, counted from the sample that first sees the failure, and then no more.
+ */
+export const VIDEO_RETRY_AFTER_MS: readonly number[] = [1_000, 5_000, 15_000];
+/** This long with no failure held, and the tries are forgotten: a later failure has all of them again. */
+export const VIDEO_RETRY_FORGIVEN_MS = 30_000;
+/** `trying`: a failure is held and will be tried again. `given_up`: one is held and no try is left. */
+export type VideoRetryState = "none" | "trying" | "given_up";
+
+/**
+ * Decides when one person's failed video path is built again. It is told, sample by sample,
+ * whether the decoder holds a failure, and answers whether to build now. It builds nothing and
+ * keeps no timer: a tab that takes no samples tries nothing.
+ */
+export class VideoRetry {
+  #tries = 0;
+  #held = false;
+  /** When the failure now held is tried again; undefined with none held, and with no try left. */
+  #dueAt: number | undefined;
+  #clearSince: number | undefined;
+
+  get state(): VideoRetryState {
+    return !this.#held ? "none" : this.#dueAt === undefined ? "given_up" : "trying";
+  }
+
+  /** True: build the path again now. The path that held the failure is then gone, and with it the failure. */
+  sample(now: number, held: boolean): boolean {
+    if (!held) {
+      this.#held = false;
+      this.#dueAt = undefined;
+      this.#clearSince ??= now;
+      if (now - this.#clearSince >= VIDEO_RETRY_FORGIVEN_MS) this.#tries = 0;
+      return false;
+    }
+    this.#clearSince = undefined;
+    if (!this.#held) {
+      this.#held = true;
+      const wait = VIDEO_RETRY_AFTER_MS[this.#tries];
+      this.#dueAt = wait === undefined ? undefined : now + wait;
+    }
+    if (this.#dueAt === undefined || now < this.#dueAt) return false;
+    this.#tries += 1;
+    this.#held = false;
+    this.#dueAt = undefined;
+    return true;
+  }
+
+  /**
+   * The person asked (Reconnect): a new round. A failure held now is tried at the next sample, as
+   * the first try of that round; with none held, the next failure has all the tries.
+   */
+  again(now: number): void {
+    this.#tries = 0;
+    if (this.#held) this.#dueAt = now;
+  }
 }
 
 /**
@@ -56,6 +128,8 @@ export interface VideoSample {
  *
  * What is said, with the video offered and the tile visible:
  *   error                              the renderer, the decoder or its source reports a failure
+ *   retrying                           the same, and this page will build the video path again
+ *   gave up                            the same, after the tries: Reconnect tries once more
  *   waiting                            no picture is on the tile
  *   still                              a picture is on the tile and no newer one has been seen
  *                                      since the last reset (a paused stream, or a tile just shown)
@@ -93,7 +167,8 @@ export class PeerVideo {
       if (s.offered === undefined) return undefined;
       if (!s.offered) return "peer_video_off";
       // An offscreen tile or a hidden tab plays nothing here: that is not the person's video stopping.
-      return s.error ? "peer_video_error" : "peer_video_paused";
+      if (!s.error) return "peer_video_paused";
+      return s.retry === "trying" ? "peer_video_retrying" : s.retry === "given_up" ? "peer_video_gave_up" : "peer_video_error";
     }
     if (this.#based && (s.rendition !== this.#rendition || failedSince)) this.#drop();
     this.#rendition = s.rendition;

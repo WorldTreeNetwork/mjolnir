@@ -1,0 +1,618 @@
+{
+ "startedAt": "2026-12-27T10:30:34.769Z",
+ "page": "http://localhost:18130/call",
+ "viewer": "brave",
+ "sender": "firefox",
+ "people": {
+  "sender": {
+   "engine": "firefox",
+   "version": "161.0.1"
+  },
+  "viewer": {
+   "engine": "brave",
+   "version": "159.0.8154.113"
+  }
+ },
+ "steps": [
+  {
+   "at": 9282,
+   "name": "viewer: playing before the failure",
+   "detail": {
+    "says": "peer_video_playing",
+    "caption": "[HOST]",
+    "paints": 6,
+    "frames": 123,
+    "black": false,
+    "kept": 0
+   }
+  },
+  {
+   "at": 15313,
+   "name": "viewer: 6 s after the decoder error",
+   "detail": {
+    "samples": 58,
+    "blackSamples": 57,
+    "blackAndSaysPlaying": 0,
+    "firstBlackMs": 103,
+    "lastBlackAndPlayingMs": null,
+    "says": [
+     "peer_video_retrying",
+     "peer_video_waiting"
+    ],
+    "captions": [
+     "— This person's video stopped in this browser. Trying again…",
+     "— Waiting for this person's video…"
+    ],
+    "picturesKeptBack": 150
+   }
+  },
+  {
+   "at": 15521,
+   "name": "viewer: after pictures are let through again",
+   "detail": {
+    "recoveredBy": "nothing: it came back by itself",
+    "says": [
+     "peer_video_waiting",
+     "peer_video_playing"
+    ],
+    "newPaints": 1,
+    "black": false
+   }
+  }
+ ],
+ "console": [
+  {
+   "at": 4430,
+   "who": "sender",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.640028 prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 4935,
+   "who": "sender",
+   "text": "call: H.264 encoder candidate refused, buffers (avc1.4D401F prefer-hardware 640x480: realtime=error quality=delayed)",
+   "count": 1
+  },
+  {
+   "at": 4935,
+   "who": "sender",
+   "text": "call: H.264 encoder candidate accepted in quality latency mode; realtime gave no output (avc1.42E01E prefer-hardware 640x480: realtime=error quality=prompt)",
+   "count": 1
+  }
+ ],
+ "observed": {
+  "recoveredBy": "nothing: it came back by itself"
+ },
+ "series": [
+  {
+   "ms": 0,
+   "says": "peer_video_retrying",
+   "caption": "[HOST] — This person's video stopped in this browser. Trying again…",
+   "paints": 6,
+   "frames": 127,
+   "black": false,
+   "kept": 0
+  },
+  {
+   "ms": 103,
+   "says": "peer_video_retrying",
+   "caption": "[HOST] — This person's video stopped in this browser. Trying again…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 206,
+   "says": "peer_video_retrying",
+   "caption": "[HOST] — This person's video stopped in this browser. Trying again…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 308,
+   "says": "peer_video_retrying",
+   "caption": "[HOST] — This person's video stopped in this browser. Trying again…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 412,
+   "says": "peer_video_retrying",
+   "caption": "[HOST] — This person's video stopped in this browser. Trying again…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 516,
+   "says": "peer_video_retrying",
+   "caption": "[HOST] — This person's video stopped in this browser. Trying again…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 621,
+   "says": "peer_video_retrying",
+   "caption": "[HOST] — This person's video stopped in this browser. Trying again…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 724,
+   "says": "peer_video_retrying",
+   "caption": "[HOST] — This person's video stopped in this browser. Trying again…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 828,
+   "says": "peer_video_retrying",
+   "caption": "[HOST] — This person's video stopped in this browser. Trying again…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 931,
+   "says": "peer_video_retrying",
+   "caption": "[HOST] — This person's video stopped in this browser. Trying again…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1034,
+   "says": "peer_video_retrying",
+   "caption": "[HOST] — This person's video stopped in this browser. Trying again…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 0
+  },
+  {
+   "ms": 1138,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 5
+  },
+  {
+   "ms": 1242,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 8
+  },
+  {
+   "ms": 1346,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 11
+  },
+  {
+   "ms": 1449,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 14
+  },
+  {
+   "ms": 1554,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 127,
+   "black": true,
+   "kept": 17
+  },
+  {
+   "ms": 1659,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 151,
+   "black": true,
+   "kept": 20
+  },
+  {
+   "ms": 1763,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 151,
+   "black": true,
+   "kept": 23
+  },
+  {
+   "ms": 1867,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 151,
+   "black": true,
+   "kept": 30
+  },
+  {
+   "ms": 1972,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 160,
+   "black": true,
+   "kept": 30
+  },
+  {
+   "ms": 2075,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 160,
+   "black": true,
+   "kept": 33
+  },
+  {
+   "ms": 2179,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 166,
+   "black": true,
+   "kept": 36
+  },
+  {
+   "ms": 2284,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 166,
+   "black": true,
+   "kept": 39
+  },
+  {
+   "ms": 2388,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 166,
+   "black": true,
+   "kept": 42
+  },
+  {
+   "ms": 2493,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 166,
+   "black": true,
+   "kept": 45
+  },
+  {
+   "ms": 2597,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 181,
+   "black": true,
+   "kept": 49
+  },
+  {
+   "ms": 2702,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 181,
+   "black": true,
+   "kept": 52
+  },
+  {
+   "ms": 2806,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 181,
+   "black": true,
+   "kept": 60
+  },
+  {
+   "ms": 2909,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 190,
+   "black": true,
+   "kept": 60
+  },
+  {
+   "ms": 3013,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 190,
+   "black": true,
+   "kept": 61
+  },
+  {
+   "ms": 3117,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 196,
+   "black": true,
+   "kept": 64
+  },
+  {
+   "ms": 3222,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 196,
+   "black": true,
+   "kept": 67
+  },
+  {
+   "ms": 3326,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 196,
+   "black": true,
+   "kept": 70
+  },
+  {
+   "ms": 3431,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 196,
+   "black": true,
+   "kept": 74
+  },
+  {
+   "ms": 3534,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 196,
+   "black": true,
+   "kept": 77
+  },
+  {
+   "ms": 3638,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 211,
+   "black": true,
+   "kept": 80
+  },
+  {
+   "ms": 3743,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 211,
+   "black": true,
+   "kept": 83
+  },
+  {
+   "ms": 3846,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 217,
+   "black": true,
+   "kept": 84
+  },
+  {
+   "ms": 3948,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 217,
+   "black": true,
+   "kept": 90
+  },
+  {
+   "ms": 4050,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 217,
+   "black": true,
+   "kept": 92
+  },
+  {
+   "ms": 4155,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 226,
+   "black": true,
+   "kept": 95
+  },
+  {
+   "ms": 4259,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 226,
+   "black": true,
+   "kept": 98
+  },
+  {
+   "ms": 4364,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 226,
+   "black": true,
+   "kept": 102
+  },
+  {
+   "ms": 4468,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 226,
+   "black": true,
+   "kept": 105
+  },
+  {
+   "ms": 4571,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 226,
+   "black": true,
+   "kept": 108
+  },
+  {
+   "ms": 4676,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 241,
+   "black": true,
+   "kept": 111
+  },
+  {
+   "ms": 4780,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 241,
+   "black": true,
+   "kept": 114
+  },
+  {
+   "ms": 4884,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 247,
+   "black": true,
+   "kept": 114
+  },
+  {
+   "ms": 4987,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 247,
+   "black": true,
+   "kept": 120
+  },
+  {
+   "ms": 5090,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 256,
+   "black": true,
+   "kept": 123
+  },
+  {
+   "ms": 5193,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 256,
+   "black": true,
+   "kept": 126
+  },
+  {
+   "ms": 5298,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 256,
+   "black": true,
+   "kept": 130
+  },
+  {
+   "ms": 5403,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 256,
+   "black": true,
+   "kept": 132
+  },
+  {
+   "ms": 5508,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 256,
+   "black": true,
+   "kept": 136
+  },
+  {
+   "ms": 5613,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 271,
+   "black": true,
+   "kept": 139
+  },
+  {
+   "ms": 5718,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 271,
+   "black": true,
+   "kept": 142
+  },
+  {
+   "ms": 5822,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 277,
+   "black": true,
+   "kept": 144
+  },
+  {
+   "ms": 5926,
+   "says": "peer_video_waiting",
+   "caption": "[HOST] — Waiting for this person's video…",
+   "paints": 6,
+   "frames": 277,
+   "black": true,
+   "kept": 150
+  }
+ ],
+ "checks": {
+  "playingBeforeTheFailure": true,
+  "tileWentBlack": true,
+  "neverPlayingOverABlackTile": true,
+  "captionNeverBareOverABlackTile": true,
+  "playingOnlyWithNewPaintedPictures": true
+ },
+ "pass": true
+}

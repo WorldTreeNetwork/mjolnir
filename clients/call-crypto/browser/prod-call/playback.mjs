@@ -12,9 +12,10 @@
 // Expected: no step in which the canvas is entirely black and the line says "Video playing.".
 // Then pictures are let through again. The pinned decoder keeps a failure for its source (same
 // broadcast instance, track and configuration), and the page's player reads a mirror that outlives
-// a connection, so neither the sender's camera off and on nor the viewer's Reconnect is expected to
-// bring the video back (mjolnir-hqdn.2). The driver tries both and records the result; it requires
-// only that "playing" never returns without newly painted pictures.
+// a connection. Since mjolnir-hqdn.2 the page builds that person's video again itself, so the
+// video is expected back with nothing pressed (decoder-retry.mjs is the driver for that). This
+// driver records what brought it back and requires only that "playing" never returns without
+// newly painted pictures.
 import { OBSERVE } from "./observe.mjs";
 import { attr, run, sleep, until } from "./lib.mjs";
 

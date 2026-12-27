@@ -1,0 +1,168 @@
+[
+ [
+  "retry: a failure is built again in the sample that sees it",
+  "this.#dueAt = wait === undefined ? undefined : now + wait;",
+  "this.#dueAt = wait === undefined ? undefined : now;"
+ ],
+ [
+  "retry: the tries never run out",
+  "const wait = VIDEO_RETRY_AFTER_MS[this.#tries];",
+  "const wait = VIDEO_RETRY_AFTER_MS[Math.min(this.#tries, VIDEO_RETRY_AFTER_MS.length - 1)];"
+ ],
+ [
+  "retry: a try is not counted",
+  "    this.#tries += 1;\n",
+  "    \n"
+ ],
+ [
+  "retry: tries are never forgotten",
+  "      if (now - this.#clearSince >= VIDEO_RETRY_FORGIVEN_MS) this.#tries = 0;\n",
+  "      \n"
+ ],
+ [
+  "retry: tries are forgotten at the first clear sample",
+  "if (now - this.#clearSince >= VIDEO_RETRY_FORGIVEN_MS) this.#tries = 0;",
+  "this.#tries = 0;"
+ ],
+ [
+  "retry: the clear time starts again at every clear sample",
+  "this.#clearSince ??= now;",
+  "this.#clearSince = now;"
+ ],
+ [
+  "retry: a failure in between does not end the clear time",
+  "    this.#clearSince = undefined;\n    if (!this.#held) {",
+  "    if (!this.#held) {"
+ ],
+ [
+  "retry: after a try the failure is still taken as held",
+  "    this.#tries += 1;\n    this.#held = false;\n    this.#dueAt = undefined;\n    return true;",
+  "    this.#tries += 1;\n    return true;"
+ ],
+ [
+  "retry: the wait is counted from every sample",
+  "    if (!this.#held) {\n      this.#held = true;\n      const wait",
+  "    {\n      this.#held = true;\n      const wait"
+ ],
+ [
+  "retry: a failure that went leaves its wait behind",
+  "      this.#held = false;\n      this.#dueAt = undefined;\n      this.#clearSince ??= now;",
+  "      this.#clearSince ??= now;"
+ ],
+ [
+  "retry: a press does not give the tries back",
+  "    this.#tries = 0;\n    if (this.#held) this.#dueAt = now;",
+  "    if (this.#held) this.#dueAt = now;"
+ ],
+ [
+  "retry: a press does not try a failure that is held",
+  "    this.#tries = 0;\n    if (this.#held) this.#dueAt = now;",
+  "    this.#tries = 0;"
+ ],
+ [
+  "retry: given up reads as trying",
+  "return !this.#held ? \"none\" : this.#dueAt === undefined ? \"given_up\" : \"trying\";",
+  "return !this.#held ? \"none\" : \"trying\";"
+ ],
+ [
+  "retry: trying reads as given up",
+  "return !this.#held ? \"none\" : this.#dueAt === undefined ? \"given_up\" : \"trying\";",
+  "return !this.#held ? \"none\" : \"given_up\";"
+ ],
+ [
+  "line: trying reads as the plain failure",
+  "return s.retry === \"trying\" ? \"peer_video_retrying\" : s.retry === \"given_up\"",
+  "return s.retry === \"given_up\""
+ ],
+ [
+  "line: given up reads as the plain failure",
+  "s.retry === \"given_up\" ? \"peer_video_gave_up\" : \"peer_video_error\"",
+  "\"peer_video_error\""
+ ],
+ [
+  "line: a retry state is said of a tile that is off screen",
+  "      if (!s.error) return \"peer_video_paused\";\n",
+  "      if (!s.error && s.retry !== \"trying\") return \"peer_video_paused\";\n"
+ ],
+ [
+  "line: the plain failure promises Reconnect",
+  "  peer_video_error: \"This person's video cannot be shown in this browser right now.\",",
+  "  peer_video_error: \"This person's video cannot be shown in this browser right now. Press Reconnect to try again.\","
+ ],
+ [
+  "ports: a source with nothing playable is built again too",
+  "retry.sample(now(), player.video.out.error?.peek() !== undefined)",
+  "retry.sample(now(), player.video.out.error?.peek() !== undefined || player.video.source?.out?.error?.peek() !== undefined)"
+ ],
+ [
+  "ports: the closed path stays watched",
+  "        unbind?.();\n        unbind = undefined;\n        try {",
+  "        try {"
+ ],
+ [
+  "ports: the new path is not watched",
+  "          player.retryVideo();\n          bind();",
+  "          player.retryVideo();"
+ ],
+ [
+  "ports: the failure count starts again with the new path",
+  "        failuresBefore = failuresNow();\n",
+  "        \n"
+ ],
+ [
+  "ports: the frame count starts again with the new path",
+  "        framesBefore = framesNow();\n",
+  "        \n"
+ ],
+ [
+  "ports: a rebuild that threw is tried again",
+  "if (player.retryVideo && !unbuilt && retry.sample(",
+  "if (player.retryVideo && retry.sample("
+ ],
+ [
+  "ports: a rebuild that threw reads as a tile that draws",
+  "r.renderError = unbuilt || player.renderer.out.error.peek() !== undefined;",
+  "r.renderError = player.renderer.out.error.peek() !== undefined;"
+ ],
+ [
+  "ports: a press of Reconnect reaches no reader",
+  "      for (const pressed of [...again]) pressed();",
+  "      "
+ ],
+ [
+  "ports: a press waits for the next timer sample",
+  "      retry.again(now());\n      sampleSoon?.();",
+  "      retry.again(now());"
+ ],
+ [
+  "ports: a new tile is believed at once",
+  "          visibleUnknownUntil = now() + VISIBLE_UNKNOWN_MS;\n",
+  "          \n"
+ ],
+ [
+  "ports: a new tile is not believed until it is on screen",
+  "if (visible || (visibleUnknownUntil !== undefined && now() >= visibleUnknownUntil)) visibleUnknownUntil = undefined;",
+  "if (visible) visibleUnknownUntil = undefined;"
+ ],
+ [
+  "ports: the renderer's own report does not end the doubt",
+  "        watch(at, player.renderer.out.visible, () => void (visibleUnknownUntil = undefined)),\n",
+  "        watch(at, player.renderer.out.visible, () => {}),\n"
+ ],
+ [
+  "ports: a new tile is on screen whatever the old one was",
+  "r.visible = visibleUnknownUntil === undefined ? visible : visibleBefore;",
+  "r.visible = visibleUnknownUntil === undefined ? visible : true;"
+ ],
+ [
+  "ports: the path is built again after the sample was read from the old one",
+  [
+   "      if (player.retryVideo && !unbuilt && retry.sample(now(), player.video.out.error?.peek() !== undefined)) {\n        failuresBefore = failuresNow();\n        framesBefore = framesNow();\n        unbind?.();\n        unbind = undefined;\n        try {\n          player.retryVideo();\n          bind();\n          visibleUnknownUntil = now() + VISIBLE_UNKNOWN_MS;\n        } catch {\n          unbuilt = true;\n        }\n      }\n      r.videoRetry = retry.state;\n",
+   "      r.manifestWaiting = bridge.manifestRetryAt !== undefined;\n      reportPeers();"
+  ],
+  [
+   "",
+   "      r.manifestWaiting = bridge.manifestRetryAt !== undefined;\n      if (player.retryVideo && !unbuilt && retry.sample(now(), player.video.out.error?.peek() !== undefined)) {\n        failuresBefore = failuresNow();\n        framesBefore = framesNow();\n        unbind?.();\n        unbind = undefined;\n        try {\n          player.retryVideo();\n          bind();\n          visibleUnknownUntil = now() + VISIBLE_UNKNOWN_MS;\n        } catch {\n          unbuilt = true;\n        }\n      }\n      r.videoRetry = retry.state;\n      reportPeers();"
+  ]
+ ]
+]

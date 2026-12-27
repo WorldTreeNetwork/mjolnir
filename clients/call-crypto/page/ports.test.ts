@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { CallSession, type Announcement, type AnnouncementStream, type SessionPorts } from "../call/session.ts";
 import type { Capabilities } from "../call/codec-policy.ts";
 import { DeviceCounts } from "../call/media-state.ts";
-import { hangFactories, PlatformTrack, type BridgeReport, type CredentialLike, type Disposable, type Getter, type HangDeps, type HangTypes, type MediaTrack, type PeerSample, type ReaderStatus, type TrackSource, type TrackStateLike } from "./ports.ts";
+import { hangFactories, PlatformTrack, VISIBLE_UNKNOWN_MS, type BridgeReport, type CredentialLike, type Disposable, type Getter, type HangDeps, type HangTypes, type MediaTrack, type PeerSample, type ReaderStatus, type TrackSource, type TrackStateLike } from "./ports.ts";
 
 type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
 function deferred<T>(): Deferred<T> {
@@ -39,6 +39,10 @@ class Sig<T> implements Getter<T> {
   set(v: T) {
     this.#v = v;
     for (const s of this.#subs) s(v);
+  }
+  /** How many are subscribed now. */
+  get subs() {
+    return this.#subs.size;
   }
 }
 
@@ -134,6 +138,22 @@ interface Knobs {
   audioEncoderThrows?: boolean;
   encoderCloseThrows?: boolean;
   decryptCloseThrows?: boolean;
+  /** The remote player can build its video path again (mjolnir-hqdn.2): the stub has `retryVideo`. */
+  videoRetry?: boolean;
+  /** `retryVideo` throws after closing the path it had. */
+  videoRetryThrows?: boolean;
+  /** A new path's renderer reports the tile off screen until told otherwise, as a real one does. */
+  newPathStartsUnseen?: boolean;
+}
+/** One video path of the remote player stub: what its decoder and renderer report. */
+interface StubPath {
+  stats: Sig<{ frameCount?: number; errors?: number } | undefined>;
+  decodeError: Sig<unknown>;
+  sourceError: Sig<unknown>;
+  painted: Sig<{ asMicros(): number } | undefined>;
+  visible: Sig<boolean>;
+  renderError: Sig<unknown>;
+  rendition: Sig<string | undefined>;
 }
 
 function rig() {
@@ -154,6 +174,10 @@ function rig() {
   const visible = new Sig<boolean>(true);
   const renderError = new Sig<unknown>(undefined);
   const rendition = new Sig<string | undefined>(undefined);
+  /** Every video path the remote player stub has had; the first is the signals above. */
+  const videoPaths: StubPath[] = [{ stats: videoStats, decodeError, sourceError, painted, visible, renderError, rendition }];
+  /** The clock the adapter counts video retries on. */
+  const clock = { now: 0 };
   /** What the remote reader's bridge states about its tracks. */
   const bridge = { tracks: [] as TrackStateLike[], manifestRetryAt: undefined as number | undefined, reads: 0 };
   const encoders: { kind: string; catalog: Sig<{ codec?: string; enabled?: boolean } | undefined>; error: Sig<unknown>; active?: Sig<boolean>; resolved?: Sig<{ codec: string; width?: number; height?: number; framerate?: number } | undefined> }[] = [];
@@ -240,9 +264,19 @@ function rig() {
       renderer = { out: { timestamp: painted, visible, error: renderError } };
       audio = { out: { stats: audioStats } };
       broadcast = { out: { catalog } };
+      retryVideo?: () => void;
       constructor(props: { audio: { muted: boolean } }) {
         if (knobs.playerThrows) throw new Error("Player constructor threw");
         log.push(`new Player(muted=${props.audio.muted})`);
+        if (!knobs.videoRetry) return;
+        this.retryVideo = () => {
+          log.push("retryVideo");
+          if (knobs.videoRetryThrows) throw new Error("retryVideo threw");
+          const p: StubPath = { stats: new Sig<{ frameCount?: number; errors?: number } | undefined>({ frameCount: 0, errors: 0 }), decodeError: new Sig<unknown>(undefined), sourceError: new Sig<unknown>(undefined), painted: new Sig<{ asMicros(): number } | undefined>(undefined), visible: new Sig<boolean>(knobs.newPathStartsUnseen !== true), renderError: new Sig<unknown>(undefined), rendition: new Sig<string | undefined>(undefined) };
+          videoPaths.push(p);
+          this.video = { out: { stats: p.stats, error: p.decodeError }, source: { out: { track: p.rendition, error: p.sourceError } } };
+          this.renderer = { out: { timestamp: p.painted, visible: p.visible, error: p.renderError } };
+        };
       }
       close() {
         log.push("close Player");
@@ -325,6 +359,7 @@ function rig() {
       (h as { cleared: boolean }).cleared = true;
       log.push("clearInterval");
     },
+    now: () => clock.now,
   };
   const factories = hangFactories(deps, {
     peers: (list) => void peers.push(list),
@@ -371,7 +406,7 @@ function rig() {
     // defineProperty, not Object.assign: assign would copy the getter's current value, not the getter.
     return Object.defineProperties(t, { src: { value: src }, stops: { get: () => src.stops } }) as typeof t & { src: FakeSource; stops: number };
   };
-  return { session, log, knobs, videos, paths, starts, reports, notes, catalog, audioStats, videoStats, decodeError, sourceError, painted, visible, renderError, rendition, bridge, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status, gateRecords };
+  return { session, log, knobs, factories, videoPaths, clock, videos, paths, starts, reports, notes, catalog, audioStats, videoStats, decodeError, sourceError, painted, visible, renderError, rendition, bridge, encoders, intervals, canvases, peers, states, transports, dials, streams, acquires, track, status, gateRecords };
 }
 type Rig = ReturnType<typeof rig>;
 
@@ -514,7 +549,7 @@ test("ports 5.3: the peers sample says whether the person's catalog offers video
   };
   assert.deepEqual(
     sample(),
-    { label: "alice", codec: undefined, frames: 3, video: undefined, audio: undefined, painted: undefined, visible: true, renderError: false, decodeError: false, decodeFailures: 0, rendition: undefined, tracks: [], manifestWaiting: false },
+    { label: "alice", codec: undefined, frames: 3, video: undefined, audio: undefined, painted: undefined, visible: true, renderError: false, decodeError: false, decodeFailures: 0, rendition: undefined, videoRetry: "none", tracks: [], manifestWaiting: false },
     "no catalog yet: nothing is claimed about video",
   );
   r.catalog.set({});
@@ -871,4 +906,244 @@ test("ports R5: a track already muted at capture does not start the bound until 
   assert.equal(r.videos.at(-1), "camera:video_idle");
   t.src.fire("unmute");
   assert.equal(r.videos.at(-1), "camera:video_starting");
+});
+
+// ---------- mjolnir-hqdn.2: a person's video that failed in this browser is built again ----------
+
+/** A joined rig with one remote person whose player can build its video path again. */
+async function withAlice(knobs: Knobs = { videoRetry: true }) {
+  const r = rig();
+  Object.assign(r.knobs, knobs);
+  await joinedRig(r);
+  r.streams[0].push("present", "alice/opq/1");
+  await tick();
+  r.paths.find((p) => p.label === "alice")!.d.resolve("OPQ_ALICE");
+  await tick();
+  const sample = (at: number) => {
+    r.clock.now = at;
+    r.intervals[0].fn();
+    return (r.peers.at(-1) as PeerSample[])[0];
+  };
+  const retries = () => r.log.filter((l) => l === "retryVideo").length;
+  const watched = (p: StubPath) => p.painted.subs + p.renderError.subs + p.decodeError.subs + p.sourceError.subs + p.visible.subs;
+  return { r, sample, retries, watched };
+}
+const fail = (p: StubPath, errors: number) => {
+  p.stats.set({ frameCount: p.stats.peek()?.frameCount ?? 0, errors });
+  p.decodeError.set(new Error("decoder failed"));
+};
+
+test("mjolnir-hqdn.2: a decoder failure is tried again by building the video path anew after 1 s, then 5 s, then 15 s, and then no more", async () => {
+  const { r, sample, retries, watched } = await withAlice();
+  assert.deepEqual([sample(0).videoRetry, sample(0).decodeError, retries()], ["none", false, 0], "nothing failed: nothing is built");
+  assert.equal(watched(r.videoPaths[0]), 5, "the first path is watched");
+
+  fail(r.videoPaths[0], 1);
+  let s = sample(1_000);
+  assert.deepEqual([s.videoRetry, s.decodeError, s.decodeFailures, retries()], ["trying", true, 1, 0], "seen at 1,000: said, and not yet built");
+  s = sample(1_999);
+  assert.deepEqual([s.videoRetry, retries()], ["trying", 0]);
+  s = sample(2_000);
+  assert.deepEqual([retries(), r.videoPaths.length], [1, 2], "one second after it was seen");
+  assert.deepEqual([s.videoRetry, s.decodeError, s.renderError, s.painted], ["none", false, false, undefined], "the sample is of the new path: no failure, no picture yet");
+  assert.equal(s.decodeFailures, 1, "the failures of the path that was closed are still counted");
+  assert.equal(s.frames, 3, "and its frames");
+  assert.deepEqual([watched(r.videoPaths[0]), watched(r.videoPaths[1])], [0, 5], "the old path is no longer watched; the new one is");
+
+  // The new path plays, and fails again within the 30 s: the second wait is five seconds.
+  r.videoPaths[1].stats.set({ frameCount: 40, errors: 0 });
+  r.videoPaths[1].painted.set({ asMicros: () => 5_000 });
+  s = sample(2_500);
+  assert.deepEqual([s.painted, s.frames, s.decodeFailures, s.videoRetry], [5_000, 43, 1, "none"]);
+  fail(r.videoPaths[1], 1);
+  s = sample(3_000);
+  assert.deepEqual([s.videoRetry, s.decodeFailures, retries()], ["trying", 2, 1]);
+  assert.equal(sample(7_999).videoRetry, "trying");
+  assert.equal(retries(), 1);
+  s = sample(8_000);
+  assert.deepEqual([retries(), s.videoRetry, s.decodeFailures], [2, "none", 2]);
+
+  // The third wait is fifteen seconds.
+  fail(r.videoPaths[2], 1);
+  assert.equal(sample(8_500).videoRetry, "trying");
+  assert.equal(sample(23_499).videoRetry, "trying");
+  assert.equal(retries(), 2);
+  assert.equal(sample(23_500).videoRetry, "none");
+  assert.equal(retries(), 3);
+
+  // It fails a fourth time: given up. Nothing more is built, however long it lasts.
+  fail(r.videoPaths[3], 1);
+  s = sample(24_000);
+  assert.deepEqual([s.videoRetry, s.decodeError, s.decodeFailures], ["given_up", true, 4]);
+  for (let at = 25_000; at <= 600_000; at += 25_000) assert.equal(sample(at).videoRetry, "given_up", `at ${at}`);
+  assert.equal(retries(), 3, "three tries and no more");
+  assert.equal(r.log.filter((l) => l.startsWith("new Player")).length, 1, "the player itself was made once: its audio was never made again");
+  assert.equal(r.log.includes("close Player"), false);
+  await r.session.leave();
+  assert.equal(watched(r.videoPaths[3]), 0, "Leave ends the watching of the path in use");
+});
+
+test("mjolnir-hqdn.2: a press of Reconnect builds a given-up video once more, and does nothing for a video that holds no failure", async () => {
+  const { r, sample, retries } = await withAlice();
+  // No failure: a press builds nothing.
+  r.factories.retryPeerVideo();
+  await tick();
+  assert.equal(retries(), 0);
+  // Three tries used up.
+  let at = 0;
+  for (const wait of [1_000, 5_000, 15_000]) {
+    fail(r.videoPaths.at(-1)!, 1);
+    sample(at);
+    at += wait;
+    sample(at);
+    at += 500;
+  }
+  fail(r.videoPaths.at(-1)!, 1);
+  assert.equal(sample(at).videoRetry, "given_up");
+  assert.equal(retries(), 3);
+  // The press: built at once, with no sample from the timer in between.
+  await tick(); // the sample the failure itself asked for has been taken
+  assert.equal(retries(), 3);
+  const before = r.peers.length;
+  r.clock.now = at + 100;
+  r.factories.retryPeerVideo();
+  assert.equal(retries(), 3, "not inside the press");
+  await tick();
+  assert.equal(retries(), 4, "in the sample the press asked for");
+  assert.equal(r.peers.length, before + 1);
+  assert.equal((r.peers.at(-1) as PeerSample[])[0].videoRetry, "none");
+  // The press was the first try of a new round: the next failure is tried after five seconds, not never.
+  fail(r.videoPaths.at(-1)!, 1);
+  assert.equal(sample(at + 1_000).videoRetry, "trying");
+  assert.equal(sample(at + 5_999).videoRetry, "trying");
+  assert.equal(retries(), 4);
+  assert.equal(sample(at + 6_000).videoRetry, "none");
+  assert.equal(retries(), 5);
+  // After Leave a press reaches nothing.
+  await r.session.leave();
+  r.factories.retryPeerVideo();
+  await tick();
+  assert.equal(retries(), 5);
+});
+
+test("mjolnir-hqdn.2: thirty seconds without a failure, and a later one has all three tries again", async () => {
+  const { r, sample, retries } = await withAlice();
+  fail(r.videoPaths[0], 1);
+  sample(0);
+  sample(1_000);
+  fail(r.videoPaths[1], 1);
+  sample(1_500);
+  sample(6_500);
+  assert.equal(retries(), 2);
+  // Clear from 7,000. A failure at 36,999 is the third of this round: fifteen seconds.
+  sample(7_000);
+  sample(36_999);
+  fail(r.videoPaths[2], 1);
+  sample(37_000);
+  assert.equal(sample(51_999).videoRetry, "trying");
+  assert.equal(retries(), 2);
+  sample(52_000);
+  assert.equal(retries(), 3);
+  // Clear for a full thirty seconds: the next failure is the first of a new round, one second.
+  sample(52_500);
+  sample(82_500);
+  fail(r.videoPaths[3], 1);
+  sample(83_000);
+  sample(84_000);
+  assert.equal(retries(), 4);
+  await r.session.leave();
+});
+
+test("mjolnir-hqdn.2: only the decoder's own failure is tried again; a source with nothing this browser can play is not, and a player that cannot rebuild is left alone", async () => {
+  const a = await withAlice();
+  a.r.sourceError.set(new Error("no rendition this browser can decode"));
+  for (const at of [0, 1_000, 6_000, 60_000]) assert.deepEqual([a.sample(at).videoRetry, a.sample(at).decodeError], ["none", true], `at ${at}`);
+  assert.equal(a.retries(), 0);
+  await a.r.session.leave();
+
+  // The stub without retryVideo: the failure is shown as before, and nothing is promised.
+  const b = await withAlice({});
+  fail(b.r.videoPaths[0], 1);
+  for (const at of [0, 1_000, 6_000, 60_000]) assert.deepEqual([b.sample(at).videoRetry, b.sample(at).decodeError], ["none", true], `at ${at}`);
+  b.r.factories.retryPeerVideo();
+  await tick();
+  assert.equal(b.r.videoPaths.length, 1);
+  await b.r.session.leave();
+});
+
+test("mjolnir-hqdn.2: a failure of the new path is sampled when it happens; the closed path's signals reach nobody", async () => {
+  const { r, sample } = await withAlice();
+  fail(r.videoPaths[0], 1);
+  sample(0);
+  sample(1_000);
+  await tick(); // the sample the failure itself asked for
+  let n = r.peers.length;
+  r.videoPaths[0].decodeError.set(new Error("late news from the closed path"));
+  r.videoPaths[0].painted.set(undefined);
+  await tick();
+  assert.equal(r.peers.length, n, "nothing is sampled for a path that was closed");
+  r.videoPaths[1].painted.set({ asMicros: () => 1 });
+  sample(1_500);
+  n = r.peers.length;
+  r.videoPaths[1].painted.set(undefined);
+  await tick();
+  assert.equal(r.peers.length, n + 1, "the picture taken off the new path's tile is sampled at once");
+  assert.equal((r.peers.at(-1) as PeerSample[])[0].painted, undefined);
+  await r.session.leave();
+});
+
+test("mjolnir-hqdn.2: building the path again throws: the tile reads as not drawing, nothing is promised, and it is not tried again", async () => {
+  const { r, sample, retries } = await withAlice({ videoRetry: true, videoRetryThrows: true });
+  fail(r.videoPaths[0], 1);
+  sample(0);
+  const s = sample(1_000);
+  assert.equal(retries(), 1);
+  assert.deepEqual([s.videoRetry, s.renderError], ["none", true]);
+  for (const at of [2_000, 10_000, 100_000]) assert.deepEqual([sample(at).videoRetry, sample(at).renderError], ["none", true]);
+  r.factories.retryPeerVideo();
+  await tick();
+  assert.equal(retries(), 1);
+  assert.equal(r.log.includes("close Player"), false, "the player, and its audio, stay");
+  await r.session.leave();
+  assert.equal(r.log.includes("close Player"), true);
+});
+
+test("mjolnir-hqdn.2: a path that was just built has not said where its tile is: the tile stays where it was, until the renderer reports or two seconds pass", async () => {
+  // On screen before: the new renderer says "not visible" until its observer has looked.
+  const a = await withAlice({ videoRetry: true, newPathStartsUnseen: true });
+  fail(a.r.videoPaths[0], 1);
+  assert.equal(a.sample(0).visible, true);
+  let s = a.sample(1_000);
+  assert.equal(a.retries(), 1);
+  assert.deepEqual([a.r.videoPaths[1].visible.peek(), s.visible], [false, true], "not called off screen for being new");
+  assert.equal(a.sample(1_500).visible, true);
+  // The renderer reports, and by the next sample the tile has gone off screen: it is believed,
+  // although that sample finds it "not visible" as a new one would be.
+  a.r.videoPaths[1].visible.set(true);
+  a.r.videoPaths[1].visible.set(false);
+  assert.equal(a.sample(2_000).visible, false, "once the renderer has reported, it is believed");
+  a.r.videoPaths[1].visible.set(true);
+  assert.equal(a.sample(2_100).visible, true);
+  await a.r.session.leave();
+
+  // The renderer never reports: believed after the two seconds, not for ever.
+  const b = await withAlice({ videoRetry: true, newPathStartsUnseen: true });
+  fail(b.r.videoPaths[0], 1);
+  b.sample(0);
+  b.sample(1_000);
+  assert.equal(b.sample(1_000 + VISIBLE_UNKNOWN_MS - 1).visible, true);
+  assert.equal(b.sample(1_000 + VISIBLE_UNKNOWN_MS).visible, false);
+  await b.r.session.leave();
+
+  // Off screen before: it stays off screen, and is said to be.
+  const c = await withAlice({ videoRetry: true, newPathStartsUnseen: true });
+  c.r.visible.set(false);
+  fail(c.r.videoPaths[0], 1);
+  c.sample(0);
+  s = c.sample(1_000);
+  assert.equal(c.retries(), 1);
+  assert.equal(s.visible, false);
+  c.r.videoPaths[1].visible.set(true);
+  assert.equal(c.sample(1_100).visible, true);
+  await c.r.session.leave();
 });

@@ -12,7 +12,7 @@ import * as Watch from "@moq/watch";
 import { DecryptBridge, EncryptBridge, followConnector } from "../bridge.ts";
 import { hangFactories, PlatformTrack, type HangTypes, type PeerSample } from "./ports.ts";
 import { InstancePolicy } from "../reader-policy.ts";
-import { VideoOnlyPlayer } from "./video-player.ts";
+import { CallPlayer, VideoOnlyPlayer } from "./video-player.ts";
 import type { Admission } from "../call/admission.ts";
 import { contextFor } from "../call/credential.ts";
 import { capabilities } from "../call/codec-policy.ts";
@@ -101,6 +101,8 @@ const LOG_TEXT: Record<LogCode, string> = {
 
 export class CallSession {
   readonly #core: Core<Origin.Producer, Track>;
+  /** A press of Reconnect also builds again every person's video that failed in this browser (mjolnir-hqdn.2). */
+  readonly #retryPeerVideo: () => void;
 
   constructor(p: SessionParams, ev: SessionEvents) {
     // Hosted, same-origin worklets/workers from the versioned directory this chunk was loaded from.
@@ -132,7 +134,7 @@ export class CallSession {
         DecryptBridge: DecryptBridge,
         InstancePolicy: InstancePolicy,
         connector: (input: Origin.Producer, pathFor: (e: string) => Path.Valid) => followConnector(input, pathFor),
-        Player: Watch.Player,
+        Player: CallPlayer,
         VideoPlayer: VideoOnlyPlayer,
         videoSource: (t) => (isVideo(t) ? t : undefined),
         audioSource: (t) => (isAudio(t) ? t : undefined),
@@ -163,6 +165,8 @@ export class CallSession {
         },
       },
     );
+
+    this.#retryPeerVideo = factories.retryPeerVideo;
 
     const ports: SessionPorts<Origin.Producer, Track> = {
       caps,
@@ -235,6 +239,7 @@ export class CallSession {
   }
   /** The Reconnect button: reconnect once joined, join again before that (mjolnir-hqdn). */
   retry() {
+    this.#retryPeerVideo();
     return this.#core.retry();
   }
   resume() {

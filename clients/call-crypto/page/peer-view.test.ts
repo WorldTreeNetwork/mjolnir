@@ -13,7 +13,10 @@ import {
   REASONS,
   RECONNECT_SHOWN_MS,
   REFUSED_CODES,
+  VIDEO_RETRY_AFTER_MS,
+  VIDEO_RETRY_FORGIVEN_MS,
   VIDEO_STALL_MS,
+  VideoRetry,
   note,
   noteLine,
   safeReason,
@@ -23,6 +26,7 @@ import {
   type TracksSample,
   type VideoSample,
 } from "./peer-view.ts";
+import { text } from "./copy.ts";
 
 // ---------- remote video (review 2026-12-27, finding 1) ----------
 /** A tile on screen, offered video, with `painted` as the media time of the picture last painted. */
@@ -607,4 +611,83 @@ test("tracks: one line per kind, the worst of its tracks; names the page will no
   for (const kind of ["probe_failed", "probe_timeout", "probe_refused", "manifest_refused", "track_failed", "track_refreshed"]) quiet.report(0, note({ kind, track: kind.startsWith("track") ? "video" : undefined, error: "Refused:start", action: "resubscribe" })!);
   quiet.sample(0, of([st("video", "reading")]));
   assert.deepEqual(codes(quiet, 0), [], "what is shown comes from the bridge's state; a report alone starts nothing");
+});
+
+// ---------- mjolnir-hqdn.2: a person's video that failed in this browser ----------
+
+test("video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries back", () => {
+  assert.deepEqual([...VIDEO_RETRY_AFTER_MS], [1_000, 5_000, 15_000]);
+  const v = new VideoRetry();
+  assert.equal(v.sample(0, false), false);
+  assert.equal(v.state, "none");
+  let at = 10_000;
+  for (const wait of VIDEO_RETRY_AFTER_MS) {
+    assert.equal(v.sample(at, true), false, "seen: not built in the same sample");
+    assert.equal(v.state, "trying");
+    assert.equal(v.sample(at + wait - 1, true), false);
+    assert.equal(v.sample(at + wait, true), true, `built ${wait} ms after it was seen`);
+    assert.equal(v.state, "none", "the path that held the failure is gone");
+    at += wait + 500;
+    assert.equal(v.sample(at - 250, false), false, "the new path, before it fails");
+  }
+  assert.equal(v.sample(at, true), false);
+  assert.equal(v.state, "given_up");
+  assert.equal(v.sample(at + 3_600_000, true), false, "never by itself");
+  assert.equal(v.state, "given_up");
+  // The person asks.
+  v.again(at + 3_600_001);
+  assert.equal(v.state, "trying");
+  assert.equal(v.sample(at + 3_600_001, true), true, "at the next sample");
+  // That was the first try of a new round: the next waits five seconds, the one after fifteen.
+  assert.equal(v.sample(at + 3_600_500, true), false);
+  assert.equal(v.state, "trying");
+  assert.equal(v.sample(at + 3_605_499, true), false);
+  assert.equal(v.sample(at + 3_605_500, true), true);
+  assert.equal(v.sample(at + 3_606_000, true), false);
+  assert.equal(v.sample(at + 3_621_000, true), true);
+  assert.equal(v.sample(at + 3_621_500, true), false);
+  assert.equal(v.state, "given_up");
+});
+
+test("video retry: a failure that goes by itself costs no try; a press with nothing held builds nothing; tries are forgotten after 30 s clear", () => {
+  const v = new VideoRetry();
+  // The pin cleared the failure itself (a new stream) before the wait was over.
+  assert.equal(v.sample(0, true), false);
+  assert.equal(v.sample(500, false), false);
+  assert.equal(v.state, "none");
+  assert.equal(v.sample(900, true), false);
+  assert.equal(v.sample(1_899, true), false, "the wait is counted from when this failure was seen, not the earlier one");
+  assert.equal(v.sample(1_900, true), true);
+  // One try used. Clear for less than the time: the next is the second (five seconds).
+  assert.equal(v.sample(2_000, false), false);
+  assert.equal(v.sample(2_000 + VIDEO_RETRY_FORGIVEN_MS - 1, false), false);
+  assert.equal(v.sample(40_000, true), false);
+  assert.equal(v.sample(44_999, true), false);
+  assert.equal(v.sample(45_000, true), true);
+  // Clear for the whole time: the next is the first again.
+  assert.equal(v.sample(45_500, false), false);
+  assert.equal(v.sample(45_500 + VIDEO_RETRY_FORGIVEN_MS, false), false);
+  assert.equal(v.sample(80_000, true), false);
+  assert.equal(v.sample(81_000, true), true);
+  // A press with nothing held.
+  v.again(82_000);
+  assert.equal(v.state, "none");
+  assert.equal(v.sample(82_000, false), false);
+});
+
+test("video (mjolnir-hqdn.2): the line for a failure says whether it is being tried again, was given up, or is not one this page can try", () => {
+  const v = new PeerVideo();
+  assert.equal(v.update(0, tile(undefined, { error: true, retry: "trying" })), "peer_video_retrying");
+  assert.equal(v.update(500, tile(undefined, { error: true, retry: "given_up" })), "peer_video_gave_up");
+  assert.equal(v.update(1_000, tile(undefined, { error: true, retry: "none" })), "peer_video_error");
+  assert.equal(v.update(1_500, tile(undefined, { error: true })), "peer_video_error");
+  // Off, and off screen, outrank it as before: nothing is said about a failure there.
+  assert.equal(v.update(2_000, tile(undefined, { error: true, retry: "trying", offered: false })), "peer_video_off");
+  assert.equal(v.update(2_500, tile(undefined, { retry: "trying", visible: false })), "peer_video_paused");
+  // With no error the retry state says nothing: the picture decides.
+  assert.equal(v.update(3_000, tile(1_000, { retry: "trying" })), "peer_video_still");
+  assert.equal(v.update(3_500, tile(2_000, { retry: "trying" })), "peer_video_playing");
+  assert.notEqual(text("peer_video_retrying"), text("peer_video_gave_up"));
+  assert.match(text("peer_video_gave_up"), /Reconnect/);
+  assert.doesNotMatch(text("peer_video_error"), /Reconnect/, "nothing is promised for a failure this page does not try");
 });

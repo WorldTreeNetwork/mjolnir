@@ -658,7 +658,8 @@ costs, and what the other choice would be. Each can be decided without the other
      picture), "Video playing." (only while new pictures are being painted on a tile you can see),
      "No new picture from this person for a few seconds.", "Video paused while this person's picture
      is not on screen.", "This person's video cannot be shown in this browser right now." That last
-     one, after a decoder failure, stays until you reload the page (`mjolnir-hqdn.2`).
+     one, after a decoder failure, stays until you reload the page (`mjolnir-hqdn.2`). *(Changed,
+     §13.2: the page now tries again by itself, and says so; two sentences are new.)*
    - *About another person's connection: what is arriving here,* per kind (audio, video, screen
      share, and the list of what they send): "Reconnecting this person's video…", "Waiting for this
      person's video to start.", "Waiting to retry this person's video.", "This person's video had a
@@ -1292,3 +1293,68 @@ screen ends the state also for a track that had delivered nothing yet; switched 
 Ten mutations of the rule, each alone, all caught, among them the rule the review rejected
 (`logs/prod-call/2026-12-27-queue/mutations/h6.json`). Not produced over the wire: the state needs
 a failed share and a switch at the right moment, and the review did not produce it there either.
+
+### 13.2 A viewer's decoder failure for one person (`mjolnir-hqdn.2`)
+
+The pinned video decoder keeps a failure for its source: the same broadcast instance, track and
+settings are not tried by it again. The page's player reads a mirror of the person's stream that
+outlives a connection, so neither the sender switching the camera off and on nor the viewer's
+Reconnect changed that source, and the line "This person's video cannot be shown in this browser
+right now." stayed until the page was reloaded. The review of the second repair asked for a retry
+that rebuilds just that person's failed video path and leaves audio and the call intact.
+
+**What is rebuilt.** Three objects: the rendition choice, the decoder and the canvas renderer
+(`page/video-player.ts` `VideoPath`). They are made on a broadcast and a clock they do not own,
+so they can be closed and made anew while the person's broadcast subscription, the shared clock
+and every audio object stay.
+
+- With the audio receive path (the usual case) the player is the pinned `Watch.Player`, wrapped
+  as `CallPlayer`. At the first retry the pinned player's own video path is taken off the canvas
+  and its visibility set to "never": its renderer then never reports visible, so its decoder is
+  not enabled and downloads nothing, and its failure stays with it, unused. A `VideoPath` is put
+  on the same canvas, on the pinned player's own `broadcast` and `sync`. Later retries close that
+  path and make another. Only public parts of the pin are used.
+- Without it (`VideoOnlyPlayer`, the page's own composition) the path is closed and made again.
+- Not mirrored for a path made this way: the pinned player's hold on a finished broadcast's tail
+  for video. A call's stream is live; the audio hold is unchanged.
+
+**When.** `page/peer-view.ts` `VideoRetry`, decided on the half-second samples only (a tab that
+takes no samples tries nothing):
+
+| | |
+|---|---|
+| Tries in a round | three: 1 s, then 5 s, then 15 s after the sample that saw the failure |
+| After the third | nothing more by itself |
+| A press of Reconnect | a new round, and a failure held now is tried at once as its first try |
+| Forgotten | 30 s with no failure held: a later failure has all three again |
+| Not tried | a source with no rendition this browser can play. It says so itself when the catalog changes, and another decoder would be told the same |
+
+The press is hooked in the page adapter (`page/call-session.ts` `retry()`), not in the session:
+`call/session.ts` is unchanged. Reconnect still reconnects the transport, as it did.
+
+**What is said (PROPOSED wording).**
+
+| State | Line |
+|---|---|
+| A failure is held and a try is ahead | "This person's video stopped in this browser. Trying again…" |
+| The tries are used up | "This person's video cannot be shown in this browser right now. Press Reconnect to try again." |
+| A failure the page does not try | "This person's video cannot be shown in this browser right now." (unchanged) |
+
+A path that was just built has a renderer that reports "not visible" until its observer has
+looked. So that a rebuilt video is not called "paused while … not on screen" for being new, the
+tile is taken to be where the path before it last saw it, until the new renderer reports or two
+seconds pass (`page/ports.ts`). Found in the first browser run, which said exactly that for one
+sample.
+
+**For the owner.** Three numbers and two sentences: the number of tries (3), the waits (1, 5,
+15 s), the time after which they are forgotten (30 s), and the two lines above.
+
+**Tests.** `page/peer-view.test.ts` (the policy, and which line a failure gets),
+`page/ports.test.ts` (seven tests: the waits and the giving up, the press, the forgetting, what
+is not tried, that the closed path is no longer watched and the new one is, a rebuild that throws,
+the tile of a new path), and `page/video-player.pinned.test.ts`, which runs on the real pinned
+`@moq/watch`: a decoder error is held by the pin and no further decoder is made (the control);
+`retryVideo()` makes one on the same broadcast and the same clock as the audio; the pinned video
+path is not enabled afterwards under any visibility policy; no audio object is made, closed or
+made again. Mutations: 32 of the policy and its wiring, 10 of the player, all caught.
+In a browser: `browser/prod-call/decoder-retry.mjs`; the record has the runs.

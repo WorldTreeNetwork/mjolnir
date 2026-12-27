@@ -112,6 +112,10 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   peer_video_paused: "Video paused while this person's picture is not on screen.",
   // The renderer, the decoder or the source it reads reports a failure.
   peer_video_error: "This person's video cannot be shown in this browser right now.",
+  // The decoder failed and this page is about to build that person's video again (mjolnir-hqdn.2).
+  peer_video_retrying: "This person's video stopped in this browser. Trying again…",
+  // It failed again after the tries. Reconnect builds it once more; the sound is not affected.
+  peer_video_gave_up: "This person's video cannot be shown in this browser right now. Press Reconnect to try again.",
   // A remote person's tracks, from the reader's state for each. %s is the kind of track (KIND_TEXT).
   peer_track_reconnecting: "Reconnecting this person's %s…",
   // A subscription is open and has not started; earlier ones timed out. Nothing is scheduled.

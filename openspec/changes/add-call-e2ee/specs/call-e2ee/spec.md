@@ -206,6 +206,26 @@ Status: PROPOSED 2026-12-27 (`proposal-2026-12-27-firefox-video-and-states.md` ย
 - THEN the screen share's choice is off, its line says why, and nothing of the screen is held
 - AND the next press requests a share again
 
+### Requirement: A person's video that this browser failed to decode is tried again without a reload
+Status: PROPOSED 2026-12-27 (`proposal-2026-12-27-firefox-video-and-states.md` ยง13.2; `mjolnir-hqdn.2`; implemented in `clients/call-crypto` source, not reviewed, not deployed). The number of tries, the waits and the two sentences are the owner's to decide.
+
+When the video decoder for one remote person fails in the viewer's browser, the page SHALL build that person's video path again by itself: a bounded number of times, each after a wait, and once more for each press of Reconnect. It SHALL NOT rebuild, interrupt or reconnect anything else for that: the person's audio, the other people, the connection to the relay and the viewer's own devices stay as they are. While a try is ahead the page SHALL say that the video stopped and is being tried again. When the tries are used up it SHALL say that the video cannot be shown and that Reconnect tries again, and SHALL try nothing further by itself. A failure the page does not try again (no rendition this browser can play) SHALL NOT be said to be retried, and SHALL NOT name Reconnect. "Video playing." SHALL return only with newly painted pictures.
+
+#### Scenario: One decoder failure (PROPOSED 2026-12-27)
+- GIVEN a viewer who sees and hears another person
+- WHEN the viewer's video decoder for that person reports an error once
+- THEN the page says that person's video stopped and is being tried again
+- AND with nothing pressed, pictures of that person are painted again and the page says "Video playing."
+- AND throughout, that person's audio is decoded by the same decoder without a gap of a second, and the connection is the same connection
+
+#### Scenario: The decoder fails every time (PROPOSED 2026-12-27)
+- GIVEN a viewer whose video decoder for one person fails again each time it is made
+- WHEN three tries in a row have failed
+- THEN the page makes no further decoder by itself and says the video cannot be shown and that Reconnect tries again
+- AND that person's audio goes on
+- AND when the viewer presses Reconnect, one more is made
+
+
 ### Requirement: Producing generation belongs to its process instance
 Each new publishing process instance SHALL mint its producing generation with produce(). A live reconnect MAY retain the generation only with its original nonce/claim state intact. A client SHALL NOT restore or reset producing counters under an existing generation. Guest snapshot support is outside this capability.
 

@@ -45,8 +45,8 @@
         "call/pacing.test.ts": 67,
         "call/pacing.random.test.ts": 8,
         "call/pacing.mutants.test.mjs": 73,
-        "page/ports.test.ts": 25,
-        "page/peer-view.test.ts": 24,
+        "page/ports.test.ts": 32,
+        "page/peer-view.test.ts": 27,
         "page/copy.test.ts": 15,
         "page/encoder-gate.test.ts": 6
       }
@@ -87,8 +87,8 @@
         "call/encode-probe.test.ts": 36,
         "call/pacing.test.ts": 67,
         "call/pacing.random.test.ts": 8,
-        "page/ports.test.ts": 25,
-        "page/peer-view.test.ts": 24,
+        "page/ports.test.ts": 32,
+        "page/peer-view.test.ts": 27,
         "page/copy.test.ts": 15,
         "page/encoder-gate.test.ts": 6
       }
@@ -135,7 +135,7 @@
       "needs": "MOQ_ROOT and BUN 1.4.4",
       "count": "bun-text",
       "files": {
-        "page/video-player.pinned.test.ts": 5
+        "page/video-player.pinned.test.ts": 7
       }
     },
     "artifact-stage": {

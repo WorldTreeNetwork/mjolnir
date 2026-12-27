@@ -1,0 +1,81 @@
+## h2.json
+CAUGHT [page/peer-view.ts] retry: a failure is built again in the sample that sees it: 6 failing
+      ✖ video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries bac
+      ✖ video retry: a failure that goes by itself costs no try; a press with nothing held builds nothing; tries are forgotten after 30 s clear
+CAUGHT [page/peer-view.ts] retry: the tries never run out: 3 failing
+      ✖ video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries bac
+      ✖ mjolnir-hqdn.2: a decoder failure is tried again by building the video path anew after 1 s, then 5 s, then 15 s, and then no more
+CAUGHT [page/peer-view.ts] retry: a try is not counted: 5 failing
+      ✖ video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries bac
+      ✖ video retry: a failure that goes by itself costs no try; a press with nothing held builds nothing; tries are forgotten after 30 s clear
+CAUGHT [page/peer-view.ts] retry: tries are never forgotten: 2 failing
+      ✖ video retry: a failure that goes by itself costs no try; a press with nothing held builds nothing; tries are forgotten after 30 s clear
+      ✖ mjolnir-hqdn.2: thirty seconds without a failure, and a later one has all three tries again
+CAUGHT [page/peer-view.ts] retry: tries are forgotten at the first clear sample: 4 failing
+      ✖ video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries bac
+      ✖ video retry: a failure that goes by itself costs no try; a press with nothing held builds nothing; tries are forgotten after 30 s clear
+CAUGHT [page/peer-view.ts] retry: the clear time starts again at every clear sample: 2 failing
+      ✖ video retry: a failure that goes by itself costs no try; a press with nothing held builds nothing; tries are forgotten after 30 s clear
+      ✖ mjolnir-hqdn.2: thirty seconds without a failure, and a later one has all three tries again
+CAUGHT [page/peer-view.ts] retry: a failure in between does not end the clear time: 2 failing
+      ✖ video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries bac
+      ✖ video retry: a failure that goes by itself costs no try; a press with nothing held builds nothing; tries are forgotten after 30 s clear
+CAUGHT [page/peer-view.ts] retry: after a try the failure is still taken as held: 6 failing
+      ✖ video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries bac
+      ✖ video retry: a failure that goes by itself costs no try; a press with nothing held builds nothing; tries are forgotten after 30 s clear
+CAUGHT [page/peer-view.ts] retry: the wait is counted from every sample: 8 failing
+      ✖ video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries bac
+      ✖ video retry: a failure that goes by itself costs no try; a press with nothing held builds nothing; tries are forgotten after 30 s clear
+CAUGHT [page/peer-view.ts] retry: a failure that went leaves its wait behind: 1 failing
+      ✖ video retry: a failure that goes by itself costs no try; a press with nothing held builds nothing; tries are forgotten after 30 s clear
+CAUGHT [page/peer-view.ts] retry: a press does not give the tries back: 2 failing
+      ✖ video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries bac
+      ✖ mjolnir-hqdn.2: a press of Reconnect builds a given-up video once more, and does nothing for a video that holds no failure
+CAUGHT [page/peer-view.ts] retry: a press does not try a failure that is held: 2 failing
+      ✖ video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries bac
+      ✖ mjolnir-hqdn.2: a press of Reconnect builds a given-up video once more, and does nothing for a video that holds no failure
+CAUGHT [page/peer-view.ts] retry: given up reads as trying: 3 failing
+      ✖ video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries bac
+      ✖ mjolnir-hqdn.2: a decoder failure is tried again by building the video path anew after 1 s, then 5 s, then 15 s, and then no more
+CAUGHT [page/peer-view.ts] retry: trying reads as given up: 4 failing
+      ✖ video retry: a held failure is built again after 1 s, 5 s and 15 s from the sample that saw it, then given up; a press gives the tries bac
+      ✖ mjolnir-hqdn.2: a decoder failure is tried again by building the video path anew after 1 s, then 5 s, then 15 s, and then no more
+CAUGHT [page/peer-view.ts] line: trying reads as the plain failure: 1 failing
+      ✖ video
+CAUGHT [page/peer-view.ts] line: given up reads as the plain failure: 1 failing
+      ✖ video
+CAUGHT [page/peer-view.ts] line: a retry state is said of a tile that is off screen: 1 failing
+      ✖ video
+CAUGHT [page/copy.ts] line: the plain failure promises Reconnect: 1 failing
+      ✖ video
+CAUGHT [page/ports.ts] ports: a source with nothing playable is built again too: 1 failing
+      ✖ mjolnir-hqdn.2: only the decoder's own failure is tried again; a source with nothing this browser can play is not, and a player that canno
+CAUGHT [page/ports.ts] ports: the closed path stays watched: 2 failing
+      ✖ mjolnir-hqdn.2: a decoder failure is tried again by building the video path anew after 1 s, then 5 s, then 15 s, and then no more
+      ✖ mjolnir-hqdn.2: a failure of the new path is sampled when it happens; the closed path's signals reach nobody
+CAUGHT [page/ports.ts] ports: the new path is not watched: 3 failing
+      ✖ mjolnir-hqdn.2: a decoder failure is tried again by building the video path anew after 1 s, then 5 s, then 15 s, and then no more
+      ✖ mjolnir-hqdn.2: a failure of the new path is sampled when it happens; the closed path's signals reach nobody
+CAUGHT [page/ports.ts] ports: the failure count starts again with the new path: 1 failing
+      ✖ mjolnir-hqdn.2: a decoder failure is tried again by building the video path anew after 1 s, then 5 s, then 15 s, and then no more
+CAUGHT [page/ports.ts] ports: the frame count starts again with the new path: 1 failing
+      ✖ mjolnir-hqdn.2: a decoder failure is tried again by building the video path anew after 1 s, then 5 s, then 15 s, and then no more
+CAUGHT [page/ports.ts] ports: a rebuild that threw is tried again: 1 failing
+      ✖ mjolnir-hqdn.2: building the path again throws: the tile reads as not drawing, nothing is promised, and it is not tried again
+CAUGHT [page/ports.ts] ports: a rebuild that threw reads as a tile that draws: 1 failing
+      ✖ mjolnir-hqdn.2: building the path again throws: the tile reads as not drawing, nothing is promised, and it is not tried again
+CAUGHT [page/ports.ts] ports: a press of Reconnect reaches no reader: 1 failing
+      ✖ mjolnir-hqdn.2: a press of Reconnect builds a given-up video once more, and does nothing for a video that holds no failure
+CAUGHT [page/ports.ts] ports: a press waits for the next timer sample: 1 failing
+      ✖ mjolnir-hqdn.2: a press of Reconnect builds a given-up video once more, and does nothing for a video that holds no failure
+CAUGHT [page/ports.ts] ports: a new tile is believed at once: 1 failing
+      ✖ mjolnir-hqdn.2: a path that was just built has not said where its tile is: the tile stays where it was, until the renderer reports or two 
+CAUGHT [page/ports.ts] ports: a new tile is not believed until it is on screen: 1 failing
+      ✖ mjolnir-hqdn.2: a path that was just built has not said where its tile is: the tile stays where it was, until the renderer reports or two 
+CAUGHT [page/ports.ts] ports: the renderer's own report does not end the doubt: 1 failing
+      ✖ mjolnir-hqdn.2: a path that was just built has not said where its tile is: the tile stays where it was, until the renderer reports or two 
+CAUGHT [page/ports.ts] ports: a new tile is on screen whatever the old one was: 1 failing
+      ✖ mjolnir-hqdn.2: a path that was just built has not said where its tile is: the tile stays where it was, until the renderer reports or two 
+CAUGHT [page/ports.ts] ports: the path is built again after the sample was read from the old one: 2 failing
+      ✖ mjolnir-hqdn.2: a decoder failure is tried again by building the video path anew after 1 s, then 5 s, then 15 s, and then no more
+      ✖ mjolnir-hqdn.2: building the path again throws: the tile reads as not drawing, nothing is promised, and it is not tried again

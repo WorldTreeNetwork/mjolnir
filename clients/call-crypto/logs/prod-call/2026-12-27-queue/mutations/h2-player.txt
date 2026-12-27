@@ -1,0 +1,22 @@
+## h2-player.json: page/video-player.ts against scripts/test-watch-pinned.sh
+CAUGHT [page/video-player.ts] player with audio: the pinned video path keeps its place when another is made: 1 failing
+      (fail) mjolnir-hqdn.2: the player with audio: retryVideo takes the pinned video path off and makes a new one on the pinned broadcast and clo
+CAUGHT [page/video-player.ts] player with audio: only the canvas is taken away (a policy of "always" keeps the pinned path downloading): 1 failing
+      (fail) mjolnir-hqdn.2: the player with audio: retryVideo takes the pinned video path off and makes a new one on the pinned broadcast and clo
+CAUGHT [page/video-player.ts] player with audio: a path made before is not closed when the next is made: 1 failing
+      (fail) mjolnir-hqdn.2: the player with audio: retryVideo takes the pinned video path off and makes a new one on the pinned broadcast and clo
+CAUGHT [page/video-player.ts] player with audio: the new path runs on a clock of its own: 1 failing
+      (fail) mjolnir-hqdn.2: the player with audio: retryVideo takes the pinned video path off and makes a new one on the pinned broadcast and clo
+CAUGHT [page/video-player.ts] player with audio: the path made here is left open when the player closes: 1 failing
+      (fail) mjolnir-hqdn.2: the player with audio: retryVideo takes the pinned video path off and makes a new one on the pinned broadcast and clo
+CAUGHT [page/video-player.ts] video only: the old path is left open when the next is made: 1 failing
+      (fail) mjolnir-hqdn.2: video-only player: a decoder failure is kept by the pin; retryVideo makes a new path on the same broadcast and clock,
+CAUGHT [page/video-player.ts] video only: the new path runs on a clock of its own: 1 failing
+      (fail) mjolnir-hqdn.2: video-only player: a decoder failure is kept by the pin; retryVideo makes a new path on the same broadcast and clock,
+CAUGHT [page/video-player.ts] video only: retryVideo does nothing: 1 failing
+      (fail) mjolnir-hqdn.2: video-only player: a decoder failure is kept by the pin; retryVideo makes a new path on the same broadcast and clock,
+CAUGHT [page/video-player.ts] video only: the path in use is left open when the player closes: 1 failing
+      (fail) mjolnir-hqdn.2: video-only player: a decoder failure is kept by the pin; retryVideo makes a new path on the same broadcast and clock,
+CAUGHT [page/video-player.ts] a closed path still reads as enabled: 2 failing
+      (fail) mjolnir-hqdn.2: video-only player: a decoder failure is kept by the pin; retryVideo makes a new path on the same broadcast and clock,
+      (fail) mjolnir-hqdn.2: the player with audio: retryVideo takes the pinned video path off and makes a new one on the pinned broadcast and clo

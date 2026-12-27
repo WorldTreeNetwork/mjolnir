@@ -18,7 +18,7 @@ import { Origin, Path, Time } from "@moq/net";
 const WATCH_SRC = path.join(process.env.MOQ_ROOT ?? "", "js", "watch", "src");
 mock.module(path.join(WATCH_SRC, "audio", "render-worklet.ts") + "?worklet", () => ({ default: async () => "blob:fake-render" }));
 
-const { VideoOnlyPlayer } = await import("./video-player.ts");
+const { CallPlayer, VideoOnlyPlayer } = await import("./video-player.ts");
 const { Player } = await import("@moq/watch");
 
 type Counts = Record<"AudioContext" | "AudioWorkletNode" | "AudioDecoder" | "AudioEncoder" | "addModule", number>;
@@ -184,3 +184,140 @@ for (const missing of [undefined, "AudioEncoder", "AudioDecoder", "AudioWorkletN
     }
   });
 }
+
+// ---------- mjolnir-hqdn.2: a video path that failed is built again, and nothing else is ----------
+// The pinned decoder keeps a failure for its source. Each case first shows that (the control: with
+// the failure held, the pin constructs no further VideoDecoder), then that retryVideo() makes a
+// new path on the same broadcast and clock which selects the rendition and constructs a decoder.
+
+/** A VideoDecoder that can be told to report an error, as the browser's does. */
+function failingDecoders() {
+  const made: { error(e: unknown): void; closed: boolean }[] = [];
+  install("VideoDecoder", Object.assign(class {
+    state = "unconfigured";
+    decodeQueueSize = 0;
+    #rec: { error(e: unknown): void; closed: boolean };
+    constructor(init: { error(e: unknown): void }) {
+      this.#rec = { error: (e) => init.error(e), closed: false };
+      made.push(this.#rec);
+    }
+    configure() {
+      this.state = "configured";
+    }
+    decode() {}
+    flush() {
+      return Promise.resolve();
+    }
+    reset() {}
+    close() {
+      this.state = "closed";
+      this.#rec.closed = true;
+    }
+  }, { isConfigSupported: async (config: unknown) => ({ supported: true, config }) }));
+  return made;
+}
+const quiet = async () => {
+  for (let i = 0; i < 30; i++) await new Promise((res) => setTimeout(res, 2));
+};
+
+test("mjolnir-hqdn.2: video-only player: a decoder failure is kept by the pin; retryVideo makes a new path on the same broadcast and clock, and no audio object", async () => {
+  spies(undefined);
+  const made = failingDecoders();
+  const r = remote();
+  const player = new VideoOnlyPlayer({ origin: r.owner, name: r.name, video: { canvas: undefined, backend: "2d", visible: "always" } });
+  try {
+    await settle(() => made.length === 1, "the first decoder");
+    const first = { video: player.video, renderer: player.renderer, broadcast: player.broadcast, sync: player.sync };
+    made[0]!.error(new Error("injected"));
+    await settle(() => player.video.out.error.peek() !== undefined, "the failure is held");
+    await quiet();
+    // Control: the pin does not try this source again by itself.
+    expect(made.length).toBe(1);
+    expect(player.video.out.error.peek()).toBeDefined();
+
+    player.retryVideo();
+    expect(player.video).not.toBe(first.video);
+    expect(player.renderer).not.toBe(first.renderer);
+    expect(player.broadcast).toBe(first.broadcast);
+    expect(player.sync).toBe(first.sync);
+    expect(player.video.sync).toBe(first.sync);
+    expect(player.video.out.error.peek()).toBeUndefined();
+    await settle(() => made.length === 2, "a decoder for the new path");
+    expect(player.video.source.out.track.peek()).toBe("camera");
+    expect(player.video.in.enabled.peek()).toBe(true);
+    // The old path is closed: it downloads nothing and decodes nothing.
+    expect(first.video.in.enabled.peek()).toBe(false);
+    expect(made[0]!.closed).toBe(true);
+    await quiet();
+    expect(made.length).toBe(2);
+    expect(counts).toEqual({ AudioContext: 0, AudioWorkletNode: 0, AudioDecoder: 0, AudioEncoder: 0, addModule: 0 });
+
+    // A second failure, a second retry: the same again, and the path before it is closed.
+    made[1]!.error(new Error("injected again"));
+    await settle(() => player.video.out.error.peek() !== undefined, "the second failure is held");
+    const second = player.video;
+    player.retryVideo();
+    await settle(() => made.length === 3, "a decoder for the third path");
+    expect(second.in.enabled.peek()).toBe(false);
+    expect(made[1]!.closed).toBe(true);
+    expect(player.video.out.error.peek()).toBeUndefined();
+  } finally {
+    player.close();
+    r.close();
+  }
+  expect(made.every((m) => m.closed)).toBe(true);
+});
+
+test("mjolnir-hqdn.2: the player with audio: retryVideo takes the pinned video path off and makes a new one on the pinned broadcast and clock; the audio objects are the same ones", async () => {
+  spies(undefined);
+  const made = failingDecoders();
+  const r = remote();
+  const player = new CallPlayer({ origin: r.owner, name: r.name, video: { canvas: undefined, backend: "2d", visible: "always" }, audio: { muted: true, volume: 1 } });
+  try {
+    await settle(() => made.length === 1 && (counts.AudioContext > 0 || counts.addModule > 0), "the first decoder, and audio warmed up");
+    const first = { video: player.video, renderer: player.renderer, broadcast: player.broadcast, sync: player.sync, audio: player.audio };
+    expect(first.video.in.enabled.peek()).toBe(true);
+    made[0]!.error(new Error("injected"));
+    await settle(() => player.video.out.error.peek() !== undefined, "the failure is held");
+    await quiet();
+    expect(made.length).toBe(1); // control: the pin does not try again by itself
+    const audioBefore = { ...counts };
+
+    player.retryVideo();
+    expect(player.video).not.toBe(first.video);
+    expect(player.renderer).not.toBe(first.renderer);
+    expect(player.broadcast).toBe(first.broadcast);
+    expect(player.sync).toBe(first.sync);
+    // The new decoder runs on the clock the audio runs on.
+    expect(player.video.sync).toBe(first.sync);
+    expect(player.audio.sync).toBe(first.sync);
+    expect(player.audio).toBe(first.audio);
+    expect(player.video.out.error.peek()).toBeUndefined();
+    await settle(() => made.length === 2, "a decoder for the new path");
+    expect(player.video.source.out.track.peek()).toBe("camera");
+    expect(player.video.in.enabled.peek()).toBe(true);
+    // The pinned player's own path is off for good, whatever its visibility policy was.
+    await settle(() => first.video.in.enabled.peek() === false, "the pinned video path is not enabled");
+    expect(first.renderer.out.visible.peek()).toBe(false);
+    await quiet();
+    expect(made.length).toBe(2);
+    // Nothing audio was made, closed or made again by the retry.
+    expect(counts).toEqual(audioBefore);
+
+    // Again: the path made here is closed and replaced; the pinned one stays off.
+    made[1]!.error(new Error("injected again"));
+    await settle(() => player.video.out.error.peek() !== undefined, "the second failure is held");
+    const second = player.video;
+    player.retryVideo();
+    await settle(() => made.length === 3, "a decoder for the third path");
+    expect(second.in.enabled.peek()).toBe(false);
+    expect(made[1]!.closed).toBe(true);
+    expect(first.video.in.enabled.peek()).toBe(false);
+    expect(player.audio).toBe(first.audio);
+    expect(counts).toEqual(audioBefore);
+  } finally {
+    player.close();
+    r.close();
+  }
+  expect(made.every((m) => m.closed)).toBe(true);
+});

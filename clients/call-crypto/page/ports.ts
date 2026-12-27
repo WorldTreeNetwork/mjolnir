@@ -20,6 +20,7 @@
 // are not yet compiled against the pinned Hang declarations; strict page typing is a separate item.
 import { CALL_VIDEO_CODEC } from "../call/codec-policy.ts";
 import type { Attempt, CaptureTrack, Publisher, Reader, ReaderFacts, Rendition, SessionPorts } from "../call/session.ts";
+import { VideoRetry, type VideoRetryState } from "./peer-view.ts";
 
 /**
  * Pinned bridge report fields this file reads or passes on (bridge.ts `BridgeEvent`). Only `kind`
@@ -78,6 +79,12 @@ export interface PlayerLike extends Disposable {
   /** Absent on the video-only player used for the person's own stream. */
   audio?: { out: { stats: Getter<{ bytesReceived?: number } | undefined> } };
   broadcast?: { out?: { catalog?: Getter<{ video?: { renditions?: Record<string, { codec?: string; enabled?: boolean }> } } | undefined> } };
+  /**
+   * Close this person's video path and make another, leaving the broadcast, the clock and the audio
+   * as they are (./video-player.ts). `video` and `renderer` are then other objects. Absent on a
+   * player that cannot.
+   */
+  retryVideo?(): void;
 }
 
 export interface ReaderStatus {
@@ -118,6 +125,8 @@ export interface PeerSample {
   decodeFailures: number;
   /** The track name of the rendition the player selected, when known. */
   rendition: string | undefined;
+  /** What the page is doing about a failure the decoder holds (peer-view.ts `VideoRetry`). */
+  videoRetry: VideoRetryState;
   /** `DecryptBridge.tracks`; undefined where the bridge has none to read. */
   tracks: readonly TrackStateLike[] | undefined;
   /** `DecryptBridge.manifestRetryAt` is set. */
@@ -256,6 +265,8 @@ export interface HangDeps<T extends HangTypes> {
   gate?: { begin(): { verdict(): Promise<"supported" | "unsupported" | "encoder_error" | "inconclusive">; end(): void } };
   setInterval(fn: () => void, ms: number): unknown;
   clearInterval(h: unknown): void;
+  /** The clock the video retries are counted on; `Date.now` when absent. */
+  now?(): number;
 }
 
 export interface FactoryEvents<C = unknown> {
@@ -266,7 +277,13 @@ export interface FactoryEvents<C = unknown> {
   readerReport?(label: string, e: BridgeReport): void;
 }
 
-type Factories<T extends HangTypes> = Pick<SessionPorts<T["input"], MediaTrack<T["source"]>>, "reader" | "publisher" | "video" | "audio" | "classify">;
+type Factories<T extends HangTypes> = Pick<SessionPorts<T["input"], MediaTrack<T["source"]>>, "reader" | "publisher" | "video" | "audio" | "classify"> & {
+  /**
+   * The person pressed Reconnect: every remote person's video that failed in this browser and was
+   * given up on is built again (mjolnir-hqdn.2). Nothing for a video that holds no failure.
+   */
+  retryPeerVideo(): void;
+};
 
 /** Subscribe to a Signal through the attempt's fence. */
 const watch = <T>(at: Attempt, s: Getter<T>, fn: (v: T) => void) => s.subscribe(at.fence(fn));
@@ -281,6 +298,8 @@ const kinded = <S>(s: S | undefined): S => {
   if (s === undefined) throw new Error("track_kind");
   return s;
 };
+/** How long a video path that was just built may go without having said where its tile is. */
+export const VISIBLE_UNKNOWN_MS = 2_000;
 /** A resolved config's identity: codec, size and frame rate. Bitrate (grants) is never an input. */
 const configKey = (c: { codec: string; width?: number; height?: number; framerate?: number } | undefined) =>
   c ? `${c.codec}/${c.width ?? 0}x${c.height ?? 0}@${c.framerate ?? 0}` : undefined;
@@ -290,6 +309,9 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
   let broadcast: T["broadcast"] | undefined;
   const remotes = new Map<string, PeerSample>();
   const reportPeers = () => ev.peers([...remotes.values()].map((x) => ({ ...x })));
+  /** One per remote reader that has a player: what a press of Reconnect does for its video. */
+  const again = new Set<() => void>();
+  const now = () => d.now?.() ?? Date.now();
 
   const reader = async (label: string, input: () => T["input"] | undefined, opts: { audio: boolean; ownEpoch?: string }, at: Attempt): Promise<Reader> => {
     const cred = d.credential(label);
@@ -353,15 +375,71 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       ? new d.Player({ origin: d.origins.mirror, name: mirrorPath, video, audio: { muted: false, volume: 1 } })
       : new d.VideoPlayer({ origin: d.origins.mirror, name: mirrorPath, video });
     at.own(() => player.close());
-    const r: PeerSample = { label, frames: 0, codec: undefined, video: undefined, audio: undefined, painted: undefined, visible: false, renderError: false, decodeError: false, decodeFailures: 0, rendition: undefined, tracks: undefined, manifestWaiting: false };
+    const r: PeerSample = { label, frames: 0, codec: undefined, video: undefined, audio: undefined, painted: undefined, visible: false, renderError: false, decodeError: false, decodeFailures: 0, rendition: undefined, videoRetry: "none", tracks: undefined, manifestWaiting: false };
+    // A failure the decoder holds is tried again by building the video path anew, a bounded number
+    // of times and once more per press of Reconnect (mjolnir-hqdn.2). Decided on samples only.
+    const retry = new VideoRetry();
+    /** Failures and frames counted by video paths that were closed: what the page sees never goes down. */
+    let failuresBefore = 0;
+    let framesBefore = 0;
+    /** Building the path again threw: there is no video path, and no further try. */
+    let unbuilt = false;
+    /**
+     * A renderer that was just made reports the tile off screen until its observer has looked.
+     * Until it has reported, and for no longer than this, the tile is where the path before it
+     * last saw it: a rebuilt video is not called "not on screen" for being new.
+     */
+    let visibleUnknownUntil: number | undefined;
+    let visibleBefore = false;
+    let unbind: (() => void) | undefined;
+    at.own(() => unbind?.());
     remotes.set(label, r);
     at.own(() => {
       if (remotes.get(label) === r) remotes.delete(label);
     });
     at.fence(() => ev.remoteCanvas(label, canvas))();
     at.own(() => ev.remoteCanvas(label, undefined));
+    // A picture taken off the tile, and a failure of the renderer, the decoder or its source, are
+    // sampled when they happen: "Video playing." must not outlast the picture by half a second.
+    // They are watched on the video path in use, so again after each retry.
+    const bind = () => {
+      const offs = [
+        watch(at, player.renderer.out.timestamp, (t) => t === undefined && r.painted !== undefined && sampleSoon?.()),
+        watch(at, player.renderer.out.error, () => sampleSoon?.()),
+        // The renderer's own report of where the tile is ends the doubt about a new path.
+        watch(at, player.renderer.out.visible, () => void (visibleUnknownUntil = undefined)),
+      ];
+      if (player.video.out.error) offs.push(watch(at, player.video.out.error, () => sampleSoon?.()));
+      const sourceError = player.video.source?.out?.error;
+      if (sourceError) offs.push(watch(at, sourceError, () => sampleSoon?.()));
+      unbind = () => {
+        for (const off of offs) off();
+      };
+    };
+    const framesNow = () => framesBefore + (player.video.out.stats.peek()?.frameCount ?? 0);
+    const failuresNow = () => {
+      const n = player.video.out.stats.peek()?.errors;
+      return failuresBefore + (typeof n === "number" && Number.isFinite(n) ? n : 0);
+    };
     const sample = at.fence(() => {
-      r.frames = player.video.out.stats.peek()?.frameCount ?? 0;
+      // Only the decoder's own failure is tried again. A source with no rendition this browser can
+      // play says so itself whenever the catalog changes; another decoder would be told the same.
+      // First in the sample: everything below is then read from the path in use.
+      if (player.retryVideo && !unbuilt && retry.sample(now(), player.video.out.error?.peek() !== undefined)) {
+        failuresBefore = failuresNow();
+        framesBefore = framesNow();
+        unbind?.();
+        unbind = undefined;
+        try {
+          player.retryVideo();
+          bind();
+          visibleUnknownUntil = now() + VISIBLE_UNKNOWN_MS;
+        } catch {
+          unbuilt = true;
+        }
+      }
+      r.videoRetry = retry.state;
+      r.frames = framesNow();
       const catalog = player.broadcast?.out?.catalog?.peek();
       const renditions = Object.values(catalog?.video?.renditions ?? {});
       r.codec = renditions[0]?.codec;
@@ -370,11 +448,13 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
       // Pictures, as opposed to input: what the renderer painted, and whether it is painting at all.
       const painted = player.renderer.out.timestamp.peek()?.asMicros();
       r.painted = typeof painted === "number" && Number.isFinite(painted) ? painted : undefined;
-      r.visible = player.renderer.out.visible.peek() === true;
-      r.renderError = player.renderer.out.error.peek() !== undefined;
+      const visible = player.renderer.out.visible.peek() === true;
+      if (visible || (visibleUnknownUntil !== undefined && now() >= visibleUnknownUntil)) visibleUnknownUntil = undefined;
+      r.visible = visibleUnknownUntil === undefined ? visible : visibleBefore;
+      visibleBefore = r.visible;
+      r.renderError = unbuilt || player.renderer.out.error.peek() !== undefined;
       r.decodeError = player.video.out.error?.peek() !== undefined || player.video.source?.out?.error?.peek() !== undefined;
-      const failures = player.video.out.stats.peek()?.errors;
-      r.decodeFailures = typeof failures === "number" && Number.isFinite(failures) ? failures : 0;
+      r.decodeFailures = failuresNow();
       r.rendition = player.video.source?.out?.track?.peek();
       // The bridge's own state for each track (mjolnir-rurh.9.2.7): read on a timer, because a
       // wait that ends with nothing to report changes it silently, and after each report.
@@ -393,13 +473,13 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
     };
     const tick = d.setInterval(sample, 500);
     at.own(() => d.clearInterval(tick));
-    // A picture taken off the tile, and a failure of the renderer, the decoder or its source, are
-    // sampled when they happen: "Video playing." must not outlast the picture by half a second.
-    at.own(watch(at, player.renderer.out.timestamp, (t) => t === undefined && r.painted !== undefined && sampleSoon?.()));
-    at.own(watch(at, player.renderer.out.error, () => sampleSoon?.()));
-    if (player.video.out.error) at.own(watch(at, player.video.out.error, () => sampleSoon?.()));
-    const sourceError = player.video.source?.out?.error;
-    if (sourceError) at.own(watch(at, sourceError, () => sampleSoon?.()));
+    bind();
+    const pressed = () => {
+      retry.again(now());
+      sampleSoon?.();
+    };
+    again.add(pressed);
+    at.own(() => void again.delete(pressed));
     return handle;
   };
 
@@ -476,6 +556,9 @@ export function hangFactories<T extends HangTypes>(d: HangDeps<T>, ev: FactoryEv
   return {
     reader,
     publisher,
+    retryPeerVideo: () => {
+      for (const pressed of [...again]) pressed();
+    },
     // Every video publisher — camera, screen share, any future rendition — is H.264 (USER decision).
     video: (kind, track, at) => {
       // Before Hang's encoder exists, so every question it asks falls inside this attempt; ended
