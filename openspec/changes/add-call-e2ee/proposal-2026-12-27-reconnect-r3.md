@@ -604,3 +604,59 @@ What a caller can observe of this, and S3 and S6 may rely on:
 - **S4** (the attempt-shaped dial in the adapter) must keep it: an attempt that is discarded or times out aborts the signal of every connector call made on it and settles them; the adapter-disposal checks of S4 (A1a–d) are where this is tested, with a call left outstanding at disposal.
 - **S6** (the supervisor) must not put anything between the bridge and the adapter that outlives the abort: no queue of connector calls per connection, no retry wrapper that holds the resolver. A new attempt's calls are independent of the old attempt's promises. S6's loss-step tests should assert that no connector call of the lost connection is pending when the step returns.
 - A long-lived adapter that cannot settle on abort is not supported by this reader. If one is ever needed, the fix is in the bridge (a detachable reference cleared at loss) and is not built.
+
+### Amended after the review of the call-out order (2026-12-27)
+
+Review: `reviews/2026-12-27-reader-callout-order-review.md`; its findings are answered in `proposal-2026-12-26-subscription-fix.md` §15 (`cef9ecb8`). `offline()`'s contract is unchanged. Three things a caller of the reader can now rely on, and one it must know:
+
+- **No close of the reader throws**, and a remote that throws from a close strands nothing: the handoff to a greater epoch continues and plays.
+- **A `reconcile` overtaken from inside its own set applies nothing.** If the iterable given to `reconcile` calls `offline()`, `close()` or `reconcile()` while it is read, the outer call changes nothing in C1, does not bring the reader online, and answers `incomplete`. S3 passes ordinary arrays, which cannot do this; the answer `incomplete` is then only C1's.
+- **A closed reader forwards nothing to its remote**, also when the pin calls `track()` and `subscribe()` after its own name lookup.
+- **A loss delivered from inside the pin wins over the failure the pin is about to report.** A remote that takes the reader offline from the raw subscription's `close(error)` ends the probe as cut (3 s, no bar); the authentication failure is not charged for that probe. An adapter that wants the failure charged must not report a loss from inside that call. Decided and tested (W1), not changed.
+
+## S3 implementation notes
+
+Added with commit S3 (`8361b3c2`): `C/call/feed.ts`, with `C/call/feed.test.ts` (T17), `C/call/feed.mutants.test.mjs` and `C/feed-port.pinned.test.ts`. Nothing above is changed. Nothing imports the module: the supervised core of S6 will. S3 depends on S2 (`offline()`) and on no later commit.
+
+**What S3 is.** Three classes and one function, driven only by calls and injected timers:
+
+- `Opaques`: a label's opaque segment, derived once for the session.
+- `Feed`: the announcement feed of one connection, collected independently of the readers. `collect(stream, feed)` pumps the adapter's existing `AnnouncementStream` into it.
+- `Readers`: the one owner of the reader port. `install(feed)`, `cut()`, `close()`.
+
+The new port is `FeedReader { reconcile(active: readonly string[]): "complete" | "incomplete"; offline(): void; release(): unknown }` and `BuildReader = (label, signal) => Promise<FeedReader>`. `DecryptBridge` satisfies `reconcile` and `offline` as they stand (a compile-time assignment in `C/feed-port.pinned.test.ts`). The page's existing `Reader` port (`C/call/session.ts`, `C/page/ports.ts`), which discards the results, is not changed: "reader results returned on the new port only".
+
+**What S3 claims, by rule.** Each line is a test of T17 and at least one named change in the mutants file.
+
+- **F1.** A path counts only with exactly three segments, a label passing `LABEL_RE` of `C/call/invite.ts` that `removed(label)` does not name, the segment derived for that label, and an epoch of C1's form. There is no roster and no list of labels anywhere in the module. A path under another segment is ignored, before and after the label's segment is known. While the segment is being derived the label's latest availability is kept as offered, withdrawals included, and applied when the derivation answers. A derivation's answer is not taken by a feed that is closed or over.
+- **Bounds.** At most 8 derivations outstanding for the session; a slot is held until its call settles, so a crypto that never answers is asked 8 times and no more. Whoever waits is answered or given up after 10 s. A feed collects at most 256 labels and 512 active paths a label, letting the least epochs go (C1 offers the greatest 256), and counts what it did not keep. A session keeps at most 256 readers and counts the labels that got none.
+- **F2.** `install` reconciles every reader there is from the new feed's full set, an empty set included, with no announcement needed; every change of the installed feed reconciles that label from its full set. The set is a new array made for the call. The module never calls `announce` or `withdraw`.
+- **F3.** What `reconcile` answers is kept per label (`view().unreconciled`). A reader that throws from `reconcile` is treated as `incomplete`, and the readers after it are still served.
+- **F4.** A factory has 10 s; at the limit its signal is aborted and a result that comes later is released and never used. A label still in the set whose reader failed or timed out is built once more 10 s later with no further event; a second failure waits for the next install, which allows one more. A reader that answered `incomplete` is never rebuilt: its full set is offered again every 10 s and at every change until it answers `complete`.
+- **F5.** A feed that ends or fails reports it once to its owner (`onEnd`), takes nothing afterwards and cannot be installed; a feed that is not synced cannot be installed. What the owner does with the report (the loss step, or the failure of a candidate) is S6's.
+- **The fence** (the S2 review's condition for S3). `cut()` and `install()` fence the old feed before any reader is called: no feed is current, its listener is removed, every timer a feed started is cleared. After that, and after a replacement is installed, none of these reaches a reader: a set that was delayed, a derivation's answer, the timed rebuild, the timed re-offer, a late factory result. The identity of the feed is also checked immediately before every `reconcile`.
+- **The loss step's part** (§4.3, step 2). `cut()` fences, then calls `offline()` on every reader, in one synchronous step; a reader that throws from `offline()` does not keep the others online; twice is once. `install` over a current feed is the handoff of §4.4: fence, `offline()` each reader once, then reconcile from the new set, in that order.
+- **Calls from inside a reader.** A call into `Readers` made from inside a reader's `reconcile` or `offline` (a report callback of the page) is queued and run when the step under way is over. A loss asked for from inside an install cuts every reader, after all of them were reconciled.
+- **On the real reader** (`C/feed-port.pinned.test.ts`, the pinned pair). A set installed through `Readers` is accepted by a real `DecryptBridge` and plays; the loss step ends the instance; a set delayed from the old feed reaches nothing; the next feed's set is accepted on the same reader. A set of 257 epochs is answered `incomplete` by C1, offered again after 10 s, and `complete` once it fits. The module's epoch rule and C1's agree on a table of strings.
+
+**Readings taken where the text left a choice.**
+
+1. **"Offered again when capacity returns" is a poll.** C1's candidate table frees records as their waits run out and tells nobody; the generation cache's `capacity_restored` is a different capacity (the S2 review says to keep them apart). So an incomplete label is offered again every 10 s and at every change, on the same reader. The cost is one bounded `reconcile` a label every 10 s while a set does not fit.
+2. **F4's "one rebuild or reconcile after 10 s" is one rebuild an install**, and a re-offer without limit. A rebuild repeated on a timer would spend a factory that fails for a reason of its own; an offer costs the reader nothing it does not already bound.
+3. **A derivation that fails or times out sets no timer.** The label's availability is kept and its next announcement asks again. A label with nothing pending gives its place back. A segment that arrives after its waiters gave up is still recorded for the session.
+4. **A build belongs to the session, not to the feed.** A factory under way at a `cut()` goes on, with its 10 s limit; if it is ready before the next install the reader waits, never reconciled, and is reconciled from the feed that is current then. Only `close()` (Leave) aborts a build.
+5. **A reader that becomes ready with no feed installed is not taken offline**: it has never been reconciled, so it is not online.
+6. **The own label.** `Readers` takes `skip(label)` and builds no reader for a skipped label; the feed still collects its paths. The self reader and its filter (V1, V2) are S7's.
+7. **`removed` is read when a path is offered.** A label removed afterwards keeps what the feed already holds until its next announcement; ending a removed person's reader at once is the page's existing removal path and is not rebuilt here.
+8. **`install` answers false and changes nothing** for a feed that is not synced, is closed, or is over. D3's other conditions and D4's recheck are the caller's.
+
+**What cannot be shown by one change**, and is said in the mutants file: the guards that stand twice. A stale feed is kept from the readers by its listener's removal and its timers' clearing at the fence, and again by the identity check before each call; a derivation's answer by its request's withdrawal, and again by the check when it answers. Removing one of a pair changes nothing a test sees.
+
+**Checks.** `C/call/feed.test.ts`: 20 tests, under node and bun. `C/call/feed.mutants.test.mjs`: 38 single-place changes to the module and a control, 39 of 39; the first run was 35 of 39, and four tests were strengthened for the four changes it did not catch (a wrong segment offered after the label's own is known; another segment's path during a derivation; the one timed rebuild under the next install; the count of timers left after `cut()`). `C/feed-port.pinned.test.ts`: 3. The per-commit checks of §7: the pinned tree verified (1,379 files), the manifest count (both runners), the strict typecheck of `./*.ts ./call/*.ts` (0), and `C/scripts/test.sh` `ALL OK` on `8361b3c2` (node 663 in 16 files, bun 809 in 27 files with one declared skip; the manual-mode suites unchanged in number and passing). No build: the artifact inputs are not on this machine.
+
+**Not in S3.**
+
+- No adapter, no dial, no self reader, no supervisor; nothing reachable from the page. D3's "discovery is working" and "SETUP complete" are S4's; the feed knows only `synced`, open, and not over.
+- T17's "feed loss dispatched by a fake": the fake is the test's `onEnd` listener calling `cut()`. That the loss step runs once per connection, and what else it does, is S6's.
+- r2's T17 cases not named in r3's row or F4's gate are not built.
+- `C/scripts/check-page.py` hashes every non-test file under `C/call/`, so `sources_sha256` moved although nothing imports the module. No artifact was built, nothing was run in a browser or through a relay.

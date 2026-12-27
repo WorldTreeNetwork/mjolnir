@@ -1144,3 +1144,122 @@ On the Mac of §5 (macOS, `aarch64-apple-darwin`, Bun 1.3.14, Node 26.3.0), 2026
 - The second capacity check in `#startProbe` (after the connector returned) is unreachable (the comment at the site says why); it was reordered with the rest and has no test.
 - A manifest subscription that fails authentication is not closed by `#trackFailed` (the manifest has no `media` entry): it stays open, unread, beside its replacement until the instance ends. This was so before S2, is bounded by C1's six replacements a minute, and is not changed here (`mjolnir-oqi4`).
 - The page shows nothing for `probe_refused.sustained`, `capacity_restored` or `capacity` (`mjolnir-zyuz`, open for the page).
+
+## 15. The review of the call-out order (2026-12-27; beads `mjolnir-rurh.9.2.9` to `.14`, `mjolnir-oqi4`)
+
+Review: `reviews/2026-12-27-reader-callout-order-review.md` (accept with changes; the three P2 before reconnect S6). One commit, `cef9ecb8`, in `cc/bridge.ts` and `cc/owned-reader.ts`: the hunks of the seven beads interleave in the same functions. The rule of §14.1 is unchanged. What this section adds is what the rule did not say: what happens when the code released in step 2 throws, when the caller's own iterator calls back, and when the pin calls the remote by itself.
+
+### 15.1 A close takes all its steps (`mjolnir-rurh.9.2.9`)
+
+The reviewer's case: the previous instance's remote closes for real and then throws from `close()`. The exception left `#accept` after the new session was installed and before anything read it; the outer catch saw a detached probe and returned. The new instance was accepted by C1 and never played.
+
+No close the reader makes can throw now, and none skips a later step:
+
+- `cc/owned-reader.ts`: every close of a foreign object goes through one helper that discards what it throws (`quiet`): the broadcast, a raw subscription, the protected subscription, a group, an open in flight, and the three refusal paths of `recvGroup`. `ProtectedReader.close()`, `OwnedTrack.close()` and `OwnedGroup.close()` are stated to throw nothing.
+- `cc/bridge.ts`: a remote that was never opened is closed through `shut` (in `finish`, for a late remote after the abort, and for a remote that arrives for a probe that is gone); a mirror's `close` and a route's `withdraw` in `#releaseEpoch` are isolated one by one, so a throwing mirror does not keep the epoch's other mirrors or its route.
+
+The reviewer's alternative, "end the handoff explicitly", is not taken: with total closes the handoff simply continues, which is what a page wants from a remote whose teardown misbehaves. Tests X1 to X5 of `cc/callouts.pinned.test.ts` (a throwing previous remote: the new instance plays and the connector's signal is aborted; a failed probe: reported and aborted; a remote at the deadline; a late remote after the abort: the slot is free; a route that throws from `withdraw`), and P13 of `cc/owned-reader.pinned.test.ts`.
+
+### 15.2 A `reconcile` that is overtaken (`mjolnir-rurh.9.2.10`)
+
+`reconcile(active)` reads the caller's iterable inside C1's bounded pass. An iterator that called `offline()` and then yielded a path had the outer call publish availability and start a probe after the loss; with `close()` in its place, availability after close.
+
+The bridge counts turns. `reconcile`, `offline()` and `close()` each take a new one (an `offline()` that finds the reader already offline too). The set is read through a wrapper that looks at the turn after every path and after the last; if another call has taken a turn, the pass is abandoned by an exception C1 does not catch, which is C1's own all-or-nothing path: nothing of the set is applied. The overtaken call returns `incomplete`, does not bring the reader online and asks for no probe. The nested call's effect stands: after a nested `offline()` the reader is offline, after a nested `reconcile(B)` the reader has B.
+
+A set that is not iterable is passed to C1 unwrapped, so C1's refusals keep their words (R4). C1's pass stays bounded; the wrapper adds one comparison a path.
+
+Tests R1 (three cases: the reader online and the iterator takes it offline before a path; offline already; offline in the iterator's last step), R2 (`close()`), R3 (a nested `reconcile`), R4 (C1's refusals unchanged), R5 (the check after each path, added when the mutation run showed R1 to R3 did not need it).
+
+### 15.3 The pin's own calls (`mjolnir-rurh.9.2.11`)
+
+Two cases, answered differently.
+
+**A closed reader forwards nothing.** The pin's `Broadcast.Consumer.subscribe` awaits a name lookup and then calls `track(name).subscribe()` on the remote in one step. A reader closed in between (from the remote's `track()`, or while either lookup was pending) had `subscribe()` forwarded to a remote it no longer owned. The reader's proxy now refuses both `track` and `subscribe` when the reader is closed, before the remote is called. W2 (bridge), P14, P15 (reader).
+
+**A loss delivered from inside the pin wins: decided, not changed.** On an authentication failure the pin closes the raw subscription with the error (`@moq/e2ee/src/group.ts`, `terminal.ts`) before the read rejects. A remote that takes the reader offline from that `close(error)` does so before the bridge has seen any failure: the probe ends as cut (`probe_ended`, 3 s, no bar), and the rejection that follows is a late result for a probe given up, which B3 forbids passing to C1. Deferring the remote's callback until the bridge had observed the failure would need the adapter to reorder the pin's calls; it does not. The cost is one authentication failure not charged when a loss arrives in the same step: the epoch is probed once more after 3 s and is barred then. W1 pins this, with the bar at the next failure. O1 keeps the other order: when the bridge has heard the failure and itself releases, the bar is set before the remote is closed.
+
+### 15.4 The smaller findings
+
+- **`mjolnir-rurh.9.2.12`.** `close()` left C1's probe record in place while the connector's signal was aborted. It ends the probe in C1 first, as `offline()` does. Test C1 (the policy's snapshot inside the abort listener and after).
+- **`mjolnir-rurh.9.2.13`.** A thrown value is foreign too: its `message` and `name` can be getters. Every catch reads the error once, into plain values, before the guard that follows it, and never again; a value that throws when read is reported as `error` (`errName`). Tests E1 (manifest replacement), E2 (a group), E4 (a value that throws). The `TRACK_INFO` of a subscription that has been replaced is no longer compared with the manifest: E3.
+- **`mjolnir-oqi4`.** The diagnosis in §14.7 is corrected by the review: the pin does end the raw manifest subscription; what accumulated was the reader's wrapper, one per failure, with no lifetime bound. The failed manifest subscription is now closed where a failed media one is, after the retry is recorded and before the report. M1: five failures across two of C1's windows, one subscription a name in the reader and on the remote after each, none after close.
+- **`mjolnir-rurh.9.2.14`.** Of the six changes §14.6 lists as failing no test, the review showed three are observable. Two are now caught: O5 counts routes made on the local origin (a route was made after the terminal close), and both seventh-failure B2 cases read the retry's time and timer inside the report's callback, before the cut. The third, the handoff's `finally`, is covered differently: see §15.6.
+
+### 15.5 §14.2 completed
+
+The review's reading of the table is adopted. Corrections to rows, then the rows it lacked.
+
+- **Rows 1 to 5, 17.** "Once" is **at most once**. A terminal `close()` suppresses the reports that had not been made, the end's included, and a supersession reports no separate end for the previous instance.
+- **Row 16.** "The failed track closed" now includes a failed manifest subscription (§15.4).
+- **Rows 20 to 22, 25.** What these closes throw is discarded, and the steps after them are taken (§15.1).
+- **Rows 23, 24.** An `await` proves nothing about ownership. A read loop can ask a wrapper that was closed meanwhile for one more read; the wrapper refuses locally (`ReadRefused("closed")`) and the continuation's guard then ends the loop. Nothing reaches the remote.
+- **Rows 26 to 28** are trusted dependencies, and the class comment of `DecryptBridge` now says so: the pinned local origin, the caller's credential, plain timers and a plain clock. A `consume` hook that closed the reader would find the generation recorded afterwards; not supported, not tested.
+
+| # | Call-out | Where | State when it is called | After it returns |
+|---|---|---|---|---|
+| 29 | the caller's iterator, in `reconcile(active)` | C1's pass over the set | the call has taken its turn; nothing of the set is applied yet | the turn is looked at after each path and after the last; an overtaken call applies nothing and answers `incomplete` (§15.2) |
+| 30 | a thrown value's `name`, `message`, `code` | every catch | whatever the failing step left | read once before the next guard; the guard then looks at the probe or session again (§15.4) |
+| 31 | the remote's `track()` and `subscribe()`, called by the pin after its own name lookup | `reader.open`, inside the pin | at rest; the reader may have been closed meanwhile | a closed reader forwards neither (§15.3) |
+| 32 | the raw subscription's `close(error)`, called by the pin before a read rejects | inside a read (row 24) | at rest, and **before** the bridge has seen the failure | a loss delivered there wins; the rejection is then a late result (§15.3) |
+
+### 15.6 Changes that the tests reject
+
+One change at a time to `cc/bridge.ts` or `cc/owned-reader.ts`, then `cc/offline.pinned.test.ts` (37), `cc/callouts.pinned.test.ts` (33) and `cc/owned-reader.pinned.test.ts` (18), each stopped at its first failure; the sources restored byte for byte after each.
+
+| Bead | Change | Fails |
+|---|---|---|
+| 9.2.9 | reader close: the broadcast's close is not isolated | X1; P13 |
+| 9.2.9 | reader close: an open in flight's raw close is not isolated | P13 |
+| 9.2.9 | track close: the protected subscription's close; the raw one's | P13, each |
+| 9.2.9 | group close is not isolated | P13 |
+| 9.2.9 | open's failure path: the track's close; the raw close | P13, each |
+| 9.2.9 | the cap refusal: the group's close | P13 |
+| 9.2.9 | a group that arrives for a closed track: its close | **none: not reached** |
+| 9.2.9 | the association refusal: the group's close | **none: not reached with a throwing close** |
+| 9.2.9 | `finish`: an unopened remote's close is not isolated | X3 |
+| 9.2.9 | `#connect`: a late remote's close is not isolated | X4 |
+| 9.2.9 | `#startProbe`: a remote for a probe that is gone, close not isolated | **none: the catch around it already discards the throw** |
+| 9.2.9 | `#releaseEpoch`: a mirror's close is not isolated | **none: not reached** |
+| 9.2.9 | `#releaseEpoch`: the route's withdraw is not isolated | X5 |
+| 9.2.10 | no check after a path of the set | R5 |
+| 9.2.10 | no check after the last step of the set | R1 (last step) |
+| 9.2.10 | an `offline()` that finds the reader offline does not overtake | R1 |
+| 9.2.10 | `close()` does not overtake | R2 |
+| 9.2.10 | a nested `reconcile` does not overtake | R3 |
+| 9.2.10 | an overtaken call throws | R1 |
+| 9.2.10 | every set is wrapped, also one C1 would refuse | R4 |
+| 9.2.10 | an overtaken call still brings the reader online | R1 |
+| 9.2.11 | `track()` is forwarded by a closed reader | P15 |
+| 9.2.11 | `subscribe()` is forwarded by a closed reader | W2; P14 |
+| 9.2.12 | `close()` leaves the probe in C1 | C1 |
+| 9.2.13 | a group's error is read after the guard | E2 |
+| 9.2.13 | a failed track's error is read when it is reported | E1 |
+| 9.2.13 | an old subscription's info is compared while the instance lives | E3 |
+| 9.2.13 | an error that cannot be read is not caught | E4 |
+| 9.2.13 | the probe's error is read after the look at the probe | **none: see below** |
+| 9.2.13 | the manifest's error is read after the guard | **none: see below** |
+| oqi4 | the failed manifest subscription is not released | M1 |
+| 9.2.14 | no look at the session after `manifest_applied` (both guards) | O5 (was: none) |
+| 9.2.14 | the retry of a failed track is scheduled after its report | B2 video, seventh failure (was: none) |
+| 9.2.14 | the abort of the connector's signal is not in a `finally` | **none: see below** |
+
+38 changes (the rows marked "each" are two); 31 fail a named test. The seven that fail none:
+
+- **Three closes not reached with a throwing object.** A group that arrives for a track closed meanwhile, the group of an association refusal, and a mirror's `close` on the local origin. The first two need a remote that throws from a group's `close` on a path the reader's tests reach only with a well-behaved group; the third is the pinned local origin (row 26). They use the same helper as the eight closes that are caught.
+- **One is equivalent**: the remote that arrives for a probe that is gone is closed inside a `try` whose catch already discards.
+- **Two error reads** (the probe's, the manifest's). Reading the error after the guard changes what is observable only if the read calls back and the guard would then have passed; in the probe's case the result is a C1 call that C1 refuses (the handle is dead), in the manifest's the error kinds the tests can raise read the same before and after. Kept in the order the rule gives.
+- **The handoff's `finally`.** The review showed this one with a throwing previous close: the new signal stayed un-aborted. With §15.1 nothing in `#accept` throws any more, so removing the `finally` again changes nothing a test sees; X1 asserts the abort directly for the reviewer's case. The `finally` is kept: it is the last line of defence for an exception nobody foresaw, and it costs nothing.
+
+**The new tests against the sources before the fix** (`f2cd4b9e`'s `bridge.ts` and `owned-reader.ts` swapped in, then restored): X1 to X4 fail and P13 fails (9.2.9); R1 twice, R2 and R3 fail, R4 passes, as a guard of C1's refusal words must (9.2.10); W2, P14 and P15 fail, W1 passes, as a test of a decision that changes nothing must (9.2.11); C1, E1, E2, E3 and M1 fail. X5, R5, E4 and O5b were added after that run, each against the change that it catches in the table (O5b beside O5).
+
+### 15.7 What was checked
+
+On the Mac of §5 (Bun 1.3.14, Node 26.3.0), 2026-12-27.
+
+- **Counts.** `cc/callouts.pinned.test.ts` 33 (was 12). `cc/owned-reader.pinned.test.ts` 18 (was 15). `cc/offline.pinned.test.ts` 37, two tests strengthened.
+- **§15.6**: 38 changes, 31 caught, 7 named with the reason. The change "no check after a path of the set" was caught only after R5 was added and was rerun.
+- **Repeats** on the final sources, ten fresh runs of each file, nothing else running: `callouts`, `owned-reader`, `offline`, `probe-capacity`, `session-close`, `c2-review`, `bridge`: 70 of 70.
+- **The package's runner** (`cc/scripts/test.sh`) on `cef9ecb8` with the two commits after it (`23406682`, `8361b3c2`), rebased on `main` at `2eecd91d`, nothing else running: `ALL OK`. bun 809 of 809 in 27 files and one declared skip, node 663 of 663 in 16 files, the other steps as in §14.7, tsc 0, the pinned tree verified (1,379 files). Not run for want of their inputs: page-parsers, watch-pinned, artifact-stage, artifact-acceptance, pinned-deps-mutants.
+- **The runner was red on `main` before `23406682`** for a reason outside the reader: under Bun 1.3.14 `t.skip()` inside a test throws, so the collection probe of `cc/call/session.test.ts` (`mjolnir-hqdn.11`) failed where its author listed a skip. The skip was moved to the test's options; nothing else in that file was touched.
+
+**Not checked, and not changed.** No browser, relay, production or artifact; `sources_sha256` moved. Rows 26 to 28 have no test of a call back from them. The three closes of §15.6 that are not reached. A report callback that returns a rejected promise is not caught by `#emit` (the review's note on decision 3): a page must not return one.
