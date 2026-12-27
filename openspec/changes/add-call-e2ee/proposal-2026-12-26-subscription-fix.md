@@ -950,3 +950,197 @@ On the Mac of §5 (macOS, `aarch64-apple-darwin`, Bun 1.3.14, Node 26.3.0), 2026
 - A late authentication-failure report for a probe that `offline()` cut is fenced in the bridge by the check every probe exit already had; no test drives one across `offline()`.
 - The two tests added after the run of §13.6 were not run against its 29 changes.
 - The page shows nothing for `probe_refused.sustained`, `capacity_restored` or `capacity` (`mjolnir-zyuz`, open).
+
+## 14. The review of S2 (2026-12-27; beads `mjolnir-gerk`, `mjolnir-oqx9`, `mjolnir-lbq6`, `mjolnir-zyuz`, `mjolnir-nrtl`, `mjolnir-ujhd`, `mjolnir-tpwg`)
+
+Review: `reviews/2026-12-27-reconnect-s2-offline-review.md` (accept with changes, no P0, every finding "before S6"). `cc/` is `clients/call-crypto/`. `offline()`'s contract (§13.5, and the S2 notes of `proposal-2026-12-27-reconnect-r3.md`) is unchanged by anything here. The S2 notes carry an amendment of the same date.
+
+### 14.1 One order on every exit (`mjolnir-gerk`, `mjolnir-oqx9`; `757bcc98`)
+
+§13.5 gave `offline()` an order: the bridge's state and C1's first, then readers closed and the signal aborted, then reports. The review showed that the bridge's other exits did not have it, and that a callback could therefore find, or leave, half a transition. The fix is not a set of patches at the reviewer's reproductions. It is the same order on every exit, written once at the head of `DecryptBridge` ("Calling out"):
+
+1. **commit.** The C1 call, then the bridge's own state: the slot (`#probe`, `#session`, `#connecting`) is given up or handed over, the session is marked ended and its timers are cleared. No foreign code runs in this step. Two helpers do nothing else and call nobody: `#detach(probe)` and `#detachSession(session)` (which replaces `#teardown`: the reader is now closed by the caller, after it).
+2. **release.** The reader is closed and the connector's signal aborted (`#release`, `reader.close()`).
+3. **report.** After 1 and 2.
+4. **continue.** Work that follows a report is done only if the session the report was for is still live: `#say(session, e)` reports and answers that question. The next probe (`#kick`) is asked for last.
+
+Where the review's cases were, and what each is now:
+
+| Exit | Before | Now |
+|---|---|---|
+| A greater epoch is accepted (`#accept`) | the previous reader was closed before the new session was installed; a previous remote that called `offline()` or `close()` from its `close` found nothing to end, and the acceptance went on to read (`mjolnir-gerk`) | the previous session is ended inside, the lower epochs are taken out, the new session is installed and the refusal run cleared; then the previous reader is closed and the lower epochs released; then the session is looked at again. A call from the previous remote ends the new instance |
+| A probe fails or ends (`#startProbe`, catch) | the probe's reader was closed first; a remote that took the reader offline from there made C1 hear `probeEnded` before `rejectCandidate`: a 3 s backoff in place of a 60 s bar | C1 hears the outcome; `finish` detaches, closes a remote that was never opened, releases, reports, kicks |
+| A remote arrives at the deadline | closed before C1's tick; a call from its `close` ended the probe as an end, and a tick followed after `offline()` had returned | tick, then `finish` with the remote |
+| The instance ends by the bridge's finding (`#endSession`) | reported before the slot was cleared; `offline()` from the `instance_ended` report ended it again: two `endInstance`, two reports | `endInstance`, `#detachSession`, slot, reader closed, reports, kick |
+| `offline()` with a probe and a session | the probe was released before the session's timers were cleared; an abort listener saw them pending | both detached, then both released |
+| After `manifest_applied` | the snapshot's names were admitted for an instance the callback had ended: two C1 `track` calls, two `track_refused`, an empty mirror announced | not applied; `#applySnapshot` also looks after every step in it that can call out |
+| After `track_failed` | the retry timer (60 001 ms) was set, or the replacement asked of C1, for an instance the callback had ended | the failure, the subscription's removal and the retry's timer are recorded before the track is closed and before the report; the replacement is asked for after the report, on a live instance only |
+| The manifest's owed retry at acceptance | its timer was set after the report | timer, then the probe's subscription closed, then the report if the instance is live |
+| A report callback throws | the exception left `#accept` and skipped the abort of the connector's signal | `#emit` discards what a callback throws; the abort is also in a `finally` |
+
+**Reports that are not made.** A report about a session that another call ended in the meantime is not made: the end was reported by whoever ended it. Three consequences a page can see, all stated in the S2 notes: an `instance_ended` can come for an epoch whose `accepted` was never reported (the previous remote took the reader offline during the handoff); `capacity_restored` is absent when the `accepted` callback ended the instance; a probe's outcome and an instance's end are still each reported exactly once. `offline()`'s own two reports are made as before.
+
+**What was kept as the review found it.** The invocation fence is the slot's identity, not the signal (the reviewer confirmed W3 needs that). The order `accepted` then `capacity_restored` is kept; the run is cleared before either.
+
+### 14.2 Every place the bridge calls out
+
+"Final" means: C1 has heard the outcome of the transition, and the bridge's slots, flags and timers are the ones it will have when the transition is over. Line references are to `cc/bridge.ts` at `757bcc98`.
+
+| # | Call-out | Where | State when it is called | After it returns |
+|---|---|---|---|---|
+| 1 | report: `probe_timeout`, `probe_ended`, `probe_failed`, `probe_refused` | `finish` in `#startProbe` | final: C1 told, probe detached, its timer cleared, reader closed, signal aborted | `#kick` only (does nothing if offline or closed) |
+| 2 | report: `accepted` | `#accept` | final: new session installed, previous one ended and its reader closed, lower epochs released, refusal run cleared | `#say`: nothing more if the session ended |
+| 3 | report: `capacity_restored` | `#accept` | as 2; not made if 2's callback ended the session | `#say` |
+| 4 | report: `track_refused` (manifest, `retry_wait`) | `#accept` | final for the wait: retry time and timer set, the probe's subscription closed; made only on a live session | returns |
+| 5 | reports: `track_refused` then `instance_ended` | `#endSession` (manifest refused a handle, manifest ended, session closed under a track) | final: `endInstance`, session detached, slot empty, reader closed | `#kick` |
+| 6 | report: `manifest_applied` | `#manifestFrame` | the gate holds the snapshot; no name admitted yet | `#say`; `#applySnapshot` looks again at its head and at each name |
+| 7 | reports: `frame_refused`, `manifest_refused` (manifest) | `#manifestFrame` | nothing changed by the refusal | returns; the read loop looks before the next frame |
+| 8 | report: `track_parked` | `#park` | final for the name: parked, retry timer cancelled, subscription detached and closed; made only on a live session | `#applySnapshot` looks |
+| 9 | report: metadata difference | `#updateMeta`, `#runTrack`, `info()` | metadata stored | each caller looks before its next step |
+| 10 | report: `track_refused` (name: C1's refusal, `exhausted`, `reopen_rate`, `retry_wait`) | `#applySnapshot`, `#reopen`, `#runTrack`, `#trackFailed` | C1's answer is recorded; nothing is pending for the name except a retry timer already set | returns to a loop that looks |
+| 11 | report: `track_reopened` | `#reopen` | final for the re-open: its time counted, the name listed, an owed retry time recorded | `#say` before the subscription or the retry is started |
+| 12 | report: `track_refreshed` | `#rules` | old subscription detached and closed, loss record cleared | `#say` before the replacement is started |
+| 13 | report: `frame_refused` (media) | `#readGroup` | no mark moved | the loop looks before the next frame |
+| 14 | report: `track_exhausted` | `#readGroup` | final: name marked exhausted, mirror group ended, subscription detached and closed; made only on a live session | returns |
+| 15 | report: `group_ended` | `#readGroup` | mirror group ended | `#say` before the loss is recorded |
+| 16 | report: `track_failed` | `#trackFailed` | final for the failure: C1's `trackFailure` taken, failure recorded, subscription detached, the clocked retry's time and timer set, the failed track closed | `#say`; the replacement C1 allowed is asked for only then |
+| 17 | reports: `probe_ended`, `instance_ended` | `offline()` | final: C1's three calls, no probe, no session, no outstanding call, no timer, readers closed, signal aborted, offline | returns (the reviewed contract) |
+| 18 | the connector, `connect(epoch, signal)` | `#connect`, in a microtask | at rest: the probe holds the slot (or was given up, with the signal already aborted); not called at all if `offline()` detached the call first | its promise's continuation asks whether the probe is done and whether the call still holds the slot |
+| 19 | abort listeners of the connector's signal | `#release` (from `finish`, `offline()`, `close()`); the handoff in `#startProbe` | `#release`: final, after commit. Handoff: after `#accept` returned, in a `finally`: the session is installed, or already ended by a callback | `finish` reports and kicks; the handoff kicks |
+| 20 | a remote's `close()`: one never opened | `finish` (late remote; second refusal line); `#connect` (a remote that arrives after the abort); the given-up paths of `#startProbe` | final: the probe is detached and C1 told before `finish` closes it; the other two run at a microtask with nothing in progress | `finish` goes on to release, report, kick; the others return |
+| 21 | a reader's `close()` (the remote, and every subscription it made) | the probe's: `#release`. The previous instance's: `#accept`. The session's: `#endSession`, `offline()`, `close()` | final in each: the owner was detached and its slot emptied or handed over first | `#accept` looks at the new session; the others report |
+| 22 | a subscription's `close()` | `#park`, `#rules` (replacement), `#readGroup` (exhausted), `#trackFailed`, `#accept` (the probe's manifest subscription, with its first group) | the name's `track` is detached first; in `#trackFailed` and `#accept` the retry timer is set first | each looks at the session before it reports or goes on |
+| 23 | a subscription's `floor()` (the remote's range) | `#runTrack`, `#rules`, `#readGroup` | at rest between two frames or two groups | `#rules` looks; the loops look before their next step |
+| 24 | `reader.open` (the remote's `track().subscribe`), and every read: `recvGroup`, `read`, `info`, `arrived`, `room` | at an `await` | at rest: nothing of a transition is in progress across an `await` | every continuation asks whether its probe is done, its session ended, its handle current and its subscription the name's present one |
+| 25 | a group's `close()` | `finally` of the read loops; the given-up paths | at rest | returns |
+| 26 | the local origin: `route`, `createTrack`, `createGroup`, `writeFrame`, `finish`, `abort`, `announce`; and `out.close`, `withdraw` | `#applySnapshot`, `#mirror`, `#mirrorGroup`, `#write`, `#endMirrorGroup`; `#releaseEpoch` | writes: mid-step, by design (a frame is marked in the step that writes it). `announce`: after a look at the session. `#releaseEpoch`: after the epoch's state has left the bridge's table | not guarded further: see below |
+| 27 | `credential.consume(epoch)` | `#generation`, with a remote for the epoch in hand | the probe holds the slot; the generation is recorded when it returns | the probe looks after its manifest open, and closes its reader if it was given up |
+| 28 | `timers.set`, `timers.clear`, `now()` | everywhere | any | not guarded: see below |
+
+**Two classes the rule does not cover, on purpose.** Rows 26 and 28. The local origin is the pinned library's object on an origin the caller must never attach to a session; its consumers are woken asynchronously by the pin, and a frame's write has to stay in the step that marks it (C5). The timers and the clock are injected infrastructure and are called in the middle of commits. A `timers.set` or a `now()` that called back into the bridge would be outside what this reader supports; nothing in the package does. Row 27 is the caller's credential (the pinned `Credential`): a call back from it finds a live probe that has not recorded its generation yet; the probe then opens and immediately closes a reader. Not tested.
+
+### 14.3 One wake, and capacity inside the acceptance (`mjolnir-lbq6`, `mjolnir-zyuz`; `757bcc98`)
+
+- **`mjolnir-lbq6`.** `#kick` armed its 250 ms wake after it started a probe. A probe refused in the step that starts it (no room) asks for the next probe from inside that step, which armed a wake; the outer `#kick` then armed a second and lost the handle of the first, and `offline()` cleared one. The wake is now armed before the probe is started, never after, so the wake that stands when `#kick` returns is the last one armed, or none. Not a de-duplication flag: there is one place a wake is set.
+- **`mjolnir-zyuz`, the bridge's side.** The run of refusals was cleared after `accepted` had been reported, so the `capacity` getter read `sustained: true` inside that callback although room had been made. It is cleared in the commit step. An acceptance that frees no room (the same mark again, a full cache above it) keeps the run, as before. The bead stays open for the page.
+
+### 14.4 C1: `reconcile` at a full table (`mjolnir-nrtl`; `0e622aea`)
+
+In `cc/reader-policy.ts`, not the bridge. `reconcile` marked only the unlisted records unavailable and then admitted the set's epochs. `#admit` into a full table (256) forgets the withdrawn records whose wait has run out, and after `reconcile([])` every record is withdrawn. So the first new epoch of the next connection's set evicted a record the same set listed a moment later, which then came back as new, without the count of its timeouts: 3 s for its second miss where C1's rule is 6 s. One line: every existing record's availability is set from the incoming set before any admission (`c.available = kept.has(e)`). Nothing else in C1 is changed; bars and generations are separate tables and were not affected. C1's own suites (`cc/reader-policy.test.ts`, `cc/reader-policy.random.test.ts`) pass unchanged, 109 of 109 under bun.
+
+### 14.5 The reproductions, the retention checks and the amendment (`mjolnir-ujhd`, `mjolnir-tpwg`; `8ecdf24d`, `34990034`)
+
+No change to the bridge. Five tests in `cc/offline.pinned.test.ts`, each written against one of the five changes that passed all 28 tests in the review:
+
+- **A group delayed across the loss** (B4, on the pinned Lite pair, publisher `maxAge` 30 s). The S2 notes said this could not be shown here; that was wrong and is corrected there. The two groups already delivered are refused when the second session offers them again, as `mirror_group` and not `duplicate`: their mirror groups were finished, and the mirror takes a group number once.
+- **A late authentication failure for a cut probe** (B3).
+- **C1's bar and the manifest gate across `offline()`**, in one test; **the re-open history**, in another, with the hand-driven publisher of `cc/c2-review.pinned.test.ts` W2 copied into the file.
+
+The specification amendment (a detached connector promise can retain a closed reader; a page adapter must settle an aborted call promptly; where S4 and S6 must satisfy it) is in the S2 notes, "Amended after the review of S2".
+
+### 14.6 Changes that the tests reject
+
+One change at a time to `cc/bridge.ts` or `cc/reader-policy.ts`, then `cc/offline.pinned.test.ts` (37), `cc/callouts.pinned.test.ts` (12) and `cc/probe-capacity.pinned.test.ts` (18) run whole, in three processes; for a change to C1 also `cc/reader-policy.test.ts`. The sources were restored byte for byte after each. A baseline of three rounds with no change, under the same load, had no failure. Each file was stopped at its first failing test (`bun test --bail`), so "fails" names the first failing test of each file, in file order, and not every test that fails; a change that hangs a test fails it at that test's own timeout.
+
+The 29 changes of §13.6, rewritten for the code as it is now and run against the final test files (the fifteenth is two changes now that the teardown is two steps):
+
+| Change | Fails |
+|---|---|
+| no idempotence guard | B1 accepted; G1 |
+| the kick runs while offline | B1 accepted; G1 |
+| the pending kick timer is not cleared | B1 accepted; G1 |
+| the outstanding call is not detached | B1 two candidates; K6 |
+| the queued invocation is not fenced | B1 two candidates |
+| the completion is not fenced; a detached completion still kicks; still frees the slot | B1 detached, each |
+| C1 is not told the probe ended | B1 live probe; O4 |
+| C1 is not told the instance ended | B1 accepted; G1 |
+| the candidates are not emptied | B1 accepted; G1 |
+| the probe is not detached | B1 live probe; O4 |
+| the session slot is kept | B1 accepted; G1 |
+| the probe's reader and call are not released | B1 live probe; O4 |
+| the session's reader is not closed | B1 `close()` from the abort listener inside `offline()`; O8 |
+| the session is not ended inside the bridge (flag, timers) | B1 accepted; G1 |
+| `probe_ended` not reported | B1 live probe |
+| `instance_ended` not reported | B1 accepted; G1 |
+| `reconcile` does not end offline | B1 accepted; G1; K6 |
+| offline is ended before C1 accepts the set | B1 accepted |
+| `offline()` forgets the generations | B1 live probe; B5 at a full cache |
+| `offline()` releases the epoch state | B1 accepted; G1 |
+| the cut probe is charged as an authentication failure | B1 live probe |
+| `offline()` ends the refusal run | B5 across offline; B5 at a full cache |
+| the probe is released before C1 and the bridge are changed | B1 `close()` from the abort listener inside `offline()`; O4 |
+| the reports come before C1 and the bridge are changed | B1 `close()` from the abort listener inside `offline()` |
+| a detached call's late remote is not closed | B1 detached; K1 |
+| a detached probe keeps its timer | B1 accepted; G1 |
+| a refusal run ends on any acceptance | B5 across offline |
+| `offline()` kicks when it is done | B1 accepted; G1 |
+
+The changes this review adds:
+
+| Bead | Change | Fails |
+|---|---|---|
+| gerk | the previous reader is closed before the new session is installed | G1 |
+| gerk | no look at the session after the previous reader was closed | G1 |
+| gerk | the previous session is not ended inside before its reader is closed | G1 |
+| oqx9 | a failed probe's reader is closed before C1 hears the outcome | O1 |
+| oqx9 | `finish` releases before it detaches | O1 |
+| oqx9 | `finish` reports before it releases | O1 |
+| oqx9 | a late remote is closed before C1's tick | O2; K8 |
+| oqx9 | `#endSession` closes the reader before C1 and the slot | O7 |
+| oqx9 | `#endSession` reports before C1 and the slot | O3 |
+| oqx9 | `#endSession` reports before the reader is closed | O7 |
+| oqx9 | `offline()` closes the session's reader before the session is ended inside | O8 |
+| oqx9 | `offline()` releases the probe before the session is ended inside | B1 `close()` from the abort listener inside `offline()`; O4 |
+| oqx9 | no look at the session after `manifest_applied`: the `#say` alone | **none: one of three guards** |
+| oqx9 | the same, and none at the head of `#applySnapshot` | **none: two of three guards** |
+| oqx9 | the same, and none before a name is admitted (all three) | O5 |
+| oqx9 | a failed track's retry is scheduled after its report | **none: `#scheduleRetry` looks itself** |
+| oqx9 | the same, and `#scheduleRetry` does not look | B2 video, seventh failure from the report |
+| oqx9 | `#scheduleRetry` does not look (every caller still does) | **none: the second of two guards** |
+| oqx9 | a failed track is replaced without a look at the session | O9 |
+| oqx9 | the manifest's owed retry is scheduled after its report, unguarded | B2 manifest, from the `track_refused` of the next acceptance |
+| oqx9 | a report's exception is not isolated | O6 |
+| oqx9 | the abort is not in a `finally` (reports isolated) | **none: nothing can throw there while reports are isolated** |
+| oqx9 | neither isolated nor in a `finally` | O6 |
+| oqx9 | the signal is aborted before the session is installed | B1 from the abort listener; K12 |
+| oqx9 | the probe is not detached before the handoff | B1 accepted; G1; K3 |
+| oqx9 | nothing looks at the session after `accepted` | B1 from the acceptance; B5 at a full cache; K12 |
+| oqx9 | a mirror is announced without a look at the session | **none: not reached** |
+| oqx9 | any late failure is passed to C1 for a probe given up | B1 live probe |
+| lbq6 | the wake is armed after the probe is started | B5 at a full cache |
+| zyuz | the run is cleared after `accepted`; after both reports | B5 at a full cache; K3, each |
+| zyuz | `capacity_restored` is reported for a session the `accepted` callback ended | B5 at a full cache |
+| nrtl | `reconcile` marks only the unlisted (the line before the fix) | B1, the table full |
+| tpwg | an empty reconciliation clears C1's bars | B1 keeps the bar and the gate; O1; K9 |
+| tpwg | `offline()` replaces the accepted epoch's manifest gate | B1 keeps the bar and the gate |
+| tpwg | `offline()` clears the re-open history | B1 keeps the re-open history |
+| ujhd | a late authentication failure reaches C1 for a probe given up | B3 late failure |
+| ujhd | a resubscription resumes at the mark, not the mark less the window | B4 delayed group |
+
+68 changes; 62 fail a named test. The six that fail none:
+
+- Five are one guard of two or three on the same path (`session.ended` is looked at after the report, at the head of the helper the report leads to, and at each step in it; a retry's timer looks before it is set and its caller looks before it asks). Removing one changes nothing; the change that removes all of them on the path is in the table and fails. They are kept as written: each guard is at a place a call-out returns to.
+- **One is not reached**: the look before `route.announce()`. The session can have ended there only if the last name of an epoch's first snapshot was refused by C1 and that report's callback took the reader offline; a name is refused at its first listing only at C1's limit of 128 names an instance, which one manifest (32 entries) cannot reach before the first announce. I found no other input. The guard is kept as the last line before a call-out.
+
+**The tests against the sources before the fixes** (`886907ed`): `callouts` 11 of 12 fail (O8 passes: `offline()` already cleared the session's timers before it closed the reader; the test is there for the change in the table above). `offline`: the table-full case and the three B2 cases from inside a report fail; the five tests of §14.5 pass, as they are meant to (they pin behaviour that was right, each against its own change in the table). K3 fails on its new clause.
+
+### 14.7 What was checked
+
+On the Mac of §5 (macOS, `aarch64-apple-darwin`, Bun 1.3.14, Node 26.3.0), 2026-12-27. Commits on `main`: `757bcc98` (§14.1 to §14.3: one change to the bridge's order, four beads), `0e622aea` (§14.4), `8ecdf24d` and `34990034` (§14.5). The bridge findings are one commit because they are one change: the reviewer's cases are the same missing order at different exits, and a commit per case would have had no state in which the rule held.
+
+- **Against the sources before the fixes** (`886907ed`, both files swapped in, then restored): as §14.6 says. `cc/callouts.pinned.test.ts` 11 of 12 fail; `cc/offline.pinned.test.ts` 4 of 37 fail (the table-full case and the three B2 cases); K3 fails.
+- **§14.6**: 68 changes, every one run against the final test files (`cc/offline` 37, `cc/callouts` 12, `cc/probe-capacity` 18). 62 fail a named test; the six that fail none are named there with the reason. The run was made twice for 37 of them: four tests were added and one assertion narrowed after the first run showed five orders that no test looked at from inside the callback (O7, O8, O9, a clause in O1, and the three-guard change for O5).
+- **Two faults in the new tests themselves**, found by repeating them and fixed before the counts below: G1 read every report since the greater epoch was listed, and the previous instance's publisher can refresh its manifest in that time (1 failure in 5 runs); O4 required four timers pending where three are certain (1 in 12). Neither was a fault of the bridge.
+- **Counts.** `cc/callouts.pinned.test.ts` 12, new. `cc/offline.pinned.test.ts` 37 (was 28). `cc/probe-capacity.pinned.test.ts` 18 (K3 gained a clause). Unchanged in number and content: `c2-review` 20, `session-close` 18, `bridge` 10, `owned-reader` 15, `c4-backfill` 69, `lite06` 4, `c2-errors` 8, `c5-order` 16, `c5-tamper` 5; C1's `reader-policy.test.ts` and `reader-policy.random.test.ts`, 109 under bun.
+- **Repeats** on the final sources, ten fresh runs of each file, one file per run, nothing else running: `offline` 10 of 10, `callouts` 10 of 10, `probe-capacity` 10 of 10, `c2-review` 10 of 10, `session-close` 10 of 10, `owned-reader` 10 of 10, `bridge` 10 of 10, `c4-backfill` 10 of 10, `lite06` 10 of 10. No failure in 90 runs.
+- **The package's runner** (`cc/scripts/test.sh`), on the four commits rebased onto `main` as it was then (`c2f9d1ac`), with only this document and the S2 notes changed on top, nothing else running: `ALL OK`. bun 738 of 738 in 25 files, node 579 of 579 in 14 files, runner-self 11, events 11, R1 harness 47, lifecycle 4, runner probes 19, page policy 2, header policy 2, probes 27, lowered-budget 5, vectors 7, page-build 1 with 15 skipped (no artifact), tsc 0. Not run for want of their inputs on this machine: page-parsers, watch-pinned, artifact-stage, artifact-acceptance, pinned-deps-mutants.
+
+**Not checked, and not changed.**
+
+- Nothing was run in a browser, through the relay or against production, and no artifact was built. `cc/bridge.ts` and `cc/reader-policy.ts` are page sources, so `sources_sha256` moved.
+- Nothing calls `offline()` yet. The requirement on page adapters (S2 notes, "A detached call can retain the reader") is stated and not tested here: there is no adapter to test it on before S4. The reviewer's three collection runs were not repeated.
+- Rows 26 to 28 of §14.2 (the local origin, the credential, the timers and the clock) are not covered by the rule and have no test of a call back from them.
+- The guard before `route.announce()` is not reached by any test (§14.6).
+- The second capacity check in `#startProbe` (after the connector returned) is unreachable (the comment at the site says why); it was reordered with the rest and has no test.
+- A manifest subscription that fails authentication is not closed by `#trackFailed` (the manifest has no `media` entry): it stays open, unread, beside its replacement until the instance ends. This was so before S2, is bounded by C1's six replacements a minute, and is not changed here (`mjolnir-oqi4`).
+- The page shows nothing for `probe_refused.sustained`, `capacity_restored` or `capacity` (`mjolnir-zyuz`, open for the page).
