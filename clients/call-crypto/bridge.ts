@@ -913,6 +913,15 @@ export class DecryptBridge {
         this.#p.probeEnded(sub, this.#now());
         return finish("probe_ended");
       }
+      // C1 ends a probe by its clock, `LIMITS.probeDeadlineMs` after the subscription. The timer
+      // above is asked for a millisecond after that and runs whenever the page gets to it. A remote
+      // that comes in between can no longer be accepted, so it is not opened and nothing is bound
+      // for it: the same rule as C1's, applied here before the first use of the epoch's keys.
+      if (this.#now() - now >= LIMITS.probeDeadlineMs) {
+        remote.close();
+        this.#p.tick(this.#now());
+        return finish("probe_timeout");
+      }
       // The epoch is reached. From here its generation may be used, so from here it is counted.
       const generation = this.#generation(epoch);
       if (!generation) {

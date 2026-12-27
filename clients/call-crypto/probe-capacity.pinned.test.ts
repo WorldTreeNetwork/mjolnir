@@ -26,8 +26,39 @@ type World = Awaited<ReturnType<typeof world>>;
 type Clock = ReturnType<typeof manualClock>;
 const bound = (t: any, k: PropertyKey) => ((v) => (typeof v === "function" ? v.bind(t) : v))(Reflect.get(t, k, t));
 
+/**
+ * Timers that are set on the manual clock and run only while `run` is true. A timer that is due and
+ * not run is a page whose timers are late (a throttled tab, a busy main thread): the clock has
+ * passed its time and its callback has not happened.
+ */
+function heldTimers(clock: Clock) {
+  const due = new Set<{ at: number; fn: () => void }>();
+  const h = {
+    run: false,
+    /** Delays of the timers set, in order. */
+    delays: [] as number[],
+    get pending() {
+      return due.size;
+    },
+    timers: {
+      set: (fn: () => void, n: number) => {
+        h.delays.push(n);
+        const t = { at: clock.now() + n, fn };
+        due.add(t);
+        return t as unknown;
+      },
+      clear: (t: unknown) => void due.delete(t as { at: number; fn: () => void }),
+    },
+    stop: () => clearInterval(poll),
+  };
+  const poll = setInterval(() => {
+    if (h.run) for (const t of [...due]) if (t.at <= clock.now() && due.delete(t)) t.fn();
+  }, 2);
+  return h;
+}
+
 /** A reader whose connector is chosen per epoch, with every binding and connector call counted. */
-function reader(w: World, clock: Clock) {
+function reader(w: World, clock: Clock, timers: Clock["timers"] = clock.timers) {
   const events: BridgeEvent[] = [];
   /** Epochs a consuming generation was bound for, in order: one entry per `credential.consume`. */
   const bindings: string[] = [];
@@ -48,10 +79,10 @@ function reader(w: World, clock: Clock) {
     local: new Origin.Producer(),
     localPath: Path.from("mirror/capacity"),
     now: clock.now,
-    timers: clock.timers,
+    timers,
     report: (e) => events.push(e),
   });
-  return { d, policy, events, bindings, calls, plan, listed: [] as string[] };
+  return { d, policy, events, bindings, calls, plan, real, listed: [] as string[] };
 }
 type Reader = ReturnType<typeof reader>;
 
@@ -184,17 +215,22 @@ async function bare(w: World) {
  * One reader in one world. `after` collects what the scenario has to close; all of it is closed
  * whether the scenario passes or not, so a failing one leaves nothing running under the next.
  */
-async function scenario(fn: (x: { clock: Clock; w: World; r: Reader; after: (() => unknown)[] }) => Promise<void>) {
+async function scenario(
+  fn: (x: { clock: Clock; w: World; r: Reader; after: (() => unknown)[]; held: ReturnType<typeof heldTimers> }) => Promise<void>,
+  o: { held?: boolean } = {},
+) {
   const clock = manualClock();
   const w = await world({ clock });
-  const r = reader(w, clock);
+  const held = heldTimers(clock);
+  const r = reader(w, clock, o.held ? held.timers : clock.timers);
   const after: (() => unknown)[] = [];
   try {
-    await fn({ clock, w, r, after });
+    await fn({ clock, w, r, after, held });
   } finally {
     for (const c of after) await Promise.resolve().then(c).catch(() => {});
     await r.d.close();
     await w.dec.close();
+    held.stop();
     clock.stop();
   }
 }
@@ -369,3 +405,62 @@ test("K7 the bridge is closed while a connector call is outstanding: the policy 
   assert.equal(r.events.length, reports);
   assert.deepEqual(r.bindings, []);
 }));
+
+// mjolnir-wk4s. C1 ends a probe by its clock, LIMITS.probeDeadlineMs after the subscription. The
+// bridge's own timer is asked for one millisecond later and runs when the page gets to it. A remote
+// the connector returns in between is too late to be accepted and must not be opened: opening it
+// would bind a generation for a probe that can no longer succeed.
+for (const c of [
+  { name: `exactly ${LIMITS.probeDeadlineMs} ms after the subscription`, at: LIMITS.probeDeadlineMs, tick: false, late: true },
+  { name: `${LIMITS.probeDeadlineMs + 100} ms after it`, at: LIMITS.probeDeadlineMs + 100, tick: false, late: true },
+  { name: "after a policy tick already ended the probe at its deadline", at: LIMITS.probeDeadlineMs, tick: true, late: true },
+  { name: `one millisecond before the deadline (the control: it is accepted)`, at: LIMITS.probeDeadlineMs - 1, tick: false, late: false },
+])
+  test(`K8 a working remote returned ${c.name}, with the bridge's timers not run: ${c.late ? "nothing is bound, it is closed, and the probe ends as one timeout" : "bound and accepted"}`, { timeout: 60_000 }, () => scenario(async ({ clock, w, r, after, held }) => {
+    const { b, epoch } = await w.startPublisher();
+    after.push(() => b.retire());
+    let closed = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((res) => (release = res));
+    r.plan.set(epoch, async (e, signal) => {
+      await gate;
+      const remote = await r.real(e, signal);
+      return remote && new Proxy(remote, { get: (t, k) => (k === "close" ? () => (closed++, t.close()) : bound(t, k)) });
+    });
+    const started = clock.now();
+    list(r, w, epoch);
+    await until(() => r.calls.length === 1, "the connector called");
+    assert.equal(r.policy.inspect().probe, epoch);
+    clock.jump(c.at);
+    if (c.tick) {
+      r.policy.tick(clock.now());
+      assert.equal(r.policy.inspect().probe, undefined, "the policy ended the probe by its clock");
+    }
+    release();
+    if (!c.late) {
+      await until(() => outcomeOf(r, 0, epoch) !== undefined, "the probe's outcome");
+      assert.equal(outcomeOf(r, 0, epoch)!.kind, "accepted");
+      assert.deepEqual(r.bindings, [epoch]);
+      assert.equal(closed, 0);
+      return;
+    }
+    await until(() => outcomeOf(r, 0, epoch) !== undefined, "the probe's outcome");
+    await sleep(20);
+    assert.deepEqual(r.events.filter((e) => OUTCOMES.includes(e.kind)), [{ kind: "probe_timeout", epoch }], "one timeout, and nothing else");
+    assert.deepEqual(r.bindings, [], "nothing bound for a remote that came after the deadline");
+    assert.equal(r.d.load.generations, 0);
+    assert.equal(closed, 1, "the remote is closed, once");
+    // The timeout is applied once, from the deadline: 3 s of backoff, one attempt charged.
+    const state = r.policy.inspect();
+    assert.equal(state.probe, undefined);
+    assert.equal(state.candidates.find((x) => x.epoch === epoch)?.retryAt, started + LIMITS.probeDeadlineMs + LIMITS.backoffBaseMs);
+    assert.equal(r.policy.attemptCount, 1);
+    // The bridge's own timer, when it does run, finds the probe finished.
+    const before = js(state);
+    const reports = r.events.length;
+    held.run = true;
+    await sleep(30);
+    assert.equal(r.events.length, reports, "the late timer reports nothing");
+    assert.equal(js({ ...r.policy.inspect(), now: 0 }), js({ ...JSON.parse(before), now: 0 }), "and changes nothing but the policy's clock");
+    assert.equal(r.calls.length, 1);
+  }, { held: true }));
