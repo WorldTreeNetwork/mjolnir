@@ -1,0 +1,46 @@
+--- a/node_modules/@moq/net/src/track.ts
++++ b/node_modules/@moq/net/src/track.ts
+@@ -344,6 +344,16 @@
+  * The obsolete `maxAge` and `maxDelay` fields are refused at runtime; use `delay`.
+  */
+ export interface Subscription {
++	/**
++	 * Whether this reader asks the producer's fills for what it misses. Defaults to `true`.
++	 *
++	 * `false` makes the subscription live-only: a group that never arrives, or arrives without
++	 * its head, is skipped once the budget gives it up and is never requested again, so this
++	 * reader causes no FETCH. Groups that arrive are delivered as before, late ones and cached
++	 * ones at a join included, and {@link Subscriber.fetch} still works. Local only: nothing on
++	 * the wire changes, and the subscriptions of other readers of the track are not affected.
++	 */
++	fills?: boolean;
+ 	/** Delivery priority relative to this session's other subscriptions (`-128..=127`, higher first). Defaults to `0`. */
+ 	priority?: number;
+ 	/** How far behind the live edge this subscriber plays; see {@link Delay}. Omitted is all zero. */
+@@ -423,6 +433,8 @@
+ 		},
+ 		order: orderOf(subscription.order),
+ 		ranges: subscription.ranges === undefined ? [{}] : rangesOf(subscription.ranges),
++		// Present only when switched off, so a default subscription is the object it was.
++		...(subscription.fills === false ? { fills: false as const } : {}),
+ 	};
+ }
+ 
+@@ -450,6 +462,8 @@
+ 			combined = { ...subscription };
+ 			continue;
+ 		}
++		// Local to each reader: the aggregate says no fills only if every reader does.
++		if (subscription.fills !== false) delete combined.fills;
+ 
+ 		combined.priority = Math.max(combined.priority ?? 0, subscription.priority ?? 0);
+ 		combined.delay = {
+@@ -3526,6 +3540,8 @@
+ 	#askFills(start: bigint, end: bigint, drift?: Drift): bigint | undefined {
+ 		const producer = this.#state.producer;
+ 		if (this.#resume || !producer || this.#left) return undefined;
++		// A live-only reader owes nothing to a fill and asks none (Subscription.fills).
++		if (this.#state.update.peek()?.fills === false) return undefined;
+ 		const fills = fillsOf(producer);
+ 		// A fill already out can be joined even once its handler's handle closed.
+ 		if (fills.serving || fills.active) {
