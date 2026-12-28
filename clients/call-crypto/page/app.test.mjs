@@ -237,8 +237,8 @@ test("page: a second call in the same tab starts with the choices of a new page,
 
 // ---- a reader with no room for a new stream of a person (mjolnir-zyuz) ----
 const LIMIT = {
-  guest: "This person cannot be followed any longer in this session. Open a fresh invite to rejoin.",
-  owner: "This person cannot be followed any longer in this session. Leaving ends your copy of this call.",
+  guest: "No room to follow more of this person right now. What is already playing continues, and this clears when there is room. Open a fresh invite to start again.",
+  owner: "No room to follow more of this person right now. What is already playing continues, and this clears when there is room. Leaving ends your copy of this call.",
 };
 /** A guest's page on the Join screen. */
 async function guestPage() {
@@ -261,7 +261,7 @@ for (const role of ["guest", "owner"])
     reader("alice").report({ kind: "probe_refused", epoch: epochOf(901), reason: "generation_limit", since: 0, refusals: 1, sustained: false });
     await turns();
     const before = [line("alice").textContent, line("bob").textContent];
-    assert.ok(before[0].startsWith("alice: ") && !before[0].includes("followed any longer"));
+    assert.ok(before[0].startsWith("alice: ") && !before[0].includes("No room to follow"));
     const readers = made.decryptors.length;
     const devicesBefore = p.all();
     asked();

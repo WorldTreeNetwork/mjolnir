@@ -55,9 +55,10 @@ export const STATE_TEXT: Record<StatusCode, string> = {
   older_stream_only: "Only an older stream from this person is available.",
   unavailable_retryable: "Waiting for this person's stream.",
   metadata_difference: "This person's stream settings changed; some tracks may not play.",
-  // Words of proposal-2026-12-27-reconnect-r3.md §4.11 (reader limit). Said while it lasts.
-  peer_limit_guest: "This person cannot be followed any longer in this session. Open a fresh invite to rejoin.",
-  peer_limit_host: "This person cannot be followed any longer in this session. Leaving ends your copy of this call.",
+  // Words of proposal-2026-12-27-reconnect-r3.md §4.11 (reader limit). Said while it lasts:
+  // playback already under way continues, and the line is taken back when the reader has room again.
+  peer_limit_guest: "No room to follow more of this person right now. What is already playing continues, and this clears when there is room. Open a fresh invite to start again.",
+  peer_limit_host: "No room to follow more of this person right now. What is already playing continues, and this clears when there is room. Leaving ends your copy of this call.",
   reconnect_kept: "Could not reconnect. The current connection is still active.",
   transport_api_missing: "This browser cannot open the call connection (WebTransport is missing).",
   // The connection is there and this device is not publishing: watching goes on.
