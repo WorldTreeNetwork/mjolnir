@@ -246,9 +246,16 @@ const MUTANTS = [
   {
     name: "ended-connection-current-for-the-call",
     breaks: "an end that has come is found before the call is applied, whichever is heard of first",
-    find: "          this.#watchConnection();\n          next();\n",
-    put: "          next();\n          this.#watchConnection();\n",
+    find: "          this.#watchConnection();\n",
+    put: "          next();\n          this.#watchConnection();\n          next = () => {};\n",
     kills: [/^§4.4 the replacement's refusal/],
+  },
+  {
+    name: "handoff-advances-before-the-cause",
+    breaks: "P7: a cause that can be read is read before a failed handoff goes on to the next relay",
+    find: "          this.#watchDying();\n          next();\n",
+    put: "          next();\n          this.#watchDying();\n",
+    kills: [/^P7 a handoff fails/],
   },
   {
     name: "stop-not-armed-in-the-wait",

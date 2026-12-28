@@ -15,10 +15,10 @@
 //   here        one attempt at a time, one current connection, one outcome for each.
 //
 // ONE STEP. Every call into the core, every settled promise and every timer goes through `#enter`:
-// a call's end and a connection's that have already come are found, the call is applied, then
-// `#tick` brings the rest up to the present, then the page is told. The clocks, `ended()`, the feeds
-// and the admission are read again each time, so it does not matter which event came first, came
-// twice, or whether a timer slept. Nothing in a step awaits.
+// a call's end, a connection's, and the cause of a loss are found if they have already come, the
+// call is applied, then `#tick` brings the rest up to the present, then the page is told. The
+// clocks, `ended()`, the feeds and the admission are read again each time, so it does not matter
+// which event came first, came twice, or whether a timer slept. Nothing in a step awaits.
 // A call made from inside a step (a reader's report, the page's listener) runs after it, in the
 // same turn. There is one timer, set anew after every step for the earliest thing that time alone
 // will change.
@@ -286,6 +286,9 @@ export class SupervisedCore<I, O, T extends Transport = Transport> {
           // Nor is a connection that has ended current for the call, whichever was heard of first:
           // an answer to a handoff is then the outage's, and charged (§4.4).
           this.#watchConnection();
+          // And why the last one was lost, if that can be read: a failed handoff goes on to the next
+          // relay inside the call, and must not present a revision that is known to be expired (P7).
+          this.#watchDying();
           next();
         }
         this.#tick();
@@ -300,7 +303,6 @@ export class SupervisedCore<I, O, T extends Transport = Transport> {
   /** Bring everything up to this instant, in the order of what takes precedence. */
   #tick(): void {
     if (this.#callEnded()) return;
-    this.#watchDying();
     // The stop comes before any work of the window it ended (P5).
     const r = this.#round;
     if (r !== undefined && !this.#pacing.current(r.id)) this.#dropRound(r);

@@ -751,6 +751,48 @@ test("§4.4 the replacement's refusal is dispatched before the connection's own 
   }
 });
 
+test("P7 a handoff fails while the lost connection's cause is awaited, and that cause is expired: the next relay is not asked with that revision, whichever is dispatched first; a newer one is still presented there", async () => {
+  for (const paste of ["never", "before the handoff", "during it"] as const)
+    for (const first of ["the connection's end", "the handoff's refusal"] as const) {
+      const which = `${paste}, ${first}`;
+      const w = world({ relays: 2 });
+      const a = await w.up();
+      await w.advance(40 * S);
+      if (paste === "before the handoff") w.admission.paste(2, 1e6);
+      w.core.reconnect();
+      if (paste === "during it") w.admission.paste(2, 1e6);
+      await w.advance(2 * S);
+      fallSilent(a);
+      await w.advance(50);
+      // Both have happened before the core hears of either.
+      const b = w.last;
+      b.fail("refused");
+      a.end("expired", first === "the connection's end" ? "told" : "quietly");
+      await settle();
+      // The late notification of an end that was read already.
+      a.settleClosed("expired");
+      a.changed();
+      await settle();
+      const own = paste === "before the handoff" ? 2 : 1;
+      const want = [[0, 1, "r0.example"], [40 * S, own, "r0.example"]];
+      if (paste !== "never") want.push([42_050, 2, "r1.example"]);
+      const dials = () => w.dials.map((d) => [d.at, d.rev, d.url.hostname]);
+      assert.deepEqual(dials(), want, which);
+      letGo(w.dials[0]!, a);
+      letGo(b);
+      if (paste !== "never") {
+        assert.ok(!w.last.signal.aborted, `${which}: the newer revision's dial goes on`);
+        await w.up();
+        assert.deepEqual([w.core.view().state, w.admission.active?.rev], ["connected", 2], which);
+        continue;
+      }
+      assert.deepEqual([w.core.view().state, w.core.view().unusable], ["no_admission", "expired"], which);
+      await w.advance(600 * S);
+      w.core.reconnect();
+      assert.deepEqual(dials(), want, `${which}: nor later`);
+    }
+});
+
 test("a loss whose cause is awaited does not show the cause of an earlier handoff", async () => {
   const w = world();
   const a = await w.up();
