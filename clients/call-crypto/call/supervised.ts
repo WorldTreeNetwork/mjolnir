@@ -69,6 +69,9 @@ export interface AdmissionSource {
   /**
    * The connection that presented `rev` was installed: `rev` is the active grant from now on (A3).
    * The core alone calls this, and only then: a revision a relay refused never becomes active.
+   * `rev` need not be the candidate any more: a newer one may have been pasted, or this one
+   * withdrawn, while it was dialed. So a source keeps the expiry of every revision it offered since
+   * the active one, and `active` is that revision with its own expiry.
    */
   admitted(rev: number): void;
 }

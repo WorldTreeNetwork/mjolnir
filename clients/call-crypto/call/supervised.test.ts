@@ -137,9 +137,12 @@ class FakeAdmission implements AdmissionSource {
   unusable: AdmissionSnapshot["unusable"];
   listeners = new Set<() => void>();
   admissions: number[] = [];
+  /** The expiry of every revision that was offered, which a newer paste or a withdrawal keeps. */
+  offered = new Map<number, number>();
   reads = 0;
   snapshot(): AdmissionSnapshot {
     this.reads++;
+    if (this.candidate) this.offered.set(this.candidate.rev, this.candidate.expiresAt);
     return { callEndsAt: this.callEndsAt, active: this.active, candidate: this.candidate, unusable: this.unusable };
   }
   onChange(fn: () => void) {
@@ -148,7 +151,9 @@ class FakeAdmission implements AdmissionSource {
   }
   admitted(rev: number) {
     this.admissions.push(rev);
-    if (this.candidate?.rev === rev) this.active = { rev, expiresAt: this.candidate.expiresAt };
+    const expiresAt = this.offered.get(rev);
+    assert.ok(expiresAt !== undefined, `revision ${rev} was offered`);
+    this.active = { rev, expiresAt };
     this.changed();
   }
   changed() {
@@ -995,6 +1000,37 @@ test("T14 an attempt stands on its own revision: that revision's expiry gives it
   v = x.core.view();
   assert.deepEqual([v.state, x.dials.length], ["connected", 1]);
   assert.deepEqual(x.admission.admissions, [1], "what was admitted is what it presented");
+});
+
+test("T14 an install makes the grant that was presented the active one, with its own expiry: pasted over or withdrawn while it was dialed, kept across a loss, and replaced only by the next install", async () => {
+  const w = world({ expiresAt: 100 });
+  const active = () => w.admission.snapshot().active;
+  w.admission.paste(2, 1e6);
+  assert.equal(active(), null, "nothing is admitted while dialing");
+  await w.up(P("alice", 1));
+  assert.deepEqual(active(), { rev: 1, expiresAt: 100 }, "the revision in flight, not the newer paste");
+  assert.equal(w.admission.snapshot().candidate!.rev, 2, "which stays what the next dial presents");
+  // Its expiry is what ends the connection, and a loss keeps it.
+  await w.advance(100 * S);
+  assert.deepEqual([w.core.view().state, w.core.view().cause], ["reconnecting", "expired"]);
+  assert.deepEqual(active(), { rev: 1, expiresAt: 100 });
+  // Revision 2 is in flight: pasted over, and then withdrawn.
+  assert.equal(w.last.rev, 2);
+  w.admission.paste(3, 2e6);
+  w.admission.candidate = null;
+  w.admission.unusable = "none";
+  w.admission.changed();
+  await w.up(P("alice", 2));
+  assert.deepEqual(active(), { rev: 2, expiresAt: 1e6 });
+  assert.deepEqual(w.admission.admissions, [1, 2]);
+  // A handoff that is refused promotes nothing.
+  w.admission.paste(4, 3e6);
+  await w.advance(40 * S);
+  w.core.reconnect();
+  assert.equal(w.last.rev, 4);
+  w.last.fail("refused");
+  await settle();
+  assert.deepEqual([active(), w.admission.admissions], [{ rev: 2, expiresAt: 1e6 }, [1, 2]]);
 });
 
 test("T14 a relay that says expired rejects the revision presented and no other: no relay is asked with it again, and a newer one is", async () => {

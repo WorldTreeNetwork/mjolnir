@@ -360,7 +360,14 @@ const MUTANTS = [
     breaks: "A3: an installed grant becomes the active one",
     find: "    this.#p.admission.admitted(b.rev);\n",
     put: "",
-    kills: [/^T14 the connection's own revision/],
+    kills: [/^T14 the connection's own revision/, /^T14 an install makes/],
+  },
+  {
+    name: "newest-admitted",
+    breaks: "A3: what becomes active is the grant that was presented, not the newest",
+    find: "this.#p.admission.admitted(b.rev);",
+    put: "this.#p.admission.admitted(this.#candidate()?.rev ?? b.rev);",
+    kills: [/^T14 an attempt stands/, /^T14 an install makes/],
   },
   {
     name: "admitted-too-soon",
