@@ -87,6 +87,8 @@ Native builds on the host run with `CARGO_BUILD_JOBS=1` under a 200% CPU cap and
 ./scripts/deploy.sh <host> --gateway --full   # gateway AND the Elixir release (hot cutover, no unit restart)
 ```
 
+`--full` and any run without `--app-only` also install the blob door, AIE and Redis sidecars. The blob door's managed storage work has no owner cutover yet (`mjolnir-weew.8`), so to ship the controller and gateway without it run `--app-only`, then `--gateway`.
+
 Every other invocation (no flags, `--agent`, `--rootfs`, `--runner`) still builds and restarts Elixir exactly as before.
 
 **VM Operations** — use the **`mj` binary** (`native/mjolnir_client/`). It talks to the public API with token auth (`mj login` / `mj status`), so it works from anywhere — no SSH tunnel. There are no `just vm-*` recipes; `mj` is the whole VM/snapshot surface.
@@ -173,7 +175,7 @@ The full guest agent is built as part of `just deploy` (which runs `scripts/depl
 
 Universal host services on `:host_api_ip` (`10.200.0.1`, `dummy-mjolnir` — not loopback). Guests find locators in `/etc/mjolnir/vm.json`. Catalog: [`docs/guide/host-sidecars.md`](docs/guide/host-sidecars.md).
 
-- **Blob door** `:7222` — content-addressed blobs (ADR 0003, spec `blob-store`). `blob_door_url` → `PUT/GET /storage/blob/b3/{hash}`. Operator: `docs/runbooks/blob-door.md`. Rides `just deploy`. Sites Recrypt: `MJOLNIR_RECRYPT_STORAGE_URL=http://10.200.0.1:7222` (`mjolnir-u8v7.4`). Content hashes and IdentiKey fingerprints are real Blake3 (`mjolnir-b3`). Live sites inventory: `docs/guide/live-sites.md`.
+- **Blob door** `:7222` — content-addressed blobs (ADR 0003, spec `blob-store`). `blob_door_url` → `PUT/GET /storage/blob/b3/{hash}`. Operator: `docs/runbooks/blob-door.md`. Rides `just deploy`. Sites Recrypt: `MJOLNIR_RECRYPT_STORAGE_URL=http://10.200.0.1:7222` (`mjolnir-u8v7.4`). Content hashes and IdentiKey fingerprints are real Blake3 (`mjolnir-b3`). Live sites inventory: `docs/guide/live-sites.md`. Every published site is also at `https://<site>-<fp8>.sites.worldtree.network` (live 2026-12-28; `Mjolnir.Sites.DefaultHost`). Unknown names there redirect to `park.worldtree.network`. The production cert names are pinned in `[acme].domains` in `/etc/mjolnir/gateway.toml`: a new wildcard apex needs its names there as well as a `[[domain]]` block. Apply with `systemctl reload mjolnir-gateway`; a failed issue on reload keeps the current certificate.
 - **Postgres** `:5432` — declared tenant DBs only (`DATABASE_URL` in deploy secrets). Runbook: `docs/runbooks/host-postgres-tenants.md`. Extra app keys: `mj secrets set <app> KEY` then redeploy. Guide: `docs/guide/deploying-an-app.md`.
 - **Redis** `:6379` — AUTH, AOF everysec, systemd not OTP (`REDIS_URL` in deploy secrets). Runbook: `docs/runbooks/host-redis.md`. ADR 0007.
 - **API** `:4000` — `api_url`. Guests do not get the localhost auth bypass.
