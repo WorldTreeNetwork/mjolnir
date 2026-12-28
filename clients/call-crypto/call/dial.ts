@@ -18,6 +18,11 @@ export interface DialOptions<I, O> {
   signal: AbortSignal;
   /** The attempt's limit, from this call. Not positive: the limit has passed, and nothing is dialed. */
   timeoutMs: number;
+  /**
+   * To be called for every transport constructed for this attempt, the pin's hedge included (§4.8,
+   * the third count of T11). page/dial.ts does not call it: the pin has no hook for it.
+   */
+  opened?: () => void;
 }
 
 /**
