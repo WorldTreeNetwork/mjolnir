@@ -1,6 +1,8 @@
 # add-gateway-apex-certs
 
-> **PENDING**
+> **ACTIVE BUILD**
+
+Activated by the campaign grant on `mjolnir-9514` ("get your plan reviewed, then orchestrate completing those changes", Duke, 2026-12-28). The gateway tasks (G) are active now. The controller tasks (C) start when the D8 cutover rule is accepted in `reviews/2026-12-28-advise-5.md`.
 
 **Rigor:** architecture (public TLS)
 **Capability:** gateway-certs (new)
