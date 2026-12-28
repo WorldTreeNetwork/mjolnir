@@ -58,15 +58,15 @@ cloudflare_api_token_file = "/etc/mjolnir/cloudflare-token"
 # fallthrough controls what happens when no explicit [[route]] matches.
 
 # VM-fanout apex: every subdomain is an Iroh z32 node ID unless pinned by a
-# [[route]] below. Cert SAN auto-derives to {*.vm.worldtree.network, vm.worldtree.network}.
+# [[route]] below. Each exact name is its own certificate. A wildcard is
+# ordered only when the apex wildcard setting allows it.
 [[domain]]
 suffix      = "vm.worldtree.network"
 fallthrough = "iroh"    # optional; this is the default
 
 # Hand-curated apex: only explicit [[route]] entries serve. Unmatched
-# subdomains return 404 with no Iroh decode attempt. Cert SAN auto-derives
-# to {worldtree.network, <each route subdomain>.worldtree.network} — NO
-# wildcard, reducing attack surface and enumeration leakage (spec Decision 7).
+# subdomains return 404 with no Iroh decode attempt. Each exact name is its
+# own certificate. `wildcard = false` does not order `*.suffix`.
 # `wildcard` defaults to true for iroh, parked and sites, and false for none.
 # Set it explicitly when a none apex should still be issued as `*.suffix`.
 # It does not change routing.
@@ -78,7 +78,7 @@ fallthrough = "none"
 # Parking apex: unmatched names (and the bare apex) serve the berth page.
 # Binding a name is an [[alias]] to the VM's Iroh node ID — NAT-reachable,
 # and the local [[route]] generator still overlays TAP-IP when the VM is
-# on this host. Cert SAN auto-derives to {*.identikey.me, identikey.me}.
+# on this host. The apex and a one-label wildcard are separate certificates.
 [[domain]]
 suffix      = "identikey.me"
 fallthrough = "parked"

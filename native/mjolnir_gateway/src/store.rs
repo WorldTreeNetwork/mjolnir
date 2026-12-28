@@ -9,6 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::files::{self, read_regular};
+
 const LEGACY: &[&str] = &["fullchain.pem", "privkey.pem", "metadata.json"];
 
 #[derive(Debug)]
@@ -38,6 +40,20 @@ pub struct AttemptRecord {
     pub backoff_secs: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TxtId {
+    pub zone: String,
+    pub id: String,
+}
+
+/// Only `NotFound` means there is no attempt. Anything else must not be ordered.
+#[derive(Debug)]
+pub enum AttemptRead {
+    Absent,
+    Present(AttemptRecord),
+    Unreadable(String),
+}
+
 pub fn bundle_dir_name(name: &str) -> String {
     match name.strip_prefix("*.") {
         Some(rest) => format!("_wildcard.{rest}"),
@@ -64,18 +80,70 @@ pub fn bundle_path(root: &Path, name: &str) -> PathBuf {
     name_dir(root, name).join("bundle.pem")
 }
 
-pub fn read_attempt(root: &Path, name: &str) -> Option<AttemptRecord> {
-    let bytes = fs::read(attempt_path(root, name)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+pub fn read_attempt(root: &Path, name: &str) -> AttemptRead {
+    match read_regular(&attempt_path(root, name), 64 * 1024) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => AttemptRead::Absent,
+        Err(e) => AttemptRead::Unreadable(e.to_string()),
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(record) => AttemptRead::Present(record),
+            Err(e) => AttemptRead::Unreadable(e.to_string()),
+        },
+    }
 }
 
 /// Durably record the next permitted time. Failure means the caller must not order.
 pub fn write_attempt(root: &Path, name: &str, record: &AttemptRecord) -> Result<(), StoreError> {
     let dir = name_dir(root, name);
     fs::create_dir_all(&dir)?;
+    sync_dir(&dir)?;
+    if let Some(parent) = dir.parent() {
+        sync_dir(parent)?;
+    }
     let bytes = serde_json::to_vec(record).map_err(|_| StoreError::Invalid("attempt json"))?;
     atomic_write(&dir.join("attempt.json"), &bytes, 0o600)?;
     Ok(())
+}
+
+pub fn read_txt_ids(root: &Path, name: &str) -> Result<Vec<TxtId>, StoreError> {
+    let path = name_dir(root, name).join("txt.json");
+    match read_regular(&path, 64 * 1024) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| StoreError::Invalid("txt json")),
+    }
+}
+
+pub fn write_txt_ids(root: &Path, name: &str, ids: &[TxtId]) -> Result<(), StoreError> {
+    let dir = name_dir(root, name);
+    fs::create_dir_all(&dir)?;
+    sync_dir(&dir)?;
+    let path = dir.join("txt.json");
+    if ids.is_empty() {
+        return match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        };
+    }
+    let bytes = serde_json::to_vec(ids).map_err(|_| StoreError::Invalid("txt json"))?;
+    atomic_write(&path, &bytes, 0o600)
+}
+
+pub fn list_name_dirs(root: &Path) -> Result<Vec<String>, StoreError> {
+    let dir = root.join("names");
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            names.push(name_from_dir(&entry.file_name().to_string_lossy()));
+        }
+    }
+    Ok(names)
 }
 
 pub fn clear_attempt(root: &Path, name: &str) -> Result<(), StoreError> {
@@ -93,56 +161,49 @@ pub enum StoreOutcome {
     KeptCurrent,
 }
 
-/// Replace the bundle only when `not_after` is strictly newer than a valid
-/// bundle already stored for the same name. An unreadable bundle is missing.
-pub fn store_bundle(
-    root: &Path,
-    name: &str,
-    pem: &[u8],
-    not_after: SystemTime,
-) -> Result<StoreOutcome, StoreError> {
-    if pem.is_empty() || !pem_has_key_and_cert(pem) {
+/// Replace the bundle only when the leaf is a newer valid certificate for
+/// this exact name. Expiry comes from the leaf. An unreadable bundle is missing.
+pub fn store_bundle(root: &Path, name: &str, pem: &[u8]) -> Result<StoreOutcome, StoreError> {
+    let now = SystemTime::now();
+    let incumbent = read_bundle(root, name).and_then(|bytes| {
+        crate::catalog::material_from_pem(&bytes, None)
+            .filter(|material| crate::catalog::sole_san(material, name))
+            .map(|material| material.not_after)
+    });
+    if crate::catalog::acceptable_replacement(pem, name, incumbent, now).is_none() {
         return Err(StoreError::Invalid(
-            "bundle must hold a key and a certificate",
+            "certificate is not a newer valid certificate for this name",
         ));
     }
     let dir = name_dir(root, name);
     fs::create_dir_all(&dir)?;
-    let path = dir.join("bundle.pem");
-    if let Some(existing) = read_bundle_not_after(&path) {
-        if not_after <= existing {
-            return Ok(StoreOutcome::KeptCurrent);
-        }
-    }
-    atomic_write(&path, pem, 0o600)?;
+    sync_dir(&dir)?;
+    atomic_write(&dir.join("bundle.pem"), pem, 0o600)?;
     Ok(StoreOutcome::Stored)
 }
 
 pub fn read_bundle(root: &Path, name: &str) -> Option<Vec<u8>> {
     let path = bundle_path(root, name);
-    let bytes = fs::read(&path).ok()?;
-    if pem_has_key_and_cert(&bytes) {
+    let bytes = read_regular(&path, files::MAX_PEM).ok()?;
+    if crate::catalog::material_from_pem(&bytes, None).is_some() {
         Some(bytes)
     } else {
         None
     }
 }
 
-/// Every stored bundle that parses. A corrupt file is skipped.
-pub fn load_bundles(root: &Path) -> Vec<(String, Vec<u8>)> {
-    let dir = root.join("names");
-    let entries = match fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(_) => return Vec::new(),
-    };
+/// Every stored bundle that parses. A missing directory is empty. Any other
+/// directory error is returned so the caller does not order against an
+/// unknown store.
+pub fn load_bundles(root: &Path) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
+    let names = list_name_dirs(root)?;
     let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let name = name_from_dir(&entry.file_name().to_string_lossy());
+    for name in names {
         if let Some(bytes) = read_bundle(root, &name) {
             out.push((name, bytes));
         }
     }
-    out
+    Ok(out)
 }
 
 pub fn legacy_files_unchanged(root: &Path, before: &[(String, Option<Vec<u8>>)]) -> bool {
@@ -166,17 +227,10 @@ pub fn snapshot_legacy(root: &Path) -> Vec<(String, Option<Vec<u8>>)> {
         .collect()
 }
 
-fn read_bundle_not_after(path: &Path) -> Option<SystemTime> {
-    let bytes = fs::read(path).ok()?;
-    if !pem_has_key_and_cert(&bytes) {
-        return None;
-    }
-    crate::catalog::not_after_of_pem(&bytes)
-}
-
-fn pem_has_key_and_cert(pem: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(pem);
-    text.contains("PRIVATE KEY") && text.contains("BEGIN CERTIFICATE")
+fn sync_dir(path: &Path) -> Result<(), StoreError> {
+    let dir = File::open(path)?;
+    dir.sync_all()?;
+    Ok(())
 }
 
 fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<(), StoreError> {
@@ -191,7 +245,7 @@ fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<(), StoreError> {
             .unwrap_or_default()
             .as_nanos()
     ));
-    {
+    let write_result = (|| -> Result<(), StoreError> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -202,11 +256,17 @@ fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<(), StoreError> {
         let mut file = options.open(&tmp)?;
         file.write_all(data)?;
         file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
     }
-    fs::rename(&tmp, path)?;
-    if let Ok(dir) = File::open(parent) {
-        let _ = dir.sync_all();
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
     }
+    sync_dir(parent)?;
     Ok(())
 }
 
@@ -248,51 +308,91 @@ mod tests {
         fs::write(root.join("privkey.pem"), b"key").unwrap();
         fs::write(root.join("metadata.json"), b"{}").unwrap();
         let before = snapshot_legacy(root);
-        let bad = name_dir(root, "example.com").join("bundle.pem");
+        let bad = name_dir(root, "a.example.com").join("bundle.pem");
         fs::create_dir_all(bad.parent().unwrap()).unwrap();
         fs::write(&bad, b"not a certificate").unwrap();
-        assert!(read_bundle(root, "example.com").is_none());
-        store_bundle(
-            root,
-            "example.com",
-            &pem(),
-            UNIX_EPOCH + Duration::from_secs(10),
-        )
-        .unwrap();
+        assert!(read_bundle(root, "a.example.com").is_none());
+        store_bundle(root, "a.example.com", &pem()).unwrap();
         assert!(legacy_files_unchanged(root, &before));
-        assert!(read_bundle(root, "example.com").is_some());
+        assert!(read_bundle(root, "a.example.com").is_some());
+    }
+
+    fn pem_dated(not_after_year: i32) -> Vec<u8> {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let mut params = rcgen::CertificateParams::new(vec!["a.example.com".into()]).unwrap();
+        params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+        params.not_after = rcgen::date_time_ymd(not_after_year, 1, 1);
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        format!("{}{}", key.serialize_pem(), cert.pem()).into_bytes()
     }
 
     #[test]
     fn rotation_keeps_the_newer_bundle() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let older = UNIX_EPOCH + Duration::from_secs(100);
-        let newer = UNIX_EPOCH + Duration::from_secs(200);
         assert_eq!(
-            store_bundle(root, "a.example.com", &pem(), newer).unwrap(),
+            store_bundle(root, "a.example.com", &pem_dated(2030)).unwrap(),
             StoreOutcome::Stored
         );
         let first = fs::read(bundle_path(root, "a.example.com")).unwrap();
-        assert_eq!(
-            store_bundle(root, "a.example.com", &pem(), older).unwrap(),
-            StoreOutcome::KeptCurrent
-        );
+        assert!(store_bundle(root, "a.example.com", &pem_dated(2028)).is_err());
         assert_eq!(fs::read(bundle_path(root, "a.example.com")).unwrap(), first);
-        let _ = older;
+        assert_eq!(
+            store_bundle(root, "a.example.com", &pem_dated(2036)).unwrap(),
+            StoreOutcome::Stored
+        );
+        assert_ne!(fs::read(bundle_path(root, "a.example.com")).unwrap(), first);
+    }
+
+    #[test]
+    fn a_wrong_name_does_not_replace_the_incumbent() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        store_bundle(root, "a.example.com", &pem()).unwrap();
+        let first = fs::read(bundle_path(root, "a.example.com")).unwrap();
+        let mut params = rcgen::CertificateParams::new(vec!["other.example.com".into()]).unwrap();
+        params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2038, 1, 1);
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        let wrong = format!("{}{}", key.serialize_pem(), cert.pem()).into_bytes();
+        assert!(store_bundle(root, "a.example.com", &wrong).is_err());
+        assert_eq!(fs::read(bundle_path(root, "a.example.com")).unwrap(), first);
     }
 
     #[test]
     fn replace_of_a_missing_bundle_file_is_a_create() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!bundle_path(dir.path(), "new.example.com").exists());
-        store_bundle(
-            dir.path(),
-            "new.example.com",
-            &pem(),
-            UNIX_EPOCH + Duration::from_secs(5),
-        )
-        .unwrap();
-        assert!(bundle_path(dir.path(), "new.example.com").exists());
+        assert!(!bundle_path(dir.path(), "a.example.com").exists());
+        store_bundle(dir.path(), "a.example.com", &pem()).unwrap();
+        assert!(bundle_path(dir.path(), "a.example.com").exists());
+    }
+
+    #[test]
+    fn unreadable_attempt_is_not_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = attempt_path(dir.path(), "a.example.com");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"{").unwrap();
+        assert!(matches!(
+            read_attempt(dir.path(), "a.example.com"),
+            AttemptRead::Unreadable(_)
+        ));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(&path, b"{}").unwrap();
+            let mut perms = fs::metadata(&path).unwrap().permissions();
+            perms.set_mode(0o0);
+            fs::set_permissions(&path, perms.clone()).unwrap();
+            assert!(matches!(
+                read_attempt(dir.path(), "a.example.com"),
+                AttemptRead::Unreadable(_)
+            ));
+            perms.set_mode(0o600);
+            fs::set_permissions(&path, perms).unwrap();
+        }
     }
 }

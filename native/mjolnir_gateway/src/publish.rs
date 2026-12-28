@@ -81,7 +81,10 @@ pub fn write_applied(state_dir: &Path, digest: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Swap the table, then the marker. On a write failure the marker is removed.
+/// Swap the table, drop the previous marker, then write the new digest.
+/// If the previous marker cannot be removed, the new digest is not written.
+/// A failed write leaves no marker, so the previous digest cannot confirm the
+/// table that was just installed.
 pub fn apply_table<T>(
     table: &ArcSwap<T>,
     state_dir: &Path,
@@ -89,6 +92,7 @@ pub fn apply_table<T>(
     digest: &str,
 ) -> io::Result<()> {
     table.store(next);
+    clear_applied(state_dir)?;
     if let Err(e) = write_applied(state_dir, digest) {
         let _ = clear_applied(state_dir);
         return Err(e);
@@ -153,12 +157,11 @@ mod tests {
         commit_marker(&mut marker, &"bb".repeat(32), false);
         assert!(marker.is_none());
         let dir = tempfile::tempdir().unwrap();
-        write_applied(dir.path(), &"aa".repeat(32)).unwrap();
-        let blocking = applied_path(dir.path());
-        fs::remove_file(&blocking).unwrap();
-        fs::create_dir(&blocking).unwrap();
-        let err = write_applied(dir.path(), &"bb".repeat(32));
+        let table = ArcSwap::from_pointee(1u32);
+        apply_table(&table, dir.path(), Arc::new(1), &"aa".repeat(32)).unwrap();
+        let err = apply_table(&table, dir.path(), Arc::new(2), "not-a-digest");
         assert!(err.is_err());
-        clear_applied(dir.path()).ok();
+        assert!(read_applied(dir.path()).unwrap().is_none());
+        assert_eq!(*table.load_full(), 2);
     }
 }

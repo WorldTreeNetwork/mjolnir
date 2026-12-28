@@ -16,6 +16,11 @@ changes it. The server writes that digest and a newline to
 swap. A failed write removes the file. Startup removes a marker left by an
 earlier process before the first swap.
 
+Issuance runs on its own thread. It reads one configuration snapshot per pass
+and tells the accept loop when a name was stored. The accept loop is the only
+writer of the certificate catalog, so a reload cannot be overwritten by an
+older snapshot.
+
 `config check --json` prints one object, version 1, with `digest`, `apexes`
 (`suffix`, `fallthrough`, `wildcard`), `names`, and `hosts` (`fqdn`, `kind`,
 `source`, `backend`). `config classify` prints `local`, `iroh`, `parked`, or

@@ -68,44 +68,38 @@ struct CreateTxtBody<'a> {
 
 // ── Client ────────────────────────────────────────────────────────────────────
 
+#[derive(Clone)]
 pub struct CloudflareClient {
     http: reqwest::Client,
     token: String,
-    #[cfg(test)]
     base_url: String,
 }
 
 impl CloudflareClient {
     pub fn new(token: impl Into<String>) -> Result<Self, CloudflareError> {
-        let http = reqwest::ClientBuilder::new()
-            .timeout(Duration::from_secs(30))
-            .build()?;
+        Self::with_options(token, BASE_URL, Duration::from_secs(30))
+    }
+
+    pub fn with_options(
+        token: impl Into<String>,
+        base_url: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<Self, CloudflareError> {
+        let http = reqwest::ClientBuilder::new().timeout(timeout).build()?;
         Ok(Self {
             http,
             token: token.into(),
-            #[cfg(test)]
-            base_url: BASE_URL.to_owned(),
+            base_url: base_url.into(),
         })
+    }
+
+    fn base(&self) -> &str {
+        &self.base_url
     }
 
     #[cfg(test)]
     fn with_base_url(token: impl Into<String>, base_url: impl Into<String>) -> Self {
-        let http = reqwest::ClientBuilder::new()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .expect("reqwest client");
-        Self {
-            http,
-            token: token.into(),
-            base_url: base_url.into(),
-        }
-    }
-
-    fn base(&self) -> &str {
-        #[cfg(test)]
-        return &self.base_url;
-        #[cfg(not(test))]
-        BASE_URL
+        Self::with_options(token, base_url, Duration::from_secs(30)).expect("reqwest client")
     }
 
     /// Check a CF response for API-level errors and unwrap the result.

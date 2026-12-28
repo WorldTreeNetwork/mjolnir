@@ -103,19 +103,38 @@ fn unix_to_system_time(secs: u64) -> SystemTime {
 
 /// Atomically write bytes to `path` via a sibling `.tmp` file + rename.
 fn atomic_write(path: &std::path::Path, data: &[u8]) -> Result<(), AcmeError> {
-    let tmp_path = path.with_extension("tmp");
-    // 0600 from the first byte. A later chmod would leave a window.
+    let parent = path.parent().ok_or_else(|| {
+        AcmeError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "no parent",
+        ))
+    })?;
+    let tmp_path = parent.join(format!(
+        ".{}.{}.tmp",
+        path.file_name().and_then(|s| s.to_str()).unwrap_or("blob"),
+        std::process::id()
+    ));
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut f = options.open(&tmp_path)?;
-    f.write_all(data)?;
-    f.sync_all()?;
-    fs::rename(&tmp_path, path)?;
+    let write = (|| -> Result<(), AcmeError> {
+        let mut f = options.open(&tmp_path)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
     Ok(())
 }
 
@@ -843,71 +862,170 @@ async fn cleanup_records(cf: &CloudflareClient, records: &[(ZoneId, crate::cloud
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 
-/// One in-flight name. The actor thread owns the ACME order so `open` can
-/// return the TXT value and `finish` can complete that same order. Nothing
-/// here writes `fullchain.pem`, `privkey.pem`, or `metadata.json`.
-pub struct SingleCa {
-    tx: std::sync::mpsc::Sender<SingleCmd>,
+/// One account and the orders it opens. Calls are async on the issuer thread.
+pub struct CaSession {
+    account: instant_acme::Account,
+    retries: std::sync::Arc<std::sync::Mutex<Option<std::time::Duration>>>,
 }
 
-#[allow(clippy::type_complexity)]
-enum SingleCmd {
-    Open {
-        name: String,
-        reply: std::sync::mpsc::Sender<Result<String, (String, Option<std::time::Duration>)>>,
-    },
-    Finish {
-        name: String,
-        reply: std::sync::mpsc::Sender<Result<Vec<u8>, (String, Option<std::time::Duration>)>>,
-    },
+pub struct OrderFail {
+    pub message: String,
+    pub retry_after: Option<std::time::Duration>,
 }
 
-impl SingleCa {
-    /// Starts the account actor. `account_dir` receives only `account.json`.
-    pub fn start(
-        directory: String,
-        email: String,
-        account_dir: std::path::PathBuf,
-    ) -> Result<Self, AcmeError> {
-        let (tx, rx) = std::sync::mpsc::channel::<SingleCmd>();
-        std::thread::Builder::new()
-            .name("mjolnir-acme".into())
-            .spawn(move || {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("acme runtime");
-                rt.block_on(single_actor(rx, directory, email, account_dir));
-            })
-            .map_err(AcmeError::Io)?;
-        Ok(Self { tx })
+pub struct DnsOrder {
+    name: String,
+    order: instant_acme::Order,
+    challenge_url: Option<String>,
+    txt: Option<String>,
+    retries: std::sync::Arc<std::sync::Mutex<Option<std::time::Duration>>>,
+}
+
+impl DnsOrder {
+    pub fn txt_value(&self) -> Option<&str> {
+        self.txt.as_deref()
     }
 
-    pub fn open(&self, name: &str) -> Result<String, (String, Option<std::time::Duration>)> {
-        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-        self.tx
-            .send(SingleCmd::Open {
-                name: name.to_owned(),
-                reply: reply_tx,
-            })
-            .map_err(|e| (e.to_string(), None))?;
-        reply_rx
-            .recv()
-            .unwrap_or_else(|e| Err((e.to_string(), None)))
+    pub async fn finish(mut self, poll: std::time::Duration) -> Result<Vec<u8>, OrderFail> {
+        use instant_acme::OrderStatus;
+        if let Some(url) = self.challenge_url.clone() {
+            self.order
+                .set_challenge_ready(&url)
+                .await
+                .map_err(|e| self.fail(e.to_string()))?;
+        }
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            if tokio::time::Instant::now() >= deadline {
+                return Err(self.fail("order did not become ready".into()));
+            }
+            let refreshed = self.order.refresh().await;
+            let state = match refreshed {
+                Ok(state) => state,
+                Err(err) => return Err(self.fail(err.to_string())),
+            };
+            let status = state.status;
+            let invalid = state
+                .error
+                .as_ref()
+                .and_then(|e| e.detail.clone())
+                .unwrap_or_else(|| "order invalid".into());
+            let _ = state;
+            match status {
+                OrderStatus::Ready | OrderStatus::Valid => break,
+                OrderStatus::Invalid => return Err(self.fail(invalid)),
+                _ => tokio::time::sleep(poll).await,
+            }
+        }
+        if self.order.state().status == OrderStatus::Valid {
+            return Err(self.fail("order was already valid before the key was created".into()));
+        }
+        let mut params = rcgen::CertificateParams::new(vec![self.name.clone()])
+            .map_err(|e| self.fail(e.to_string()))?;
+        params.distinguished_name = rcgen::DistinguishedName::new();
+        let key_pair = rcgen::KeyPair::generate().map_err(|e| self.fail(e.to_string()))?;
+        let csr = params
+            .serialize_request(&key_pair)
+            .map_err(|e| self.fail(e.to_string()))?;
+        let key_pem = key_pair.serialize_pem();
+        self.order
+            .finalize(csr.der())
+            .await
+            .map_err(|e| self.fail(e.to_string()))?;
+        let chain = self.poll_certificate(poll).await?;
+        Ok(format!("{key_pem}{chain}").into_bytes())
     }
 
-    pub fn finish(&self, name: &str) -> Result<Vec<u8>, (String, Option<std::time::Duration>)> {
-        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-        self.tx
-            .send(SingleCmd::Finish {
-                name: name.to_owned(),
-                reply: reply_tx,
-            })
-            .map_err(|e| (e.to_string(), None))?;
-        reply_rx
-            .recv()
-            .unwrap_or_else(|e| Err((e.to_string(), None)))
+    async fn poll_certificate(&mut self, poll: std::time::Duration) -> Result<String, OrderFail> {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            if tokio::time::Instant::now() >= deadline {
+                return Err(self.fail("certificate not available".into()));
+            }
+            match self
+                .order
+                .certificate()
+                .await
+                .map_err(|e| self.fail(e.to_string()))?
+            {
+                Some(chain) => return Ok(chain),
+                None => tokio::time::sleep(poll).await,
+            }
+        }
     }
+
+    fn fail(&self, message: String) -> OrderFail {
+        OrderFail {
+            message,
+            retry_after: take_retry(&self.retries),
+        }
+    }
+}
+
+impl CaSession {
+    pub async fn begin(&self, name: &str) -> Result<DnsOrder, OrderFail> {
+        use instant_acme::{AuthorizationStatus, ChallengeType, Identifier, NewOrder};
+        let _ = take_retry(&self.retries);
+        let mut order = self
+            .account
+            .new_order(&NewOrder {
+                identifiers: &[Identifier::Dns(name.to_owned())],
+            })
+            .await
+            .map_err(|e| OrderFail {
+                message: e.to_string(),
+                retry_after: take_retry(&self.retries),
+            })?;
+        let authorizations = order.authorizations().await.map_err(|e| OrderFail {
+            message: e.to_string(),
+            retry_after: take_retry(&self.retries),
+        })?;
+        let mut txt = None;
+        let mut challenge_url = None;
+        for authz in &authorizations {
+            if authz.status == AuthorizationStatus::Valid {
+                continue;
+            }
+            let Some(challenge) = authz
+                .challenges
+                .iter()
+                .find(|c| c.r#type == ChallengeType::Dns01)
+            else {
+                return Err(OrderFail {
+                    message: "authorization is not valid and has no dns-01 challenge".into(),
+                    retry_after: take_retry(&self.retries),
+                });
+            };
+            txt = Some(order.key_authorization(challenge).dns_value());
+            challenge_url = Some(challenge.url.clone());
+            break;
+        }
+        Ok(DnsOrder {
+            name: name.to_owned(),
+            order,
+            challenge_url,
+            txt,
+            retries: std::sync::Arc::clone(&self.retries),
+        })
+    }
+}
+
+pub async fn open_account(
+    directory: &str,
+    email: &str,
+    account_dir: &std::path::Path,
+    timeout: std::time::Duration,
+) -> Result<CaSession, AcmeError> {
+    let retries = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let http = RetryClient {
+        inner: reqwest::ClientBuilder::new()
+            .timeout(timeout)
+            .build()
+            .map_err(|e| AcmeError::Acme(e.to_string()))?,
+        last_retry: std::sync::Arc::clone(&retries),
+    };
+    let account = load_or_create_account(directory, email, account_dir, Box::new(http)).await?;
+    Ok(CaSession { account, retries })
 }
 
 struct RetryClient {
@@ -916,7 +1034,6 @@ struct RetryClient {
 }
 
 impl instant_acme::HttpClient for RetryClient {
-    #[allow(clippy::type_complexity)]
     fn request(
         &self,
         req: http::Request<http_body_util::Full<bytes::Bytes>>,
@@ -949,10 +1066,7 @@ impl instant_acme::HttpClient for RetryClient {
                 .map_err(|e| instant_acme::Error::Other(e.into()))?;
             if let Some(value) = resp.headers().get(http::header::RETRY_AFTER) {
                 if let Ok(text) = value.to_str() {
-                    if let Ok(secs) = text.parse::<u64>() {
-                        *last.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(std::time::Duration::from_secs(secs));
-                    }
+                    *last.lock().unwrap_or_else(|e| e.into_inner()) = parse_retry_after(text);
                 }
             }
             let status = resp.status();
@@ -973,137 +1087,19 @@ impl instant_acme::HttpClient for RetryClient {
     }
 }
 
+fn parse_retry_after(text: &str) -> Option<std::time::Duration> {
+    let text = text.trim();
+    if let Ok(secs) = text.parse::<u64>() {
+        return Some(std::time::Duration::from_secs(secs));
+    }
+    let date = httpdate::parse_http_date(text).ok()?;
+    date.duration_since(std::time::SystemTime::now()).ok()
+}
+
 fn take_retry(
     slot: &std::sync::Arc<std::sync::Mutex<Option<std::time::Duration>>>,
 ) -> Option<std::time::Duration> {
     slot.lock().unwrap_or_else(|e| e.into_inner()).take()
-}
-
-async fn single_actor(
-    rx: std::sync::mpsc::Receiver<SingleCmd>,
-    directory: String,
-    email: String,
-    account_dir: std::path::PathBuf,
-) {
-    use instant_acme::{AuthorizationStatus, ChallengeType, Identifier, NewOrder, OrderStatus};
-    let last_retry = std::sync::Arc::new(std::sync::Mutex::new(None));
-    let http = RetryClient {
-        inner: reqwest::Client::new(),
-        last_retry: std::sync::Arc::clone(&last_retry),
-    };
-    let account =
-        match load_or_create_account(&directory, &email, &account_dir, Box::new(http)).await {
-            Ok(account) => account,
-            Err(e) => {
-                tracing::error!(error = %e, "ACME account is unavailable; name orders will fail");
-                while let Ok(cmd) = rx.recv() {
-                    match cmd {
-                        SingleCmd::Open { reply, .. } => {
-                            let _ = reply.send(Err((e.to_string(), None)));
-                        }
-                        SingleCmd::Finish { reply, .. } => {
-                            let _ = reply.send(Err((e.to_string(), None)));
-                        }
-                    }
-                }
-                return;
-            }
-        };
-    let mut orders: std::collections::HashMap<String, (instant_acme::Order, String)> =
-        std::collections::HashMap::new();
-    let mut keys: std::collections::HashMap<String, rcgen::KeyPair> =
-        std::collections::HashMap::new();
-    while let Ok(cmd) = rx.recv() {
-        match cmd {
-            SingleCmd::Open { name, reply } => {
-                let _ = take_retry(&last_retry);
-                let result = async {
-                    let mut order = account
-                        .new_order(&NewOrder {
-                            identifiers: &[Identifier::Dns(name.clone())],
-                        })
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    let authorizations = order.authorizations().await.map_err(|e| e.to_string())?;
-                    let mut value = None;
-                    let mut challenge_url = None;
-                    for authz in &authorizations {
-                        let challenge = authz
-                            .challenges
-                            .iter()
-                            .find(|c| c.r#type == ChallengeType::Dns01)
-                            .ok_or_else(|| "no dns-01 challenge found".to_owned())?;
-                        value = Some(order.key_authorization(challenge).dns_value());
-                        challenge_url = Some(challenge.url.clone());
-                        if authz.status != AuthorizationStatus::Valid {
-                            break;
-                        }
-                    }
-                    let value = value.ok_or_else(|| "no authorization".to_owned())?;
-                    let url = challenge_url.ok_or_else(|| "no challenge".to_owned())?;
-                    orders.insert(name.clone(), (order, url));
-                    Ok(value)
-                }
-                .await;
-                let _ = reply.send(result.map_err(|message| (message, take_retry(&last_retry))));
-            }
-            SingleCmd::Finish { name, reply } => {
-                let Some((mut order, challenge_url)) = orders.remove(&name) else {
-                    let _ = reply.send(Err(("no open order".into(), None)));
-                    continue;
-                };
-                let result = async {
-                    order
-                        .set_challenge_ready(&challenge_url)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
-                    loop {
-                        if tokio::time::Instant::now() >= deadline {
-                            return Err("order did not become ready".to_owned());
-                        }
-                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                        let state = order.refresh().await.map_err(|e| e.to_string())?;
-                        match state.status {
-                            OrderStatus::Ready => break,
-                            OrderStatus::Invalid => {
-                                return Err(state
-                                    .error
-                                    .as_ref()
-                                    .and_then(|e| e.detail.clone())
-                                    .unwrap_or_else(|| "order invalid".into()));
-                            }
-                            _ => {}
-                        }
-                    }
-                    let mut params = rcgen::CertificateParams::new(vec![name.clone()])
-                        .map_err(|e| e.to_string())?;
-                    params.distinguished_name = rcgen::DistinguishedName::new();
-                    let key_pair = rcgen::KeyPair::generate().map_err(|e| e.to_string())?;
-                    let csr = params
-                        .serialize_request(&key_pair)
-                        .map_err(|e| e.to_string())?;
-                    let key_pem = key_pair.serialize_pem();
-                    keys.insert(name.clone(), key_pair);
-                    order.finalize(csr.der()).await.map_err(|e| e.to_string())?;
-                    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
-                    let chain = loop {
-                        if tokio::time::Instant::now() >= deadline {
-                            return Err("certificate not available".to_owned());
-                        }
-                        match order.certificate().await.map_err(|e| e.to_string())? {
-                            Some(chain) => break chain,
-                            None => tokio::time::sleep(std::time::Duration::from_secs(2)).await,
-                        }
-                    };
-                    Ok(format!("{key_pem}{chain}").into_bytes())
-                }
-                .await;
-                let _ = reply.send(result.map_err(|message| (message, take_retry(&last_retry))));
-            }
-        }
-    }
-    let _ = (account, keys);
 }
 
 async fn load_or_create_account(
@@ -1115,11 +1111,14 @@ async fn load_or_create_account(
     use instant_acme::{Account, AccountCredentials, NewAccount};
     fs::create_dir_all(account_dir)?;
     let account_path = account_dir.join("account.json");
-    if account_path.exists() {
-        let data = fs::read(&account_path)?;
-        let creds: AccountCredentials = serde_json::from_slice(&data)
-            .map_err(|e| AcmeError::Acme(format!("account.json parse: {e}")))?;
-        return Ok(Account::from_credentials_and_http(creds, http).await?);
+    match crate::files::read_regular(&account_path, crate::files::MAX_PEM) {
+        Ok(data) => {
+            let creds: AccountCredentials = serde_json::from_slice(&data)
+                .map_err(|e| AcmeError::Acme(format!("account.json parse: {e}")))?;
+            return Ok(Account::from_credentials_and_http(creds, http).await?);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
     }
     let contact = format!("mailto:{email}");
     let (account, credentials) = Account::create_with_http(

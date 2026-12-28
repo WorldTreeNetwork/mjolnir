@@ -136,9 +136,27 @@ pub struct AcmeSection {
     pub renew_before_secs: Option<u64>,
     #[serde(default)]
     pub cloudflare_api_token_file: Option<PathBuf>,
-    /// Optional explicit SAN list override. When set, skips auto-derivation.
+    /// Optional explicit name list. When set, it replaces the computed names.
     #[serde(default)]
     pub domains: Option<Vec<String>>,
+    /// Hidden test seam. Production configuration does not set this.
+    #[serde(default)]
+    pub cloudflare_api_base: Option<String>,
+    /// Hidden test seam. Production configuration does not set this.
+    #[serde(default)]
+    pub attempt_budget_secs: Option<u64>,
+    /// Hidden test seam. Production configuration does not set this.
+    #[serde(default)]
+    pub propagation_secs: Option<u64>,
+    /// Hidden test seam. Production configuration does not set this.
+    #[serde(default)]
+    pub http_timeout_ms: Option<u64>,
+    /// Hidden test seam. Production configuration does not set this.
+    #[serde(default)]
+    pub order_poll_ms: Option<u64>,
+    /// Hidden test seam. Production configuration does not set this.
+    #[serde(default)]
+    pub pass_interval_secs: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Default, Clone)]
@@ -358,9 +376,48 @@ pub struct AcmeSettings {
     pub directory: String,
     pub renew_before_secs: u64,
     pub cloudflare_api_token_file: Option<PathBuf>,
-    /// Explicit SAN override, if the user set `[acme].domains`. Otherwise the
-    /// SAN list is auto-derived from the apex/route list (see [`derive_san_list`]).
+    /// Explicit name override, if the user set `[acme].domains`.
     pub explicit_domains: Option<Vec<String>>,
+}
+
+/// Hidden issuance timings. They are not fields of [`AcmeSettings`] because
+/// other crates construct that struct literally. A load stores them here.
+#[derive(Debug, Clone, Default)]
+pub struct IssuanceKnobs {
+    pub cloudflare_api_base: Option<String>,
+    pub attempt_budget_secs: Option<u64>,
+    pub propagation_secs: Option<u64>,
+    pub http_timeout_ms: Option<u64>,
+    pub order_poll_ms: Option<u64>,
+    pub pass_interval_secs: Option<u64>,
+}
+
+static ISSUANCE_KNOBS: std::sync::Mutex<IssuanceKnobs> = std::sync::Mutex::new(IssuanceKnobs {
+    cloudflare_api_base: None,
+    attempt_budget_secs: None,
+    propagation_secs: None,
+    http_timeout_ms: None,
+    order_poll_ms: None,
+    pass_interval_secs: None,
+});
+
+pub fn issuance_knobs() -> IssuanceKnobs {
+    ISSUANCE_KNOBS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+fn store_issuance_knobs(acme: &AcmeSection) {
+    let knobs = IssuanceKnobs {
+        cloudflare_api_base: acme.cloudflare_api_base.clone(),
+        attempt_budget_secs: acme.attempt_budget_secs,
+        propagation_secs: acme.propagation_secs,
+        http_timeout_ms: acme.http_timeout_ms,
+        order_poll_ms: acme.order_poll_ms,
+        pass_interval_secs: acme.pass_interval_secs,
+    };
+    *ISSUANCE_KNOBS.lock().unwrap_or_else(|e| e.into_inner()) = knobs;
 }
 
 /// Default root of the materialized-plaintext site tree. Must track the Elixir
@@ -626,59 +683,23 @@ pub fn cert_host_covers(cert_host: &str, name: &str) -> bool {
     !label.is_empty() && !label.contains('.') && label != "*"
 }
 
-/// Derive the cert SAN list from the declared apex list + route list + alias
-/// list, honoring each apex's fallthrough mode (Decision 7).
-///
-/// `cert_hosts` are the `[[cert]]` hostnames (bring-your-own). A name those
-/// already cover is left out: putting a foreign apex or an alias that already
-/// has its own cert into the combined ACME order fails the whole order.
-pub fn derive_san_list(
-    apexes: &[Apex],
-    routes: &[Route],
-    aliases: &[Alias],
-    cert_hosts: &[String],
-) -> Vec<String> {
-    fn push_unique(out: &mut Vec<String>, v: String, cert_hosts: &[String]) {
-        if cert_hosts.iter().any(|h| cert_host_covers(h, &v)) {
-            return;
-        }
-        if !out.iter().any(|e| e == &v) {
-            out.push(v);
-        }
+fn one_token_path(path: &Path) -> Result<PathBuf, ConfigError> {
+    let text = path.to_string_lossy();
+    if text.is_empty() || text.contains('\n') || text.contains('\0') || text.contains(',') {
+        return Err(ConfigError::Invalid(
+            "cloudflare_api_token_file must be one path".into(),
+        ));
     }
-    let mut out: Vec<String> = Vec::new();
+    Ok(path.to_path_buf())
+}
 
-    for apex in apexes {
-        match apex.fallthrough {
-            Fallthrough::Iroh | Fallthrough::Parked | Fallthrough::Sites => {
-                push_unique(&mut out, format!("*.{}", apex.suffix), cert_hosts);
-                push_unique(&mut out, apex.suffix.clone(), cert_hosts);
-            }
-            Fallthrough::None => {
-                push_unique(&mut out, apex.suffix.clone(), cert_hosts);
-                for r in routes.iter().filter(|r| r.apex == apex.suffix) {
-                    push_unique(
-                        &mut out,
-                        format!("{}.{}", r.subdomain, apex.suffix),
-                        cert_hosts,
-                    );
-                }
-            }
-        }
-        // Aliases need an explicit SAN under any apex: a `none` apex has no
-        // wildcard, and an `iroh` apex's `*.apex` wildcard only covers
-        // single-label subdomains — an alias may be multi-label.
-        // Skip an alias whose FQDN a `[[cert]]` entry already covers.
-        for al in aliases.iter().filter(|al| al.apex == apex.suffix) {
-            push_unique(
-                &mut out,
-                format!("{}.{}", al.subdomain, apex.suffix),
-                cert_hosts,
-            );
-        }
+/// A gateway that would refuse to bind is not a successful check or reload.
+pub fn require_listener(cfg: &LoadedConfig) -> Result<(), ConfigError> {
+    if cfg.listen.is_none() && cfg.listen_tls.is_none() && cfg.quic.is_none() {
+        Err(ConfigError::Invalid("no listeners configured".into()))
+    } else {
+        Ok(())
     }
-
-    out
 }
 
 // ── Loader entry points ───────────────────────────────────────────────────────
@@ -714,10 +735,9 @@ pub struct ReplaceFile {
 }
 
 pub fn load(path: &Path) -> Result<LoadedConfig, ConfigError> {
-    if path.exists() {
-        load_with(path, LoadMode::Server, None)
-    } else {
-        load_from_env()
+    match load_with(path, LoadMode::Server, None) {
+        Err(ConfigError::Missing) => load_from_env(),
+        other => other,
     }
 }
 
@@ -725,13 +745,13 @@ pub fn load(path: &Path) -> Result<LoadedConfig, ConfigError> {
 /// A missing file is an error. Used by SIGHUP so a deleted file cannot fall
 /// through to the environment.
 pub fn load_existing(path: &Path) -> Result<LoadedConfig, ConfigError> {
-    if !path.exists() {
-        return Err(ConfigError::Invalid(format!(
+    match load_with(path, LoadMode::Server, None) {
+        Err(ConfigError::Missing) => Err(ConfigError::Invalid(format!(
             "config file {} is missing; keeping the running config",
             path.display()
-        )));
+        ))),
+        other => other,
     }
-    load_with(path, LoadMode::Server, None)
 }
 
 pub fn load_with(
@@ -744,10 +764,11 @@ pub fn load_with(
             validate_replace_name(&replace.file_name)?;
         }
     }
-    if !path.exists() {
-        return Err(ConfigError::Missing);
-    }
-    let base_bytes = std::fs::read(path)?;
+    let base_bytes = match crate::files::read_regular(path, crate::files::MAX_CONFIG) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(ConfigError::Missing),
+        Err(e) => return Err(ConfigError::Io(e)),
+    };
     let text = std::str::from_utf8(&base_bytes).map_err(|e| {
         ConfigError::TomlParse(format!("invalid UTF-8 in {}: {}", path.display(), e))
     })?;
@@ -825,11 +846,20 @@ fn read_dropins(
             .join("gateway.d")
     };
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        let mut paths: Vec<PathBuf> = entries
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("toml"))
-            .collect();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => Some(entries),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(ConfigError::Io(e)),
+    };
+    if let Some(entries) = entries {
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(ConfigError::Io)?;
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("toml") {
+                paths.push(path);
+            }
+        }
         paths.sort();
         for path in paths {
             let file_name = path
@@ -846,19 +876,15 @@ fn read_dropins(
                     }
                 }
             }
-            match std::fs::read(&path) {
+            match crate::files::read_regular(&path, crate::files::MAX_CONFIG) {
                 Ok(bytes) => files.push((source, bytes)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => match mode {
                     LoadMode::Check => {
                         return Err(ConfigError::Io(e));
                     }
                     LoadMode::Server | LoadMode::Classify => {
-                        warn!(
-                            event = "config.dropin_read_error",
-                            path = %path.display(),
-                            error = %e,
-                            "could not read gateway drop-in — skipping"
-                        );
+                        return Err(ConfigError::Io(e));
                     }
                 },
             }
@@ -1069,10 +1095,17 @@ pub fn load_from_env() -> Result<LoadedConfig, ConfigError> {
         .unwrap_or(2_592_000);
     let acme_domains_env = env_opt("GATEWAY_ACME_DOMAINS")
         .map(|v| {
-            v.split(',')
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
+            let mut out = Vec::new();
+            for name in v.split(',') {
+                let name = name.trim().to_ascii_lowercase();
+                if name.is_empty() || name.contains('/') || name.contains('\\') {
+                    continue;
+                }
+                if !out.iter().any(|existing: &String| existing == &name) {
+                    out.push(name);
+                }
+            }
+            out
         })
         .filter(|v: &Vec<String>| !v.is_empty());
 
@@ -1099,6 +1132,7 @@ pub fn load_from_env() -> Result<LoadedConfig, ConfigError> {
         vec![suffix_lower.clone(), format!("*.{suffix_lower}")]
     };
 
+    store_issuance_knobs(&AcmeSection::default());
     Ok(LoadedConfig {
         source: ConfigSource::Env,
         listen,
@@ -1296,6 +1330,12 @@ fn validate_and_normalize(
                 continue;
             }
         };
+        hosts.push(CheckedHost {
+            fqdn: fqdn.clone(),
+            kind: "route",
+            source: source_of(r),
+            backend: r.backend.clone(),
+        });
         if routes
             .iter()
             .any(|existing| declared_fqdn(&existing.apex, &existing.subdomain) == fqdn)
@@ -1308,12 +1348,6 @@ fn validate_and_normalize(
             );
             continue;
         }
-        hosts.push(CheckedHost {
-            fqdn,
-            kind: "route",
-            source: source_of(r),
-            backend: r.backend.clone(),
-        });
         routes.push(Route {
             apex: apex_lower,
             subdomain: sub_lower,
@@ -1379,8 +1413,10 @@ fn validate_and_normalize(
             .iter_mut()
             .find(|r| declared_fqdn(&r.apex, &r.subdomain) == fqdn)
         {
-            route.fallback_node = Some(a.node.clone());
-            route.fallback_port = a.port;
+            if route.fallback_node.is_none() {
+                route.fallback_node = Some(a.node.clone());
+                route.fallback_port = a.port;
+            }
             warn!(
                 event = "config.alias_shadowed_by_route",
                 apex = %apex_lower,
@@ -1496,6 +1532,7 @@ fn validate_and_normalize(
             }
         }
     }
+    store_issuance_knobs(&acme);
     let acme_settings = AcmeSettings {
         enabled: acme.enabled,
         email: acme.email.unwrap_or_default(),
@@ -1503,7 +1540,10 @@ fn validate_and_normalize(
             .directory
             .unwrap_or_else(|| "https://acme-v02.api.letsencrypt.org/directory".to_owned()),
         renew_before_secs: acme.renew_before_secs.unwrap_or(2_592_000),
-        cloudflare_api_token_file: acme.cloudflare_api_token_file,
+        cloudflare_api_token_file: acme
+            .cloudflare_api_token_file
+            .map(|path| one_token_path(&path))
+            .transpose()?,
         explicit_domains: acme.domains,
     };
 
@@ -1681,11 +1721,7 @@ impl LoadedConfig {
     /// Build the effective ACME SAN list: the explicit override if present,
     /// otherwise the auto-derived list.
     pub fn effective_acme_domains(&self) -> Vec<String> {
-        if let Some(ref explicit) = self.acme.explicit_domains {
-            return explicit.clone();
-        }
-        let cert_hosts: Vec<String> = self.extra_certs.iter().map(|c| c.host.clone()).collect();
-        derive_san_list(&self.apexes, &self.routes, &self.aliases, &cert_hosts)
+        self.names.clone()
     }
 
     pub fn connect_timeout(&self) -> Duration {
@@ -2129,89 +2165,6 @@ mod tests {
         assert_eq!(backend.port(), 3000);
     }
 
-    #[test]
-    fn san_derivation_iroh_mode_wildcard_plus_apex() {
-        let apexes = vec![Apex {
-            suffix: "vm.worldtree.network".into(),
-            fallthrough: Fallthrough::Iroh,
-            wildcard: false,
-        }];
-        let sans = derive_san_list(&apexes, &[], &[], &[]);
-        assert_eq!(sans, vec!["*.vm.worldtree.network", "vm.worldtree.network"]);
-    }
-
-    #[test]
-    fn san_derivation_parked_mode_wildcard_plus_apex() {
-        let apexes = vec![Apex {
-            suffix: "identikey.me".into(),
-            fallthrough: Fallthrough::Parked,
-            wildcard: false,
-        }];
-        let sans = derive_san_list(&apexes, &[], &[], &[]);
-        assert_eq!(sans, vec!["*.identikey.me", "identikey.me"]);
-    }
-
-    #[test]
-    fn san_derivation_none_mode_apex_plus_routes_no_wildcard() {
-        let apexes = vec![Apex {
-            suffix: "worldtree.network".into(),
-            fallthrough: Fallthrough::None,
-            wildcard: false,
-        }];
-        let routes = vec![
-            Route {
-                apex: "worldtree.network".into(),
-                subdomain: "git".into(),
-                backend: LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap()),
-                fallback_node: None,
-                fallback_port: None,
-            },
-            Route {
-                apex: "worldtree.network".into(),
-                subdomain: "chat".into(),
-                backend: LocalBackend::Tcp("127.0.0.1:4000".parse().unwrap()),
-                fallback_node: None,
-                fallback_port: None,
-            },
-        ];
-        let sans = derive_san_list(&apexes, &routes, &[], &[]);
-        // No wildcard; apex + two route subdomains.
-        assert!(!sans.iter().any(|s| s.starts_with("*.")));
-        assert!(sans.iter().any(|s| s == "worldtree.network"));
-        assert!(sans.iter().any(|s| s == "git.worldtree.network"));
-        assert!(sans.iter().any(|s| s == "chat.worldtree.network"));
-    }
-
-    #[test]
-    fn san_derivation_mixed_apexes() {
-        let apexes = vec![
-            Apex {
-                suffix: "vm.worldtree.network".into(),
-                fallthrough: Fallthrough::Iroh,
-                wildcard: false,
-            },
-            Apex {
-                suffix: "worldtree.network".into(),
-                fallthrough: Fallthrough::None,
-                wildcard: false,
-            },
-        ];
-        let routes = vec![Route {
-            apex: "worldtree.network".into(),
-            subdomain: "git".into(),
-            backend: LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap()),
-            fallback_node: None,
-            fallback_port: None,
-        }];
-        let sans = derive_san_list(&apexes, &routes, &[], &[]);
-        assert!(sans.contains(&"*.vm.worldtree.network".to_owned()));
-        assert!(sans.contains(&"vm.worldtree.network".to_owned()));
-        assert!(sans.contains(&"worldtree.network".to_owned()));
-        assert!(sans.contains(&"git.worldtree.network".to_owned()));
-        // No wildcard for the `none`-mode apex.
-        assert!(!sans.contains(&"*.worldtree.network".to_owned()));
-    }
-
     // A valid 52-char z32 node ID (decodes to 32 bytes).
     const TEST_NODE_Z32: &str = "ybndrfg8ejkmcpqxot1uwisza345h769ybndrfg8ejkmcpqxot1u";
 
@@ -2333,78 +2286,60 @@ mod tests {
     }
 
     #[test]
-    fn san_derivation_includes_alias_under_none_apex() {
-        let apexes = vec![Apex {
-            suffix: "identikey.io".into(),
-            fallthrough: Fallthrough::None,
-            wildcard: false,
-        }];
-        let aliases = vec![Alias {
-            apex: "identikey.io".into(),
-            subdomain: "zine".into(),
-            node_z32: TEST_NODE_Z32.into(),
-            port: Some(3000),
-        }];
-        let sans = derive_san_list(&apexes, &[], &aliases, &[]);
-        // The alias FQDN must be a SAN so ACME can issue the cert — there is no
-        // wildcard for a `none` apex.
-        assert!(sans.iter().any(|s| s == "zine.identikey.io"));
-        assert!(!sans.iter().any(|s| s.starts_with("*.")));
+    fn duplicate_alias_does_not_replace_the_first_fallback() {
+        let toml = format!(
+            r#"
+            [[domain]]
+            suffix = "identikey.io"
+            fallthrough = "none"
+
+            [[route]]
+            apex = "identikey.io"
+            subdomain = "zine"
+            backend = "127.0.0.1:3000"
+
+            [[alias]]
+            apex = "identikey.io"
+            subdomain = "zine"
+            node = "{TEST_NODE_Z32}"
+            port = 3000
+
+            [[alias]]
+            apex = "identikey.io"
+            subdomain = "zine"
+            node = "{TEST_NODE_Z32}"
+            port = 9
+            "#
+        );
+        let cfg = load_from_toml_str(&toml).expect("loads");
+        assert_eq!(cfg.routes[0].fallback_port, Some(3000));
+        assert_eq!(
+            cfg.hosts.iter().filter(|host| host.kind == "alias").count(),
+            2
+        );
     }
 
     #[test]
-    fn san_derivation_drops_names_covered_by_byo_cert() {
-        let apexes = vec![
-            Apex {
-                suffix: "identikey.io".into(),
-                fallthrough: Fallthrough::None,
-                wildcard: false,
-            },
-            Apex {
-                suffix: "vm.worldtree.network".into(),
-                fallthrough: Fallthrough::Iroh,
-                wildcard: false,
-            },
-        ];
-        let routes = vec![Route {
-            apex: "identikey.io".into(),
-            subdomain: "git".into(),
-            backend: LocalBackend::Tcp("127.0.0.1:3000".parse().unwrap()),
-            fallback_node: None,
-            fallback_port: None,
-        }];
-        let aliases = vec![Alias {
-            apex: "identikey.io".into(),
-            subdomain: "zine".into(),
-            node_z32: TEST_NODE_Z32.into(),
-            port: None,
-        }];
-        // The foreign apex and the alias already have operator certs. A
-        // wildcard BYO cert covers the one-label route name. The managed
-        // apex stays in the order.
-        let covered = vec![
-            "identikey.io".into(),
-            "zine.identikey.io".into(),
-            "*.vm.worldtree.network".into(),
-        ];
-        let sans = derive_san_list(&apexes, &routes, &aliases, &covered);
-        assert!(
-            !sans.iter().any(|s| s == "identikey.io"),
-            "BYO apex must not enter the ACME order: {sans:?}"
-        );
-        assert!(
-            !sans.iter().any(|s| s == "zine.identikey.io"),
-            "BYO alias must not enter the ACME order: {sans:?}"
-        );
-        assert!(
-            !sans.iter().any(|s| s == "*.vm.worldtree.network"),
-            "wildcard covered by [[cert]] must be dropped: {sans:?}"
-        );
-        // `*.vm` covers the apex name itself only by exact match, which we
-        // did not configure, so the apex stays. `git` is not covered by the
-        // identikey.io cert (exact host, not a wildcard).
-        assert!(sans.iter().any(|s| s == "vm.worldtree.network"));
-        assert!(sans.iter().any(|s| s == "git.identikey.io"));
+    fn both_route_declarations_stay_in_the_inventory() {
+        let toml = r#"
+            [[domain]]
+            suffix = "example.com"
+            fallthrough = "none"
+
+            [[route]]
+            apex = "example.com"
+            subdomain = "shop"
+            backend = "127.0.0.1:3000"
+
+            [[route]]
+            apex = "example.com"
+            subdomain = "shop"
+            backend = "127.0.0.1:4000"
+        "#;
+        let cfg = load_from_toml_str(toml).expect("loads");
+        assert_eq!(cfg.routes.len(), 1);
+        assert_eq!(cfg.hosts.len(), 2);
+        assert_eq!(cfg.hosts[1].backend, "127.0.0.1:4000");
     }
 
     #[test]

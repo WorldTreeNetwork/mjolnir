@@ -29,12 +29,14 @@ pub struct Catalog {
     /// Stored per-name bundles, keyed by the single name (`*.apex` included).
     pub stored: HashMap<String, Material>,
     pub combined: Option<Material>,
-    /// Static `[tls]` certificate. Used only as the default when nothing in
-    /// domain order is usable, which is today's ACME-off behaviour.
+    /// Static `[tls]` certificate. When ACME is off this is the default for
+    /// every name an exact `[[cert]]` does not cover.
     pub static_cert: Option<Material>,
     /// Apex suffixes in declaration order.
     pub apexes: Vec<String>,
     pub fail_within: Duration,
+    /// When false, stored bundles and the combined certificate are not served.
+    pub acme_enabled: bool,
 }
 
 pub struct CatalogResolver {
@@ -104,6 +106,9 @@ fn exact_then_stored<'a>(
             return Some(cert);
         }
     }
+    if !catalog.acme_enabled {
+        return None;
+    }
     if let Some(cert) = catalog.stored.get(name) {
         if usable(cert, name, catalog.fail_within, now) {
             return Some(cert);
@@ -126,6 +131,12 @@ fn exact_then_stored<'a>(
 }
 
 fn default_cert(catalog: &Catalog, now: SystemTime) -> Option<&Material> {
+    if !catalog.acme_enabled {
+        return catalog.static_cert.as_ref().filter(|cert| {
+            now >= cert.not_before
+                && !should_refuse_handshake(cert.not_after, catalog.fail_within, now)
+        });
+    }
     for apex in &catalog.apexes {
         if let Some(found) = exact_then_stored(catalog, apex, now) {
             return Some(found);
@@ -154,13 +165,19 @@ fn one_label_parent(name: &str) -> Option<&str> {
     Some(rest)
 }
 
+/// The one certificate check. A key is accepted when rustls can build a
+/// `CertifiedKey` from it and `keys_match` succeeds, which is every format
+/// rustls itself accepts (PKCS#8, PKCS#1, SEC1).
 pub fn material_from_pem(chain_and_or_separate: &[u8], key_pem: Option<&[u8]>) -> Option<Material> {
     let (chain, key) = split_pem(chain_and_or_separate, key_pem)?;
-    if !key_matches(&chain, &key) {
+    let (certified, not_after) = build_certified_key(&chain, &key).ok()?;
+    if certified.keys_match().is_err() {
         return None;
     }
-    let (certified, not_after) = build_certified_key(&chain, &key).ok()?;
     let meta = metadata_of(&chain).ok()?;
+    if meta.not_after <= meta.not_before {
+        return None;
+    }
     let sans = dns_sans(&chain).ok()?;
     if sans.is_empty() {
         return None;
@@ -171,6 +188,46 @@ pub fn material_from_pem(chain_and_or_separate: &[u8], key_pem: Option<&[u8]>) -
         not_before: meta.not_before,
         not_after,
     })
+}
+
+/// Sole requested name, matching key, and dates that have already started and
+/// are strictly newer than a valid incumbent.
+pub fn acceptable_replacement(
+    pem: &[u8],
+    name: &str,
+    incumbent_not_after: Option<SystemTime>,
+    now: SystemTime,
+) -> Option<Material> {
+    let material = material_from_pem(pem, None)?;
+    if !sole_san(&material, name) {
+        return None;
+    }
+    if now < material.not_before || material.not_after <= now {
+        return None;
+    }
+    if let Some(previous) = incumbent_not_after {
+        if material.not_after <= previous {
+            return None;
+        }
+    }
+    Some(material)
+}
+
+pub fn sole_san(material: &Material, name: &str) -> bool {
+    material.sans.len() == 1
+        && material
+            .sans
+            .iter()
+            .any(|san| san.eq_ignore_ascii_case(name))
+}
+
+/// Expiry used for scheduling. An unusable bundle has no expiry.
+pub fn schedule_expiry(pem: &[u8], name: &str, now: SystemTime) -> Option<SystemTime> {
+    let material = material_from_pem(pem, None)?;
+    if !sole_san(&material, name) || now < material.not_before {
+        return None;
+    }
+    Some(material.not_after)
 }
 
 pub fn not_after_of_pem(pem: &[u8]) -> Option<SystemTime> {
@@ -200,19 +257,6 @@ fn split_pem(bytes: &[u8], key_pem: Option<&[u8]>) -> Option<(Vec<u8>, Vec<u8>)>
     }
 }
 
-fn key_matches(chain_pem: &[u8], key_pem: &[u8]) -> bool {
-    (|| -> Option<bool> {
-        let certs = crate::tls::parse_cert_chain(chain_pem).ok()?;
-        let (_, cert) = x509_parser::parse_x509_certificate(certs[0].as_ref()).ok()?;
-        let raw = cert.public_key().raw;
-        let key_text = std::str::from_utf8(key_pem).ok()?;
-        let pair = rcgen::KeyPair::from_pem(key_text).ok()?;
-        let spki = pair.public_key_der();
-        Some(spki.windows(raw.len()).any(|window| window == raw))
-    })()
-    .unwrap_or(false)
-}
-
 fn metadata_of(chain_pem: &[u8]) -> Result<CertMetadata, TlsError> {
     let certs = crate::tls::parse_cert_chain(chain_pem)?;
     crate::tls::extract_cert_metadata(certs[0].as_ref())
@@ -234,16 +278,29 @@ fn dns_sans(chain_pem: &[u8]) -> Result<Vec<String>, TlsError> {
     Ok(sans)
 }
 
-/// Rebuild the catalog. A `[[cert]]` whose files are unreadable or whose key
-/// does not match keeps the previous entry.
+/// How the static primary was read. `Failed` keeps the previous material when
+/// the path is still configured.
+#[derive(Clone, Copy)]
+pub enum StaticLoad<'a> {
+    Unconfigured,
+    Loaded(&'a Material),
+    Failed,
+}
+
+/// Rebuild the catalog. A `[[cert]]` whose files are unreadable, whose key
+/// does not match, or whose SANs do not cover the declared host keeps the
+/// previous entry. With ACME off, stored names and the combined certificate
+/// are left out.
+#[allow(clippy::too_many_arguments)]
 pub fn rebuild(
     previous: &Catalog,
     extras: &[CertEntry],
     stored_pem: &[(String, Vec<u8>)],
     combined: Option<Material>,
-    static_cert: Option<Material>,
+    static_cert: StaticLoad<'_>,
     apexes: Vec<String>,
     fail_within: Duration,
+    acme_enabled: bool,
 ) -> Catalog {
     let mut exact = HashMap::new();
     for entry in extras {
@@ -259,27 +316,59 @@ pub fn rebuild(
         }
     }
     let mut stored = HashMap::new();
-    for (name, pem) in stored_pem {
-        if let Some(material) = material_from_pem(pem, None) {
-            if material.sans.iter().any(|san| san == name) {
-                stored.insert(name.clone(), material);
+    if acme_enabled {
+        for (name, pem) in stored_pem {
+            if let Some(material) = material_from_pem(pem, None) {
+                if sole_san(&material, name) {
+                    stored.insert(name.clone(), material);
+                }
             }
         }
     }
+    let static_cert = match static_cert {
+        StaticLoad::Unconfigured => None,
+        StaticLoad::Loaded(material) => Some(material.clone()),
+        StaticLoad::Failed => previous.static_cert.clone(),
+    };
     Catalog {
         exact,
         stored,
-        combined,
+        combined: if acme_enabled { combined } else { None },
         static_cert,
         apexes,
         fail_within,
+        acme_enabled,
     }
 }
 
+/// Insert one stored name into a copy of the catalog. The caller is the
+/// serving loop; the issuer does not call this.
+pub fn insert_stored(catalog: &Catalog, name: &str, pem: &[u8]) -> Catalog {
+    let mut next = catalog.clone();
+    if !next.acme_enabled {
+        return next;
+    }
+    if let Some(material) = material_from_pem(pem, None) {
+        if sole_san(&material, name) {
+            next.stored.insert(name.to_owned(), material);
+        }
+    }
+    next
+}
+
 fn load_extra(entry: &CertEntry) -> Option<Material> {
-    let chain = std::fs::read(&entry.cert_path).ok()?;
-    let key = std::fs::read(&entry.key_path).ok()?;
-    material_from_pem(&chain, Some(&key))
+    let chain = crate::files::read_regular(&entry.cert_path, crate::files::MAX_PEM).ok()?;
+    let key = crate::files::read_regular(&entry.key_path, crate::files::MAX_PEM).ok()?;
+    let material = material_from_pem(&chain, Some(&key))?;
+    if material
+        .sans
+        .iter()
+        .any(|san| cert_host_covers(san, &entry.host))
+    {
+        Some(material)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -328,6 +417,7 @@ mod tests {
             combined: Some(combined),
             apexes: vec!["example.com".into()],
             fail_within: Duration::from_secs(3600),
+            acme_enabled: true,
             ..Catalog::default()
         };
         let served = select(&catalog, Some("a.example.com"), now).unwrap();
@@ -354,6 +444,7 @@ mod tests {
             stored,
             fail_within: Duration::from_secs(3600),
             apexes: vec!["example.com".into()],
+            acme_enabled: true,
             ..Catalog::default()
         };
         let served = select(&catalog, Some("a.example.com"), now).unwrap();
@@ -367,6 +458,7 @@ mod tests {
         let catalog = Catalog {
             stored: HashMap::from([("a.example.com".into(), future)]),
             fail_within: Duration::from_secs(60),
+            acme_enabled: true,
             ..Catalog::default()
         };
         assert!(select(&catalog, Some("a.example.com"), now).is_none());
@@ -400,6 +492,7 @@ mod tests {
         shared.store(Arc::new(Catalog {
             stored,
             fail_within: Duration::from_secs(60),
+            acme_enabled: true,
             ..Catalog::default()
         }));
         assert!(resolver
@@ -429,10 +522,35 @@ mod tests {
             &[entry],
             &[],
             None,
-            None,
+            StaticLoad::Unconfigured,
             vec![],
             Duration::from_secs(60),
+            true,
         );
         assert!(select(&rebuilt, Some("a.example.com"), now).is_some());
+    }
+
+    #[test]
+    fn a_sec1_key_is_accepted_when_it_matches_the_certificate() {
+        install();
+        let key = "-----BEGIN EC PRIVATE KEY-----\n\
+MHcCAQEEIHQk3ogplwr1NNKwa5f6U5zDthFqZ/SYySk6ry5tRRwioAoGCCqGSM49\n\
+AwEHoUQDQgAEvHpLlT4z6LZNb/9JP9Dcr2xanAAaKVKUGqu5FgHuyiL7bzGrd3Ep\n\
+F6igP5Ni+VHIntgu9NETVfCyCbiruB/HYw==\n\
+-----END EC PRIVATE KEY-----\n";
+        let cert = "-----BEGIN CERTIFICATE-----\n\
+MIIBnjCCAUWgAwIBAgIUJHochrLBov8nZ5xOZZ2+Tj9NmrAwCgYIKoZIzj0EAwIw\n\
+GDEWMBQGA1UEAwwNYS5leGFtcGxlLmNvbTAeFw0yNjEyMjgyMTIxMThaFw0zNjEy\n\
+MjUyMTIxMThaMBgxFjAUBgNVBAMMDWEuZXhhbXBsZS5jb20wWTATBgcqhkjOPQIB\n\
+BggqhkjOPQMBBwNCAAS8ekuVPjPotk1v/0k/0NyvbFqcABopUpQaq7kWAe7KIvtv\n\
+Mat3cSkXqKA/k2L5Ucie2C700RNV8LIJuKu4H8djo20wazAdBgNVHQ4EFgQUITfy\n\
+ygfhkCEsWLtEjV/mP4BKO3cwHwYDVR0jBBgwFoAUITfyygfhkCEsWLtEjV/mP4BK\n\
+O3cwDwYDVR0TAQH/BAUwAwEB/zAYBgNVHREEETAPgg1hLmV4YW1wbGUuY29tMAoG\n\
+CCqGSM49BAMCA0cAMEQCIAGgx2Kl6ncMBE7NKibcHOfQboJRJpEF/n98P4YQqxQQ\n\
+AiAlRuwO3/iUYpjiRaei2E4n40FCTk1VclIfG483LPVQwA==\n\
+-----END CERTIFICATE-----\n";
+        let material = material_from_pem(cert.as_bytes(), Some(key.as_bytes()))
+            .expect("SEC1 key matches the certificate");
+        assert!(sole_san(&material, "a.example.com"));
     }
 }

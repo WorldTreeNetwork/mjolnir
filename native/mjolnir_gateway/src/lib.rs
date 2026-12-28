@@ -5,6 +5,7 @@ pub mod acme;
 pub mod catalog;
 pub mod cloudflare;
 pub mod config;
+pub mod files;
 pub mod issuer;
 pub mod parked;
 pub mod publish;

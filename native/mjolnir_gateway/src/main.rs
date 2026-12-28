@@ -31,8 +31,7 @@ use clap::{Parser, Subcommand};
 use dashmap::DashMap;
 use iroh::endpoint::{Connection, Endpoint};
 use iroh::{EndpointAddr, PublicKey};
-use mjolnir_gateway::acme::AcmeConfig;
-use mjolnir_gateway::cloudflare::CloudflareClient;
+
 #[allow(unused_imports)]
 use mjolnir_gateway::config::{self, Apex, Fallthrough, LocalBackend, SitesResolver};
 use mjolnir_gateway::parked;
@@ -160,6 +159,7 @@ impl TlsState {
 
     /// Swap the PRIMARY cert from in-memory PEM (ACME renewal). The persistent
     /// SNI resolver instance is kept, so extra certs survive the renewal.
+    #[allow(dead_code)]
     fn swap_from_pem(
         &self,
         chain_pem: &[u8],
@@ -179,6 +179,7 @@ impl TlsState {
         self.sni.swap_extra(map);
     }
 
+    #[allow(dead_code)]
     fn current_not_after(&self) -> SystemTime {
         self.not_after
             .read()
@@ -237,7 +238,10 @@ fn build_extra_cert_map(
 ) -> HashMap<String, CertEntryRuntime> {
     let mut map = HashMap::new();
     for entry in extra_certs {
-        let chain_pem = match std::fs::read(&entry.cert_path) {
+        let chain_pem = match mjolnir_gateway::files::read_regular(
+            &entry.cert_path,
+            mjolnir_gateway::files::MAX_PEM,
+        ) {
             Ok(b) => b,
             Err(e) => {
                 warn!(
@@ -250,7 +254,10 @@ fn build_extra_cert_map(
                 continue;
             }
         };
-        let key_pem = match std::fs::read(&entry.key_path) {
+        let key_pem = match mjolnir_gateway::files::read_regular(
+            &entry.key_path,
+            mjolnir_gateway::files::MAX_PEM,
+        ) {
             Ok(b) => b,
             Err(e) => {
                 warn!(
@@ -282,28 +289,21 @@ fn build_extra_cert_map(
 
 // ── ACME renewal ──────────────────────────────────────────────────────────────
 
-#[allow(dead_code)]
-fn should_renew(state: &TlsState, renew_before: &Duration) -> bool {
-    let not_after = state.current_not_after();
-    match not_after.duration_since(SystemTime::now()) {
-        Ok(remaining) => remaining < *renew_before,
-        Err(_) => true,
-    }
-}
-
-/// Shared mutable ACME state: config (SAN list may change on SIGHUP) + CF client.
-#[allow(dead_code)]
-struct AcmeState {
-    cfg: tokio::sync::RwLock<AcmeConfig>,
-    cf: CloudflareClient,
-}
-
 /// Certificates the automatic renewal pass does not touch.
 struct RenewalGaps {
     /// `[[cert]]` hosts. ACME never re-issues these.
     extra: Vec<(String, SystemTime)>,
     /// Primary cert when ACME is disabled (static or one-shot install).
     static_primary: Option<SystemTime>,
+}
+
+/// `humantime` panics on a timestamp before the Unix epoch. A 1969 certificate
+/// is logged with a signed offset and is not formatted as RFC3339.
+fn format_cert_time(when: SystemTime) -> String {
+    match when.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(_) => humantime::format_rfc3339_seconds(when).to_string(),
+        Err(earlier) => format!("-{}s", earlier.duration().as_secs()),
+    }
 }
 
 fn warn_renewal_gaps(gaps: &RenewalGaps, threshold: Duration) {
@@ -313,7 +313,7 @@ fn warn_renewal_gaps(gaps: &RenewalGaps, threshold: Duration) {
             warn!(
                 event = "cert.renewal_reminder",
                 host = %host,
-                not_after = %humantime::format_rfc3339_seconds(*not_after),
+                not_after = %format_cert_time(*not_after),
                 "certificate is not covered by the ACME renewal pass"
             );
         }
@@ -323,65 +323,30 @@ fn warn_renewal_gaps(gaps: &RenewalGaps, threshold: Duration) {
             warn!(
                 event = "cert.renewal_reminder",
                 host = "primary",
-                not_after = %humantime::format_rfc3339_seconds(not_after),
+                not_after = %format_cert_time(not_after),
                 "static certificate is not covered by the ACME renewal pass"
             );
         }
     }
 }
 
-fn extra_expiries(map: &HashMap<String, CertEntryRuntime>) -> Vec<(String, SystemTime)> {
-    map.iter()
-        .map(|(host, entry)| (host.clone(), entry.not_after))
-        .collect()
-}
-
-#[allow(dead_code)]
-async fn renewal_loop(state: Arc<TlsState>, acme: Arc<AcmeState>) {
-    let mut tick = tokio::time::interval(Duration::from_secs(12 * 3600));
-    tick.tick().await;
-    loop {
-        tick.tick().await;
-        let renew_before = { acme.cfg.read().await.renew_before };
-        if should_renew(&state, &renew_before) {
-            let cfg_snapshot = acme.cfg.read().await.clone_for_issue();
-            // Cache-aware: reuse a still-valid cert covering the current SAN set
-            // instead of re-requesting from Let's Encrypt on every tick.
-            match mjolnir_gateway::acme::load_or_issue(&cfg_snapshot, &acme.cf).await {
-                Ok(new_cert) => {
-                    if let Err(e) = state.swap_from_pem(
-                        new_cert.chain_pem.as_bytes(),
-                        new_cert.key_pem.as_bytes(),
-                        new_cert.not_after,
-                    ) {
-                        error!("acme.swap_failed: {}", e);
-                    } else {
-                        info!(
-                            "acme.renewed: new fingerprint {}",
-                            new_cert.fingerprint_sha256
-                        );
-                    }
-                }
-                Err(e) => error!("acme.renewal_failed: {}", e),
-            }
-        }
-    }
-}
-
-// AcmeConfig doesn't impl Clone, so give ourselves a local helper.
-#[allow(dead_code)]
-trait AcmeConfigExt {
-    fn clone_for_issue(&self) -> AcmeConfig;
-}
-impl AcmeConfigExt for AcmeConfig {
-    fn clone_for_issue(&self) -> AcmeConfig {
-        AcmeConfig {
-            directory_url: self.directory_url.clone(),
-            email: self.email.clone(),
-            domains: self.domains.clone(),
-            state_dir: self.state_dir.clone(),
-            renew_before: self.renew_before,
-        }
+fn reminders_from_catalog(catalog: &mjolnir_gateway::catalog::Catalog) -> RenewalGaps {
+    let extra = catalog
+        .exact
+        .iter()
+        .map(|(host, material)| (host.clone(), material.not_after))
+        .collect();
+    let static_primary = if catalog.acme_enabled {
+        None
+    } else {
+        catalog
+            .static_cert
+            .as_ref()
+            .map(|material| material.not_after)
+    };
+    RenewalGaps {
+        extra,
+        static_primary,
     }
 }
 
@@ -1826,124 +1791,29 @@ enum CertCommands {
     },
 }
 
-struct IssueCtl {
-    names: std::sync::Mutex<Vec<String>>,
-    renew_before: std::sync::Mutex<Duration>,
-    token_file: std::sync::Mutex<Option<PathBuf>>,
-    snapshot: std::sync::Mutex<config::LoadedConfig>,
-    notify: tokio::sync::Notify,
-}
-
-struct LiveDns {
-    token_file: Option<PathBuf>,
-}
-
-impl LiveDns {
-    fn token(&self) -> Option<String> {
-        let path = self.token_file.as_ref()?;
-        let text = std::fs::read_to_string(path).ok()?;
-        let text = text.trim().to_owned();
-        if text.is_empty() {
-            None
-        } else {
-            Some(text)
-        }
-    }
-}
-
-fn block_dns<T: Send + 'static>(fut: impl std::future::Future<Output = T> + Send + 'static) -> T {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("dns runtime");
-        let _ = tx.send(rt.block_on(fut));
-    });
-    rx.recv().expect("dns thread")
-}
-
-impl mjolnir_gateway::issuer::DnsPort for LiveDns {
-    fn find_zone(&self, fqdn: &str) -> Result<Option<mjolnir_gateway::issuer::Zone>, String> {
-        let Some(token) = self.token() else {
-            return Err("cloudflare token is empty".into());
-        };
-        let fqdn = fqdn.to_owned();
-        block_dns(async move {
-            let cf = CloudflareClient::new(token).map_err(|e| e.to_string())?;
-            match cf.find_zone(&fqdn).await {
-                Ok((id, _)) => Ok(Some(mjolnir_gateway::issuer::Zone { id: id.0 })),
-                Err(mjolnir_gateway::cloudflare::CloudflareError::NoMatchingZone(_)) => Ok(None),
-                Err(e) => Err(e.to_string()),
-            }
-        })
-    }
-    fn create_txt(
-        &self,
-        zone: &mjolnir_gateway::issuer::Zone,
-        fqdn: &str,
-        value: &str,
-    ) -> Result<String, String> {
-        let Some(token) = self.token() else {
-            return Err("cloudflare token is empty".into());
-        };
-        let zone_id = zone.id.clone();
-        let fqdn = fqdn.to_owned();
-        let value = value.to_owned();
-        block_dns(async move {
-            let cf = CloudflareClient::new(token).map_err(|e| e.to_string())?;
-            let id = cf
-                .create_txt(
-                    &mjolnir_gateway::cloudflare::ZoneId(zone_id),
-                    &fqdn,
-                    &value,
-                    60,
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-            Ok(id.0)
-        })
-    }
-    fn delete_txt(
-        &self,
-        zone: &mjolnir_gateway::issuer::Zone,
-        record_id: &str,
-    ) -> Result<(), String> {
-        let Some(token) = self.token() else {
-            return Ok(());
-        };
-        let zone_id = zone.id.clone();
-        let record_id = record_id.to_owned();
-        block_dns(async move {
-            let cf = CloudflareClient::new(token).map_err(|e| e.to_string())?;
-            cf.delete_txt(
-                &mjolnir_gateway::cloudflare::ZoneId(zone_id),
-                &mjolnir_gateway::cloudflare::RecordId(record_id),
-            )
-            .await
-            .map_err(|e| e.to_string())
-        })
-    }
-}
-
-struct LiveCa(mjolnir_gateway::acme::SingleCa);
-
-impl mjolnir_gateway::issuer::CaPort for LiveCa {
-    fn open(&self, name: &str) -> Result<String, mjolnir_gateway::issuer::OrderError> {
-        self.0.open(name).map_err(
-            |(message, retry_after)| mjolnir_gateway::issuer::OrderError {
-                message,
-                retry_after,
-            },
-        )
-    }
-    fn finish(&self, name: &str) -> Result<Vec<u8>, mjolnir_gateway::issuer::OrderError> {
-        self.0.finish(name).map_err(
-            |(message, retry_after)| mjolnir_gateway::issuer::OrderError {
-                message,
-                retry_after,
-            },
-        )
+fn issuance_snapshot(
+    loaded: &config::LoadedConfig,
+    acme_dir: &Path,
+) -> mjolnir_gateway::issuer::Snapshot {
+    let acme = &loaded.acme;
+    let knobs = config::issuance_knobs();
+    mjolnir_gateway::issuer::Snapshot {
+        enabled: acme.enabled,
+        directory: acme_dir.to_path_buf(),
+        email: acme.email.clone(),
+        directory_url: acme.directory.clone(),
+        token_file: acme.cloudflare_api_token_file.clone(),
+        wanted: loaded.names.clone(),
+        renew_before: loaded.acme_renew_before(),
+        cloudflare_base: knobs
+            .cloudflare_api_base
+            .clone()
+            .unwrap_or_else(|| "https://api.cloudflare.com/client/v4".to_owned()),
+        attempt_budget: Duration::from_secs(knobs.attempt_budget_secs.unwrap_or(5 * 60)),
+        propagation: Duration::from_secs(knobs.propagation_secs.unwrap_or(60)),
+        http_timeout: Duration::from_millis(knobs.http_timeout_ms.unwrap_or(30_000)),
+        poll_every: Duration::from_millis(knobs.order_poll_ms.unwrap_or(2_000)),
+        pass_interval: Duration::from_secs(knobs.pass_interval_secs.unwrap_or(12 * 60 * 60)),
     }
 }
 
@@ -1954,121 +1824,210 @@ fn assemble_catalog(
     store_catalog_from(None, loaded, acme_dir)
 }
 
-fn store_catalog(
-    slot: &ArcSwap<mjolnir_gateway::catalog::Catalog>,
-    loaded: &config::LoadedConfig,
-    acme_dir: &Path,
-) {
-    let previous = slot.load_full();
-    slot.store(Arc::new(store_catalog_from(
-        Some(previous.as_ref()),
-        loaded,
-        acme_dir,
-    )));
-}
-
 fn store_catalog_from(
     previous: Option<&mjolnir_gateway::catalog::Catalog>,
     loaded: &config::LoadedConfig,
     acme_dir: &Path,
 ) -> mjolnir_gateway::catalog::Catalog {
-    use mjolnir_gateway::catalog::{material_from_pem, rebuild};
-    use mjolnir_gateway::store::load_bundles;
+    use mjolnir_gateway::catalog::{material_from_pem, rebuild, StaticLoad};
     let empty = mjolnir_gateway::catalog::Catalog::default();
     let previous = previous.unwrap_or(&empty);
-    let stored = load_bundles(acme_dir);
+    let stored = match mjolnir_gateway::store::load_bundles(acme_dir) {
+        Ok(stored) => stored,
+        Err(err) => {
+            warn!(
+                error = %err,
+                path = %acme_dir.display(),
+                "stored certificates were not read; continuing without them"
+            );
+            Vec::new()
+        }
+    };
     let combined = legacy_combined(acme_dir);
-    let static_cert = match (&loaded.tls_cert_path, &loaded.tls_key_path) {
+    let static_owned = match (&loaded.tls_cert_path, &loaded.tls_key_path) {
         (Some(cert), Some(key)) => {
-            let chain = std::fs::read(cert).ok();
-            let key_pem = std::fs::read(key).ok();
-            match (chain, key_pem) {
-                (Some(chain), Some(key_pem)) => material_from_pem(&chain, Some(&key_pem)),
-                _ => None,
+            match (
+                mjolnir_gateway::files::read_regular(cert, mjolnir_gateway::files::MAX_PEM),
+                mjolnir_gateway::files::read_regular(key, mjolnir_gateway::files::MAX_PEM),
+            ) {
+                (Ok(chain), Ok(key_pem)) => match material_from_pem(&chain, Some(&key_pem)) {
+                    Some(material) => Some(Ok(material)),
+                    None => Some(Err(())),
+                },
+                _ => Some(Err(())),
             }
         }
         _ => None,
+    };
+    let static_load = match static_owned.as_ref() {
+        None => StaticLoad::Unconfigured,
+        Some(Ok(material)) => StaticLoad::Loaded(material),
+        Some(Err(())) => StaticLoad::Failed,
     };
     rebuild(
         previous,
         &loaded.extra_certs,
         &stored,
         combined,
-        static_cert,
+        static_load,
         loaded.apexes.iter().map(|a| a.suffix.clone()).collect(),
         loaded.tls_expiry_fail(),
+        loaded.acme.enabled,
     )
 }
 
-fn legacy_combined(acme_dir: &Path) -> Option<mjolnir_gateway::catalog::Material> {
-    let chain = std::fs::read(acme_dir.join("fullchain.pem")).ok()?;
-    let key = std::fs::read(acme_dir.join("privkey.pem")).ok()?;
-    mjolnir_gateway::catalog::material_from_pem(&chain, Some(&key))
+fn apply_stored_name(
+    slot: &ArcSwap<mjolnir_gateway::catalog::Catalog>,
+    acme_dir: &Path,
+    name: &str,
+) {
+    let Some(pem) = mjolnir_gateway::store::read_bundle(acme_dir, name) else {
+        warn!(name, "stored certificate was not readable when applying it");
+        return;
+    };
+    let current = slot.load_full();
+    let next = mjolnir_gateway::catalog::insert_stored(current.as_ref(), name, &pem);
+    slot.store(Arc::new(next));
 }
 
-fn spawn_issuer(
-    acme_dir: PathBuf,
+#[allow(clippy::too_many_arguments)]
+fn spawn_config_reload(
+    pending: Arc<std::sync::atomic::AtomicBool>,
+    busy: Arc<std::sync::atomic::AtomicBool>,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    source: config::ConfigSource,
+    config_path: PathBuf,
+    state_root: PathBuf,
+    state_dir: PathBuf,
+    route_table: Arc<ArcSwap<mjolnir_gateway::route::RouteTable>>,
     catalog: Arc<ArcSwap<mjolnir_gateway::catalog::Catalog>>,
-    ctl: Arc<IssueCtl>,
-    dns: LiveDns,
-    ca: mjolnir_gateway::acme::SingleCa,
+    issuer: Arc<mjolnir_gateway::issuer::Handle>,
+    renewal: Arc<std::sync::Mutex<(RenewalGaps, Duration)>>,
+    tls_state: Option<Arc<TlsState>>,
+    initial_listen: Option<SocketAddr>,
+    initial_listen_tls: Option<SocketAddr>,
+    initial_quic: Option<config::QuicListener>,
+    ep: Arc<Endpoint>,
+    pool: Arc<ConnectionPool>,
+    iroh_cfg: Arc<IrohConfig>,
 ) {
-    let ca = LiveCa(ca);
+    use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
     tokio::spawn(async move {
-        let sleep = |duration: Duration| {
-            Box::pin(async move {
-                tokio::time::sleep(duration).await;
-            }) as std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
-        };
         loop {
-            let names = ctl.names.lock().map(|g| g.clone()).unwrap_or_default();
-            let renew_before = ctl
-                .renew_before
-                .lock()
-                .map(|g| *g)
-                .unwrap_or(Duration::from_secs(30 * 24 * 3600));
-            let token_file = ctl.token_file.lock().ok().and_then(|g| g.clone());
-            let token_ok = token_file.as_ref().and_then(|path| {
-                std::fs::read_to_string(path)
-                    .ok()
-                    .map(|text| !text.trim().is_empty())
-            }) == Some(true);
-            let due = names
-                .iter()
-                .map(|name| mjolnir_gateway::issuer::DueName {
-                    name: name.clone(),
-                    not_after: mjolnir_gateway::store::read_bundle(&acme_dir, name)
-                        .and_then(|pem| mjolnir_gateway::catalog::not_after_of_pem(&pem)),
-                })
-                .collect();
-            let pass_cfg = mjolnir_gateway::issuer::PassConfig {
-                renew_before,
-                token_ok,
-                ..mjolnir_gateway::issuer::PassConfig::default()
-            };
-            let catalog_for_store = Arc::clone(&catalog);
-            let ctl_for_store = Arc::clone(&ctl);
-            let acme_for_store = acme_dir.clone();
-            mjolnir_gateway::issuer::run_pass(
-                &acme_dir,
-                due,
-                &pass_cfg,
-                &dns,
-                &ca,
-                sleep,
-                move |_name, _pem| {
-                    if let Ok(loaded) = ctl_for_store.snapshot.lock() {
-                        store_catalog(&catalog_for_store, &loaded, &acme_for_store);
-                    }
-                },
-            )
-            .await;
-            tokio::select! {
-                _ = ctl.notify.notified() => {}
-                _ = tokio::time::sleep(mjolnir_gateway::issuer::TICK) => {}
+            if !pending.swap(false, AcqRel) {
+                busy.store(false, Release);
+                if pending.swap(false, AcqRel)
+                    && busy.compare_exchange(false, true, AcqRel, Acquire).is_ok()
+                {
+                    continue;
+                }
+                break;
             }
+            let gen = generation.load(Acquire);
+            let previous = catalog.load_full();
+            let config_path = config_path.clone();
+            let state_dir_for_read = state_dir.clone();
+            let source = source;
+            let built = tokio::task::spawn_blocking(move || {
+                let reload = match source {
+                    config::ConfigSource::Toml => config::load_existing(&config_path),
+                    config::ConfigSource::Env => config::load_from_env(),
+                };
+                match reload {
+                    Ok(loaded) => match config::require_listener(&loaded) {
+                        Ok(()) => {
+                            let next = store_catalog_from(
+                                Some(previous.as_ref()),
+                                &loaded,
+                                &state_dir_for_read,
+                            );
+                            Some((loaded, next))
+                        }
+                        Err(err) => {
+                            error!("SIGHUP: {err}; keeping the running config");
+                            None
+                        }
+                    },
+                    Err(err) => {
+                        error!("SIGHUP: config reload failed, keeping previous: {err}");
+                        None
+                    }
+                }
+            })
+            .await;
+            if generation.load(Acquire) != gen {
+                pending.store(true, Release);
+                continue;
+            }
+            let Ok(Some((new_loaded, next_catalog))) = built else {
+                continue;
+            };
+            if new_loaded.listen != initial_listen
+                || new_loaded.listen_tls != initial_listen_tls
+                || new_loaded.quic != initial_quic
+            {
+                warn!(
+                    "SIGHUP: listener settings changed — ignored (listener change requires restart)"
+                );
+            }
+            let new_table = RouteTable::from_config(&new_loaded);
+            let route_count = new_table.route_count();
+            let apex_count = new_table.apex_count();
+            if let Err(e) = mjolnir_gateway::publish::apply_table(
+                &route_table,
+                &state_root,
+                Arc::new(new_table),
+                &new_loaded.digest,
+            ) {
+                error!(error = %e, "route table swapped but applied-config was not confirmed");
+            } else {
+                info!(
+                    event = "config.reloaded",
+                    apex_count, route_count, "route table swapped"
+                );
+            }
+            if generation.load(Acquire) != gen {
+                pending.store(true, Release);
+                continue;
+            }
+            catalog.store(Arc::new(next_catalog));
+            if let Some(tls) = tls_state.as_ref() {
+                let map = build_extra_cert_map(&new_loaded.extra_certs);
+                info!(
+                    event = "cert.sni_reloaded",
+                    count = map.len(),
+                    "bring-your-own SNI certs reloaded"
+                );
+                tls.swap_extra_certs(map);
+            }
+            if let Ok(mut guard) = renewal.lock() {
+                guard.0 = reminders_from_catalog(&catalog.load_full());
+                guard.1 = new_loaded.acme_renew_before();
+                warn_renewal_gaps(&guard.0, guard.1);
+            }
+            spawn_alias_prewarm(
+                &new_loaded,
+                Arc::clone(&ep),
+                Arc::clone(&pool),
+                Arc::clone(&iroh_cfg),
+            );
+            issuer.publish(issuance_snapshot(&new_loaded, &state_dir));
         }
     });
+}
+
+fn legacy_combined(acme_dir: &Path) -> Option<mjolnir_gateway::catalog::Material> {
+    let chain = mjolnir_gateway::files::read_regular(
+        &acme_dir.join("fullchain.pem"),
+        mjolnir_gateway::files::MAX_PEM,
+    )
+    .ok()?;
+    let key = mjolnir_gateway::files::read_regular(
+        &acme_dir.join("privkey.pem"),
+        mjolnir_gateway::files::MAX_PEM,
+    )
+    .ok()?;
+    mjolnir_gateway::catalog::material_from_pem(&chain, Some(&key))
 }
 
 /// Offline config commands. Stdout is only the JSON object or the one word.
@@ -2090,7 +2049,10 @@ async fn run_config(command: &ConfigCommands) -> Result<(), Box<dyn std::error::
             let replacement = match replace {
                 Some(spec) => match spec.split_once('=') {
                     Some((file, candidate)) => {
-                        let bytes = match std::fs::read(candidate) {
+                        let bytes = match mjolnir_gateway::files::read_regular(
+                            std::path::Path::new(candidate),
+                            mjolnir_gateway::files::MAX_CONFIG,
+                        ) {
                             Ok(bytes) => bytes,
                             Err(e) => {
                                 eprintln!("cannot read candidate {candidate}: {e}");
@@ -2111,6 +2073,10 @@ async fn run_config(command: &ConfigCommands) -> Result<(), Box<dyn std::error::
             };
             match config::load_with(&path, config::LoadMode::Check, replacement.as_ref()) {
                 Ok(loaded) => {
+                    if let Err(e) = config::require_listener(&loaded) {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
                     let body = serde_json::to_string(&config::check_file(&loaded))?;
                     println!("{body}");
                     Ok(())
@@ -2144,6 +2110,24 @@ async fn run_config(command: &ConfigCommands) -> Result<(), Box<dyn std::error::
     }
 }
 
+/// The one-shot issuer must not write the daemon's per-name store or replace
+/// the legacy combined files the daemon only reads.
+fn refuse_daemon_store(out: &Path) -> Result<(), String> {
+    if out.file_name().and_then(|name| name.to_str()) == Some("acme") {
+        return Err(
+            "refusing to write a directory named acme; that store belongs to the gateway".into(),
+        );
+    }
+    for name in ["fullchain.pem", "privkey.pem", "metadata.json"] {
+        if out.join(name).is_file() {
+            return Err(format!(
+                "refusing to write {name}; the gateway never replaces that legacy file"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// HTTP-01 cannot prove `*.example.com`. Refuse before we talk to LE.
 fn reject_http01_wildcards(domains: &[String]) -> Result<(), String> {
     if domains.iter().any(|d| d.starts_with("*.")) {
@@ -2166,6 +2150,9 @@ async fn run_cert_issue(
     if domains.is_empty() {
         return Err("at least one --domain is required".into());
     }
+    if let Err(reason) = refuse_daemon_store(&out) {
+        return Err(reason.into());
+    }
     if !manual {
         reject_http01_wildcards(&domains)?;
     }
@@ -2176,7 +2163,7 @@ async fn run_cert_issue(
         "https://acme-v02.api.letsencrypt.org/directory".to_owned()
     };
 
-    let cfg = AcmeConfig {
+    let cfg = mjolnir_gateway::acme::AcmeConfig {
         directory_url,
         email,
         domains,
@@ -2273,8 +2260,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("STATE_DIRECTORY").unwrap_or_else(|_| "/var/lib/mjolnir-gateway".to_owned()),
     );
     if let Err(e) = mjolnir_gateway::publish::clear_applied(&state_root) {
-        error!("could not clear applied-config: {e}");
-        std::process::exit(1);
+        error!("could not clear applied-config: {e}; continuing");
     }
 
     // ── Load config ───────────────────────────────────────────────────────────
@@ -2307,8 +2293,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    if loaded.listen.is_none() && loaded.listen_tls.is_none() && loaded.quic.is_none() {
-        error!("no listeners configured — exiting");
+    if let Err(e) = config::require_listener(&loaded) {
+        error!("{e}");
         std::process::exit(1);
     }
 
@@ -2316,12 +2302,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         warn!("tls_expiry_fail_secs=0 disables the Scenario-3 expiring-cert mitigation");
     }
 
-    // ── State dir (ACME). applied-config lives in the state root, not here. ──
-    let state_dir = {
-        let dir = state_root.join("acme");
-        std::fs::create_dir_all(&dir)?;
-        dir
-    };
+    // The ACME directory is created by the issuer when it writes. A missing
+    // directory, or one that is a regular file, does not stop startup.
+    let state_dir = state_root.join("acme");
 
     // ── Bind listeners ────────────────────────────────────────────────────────
     let plain_listener: Option<TcpListener> = if let Some(addr) = loaded.listen {
@@ -2336,14 +2319,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A missing certificate or token does not stop the gateway. The catalog
     // starts from whatever is already on disk, and issuance runs after bind.
     let catalog = Arc::new(ArcSwap::from_pointee(assemble_catalog(&loaded, &state_dir)));
-    let acme_enabled = loaded.acme.enabled;
-    let issue_ctl = Arc::new(IssueCtl {
-        names: std::sync::Mutex::new(loaded.names.clone()),
-        renew_before: std::sync::Mutex::new(loaded.acme_renew_before()),
-        token_file: std::sync::Mutex::new(loaded.acme.cloudflare_api_token_file.clone()),
-        snapshot: std::sync::Mutex::new(loaded.clone()),
-        notify: tokio::sync::Notify::new(),
-    });
 
     let tls_state: Option<Arc<TlsState>> = if loaded.listen_tls.is_none() && loaded.quic.is_none() {
         info!("TLS listener disabled");
@@ -2355,44 +2330,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?)
     };
 
-    if acme_enabled {
-        if loaded.acme.email.is_empty() {
-            warn!("[acme].email is empty; issuance will not start");
-        } else {
-            match mjolnir_gateway::acme::SingleCa::start(
-                loaded.acme.directory.clone(),
-                loaded.acme.email.clone(),
-                state_dir.clone(),
-            ) {
-                Ok(ca) => {
-                    let dns = LiveDns {
-                        token_file: loaded.acme.cloudflare_api_token_file.clone(),
-                    };
-                    spawn_issuer(
-                        state_dir.clone(),
-                        catalog.clone(),
-                        issue_ctl.clone(),
-                        dns,
-                        ca,
-                    );
-                }
-                Err(e) => warn!(error = %e, "ACME issuer did not start"),
-            }
-        }
-    }
-
     // ── Bring-your-own (SNI) certs ────────────────────────────────────────────
-    // Load per-host certs and install them into the primary's SNI resolver.
-    // Files missing/unparseable are warn-and-skipped so startup never crashes.
+    // Files missing or unparseable are warn-and-skipped so startup never crashes.
     let renew_before = loaded.acme_renew_before();
-    let mut gaps = RenewalGaps {
-        extra: Vec::new(),
-        static_primary: if !acme_enabled {
-            tls_state.as_ref().map(|tls| tls.current_not_after())
-        } else {
-            None
-        },
-    };
+    let gaps = reminders_from_catalog(&catalog.load_full());
     if let Some(ref tls) = tls_state {
         let map = build_extra_cert_map(&loaded.extra_certs);
         let hosts: Vec<&String> = map.keys().collect();
@@ -2402,24 +2343,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             hosts = ?hosts,
             "bring-your-own SNI certs loaded"
         );
-        gaps.extra = extra_expiries(&map);
-        warn_renewal_gaps(&gaps, renew_before);
         tls.swap_extra_certs(map);
-    } else if gaps.static_primary.is_some() {
-        warn_renewal_gaps(&gaps, renew_before);
     }
-    let renewal_gaps = Arc::new(std::sync::Mutex::new(gaps));
+    warn_renewal_gaps(&gaps, renew_before);
+    let renewal = Arc::new(std::sync::Mutex::new((gaps, renew_before)));
     {
-        let renewal_gaps = Arc::clone(&renewal_gaps);
+        let renewal = Arc::clone(&renewal);
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(12 * 3600));
-            // Startup already logged. Later ticks catch a cert that enters
-            // the window while the process stays up.
             tick.tick().await;
             loop {
                 tick.tick().await;
-                let guard = renewal_gaps.lock().unwrap_or_else(|e| e.into_inner());
-                warn_renewal_gaps(&guard, renew_before);
+                let guard = renewal.lock().unwrap_or_else(|e| e.into_inner());
+                warn_renewal_gaps(&guard.0, guard.1);
             }
         });
     }
@@ -2499,6 +2435,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Snapshot the initial listen addrs so SIGHUP can warn if they diverge.
     let initial_listen = loaded.listen;
     let initial_listen_tls = loaded.listen_tls;
+    let initial_quic = loaded.quic.clone();
+
+    // Issuance starts only after the listeners are bound and the routes are
+    // published. The thread keeps running when ACME is off so a reload can
+    // enable it. It never writes the catalog.
+    let (issuer, mut stored_rx, _issuer_thread) =
+        mjolnir_gateway::issuer::start(issuance_snapshot(&loaded, &state_dir));
+    let issuer = Arc::new(issuer);
+    let reload_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reload_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let catalog_generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
 
     loop {
         enum Event {
@@ -2506,6 +2453,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Tls(std::io::Result<(tokio::net::TcpStream, SocketAddr)>),
             Shutdown,
             QuicStopped,
+            Stored(mjolnir_gateway::issuer::StoredName),
             #[cfg(unix)]
             Sighup,
         }
@@ -2533,12 +2481,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     std::future::pending().await
                 }
             };
+            let stored_fut = async {
+                match stored_rx.recv().await {
+                    Some(stored) => Event::Stored(stored),
+                    None => std::future::pending().await,
+                }
+            };
             #[cfg(unix)]
             {
                 tokio::select! {
                     e = quic_stopped => e,
                     e = plain_fut => e,
                     e = tls_fut => e,
+                    e = stored_fut => e,
                     _ = shutdown_signal() => Event::Shutdown,
                     _ = sighup.recv() => Event::Sighup,
                 }
@@ -2549,6 +2504,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     e = quic_stopped => e,
                     e = plain_fut => e,
                     e = tls_fut => e,
+                    e = stored_fut => e,
                     _ = shutdown_signal() => Event::Shutdown,
                 }
             }
@@ -2591,100 +2547,53 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 info!("Shutting down");
                 break;
             }
+            Event::Stored(stored) => {
+                catalog_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                apply_stored_name(&catalog, &state_dir, &stored.name);
+                if let Ok(mut guard) = renewal.lock() {
+                    guard.0 = reminders_from_catalog(&catalog.load_full());
+                }
+                info!(name = %stored.name, "stored certificate is now served");
+            }
             #[cfg(unix)]
             Event::Sighup => {
                 info!("SIGHUP received — reloading config + certs");
-
-                // Step 1: re-read config (TOML if TOML mode, env otherwise).
                 if loaded.source == config::ConfigSource::Env {
                     info!(
                         "SIGHUP in env mode: env vars are re-read from the process env, \
                          which systemd freezes after startup. To change env values, restart the service."
                     );
                 }
-                let reload = match loaded.source {
-                    config::ConfigSource::Toml => config::load_existing(&config_path),
-                    config::ConfigSource::Env => config::load_from_env(),
-                };
-                let new_loaded = match reload {
-                    Ok(c) => c,
-                    Err(e) => {
-                        error!("SIGHUP: config reload failed, keeping previous: {}", e);
-                        continue;
-                    }
-                };
-
-                // Step 2: warn on listener-address drift (not applied).
-                if new_loaded.listen != initial_listen
-                    || new_loaded.listen_tls != initial_listen_tls
-                    || new_loaded.quic != loaded.quic
+                reload_pending.store(true, std::sync::atomic::Ordering::Release);
+                if reload_busy
+                    .compare_exchange(
+                        false,
+                        true,
+                        std::sync::atomic::Ordering::AcqRel,
+                        std::sync::atomic::Ordering::Acquire,
+                    )
+                    .is_ok()
                 {
-                    warn!(
-                        "SIGHUP: listener settings changed — ignored (listener change requires restart)"
+                    spawn_config_reload(
+                        Arc::clone(&reload_pending),
+                        Arc::clone(&reload_busy),
+                        Arc::clone(&catalog_generation),
+                        loaded.source,
+                        config_path.clone(),
+                        state_root.clone(),
+                        state_dir.clone(),
+                        Arc::clone(&route_table),
+                        Arc::clone(&catalog),
+                        Arc::clone(&issuer),
+                        Arc::clone(&renewal),
+                        tls_state.clone(),
+                        initial_listen,
+                        initial_listen_tls,
+                        initial_quic.clone(),
+                        Arc::clone(&ctx.ep),
+                        Arc::clone(&ctx.pool),
+                        Arc::clone(&ctx.iroh_cfg),
                     );
-                }
-
-                // Step 3: atomically swap the route table.
-                let new_table = RouteTable::from_config(&new_loaded);
-                let route_count = new_table.route_count();
-                let apex_count = new_table.apex_count();
-                if let Err(e) = mjolnir_gateway::publish::apply_table(
-                    &route_table,
-                    &state_root,
-                    Arc::new(new_table),
-                    &new_loaded.digest,
-                ) {
-                    error!(error = %e, "route table swapped but applied-config was removed");
-                } else {
-                    info!(
-                        event = "config.reloaded",
-                        apex_count, route_count, "route table swapped"
-                    );
-                }
-                store_catalog(&catalog, &new_loaded, &state_dir);
-
-                // Step 3b: rebuild + hot-swap the bring-your-own (SNI) cert map.
-                // Dropping in a new cert file + SIGHUP hot-loads it.
-                if let Some(tls) = tls_state.as_ref() {
-                    let map = build_extra_cert_map(&new_loaded.extra_certs);
-                    let hosts: Vec<&String> = map.keys().collect();
-                    info!(
-                        event = "cert.sni_reloaded",
-                        count = map.len(),
-                        hosts = ?hosts,
-                        "bring-your-own SNI certs reloaded"
-                    );
-                    tls.swap_extra_certs(map.clone());
-                    if let Ok(mut guard) = renewal_gaps.lock() {
-                        guard.extra = extra_expiries(&map);
-                        if !acme_enabled {
-                            guard.static_primary = Some(tls.current_not_after());
-                        }
-                        warn_renewal_gaps(&guard, new_loaded.acme_renew_before());
-                    }
-                }
-
-                spawn_alias_prewarm(
-                    &new_loaded,
-                    Arc::clone(&ctx.ep),
-                    Arc::clone(&ctx.pool),
-                    Arc::clone(&ctx.iroh_cfg),
-                );
-
-                if acme_enabled {
-                    if let Ok(mut guard) = issue_ctl.names.lock() {
-                        *guard = new_loaded.names.clone();
-                    }
-                    if let Ok(mut guard) = issue_ctl.renew_before.lock() {
-                        *guard = new_loaded.acme_renew_before();
-                    }
-                    if let Ok(mut guard) = issue_ctl.token_file.lock() {
-                        *guard = new_loaded.acme.cloudflare_api_token_file.clone();
-                    }
-                    if let Ok(mut guard) = issue_ctl.snapshot.lock() {
-                        *guard = new_loaded.clone();
-                    }
-                    issue_ctl.notify.notify_one();
                 }
             }
         }
@@ -3120,42 +3029,26 @@ mod tests {
 
     #[test]
     fn should_renew_returns_true_when_expiring_soon() {
-        install_provider();
-        let (cert_pem, key_pem) = generate_self_signed_pem("renew-soon");
-        let dir = tempfile::tempdir().expect("tempdir");
-        let cert_path = dir.path().join("cert.pem");
-        let key_path = dir.path().join("key.pem");
-        std::fs::write(&cert_path, &cert_pem).unwrap();
-        std::fs::write(&key_path, &key_pem).unwrap();
-
-        let state = TlsState::load(cert_path, key_path, 128, Duration::from_secs(60))
-            .expect("TlsState::load");
-
-        let expiring_soon = SystemTime::now() + Duration::from_secs(3600);
-        *state.not_after.write().unwrap() = expiring_soon;
-
+        let now = SystemTime::now();
+        let expiring_soon = now + Duration::from_secs(3600);
         let renew_before = Duration::from_secs(30 * 24 * 3600);
-        assert!(should_renew(&state, &renew_before));
+        assert!(mjolnir_gateway::issuer::is_due(
+            Some(expiring_soon),
+            renew_before,
+            now
+        ));
     }
 
     #[test]
     fn should_renew_returns_false_when_fresh() {
-        install_provider();
-        let (cert_pem, key_pem) = generate_self_signed_pem("renew-fresh");
-        let dir = tempfile::tempdir().expect("tempdir");
-        let cert_path = dir.path().join("cert.pem");
-        let key_path = dir.path().join("key.pem");
-        std::fs::write(&cert_path, &cert_pem).unwrap();
-        std::fs::write(&key_path, &key_pem).unwrap();
-
-        let state = TlsState::load(cert_path, key_path, 128, Duration::from_secs(60))
-            .expect("TlsState::load");
-
-        let fresh = SystemTime::now() + Duration::from_secs(365 * 24 * 3600);
-        *state.not_after.write().unwrap() = fresh;
-
+        let now = SystemTime::now();
+        let fresh = now + Duration::from_secs(365 * 24 * 3600);
         let renew_before = Duration::from_secs(30 * 24 * 3600);
-        assert!(!should_renew(&state, &renew_before));
+        assert!(!mjolnir_gateway::issuer::is_due(
+            Some(fresh),
+            renew_before,
+            now
+        ));
     }
 
     // ── New classification tests (multi-apex + route precedence) ─────────────
