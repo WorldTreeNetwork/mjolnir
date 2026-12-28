@@ -625,7 +625,7 @@ defmodule Mjolnir.PublishedPortsTest do
 
   describe "VM.spawn/1" do
     test "refuses published ports before any VM process starts" do
-      before = Registry.count(Mjolnir.VMRegistry)
+      before = vm_registry_ids()
 
       assert {:error, :published_ports_disabled} =
                Mjolnir.VM.spawn(%{published_ports: [%{host_port: 20_001}]})
@@ -636,7 +636,13 @@ defmodule Mjolnir.PublishedPortsTest do
       assert {:error, :quic_guest_port_requires_unikernel} =
                Mjolnir.VM.spawn(%{published_ports: [%{host_port: 20_001, guest_port: "quic"}]})
 
-      assert Registry.count(Mjolnir.VMRegistry) == before
+      assert MapSet.difference(vm_registry_ids(), before) == MapSet.new()
     end
+  end
+
+  defp vm_registry_ids do
+    Mjolnir.VMRegistry
+    |> Registry.select([{{:"$1", :_, :_}, [], [:"$1"]}])
+    |> MapSet.new()
   end
 end

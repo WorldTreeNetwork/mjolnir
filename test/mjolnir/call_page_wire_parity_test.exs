@@ -76,14 +76,30 @@ defmodule Mjolnir.CallPageWireParityTest do
     {:os_pid, os} = Port.info(p, :os_pid)
     on_exit(fn -> System.cmd("kill", ["#{os}"]) end)
 
-    receive do
-      {^p, {:data, d}} -> assert d =~ "listening", d
-      {^p, {:exit_status, s}} -> flunk("serve-built exited #{s}")
-    after
-      5000 -> flunk("serve-built did not start")
+    case await_listen(p, "", System.monotonic_time(:millisecond) + 5_000) do
+      :ok ->
+        :ok
+
+      {:error, reason, output} ->
+        flunk("#{reason}: #{output}")
     end
 
     port
+  end
+
+  defp await_listen(port, acc, deadline) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {^port, {:data, chunk}} ->
+        acc = acc <> chunk
+        if acc =~ "listening", do: :ok, else: await_listen(port, acc, deadline)
+
+      {^port, {:exit_status, status}} ->
+        {:error, "serve-built exited #{status}", acc}
+    after
+      remaining -> {:error, "serve-built did not start", acc}
+    end
   end
 
   # One raw request on a fresh connection; read until the declared body length (HEAD: none).
