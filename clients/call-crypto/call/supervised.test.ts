@@ -460,6 +460,8 @@ test("T7 a handoff that fails, is refused or passes its limit leaves the connect
     await settle();
     assert.deepEqual(w.readers.get("alice")!.sets.at(-1), [P("alice", 1), P("alice", 2)], how);
     await w.advance(60 * S);
+    w.core.hint("online"); // a step, in which everything is read again
+    assert.equal(w.core.view().connection, 1, how);
     assert.equal(w.dials.length, 2, `${how}: no round follows by itself`);
     w.core.leave();
     nothingLeft(w);
@@ -582,7 +584,8 @@ test("feed loss: a typed close that follows within 100 ms is the cause, for a co
   a.discovery = false;
   a.changed();
   await w.advance(60);
-  assert.equal(w.core.view().pacing.outageStartedAt, null, "not charged yet");
+  assert.deepEqual([w.core.view().pacing.outageStartedAt, w.core.view().pacing.tier, w.core.view().cause], [40 * S, "fast", undefined], "the loss is recorded, its cause is not known");
+  assert.equal(w.core.view().retryAt, 40 * S + CAUSE_WAIT_MS, "the page is told when a round can start");
   w.core.reconnect();
   assert.equal(w.dials.length, 1, "no round starts before the loss is settled");
   a.end("refused");
@@ -616,11 +619,146 @@ test("feed loss: a replacement that becomes usable while the cause is awaited is
   t.ready(P("alice", 2));
   await settle();
   const v = w.core.view();
-  assert.deepEqual([v.state, v.connection, v.pacing.failures], ["connected", 2, 0]);
+  assert.deepEqual([v.state, v.connection, v.pacing.failures, v.cause], ["connected", 2, 0, undefined]);
   letGo(w.dials[0]!, a);
   assert.equal(w.readers.get("alice")!.offline, 1);
   await w.advance(1 * S);
   assert.equal(w.core.view().connection, 2, "the first connection's wait ended nothing");
+});
+
+/** Discovery is lost and the relay says nothing. */
+const fallSilent = (t: FakeTransport) => ((t.discovery = false), t.changed());
+
+test("the loss is paced from the instant it occurs: a slow connection that loses discovery after 29 950 ms has failed twice and stays slow, though its cause is given up on after 30 s; at 30 s it was stable", async () => {
+  for (const held of [29_950, 30_000]) {
+    const w = world();
+    w.last.fail("refused");
+    await w.advance(30 * S);
+    const t = await w.up();
+    assert.deepEqual([w.core.view().connection, w.core.view().pacing.tier], [2, "slow"]);
+    await w.advance(held);
+    fallSilent(t);
+    const p = () => [w.core.view().pacing.failures, w.core.view().pacing.tier];
+    const want = held < 30_000 ? [2, "slow"] : [0, "fast"];
+    assert.deepEqual(p(), want, "in the step of the loss");
+    await w.advance(CAUSE_WAIT_MS);
+    letGo(w.dials[1]!, t);
+    assert.deepEqual(p(), want, "and once the wait is over");
+    await w.advance(100 * S);
+    assert.equal(w.dials[2]!.at, held < 30_000 ? 30 * S + held + 30 * S : 60 * S + CAUSE_WAIT_MS, String(held));
+  }
+});
+
+test("the loss is paced from the instant it occurs: installed at 1 770 000 ms and silent at 1 799 950, the call pauses at 1 800 000 and nothing is dialed", async () => {
+  const w = world({ auto: (d) => d.at < 1_767 * S && d.fail("lost") });
+  await seconds(w, 1_770 * S, () => w.core.hint("online"));
+  assert.equal(w.last.at, 1_767 * S);
+  const t = await w.up();
+  await w.advance(29_950);
+  const n = w.dials.length;
+  fallSilent(t);
+  assert.deepEqual([w.core.view().state, w.core.view().retryAt], ["waiting", null], "the stop comes before any round");
+  await w.advance(49);
+  assert.equal(w.core.view().state, "waiting");
+  await w.advance(1);
+  assert.equal(w.now, 1_800 * S);
+  assert.equal(w.states.at(-1), "paused", "told at the stop, by the core's timer");
+  await w.advance(600 * S);
+  assert.equal(w.dials.length, n, "no automatic dial");
+  assert.equal(w.core.view().state, "paused");
+  assert.equal(w.core.view().pacing.pauses, 1);
+  letGo(w.dials.at(-1)!, t);
+});
+
+test("the loss is paced from the instant it occurs: the retry's delay runs from it, not from the end of the wait; a busy heard in the wait holds from that reply", async () => {
+  const w = world();
+  const t = await w.up();
+  await w.advance(10 * S);
+  fallSilent(t);
+  assert.equal(w.core.view().retryAt, 10_250);
+  await w.advance(1 * S);
+  assert.equal(w.dials[1]!.at, 10_250);
+  const x = world();
+  const y = await x.up();
+  await x.advance(40 * S);
+  fallSilent(y);
+  await x.advance(60);
+  y.end("busy");
+  await settle();
+  assert.deepEqual([x.core.view().cause, x.core.view().retryAt, x.dials.length], ["busy", 45_060, 1]);
+});
+
+test("§4.4 the connection is lost while its replacement is out, and the replacement fails before anybody says why: its failure and its tier are the outage's, exactly as when the cause was known at once", async () => {
+  // The cause A ends with, and how B fails: 2 s into the handoff A goes, 50 ms later B.
+  for (const cause of ["lost", "refused", "incompatible", "expired"] as const)
+    for (const answer of ["lost", "refused", "busy"] as const) {
+      const run = async (atOnce: boolean) => {
+        const w = world();
+        const a = await w.up(P("alice", 1));
+        w.admission.paste(2, 1e6);
+        await w.advance(40 * S);
+        w.core.reconnect();
+        assert.equal(w.dials.length, 2);
+        await w.advance(2 * S);
+        if (atOnce) a.end(cause);
+        else fallSilent(a);
+        await settle();
+        assert.deepEqual([w.core.view().state, w.core.view().pacing.round?.id], ["reconnecting", 2], "B is the outage's round");
+        await w.advance(50);
+        w.last.fail(answer);
+        await settle();
+        assert.deepEqual([w.core.view().pacing.failures, w.core.view().cause, w.core.view().kept], [1, answer, false]);
+        // "lost" is what nobody says: the wait expires.
+        await w.advance(40);
+        if (!atOnce && cause !== "lost") a.end(cause);
+        await w.advance(10);
+        letGo(w.dials[0]!, a);
+        const v = w.core.view();
+        const then = [v.state, v.cause, v.pacing.failures, v.pacing.tier, v.pacing.outageStartedAt, v.retryAt, w.dials.length];
+        await w.advance(100 * S);
+        return [then, w.dials.map((d) => [d.at, d.rev])];
+      };
+      const late = await run(false);
+      assert.deepEqual(late, await run(true), `${cause}, then ${answer}`);
+      const slow = answer === "refused" || cause === "refused" || cause === "incompatible";
+      const next = slow ? 72_050 : answer === "busy" ? 47_050 : 42_300;
+      assert.deepEqual(late[0], ["waiting", answer, 1, slow ? "slow" : "fast", 42 * S, next, 2], `${cause}, then ${answer}`);
+      assert.equal((late[1] as number[][])[2]![0], next);
+    }
+});
+
+test("§4.4 the replacement's refusal is dispatched before the connection's own end, which had come: it is the outage's all the same", async () => {
+  for (const how of ["ended", "discovery"] as const) {
+    const w = world();
+    const a = await w.up();
+    await w.advance(40 * S);
+    w.core.reconnect();
+    await w.advance(1 * S);
+    // Nothing is told of A: the first step after it is the one B's answer starts.
+    if (how === "ended") a.end("lost", "quietly");
+    else a.discovery = false;
+    w.last.fail("refused");
+    await settle();
+    const v = w.core.view();
+    assert.deepEqual([v.state, v.cause, v.kept, v.pacing.failures, v.pacing.tier, v.pacing.outageStartedAt], ["waiting", "refused", false, 1, "slow", 41 * S], how);
+    await w.advance(29 * S);
+    assert.equal(w.dials.length, 2, how);
+  }
+});
+
+test("a loss whose cause is awaited does not show the cause of an earlier handoff", async () => {
+  const w = world();
+  const a = await w.up();
+  await w.advance(40 * S);
+  w.core.reconnect();
+  w.last.fail("refused");
+  await settle();
+  assert.deepEqual([w.core.view().kept, w.core.view().cause], [true, "refused"]);
+  await w.advance(10 * S);
+  fallSilent(a);
+  assert.equal(w.core.view().cause, undefined);
+  await w.advance(CAUSE_WAIT_MS);
+  assert.equal(w.core.view().cause, "lost");
 });
 
 // ---- T11 on the real supervisor ----

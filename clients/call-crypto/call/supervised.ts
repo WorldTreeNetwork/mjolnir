@@ -15,18 +15,21 @@
 //   here        one attempt at a time, one current connection, one outcome for each.
 //
 // ONE STEP. Every call into the core, every settled promise and every timer goes through `#enter`:
-// the call is applied, then `#tick` brings the session up to the present, then the page is told.
-// `#tick` reads the clocks, `ended()`, the feeds and the admission again each time, so it does not
-// matter which event came first, came twice, or whether a timer slept. Nothing in a step awaits.
+// a call's end and a connection's that have already come are found, the call is applied, then
+// `#tick` brings the rest up to the present, then the page is told. The clocks, `ended()`, the feeds
+// and the admission are read again each time, so it does not matter which event came first, came
+// twice, or whether a timer slept. Nothing in a step awaits.
 // A call made from inside a step (a reader's report, the page's listener) runs after it, in the
 // same turn. There is one timer, set anew after every step for the earliest thing that time alone
 // will change.
 //
 // THE CAUSE OF A LOSS. A relay that closes with a code can be heard of first by its streams failing
-// (review of S4): discovery is lost, or the feed ends, and `ended()` says nothing yet. The readers
-// and the connection are let go of in that step; the transport is held up to CAUSE_WAIT_MS longer,
-// only to hear why, and the loss is given to the pacing then. Otherwise a refusal would be retried
-// as an ordinary loss, on the fast tier.
+// (review of S4): discovery is lost, or the feed ends, and `ended()` says nothing yet. That the
+// connection is gone and why it went are therefore two facts. The first is acted on in the step that
+// finds it: the readers and the connection are let go of and the pacing is told, so the dead
+// connection gathers no stability and an outstanding round is the outage's from then on. The
+// transport is held up to CAUSE_WAIT_MS longer, only to hear why, and no round starts meanwhile.
+// Otherwise a refusal would be retried as an ordinary loss, on the fast tier.
 
 import type { DialOptions, Dialed, Transport } from "./dial.ts";
 import { usable } from "./dial.ts";
@@ -130,11 +133,14 @@ export interface CoreView {
   readonly handoff: boolean;
   /** The last handoff failed, and the connection it would have replaced was kept. */
   readonly kept: boolean;
-  /** Why the last attempt failed or the last connection ended; undefined since an install. */
+  /**
+   * Why the last attempt failed or the last connection ended, whichever came later. Undefined since
+   * an install, and from a loss until its cause is known (CAUSE_WAIT_MS) or an attempt fails.
+   */
   readonly cause: Cause | undefined;
   /** There is no usable candidate: the Reconnect button does nothing. */
   readonly unusable: Unusable | undefined;
-  /** When the next round starts, on the monotonic clock; null when none is to. */
+  /** When the next round starts, on the monotonic clock; null when none is to. Sooner if a cause that is awaited comes. */
   readonly retryAt: number | null;
   readonly pacing: PacingView;
 }
@@ -258,7 +264,7 @@ export class SupervisedCore<I, O, T extends Transport = Transport> {
       kept: this.#kept,
       cause: this.#cause,
       unusable: candidate !== undefined ? undefined : this.#over !== undefined ? "ended" : this.#whyUnusable(),
-      retryAt: state === "waiting" ? pacing.eligibleAt : null,
+      retryAt: state === "waiting" && pacing.eligibleAt !== null ? Math.max(pacing.eligibleAt, this.#dying?.giveUpAt ?? 0) : null,
       pacing,
     });
   }
@@ -273,7 +279,12 @@ export class SupervisedCore<I, O, T extends Transport = Transport> {
       for (let next = this.#queue.shift(); next; next = this.#queue.shift()) {
         // Before anything a caller asks for (A1): a session that is over takes no Join, click, hint
         // or late dial.
-        if (!this.#callEnded()) next();
+        if (!this.#callEnded()) {
+          // Nor is a connection that has ended current for the call, whichever was heard of first:
+          // an answer to a handoff is then the outage's, and charged (§4.4).
+          this.#watchConnection();
+          next();
+        }
         this.#tick();
         if (this.#queue.length === 0) this.#report();
       }
@@ -286,7 +297,6 @@ export class SupervisedCore<I, O, T extends Transport = Transport> {
   /** Bring everything up to this instant, in the order of what takes precedence. */
   #tick(): void {
     if (this.#callEnded()) return;
-    this.#watchConnection();
     this.#watchDying();
     // The stop comes before any work of the window it ended (P5).
     const r = this.#round;
@@ -518,8 +528,8 @@ export class SupervisedCore<I, O, T extends Transport = Transport> {
 
   /** `b` passed D3 and D4 in this step. It becomes the connection, and the one before it is closed. */
   #install(b: Link<I, O, T>): void {
-    // A loss that still waits for its cause is settled first: `b` is then its outage's round.
-    if (this.#dying !== undefined) this.#settleLoss(this.#dying, "lost");
+    // A loss that still waits for its cause waits no longer.
+    if (this.#dying !== undefined) this.#explainLoss(this.#dying, "lost");
     if (!this.#pacing.install(b.round)) return this.#dropRound(this.#round!);
     const a = this.#conn;
     // The old feed is fenced and the readers are offline before anything of the new one reaches them.
@@ -543,34 +553,38 @@ export class SupervisedCore<I, O, T extends Transport = Transport> {
     const cause = this.#endedOrLapsed(c);
     const { transport, feed } = c.line!;
     if (cause === undefined && feed.ended === undefined && transport.discovering()) return;
+    // 5, first because it reads the clock: the loss is the pacing's from this instant, whatever its
+    //    cause. It opens the outage or is a charge in it (P3), and a round beside it is the outage's.
+    this.#pacing.lost(c.round);
+    this.#cause = undefined;
+    this.#dying = c;
     // 1. Nothing is current. The feed is closed before the transport, so that what the transport
     //    does as it goes reaches no reader. (S7, 3 and 4: the gate is invalidated and the screen
     //    share stopped, in this same step.)
     this.#conn = undefined;
     feed.close();
-    if (cause !== undefined) this.#release(c);
+    // The cause, now or when the transport has said it.
+    if (cause !== undefined) this.#explainLoss(c, cause);
     // 2. Every reader goes offline in the step in which the connection went.
     this.#readers.cut();
-    // 5. The cause, now or when the transport has said it.
-    this.#dying = c;
-    if (cause !== undefined) this.#settleLoss(c, cause);
   }
 
   #watchDying(): void {
     const c = this.#dying;
     if (c === undefined) return;
     const cause = this.#endedOrLapsed(c);
-    if (cause !== undefined) this.#settleLoss(c, cause);
-    else if (this.#gaveUp(c)) this.#settleLoss(c, "lost");
+    if (cause !== undefined) this.#explainLoss(c, cause);
+    else if (this.#gaveUp(c)) this.#explainLoss(c, "lost");
   }
 
-  /** The loss is given to the pacing, once: it opens the outage or is a charge in it (P3). */
-  #settleLoss(c: Link<I, O, T>, cause: Cause): void {
+  /** Why `c` was lost, once. The pacing has had the loss: a cause can only slow what follows (P2). */
+  #explainLoss(c: Link<I, O, T>, cause: Cause): void {
     this.#dying = undefined;
     this.#release(c);
-    this.#cause = cause;
+    // An attempt that failed since the loss is the later news.
+    this.#cause ??= cause;
     if (cause === "expired") this.#expired.add(c.rev);
-    this.#pacing.lost(c.round, cause);
+    this.#pacing.explain(c.round, cause);
   }
 
   // ---- links ----
