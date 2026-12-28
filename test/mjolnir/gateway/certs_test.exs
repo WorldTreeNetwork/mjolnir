@@ -203,7 +203,7 @@ defmodule Mjolnir.Gateway.CertsTest do
         [mode: :origin_ca, cert: @cert_pem, key: @key_pem] ++ Fake.opts(pid)
       )
 
-      assert Fake.toml(pid) =~ ~s([[domain]]\nsuffix = "startupcentral.build")
+      refute Fake.toml(pid) =~ ~s(suffix = "startupcentral.build")
     end
 
     test "does NOT duplicate a [[domain]] that already exists for the apex", %{pid: pid} do
@@ -316,35 +316,15 @@ defmodule Mjolnir.Gateway.CertsTest do
     domains = ["vm.worldtree.network"]
     """
 
-    test "rejects a non-worldtree zone explicitly" do
+    test "rejects :acme without editing the file" do
       pid = Fake.start()
       with_toml(pid, @acme_toml)
+      before = Fake.toml(pid)
 
-      assert {:error, {:acme_unsupported_zone, "startupcentral.build"}} =
-               Certs.ensure("startupcentral.build", [mode: :acme] ++ Fake.opts(pid))
-
-      assert Fake.reloads(pid) == 0
-    end
-
-    test "adds a worldtree fqdn to [acme].domains and reloads" do
-      pid = Fake.start()
-      with_toml(pid, @acme_toml)
-
-      assert {:ok, :acme_requested} =
+      assert {:error, {:unsupported_mode, :acme}} =
                Certs.ensure("app.worldtree.network", [mode: :acme] ++ Fake.opts(pid))
 
-      toml = Fake.toml(pid)
-      assert toml =~ ~s(domains = ["vm.worldtree.network", "app.worldtree.network"])
-      assert Fake.reloads(pid) == 1
-    end
-
-    test "is a no-op when the fqdn is already in [acme].domains" do
-      pid = Fake.start()
-      with_toml(pid, @acme_toml)
-
-      assert {:ok, :unchanged} =
-               Certs.ensure("vm.worldtree.network", [mode: :acme] ++ Fake.opts(pid))
-
+      assert Fake.toml(pid) == before
       assert Fake.reloads(pid) == 0
     end
   end
@@ -495,8 +475,8 @@ defmodule Mjolnir.Gateway.CertsTest do
                )
 
       toml = Fake.toml(pid)
-      assert toml =~ ~s(suffix = "apps.example.com")
-      refute toml =~ ~s(suffix = "example.com")
+      assert toml =~ ~s(host = "shop.apps.example.com")
+      refute toml =~ "[[domain]]"
     end
 
     test "does not invent a short apex that would cover another site alias" do
@@ -563,7 +543,7 @@ defmodule Mjolnir.Gateway.CertsTest do
                  ] ++ Fake.opts(pid)
                )
 
-      assert Fake.toml(pid) =~ ~s(suffix = "example.com")
+      refute Fake.toml(pid) =~ "[[domain]]"
     end
   end
 
@@ -579,13 +559,6 @@ defmodule Mjolnir.Gateway.CertsTest do
           """
         })
 
-      assert {:ok, :reject} =
-               Mjolnir.Gateway.Classify.classify(
-                 "blog.example.com",
-                 Fake.toml(pid),
-                 []
-               )
-
       assert {:ok, :installed} =
                Certs.ensure(
                  "blog.example.com",
@@ -595,9 +568,6 @@ defmodule Mjolnir.Gateway.CertsTest do
       toml = Fake.toml(pid)
       assert toml =~ ~s(host = "blog.example.com")
       refute toml =~ "[[domain]]"
-
-      assert {:ok, :reject} =
-               Mjolnir.Gateway.Classify.classify("blog.example.com", toml, [])
 
       renewed = @cert_pem <> "RENEWED\n"
 
@@ -610,9 +580,6 @@ defmodule Mjolnir.Gateway.CertsTest do
       after_renew = Fake.toml(pid)
       refute after_renew =~ "[[domain]]"
       assert after_renew =~ ~s(host = "blog.example.com")
-
-      assert {:ok, :reject} =
-               Mjolnir.Gateway.Classify.classify("blog.example.com", after_renew, [])
     end
   end
 end

@@ -163,6 +163,7 @@ defmodule Mjolnir.Deploy.Orchestrator do
          release_snapshot: build.release_snapshot,
          service_vm_id: svc.service_vm_id
        }
+       |> put_route(svc)
        |> with_guest_result(guest)}
     else
       {:build, {:error, {reason, build_size}}} ->
@@ -614,6 +615,19 @@ defmodule Mjolnir.Deploy.Orchestrator do
 
   defp with_guest_build(opts, guest) do
     Keyword.put(opts, :guest, %{pin: guest.pin, entry: guest.entry, files: guest.files})
+  end
+
+  defp put_route(result, svc) do
+    result
+    |> copy_field(svc, :route)
+    |> copy_field(svc, :route_detail)
+  end
+
+  defp copy_field(result, svc, key) do
+    case Map.get(svc, key) do
+      nil -> result
+      value -> Map.put(result, key, value)
+    end
   end
 
   defp with_guest_result(result, nil), do: result

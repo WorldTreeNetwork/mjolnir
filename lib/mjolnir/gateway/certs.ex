@@ -116,11 +116,12 @@ defmodule Mjolnir.Gateway.Certs do
     fqdn = normalize_fqdn(fqdn)
     eff = effects(opts)
 
-    case Keyword.get(opts, :mode, :origin_ca) do
-      mode when mode in [:origin_ca, :byo] -> ensure_origin_ca(fqdn, opts, eff)
-      :acme -> ensure_acme(fqdn, opts, eff)
-      other -> {:error, {:unsupported_mode, other}}
-    end
+    Mjolnir.Gateway.BaseFile.transact(fn ->
+      case Keyword.get(opts, :mode, :origin_ca) do
+        mode when mode in [:origin_ca, :byo] -> ensure_origin_ca(fqdn, opts, eff)
+        other -> {:error, {:unsupported_mode, other}}
+      end
+    end)
   end
 
   @doc """
@@ -181,6 +182,12 @@ defmodule Mjolnir.Gateway.Certs do
     fqdn = normalize_fqdn(fqdn)
     eff = effects(opts)
 
+    Mjolnir.Gateway.BaseFile.transact(fn ->
+      remove_locked(fqdn, opts, eff)
+    end)
+  end
+
+  defp remove_locked(fqdn, opts, eff) do
     with {:ok, content} <- read_toml(eff) do
       if toml_has_cert?(content, fqdn) do
         content
@@ -197,6 +204,25 @@ defmodule Mjolnir.Gateway.Certs do
         {:ok, :absent}
       end
     end
+  end
+
+  @doc """
+  Drop `[acme].domains` and set `wildcard = false` on `suffixes`, in one locked
+  edit. The result is validated before it replaces the base file.
+  """
+  @spec remove_acme_pin([String.t()], keyword()) :: {:ok, :unpinned} | {:error, term()}
+  def remove_acme_pin(suffixes, opts \\ []) when is_list(suffixes) do
+    eff = effects(opts)
+    wanted = MapSet.new(Enum.map(suffixes, &normalize_fqdn/1))
+
+    Mjolnir.Gateway.BaseFile.transact(fn ->
+      with {:ok, content} <- read_toml(eff) do
+        content
+        |> drop_acme_domains()
+        |> force_wildcard_false(wanted)
+        |> write_and_reload(eff, fn -> :unpinned end, opts)
+      end
+    end)
   end
 
   # ==========================================================================
@@ -319,56 +345,90 @@ defmodule Mjolnir.Gateway.Certs do
   end
 
   # ==========================================================================
-  # acme (worldtree-scoped only)
-  # ==========================================================================
-
-  defp ensure_acme(fqdn, opts, eff) do
-    if acme_zone_allowed?(fqdn, eff.acme_zones) do
-      apex = apex_of(fqdn, opts)
-
-      with {:ok, content} <- read_toml(eff) do
-        case toml_acme_add_domain(content, fqdn) do
-          {:unchanged, _} ->
-            {:ok, :unchanged}
-
-          {:updated, content2} ->
-            content2
-            |> ensure_domain_block(apex)
-            |> write_and_reload(eff, fn -> :acme_requested end)
-
-          {:error, reason} ->
-            {:error, reason}
-        end
-      end
-    else
-      {:error, {:acme_unsupported_zone, fqdn}}
-    end
-  end
-
-  defp acme_zone_allowed?(fqdn, zones) do
-    Enum.any?(zones, fn z -> fqdn == z or String.ends_with?(fqdn, "." <> z) end)
-  end
-
-  # ==========================================================================
   # Shared side-effect helpers
   # ==========================================================================
 
   # Write the (possibly unchanged) TOML then reload iff we're actually writing.
   # `on_ok` returns the success tag.
-  defp write_and_reload(content, eff, on_ok) do
-    case eff.write_file.(eff.gateway_toml_path, content) do
-      :ok ->
-        tag = on_ok.()
-        eff.reload.()
-        Logger.info("Gateway.Certs: #{tag}; wrote #{eff.gateway_toml_path} and reloaded")
-        {:ok, tag}
+  defp write_and_reload(content, eff, on_ok, opts \\ []) do
+    maybe_yield(opts)
 
+    with :ok <- validate_edit(content, opts),
+         :ok <- eff.write_file.(eff.gateway_toml_path, content) do
+      tag = on_ok.()
+      eff.reload.()
+      Logger.info("Gateway.Certs: #{tag}; wrote #{eff.gateway_toml_path} and reloaded")
+      {:ok, tag}
+    else
       {:error, reason} = err ->
         Logger.error(
           "Gateway.Certs: failed to write #{eff.gateway_toml_path}: #{inspect(reason)}"
         )
 
         err
+    end
+  end
+
+  defp maybe_yield(opts) do
+    case Keyword.get(opts, :yield_ms) do
+      ms when is_integer(ms) and ms > 0 -> Process.sleep(ms)
+      _ -> :ok
+    end
+  end
+
+  # Routes off: the suite has no gateway binary. Routes on: the binary must
+  # accept the candidate before it replaces the base file.
+  defp validate_edit(content, opts) do
+    cond do
+      check = Keyword.get(opts, :check) ->
+        check.(content)
+
+      Mjolnir.Gateway.Config.routes_enabled?(opts) ->
+        Mjolnir.Gateway.Config.validate_document(content, opts)
+
+      true ->
+        :ok
+    end
+  end
+
+  defp drop_acme_domains(content) do
+    content
+    |> chunks()
+    |> Enum.reject(fn chunk -> match?({"acme", false}, chunk_type(chunk)) end)
+    |> flatten_chunks()
+  end
+
+  defp force_wildcard_false(content, wanted) do
+    content
+    |> chunks()
+    |> Enum.map(fn chunk ->
+      case chunk_type(chunk) do
+        {"domain", true} ->
+          suffix = chunk_get(chunk, "suffix")
+
+          if is_binary(suffix) and MapSet.member?(wanted, normalize_fqdn(suffix)) do
+            set_wildcard_false(chunk)
+          else
+            chunk
+          end
+
+        _ ->
+          chunk
+      end
+    end)
+    |> flatten_chunks()
+  end
+
+  defp set_wildcard_false(lines) do
+    rendered = "wildcard = false"
+
+    case Enum.find_index(lines, &String.match?(&1, ~r/^\s*wildcard\s*=/)) do
+      nil ->
+        lines ++ [rendered]
+
+      i ->
+        indent = lines |> Enum.at(i) |> String.replace(~r/\S.*\z/s, "")
+        List.replace_at(lines, i, indent <> rendered)
     end
   end
 
@@ -420,119 +480,9 @@ defmodule Mjolnir.Gateway.Certs do
     end
   end
 
-  defp ensure_domain_block(content, apex) do
-    if toml_has_domain?(content, apex) do
-      content
-    else
-      append_block(content, render_domain_block(apex))
-    end
-  end
-
-  # Site-alias install and every renewal pass pass domain: false. App first
-  # issue may add one [[domain]]: the longest apex that already covers the
-  # host, from :gateway_apexes or from a suffix already in this file. It
-  # does not invent the last two labels. A new suffix that would cover some
-  # other live site alias is left unwritten; the certificate block still lands.
-  defp maybe_ensure_domain(content, fqdn, opts) do
-    if Keyword.get(opts, :domain, true) do
-      case install_apex(fqdn, content, opts) do
-        nil ->
-          content
-
-        apex ->
-          if toml_has_domain?(content, apex) or captures_other_alias?(fqdn, apex, opts) do
-            content
-          else
-            ensure_domain_block(content, apex)
-          end
-      end
-    else
-      content
-    end
-  end
-
-  defp install_apex(fqdn, content, opts) do
-    candidates =
-      configured_apexes(opts) ++ toml_domain_suffixes(content) ++ explicit_apex(opts)
-
-    case Mjolnir.Gateway.Routes.split_fqdn(normalize_fqdn(fqdn), candidates) do
-      {:ok, {_sub, apex}} -> apex
-      {:error, :no_apex} -> nil
-    end
-  end
-
-  defp explicit_apex(opts) do
-    case Keyword.get(opts, :apex) do
-      apex when is_binary(apex) and apex != "" -> [normalize_fqdn(apex)]
-      _ -> []
-    end
-  end
-
-  defp configured_apexes(opts) do
-    list =
-      case Keyword.get(opts, :apexes) do
-        apexes when is_list(apexes) -> apexes
-        _ -> Application.get_env(:mjolnir, :gateway_apexes, [])
-      end
-
-    list
-    |> Enum.filter(&is_binary/1)
-    |> Enum.map(&normalize_fqdn/1)
-    |> Enum.reject(&(&1 == ""))
-  end
-
-  defp toml_domain_suffixes(content) do
-    Enum.flat_map(chunks(content), fn chunk ->
-      case chunk_type(chunk) do
-        {"domain", true} ->
-          case chunk_get(chunk, "suffix") do
-            suffix when is_binary(suffix) and suffix != "" -> [normalize_fqdn(suffix)]
-            _ -> []
-          end
-
-        _ ->
-          []
-      end
-    end)
-  end
-
-  defp captures_other_alias?(fqdn, apex, opts) do
-    fqdn = normalize_fqdn(fqdn)
-    apex = normalize_fqdn(apex)
-
-    case alias_hosts(opts) do
-      :error ->
-        true
-
-      {:ok, hosts} ->
-        Enum.any?(hosts, fn host ->
-          host != fqdn and (host == apex or String.ends_with?(host, "." <> apex))
-        end)
-    end
-  end
-
-  defp alias_hosts(opts) do
-    case Keyword.get(opts, :alias_hosts) do
-      :unreadable ->
-        :error
-
-      hosts when is_list(hosts) ->
-        {:ok, Enum.map(hosts, &normalize_fqdn/1)}
-
-      _ ->
-        read_alias_hosts()
-    end
-  end
-
-  defp read_alias_hosts do
-    dir = Path.join([Mjolnir.SecretStore.root(), "_index", "aliases"])
-
-    case File.ls(dir) do
-      {:ok, names} -> {:ok, Enum.map(names, &String.downcase/1)}
-      {:error, :enoent} -> {:ok, []}
-      {:error, _} -> :error
-    end
-  end
+  # A certificate install never adds a [[domain]]. Apexes come from the
+  # gateway's own config, reloaded by the operator.
+  defp maybe_ensure_domain(content, _fqdn, _opts), do: content
 
   defp maybe_remove_domain(content, fqdn, opts) do
     if Keyword.get(opts, :remove_domain, false) do
@@ -622,43 +572,6 @@ defmodule Mjolnir.Gateway.Certs do
     |> flatten_chunks()
   end
 
-  # Add fqdn to a single-line `[acme].domains = [...]` array (or create it).
-  # Returns {:updated, content} | {:unchanged, content} | {:error, :no_acme_section}.
-  defp toml_acme_add_domain(content, fqdn) do
-    chunks = chunks(content)
-
-    case Enum.find_index(chunks, &match?({"acme", false}, chunk_type(&1))) do
-      nil ->
-        {:error, :no_acme_section}
-
-      i ->
-        {new_chunk, changed?} = acme_chunk_add(Enum.at(chunks, i), fqdn)
-
-        if changed? do
-          {:updated, chunks |> List.replace_at(i, new_chunk) |> flatten_chunks()}
-        else
-          {:unchanged, content}
-        end
-    end
-  end
-
-  defp acme_chunk_add(lines, fqdn) do
-    case Enum.find_index(lines, &String.match?(&1, ~r/^\s*domains\s*=\s*\[/)) do
-      nil ->
-        {List.insert_at(lines, 1, ~s(domains = ["#{fqdn}"])), true}
-
-      li ->
-        existing = parse_inline_array(Enum.at(lines, li))
-
-        if fqdn in existing do
-          {lines, false}
-        else
-          rendered = "domains = [" <> Enum.map_join(existing ++ [fqdn], ", ", &~s("#{&1}")) <> "]"
-          {List.replace_at(lines, li, rendered), true}
-        end
-    end
-  end
-
   defp cert_chunk_for?(chunk, host) do
     match?({"cert", true}, chunk_type(chunk)) and chunk_get(chunk, "host") == host
   end
@@ -705,12 +618,6 @@ defmodule Mjolnir.Gateway.Certs do
         _ -> nil
       end
     end)
-  end
-
-  defp parse_inline_array(line) do
-    ~r/"([^"]*)"/
-    |> Regex.scan(line)
-    |> Enum.map(fn [_, v] -> v end)
   end
 
   defp append_block(content, block) do
@@ -782,7 +689,7 @@ defmodule Mjolnir.Gateway.Certs do
 
   defp default_write_file(path, contents) do
     dir = Path.dirname(path)
-    tmp = path <> ".tmp"
+    tmp = path <> "." <> Integer.to_string(System.unique_integer([:positive])) <> ".part"
 
     with :ok <- File.mkdir_p(dir),
          :ok <- File.write(tmp, contents),

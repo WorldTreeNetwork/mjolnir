@@ -30,18 +30,20 @@ defmodule Mjolnir.Gateway.Classify do
   """
   @spec for_host(String.t()) :: {:ok, kind()} | {:error, :gateway_config_unreadable}
   def for_host(host) when is_binary(host) do
-    path = toml_path()
+    delegate(host, fn ->
+      path = toml_path()
 
-    case File.read(path) do
-      {:error, :enoent} ->
-        classify(host, "", [])
+      case File.read(path) do
+        {:error, :enoent} ->
+          parse(host, "", [])
 
-      {:error, _} ->
-        {:error, :gateway_config_unreadable}
+        {:error, _} ->
+          {:error, :gateway_config_unreadable}
 
-      {:ok, base} ->
-        classify(host, base, read_dropins(dropin_dir(path)))
-    end
+        {:ok, base} ->
+          parse(host, base, read_dropins(dropin_dir(path)))
+      end
+    end)
   end
 
   @doc """
@@ -55,6 +57,26 @@ defmodule Mjolnir.Gateway.Classify do
 
   def classify(host, base_toml, dropins)
       when is_binary(host) and is_binary(base_toml) and is_list(dropins) do
+    delegate(host, fn -> parse(host, base_toml, dropins) end)
+  end
+
+  # Routes on: the gateway binary classifies. Routes off: the local parser,
+  # so dev and the suite do not execute a binary. A test overrides either
+  # with `:mjolnir_gateway_classify`.
+  defp delegate(host, legacy) do
+    cond do
+      fun = Process.get(:mjolnir_gateway_classify) ->
+        fun.(host)
+
+      Mjolnir.Gateway.Config.routes_enabled?() ->
+        Mjolnir.Gateway.Config.classify_host(host)
+
+      true ->
+        legacy.()
+    end
+  end
+
+  defp parse(host, base_toml, dropins) do
     try do
       do_classify(host, base_toml, dropins)
     rescue

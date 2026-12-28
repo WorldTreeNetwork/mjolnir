@@ -191,8 +191,7 @@ defmodule Mjolnir.Gateway.RoutesTest do
       assert log =~ "DROPPING route for app startupcentral"
       assert log =~ "startupcentral.build"
       assert log =~ inspect(@apexes)
-      assert log =~ "Add startupcentral.build to :gateway_apexes"
-      assert log =~ "config/config.exs"
+      assert log =~ "Add a [[domain]] for startupcentral.build"
 
       # A bare apex has no subdomain to strip, so the fix is stated outright.
       # Anything hedging here would mean the exact/guess split broke.

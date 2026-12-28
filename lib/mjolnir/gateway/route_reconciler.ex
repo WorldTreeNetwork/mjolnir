@@ -66,14 +66,29 @@ defmodule Mjolnir.Gateway.RouteReconciler do
     end
   end
 
+  @doc """
+  Render, reload, and wait for confirmation. Safe `:ok` when this server is
+  not running. The call runs on the reconciler so it cannot overlap another
+  render, and it does not take the base-file lock.
+  """
+  @spec publish(GenServer.server()) :: :ok | {:ok, :confirmed | :pending} | {:error, term()}
+  def publish(server \\ __MODULE__) do
+    case GenServer.whereis(server) do
+      nil -> :ok
+      pid -> GenServer.call(pid, :publish, 30_000)
+    end
+  end
+
   @impl true
   def init(opts) do
     Mjolnir.EventBus.subscribe(:all)
 
     state = %{
       debounce: Keyword.get(opts, :debounce_ms, @debounce_ms),
+      retry_ms: Keyword.get(opts, :retry_ms, 30_000),
       render_opts: Keyword.get(opts, :render_opts, []),
-      timer: nil
+      timer: nil,
+      retry: nil
     }
 
     # Sweep again as startup settles, so routes for VMs that were still resuming
@@ -88,6 +103,12 @@ defmodule Mjolnir.Gateway.RouteReconciler do
   end
 
   @impl true
+  def handle_call(:publish, _from, state) do
+    {result, state} = render(state)
+    {:reply, result, state}
+  end
+
+  @impl true
   def handle_cast(:trigger, state), do: {:noreply, schedule(state)}
 
   @impl true
@@ -99,15 +120,20 @@ defmodule Mjolnir.Gateway.RouteReconciler do
   def handle_info({:mjolnir_event, _vm_id, _event, _payload}, state), do: {:noreply, state}
 
   def handle_info(:render, state) do
-    render(state)
-    {:noreply, %{state | timer: nil}}
+    {_result, state} = render(%{state | timer: nil})
+    {:noreply, state}
+  end
+
+  def handle_info(:retry, state) do
+    {_result, state} = render(%{state | retry: nil})
+    {:noreply, state}
   end
 
   # Post-boot settle sweep. Deliberately does not touch `timer`: it is an
   # independent pass, not part of the debounce chain.
   def handle_info(:settle_render, state) do
     Logger.debug("Gateway.RouteReconciler: settle re-render")
-    render(state)
+    {_result, state} = render(state)
     {:noreply, state}
   end
 
@@ -118,16 +144,47 @@ defmodule Mjolnir.Gateway.RouteReconciler do
     %{state | timer: Process.send_after(self(), :render, debounce)}
   end
 
-  defp render(%{render_opts: opts}) do
-    case Routes.render_and_reload(opts) do
-      {:ok, routes} ->
-        Logger.debug("Gateway.RouteReconciler: rendered #{length(routes)} route(s)")
+  defp render(%{render_opts: opts} = state) do
+    result =
+      try do
+        case Routes.render_and_reload(opts) do
+          {:ok, routes, status} ->
+            Logger.debug("Gateway.RouteReconciler: rendered #{length(routes)} route(s)")
+            {:ok, status}
 
-      {:error, reason} ->
-        Logger.warning("Gateway.RouteReconciler: render failed: #{inspect(reason)}")
-    end
-  rescue
-    e ->
-      Logger.warning("Gateway.RouteReconciler: render crashed: #{Exception.message(e)}")
+          {:ok, routes} ->
+            Logger.debug("Gateway.RouteReconciler: rendered #{length(routes)} route(s)")
+            {:ok, :confirmed}
+
+          {:error, reason} = err ->
+            Logger.warning("Gateway.RouteReconciler: render failed: #{inspect(reason)}")
+            err
+        end
+      rescue
+        e ->
+          Logger.warning("Gateway.RouteReconciler: render crashed: #{Exception.message(e)}")
+          {:error, :render_crashed}
+      end
+
+    state =
+      case result do
+        {:ok, :confirmed} -> cancel_retry(state)
+        _ -> schedule_retry(state)
+      end
+
+    {result, state}
+  end
+
+  defp schedule_retry(%{retry: timer} = state) when timer != nil, do: state
+
+  defp schedule_retry(%{retry_ms: ms} = state) do
+    %{state | retry: Process.send_after(self(), :retry, ms)}
+  end
+
+  defp cancel_retry(%{retry: nil} = state), do: state
+
+  defp cancel_retry(%{retry: timer} = state) do
+    Process.cancel_timer(timer)
+    %{state | retry: nil}
   end
 end

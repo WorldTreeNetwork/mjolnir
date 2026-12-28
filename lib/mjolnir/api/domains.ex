@@ -13,12 +13,10 @@ defmodule Mjolnir.API.Domains do
 
   ## Apex validation
 
-  A drop-in route can only name an apex the gateway already declares
-  (`:gateway_apexes`, durably overridable via `MJOLNIR_GATEWAY_APEXES`, gge.12.3).
-  If the requested fqdn matches no configured apex the reconciler would silently
-  emit no route, so `set_domain/3` rejects it up front with
-  `{:error, {:apex_not_registered, fqdn, apexes}}` rather than writing a
-  route-less entry.
+  A drop-in route can only name an apex the gateway already declares in a
+  `[[domain]]` block. `set_domain/3` rejects a name that is not canonical DNS,
+  a name already used by a `[[route]]` outside the generated file, an
+  unreadable gateway config, and a name that matches no declared apex.
 
   ## Cert reporting only
 
@@ -45,7 +43,8 @@ defmodule Mjolnir.API.Domains do
           registry_put: (String.t(), map() -> {:ok, Registry.Entry.t()} | {:error, term()}),
           registry_list: (-> [Registry.Entry.t()]),
           reconcile: (-> any()),
-          apexes: (-> [String.t()]),
+          apexes: (-> [String.t()] | {:ok, [String.t()]} | {:error, :gateway_config_unreadable}),
+          reserved_hosts: (-> {:ok, MapSet.t()} | {:error, :gateway_config_unreadable}),
           running_vm_ids: (-> [String.t()] | MapSet.t()),
           ip_resolver: (String.t() -> String.t()),
           cert_present: (String.t() -> boolean()),
@@ -62,6 +61,9 @@ defmodule Mjolnir.API.Domains do
   Returns:
     - `{:ok, %{app, fqdn, backend, apex_registered: true, cert_present}}`
     - `{:error, :not_found}` — no deployed app by that name
+    - `{:error, :invalid_fqdn}`
+    - `{:error, :host_reserved}`
+    - `{:error, :gateway_config_unreadable}`
     - `{:error, {:apex_not_registered, fqdn, apexes}}` — fqdn matches no apex
     - `{:error, {:registry_failed, reason}}`
   """
@@ -69,9 +71,11 @@ defmodule Mjolnir.API.Domains do
           {:ok, map()} | {:error, term()}
   def set_domain(app_name, fqdn, opts \\ []) when is_binary(app_name) and is_binary(fqdn) do
     ops = merged_ops(opts)
-    apexes = ops.apexes.()
 
-    with {:ok, entry} <- ops.registry_get.(app_name),
+    with :ok <- Mjolnir.Gateway.Names.check(fqdn),
+         {:ok, apexes} <- load_apexes(ops),
+         :ok <- reserved?(fqdn, ops),
+         {:ok, entry} <- ops.registry_get.(app_name),
          {:ok, {_sub, _apex}} <- validate_apex(fqdn, apexes),
          {:ok, updated} <-
            ops.registry_put.(app_name, merge_attrs(entry, %{custom_domain: fqdn})) do
@@ -89,7 +93,22 @@ defmodule Mjolnir.API.Domains do
       {:error, :not_found} ->
         {:error, :not_found}
 
+      {:error, :invalid_fqdn} ->
+        {:error, :invalid_fqdn}
+
+      {:error, :host_reserved} ->
+        {:error, :host_reserved}
+
+      {:error, :gateway_config_unreadable} ->
+        {:error, :gateway_config_unreadable}
+
       {:error, :no_apex} ->
+        apexes =
+          case load_apexes(ops) do
+            {:ok, list} -> list
+            _ -> []
+          end
+
         {:error, {:apex_not_registered, fqdn, apexes}}
 
       {:error, reason} ->
@@ -141,7 +160,7 @@ defmodule Mjolnir.API.Domains do
   def list_apps(opts \\ []) do
     ops = merged_ops(opts)
     running = running_set(ops.running_vm_ids.())
-    apexes = ops.apexes.()
+    apexes = load_apexes(ops)
 
     for entry <- ops.registry_list.() do
       %{
@@ -171,10 +190,30 @@ defmodule Mjolnir.API.Domains do
     end
   end
 
+  defp load_apexes(ops) do
+    case ops.apexes.() do
+      {:ok, list} when is_list(list) -> {:ok, list}
+      {:error, :gateway_config_unreadable} -> {:error, :gateway_config_unreadable}
+      list when is_list(list) -> {:ok, list}
+      _ -> {:error, :gateway_config_unreadable}
+    end
+  end
+
+  defp reserved?(fqdn, ops) do
+    case ops.reserved_hosts.() do
+      {:ok, %MapSet{} = set} ->
+        if MapSet.member?(set, fqdn), do: {:error, :host_reserved}, else: :ok
+
+      _ ->
+        {:error, :gateway_config_unreadable}
+    end
+  end
+
   defp apex_registered?(nil, _apexes), do: nil
   defp apex_registered?("", _apexes), do: nil
+  defp apex_registered?(_fqdn, {:error, _}), do: nil
 
-  defp apex_registered?(fqdn, apexes) do
+  defp apex_registered?(fqdn, {:ok, apexes}) do
     case Routes.split_fqdn(fqdn, apexes) do
       {:ok, _} -> true
       {:error, :no_apex} -> false
@@ -233,20 +272,13 @@ defmodule Mjolnir.API.Domains do
       registry_put: &Registry.put/2,
       registry_list: &Registry.list/0,
       reconcile: &Mjolnir.Gateway.RouteReconciler.trigger/0,
-      apexes: &configured_apexes/0,
+      apexes: &Mjolnir.Gateway.Config.apex_suffixes/0,
+      reserved_hosts: &Mjolnir.Gateway.Config.reserved_hosts/0,
       running_vm_ids: &default_running_vm_ids/0,
       ip_resolver: &Mjolnir.Network.allocate_ip/1,
       cert_present: &default_cert_present/1,
       http01_ready: &default_http01_ready/1
     }
-  end
-
-  defp configured_apexes do
-    Application.get_env(:mjolnir, :gateway_apexes, [
-      "vm.worldtree.network",
-      "worldtree.network",
-      "identikey.io"
-    ])
   end
 
   defp default_running_vm_ids do

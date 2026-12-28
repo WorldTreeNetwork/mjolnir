@@ -265,7 +265,7 @@ restore-apex)
   new="$(echo "$cur" | sed "s/\]$/, \"$apex\"]/")"
   rpc "Application.put_env(:mjolnir, :gateway_apexes, $new)"
   rpc "Mjolnir.Gateway.Routes.render_and_reload(apexes: $new) |> inspect(pretty: true) |> IO.puts()"
-  echo "NOTE: persist it — add $apex to MJOLNIR_GATEWAY_APEXES in /etc/mjolnir/env"
+  echo "NOTE: persist it — add a [[domain]] for $apex in /etc/mjolnir/gateway.toml and reload the gateway"
   ;;
 
 restore-routes)

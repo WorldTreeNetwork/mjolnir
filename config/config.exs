@@ -124,7 +124,9 @@ config :mjolnir,
   # Apexes the gateway declares as [[domain]] entries. A custom-domain fqdn is
   # split into (subdomain, apex) by the LONGEST matching apex suffix.
   #
-  # An apex MUST be listed here (or merged in via MJOLNIR_GATEWAY_APEXES) for
+  # Used when :gateway_routes_enabled is false (dev and tests). Production
+  # reads apexes from the gateway binary. An apex is a [[domain]] in
+  # gateway.toml, then `systemctl reload mjolnir-gateway`.
   # RouteReconciler to emit a [[route]] for it. A Deploy.Registry custom_domain
   # whose apex is missing produces no route at all, and the gateway answers the
   # bare apex with 400 "Empty subdomain" — an outage with no error anywhere in

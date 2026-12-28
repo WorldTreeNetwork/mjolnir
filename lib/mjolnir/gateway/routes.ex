@@ -120,12 +120,13 @@ defmodule Mjolnir.Gateway.Routes do
           ],
           (String.t() -> String.t())
         ) :: [Route.t()]
-  def build_routes(registry_entries, extra_domains, running_vm_ids, apexes, ip_resolver) do
+  def build_routes(registry_entries, extra_domains, running_vm_ids, apexes, ip_resolver, opts \\ []) do
     running = running_set(running_vm_ids)
+    reserved = Keyword.get(opts, :reserved, MapSet.new())
 
     registry_entries
     |> desired_specs(extra_domains)
-    |> Enum.flat_map(&spec_to_route(&1, running, apexes, ip_resolver))
+    |> Enum.flat_map(&spec_to_route(&1, running, apexes, ip_resolver, reserved))
     |> Enum.sort_by(&{&1.apex, &1.subdomain})
   end
 
@@ -154,9 +155,17 @@ defmodule Mjolnir.Gateway.Routes do
 
   @doc "Render `[[route]]` blocks as a TOML drop-in string."
   @spec render_toml([Route.t()]) :: String.t()
-  def render_toml(routes) do
+  def render_toml(routes, publication_id \\ nil) do
+    publication =
+      if is_binary(publication_id) do
+        "# mjolnir-publication: #{publication_id}\n"
+      else
+        ""
+      end
+
     header =
-      "# Managed by Mjolnir.Gateway.Routes — DO NOT EDIT BY HAND.\n" <>
+      publication <>
+        "# Managed by Mjolnir.Gateway.Routes — DO NOT EDIT BY HAND.\n" <>
         "# Regenerated on VM lifecycle + deploy-cutover events. Route blocks only.\n"
 
     body =
@@ -171,6 +180,20 @@ defmodule Mjolnir.Gateway.Routes do
       end)
 
     header <> body
+  end
+
+  @doc "Hostname a rendered route serves."
+  @spec route_fqdn(Route.t()) :: String.t()
+  def route_fqdn(%Route{subdomain: sub, apex: apex}) when sub in [nil, ""], do: apex
+  def route_fqdn(%Route{subdomain: sub, apex: apex}), do: sub <> "." <> apex
+
+  @doc "The file carries `expected` or a later publication id."
+  @spec publication_current?(String.t(), String.t()) :: boolean()
+  def publication_current?(body, expected) when is_binary(body) and is_binary(expected) do
+    case Regex.run(~r/^# mjolnir-publication: (\d+)\s*$/m, body) do
+      [_, id] -> id >= expected
+      _ -> false
+    end
   end
 
   # ==========================================================================
@@ -194,6 +217,20 @@ defmodule Mjolnir.Gateway.Routes do
   """
   @spec render_and_reload(keyword()) :: {:ok, [Route.t()]} | {:error, term()}
   def render_and_reload(opts \\ []) do
+    if publish?(opts) do
+      running = Keyword.get_lazy(opts, :running_vm_ids, &default_running_vm_ids/0)
+      Mjolnir.Gateway.Publisher.render(Keyword.put(opts, :running_vm_ids, running))
+    else
+      legacy_render(opts)
+    end
+  end
+
+  defp publish?(opts) do
+    Keyword.get(opts, :routes_enabled, Application.get_env(:mjolnir, :gateway_routes_enabled, false)) ==
+      true or Keyword.has_key?(opts, :check)
+  end
+
+  defp legacy_render(opts) do
     apexes = Keyword.get(opts, :apexes, configured_apexes())
     registry_entries = Keyword.get_lazy(opts, :registry_entries, &default_registry_entries/0)
     extra_domains = Keyword.get(opts, :extra_domains, configured_extra_domains())
@@ -322,11 +359,25 @@ defmodule Mjolnir.Gateway.Routes do
     end)
   end
 
-  defp spec_to_route(spec, running, apexes, ip_resolver) do
+  defp spec_to_route(spec, running, apexes, ip_resolver, reserved) do
     %{fqdn: fqdn, vm_id: vm_id, port: port} = spec
     app_name = Map.get(spec, :app_name, vm_id)
 
     cond do
+      not Mjolnir.Gateway.Names.canonical?(fqdn) ->
+        Logger.warning(
+          "Gateway.Routes: DROPPING route for app #{app_name} — #{inspect(fqdn)} is not a canonical DNS name"
+        )
+
+        []
+
+      MapSet.member?(reserved, fqdn) ->
+        Logger.warning(
+          "Gateway.Routes: DROPPING route for app #{app_name} — #{fqdn} is reserved by a route outside the generated file"
+        )
+
+        []
+
       not MapSet.member?(running, vm_id) ->
         # Reaching here now means the VM is GONE, not merely mid-boot: the
         # reachable set includes :booting VMs and StateStore records of intent
@@ -370,7 +421,7 @@ defmodule Mjolnir.Gateway.Routes do
             fix =
               case needed_apex(fqdn) do
                 {:exact, apex} ->
-                  "Add #{apex} to :gateway_apexes in config/config.exs."
+                  "Add a [[domain]] for #{apex} and reload the gateway."
 
                 {:guess, apex} ->
                   # Hedge, and say so. A confidently-wrong apex is worse than
@@ -378,18 +429,16 @@ defmodule Mjolnir.Gateway.Routes do
                   # the heuristic cannot know where the operator intended the
                   # subdomain to end, and it is plainly wrong for multi-part
                   # TLDs — a.b.example.co.uk yields co.uk.
-                  "Add the apex this domain sits under to :gateway_apexes in " <>
-                    "config/config.exs — a last-two-labels guess says #{apex}, " <>
+                  "Add a [[domain]] for the apex this domain sits under and reload " <>
+                    "the gateway — a last-two-labels guess says #{apex}, " <>
                     "which may well be wrong; use the apex you actually own."
               end
 
             Logger.warning(
               "Gateway.Routes: DROPPING route for app #{app_name} — custom_domain " <>
-                "#{fqdn} has no apex in :gateway_apexes, which is configured as " <>
+                "#{fqdn} has no apex in the gateway's [[domain]] list, which is " <>
                 "#{inspect(apexes)}. #{fqdn} will answer 400 (\"Empty subdomain\") " <>
-                "until this is fixed. #{fix} Set it durably — a runtime " <>
-                "Application.put_env or MJOLNIR_GATEWAY_APEXES override is lost on " <>
-                "restart, which is exactly how this broke before."
+                "until this is fixed. #{fix}"
             )
 
             []

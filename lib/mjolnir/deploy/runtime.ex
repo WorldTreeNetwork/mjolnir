@@ -88,7 +88,18 @@ defmodule Mjolnir.Deploy.Runtime do
   @spec start(String.t(), String.t(), map(), keyword()) :: {:ok, result()} | {:error, term()}
   def start(app_name, release_snapshot, plan, opts \\ [])
       when is_binary(app_name) and is_binary(release_snapshot) do
-    ops = Map.merge(default_ops(), Map.new(Keyword.get(opts, :ops, [])))
+    ops =
+      default_ops()
+      |> Map.merge(Map.new(Keyword.get(opts, :ops, [])))
+      |> Map.put_new(
+        :routes_enabled,
+        Keyword.get(
+          opts,
+          :routes_enabled,
+          Application.get_env(:mjolnir, :gateway_routes_enabled, false)
+        )
+      )
+
     workdir = Keyword.get(opts, :workdir, @default_workdir)
     domain = Keyword.get(opts, :gateway_domain, gateway_domain())
     ticket_timeout = Keyword.get(opts, :ticket_timeout, 30_000)
@@ -142,23 +153,31 @@ defmodule Mjolnir.Deploy.Runtime do
 
     prev = previous_entry(ops, app_name)
 
-    if stateful_refuses_redeploy?(prev, opts) do
-      {:error, :stateful_app_refuses_redeploy}
-    else
-      do_start(
-        ops,
-        app_name,
-        release_snapshot,
-        port,
-        boot,
-        workdir,
-        domain,
-        ticket_timeout,
-        custom_domain_opt,
-        owner_id_opt,
-        secrets_mode,
-        unit
-      )
+    cond do
+      stateful_refuses_redeploy?(prev, opts) ->
+        {:error, :stateful_app_refuses_redeploy}
+
+      true ->
+        case admit(ops, app_name, prev, custom_domain_opt) do
+          :ok ->
+            do_start(
+              ops,
+              app_name,
+              release_snapshot,
+              port,
+              boot,
+              workdir,
+              domain,
+              ticket_timeout,
+              custom_domain_opt,
+              owner_id_opt,
+              secrets_mode,
+              unit
+            )
+
+          {:error, _} = err ->
+            err
+        end
     end
   end
 
@@ -176,45 +195,57 @@ defmodule Mjolnir.Deploy.Runtime do
   defp start_microkernel(ops, app_name, release_snapshot, port, guest, spawn_opts, opts) do
     prev = previous_entry(ops, app_name)
 
-    if stateful_refuses_redeploy?(prev, opts) do
-      {:error, :stateful_app_refuses_redeploy}
-    else
-      owner_id_opt = Keyword.get(opts, :owner_id)
-      image = Map.fetch!(guest, :image)
-      pin = Map.fetch!(guest, :pin)
+    cond do
+      stateful_refuses_redeploy?(prev, opts) ->
+        {:error, :stateful_app_refuses_redeploy}
 
-      boot =
-        spawn_opts
-        |> Map.new()
-        |> Map.drop([:secrets, :secrets_mode, :snapshot, :enable_iroh])
-        |> Map.merge(%{
-          kind: :bun_microkernel,
-          image_path: image.path,
-          guest_pin: pin.pin,
-          boot_cmdline: pin.cmdline,
-          kernel_sha256: Map.get(pin, :kernel_sha256),
-          entry: Map.fetch!(guest, :entry),
-          port: port,
-          env_source: {:deploy, owner_id_opt, Map.fetch!(guest, :app_slug), %{}}
-        })
+      true ->
+        case admit(ops, app_name, prev, Keyword.get(opts, :custom_domain)) do
+          {:error, _} = err ->
+            err
 
-      started = monotonic_ms()
+          :ok ->
+            boot_microkernel(ops, app_name, release_snapshot, port, guest, spawn_opts, opts)
+        end
+    end
+  end
 
-      case ops.spawn.(boot) do
-        {:ok, vm} ->
-          ready_ms = monotonic_ms() - started
-          vm_id = vm_field(vm, :id)
-          guest_ip = guest_ip(ops, vm, vm_id)
+  defp boot_microkernel(ops, app_name, release_snapshot, port, guest, spawn_opts, opts) do
+    owner_id_opt = Keyword.get(opts, :owner_id)
+    image = Map.fetch!(guest, :image)
+    pin = Map.fetch!(guest, :pin)
 
-          finish_microkernel(ops, app_name, release_snapshot, vm_id, guest_ip, port, guest,
-            ready_ms: ready_ms,
-            custom_domain: Keyword.get(opts, :custom_domain),
-            owner_id: owner_id_opt
-          )
+    boot =
+      spawn_opts
+      |> Map.new()
+      |> Map.drop([:secrets, :secrets_mode, :snapshot, :enable_iroh])
+      |> Map.merge(%{
+        kind: :bun_microkernel,
+        image_path: image.path,
+        guest_pin: pin.pin,
+        boot_cmdline: pin.cmdline,
+        kernel_sha256: Map.get(pin, :kernel_sha256),
+        entry: Map.fetch!(guest, :entry),
+        port: port,
+        env_source: {:deploy, owner_id_opt, Map.fetch!(guest, :app_slug), %{}}
+      })
 
-        {:error, reason} ->
-          {:error, {:spawn_failed, reason}}
-      end
+    started = monotonic_ms()
+
+    case ops.spawn.(boot) do
+      {:ok, vm} ->
+        ready_ms = monotonic_ms() - started
+        vm_id = vm_field(vm, :id)
+        guest_ip = guest_ip(ops, vm, vm_id)
+
+        finish_microkernel(ops, app_name, release_snapshot, vm_id, guest_ip, port, guest,
+          ready_ms: ready_ms,
+          custom_domain: Keyword.get(opts, :custom_domain),
+          owner_id: owner_id_opt
+        )
+
+      {:error, reason} ->
+        {:error, {:spawn_failed, reason}}
     end
   end
 
@@ -242,11 +273,8 @@ defmodule Mjolnir.Deploy.Runtime do
       image_path: guest.image.path
     }
 
-    case ops.registry_put.(app_name, attrs) do
-      {:ok, _entry} ->
-        cutover_previous(ops, app_name, Map.get(prev_entry, :service_vm_id), vm_id)
-        Mjolnir.Gateway.RouteReconciler.trigger()
-
+    case commit(ops, app_name, attrs, prev_entry, vm_id) do
+      {:ok, route} ->
         {:ok,
          %{
            app_name: app_name,
@@ -258,11 +286,12 @@ defmodule Mjolnir.Deploy.Runtime do
            guest_ip: guest_ip,
            guest_pin: guest.pin.pin,
            ready_ms: meta[:ready_ms]
-         }}
+         }
+         |> route_fields(route)}
 
       {:error, reason} ->
         teardown(ops, vm_id)
-        {:error, {:registry_failed, reason}}
+        {:error, reason}
     end
   end
 
@@ -413,14 +442,8 @@ defmodule Mjolnir.Deploy.Runtime do
         stateful: Map.get(prev_entry || %{}, :stateful, false) == true
       }
 
-      case ops.registry_put.(app_name, attrs) do
-        {:ok, _entry} ->
-          cutover_previous(ops, app_name, Map.get(prev_entry || %{}, :service_vm_id), vm_id)
-
-          # Cutover spawned a new VM (new vm_id → new guest IP), so refresh the
-          # gateway's local routes. Debounced + a no-op if the reconciler is off.
-          Mjolnir.Gateway.RouteReconciler.trigger()
-
+      case commit(ops, app_name, attrs, prev_entry, vm_id) do
+        {:ok, route} ->
           {:ok,
            %{
              app_name: app_name,
@@ -429,11 +452,12 @@ defmodule Mjolnir.Deploy.Runtime do
              url: url,
              release_snapshot: release_snapshot,
              unit: unit
-           }}
+           }
+           |> route_fields(route)}
 
         {:error, reason} ->
           teardown(ops, vm_id)
-          {:error, {:registry_failed, reason}}
+          {:error, reason}
       end
     else
       {:error, reason} ->
@@ -455,6 +479,59 @@ defmodule Mjolnir.Deploy.Runtime do
   # Stop the app's previous service VM, if any, now that the new one is registered.
   # `prev_vm_id` MUST be captured before Registry.put — a post-put get returns
   # the new id and this clause never matches.
+  defp admit(ops, app_name, _prev, explicit) do
+    Mjolnir.Gateway.Admission.for_deploy(app_name, explicit,
+      registry_get: fn name -> ops.registry_get.(name) end,
+      reserved_hosts: Map.get(ops, :reserved_hosts, &Mjolnir.Gateway.Config.reserved_hosts/0),
+      routes_enabled: Map.get(ops, :routes_enabled, false)
+    )
+  end
+
+  # A custom domain on an enabled gateway is published before the previous VM
+  # stops. Anything else keeps today's immediate cutover.
+  defp commit(ops, app_name, attrs, prev_entry, new_vm_id) do
+    domain = Map.get(attrs, :custom_domain)
+    routed? = ops[:routes_enabled] == true and is_binary(domain) and domain != ""
+    prev_vm = if is_map(prev_entry), do: Map.get(prev_entry, :service_vm_id), else: nil
+    put_attrs = if routed?, do: Map.put(attrs, :retire_previous, true), else: attrs
+
+    case ops.registry_put.(app_name, put_attrs) do
+      {:ok, _} when routed? ->
+        {:ok, publish_route(ops)}
+
+      {:ok, _} ->
+        cutover_previous(ops, app_name, prev_vm, new_vm_id)
+        Mjolnir.Gateway.RouteReconciler.trigger()
+        {:ok, :immediate}
+
+      {:error, :cutover_pending} ->
+        {:error, :cutover_pending}
+
+      {:error, reason} ->
+        {:error, {:registry_failed, reason}}
+    end
+  end
+
+  defp publish_route(ops) do
+    fun = Map.get(ops, :publish, &Mjolnir.Gateway.RouteReconciler.publish/0)
+
+    case fun.() do
+      {:ok, :confirmed} -> :confirmed
+      :ok -> :confirmed
+      _ -> :pending
+    end
+  end
+
+  defp route_fields(result, :pending) do
+    Map.merge(result, %{
+      route: "pending",
+      route_detail:
+        "the new version is ready but its route is pending and the previous version is still serving"
+    })
+  end
+
+  defp route_fields(result, _), do: result
+
   defp cutover_previous(ops, app_name, prev_vm_id, new_vm_id)
        when is_binary(prev_vm_id) and prev_vm_id != new_vm_id do
     Logger.info("Deploy.Runtime: cutting over '#{app_name}', stopping previous VM #{prev_vm_id}")

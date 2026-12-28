@@ -1734,9 +1734,19 @@ defmodule Mjolnir.API.Router do
                   error: "apex_not_registered",
                   fqdn: bad_fqdn,
                   detail:
-                    "no configured gateway apex matches '#{bad_fqdn}'; " <>
-                      "add it to MJOLNIR_GATEWAY_APEXES (configured: #{Enum.join(apexes, ", ")})"
+                    "no [[domain]] matches '#{bad_fqdn}'; " <>
+                      "add a [[domain]] for its apex and reload the gateway " <>
+                      "(configured: #{Enum.join(apexes, ", ")})"
                 })
+
+              {:error, :invalid_fqdn} ->
+                json(conn, 400, %{error: "invalid_fqdn", fqdn: fqdn})
+
+              {:error, :host_reserved} ->
+                json(conn, 409, %{error: "host_reserved", fqdn: fqdn})
+
+              {:error, :gateway_config_unreadable} ->
+                json(conn, 503, %{error: "gateway_config_unreadable"})
 
               {:error, {:registry_failed, reason}} ->
                 Logger.error("Domain set failed for #{app}: #{inspect(reason)}")
@@ -2851,7 +2861,30 @@ defmodule Mjolnir.API.Router do
             json(conn, 403, %{error: "capability_denied"})
           else
             authorize_deploy(conn, app_name, fn _entry ->
-              do_deploy(conn, app_name, app_dir, deployer, memory_mb, custom_domain, base_image)
+              case Mjolnir.Gateway.Admission.for_deploy(app_name, custom_domain) do
+                :ok ->
+                  do_deploy(
+                    conn,
+                    app_name,
+                    app_dir,
+                    deployer,
+                    memory_mb,
+                    custom_domain,
+                    base_image
+                  )
+
+                {:error, :cutover_pending} ->
+                  json(conn, 409, %{error: "cutover_pending"})
+
+                {:error, :invalid_fqdn} ->
+                  json(conn, 400, %{error: "invalid_fqdn", fqdn: custom_domain})
+
+                {:error, :host_reserved} ->
+                  json(conn, 409, %{error: "host_reserved", fqdn: custom_domain})
+
+                {:error, :gateway_config_unreadable} ->
+                  json(conn, 503, %{error: "gateway_config_unreadable"})
+              end
             end)
           end
       end

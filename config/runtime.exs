@@ -192,6 +192,8 @@ end
 # :gateway_apexes is runtime-configurable so an operator can add a custom-domain
 # apex DURABLY (e.g. in /etc/mjolnir/env) WITHOUT recompiling/redeploying the
 # orchestrator — the value is re-read on every boot, so it survives restarts.
+# Dev/test only. Production ignores this list except to log a name the
+# gateway has not declared. Add an apex with a [[domain]] block and reload.
 # MJOLNIR_GATEWAY_APEXES is a comma-separated apex list; each entry is MERGED
 # into (added to) the compile-time default list from config.exs (dedup,
 # compile-time defaults first). When the env var is unset (or contributes no
