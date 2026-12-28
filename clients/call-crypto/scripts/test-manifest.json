@@ -88,6 +88,7 @@
         "callouts.pinned.test.ts": 33,
         "feed-port.pinned.test.ts": 3,
         "dial.pinned.test.ts": 18,
+        "supervised.pinned.test.ts": 4,
         "writable-signal.test.ts": 2,
         "call/call.test.ts": 105,
         "call/session.test.ts": 114,
