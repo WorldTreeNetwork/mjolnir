@@ -347,12 +347,22 @@ defmodule Mjolnir.Gateway.Certs do
     with :ok <- eff.mkdir_p.(dir),
          :ok <- eff.chmod.(dir, @dir_mode),
          :ok <- eff.chown.(dir, uid, gid),
-         :ok <- eff.write_file.(cert_path, cert),
-         :ok <- eff.chmod.(cert_path, @cert_mode),
-         :ok <- eff.chown.(cert_path, uid, gid),
-         :ok <- eff.write_file.(key_path, key),
-         :ok <- eff.chmod.(key_path, @key_mode),
-         :ok <- eff.chown.(key_path, uid, gid) do
+         :ok <- place(eff, cert_path, cert, @cert_mode, uid, gid),
+         :ok <- place(eff, key_path, key, @key_mode, uid, gid) do
+      :ok
+    end
+  end
+
+  # Mode and owner are applied to the temporary file. The rename is what
+  # publishes the name, so a reload cannot observe the private create.
+  defp place(%{place: place}, path, contents, mode, uid, gid) when is_function(place, 5) do
+    place.(path, contents, mode, uid, gid)
+  end
+
+  defp place(eff, path, contents, mode, uid, gid) do
+    with :ok <- eff.write_file.(path, contents),
+         :ok <- eff.chmod.(path, mode),
+         :ok <- eff.chown.(path, uid, gid) do
       :ok
     end
   end
@@ -367,8 +377,15 @@ defmodule Mjolnir.Gateway.Certs do
     maybe_yield(opts)
 
     with :ok <- validate_edit(content, opts),
-         :ok <- eff.write_file.(eff.gateway_toml_path, content),
-         :ok <- eff.chmod.(eff.gateway_toml_path, 0o644) do
+         :ok <-
+           place(
+             eff,
+             eff.gateway_toml_path,
+             content,
+             0o644,
+             elem(eff.owner, 0),
+             elem(eff.owner, 1)
+           ) do
       tag = on_ok.()
       eff.reload.()
       Logger.info("Gateway.Certs: #{tag}; wrote #{eff.gateway_toml_path} and reloaded")
@@ -813,6 +830,7 @@ defmodule Mjolnir.Gateway.Certs do
       mkdir_p: Keyword.get(opts, :mkdir_p, &File.mkdir_p/1),
       chmod: Keyword.get(opts, :chmod, &File.chmod/2),
       chown: Keyword.get(opts, :chown, &default_chown/3),
+      place: Keyword.get(opts, :place) || place_for(opts),
       rm_rf: Keyword.get(opts, :rm_rf, &default_rm_rf/1),
       reload: Keyword.get(opts, :reload, &default_reload/0),
       validate_pair: Keyword.get(opts, :validate_pair, &default_validate_pair/2),
@@ -845,8 +863,35 @@ defmodule Mjolnir.Gateway.Certs do
   defp default_read_file(path), do: File.read(path)
 
   defp default_write_file(path, contents) do
-    # Private create, then the caller chmods the public files. A key stays 0600.
     Mjolnir.Gateway.BaseFile.write_private(path, contents)
+  end
+
+  # Mode and owner are applied to the temporary file before rename. A stub
+  # write_file is the whole writer, and still receives the mode and owner.
+  defp place_for(opts) do
+    chmod = Keyword.get(opts, :chmod, &File.chmod/2)
+    chown = Keyword.get(opts, :chown, &default_chown/3)
+
+    case Keyword.get(opts, :write_file) do
+      write when is_function(write, 2) ->
+        fn path, contents, mode, uid, gid ->
+          with :ok <- write.(path, contents),
+               :ok <- chmod.(path, mode),
+               :ok <- chown.(path, uid, gid) do
+            :ok
+          end
+        end
+
+      _ ->
+        fn path, contents, mode, uid, gid ->
+          Mjolnir.Gateway.BaseFile.write_prepared(path, contents, fn tmp ->
+            with :ok <- chmod.(tmp, mode),
+                 :ok <- chown.(tmp, uid, gid) do
+              :ok
+            end
+          end)
+        end
+    end
   end
 
   defp default_chown(path, uid, gid), do: :file.change_owner(path, uid, gid)

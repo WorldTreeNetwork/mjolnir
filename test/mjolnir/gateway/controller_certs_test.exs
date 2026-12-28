@@ -75,7 +75,8 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     assert :ok =
              Admission.for_deploy("app", "mine.example.com",
                registry_get: fn _ -> {:error, :not_found} end,
-               reserved_hosts: fn -> {:ok, MapSet.new()} end
+               reserved_hosts: fn -> {:ok, MapSet.new()} end,
+               apexes: fn -> {:ok, ["example.com"]} end
              )
   end
 
@@ -357,6 +358,32 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     assert Bitwise.band(File.stat!(private).mode, 0o777) == 0o600
   end
 
+  test "the mode is already final when the temporary name is renamed", %{dir: dir} do
+    toml = Path.join(dir, "gateway.toml")
+    key = Path.join(dir, "key.pem")
+
+    assert :ok =
+             Mjolnir.Gateway.BaseFile.write_prepared(toml, "listen = 1\n", fn tmp ->
+               assert String.ends_with?(tmp, ".part")
+               refute File.exists?(toml)
+               :ok = File.chmod(tmp, 0o644)
+               assert Bitwise.band(File.stat!(tmp).mode, 0o777) == 0o644
+               :ok
+             end)
+
+    assert :ok =
+             Mjolnir.Gateway.BaseFile.write_prepared(key, "secret-key\n", fn tmp ->
+               refute File.exists?(key)
+               # A key is created private and is never opened to others, including
+               # during the moment before its final name exists.
+               assert Bitwise.band(File.stat!(tmp).mode, 0o777) == 0o600
+               :ok
+             end)
+
+    assert Bitwise.band(File.stat!(toml).mode, 0o777) == 0o644
+    assert Bitwise.band(File.stat!(key).mode, 0o777) == 0o600
+  end
+
   test "unrelated edit during confirmation does not fail the publication", %{dir: dir} do
     path = Path.join(dir, "apps.toml")
     polls = :counters.new(1, [])
@@ -368,7 +395,7 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
       {:ok, Map.put(published(call), "digest", digest)}
     end
 
-    assert {:ok, _, :confirmed} =
+    assert {:ok, _, {:confirmed, _}} =
              Publisher.render(
                Keyword.merge(publish_opts(path, check, confirm: true),
                  confirm_timeout: 1_000,
@@ -426,233 +453,6 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
              Config.check(routes_enabled: true, runner: runner)
   end
 
-  test "registry entries without retiring load as an empty list", %{dir: dir} do
-    name = reg!(dir)
-
-    File.write!(
-      Path.join(dir, "legacy.json"),
-      Jason.encode!(%{
-        "app_name" => "legacy",
-        "release_snapshot" => "snap",
-        "service_vm_id" => "vm-old",
-        "updated_at" => 1
-      })
-    )
-
-    # A second registry reads the file the first one never saw.
-    name2 = reg!(dir)
-    assert {:ok, %{retiring: []}} = Registry.get(name2, "legacy")
-    _ = name
-  end
-
-  test "third deploy is cutover_pending and the current VM is never stopped", %{dir: dir} do
-    name = reg!(dir)
-
-    assert {:ok, _} =
-             Registry.put(name, "app", %{
-               release_snapshot: "s1",
-               service_vm_id: "vm-a",
-               custom_domain: "app.example.com",
-               port: 3000,
-               retiring: ["vm-b", "vm-c"]
-             })
-
-    assert {:error, :cutover_pending} =
-             Registry.put(name, "app", %{
-               release_snapshot: "s2",
-               service_vm_id: "vm-d",
-               custom_domain: "app.example.com",
-               port: 3000,
-               retire_previous: true
-             })
-
-    assert {:ok, %{service_vm_id: "vm-a", retiring: ["vm-b", "vm-c"]}} = Registry.get(name, "app")
-  end
-
-  test "delete then recreate while pending keeps the retiring list", %{dir: dir} do
-    name = reg!(dir)
-
-    Registry.put(name, "app", %{
-      release_snapshot: "s",
-      service_vm_id: "vm-now",
-      custom_domain: "app.example.com",
-      port: 3000,
-      retiring: ["vm-old"]
-    })
-
-    assert :ok = Registry.delete(name, "app")
-
-    assert {:ok, %{service_vm_id: nil, retiring: ["vm-old", "vm-now"]}} =
-             Registry.get(name, "app")
-
-    assert {:error, :cutover_pending} =
-             Admission.for_deploy("app", "app.example.com", registry_get: &Registry.get(name, &1))
-
-    Registry.complete_retirement(name, "app", ["vm-old"])
-    assert {:ok, %{retiring: ["vm-now"]}} = Registry.get(name, "app")
-
-    assert {:ok, _} =
-             Registry.put(name, "app", %{
-               release_snapshot: "s2",
-               service_vm_id: "vm-new",
-               custom_domain: "app.example.com",
-               port: 3000,
-               retire_previous: true
-             })
-
-    assert {:ok, %{service_vm_id: "vm-new", retiring: ["vm-now"]}} = Registry.get(name, "app")
-  end
-
-  test "a failed stop is retried and a crash after stop keeps the id", %{dir: dir} do
-    name = reg!(dir)
-
-    Registry.put(name, "app", %{
-      release_snapshot: "s",
-      service_vm_id: "vm-cur",
-      retiring: ["vm-stuck"]
-    })
-
-    tries = :counters.new(1, [])
-
-    Publisher.retire(
-      [%{app_name: "app", service_vm_id: "vm-cur", retiring: ["vm-stuck", "vm-cur"]}],
-      [],
-      ip_resolver: fn _ -> "10.9.9.9" end,
-      stop: fn "vm-stuck" ->
-        :counters.add(tries, 1, 1)
-        {:error, :eagain}
-      end,
-      complete: fn _, _ -> flunk("must not complete a failed stop") end
-    )
-
-    assert :counters.get(tries, 1) == 1
-    assert {:ok, %{retiring: ["vm-stuck"]}} = Registry.get(name, "app")
-
-    Publisher.retire(
-      [%{app_name: "app", service_vm_id: "vm-cur", retiring: ["vm-stuck"]}],
-      [%{"backend" => "10.9.9.9:443"}],
-      ip_resolver: fn "vm-stuck" -> "10.9.9.9" end,
-      stop: fn _ -> flunk("still pointed") end,
-      complete: fn _, _ -> flunk("still pointed") end
-    )
-
-    assert_raise RuntimeError, ~r/crash between stop and registry/, fn ->
-      Publisher.retire([%{app_name: "app", service_vm_id: "vm-cur", retiring: ["vm-stuck"]}], [],
-        ip_resolver: fn _ -> "10.1.1.1" end,
-        stop: fn "vm-stuck" -> :ok end,
-        complete: fn _, _ -> raise "crash between stop and registry" end
-      )
-    end
-
-    assert {:ok, %{service_vm_id: "vm-cur", retiring: ["vm-stuck"]}} = Registry.get(name, "app")
-
-    Publisher.retire(Registry.list(name), [],
-      ip_resolver: fn _ -> "10.1.1.1" end,
-      stop: fn "vm-stuck" -> {:error, :enoent} end,
-      complete: &Registry.complete_retirement(name, &1, &2)
-    )
-
-    assert {:ok, %{retiring: []}} = Registry.get(name, "app")
-  end
-
-  test "clearing the domain does not stop a VM a route can still name" do
-    ops =
-      runtime_ops("vm-prev",
-        domain: "app.example.com",
-        routes: false
-      )
-
-    # Flag off keeps today's immediate stop. Flag on with a domain retires.
-    routed =
-      runtime_ops("vm-prev",
-        domain: "app.example.com",
-        routes: true,
-        publish: fn -> {:ok, :pending} end
-      )
-
-    assert {:ok, %{route: "pending"}} =
-             Mjolnir.Deploy.Runtime.start("app", "snap", plan(),
-               routes_enabled: true,
-               custom_domain: "app.example.com",
-               ops: routed
-             )
-
-    refute Enum.any?(events(routed), &match?({:stop, "vm-prev"}, &1))
-
-    _ = ops
-  end
-
-  test "two deploys with one retirement slot: only one cutover is stored", %{dir: dir} do
-    name = reg!(dir)
-
-    Registry.put(name, "app", %{
-      release_snapshot: "s",
-      service_vm_id: "vm-cur",
-      custom_domain: "app.example.com",
-      port: 3000,
-      retiring: ["vm-1"]
-    })
-
-    a =
-      Task.async(fn ->
-        Registry.put(name, "app", %{
-          release_snapshot: "s2",
-          service_vm_id: "vm-a",
-          custom_domain: "app.example.com",
-          port: 3000,
-          retire_previous: true
-        })
-      end)
-
-    b =
-      Task.async(fn ->
-        Registry.put(name, "app", %{
-          release_snapshot: "s3",
-          service_vm_id: "vm-b",
-          custom_domain: "app.example.com",
-          port: 3000,
-          retire_previous: true
-        })
-      end)
-
-    results = Enum.sort(Enum.map([a, b], &Task.await/1))
-    assert Enum.count(results, &match?({:ok, _}, &1)) == 1
-    assert Enum.count(results, &match?({:error, :cutover_pending}, &1)) == 1
-
-    {:ok, entry} = Registry.get(name, "app")
-    assert length(entry.retiring) == 2
-    refute entry.service_vm_id in entry.retiring
-  end
-
-  test "concurrent deploys of one app from an empty list can both retire", %{dir: dir} do
-    name = reg!(dir)
-
-    Registry.put(name, "app", %{
-      release_snapshot: "s",
-      service_vm_id: "vm-cur",
-      custom_domain: "app.example.com",
-      port: 3000
-    })
-
-    tasks =
-      Enum.map(["vm-a", "vm-b"], fn id ->
-        Task.async(fn ->
-          Registry.put(name, "app", %{
-            release_snapshot: id,
-            service_vm_id: id,
-            custom_domain: "app.example.com",
-            port: 3000,
-            retire_previous: true
-          })
-        end)
-      end)
-
-    assert Enum.all?(Enum.map(tasks, &Task.await/1), &match?({:ok, _}, &1))
-    {:ok, entry} = Registry.get(name, "app")
-    assert entry.service_vm_id in ["vm-a", "vm-b"]
-    assert length(entry.retiring) == 2
-  end
-
   test "a publish timeout or a dead reconciler leaves the route pending" do
     for publish <- [fn -> exit(:timeout) end, fn -> :ok end] do
       ops =
@@ -705,105 +505,6 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     assert File.read!(path) =~ "# mjolnir-publication:"
   end
 
-  test "a dropped app route keeps the retiring VM" do
-    assert :ok =
-             Publisher.retire(
-               [
-                 %{
-                   app_name: "app",
-                   service_vm_id: "vm-cur",
-                   custom_domain: "app.example.com",
-                   retiring: ["vm-old"]
-                 }
-               ],
-               [],
-               ip_resolver: fn
-                 "vm-cur" -> "10.0.0.2"
-                 "vm-old" -> "10.0.0.1"
-               end,
-               stop: fn _ -> flunk("stopped a VM the app may still need") end
-             )
-  end
-
-  test "a removed domain may retire" do
-    parent = self()
-
-    Publisher.retire(
-      [%{app_name: "app", service_vm_id: nil, custom_domain: nil, retiring: ["vm-old"]}],
-      [],
-      ip_resolver: fn _ -> "10.0.0.1" end,
-      stop: fn "vm-old" ->
-        send(parent, :stopped)
-        :ok
-      end,
-      complete: fn "app", ["vm-old"] -> send(parent, :completed) end
-    )
-
-    assert_received :stopped
-    assert_received :completed
-  end
-
-  test "an extra domain on another port keeps a retiring VM" do
-    Publisher.retire(
-      [
-        %{
-          app_name: "app",
-          service_vm_id: "vm-cur",
-          custom_domain: "app.example.com",
-          retiring: ["vm-old"]
-        }
-      ],
-      [
-        %{"fqdn" => "app.example.com", "backend" => "10.0.0.2:3000"},
-        %{"fqdn" => "extra.example.com", "backend" => "10.0.0.1:443"}
-      ],
-      ip_resolver: fn
-        "vm-cur" -> "10.0.0.2"
-        "vm-old" -> "10.0.0.1"
-      end,
-      stop: fn _ -> flunk("extra domain still points at the retiring VM") end
-    )
-  end
-
-  test "with routes enabled a retiring list skips the immediate stop" do
-    ops =
-      runtime_ops("vm-prev",
-        domain: nil,
-        retiring: ["vm-older"],
-        served_ips: fn -> {:ok, []} end
-      )
-
-    assert {:ok, result} =
-             Mjolnir.Deploy.Runtime.start("app", "snap", plan(),
-               routes_enabled: true,
-               ops: ops
-             )
-
-    refute Map.has_key?(result, :route)
-    refute Enum.any?(events(ops), &match?({:stop, _}, &1))
-
-    assert Enum.any?(events(ops), fn
-             {:put, attrs} -> attrs.retire_previous == true
-             _ -> false
-           end)
-  end
-
-  test "with routes enabled a previous VM still in the applied hosts is not stopped" do
-    ops =
-      runtime_ops("vm-prev",
-        domain: nil,
-        served_ips: fn -> {:ok, ["10.0.0.8"]} end
-      )
-
-    assert {:ok, _} =
-             Mjolnir.Deploy.Runtime.start("app", "snap", plan(),
-               routes_enabled: true,
-               ops: ops
-             )
-
-    refute Enum.any?(events(ops), &match?({:stop, "vm-prev"}, &1))
-  end
-
   test "confirmation reads the marker and checks only when it changes", %{dir: dir} do
     path = Path.join(dir, "apps.toml")
     {:ok, marker} = Agent.start_link(fn -> "stale" end)
@@ -832,7 +533,7 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     assert seen <= 2
 
     Agent.update(marker, fn _ -> @digest end)
-    assert {:ok, _, :confirmed} = Task.await(task, 2_000)
+    assert {:ok, _, {:confirmed, _}} = Task.await(task, 2_000)
     assert :counters.get(bare, 1) == seen + 1
   end
 
@@ -907,24 +608,7 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     Process.sleep(80)
     assert Agent.get(phase, & &1) == :holding
     Agent.update(phase, fn _ -> :applied end)
-    assert {:ok, _, :confirmed} = Task.await(task, 2_000)
-  end
-
-  test "a controller restart keeps a pending retirement", %{dir: dir} do
-    name = reg!(dir)
-
-    assert {:ok, _} =
-             Registry.put(name, "app", %{
-               release_snapshot: "snap",
-               service_vm_id: "vm-cur",
-               custom_domain: "app.example.com",
-               port: 3000,
-               retiring: ["vm-old"]
-             })
-
-    GenServer.stop(Process.whereis(name))
-    name2 = reg!(dir)
-    assert {:ok, %{service_vm_id: "vm-cur", retiring: ["vm-old"]}} = Registry.get(name2, "app")
+    assert {:ok, _, {:confirmed, _}} = Task.await(task, 2_000)
   end
 
   test "a publication id is required for confirmation and a later id still counts" do
@@ -966,7 +650,8 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
       reload: fn -> :ok end,
       read_file: &File.read/1,
       write_file: &File.write/2,
-      chmod: fn _, _ -> :ok end
+      chmod: fn _, _ -> :ok end,
+      chown: fn _, _, _ -> :ok end
     ]
 
     install = fn ->
@@ -1073,8 +758,7 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
       app_name: "app",
       service_vm_id: vm,
       custom_domain: "app.example.com",
-      port: 3000,
-      retiring: []
+      port: 3000
     }
   end
 
@@ -1142,8 +826,7 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
          %{
            service_vm_id: prev,
            custom_domain: domain,
-           stateful: false,
-           retiring: Keyword.get(opts, :retiring, [])
+           stateful: false
          }}
       else
         {:error, :not_found}
@@ -1176,6 +859,7 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
       end,
       guest_ip: fn _ -> "10.0.0.8" end,
       reserved_hosts: reserved,
+      apexes: fn -> {:ok, ["example.com"]} end,
       publish: Keyword.get(opts, :publish, fn -> {:ok, :confirmed} end),
       served_ips: Keyword.get(opts, :served_ips, fn -> {:ok, []} end),
       guest_ip: fn _ -> "10.0.0.8" end

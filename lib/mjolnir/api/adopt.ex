@@ -41,32 +41,40 @@ defmodule Mjolnir.API.Adopt do
     snap_name = Keyword.get(opts, :release_snapshot)
     force? = Keyword.get(opts, :force, false) == true
 
-    with {:ok, _vm} <- fetch_vm(ops, vm_id),
-         :ok <- conflict(ops, app_name, vm_id, force?),
-         {:ok, release_snapshot} <- ensure_snapshot(ops, vm_id, app_name, snap_name) do
-      prev =
-        case ops.registry_get.(app_name) do
-          {:ok, e} -> e
-          _ -> nil
-        end
+    with {:ok, release_snapshot} <- ensure_snapshot(ops, vm_id, app_name, snap_name) do
+      result =
+        Mjolnir.Deploy.VmLock.transact(vm_id, fn ->
+          with {:ok, _vm} <- fetch_vm(ops, vm_id),
+               :ok <- conflict(ops, app_name, vm_id, force?) do
+            prev =
+              case ops.registry_get.(app_name) do
+                {:ok, e} -> e
+                _ -> nil
+              end
 
-      attrs = %{
-        release_snapshot: release_snapshot,
-        service_vm_id: vm_id,
-        port: port,
-        owner_id: owner_id || (prev && prev.owner_id),
-        custom_domain: prev && prev.custom_domain,
-        url: prev && prev.url,
-        stateful: true
-      }
+            attrs = %{
+              release_snapshot: release_snapshot,
+              service_vm_id: vm_id,
+              port: port,
+              owner_id: owner_id || (prev && prev.owner_id),
+              url: prev && prev.url,
+              stateful: true
+            }
 
-      case ops.registry_put.(app_name, attrs) do
+            case ops.registry_put.(app_name, attrs) do
+              {:ok, entry} -> {:ok, entry}
+              {:error, reason} -> {:error, {:registry_failed, reason}}
+            end
+          end
+        end)
+
+      case result do
         {:ok, entry} ->
           ops.reconcile.()
           {:ok, entry}
 
-        {:error, reason} ->
-          {:error, {:registry_failed, reason}}
+        other ->
+          other
       end
     end
   end

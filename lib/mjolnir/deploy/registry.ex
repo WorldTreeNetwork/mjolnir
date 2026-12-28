@@ -39,7 +39,7 @@ defmodule Mjolnir.Deploy.Registry do
             guest_pin: String.t() | nil,
             image_digest: String.t() | nil,
             image_path: String.t() | nil,
-            retiring: [String.t()],
+            displacement: map() | nil,
             updated_at: integer()
           }
 
@@ -72,10 +72,11 @@ defmodule Mjolnir.Deploy.Registry do
       # Adopted stateful app (B0 hive, etc.). Deploy.Runtime refuses cutover
       # unless `:force`. Default false so existing JSON files stay deployable.
       stateful: false,
-      # Previous service VMs still possibly served. Stopped only after a
-      # confirmed publication in which no host points at them. Missing on
-      # records written before this field existed.
-      retiring: []
+      # Returned by `put/3` only. Not stored. `previous` is the row this write
+      # displaced, `named` is whether any remaining row or extra domain names
+      # that VM, `count` is its in-memory write count, and `epoch` identifies
+      # this registry process.
+      displacement: nil
     ]
   end
 
@@ -105,25 +106,22 @@ defmodule Mjolnir.Deploy.Registry do
     GenServer.call(server, :list)
   end
 
-  @doc """
-  Retire the current VM and keep the record until `retiring` is empty.
-
-  A record with no current VM and an empty list is removed. Repeating the
-  call does not duplicate ids.
-  """
+  @doc "Remove the app record. The service VM is not stopped here."
   @spec delete(GenServer.server(), String.t()) :: :ok | {:error, term()}
   def delete(server \\ __MODULE__, app_name) when is_binary(app_name) do
     GenServer.call(server, {:delete, app_name})
   end
 
   @doc """
-  Drop `ids` from the retiring list, re-reading it first so a concurrent
-  addition stays. A tombstone with nothing left is removed.
+  In-memory write count for `vm_id` and this process's epoch.
+
+  The count rises on every successful write whose stored row names that VM.
+  A restarted registry has a new epoch and a zero count.
   """
-  @spec complete_retirement(GenServer.server(), String.t(), [String.t()]) :: :ok
-  def complete_retirement(server \\ __MODULE__, app_name, ids)
-      when is_binary(app_name) and is_list(ids) do
-    GenServer.call(server, {:complete_retirement, app_name, ids})
+  @spec generation(GenServer.server(), String.t()) ::
+          {:ok, %{count: non_neg_integer(), epoch: reference()}}
+  def generation(server \\ __MODULE__, vm_id) when is_binary(vm_id) do
+    GenServer.call(server, {:generation, vm_id})
   end
 
   ## GenServer
@@ -142,27 +140,25 @@ defmodule Mjolnir.Deploy.Registry do
     :ok = ensure_dir(dir)
     load_from_disk(dir, table)
 
-    {:ok, %{dir: dir, table: table}}
+    {:ok, %{dir: dir, table: table, counts: %{}, epoch: make_ref()}}
   end
 
   @impl true
   def handle_call({:put, app_name, attrs}, _from, %{dir: dir, table: table} = state) do
     existing = lookup(table, app_name)
+    entry = build_entry(app_name, attrs, existing)
 
-    case assemble(app_name, attrs, existing) do
-      {:error, :cutover_pending} = err ->
+    case write_atomic(entry, dir) do
+      :ok ->
+        :ets.insert(table, {app_name, entry})
+        state = bump(state, entry.service_vm_id)
+        meta = %{displacement(table, existing, state) | domain: entry.custom_domain}
+        reply = {:ok, %{entry | displacement: meta}}
+        {:reply, reply, state}
+
+      {:error, _} = err ->
+        Logger.error("Deploy.Registry put failed for #{app_name}: #{inspect(err)}")
         {:reply, err, state}
-
-      {:ok, entry} ->
-        case write_atomic(entry, dir) do
-          :ok ->
-            :ets.insert(table, {app_name, entry})
-            {:reply, {:ok, entry}, state}
-
-          {:error, _} = err ->
-            Logger.error("Deploy.Registry put failed for #{app_name}: #{inspect(err)}")
-            {:reply, err, state}
-        end
     end
   end
 
@@ -182,62 +178,11 @@ defmodule Mjolnir.Deploy.Registry do
   end
 
   def handle_call({:delete, app_name}, _from, %{dir: dir, table: table} = state) do
-    reply =
-      case lookup(table, app_name) do
-        nil ->
-          remove_record(dir, table, app_name)
-
-        %Entry{service_vm_id: nil, retiring: []} ->
-          remove_record(dir, table, app_name)
-
-        %Entry{} = entry ->
-          retiring = add_old(entry.retiring, entry.service_vm_id, nil)
-
-          tombstone = %{
-            entry
-            | service_vm_id: nil,
-              retiring: retiring,
-              updated_at: System.os_time(:second)
-          }
-
-          case write_atomic(tombstone, dir) do
-            :ok ->
-              :ets.insert(table, {app_name, tombstone})
-              :ok
-
-            {:error, _} = err ->
-              err
-          end
-      end
-
-    {:reply, reply, state}
+    {:reply, remove_record(dir, table, app_name), state}
   end
 
-  def handle_call({:complete_retirement, app_name, ids}, _from, %{dir: dir, table: table} = state) do
-    reply =
-      case lookup(table, app_name) do
-        nil ->
-          :ok
-
-        %Entry{} = entry ->
-          retiring = Enum.reject(entry.retiring, &(&1 in ids))
-          updated = %{entry | retiring: retiring}
-
-          if retiring == [] and is_nil(updated.service_vm_id) do
-            remove_record(dir, table, app_name)
-          else
-            case write_atomic(updated, dir) do
-              :ok ->
-                :ets.insert(table, {app_name, updated})
-                :ok
-
-              {:error, _} = err ->
-                err
-            end
-          end
-      end
-
-    {:reply, reply, state}
+  def handle_call({:generation, vm_id}, _from, %{counts: counts, epoch: epoch} = state) do
+    {:reply, {:ok, %{count: Map.get(counts, canonical(vm_id), 0), epoch: epoch}}, state}
   end
 
   ## Internals
@@ -263,64 +208,18 @@ defmodule Mjolnir.Deploy.Registry do
     reply
   end
 
-  defp assemble(app_name, attrs, existing) do
-    retire? = Map.get(attrs, :retire_previous, false) == true
-    explicit? = Map.has_key?(attrs, :retiring)
-    attrs = Map.drop(attrs, [:retire_previous])
+  defp build_entry(app_name, attrs, existing) do
+    domain =
+      if Map.has_key?(attrs, :custom_domain),
+        do: Map.get(attrs, :custom_domain),
+        else: existing && existing.custom_domain
 
-    cond do
-      (retire? and existing) && length(existing.retiring) >= 2 ->
-        {:error, :cutover_pending}
-
-      true ->
-        entry = build_entry(app_name, attrs)
-        new_id = entry.service_vm_id
-
-        retiring =
-          cond do
-            retire? ->
-              add_old(
-                if(existing, do: existing.retiring, else: []),
-                existing && existing.service_vm_id,
-                new_id
-              )
-
-            explicit? ->
-              normalize_ids(Map.get(attrs, :retiring)) |> Enum.reject(&(&1 == new_id))
-
-            existing ->
-              existing.retiring
-
-            true ->
-              []
-          end
-
-        {:ok, %{entry | retiring: retiring}}
-    end
-  end
-
-  defp add_old(list, old, new) do
-    list = normalize_ids(list)
-
-    cond do
-      not is_binary(old) -> list
-      old == new -> list
-      old in list -> list
-      true -> list ++ [old]
-    end
-    |> Enum.reject(&(&1 == new))
-  end
-
-  defp normalize_ids(list) when is_list(list), do: Enum.filter(list, &is_binary/1)
-  defp normalize_ids(_), do: []
-
-  defp build_entry(app_name, attrs) do
     %Entry{
       app_name: app_name,
       release_snapshot: Map.fetch!(attrs, :release_snapshot),
       service_vm_id: Map.get(attrs, :service_vm_id),
       url: Map.get(attrs, :url),
-      custom_domain: Map.get(attrs, :custom_domain),
+      custom_domain: domain,
       port: Map.get(attrs, :port),
       owner_id: Map.get(attrs, :owner_id),
       stateful: Map.get(attrs, :stateful, false) == true,
@@ -328,10 +227,67 @@ defmodule Mjolnir.Deploy.Registry do
       guest_pin: Map.get(attrs, :guest_pin),
       image_digest: Map.get(attrs, :image_digest),
       image_path: Map.get(attrs, :image_path),
-      retiring: [],
       updated_at: Map.get(attrs, :updated_at, System.os_time(:second))
     }
   end
+
+  defp bump(state, vm_id) when is_binary(vm_id) do
+    id = canonical(vm_id)
+    %{state | counts: Map.update(state.counts, id, 1, &(&1 + 1))}
+  end
+
+  defp bump(state, _), do: state
+
+  defp displacement(table, existing, %{counts: counts, epoch: epoch}) do
+    previous_id = existing && existing.service_vm_id
+
+    {named, count} =
+      if is_binary(previous_id) and previous_id != "" do
+        id = canonical(previous_id)
+        rows = table |> :ets.tab2list() |> Enum.map(fn {_k, v} -> v end)
+        {names_vm?(rows, id), Map.get(counts, id, 0)}
+      else
+        {false, 0}
+      end
+
+    %{previous: existing, named: named, count: count, epoch: epoch, domain: nil}
+  end
+
+  # Domain is filled by the caller from the stored entry. Kept here so the
+  # map shape is stable; `commit` reads `entry.custom_domain`.
+  defp names_vm?(rows, canonical_id) do
+    Enum.any?(rows, fn row ->
+      is_binary(row.service_vm_id) and canonical(row.service_vm_id) == canonical_id
+    end) or extra_names?(canonical_id, rows)
+  end
+
+  defp extra_names?(canonical_id, rows) do
+    Application.get_env(:mjolnir, :gateway_extra_domains, [])
+    |> List.wrap()
+    |> Enum.any?(fn
+      entry when is_map(entry) ->
+        id = extra_vm(entry, rows)
+        is_binary(id) and canonical(id) == canonical_id
+
+      _ ->
+        false
+    end)
+  end
+
+  defp extra_vm(entry, rows) do
+    Map.get(entry, :vm_id) || Map.get(entry, "vm_id") ||
+      resolve_extra_app(Map.get(entry, :app_name) || Map.get(entry, "app_name"), rows)
+  end
+
+  defp resolve_extra_app(name, rows) when is_binary(name) do
+    Enum.find_value(rows, fn row ->
+      if row.app_name == name, do: row.service_vm_id
+    end)
+  end
+
+  defp resolve_extra_app(_, _), do: nil
+
+  defp canonical(vm_id) when is_binary(vm_id), do: Mjolnir.VmId.storage_id(vm_id)
 
   defp ensure_dir(dir) do
     File.mkdir_p(dir)
@@ -378,7 +334,6 @@ defmodule Mjolnir.Deploy.Registry do
       "guest_pin" => entry.guest_pin,
       "image_digest" => entry.image_digest,
       "image_path" => entry.image_path,
-      "retiring" => entry.retiring,
       "updated_at" => entry.updated_at
     })
   end
@@ -403,7 +358,6 @@ defmodule Mjolnir.Deploy.Registry do
          guest_pin: Map.get(map, "guest_pin"),
          image_digest: Map.get(map, "image_digest"),
          image_path: Map.get(map, "image_path"),
-         retiring: normalize_ids(Map.get(map, "retiring")),
          updated_at: updated_at
        }}
     else

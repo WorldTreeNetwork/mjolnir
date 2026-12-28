@@ -2861,7 +2861,9 @@ defmodule Mjolnir.API.Router do
             json(conn, 403, %{error: "capability_denied"})
           else
             authorize_deploy(conn, app_name, fn _entry ->
-              case Mjolnir.Gateway.Admission.for_deploy(app_name, custom_domain) do
+              case Mjolnir.Gateway.Admission.for_deploy(app_name, custom_domain,
+                     routes_enabled: Mjolnir.Gateway.Config.routes_enabled?()
+                   ) do
                 :ok ->
                   do_deploy(
                     conn,
@@ -2873,8 +2875,15 @@ defmodule Mjolnir.API.Router do
                     base_image
                   )
 
-                {:error, :cutover_pending} ->
-                  json(conn, 409, %{error: "cutover_pending"})
+                {:error, {:apex_not_registered, fqdn, apexes}} ->
+                  json(conn, 400, %{
+                    error: "apex_not_registered",
+                    fqdn: fqdn,
+                    detail:
+                      "no [[domain]] matches '#{fqdn}'; " <>
+                        "add a [[domain]] for its apex and reload the gateway " <>
+                        "(configured: #{Enum.join(apexes, ", ")})"
+                  })
 
                 {:error, :invalid_fqdn} ->
                   json(conn, 400, %{error: "invalid_fqdn", fqdn: custom_domain})

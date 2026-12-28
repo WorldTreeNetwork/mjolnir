@@ -26,8 +26,7 @@ defmodule Mjolnir.Deploy.RuntimeTest do
     # put, see prev == new, and leak the previous guest).
     initial_entry =
       if prev || prev_custom_domain do
-        {:ok,
-         %{service_vm_id: prev, custom_domain: prev_custom_domain, stateful: prev_stateful}}
+        {:ok, %{service_vm_id: prev, custom_domain: prev_custom_domain, stateful: prev_stateful}}
       else
         {:error, :not_found}
       end
@@ -184,9 +183,9 @@ defmodule Mjolnir.Deploy.RuntimeTest do
       assert {:registry_put, "app", attrs} =
                Enum.find(events(agent), &match?({:registry_put, _, _}, &1))
 
-      # Without the fix this key is absent → Registry builds a fresh Entry with
-      # custom_domain: nil → RouteReconciler drops the app's route on redeploy.
-      assert attrs.custom_domain == "zine.identikey.io"
+      # The key is omitted so the registry write keeps the row's domain,
+      # including a change made after this deploy read the row.
+      refute Map.has_key?(attrs, :custom_domain)
     end
 
     test "records custom_domain: nil for a first deploy with no prior entry", %{agent: agent} do

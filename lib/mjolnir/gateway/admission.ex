@@ -4,12 +4,14 @@ defmodule Mjolnir.Gateway.Admission do
   alias Mjolnir.Deploy.Registry
   alias Mjolnir.Gateway.Config
   alias Mjolnir.Gateway.Names
+  alias Mjolnir.Gateway.Routes
 
   @doc """
-  Before a deploy response is committed. A domainless app skips the gateway
-  check. Two or more retiring VMs refuse the deploy.
+  Before a deploy replaces a running VM. A domainless app skips the gateway
+  check. An effective domain, given or inherited, takes the same host and
+  declared-apex rules as setting the domain.
   """
-  @spec for_deploy(String.t(), String.t() | nil, keyword()) :: :ok | {:error, atom()}
+  @spec for_deploy(String.t(), String.t() | nil, keyword()) :: :ok | {:error, term()}
   def for_deploy(app_name, explicit_domain, opts \\ []) do
     entry =
       case registry_get(opts).(app_name) do
@@ -17,15 +19,12 @@ defmodule Mjolnir.Gateway.Admission do
         _ -> nil
       end
 
-    cond do
-      retiring_count(entry) >= 2 ->
-        {:error, :cutover_pending}
-
-      domain = effective_domain(explicit_domain, entry) ->
-        screen_name(domain, opts)
-
-      true ->
-        :ok
+    if domain = effective_domain(explicit_domain, entry) do
+      with :ok <- screen_name(domain, opts) do
+        if Keyword.get(opts, :routes_enabled, false), do: declared_apex(domain, opts), else: :ok
+      end
+    else
+      :ok
     end
   end
 
@@ -55,12 +54,18 @@ defmodule Mjolnir.Gateway.Admission do
     if is_binary(domain) and domain != "", do: domain, else: nil
   end
 
-  defp retiring_count(nil), do: 0
+  defp declared_apex(fqdn, opts) do
+    case Keyword.get(opts, :apexes, &Config.apex_suffixes/0).() do
+      {:ok, list} when is_list(list) -> match_apex(fqdn, list)
+      list when is_list(list) -> match_apex(fqdn, list)
+      _ -> {:error, :gateway_config_unreadable}
+    end
+  end
 
-  defp retiring_count(entry) do
-    case Map.get(entry, :retiring) do
-      list when is_list(list) -> length(list)
-      _ -> 0
+  defp match_apex(fqdn, apexes) do
+    case Routes.split_fqdn(fqdn, apexes) do
+      {:ok, _} -> :ok
+      {:error, :no_apex} -> {:error, {:apex_not_registered, fqdn, apexes}}
     end
   end
 

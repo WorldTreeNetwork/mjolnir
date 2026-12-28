@@ -151,9 +151,10 @@ defmodule Mjolnir.Deploy.Orchestrator do
               app_name,
               build.release_snapshot,
               plan,
-              run_opts(app_name, memory_mb, custom_domain, deployer, ops, guest, build)
+              run_opts(app_name, memory_mb, custom_domain, deployer, ops, guest, build, progress)
             )},
-         :ok <- emit_ready(progress, svc) do
+         :ok <- emit_ready(progress, svc),
+         :ok <- emit_route(progress, svc) do
       emit(progress, "done", svc.url)
 
       {:ok,
@@ -546,7 +547,7 @@ defmodule Mjolnir.Deploy.Orchestrator do
   defp tag_build_result({:ok, _} = result, _build_size), do: result
   defp tag_build_result({:error, reason}, build_size), do: {:error, {reason, build_size}}
 
-  defp run_opts(app_name, memory_mb, custom_domain, deployer, ops, guest, build) do
+  defp run_opts(app_name, memory_mb, custom_domain, deployer, ops, guest, build, progress) do
     # A microkernel guest gets its environment over the vsock handoff (Deploy
     # secrets resolved by the VM from env_source), never the Linux LUKS path.
     secrets = if guest, do: %{}, else: secrets_spawn_opts(app_name, ops)
@@ -576,11 +577,14 @@ defmodule Mjolnir.Deploy.Orchestrator do
         base
       end
 
-    if is_binary(custom_domain) and custom_domain != "" do
-      [{:custom_domain, custom_domain} | base]
-    else
-      base
-    end
+    base =
+      if is_binary(custom_domain) and custom_domain != "" do
+        [{:custom_domain, custom_domain} | base]
+      else
+        base
+      end
+
+    Keyword.put(base, :ops, %{progress: progress})
   end
 
   # A per-app secrets file (managed by an operator out of band) enrolls the
@@ -661,6 +665,12 @@ defmodule Mjolnir.Deploy.Orchestrator do
   end
 
   defp emit_ready(_progress, _svc), do: :ok
+
+  defp emit_route(progress, %{route_detail: line}) when is_binary(line) do
+    emit(progress, "run", line)
+  end
+
+  defp emit_route(_progress, _svc), do: :ok
 
   @doc false
   def format_size(bytes) when is_integer(bytes) and bytes >= 1_048_576,

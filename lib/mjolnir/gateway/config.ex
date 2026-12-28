@@ -175,18 +175,44 @@ defmodule Mjolnir.Gateway.Config do
     end
   end
 
-  @spec backend_ip(term()) :: String.t() | nil
-  def backend_ip(backend) when is_binary(backend) do
-    case String.split(backend, ":", parts: 2) do
-      [ip, port] ->
-        if ip =~ ~r/^\d{1,3}(\.\d{1,3}){3}$/ and port =~ ~r/^\d+$/, do: ip, else: nil
+  @doc """
+  `{address, port}` with an IPv4-mapped address written as dotted IPv4.
+
+  `:error` when the backend has no host and numeric port.
+  """
+  @spec parse_backend(term()) :: {:ok, {String.t(), 1..65535}} | :error
+  def parse_backend(backend) when is_binary(backend) do
+    case Regex.run(~r/\A\[([^\]]+)\]:(\d+)\z/, String.trim(backend)) ||
+           Regex.run(~r/\A(.+):(\d+)\z/, String.trim(backend)) do
+      [_, addr, port] ->
+        case Integer.parse(port) do
+          {n, ""} when n > 0 and n < 65_536 -> {:ok, {normalize_addr(addr), n}}
+          _ -> :error
+        end
 
       _ ->
-        nil
+        :error
     end
   end
 
-  def backend_ip(_), do: nil
+  def parse_backend(_), do: :error
+
+  @doc "Dotted IPv4 for `::ffff:a.b.c.d`. Other text is returned unchanged."
+  @spec normalize_addr(String.t()) :: String.t()
+  def normalize_addr(addr) when is_binary(addr) do
+    case Regex.run(~r/\A::ffff:(\d{1,3}(?:\.\d{1,3}){3})\z/i, String.trim(addr)) do
+      [_, v4] -> v4
+      _ -> String.trim(addr)
+    end
+  end
+
+  @spec backend_ip(term()) :: String.t() | nil
+  def backend_ip(backend) do
+    case parse_backend(backend) do
+      {:ok, {ip, _port}} -> ip
+      :error -> nil
+    end
+  end
 
   defp run_check(opts) do
     args = ["config", "check", "--json", "--config", base_path(opts)]
@@ -243,21 +269,33 @@ defmodule Mjolnir.Gateway.Config do
   # is. Stderr is discarded on /dev/null so a check needs no temp file, and a
   # gateway log line cannot be parsed as the JSON document. Setup stays inside
   # the rescue so a bad path returns an error instead of raising.
+  # perl becomes the session leader, then exec replaces it with the binary.
+  # The pid stays the group leader. A timeout signals that group only while
+  # `ps` still reports the same start time, so a reused pid is not signaled.
+  @session_exec ~S"""
+  use POSIX qw(setsid);
+  open STDERR, ">", "/dev/null";
+  setsid();
+  exec @ARGV or die $!;
+  """
+
   defp port_exec(args, opts) do
     try do
       timeout = Keyword.get(opts, :timeout, @check_timeout)
+      deadline = Keyword.get(opts, :deadline, System.monotonic_time(:millisecond) + timeout)
       env = child_env(opts)
+      bin = Keyword.get(opts, :bin, Application.get_env(:mjolnir, :gateway_bin, @default_bin))
 
       port =
-        Port.open({:spawn_executable, "/bin/sh"}, [
+        Port.open({:spawn_executable, "/usr/bin/perl"}, [
           :binary,
           :exit_status,
           :hide,
-          {:args, ["-c", ~s(exec "$BIN" "$@" 2>/dev/null), "sh" | args]},
+          {:args, ["-e", @session_exec, bin | args]},
           {:env, env}
         ])
 
-      collect(port, timeout, "")
+      collect(port, deadline, "")
     rescue
       _ -> {:error, :gateway_config_unreadable}
     catch
@@ -265,36 +303,80 @@ defmodule Mjolnir.Gateway.Config do
     end
   end
 
-  defp collect(port, timeout, acc) do
-    receive do
-      {^port, {:data, chunk}} ->
-        collect(port, timeout, acc <> chunk)
+  defp collect(port, deadline, acc) do
+    remaining = deadline - System.monotonic_time(:millisecond)
 
-      {^port, {:exit_status, code}} ->
-        {:ok, acc, "", code}
-    after
-      timeout ->
-        kill_port(port)
-        {:error, :gateway_config_unreadable}
+    if remaining <= 0 do
+      reap(port)
+      {:error, :gateway_config_unreadable}
+    else
+      receive do
+        {^port, {:data, chunk}} ->
+          collect(port, deadline, acc <> chunk)
+
+        {^port, {:exit_status, code}} ->
+          {:ok, acc, "", code}
+      after
+        remaining ->
+          reap(port)
+          {:error, :gateway_config_unreadable}
+      end
     end
   end
 
-  defp kill_port(port) do
-    case Port.info(port, :os_pid) do
-      {:os_pid, pid} when is_integer(pid) ->
-        System.cmd("kill", ["-TERM", Integer.to_string(pid)], stderr_to_stdout: true)
-        Process.sleep(50)
-        System.cmd("kill", ["-KILL", Integer.to_string(pid)], stderr_to_stdout: true)
+  defp reap(port) do
+    pid =
+      case Port.info(port, :os_pid) do
+        {:os_pid, pid} when is_integer(pid) -> pid
+        _ -> nil
+      end
 
-      _ ->
-        :ok
-    end
-
-    Port.close(port)
+    stamp = pid && process_start(pid)
+    signal_group(pid, stamp, "-TERM")
+    await_exit(port, 200)
+    signal_group(pid, stamp, "-KILL")
+    await_exit(port, 200)
+    if is_list(Port.info(port)), do: Port.close(port)
+    :ok
   rescue
     _ -> :ok
   catch
     _, _ -> :ok
+  end
+
+  defp await_exit(port, ms) do
+    receive do
+      {^port, {:exit_status, _}} -> :ok
+    after
+      ms -> :ok
+    end
+  end
+
+  # Signal only when the pid is still the process we spawned. A reused pid
+  # has a different start time and is left alone.
+  defp signal_group(nil, _stamp, _sig), do: :ok
+
+  defp signal_group(pid, stamp, sig) do
+    if is_binary(stamp) and process_start(pid) == stamp do
+      System.cmd("/bin/kill", [sig, Integer.to_string(-pid)], stderr_to_stdout: true)
+    end
+
+    :ok
+  end
+
+  defp process_start(pid) do
+    case System.cmd("/bin/ps", ["-p", Integer.to_string(pid), "-o", "lstart="],
+           stderr_to_stdout: true
+         ) do
+      {out, 0} ->
+        case String.trim(out) do
+          "" -> nil
+          stamp -> stamp
+        end
+
+      _ ->
+        nil
+    end
   end
 
   defp child_env(opts) do

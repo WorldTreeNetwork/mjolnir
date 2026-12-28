@@ -15,19 +15,32 @@ defmodule Mjolnir.Gateway.BaseFile do
 
   @doc "Create `path` as 0600, then chmod 0644, so a tight umask cannot hide it from the gateway user."
   @spec write_readable(String.t(), iodata()) :: :ok | {:error, term()}
-  def write_readable(path, contents), do: write_new(path, contents, 0o644)
+  def write_readable(path, contents), do: write_new(path, contents, 0o644, fn _tmp -> :ok end)
 
   @doc "Create `path` as 0600 and leave it there. Used for private keys and stderr-free temps."
   @spec write_private(String.t(), iodata()) :: :ok | {:error, term()}
-  def write_private(path, contents), do: write_new(path, contents, 0o600)
+  def write_private(path, contents), do: write_new(path, contents, 0o600, fn _tmp -> :ok end)
 
-  defp write_new(path, contents, mode) do
+  @doc """
+  chmod and chown the temporary file, then rename it.
+
+  `prepare` runs on the temporary path and must leave the mode and owner the
+  final name should have. A reader of `path` never sees the private create.
+  """
+  @spec write_prepared(String.t(), iodata(), (-> :ok | {:error, term()})) ::
+          :ok | {:error, term()}
+  def write_prepared(path, contents, prepare) when is_function(prepare, 1) do
+    write_new(path, contents, nil, prepare)
+  end
+
+  defp write_new(path, contents, mode, prepare) do
     dir = Path.dirname(path)
     tmp = path <> "." <> Integer.to_string(System.unique_integer([:positive])) <> ".part"
 
     with :ok <- File.mkdir_p(dir),
          :ok <- create_private(tmp, contents),
-         :ok <- File.chmod(tmp, mode),
+         :ok <- maybe_chmod(tmp, mode),
+         :ok <- prepare.(tmp),
          :ok <- File.rename(tmp, path) do
       :ok
     else
@@ -37,12 +50,19 @@ defmodule Mjolnir.Gateway.BaseFile do
     end
   end
 
+  defp maybe_chmod(_tmp, nil), do: :ok
+  defp maybe_chmod(tmp, mode), do: File.chmod(tmp, mode)
+
   defp create_private(path, contents) do
-    case :file.open(String.to_charlist(path), [:write, :binary, :exclusive, {:mode, 0o600}]) do
+    # macOS applies the process umask and ignores `:file.open`'s mode, so the
+    # inode can appear as 0644. Tighten it before any byte is written.
+    case :file.open(String.to_charlist(path), [:write, :binary, :exclusive]) do
       {:ok, io} ->
         result =
-          case :file.write(io, contents) do
-            :ok -> :ok
+          with :ok <- :file.change_mode(path, 0o600),
+               :ok <- :file.write(io, contents) do
+            :ok
+          else
             {:error, reason} -> {:error, reason}
           end
 

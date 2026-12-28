@@ -7,7 +7,7 @@ defmodule Mjolnir.Gateway.Publisher do
   alias Mjolnir.Gateway.Config
   alias Mjolnir.Gateway.Routes
 
-  @confirm_timeout 10_000
+  @publication_budget 10_000
   @confirm_poll 100
 
   @spec render(keyword()) ::
@@ -29,61 +29,26 @@ defmodule Mjolnir.Gateway.Publisher do
 
       {:error, :running_vms_unknown}
     else
-      publish(path, running, opts)
+      deadline =
+        Keyword.get(
+          opts,
+          :deadline,
+          System.monotonic_time(:millisecond) + Keyword.get(opts, :budget, @publication_budget)
+        )
+
+      publish(path, running, Keyword.put(opts, :deadline, deadline))
     end
-  end
-
-  @doc "Stop retiring VMs that the confirmed hosts do not point at. Never the current VM."
-  @spec retire([map()], [map()], keyword()) :: :ok
-  def retire(entries, hosts, opts \\ []) do
-    ip_resolver = Keyword.get(opts, :ip_resolver, &Mjolnir.Network.allocate_ip/1)
-    stop = Keyword.get(opts, :stop, &Mjolnir.VM.stop/1)
-    complete = Keyword.get(opts, :complete, &Registry.complete_retirement/2)
-    pointed = pointed_ips(hosts)
-
-    Enum.each(entries, fn entry ->
-      if keep_retiring?(entry, hosts, ip_resolver) do
-        :ok
-      else
-        current = Map.get(entry, :service_vm_id)
-
-        done =
-          entry
-          |> Map.get(:retiring, [])
-          |> Enum.filter(&is_binary/1)
-          |> Enum.filter(&(&1 != current))
-          |> Enum.filter(fn id ->
-            ip = ip_resolver.(id)
-            ip not in pointed and stopped?(stop.(id))
-          end)
-
-        if done != [] do
-          complete.(Map.get(entry, :app_name), done)
-        end
-      end
-    end)
-  end
-
-  # The app still wants a name, and the confirmed file does not send that
-  # name to the current VM. The previous VM may be the only server left.
-  defp keep_retiring?(entry, hosts, ip_resolver) do
-    domain = Map.get(entry, :custom_domain)
-    current = Map.get(entry, :service_vm_id)
-
-    is_binary(domain) and domain != "" and is_binary(current) and
-      not Enum.any?(hosts, fn host ->
-        Config.host_field(host, "fqdn") == domain and
-          Config.backend_ip(Config.host_field(host, "backend")) == ip_resolver.(current)
-      end)
   end
 
   defp publish(path, running, opts) do
     id = publication_id()
 
-    with {:ok, entries} <- load_entries(opts),
+    with :ok <- time_left(opts),
+         {:ok, entries} <- load_entries(opts),
          {:ok, checked} <- gateway(opts, %{}),
          {:ok, apexes} <- suffixes(checked),
          routes <- build(opts, running, apexes, checked, entries),
+         :ok <- included(entries, routes),
          toml <- Routes.render_toml(routes, id),
          :ok <- write_candidate(path, id, toml),
          candidate = candidate_path(path, id),
@@ -93,8 +58,7 @@ defmodule Mjolnir.Gateway.Publisher do
          :ok <- reload(opts) do
       case confirm(path, id, opts) do
         {:ok, fresh} ->
-          retire(entries, Config.hosts_of(fresh), opts)
-          {:ok, routes, :confirmed}
+          {:ok, routes, {:confirmed, fresh}}
 
         {:error, :unconfirmed} ->
           Logger.warning(
@@ -149,11 +113,41 @@ defmodule Mjolnir.Gateway.Publisher do
     end
   end
 
-  defp confirm(path, id, opts) do
-    deadline =
-      System.monotonic_time(:millisecond) + Keyword.get(opts, :confirm_timeout, @confirm_timeout)
+  defp included(entries, routes) do
+    published = MapSet.new(Enum.map(routes, &Routes.route_fqdn/1))
 
+    omitted =
+      Enum.any?(entries, fn entry ->
+        domain = Map.get(entry, :custom_domain)
+        is_binary(domain) and domain != "" and not MapSet.member?(published, domain)
+      end)
+
+    if omitted, do: {:error, :route_omitted}, else: :ok
+  end
+
+  defp time_left(opts) do
+    if System.monotonic_time(:millisecond) >= Keyword.fetch!(opts, :deadline) do
+      {:error, :deadline}
+    else
+      :ok
+    end
+  end
+
+  defp confirm(path, id, opts) do
     poll = Keyword.get(opts, :confirm_poll, @confirm_poll)
+    overall = Keyword.fetch!(opts, :deadline)
+
+    # confirm_timeout caps only the wait for the marker. It cannot extend the
+    # publication deadline, and chunks received while waiting do not move it.
+    deadline =
+      case Keyword.get(opts, :confirm_timeout) do
+        ms when is_integer(ms) ->
+          min(overall, System.monotonic_time(:millisecond) + ms)
+
+        _ ->
+          overall
+      end
+
     await(path, id, opts, deadline, poll)
   end
 
@@ -216,12 +210,18 @@ defmodule Mjolnir.Gateway.Publisher do
   end
 
   defp check_opts(opts, %{replace: {file, candidate}}) do
-    [routes_enabled: true, replace: {file, candidate}] ++
-      Keyword.take(opts, [:runner, :bin, :config, :timeout])
+    [routes_enabled: true, replace: {file, candidate}] ++ shared_check_opts(opts)
   end
 
   defp check_opts(opts, _) do
-    [routes_enabled: true] ++ Keyword.take(opts, [:runner, :bin, :config, :timeout])
+    [routes_enabled: true] ++ shared_check_opts(opts)
+  end
+
+  defp shared_check_opts(opts) do
+    remaining = max(Keyword.fetch!(opts, :deadline) - System.monotonic_time(:millisecond), 0)
+
+    Keyword.take(opts, [:runner, :bin, :config, :deadline])
+    |> Keyword.put(:timeout, remaining)
   end
 
   defp suffixes(body) do
@@ -256,8 +256,17 @@ defmodule Mjolnir.Gateway.Publisher do
 
   defp reload(opts) do
     fun = Keyword.get(opts, :reload, &default_reload/0)
-    fun.()
-    :ok
+    remaining = max(Keyword.fetch!(opts, :deadline) - System.monotonic_time(:millisecond), 0)
+    task = Task.async(fn -> fun.() end)
+
+    case Task.yield(task, remaining) do
+      {:ok, _} ->
+        :ok
+
+      _ ->
+        Task.shutdown(task, :brutal_kill)
+        {:error, :deadline}
+    end
   end
 
   defp default_reload do
@@ -280,18 +289,6 @@ defmodule Mjolnir.Gateway.Publisher do
     n = System.system_time(:nanosecond) * 1000 + rem(System.unique_integer([:positive]), 1000)
     n |> Integer.to_string() |> String.pad_leading(20, "0")
   end
-
-  defp pointed_ips(hosts) do
-    hosts
-    |> Enum.map(&Config.backend_ip(Config.host_field(&1, "backend")))
-    |> Enum.filter(&is_binary/1)
-    |> MapSet.new()
-  end
-
-  defp stopped?(:ok), do: true
-  defp stopped?({:error, :not_found}), do: true
-  defp stopped?({:error, :enoent}), do: true
-  defp stopped?(_), do: false
 
   defp load_entries(opts) do
     case Keyword.fetch(opts, :registry_entries) do

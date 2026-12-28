@@ -251,12 +251,13 @@ defmodule Mjolnir.Deploy.Runtime do
 
   defp finish_microkernel(ops, app_name, release_snapshot, vm_id, guest_ip, port, guest, meta) do
     prev_entry = previous_entry(ops, app_name) || %{}
-    custom_domain = meta[:custom_domain] || Map.get(prev_entry, :custom_domain)
+    custom_domain = explicit_domain(meta[:custom_domain])
     owner_id = Mjolnir.Deploy.Owner.stamp(meta[:owner_id], Map.get(prev_entry, :owner_id))
+    served = custom_domain || present_inherited(prev_entry)
 
     url =
-      if is_binary(custom_domain) and custom_domain != "",
-        do: "https://#{custom_domain}",
+      if is_binary(served) and served != "",
+        do: "https://#{served}",
         else: "http://#{guest_ip}:#{port}"
 
     attrs = %{
@@ -416,11 +417,9 @@ defmodule Mjolnir.Deploy.Runtime do
       # no-op and leaks the previous guest (hypersigil-api, 2026-08-25).
       prev_entry = previous_entry(ops, app_name)
 
-      # Preserve custom_domain across the redeploy. A wiped custom_domain makes
-      # RouteReconciler.desired_specs (which filters on is_binary(custom_domain))
-      # DROP the app's gateway route. An explicit :custom_domain opt (first-time
-      # set) overrides the preserved value.
-      custom_domain = custom_domain_opt || Map.get(prev_entry || %{}, :custom_domain)
+      # An explicit domain is written as given. Otherwise the registry write
+      # keeps the domain stored in the row at that moment.
+      custom_domain = explicit_domain(custom_domain_opt)
 
       # Same preservation rule as custom_domain: an omitted owner_id is wiped,
       # and a wiped owner makes Policy.App treat the app as legacy/unowned,
@@ -483,95 +482,213 @@ defmodule Mjolnir.Deploy.Runtime do
     Mjolnir.Gateway.Admission.for_deploy(app_name, explicit,
       registry_get: fn name -> ops.registry_get.(name) end,
       reserved_hosts: Map.get(ops, :reserved_hosts, &Mjolnir.Gateway.Config.reserved_hosts/0),
-      routes_enabled: Map.get(ops, :routes_enabled, false)
+      apexes: Map.get(ops, :apexes, &Mjolnir.Gateway.Config.apex_suffixes/0),
+      routes_enabled: ops[:routes_enabled] == true
     )
   end
 
-  # A custom domain on an enabled gateway is published before the previous VM
-  # stops. Retirement also covers an app that already has VMs waiting, and a
-  # previous VM the gateway is still serving, including after the domain was
-  # cleared. Anything else keeps today's immediate cutover.
+  # A stored custom domain is published before the previous VM stops, and the
+  # stop happens only for the row this write displaced. No domain means the
+  # immediate cutover from before retirement existed.
   defp commit(ops, app_name, attrs, prev_entry, new_vm_id) do
-    routed? = retire_cutover?(ops, attrs, prev_entry)
-    prev_vm = if is_map(prev_entry), do: Map.get(prev_entry, :service_vm_id), else: nil
-    put_attrs = if routed?, do: Map.put(attrs, :retire_previous, true), else: attrs
+    attrs = drop_blank_domain(attrs)
 
-    case ops.registry_put.(app_name, put_attrs) do
-      {:ok, _} when routed? ->
-        {:ok, publish_route(ops)}
+    case ops.registry_put.(app_name, attrs) do
+      {:ok, written} ->
+        report = displacement_of(written, prev_entry)
+        domain = stored_domain(written, report)
+        log_replacement(app_name, report, new_vm_id)
 
-      {:ok, _} ->
-        cutover_previous(ops, app_name, prev_vm, new_vm_id)
-        Mjolnir.Gateway.RouteReconciler.trigger()
-        {:ok, :immediate}
-
-      {:error, :cutover_pending} ->
-        {:error, :cutover_pending}
+        if present_domain?(domain) and ops[:routes_enabled] == true do
+          port = Map.get(written, :port)
+          {:ok, finish_routed(ops, app_name, report, domain, new_vm_id, port)}
+        else
+          stop_displaced(ops, app_name, report, new_vm_id)
+          Mjolnir.Gateway.RouteReconciler.trigger()
+          {:ok, :immediate}
+        end
 
       {:error, reason} ->
         {:error, {:registry_failed, reason}}
     end
   end
 
-  defp retire_cutover?(ops, attrs, prev_entry) do
-    ops[:routes_enabled] == true and
-      (present_domain?(Map.get(attrs, :custom_domain)) or
-         retiring?(prev_entry) or still_served?(ops, prev_entry))
+  defp drop_blank_domain(attrs) do
+    case Map.get(attrs, :custom_domain) do
+      domain when is_binary(domain) and domain != "" -> attrs
+      _ -> Map.delete(attrs, :custom_domain)
+    end
+  end
+
+  defp explicit_domain(domain) when is_binary(domain) and domain != "", do: domain
+  defp explicit_domain(_), do: nil
+
+  defp displacement_of(written, prev_entry) do
+    case Map.get(written, :displacement) do
+      %{} = meta ->
+        meta
+
+      _ ->
+        %{previous: prev_entry, named: false, count: 0, epoch: :legacy, domain: nil}
+    end
+  end
+
+  defp stored_domain(written, report) do
+    Map.get(report, :domain) || Map.get(written, :custom_domain)
+  end
+
+  defp log_replacement(app_name, report, new_vm_id) do
+    case previous_id(report) do
+      id when is_binary(id) ->
+        if same_vm?(id, new_vm_id) do
+          :ok
+        else
+          Logger.info("Deploy.Runtime: replaced '#{app_name}' service VM #{id} with #{new_vm_id}")
+        end
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp finish_routed(ops, app_name, report, domain, new_vm_id, port) do
+    case publish_route(ops) do
+      {:confirmed, body} ->
+        maybe_stop(ops, app_name, report, domain, new_vm_id, port, body)
+
+      _ ->
+        keep_previous(ops, app_name, report, new_vm_id)
+    end
+  end
+
+  defp stop_displaced(ops, app_name, report, new_vm_id) do
+    cutover_previous(ops, app_name, previous_id(report), new_vm_id)
+  end
+
+  defp maybe_stop(ops, app_name, report, domain, new_vm_id, port, body) do
+    prev = previous_id(report)
+
+    cond do
+      not is_binary(prev) or same_vm?(prev, new_vm_id) ->
+        :confirmed
+
+      report.named ->
+        keep_previous(ops, app_name, report, new_vm_id)
+
+      true ->
+        Mjolnir.Deploy.VmLock.transact(prev, fn ->
+          if generation_holds?(ops, prev, report) and
+               serves_new_only?(body, domain, new_vm_id, prev, port, ops) do
+            stop_displaced(ops, app_name, report, new_vm_id)
+            :confirmed
+          else
+            keep_previous(ops, app_name, report, new_vm_id)
+          end
+        end)
+    end
+  end
+
+  defp generation_holds?(ops, prev, report) do
+    read = Map.get(ops, :generation, &Mjolnir.Deploy.Registry.generation/1)
+
+    try do
+      case read.(prev) do
+        {:ok, %{count: count, epoch: epoch}} ->
+          count == report.count and epoch == report.epoch
+
+        _ ->
+          false
+      end
+    catch
+      _, _ -> false
+    end
+  end
+
+  defp serves_new_only?(body, domain, new_vm_id, prev, port, ops) do
+    hosts = Mjolnir.Gateway.Config.hosts_of(body)
+    new_ip = normalize_ip(ops.guest_ip.(new_vm_id))
+    prev_ip = normalize_ip(ops.guest_ip.(prev))
+
+    complete? =
+      Enum.all?(hosts, fn host ->
+        is_binary(Mjolnir.Gateway.Config.host_field(host, "fqdn")) and
+          is_binary(Mjolnir.Gateway.Config.host_field(host, "backend"))
+      end)
+
+    complete? and is_integer(port) and
+      Enum.any?(hosts, &serves_exact?(&1, domain, new_ip, port)) and
+      not Enum.any?(hosts, &points_at_previous?(&1, prev_ip))
+  end
+
+  defp serves_exact?(host, domain, ip, port) do
+    Mjolnir.Gateway.Config.host_field(host, "fqdn") == domain and
+      case Mjolnir.Gateway.Config.parse_backend(
+             Mjolnir.Gateway.Config.host_field(host, "backend")
+           ) do
+        {:ok, {^ip, ^port}} -> true
+        _ -> false
+      end
+  end
+
+  defp points_at_previous?(host, prev_ip) do
+    case Mjolnir.Gateway.Config.parse_backend(Mjolnir.Gateway.Config.host_field(host, "backend")) do
+      {:ok, {ip, _port}} -> ip == prev_ip
+      :error -> true
+    end
+  end
+
+  defp normalize_ip(ip) when is_binary(ip), do: Mjolnir.Gateway.Config.normalize_addr(ip)
+  defp normalize_ip(_), do: nil
+
+  defp keep_previous(ops, app_name, report, new_vm_id) do
+    case previous_id(report) do
+      id when is_binary(id) ->
+        if same_vm?(id, new_vm_id) do
+          :pending
+        else
+          line = unconfirmed_line(id)
+          Logger.warning("Deploy.Runtime: #{app_name} #{line}")
+          progress(ops, line)
+          {:pending, id, line}
+        end
+
+      _ ->
+        :pending
+    end
+  end
+
+  defp unconfirmed_line(id) do
+    "the route is not confirmed; previous VM #{id} is still running. " <>
+      "Check that no route or app still uses it before mj kill #{id}. " <>
+      "Until then both versions run, including scheduled jobs against a shared database."
+  end
+
+  defp progress(ops, line) do
+    case Map.get(ops, :progress) do
+      fun when is_function(fun, 2) -> fun.("run", line)
+      _ -> :ok
+    end
+  end
+
+  defp same_vm?(a, b) when is_binary(a) and is_binary(b) do
+    Mjolnir.VmId.storage_id(a) == Mjolnir.VmId.storage_id(b)
+  end
+
+  defp same_vm?(_, _), do: false
+
+  defp previous_id(report) do
+    case Map.get(report, :previous) do
+      %{service_vm_id: id} when is_binary(id) -> id
+      _ -> nil
+    end
   end
 
   defp present_domain?(domain) when is_binary(domain) and domain != "", do: true
   defp present_domain?(_), do: false
 
-  defp retiring?(entry) when is_map(entry) do
-    case Map.get(entry, :retiring) do
-      list when is_list(list) -> Enum.any?(list, &is_binary/1)
-      _ -> false
-    end
-  end
-
-  defp retiring?(_), do: false
-
-  # Unknown applied hosts are treated as still serving. Stopping on a failed
-  # read is the outage this path exists to avoid.
-  defp still_served?(ops, prev_entry) do
-    case prev_entry && Map.get(prev_entry, :service_vm_id) do
-      id when is_binary(id) ->
-        ip = ops.guest_ip.(id)
-
-        case served_ips(ops) do
-          {:ok, ips} -> ip in ips
-          :unknown -> true
-        end
-
-      _ ->
-        false
-    end
-  end
-
-  defp served_ips(ops) do
-    case Map.get(ops, :served_ips) do
-      fun when is_function(fun, 0) ->
-        fun.()
-
-      _ ->
-        case Mjolnir.Gateway.Config.check(routes_enabled: true) do
-          {:ok, body} ->
-            ips =
-              body
-              |> Mjolnir.Gateway.Config.hosts_of()
-              |> Enum.map(
-                &Mjolnir.Gateway.Config.backend_ip(
-                  Mjolnir.Gateway.Config.host_field(&1, "backend")
-                )
-              )
-              |> Enum.filter(&is_binary/1)
-
-            {:ok, ips}
-
-          _ ->
-            :unknown
-        end
-    end
+  defp present_inherited(entry) do
+    domain = Map.get(entry, :custom_domain)
+    if present_domain?(domain), do: domain, else: nil
   end
 
   defp publish_route(ops) do
@@ -579,7 +696,9 @@ defmodule Mjolnir.Deploy.Runtime do
 
     try do
       case fun.() do
-        {:ok, :confirmed} -> :confirmed
+        {:ok, :confirmed, body} when is_map(body) -> {:confirmed, body}
+        {:ok, {:confirmed, body}} when is_map(body) -> {:confirmed, body}
+        {:ok, :confirmed} -> {:confirmed, %{"hosts" => []}}
         _ -> :pending
       end
     catch
@@ -587,18 +706,31 @@ defmodule Mjolnir.Deploy.Runtime do
     end
   end
 
+  defp route_fields(result, {:pending, _id, line}) do
+    Map.merge(result, %{route: "pending", route_detail: line})
+  end
+
   defp route_fields(result, :pending) do
     Map.merge(result, %{
       route: "pending",
-      route_detail:
-        "the new version is ready but its route is pending and the previous version is still serving"
+      route_detail: "the route is not confirmed"
     })
   end
 
   defp route_fields(result, _), do: result
 
   defp cutover_previous(ops, app_name, prev_vm_id, new_vm_id)
-       when is_binary(prev_vm_id) and prev_vm_id != new_vm_id do
+       when is_binary(prev_vm_id) and is_binary(new_vm_id) and prev_vm_id != new_vm_id do
+    if same_vm?(prev_vm_id, new_vm_id) do
+      :ok
+    else
+      do_cutover(ops, app_name, prev_vm_id)
+    end
+  end
+
+  defp cutover_previous(_ops, _app_name, _prev_vm_id, _new_vm_id), do: :ok
+
+  defp do_cutover(ops, app_name, prev_vm_id) do
     Logger.info("Deploy.Runtime: cutting over '#{app_name}', stopping previous VM #{prev_vm_id}")
 
     case ops.stop.(prev_vm_id) do
@@ -609,8 +741,6 @@ defmodule Mjolnir.Deploy.Runtime do
         Logger.warning("Deploy.Runtime: cutover stop of #{prev_vm_id} failed: #{inspect(reason)}")
     end
   end
-
-  defp cutover_previous(_ops, _app_name, _prev_vm_id, _new_vm_id), do: :ok
 
   # --- ticket readiness ------------------------------------------------------
 
