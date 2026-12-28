@@ -71,11 +71,18 @@ defmodule Mjolnir.Gateway.RouteReconciler do
   not running. The call runs on the reconciler so it cannot overlap another
   render, and it does not take the base-file lock.
   """
+  # One in-flight render is a validation (10s) plus confirmation (10s). This
+  # call waits out that render, then its own validation and confirmation.
+  @publish_timeout_ms 45_000
+
+  @spec publish_timeout_ms() :: pos_integer()
+  def publish_timeout_ms, do: @publish_timeout_ms
+
   @spec publish(GenServer.server()) :: :ok | {:ok, :confirmed | :pending} | {:error, term()}
   def publish(server \\ __MODULE__) do
     case GenServer.whereis(server) do
       nil -> :ok
-      pid -> GenServer.call(pid, :publish, 30_000)
+      pid -> GenServer.call(pid, :publish, @publish_timeout_ms)
     end
   end
 

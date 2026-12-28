@@ -322,7 +322,7 @@ defmodule Mjolnir.Gateway.Certs do
           content
           |> ensure_cert_block(fqdn, cert_path, key_path)
           |> maybe_ensure_domain(fqdn, opts)
-          |> write_and_reload(eff, fn -> :installed end)
+          |> write_and_reload(eff, fn -> :installed end, opts)
         end
       end
     end

@@ -120,7 +120,14 @@ defmodule Mjolnir.Gateway.Routes do
           ],
           (String.t() -> String.t())
         ) :: [Route.t()]
-  def build_routes(registry_entries, extra_domains, running_vm_ids, apexes, ip_resolver, opts \\ []) do
+  def build_routes(
+        registry_entries,
+        extra_domains,
+        running_vm_ids,
+        apexes,
+        ip_resolver,
+        opts \\ []
+      ) do
     running = running_set(running_vm_ids)
     reserved = Keyword.get(opts, :reserved, MapSet.new())
 
@@ -226,7 +233,11 @@ defmodule Mjolnir.Gateway.Routes do
   end
 
   defp publish?(opts) do
-    Keyword.get(opts, :routes_enabled, Application.get_env(:mjolnir, :gateway_routes_enabled, false)) ==
+    Keyword.get(
+      opts,
+      :routes_enabled,
+      Application.get_env(:mjolnir, :gateway_routes_enabled, false)
+    ) ==
       true or Keyword.has_key?(opts, :check)
   end
 

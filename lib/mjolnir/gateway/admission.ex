@@ -47,7 +47,8 @@ defmodule Mjolnir.Gateway.Admission do
     end
   end
 
-  defp effective_domain(explicit, _entry) when is_binary(explicit) and explicit != "", do: explicit
+  defp effective_domain(explicit, _entry) when is_binary(explicit) and explicit != "",
+    do: explicit
 
   defp effective_domain(_explicit, entry) do
     domain = entry && Map.get(entry, :custom_domain)

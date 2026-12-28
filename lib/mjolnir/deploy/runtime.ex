@@ -488,10 +488,11 @@ defmodule Mjolnir.Deploy.Runtime do
   end
 
   # A custom domain on an enabled gateway is published before the previous VM
-  # stops. Anything else keeps today's immediate cutover.
+  # stops. Retirement also covers an app that already has VMs waiting, and a
+  # previous VM the gateway is still serving, including after the domain was
+  # cleared. Anything else keeps today's immediate cutover.
   defp commit(ops, app_name, attrs, prev_entry, new_vm_id) do
-    domain = Map.get(attrs, :custom_domain)
-    routed? = ops[:routes_enabled] == true and is_binary(domain) and domain != ""
+    routed? = retire_cutover?(ops, attrs, prev_entry)
     prev_vm = if is_map(prev_entry), do: Map.get(prev_entry, :service_vm_id), else: nil
     put_attrs = if routed?, do: Map.put(attrs, :retire_previous, true), else: attrs
 
@@ -512,13 +513,77 @@ defmodule Mjolnir.Deploy.Runtime do
     end
   end
 
+  defp retire_cutover?(ops, attrs, prev_entry) do
+    ops[:routes_enabled] == true and
+      (present_domain?(Map.get(attrs, :custom_domain)) or
+         retiring?(prev_entry) or still_served?(ops, prev_entry))
+  end
+
+  defp present_domain?(domain) when is_binary(domain) and domain != "", do: true
+  defp present_domain?(_), do: false
+
+  defp retiring?(entry) when is_map(entry) do
+    case Map.get(entry, :retiring) do
+      list when is_list(list) -> Enum.any?(list, &is_binary/1)
+      _ -> false
+    end
+  end
+
+  defp retiring?(_), do: false
+
+  # Unknown applied hosts are treated as still serving. Stopping on a failed
+  # read is the outage this path exists to avoid.
+  defp still_served?(ops, prev_entry) do
+    case prev_entry && Map.get(prev_entry, :service_vm_id) do
+      id when is_binary(id) ->
+        ip = ops.guest_ip.(id)
+
+        case served_ips(ops) do
+          {:ok, ips} -> ip in ips
+          :unknown -> true
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  defp served_ips(ops) do
+    case Map.get(ops, :served_ips) do
+      fun when is_function(fun, 0) ->
+        fun.()
+
+      _ ->
+        case Mjolnir.Gateway.Config.check(routes_enabled: true) do
+          {:ok, body} ->
+            ips =
+              body
+              |> Mjolnir.Gateway.Config.hosts_of()
+              |> Enum.map(
+                &Mjolnir.Gateway.Config.backend_ip(
+                  Mjolnir.Gateway.Config.host_field(&1, "backend")
+                )
+              )
+              |> Enum.filter(&is_binary/1)
+
+            {:ok, ips}
+
+          _ ->
+            :unknown
+        end
+    end
+  end
+
   defp publish_route(ops) do
     fun = Map.get(ops, :publish, &Mjolnir.Gateway.RouteReconciler.publish/0)
 
-    case fun.() do
-      {:ok, :confirmed} -> :confirmed
-      :ok -> :confirmed
-      _ -> :pending
+    try do
+      case fun.() do
+        {:ok, :confirmed} -> :confirmed
+        _ -> :pending
+      end
+    catch
+      :exit, _ -> :pending
     end
   end
 

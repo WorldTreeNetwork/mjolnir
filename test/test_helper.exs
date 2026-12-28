@@ -22,7 +22,8 @@ ExUnit.configure(
       # add-call-e2ee C3 runtime packets: run only by scripts/c3/r2-linux-custody.sh (Linux root,
       # numeric setpriv identities) and scripts/c3/r3-gateway-bandit.sh (real gateway binary).
       :linux_custody,
-      :gateway_integration
+      :gateway_integration,
+      :gateway_binary
     ] ++
       for(
         {tag, tool} <- [needs_getent: "getent", needs_btrfs: "btrfs", needs_node: "node"],

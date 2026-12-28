@@ -20,7 +20,11 @@ defmodule Mjolnir.Gateway.Config do
 
   @spec routes_enabled?(keyword()) :: boolean()
   def routes_enabled?(opts \\ []) do
-    Keyword.get(opts, :routes_enabled, Application.get_env(:mjolnir, :gateway_routes_enabled, false))
+    Keyword.get(
+      opts,
+      :routes_enabled,
+      Application.get_env(:mjolnir, :gateway_routes_enabled, false)
+    )
   end
 
   @spec base_path(keyword()) :: String.t()
@@ -259,10 +263,11 @@ defmodule Mjolnir.Gateway.Config do
         collect(port, timeout, err_path, acc <> chunk)
 
       {^port, {:exit_status, code}} ->
-        stderr = case File.read(err_path) do
-          {:ok, text} -> text
-          _ -> ""
-        end
+        stderr =
+          case File.read(err_path) do
+            {:ok, text} -> text
+            _ -> ""
+          end
 
         _ = File.rm(err_path)
         {:ok, acc, stderr, code}
@@ -299,7 +304,10 @@ defmodule Mjolnir.Gateway.Config do
     System.get_env()
     |> Map.put("GATEWAY_CONFIG", base)
     |> Map.put("GATEWAY_CONFIG_D", dropin)
-    |> Map.put("BIN", Keyword.get(opts, :bin, Application.get_env(:mjolnir, :gateway_bin, @default_bin)))
+    |> Map.put(
+      "BIN",
+      Keyword.get(opts, :bin, Application.get_env(:mjolnir, :gateway_bin, @default_bin))
+    )
     |> Map.put("ERRFILE", err_path)
     |> Enum.map(fn {k, v} -> {String.to_charlist(k), String.to_charlist(v)} end)
   end
@@ -315,7 +323,8 @@ defmodule Mjolnir.Gateway.Config do
     %{
       "version" => 1,
       "digest" => String.duplicate("0", 64),
-      "apexes" => Enum.map(apexes, &%{"suffix" => &1, "fallthrough" => "none", "wildcard" => false}),
+      "apexes" =>
+        Enum.map(apexes, &%{"suffix" => &1, "fallthrough" => "none", "wildcard" => false}),
       "names" => [],
       "hosts" => [],
       "source" => "configured"

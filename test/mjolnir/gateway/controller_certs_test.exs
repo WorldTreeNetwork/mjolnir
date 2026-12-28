@@ -134,72 +134,11 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
   end
 
   test "install during pin removal keeps the new cert and drops the pin", %{dir: dir} do
-    toml = Path.join(dir, "gateway.toml")
+    assert pin_and_install(dir, :removal_first)
+  end
 
-    File.write!(toml, """
-    [acme]
-    domains = ["example.com"]
-
-    [[domain]]
-    suffix = "example.com"
-    wildcard = true
-    """)
-
-    parent = self()
-
-    check = fn content ->
-      send(parent, {:candidate, content})
-      :ok
-    end
-
-    task =
-      Task.async(fn ->
-        Certs.remove_acme_pin(["example.com"],
-          gateway_toml_path: toml,
-          yield_ms: 200,
-          check: check,
-          reload: fn -> :ok end,
-          read_file: &File.read/1,
-          write_file: &File.write/2
-        )
-      end)
-
-    assert_receive {:candidate, _}, 1_000
-
-    assert {:ok, :installed} =
-             Certs.ensure("app.example.com",
-               cert: cert_pem(),
-               key: key_pem(),
-               gateway_toml_path: toml,
-               reload: fn -> :ok end,
-               read_file: &File.read/1,
-               write_file: &File.write/2,
-               mkdir_p: &File.mkdir_p/1,
-               chmod: fn _, _ -> :ok end,
-               chown: fn _, _, _ -> :ok end,
-               validate_pair: fn _, _ -> :ok end,
-               cert_covers: fn _, _ -> :ok end,
-               certs_dir: Path.join(dir, "certs")
-             )
-
-    assert {:ok, :unpinned} = Task.await(task)
-
-    # The install may have observed the file from before the pin edit. Run the
-    # pin once more so the assertion is the state after both edits have landed
-    # in either order: the cert stays, the pin does not.
-    assert {:ok, :unpinned} =
-             Certs.remove_acme_pin(["example.com"],
-               gateway_toml_path: toml,
-               check: check,
-               reload: fn -> :ok end,
-               read_file: &File.read/1,
-               write_file: &File.write/2
-             )
-
-    final = File.read!(toml)
-    assert final =~ "host = \"app.example.com\""
-    refute final =~ "[acme]"
-    assert final =~ "wildcard = false"
+  test "pin removal during install keeps the new cert and drops the pin", %{dir: dir} do
+    assert pin_and_install(dir, :install_first)
   end
 
   test "unrelated edit during confirmation does not fail the publication", %{dir: dir} do
@@ -498,6 +437,280 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     assert length(entry.retiring) == 2
   end
 
+  test "a publish timeout or a dead reconciler leaves the route pending" do
+    for publish <- [fn -> exit(:timeout) end, fn -> :ok end] do
+      ops =
+        runtime_ops("vm-prev",
+          domain: "app.example.com",
+          publish: publish
+        )
+
+      assert {:ok, %{route: "pending"}} =
+               Mjolnir.Deploy.Runtime.start("app", "snap", plan(),
+                 routes_enabled: true,
+                 custom_domain: "app.example.com",
+                 ops: ops
+               )
+
+      refute Enum.any?(events(ops), &match?({:stop, _}, &1))
+    end
+  end
+
+  test "the publish call covers a queued render, validation, and confirmation" do
+    assert Mjolnir.Gateway.RouteReconciler.publish_timeout_ms() >= 40_000
+  end
+
+  test "a failed registry read does not publish an empty route file", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    File.write!(path, "keep\n")
+
+    opts =
+      publish_opts(path, fn _ -> {:ok, published(%{})} end, confirm: false)
+      |> Keyword.delete(:registry_entries)
+      |> Keyword.put(:registry, :registry_that_is_not_running)
+
+    assert {:error, :registry_unreadable} = Publisher.render(opts)
+    assert File.read!(path) == "keep\n"
+  end
+
+  test "an empty registry is a valid publication", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    File.write!(path, "keep\n")
+
+    assert {:ok, [], :pending} =
+             Publisher.render(
+               Keyword.put(
+                 publish_opts(path, fn call -> {:ok, published(call)} end, confirm: false),
+                 :registry_entries,
+                 []
+               )
+             )
+
+    assert File.read!(path) =~ "# mjolnir-publication:"
+  end
+
+  test "a dropped app route keeps the retiring VM" do
+    assert :ok =
+             Publisher.retire(
+               [
+                 %{
+                   app_name: "app",
+                   service_vm_id: "vm-cur",
+                   custom_domain: "app.example.com",
+                   retiring: ["vm-old"]
+                 }
+               ],
+               [],
+               ip_resolver: fn
+                 "vm-cur" -> "10.0.0.2"
+                 "vm-old" -> "10.0.0.1"
+               end,
+               stop: fn _ -> flunk("stopped a VM the app may still need") end
+             )
+  end
+
+  test "a removed domain may retire" do
+    parent = self()
+
+    Publisher.retire(
+      [%{app_name: "app", service_vm_id: nil, custom_domain: nil, retiring: ["vm-old"]}],
+      [],
+      ip_resolver: fn _ -> "10.0.0.1" end,
+      stop: fn "vm-old" ->
+        send(parent, :stopped)
+        :ok
+      end,
+      complete: fn "app", ["vm-old"] -> send(parent, :completed) end
+    )
+
+    assert_received :stopped
+    assert_received :completed
+  end
+
+  test "an extra domain on another port keeps a retiring VM" do
+    Publisher.retire(
+      [
+        %{
+          app_name: "app",
+          service_vm_id: "vm-cur",
+          custom_domain: "app.example.com",
+          retiring: ["vm-old"]
+        }
+      ],
+      [
+        %{"fqdn" => "app.example.com", "backend" => "10.0.0.2:3000"},
+        %{"fqdn" => "extra.example.com", "backend" => "10.0.0.1:443"}
+      ],
+      ip_resolver: fn
+        "vm-cur" -> "10.0.0.2"
+        "vm-old" -> "10.0.0.1"
+      end,
+      stop: fn _ -> flunk("extra domain still points at the retiring VM") end
+    )
+  end
+
+  test "with routes enabled a retiring list skips the immediate stop" do
+    ops =
+      runtime_ops("vm-prev",
+        domain: nil,
+        retiring: ["vm-older"],
+        served_ips: fn -> {:ok, []} end
+      )
+
+    assert {:ok, result} =
+             Mjolnir.Deploy.Runtime.start("app", "snap", plan(),
+               routes_enabled: true,
+               ops: ops
+             )
+
+    refute Map.has_key?(result, :route)
+    refute Enum.any?(events(ops), &match?({:stop, _}, &1))
+
+    assert Enum.any?(events(ops), fn
+             {:put, attrs} -> attrs.retire_previous == true
+             _ -> false
+           end)
+  end
+
+  test "with routes enabled a previous VM still in the applied hosts is not stopped" do
+    ops =
+      runtime_ops("vm-prev",
+        domain: nil,
+        served_ips: fn -> {:ok, ["10.0.0.8"]} end
+      )
+
+    assert {:ok, _} =
+             Mjolnir.Deploy.Runtime.start("app", "snap", plan(),
+               routes_enabled: true,
+               ops: ops
+             )
+
+    refute Enum.any?(events(ops), &match?({:stop, "vm-prev"}, &1))
+  end
+
+  test "confirmation reads the marker and checks only when it changes", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {:ok, marker} = Agent.start_link(fn -> "stale" end)
+    bare = :counters.new(1, [])
+
+    check = fn call ->
+      if call == %{}, do: :counters.add(bare, 1, 1)
+      {:ok, published(call)}
+    end
+
+    task =
+      Task.async(fn ->
+        Publisher.render(
+          Keyword.merge(publish_opts(path, check, confirm: false),
+            confirm_timeout: 1_000,
+            confirm_poll: 40,
+            read_applied: fn -> {:ok, Agent.get(marker, & &1)} end
+          )
+        )
+      end)
+
+    Process.sleep(250)
+    seen = :counters.get(bare, 1)
+    Process.sleep(200)
+    assert :counters.get(bare, 1) == seen
+    assert seen <= 2
+
+    Agent.update(marker, fn _ -> @digest end)
+    assert {:ok, _, :confirmed} = Task.await(task, 2_000)
+    assert :counters.get(bare, 1) == seen + 1
+  end
+
+  test "two quick reloads do not overlap", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {:ok, gate} = Agent.start_link(fn -> {0, 0} end)
+
+    check = fn call ->
+      Agent.update(gate, fn {now, max} ->
+        now = now + 1
+        {now, max(now, max)}
+      end)
+
+      Process.sleep(80)
+
+      Agent.update(gate, fn {now, max} -> {now - 1, max} end)
+      {:ok, published(call)}
+    end
+
+    name = :"reconciler_#{System.unique_integer([:positive])}"
+
+    start_supervised!(
+      {Mjolnir.Gateway.RouteReconciler,
+       [
+         name: name,
+         debounce_ms: 60_000,
+         settle_delays_ms: [],
+         render_opts:
+           Keyword.merge(publish_opts(path, check, confirm: false),
+             registry_entries: [],
+             confirm_timeout: 0
+           )
+       ]}
+    )
+
+    tasks = for _ <- 1..2, do: Task.async(fn -> Mjolnir.Gateway.RouteReconciler.publish(name) end)
+    assert Enum.all?(Enum.map(tasks, &Task.await(&1, 5_000)), &match?({:ok, _}, &1))
+    assert Agent.get(gate, fn {_now, max} -> max end) == 1
+  end
+
+  test "a reload that stalls after reading the file can apply later", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {:ok, phase} = Agent.start_link(fn -> :read end)
+
+    check = fn call ->
+      if call == %{} and Agent.get(phase, & &1) == :read do
+        Agent.update(phase, fn _ -> :holding end)
+      end
+
+      {:ok, published(call)}
+    end
+
+    read_applied = fn ->
+      case Agent.get(phase, & &1) do
+        :applied -> {:ok, @digest}
+        _ -> {:ok, "stale"}
+      end
+    end
+
+    task =
+      Task.async(fn ->
+        Publisher.render(
+          Keyword.merge(publish_opts(path, check, confirm: false),
+            confirm_timeout: 1_000,
+            confirm_poll: 20,
+            read_applied: read_applied
+          )
+        )
+      end)
+
+    assert_eventually(fn -> Agent.get(phase, & &1) == :holding end)
+    Process.sleep(80)
+    assert Agent.get(phase, & &1) == :holding
+    Agent.update(phase, fn _ -> :applied end)
+    assert {:ok, _, :confirmed} = Task.await(task, 2_000)
+  end
+
+  test "a controller restart keeps a pending retirement", %{dir: dir} do
+    name = reg!(dir)
+
+    assert {:ok, _} =
+             Registry.put(name, "app", %{
+               release_snapshot: "snap",
+               service_vm_id: "vm-cur",
+               custom_domain: "app.example.com",
+               port: 3000,
+               retiring: ["vm-old"]
+             })
+
+    GenServer.stop(Process.whereis(name))
+    name2 = reg!(dir)
+    assert {:ok, %{service_vm_id: "vm-cur", retiring: ["vm-old"]}} = Registry.get(name2, "app")
+  end
+
   test "a publication id is required for confirmation and a later id still counts" do
     assert Routes.publication_current?(
              "# mjolnir-publication: 00000000000000000010\n",
@@ -510,6 +723,86 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
            )
 
     refute Routes.publication_current?("# no id\n", "00000000000000000010")
+  end
+
+  defp pin_and_install(dir, order) do
+    toml = Path.join(dir, "gateway.toml")
+
+    File.write!(toml, """
+    [acme]
+    domains = ["example.com"]
+
+    [[domain]]
+    suffix = "example.com"
+    wildcard = true
+    """)
+
+    parent = self()
+
+    check = fn _content ->
+      send(parent, :holding)
+      :ok
+    end
+
+    common = [
+      gateway_toml_path: toml,
+      check: check,
+      reload: fn -> :ok end,
+      read_file: &File.read/1,
+      write_file: &File.write/2
+    ]
+
+    install = fn yield ->
+      Certs.ensure(
+        "app.example.com",
+        [
+          cert: cert_pem(),
+          key: key_pem(),
+          yield_ms: yield,
+          mkdir_p: &File.mkdir_p/1,
+          chmod: fn _, _ -> :ok end,
+          chown: fn _, _, _ -> :ok end,
+          validate_pair: fn _, _ -> :ok end,
+          cert_covers: fn _, _ -> :ok end,
+          certs_dir: Path.join(dir, "certs")
+        ] ++ common
+      )
+    end
+
+    removal = fn yield ->
+      Certs.remove_acme_pin(["example.com"], [yield_ms: yield] ++ common)
+    end
+
+    {first, second} =
+      case order do
+        :removal_first -> {fn -> removal.(300) end, fn -> install.(0) end}
+        :install_first -> {fn -> install.(300) end, fn -> removal.(0) end}
+      end
+
+    holder = Task.async(first)
+    assert_receive :holding, 1_000
+    waiter = Task.async(second)
+    assert {:ok, _} = Task.await(holder, 5_000)
+    assert {:ok, _} = Task.await(waiter, 5_000)
+
+    final = File.read!(toml)
+    assert final =~ "host = \"app.example.com\""
+    refute final =~ "[acme]"
+    assert final =~ "wildcard = false"
+  end
+
+  defp assert_eventually(fun, attempts \\ 50) do
+    cond do
+      fun.() ->
+        :ok
+
+      attempts == 0 ->
+        flunk("condition was not met")
+
+      true ->
+        Process.sleep(20)
+        assert_eventually(fun, attempts - 1)
+    end
   end
 
   defp reg!(dir) do
@@ -595,7 +888,13 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
 
     entry =
       if prev do
-        {:ok, %{service_vm_id: prev, custom_domain: domain, stateful: false, retiring: []}}
+        {:ok,
+         %{
+           service_vm_id: prev,
+           custom_domain: domain,
+           stateful: false,
+           retiring: Keyword.get(opts, :retiring, [])
+         }}
       else
         {:error, :not_found}
       end
@@ -627,7 +926,9 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
       end,
       guest_ip: fn _ -> "10.0.0.8" end,
       reserved_hosts: reserved,
-      publish: Keyword.get(opts, :publish, fn -> {:ok, :confirmed} end)
+      publish: Keyword.get(opts, :publish, fn -> {:ok, :confirmed} end),
+      served_ips: Keyword.get(opts, :served_ips, fn -> {:ok, []} end),
+      guest_ip: fn _ -> "10.0.0.8" end
     }
 
     Map.put(ops, :__agent, agent)

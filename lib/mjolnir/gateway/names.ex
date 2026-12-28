@@ -5,7 +5,8 @@ defmodule Mjolnir.Gateway.Names do
   @spec canonical?(term()) :: boolean()
   def canonical?(name) when is_binary(name) do
     name != "" and name == String.downcase(name) and not String.ends_with?(name, ".") and
-      not String.starts_with?(name, ".") and byte_size(name) <= 253 and String.contains?(name, ".") and
+      not String.starts_with?(name, ".") and byte_size(name) <= 253 and
+      String.contains?(name, ".") and
       name |> String.split(".") |> Enum.all?(&label?/1)
   end
 

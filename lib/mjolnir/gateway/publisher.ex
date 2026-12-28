@@ -13,7 +13,13 @@ defmodule Mjolnir.Gateway.Publisher do
   @spec render(keyword()) ::
           {:ok, [Routes.Route.t()], :confirmed | :pending} | {:error, term()}
   def render(opts \\ []) do
-    path = Keyword.get(opts, :path, Application.get_env(:mjolnir, :gateway_routes_path, "/etc/mjolnir/gateway.d/apps.toml"))
+    path =
+      Keyword.get(
+        opts,
+        :path,
+        Application.get_env(:mjolnir, :gateway_routes_path, "/etc/mjolnir/gateway.d/apps.toml")
+      )
+
     running = Keyword.get(opts, :running_vm_ids, [])
 
     if running == :unknown do
@@ -36,27 +42,46 @@ defmodule Mjolnir.Gateway.Publisher do
     pointed = pointed_ips(hosts)
 
     Enum.each(entries, fn entry ->
-      current = Map.get(entry, :service_vm_id)
-      done =
-        entry
-        |> Map.get(:retiring, [])
-        |> Enum.filter(&is_binary/1)
-        |> Enum.filter(&(&1 != current))
-        |> Enum.filter(fn id ->
-          ip = ip_resolver.(id)
-          ip not in pointed and stopped?(stop.(id))
-        end)
+      if keep_retiring?(entry, hosts, ip_resolver) do
+        :ok
+      else
+        current = Map.get(entry, :service_vm_id)
 
-      if done != [] do
-        complete.(Map.get(entry, :app_name), done)
+        done =
+          entry
+          |> Map.get(:retiring, [])
+          |> Enum.filter(&is_binary/1)
+          |> Enum.filter(&(&1 != current))
+          |> Enum.filter(fn id ->
+            ip = ip_resolver.(id)
+            ip not in pointed and stopped?(stop.(id))
+          end)
+
+        if done != [] do
+          complete.(Map.get(entry, :app_name), done)
+        end
       end
     end)
   end
 
+  # The app still wants a name, and the confirmed file does not send that
+  # name to the current VM. The previous VM may be the only server left.
+  defp keep_retiring?(entry, hosts, ip_resolver) do
+    domain = Map.get(entry, :custom_domain)
+    current = Map.get(entry, :service_vm_id)
+
+    is_binary(domain) and domain != "" and is_binary(current) and
+      not Enum.any?(hosts, fn host ->
+        Config.host_field(host, "fqdn") == domain and
+          Config.backend_ip(Config.host_field(host, "backend")) == ip_resolver.(current)
+      end)
+  end
+
   defp publish(path, running, opts) do
-    with {:ok, checked} <- gateway(opts, %{}),
+    with {:ok, entries} <- load_entries(opts),
+         {:ok, checked} <- gateway(opts, %{}),
          {:ok, apexes} <- suffixes(checked),
-         routes <- build(opts, running, apexes, checked),
+         routes <- build(opts, running, apexes, checked, entries),
          id <- publication_id(),
          toml <- Routes.render_toml(routes, id),
          :ok <- write_candidate(path, id, toml),
@@ -67,18 +92,24 @@ defmodule Mjolnir.Gateway.Publisher do
          :ok <- reload(opts) do
       case confirm(path, id, opts) do
         {:ok, fresh} ->
-          entries = Keyword.get_lazy(opts, :registry_entries, fn -> registry_entries() end)
           retire(entries, Config.hosts_of(fresh), opts)
           {:ok, routes, :confirmed}
 
         {:error, :unconfirmed} ->
-          Logger.warning("Gateway.Routes: publication #{id} was not confirmed; leaving both generations running")
+          Logger.warning(
+            "Gateway.Routes: publication #{id} was not confirmed; leaving both generations running"
+          )
+
           {:ok, routes, :pending}
       end
     else
       {:error, reason} = err ->
         cleanup_candidates(path)
-        Logger.warning("Gateway.Routes: publication refused (#{inspect(reason)}); apps.toml unchanged")
+
+        Logger.warning(
+          "Gateway.Routes: publication refused (#{inspect(reason)}); apps.toml unchanged"
+        )
+
         err
 
       other ->
@@ -87,9 +118,10 @@ defmodule Mjolnir.Gateway.Publisher do
     end
   end
 
-  defp build(opts, running, apexes, checked) do
-    entries = Keyword.get_lazy(opts, :registry_entries, fn -> registry_entries() end)
-    extra = Keyword.get(opts, :extra_domains, Application.get_env(:mjolnir, :gateway_extra_domains, []))
+  defp build(opts, running, apexes, checked, entries) do
+    extra =
+      Keyword.get(opts, :extra_domains, Application.get_env(:mjolnir, :gateway_extra_domains, []))
+
     ip = Keyword.get(opts, :ip_resolver, &Mjolnir.Network.allocate_ip/1)
     reserved = Config.reserved_set(checked, Config.generated_source(opts))
 
@@ -117,25 +149,44 @@ defmodule Mjolnir.Gateway.Publisher do
   end
 
   defp confirm(path, id, opts) do
-    deadline = System.monotonic_time(:millisecond) + Keyword.get(opts, :confirm_timeout, @confirm_timeout)
+    deadline =
+      System.monotonic_time(:millisecond) + Keyword.get(opts, :confirm_timeout, @confirm_timeout)
+
     poll = Keyword.get(opts, :confirm_poll, @confirm_poll)
     await(path, id, opts, deadline, poll)
   end
 
-  defp await(path, id, opts, deadline, poll) do
-    with {:ok, body} <- File.read(path),
-         true <- Routes.publication_current?(body, id),
-         {:ok, fresh} <- gateway(opts, %{}),
-         {:ok, applied} <- read_applied(opts),
-         true <- String.trim(applied) == fresh["digest"] do
-      {:ok, fresh}
-    else
-      _ ->
+  defp await(path, id, opts, deadline, poll, seen \\ :none) do
+    marker =
+      case read_applied(opts) do
+        {:ok, applied} -> String.trim(applied)
+        _ -> :unreadable
+      end
+
+    confirmed =
+      if marker != seen and marker != :unreadable do
+        with {:ok, body} <- File.read(path),
+             true <- Routes.publication_current?(body, id),
+             {:ok, fresh} <- gateway(opts, %{}),
+             true <- fresh["digest"] == marker do
+          {:ok, fresh}
+        else
+          _ -> :continue
+        end
+      else
+        :continue
+      end
+
+    case confirmed do
+      {:ok, fresh} ->
+        {:ok, fresh}
+
+      :continue ->
         if System.monotonic_time(:millisecond) >= deadline do
           {:error, :unconfirmed}
         else
           Process.sleep(poll)
-          await(path, id, opts, deadline, poll)
+          await(path, id, opts, deadline, poll, marker)
         end
     end
   end
@@ -164,7 +215,8 @@ defmodule Mjolnir.Gateway.Publisher do
   end
 
   defp check_opts(opts, %{replace: {file, candidate}}) do
-    [routes_enabled: true, replace: {file, candidate}] ++ Keyword.take(opts, [:runner, :bin, :config, :timeout])
+    [routes_enabled: true, replace: {file, candidate}] ++
+      Keyword.take(opts, [:runner, :bin, :config, :timeout])
   end
 
   defp check_opts(opts, _) do
@@ -259,11 +311,20 @@ defmodule Mjolnir.Gateway.Publisher do
   defp stopped?({:error, :enoent}), do: true
   defp stopped?(_), do: false
 
-  defp registry_entries do
-    Mjolnir.Deploy.Registry.list()
+  defp load_entries(opts) do
+    case Keyword.fetch(opts, :registry_entries) do
+      {:ok, entries} when is_list(entries) -> {:ok, entries}
+      {:ok, _} -> {:error, :registry_unreadable}
+      :error -> read_registry(opts)
+    end
+  end
+
+  defp read_registry(opts) do
+    server = Keyword.get(opts, :registry, Registry)
+    {:ok, Registry.list(server)}
   rescue
-    _ -> []
+    _ -> {:error, :registry_unreadable}
   catch
-    :exit, _ -> []
+    :exit, _ -> {:error, :registry_unreadable}
   end
 end
