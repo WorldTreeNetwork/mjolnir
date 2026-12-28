@@ -94,7 +94,7 @@ A `[[route]]` or `[[alias]]` SHALL be matched by its full hostname before apex f
 - AND after the config is repaired the routes are rendered without another VM event
 
 ### Requirement: An app binding cannot break routing
-Binding an app domain, by setting it or by deploying, SHALL refuse a name that is not canonical DNS with `400 invalid_fqdn` and a host with a `[[route]]` outside the generated file with `409 host_reserved`. A deploy SHALL apply these checks, including to an inherited domain, before it replaces a running VM, and SHALL stop the previous VM only after the gateway has applied a configuration in which the domain points to the new VM and no host points to the previous one. When that is not confirmed the previous VM SHALL keep running, and a deploy whose request is still open SHALL name it. The previous VM is the one displaced by the registry write. A VM that any app entry uses SHALL NOT be stopped by a deploy. Stored values that break either rule SHALL lose only their own route.
+Binding an app domain, by setting it or by deploying, SHALL refuse a name that is not canonical DNS with `400 invalid_fqdn` and a host with a `[[route]]` outside the generated file with `409 host_reserved`. A deploy SHALL apply these checks, including to an inherited domain, before it replaces a running VM, and SHALL stop the previous VM only after the gateway has applied a configuration in which the domain points to the new VM and no host points to the previous one. When that is not confirmed the previous VM SHALL keep running, and a deploy whose request is still open SHALL name it. The previous VM is the one displaced by the registry write. After waiting for confirmation, a deploy SHALL NOT stop a VM that any app entry uses or that was adopted since the deploy displaced it. Stored values that break either rule SHALL lose only their own route.
 
 #### Scenario: Protected host
 - GIVEN `call.example.com` has a unix route in a drop-in
@@ -124,6 +124,7 @@ Binding an app domain, by setting it or by deploying, SHALL refuse a name that i
 - GIVEN a deploy that replaced VM A with VM B and is waiting for confirmation
 - WHEN the owner adopts A back and B's route is then confirmed
 - THEN A keeps running
+- AND it also keeps running if B was adopted again before the deploy decided
 
 #### Scenario: Overlapping deploys
 - GIVEN deploys B and C of an app served by A, both started while A was current
