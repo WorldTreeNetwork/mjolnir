@@ -148,7 +148,7 @@ index ff46d7a..961d842 100644
  				// An abandoned FETCH says so on both halves, so the publisher serving it reads a
  				// cancellation rather than a fault.
  				let cancelled = match end {
-@@ -6720,6 +6737,276 @@ mod tests {
+@@ -6720,6 +6737,286 @@ mod tests {
  		}
  	}
  

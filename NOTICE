@@ -101,7 +101,7 @@ then the in-repo successor delta
 `native/mjolnir_relay/carry/runtime-setup-account.patch`
 SHA-256 `2551387c7fc5d42a786b881426a58dc6d1c88287098e5be4f844a951b5ec4e66`,
 then `native/mjolnir_relay/carry/runtime-fetch-count.patch`
-SHA-256 `e40149fddbac0e8ceb367fcdc4a555e300d0b5624d1177688f084744dc6de654`
+SHA-256 `5aa5207cc199064d4c4109b2ac3bf0f220c530eb9ea83d39293940961c1842cb`
 and `native/mjolnir_relay/carry/runtime-gap-give-up.patch`
 SHA-256 `ba3efcce9a4a2a5760c71477fd4ac3b26c56b888229e76f883a57464b044a9fb`.
 There is no fork URL. Those carried files stay MIT OR Apache-2.0.
