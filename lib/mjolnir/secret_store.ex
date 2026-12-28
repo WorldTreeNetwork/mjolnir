@@ -364,13 +364,22 @@ defmodule Mjolnir.SecretStore do
     case File.read(index_path) do
       {:ok, existing} ->
         case parse_alias_index(existing) do
-          {existing_fp, _existing_site} when existing_fp != identikey_fp ->
-            Logger.info(
-              "SecretStore: refusing alias index overwrite for #{fqdn}: " <>
-                "owned by #{existing_fp}, requester is #{identikey_fp}"
-            )
+          {existing_fp, existing_site} when existing_fp != identikey_fp ->
+            if Mjolnir.Sites.DefaultHost.reclaimable?(fqdn, existing_fp, existing_site) do
+              Logger.info(
+                "SecretStore: sites lease lapsed for #{fqdn}; " <>
+                  "#{identikey_fp} takes it from #{existing_fp}"
+              )
 
-            {:error, :alias_already_claimed}
+              atomic_write_index(index_path, identikey_fp, site_name)
+            else
+              Logger.info(
+                "SecretStore: refusing alias index overwrite for #{fqdn}: " <>
+                  "owned by #{existing_fp}, requester is #{identikey_fp}"
+              )
+
+              {:error, :alias_already_claimed}
+            end
 
           {^identikey_fp, _existing_site} ->
             # Same IdentiKey re-claim. Always allowed; sequence-monotonicity

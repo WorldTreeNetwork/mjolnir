@@ -79,6 +79,15 @@ fallthrough = "none"
 suffix      = "identikey.me"
 fallthrough = "parked"
 
+# Static sites. One label each: <site>-<fp8>.sites.worldtree.network is
+# automatic, <name>.sites.worldtree.network is a leased vanity alias.
+# `sites` is `none` for routing (no Iroh) and a wildcard cert, same shape as
+# parked. DNS: sites.worldtree.network A <gateway>, and
+# *.sites.worldtree.network CNAME sites.worldtree.network.
+[[domain]]
+suffix      = "sites.worldtree.network"
+fallthrough = "sites"
+
 # ── Local-backend routes ──────────────────────────────────────────────────────
 # Pin a (apex, subdomain) pair to a local TCP endpoint. Takes precedence
 # over the Iroh decode path. Subdomain strings are lowercased at load;

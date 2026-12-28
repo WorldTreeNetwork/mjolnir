@@ -40,7 +40,7 @@ impl ParkSnapshotCache {
                 let current = site.current_dir(&resolver.sites_root);
                 crate::sites_serve::resolve_snapshot_dir(&resolver.sites_root, &current).await
             }
-            LookupResult::Miss | LookupResult::Error => None,
+            LookupResult::Miss | LookupResult::Gone | LookupResult::Error => None,
         };
         let ttl = if dir.is_some() {
             Duration::from_secs(60)
@@ -83,6 +83,8 @@ impl SiteRef {
 pub enum LookupResult {
     Hit(SocketAddr, SiteRef),
     Miss,
+    /// Lease ended; the name stays dark through quarantine.
+    Gone,
     Error,
 }
 
@@ -162,6 +164,7 @@ pub async fn lookup(resolver: &SitesResolver, host: &str) -> LookupResult {
             Err(_) => LookupResult::Error,
         },
         Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => LookupResult::Miss,
+        Ok(resp) if resp.status() == reqwest::StatusCode::GONE => LookupResult::Gone,
         Ok(_) => LookupResult::Error,
         Err(_) => LookupResult::Error,
     }

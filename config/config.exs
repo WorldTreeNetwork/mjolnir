@@ -108,6 +108,11 @@ config :mjolnir,
   # Web gateway domain for Iroh-enabled VMs
   gateway_domain: "vm.worldtree.network",
 
+  # One-label names for static sites. Automatic: <site>-<fp8>.<apex>.
+  # Vanity: <name>.<apex>, a one-year lease. DNS is an A on the apex and a
+  # wildcard CNAME back to that apex. The gateway cert is the matching wildcard.
+  sites_apex: "sites.worldtree.network",
+
   # Gateway local-route generation (Mjolnir.Gateway.Routes). When enabled, the
   # RouteReconciler renders /etc/mjolnir/gateway.d/apps.toml from live VM +
   # Deploy.Registry state so co-located VMs are served over direct host→guest
@@ -134,7 +139,8 @@ config :mjolnir,
     "worldtree.network",
     "identikey.io",
     "identikey.me",
-    "startupcentral.build"
+    "startupcentral.build",
+    "sites.worldtree.network"
   ],
   # Static routes for manually-provisioned apps not in Deploy.Registry. Each is
   # %{fqdn: "zine.identikey.io", vm_id: "<uuid>", port: 3000} (or app_name:).

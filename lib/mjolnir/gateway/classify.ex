@@ -220,6 +220,8 @@ defmodule Mjolnir.Gateway.Classify do
       "iroh" -> {:ok, :iroh}
       "none" -> {:ok, :none}
       "parked" -> {:ok, :parked}
+      # Wildcard cert, no Iroh. Unmatched names fall through to the sites resolver.
+      "sites" -> {:ok, :none}
       _ -> {:error, :gateway_config_unreadable}
     end
   end

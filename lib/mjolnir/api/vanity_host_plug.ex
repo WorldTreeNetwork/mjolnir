@@ -8,14 +8,14 @@ defmodule Mjolnir.API.VanityHostPlug do
   2. Skips if the host is `localhost`, `127.0.0.1`, or the configured
      `api_host_bind` application env value.
   3. Skips if the path starts with `/api/`.
-  4. Looks up the host in `SecretStore.lookup_alias/1`.
+  4. Resolves the host (`Mjolnir.Sites.DefaultHost`), including automatic
+     `sites.worldtree.network` names and leased vanity names.
   5. On hit: calls `Sites.Server.serve/3`, writes the response, halts the conn.
-  6. On miss: passes through to the normal router match/dispatch.
+  6. On a lapsed lease: `410`. On a miss: passes through.
   """
 
   import Plug.Conn
 
-  alias Mjolnir.SecretStore
   alias Mjolnir.Sites.Server
 
   @behaviour Plug
@@ -72,9 +72,16 @@ defmodule Mjolnir.API.VanityHostPlug do
   end
 
   defp handle_vanity(conn, host) do
-    case SecretStore.lookup_alias(host) do
+    case Mjolnir.Sites.DefaultHost.resolve(host) do
       {:ok, {fp, site_name}} ->
         serve_vanity(conn, fp, site_name)
+
+      :gone ->
+        conn
+        |> put_resp_header("clear-site-data", ~s("cookies", "storage"))
+        |> put_resp_content_type("application/json")
+        |> send_resp(410, ~s({"error":"gone"}))
+        |> halt()
 
       :not_found ->
         conn

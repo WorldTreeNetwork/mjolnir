@@ -343,7 +343,22 @@ defmodule Mjolnir.Gateway.Routes do
       true ->
         case split_fqdn(fqdn, apexes) do
           {:ok, {subdomain, apex}} ->
-            [%Route{apex: apex, subdomain: subdomain, backend: "#{ip_resolver.(vm_id)}:#{port}"}]
+            if apex == Mjolnir.Sites.DefaultHost.apex() do
+              Logger.warning(
+                "Gateway.Routes: DROPPING route for app #{app_name} — #{fqdn} is under " <>
+                  "the sites apex and is not an app backend"
+              )
+
+              []
+            else
+              [
+                %Route{
+                  apex: apex,
+                  subdomain: subdomain,
+                  backend: "#{ip_resolver.(vm_id)}:#{port}"
+                }
+              ]
+            end
 
           {:error, :no_apex} ->
             # This is the mjolnir-1pk failure mode: a custom_domain whose apex

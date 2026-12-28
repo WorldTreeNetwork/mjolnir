@@ -317,9 +317,12 @@ defmodule Mjolnir.API.SitesRouter do
         json(conn, 400, %{error: "missing_host"})
 
       true ->
-        case SecretStore.lookup_alias(host) do
+        case Mjolnir.Sites.DefaultHost.resolve(host) do
           {:ok, {fp, site_name}} ->
             json(conn, 200, %{identikey_fp: fp, site_name: site_name})
+
+          :gone ->
+            json(conn, 410, %{error: "gone"})
 
           :not_found ->
             json(conn, 404, %{error: "not_found"})
@@ -333,6 +336,7 @@ defmodule Mjolnir.API.SitesRouter do
     with {:ok, bytes, conn} <- read_full_body(conn),
          {:ok, record} <- AliasRecord.parse(bytes),
          :ok <- check_alias_matches(record, fp, name, fqdn),
+         :ok <- Mjolnir.Sites.DefaultHost.check_claim(fqdn),
          :ok <- check_alias_monotonic(record, fp, name, fqdn) do
       case SecretStore.put(fp, alias_key(name, fqdn), bytes) do
         :ok ->
@@ -349,6 +353,9 @@ defmodule Mjolnir.API.SitesRouter do
       {:error, :identikey_mismatch} -> json(conn, 400, %{error: "identikey_mismatch"})
       {:error, :site_mismatch} -> json(conn, 400, %{error: "site_mismatch"})
       {:error, :fqdn_mismatch} -> json(conn, 400, %{error: "fqdn_mismatch"})
+      {:error, :bad_sites_name} -> json(conn, 400, %{error: "bad_sites_name"})
+      {:error, :reserved_name} -> json(conn, 400, %{error: "reserved_name"})
+      {:error, :shadows_fingerprint_url} -> json(conn, 409, %{error: "shadows_fingerprint_url"})
       {:error, :sequence_regression} -> json(conn, 409, %{error: "sequence_regression"})
       {:error, :bad_signature} -> json(conn, 400, %{error: "bad_signature"})
       {:error, reason} -> json(conn, 400, %{error: inspect(reason)})

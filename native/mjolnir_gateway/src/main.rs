@@ -498,6 +498,16 @@ fn error_to_http_response(err: &ProxyError) -> Vec<u8> {
     .into_bytes()
 }
 
+fn gone_response() -> Vec<u8> {
+    let body = "gone";
+    format!(
+        "HTTP/1.1 410 Gone\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nClear-Site-Data: \"cookies\", \"storage\"\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    )
+    .into_bytes()
+}
+
 // ── Subdomain parsing ─────────────────────────────────────────────────────────
 
 /// Parsed z32 subdomain info used by the Iroh path only.
@@ -854,7 +864,7 @@ fn classify<'a>(table: &'a RouteTable, host: &str) -> Disposition<'a> {
     }
     match apex.fallthrough {
         Fallthrough::Iroh => Disposition::Iroh(apex, subdomain),
-        Fallthrough::None => Disposition::Reject(ProxyError::NotFound),
+        Fallthrough::None | Fallthrough::Sites => Disposition::Reject(ProxyError::NotFound),
         Fallthrough::Parked => Disposition::Parked(apex, subdomain),
     }
 }
@@ -1446,6 +1456,11 @@ async fn handle_connection<S>(
                         .await;
                         return;
                     }
+                    LookupResult::Gone => {
+                        let _ = stream.write_all(&gone_response()).await;
+                        let _ = stream.shutdown().await;
+                        return;
+                    }
                     LookupResult::Miss | LookupResult::Error => {}
                 }
             }
@@ -1530,6 +1545,11 @@ async fn handle_connection<S>(
                             ctx.iroh_cfg.connect_timeout,
                         )
                         .await;
+                        return;
+                    }
+                    LookupResult::Gone => {
+                        let _ = stream.write_all(&gone_response()).await;
+                        let _ = stream.shutdown().await;
                         return;
                     }
                     LookupResult::Miss => {

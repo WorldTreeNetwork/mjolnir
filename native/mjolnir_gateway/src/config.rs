@@ -215,6 +215,9 @@ pub enum Fallthrough {
     /// name is writing an `[[alias]]` to an Iroh node ID; local `[[route]]`
     /// still wins when the VM is on this host.
     Parked,
+    /// Like `None` for routing, with a wildcard certificate. Static sites
+    /// (`*.sites.worldtree.network`) are served by the sites resolver.
+    Sites,
 }
 
 /// A single configured apex (normalized: lowercased).
@@ -517,8 +520,9 @@ fn parse_fallthrough(s: Option<&str>) -> Result<Fallthrough, ConfigError> {
         Some("iroh") => Ok(Fallthrough::Iroh),
         Some("none") => Ok(Fallthrough::None),
         Some("parked") => Ok(Fallthrough::Parked),
+        Some("sites") => Ok(Fallthrough::Sites),
         Some(other) => Err(ConfigError::Invalid(format!(
-            "invalid fallthrough value {:?}; must be \"iroh\", \"none\", or \"parked\"",
+            "invalid fallthrough value {:?}; must be \"iroh\", \"none\", \"parked\", or \"sites\"",
             other
         ))),
     }
@@ -596,7 +600,7 @@ pub fn derive_san_list(
 
     for apex in apexes {
         match apex.fallthrough {
-            Fallthrough::Iroh | Fallthrough::Parked => {
+            Fallthrough::Iroh | Fallthrough::Parked | Fallthrough::Sites => {
                 push_unique(&mut out, format!("*.{}", apex.suffix), cert_hosts);
                 push_unique(&mut out, apex.suffix.clone(), cert_hosts);
             }
