@@ -330,12 +330,22 @@ index ff46d7a..961d842 100644
 +			let fetched = Arc::new(UpstreamFetches::default());
 +			let serve = counted_serve(crate::driver::Transport::new(session.clone()), &fetched);
 +			let mut run = FillServeRun::new(serve, fill, FetchInfo::Known(info));
++			// Newest first, so the groups go out as 3, then 2, then 1. The forwarded count has
++			// to move on group 2: a total at the end still passes if groups 2 and 3 are swapped.
++			let mut after_each = Vec::new();
 +			for _ in 0..3 {
 +				let _ = kio::Task::poll(&mut run, &waiter);
 +				while reader.poll_recv_group(&waiter).is_ready() {}
++				after_each.push(counts(&fetched));
 +			}
 +			assert!(kio::Task::poll(&mut run, &waiter).is_ready(), "{case}");
 +			assert_eq!(session.log.bi_opens(), 3, "{case}: one FETCH a group");
++			let forwarded_on = after_each.iter().position(|counts| counts[1] == 1);
++			assert_eq!(
++				forwarded_on,
++				(forwarded == 1).then_some(1),
++				"{case}: forwarded on group 2, after each group {after_each:?}"
++			);
 +			assert_eq!(counts(&fetched), [own, forwarded, 3, 0, 0], "{case}");
 +		}
 +	}
