@@ -13,7 +13,7 @@
 ## Controller (`lib/`, `config/`, `test/`, `scripts/smoke-custom-domain.sh`)
 - [ ] C1 `Mjolnir.Gateway.Config` and its three consumers (D8)
 - [ ] C2 Validated, applied and serialized rendering, with retry
-- [ ] C3 Host rules on set, deploy and render; publish before the old VM stops, on both runtime paths. Test: an unrelated edit during confirmation, two quick reloads, a rejected then delayed reload, and failed restoration followed by recovery without a VM event; the serving VM stays up in all four
+- [ ] C3 Host rules on set, deploy and render; publish before the old VM stops, on both runtime paths. Retire old VMs only after a confirmed publication. Test: an unrelated edit during confirmation, two quick reloads, a reload that stalls after reading, a rejected then repaired config with no VM event, a second deploy and a deletion while pending, a controller restart while pending; the serving VM stays up in all of them
 - [ ] C4 `Classify` delegates to `config classify`
 - [ ] C6 Base-file lock and `remove_acme_pin/1`
 - [ ] C5 Remove `:acme` mode and app-side `[[domain]]` creation; update messages and the smoke script

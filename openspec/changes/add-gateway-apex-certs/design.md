@@ -1,6 +1,6 @@
 # Design
 
-Revision 5. Revision 4 closed the findings of review 3; this one closes the cutover finding of review 4. Revision 2 put several names in one certificate and gave the controller its own config parser. Most findings in both reviews came from those two choices, so both are gone: **one certificate per name**, and **the gateway is the only judge of its config**.
+Revision 6. Revision 4 closed the findings of review 3; this one closes the cutover findings of reviews 4 and 5. Revision 2 put several names in one certificate and gave the controller its own config parser. Most findings in both reviews came from those two choices, so both are gone: **one certificate per name**, and **the gateway is the only judge of its config**.
 
 ## D1. Wanted names
 Computed once from the **base** file, before drop-ins merge. For each `[[domain]]`: `<suffix>`, and `*.<suffix>` when `wildcard` is on. For each valid base `[[route]]` and `[[alias]]`: its FQDN (an empty subdomain is the apex), including an alias that a generated route shadows.
@@ -47,9 +47,14 @@ After the server loads a config at startup or reload and swaps the route table, 
 ## D8. Controller
 `Mjolnir.Gateway.Config.check/1` runs D7 through an injectable seam. When `:gateway_routes_enabled` is false (dev, tests) it is not run and the configured apex list is used. Otherwise any failure, including a missing file or an older binary, is `{:error, :gateway_config_unreadable}`. It replaces `:gateway_apexes` reads in `Gateway.Routes`, `API.Domains` and `Gateway.Certs`.
 
-- **Render:** get apexes, build routes, write a candidate, run `check --replace`, rename, reload, and wait up to 10 seconds for confirmation. A route is confirmed when `applied-config` equals the digest of a fresh `config check` whose `hosts` contain that hostname with the intended backend. An unrelated drop-in edit in between therefore changes the digest without causing a false failure. An error before the rename leaves `apps.toml` alone. Any error, including a reload that was not applied, retries every 30 seconds until one is applied. Renders are serialized in the reconciler, which also offers a synchronous `publish/0`.
+- **Render:** get apexes, build routes, write a candidate, run `check --replace`, rename, reload, and wait up to 10 seconds for confirmation. Every render puts a new unique publication ID in an `apps.toml` comment, so no two publications share a digest. A publication is confirmed when `applied-config` equals the digest of a fresh `config check` and the file still carries that ID or a later one. An unrelated drop-in edit changes the digest without causing a false failure. An error before the rename leaves `apps.toml` alone. Any error, including a reload that was not applied, retries every 30 seconds until one is applied. Renders are serialized in the reconciler, which also offers a synchronous `publish/0`.
 - **Host rules:** a domain must be a canonical lowercase DNS name (400 `invalid_fqdn`) and must not be a `[[route]]` host in any file other than the generated one (409 `host_reserved`). Aliases do not reserve, because generated routes shadow them on purpose. An app may set its own domain again. `build_routes` applies the same rules to stored values, dropping and logging only that route.
-- **Deploy:** when the app has an effective custom domain, given or inherited, run the check and the host rules before the response is committed; return the same 400, 409 or 503. Then, on both runtime paths, register the new VM, call `publish/0`, and stop the old VM only once the new backend is confirmed. **Neither VM is stopped while the applied route is unknown.** If confirmation fails, report the failed cutover in the deploy's final result, restore the previous registry entry, and leave both VMs running. The reconciler keeps publishing; when the old backend is confirmed it stops the new VM. This pending cutover is stored with the registry entry so a controller restart resumes it, and carries the deploy's identity so a later deploy of the same app replaces it instead of being overwritten by it. `publish/0` is called outside the base-file lock and outside registry callbacks. Apps with no domain are unaffected.
+- **Deploy:** when the app has an effective custom domain, given or inherited, run the check and the host rules before the response is committed; return the same 400, 409 or 503. Then, on both runtime paths, in one registry write, record the new VM and add the old one to the entry's `retiring` list, and call `publish/0`.
+- **Retirement is forward only.** The registry always names the newest VM and never returns to an older one. After each confirmed publication the reconciler stops every retiring VM that no host in the confirmed config points to. Until then it keeps running. There is no rollback step.
+- If the publication is not confirmed in time, the deploy's final result says the new version is ready but its route is pending and the previous version is still serving. Publishing retries every 30 seconds.
+- `retiring` is durable, so a restart resumes it. A second deploy, a domain change and an app deletion only add to it; deletion keeps the list until it is empty. A failed stop stays on the list and is retried. While an app has two or more retiring VMs, a further deploy is refused with 409 `cutover_pending`.
+- `publish/0` is called outside the base-file lock and outside registry callbacks.
+Apps with no domain are unaffected.
 - Listings still return 200, with apex status `null` when the check fails.
 - `MJOLNIR_GATEWAY_APEXES` no longer applies in production; log once if it names an undeclared apex. The 400 text says to add a `[[domain]]` and reload.
 - Every read-modify-write of the base `gateway.toml` (`Certs.ensure`, `Certs.remove`, renewal, which runs in the controller through rpc) takes one node-wide lock and uses a unique temporary file. `Gateway.Certs.remove_acme_pin/1` drops `[acme].domains`, and sets `wildcard = false` on the suffixes it is given, in one edit under the same lock, validating the result with `config check` first. This closes `mjolnir-gljv`.
@@ -59,7 +64,7 @@ After the server loads a config at startup or reload and swaps the route table, 
 0. Save the running gateway binary, unit, `gateway.toml` and `gateway.d`. Record the served certificate and backend for every public host.
 1. Deploy with `--gateway` only, config unchanged. Run the new binary's `config check` on the live files before the restart. Check every host, and QUIC. The six pinned names get their own certificates.
    *Rollback window:* until step 2 begins, restore the saved binary and unit. First confirm as user `mjolnir` that the token is not empty, the combined pair matches, its metadata parses, it covers the pinned names, and it has more than 30 days left.
-2. Compare a dry render with the live `apps.toml`, deploy the controller, confirm they are identical. The controller now needs the new gateway binary, so from here fix forward.
+2. Compare a dry render with the live `apps.toml`, deploy the controller, confirm the routes are identical apart from the publication ID. The controller now needs the new gateway binary, so from here fix forward.
 3. Run `remove_acme_pin/1` over rpc with `park.worldtree.network`. Confirm `config check` still lists the six names and the `[[cert]]` host-to-path map is unchanged. The pin can be restored at any time.
 
 ## Not fixed here
@@ -85,4 +90,7 @@ Each exists today and is not made worse: an HTTP-01 `[[cert]]` pair is written a
 | 3 | Fixed: D8 lock and `remove_acme_pin/1`; rollout reordered |
 
 ## Review 4 finding
-A missed confirmation could stop the VM that was serving. Fixed in D8: confirmation is by hostname and backend, and neither VM stops while the applied route is unknown.
+A missed confirmation could stop the VM that was serving. Fixed in D8, see below.
+
+## Review 5 finding
+Restoring the old route recreates an earlier digest, so a stale marker could confirm it. Removed: D8 has no restore step, and every publication has a unique ID.

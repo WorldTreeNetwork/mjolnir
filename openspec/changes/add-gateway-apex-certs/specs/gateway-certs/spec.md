@@ -94,7 +94,7 @@ A `[[route]]` or `[[alias]]` SHALL be matched by its full hostname before apex f
 - AND after the config is repaired the routes are rendered without another VM event
 
 ### Requirement: An app binding cannot break routing
-Binding an app domain, by setting it or by deploying, SHALL refuse a name that is not canonical DNS with `400 invalid_fqdn` and a host with a `[[route]]` outside the generated file with `409 host_reserved`. A deploy SHALL apply these checks, including to an inherited domain, before it replaces a running VM, and SHALL stop the previous VM only after the gateway has applied the route to the new one. Stored values that break either rule SHALL lose only their own route.
+Binding an app domain, by setting it or by deploying, SHALL refuse a name that is not canonical DNS with `400 invalid_fqdn` and a host with a `[[route]]` outside the generated file with `409 host_reserved`. A deploy SHALL apply these checks, including to an inherited domain, before it replaces a running VM, and SHALL stop a previous VM only after the gateway has applied a configuration in which no host points to it. Stored values that break either rule SHALL lose only their own route.
 
 #### Scenario: Protected host
 - GIVEN `call.example.com` has a unix route in a drop-in
@@ -116,8 +116,9 @@ Binding an app domain, by setting it or by deploying, SHALL refuse a name that i
 
 #### Scenario: Confirmation is missed
 - GIVEN the gateway applied the new route but the controller could not confirm it
-- WHEN the cutover fails
-- THEN both VMs keep running until the applied route is known
+- WHEN the wait ends
+- THEN both VMs keep running until a later publication is confirmed
+- AND then the previous VM is stopped
 
 ### Requirement: Edits to the gateway config are serialized
 Every controller edit of the base gateway config SHALL hold one lock from read to rename, and SHALL preserve unrelated changes.
