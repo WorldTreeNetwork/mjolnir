@@ -416,8 +416,14 @@ mod tests {
         };
         let cache = ParkSnapshotCache::default();
         let canonical = tokio::fs::canonicalize(&snapshot).await.unwrap();
-        assert_eq!(cache.resolve(&resolver).await.as_deref(), Some(canonical.as_path()));
-        assert_eq!(cache.resolve(&resolver).await.as_deref(), Some(canonical.as_path()));
+        assert_eq!(
+            cache.resolve(&resolver).await.as_deref(),
+            Some(canonical.as_path())
+        );
+        assert_eq!(
+            cache.resolve(&resolver).await.as_deref(),
+            Some(canonical.as_path())
+        );
         mock.assert_async().await;
     }
 }

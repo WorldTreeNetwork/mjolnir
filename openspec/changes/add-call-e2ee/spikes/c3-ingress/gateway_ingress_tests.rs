@@ -47,11 +47,15 @@ async fn ctx_for(route: Route, connect_timeout: Duration) -> Arc<AppCtx> {
         apexes: vec![Apex {
             suffix: "example.org".into(),
             fallthrough: Fallthrough::Iroh,
+            wildcard: true,
         }],
         routes: vec![route],
         aliases: Vec::new(),
         extra_certs: Vec::new(),
         sites_resolver: None,
+        names: Vec::new(),
+        hosts: Vec::new(),
+        digest: String::new(),
     };
     let table = Arc::new(ArcSwap::from_pointee(RouteTable::from_config(&cfg)));
     let ep = iroh::endpoint::Endpoint::builder(iroh::endpoint::presets::N0)

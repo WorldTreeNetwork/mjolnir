@@ -4,9 +4,10 @@
 //! cheap to clone (backing data is an `Arc`) but the **live** table is stored
 //! behind an [`arc_swap::ArcSwap`] so SIGHUP can atomically swap it in.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::config::{Alias, Apex, LoadedConfig, LocalBackend, Route};
+use crate::config::{declared_fqdn, Alias, Apex, Fallthrough, LoadedConfig, LocalBackend, Route};
 
 /// Immutable snapshot of the routing state: apex list (sorted for longest-suffix
 /// match) + `(apex, subdomain) → backend` map + vanity `(apex, subdomain) → Iroh
@@ -19,6 +20,19 @@ pub struct RouteTable {
     routes: Arc<Vec<Route>>,
     /// Flat alias list — vanity subdomains pinned to Iroh node IDs.
     aliases: Arc<Vec<Alias>>,
+    /// Explicit routes by full hostname. Wins over a longer apex.
+    route_by_fqdn: Arc<HashMap<String, usize>>,
+    alias_by_fqdn: Arc<HashMap<String, usize>>,
+}
+
+/// How a hostname is classified, before any dial.
+#[derive(Debug)]
+pub enum HostClass<'a> {
+    Local(&'a Route),
+    Alias(&'a Alias),
+    Iroh { apex: &'a Apex, subdomain: String },
+    Parked { apex: &'a Apex, subdomain: String },
+    Reject,
 }
 
 impl RouteTable {
@@ -27,12 +41,21 @@ impl RouteTable {
     pub fn from_config(cfg: &LoadedConfig) -> Self {
         let mut apexes = cfg.apexes.clone();
         // Longest first — critical for the overlapping-apex test case.
-        apexes.sort_by(|a, b| b.suffix.len().cmp(&a.suffix.len()));
+        apexes.sort_by_key(|apex| std::cmp::Reverse(apex.suffix.len()));
+        let routes = cfg.routes.clone();
+        let aliases = cfg.aliases.clone();
+        let (route_by_fqdn, alias_by_fqdn) = index_hosts(&routes, &aliases);
         Self {
             apexes: Arc::new(apexes),
-            routes: Arc::new(cfg.routes.clone()),
-            aliases: Arc::new(cfg.aliases.clone()),
+            routes: Arc::new(routes),
+            aliases: Arc::new(aliases),
+            route_by_fqdn: Arc::new(route_by_fqdn),
+            alias_by_fqdn: Arc::new(alias_by_fqdn),
         }
+    }
+
+    pub fn apex_by_suffix(&self, suffix: &str) -> Option<&Apex> {
+        self.apexes.iter().find(|apex| apex.suffix == suffix)
     }
 
     pub fn apex_count(&self) -> usize {
@@ -110,6 +133,61 @@ impl RouteTable {
     pub fn alias_count(&self) -> usize {
         self.aliases.len()
     }
+
+    /// Strip a `:port` suffix, then match a full hostname route, then an alias,
+    /// and only then the longest apex. A literal `-3000` label is preserved.
+    pub fn classify_host<'a>(&'a self, host: &str) -> HostClass<'a> {
+        let bare = host.split(':').next().unwrap_or(host);
+        let host_lower = bare.trim().trim_end_matches('.').to_ascii_lowercase();
+        if let Some(index) = self.route_by_fqdn.get(&host_lower) {
+            return HostClass::Local(&self.routes[*index]);
+        }
+        if let Some(index) = self.alias_by_fqdn.get(&host_lower) {
+            return HostClass::Alias(&self.aliases[*index]);
+        }
+        let Some((apex, subdomain)) = self.match_host(&host_lower) else {
+            return HostClass::Reject;
+        };
+        if subdomain.is_empty() {
+            if apex.fallthrough == Fallthrough::Parked {
+                return HostClass::Parked { apex, subdomain };
+            }
+            return HostClass::Reject;
+        }
+        match apex.fallthrough {
+            Fallthrough::Iroh => HostClass::Iroh { apex, subdomain },
+            Fallthrough::Parked => HostClass::Parked { apex, subdomain },
+            Fallthrough::None | Fallthrough::Sites => HostClass::Reject,
+        }
+    }
+
+    pub fn class_word(&self, host: &str) -> &'static str {
+        match self.classify_host(host) {
+            HostClass::Local(_) => "local",
+            HostClass::Alias(_) | HostClass::Iroh { .. } => "iroh",
+            HostClass::Parked { .. } => "parked",
+            HostClass::Reject => "reject",
+        }
+    }
+}
+
+fn index_hosts(
+    routes: &[Route],
+    aliases: &[Alias],
+) -> (HashMap<String, usize>, HashMap<String, usize>) {
+    let mut route_by_fqdn = HashMap::new();
+    for (index, route) in routes.iter().enumerate() {
+        route_by_fqdn
+            .entry(declared_fqdn(&route.apex, &route.subdomain))
+            .or_insert(index);
+    }
+    let mut alias_by_fqdn = HashMap::new();
+    for (index, alias) in aliases.iter().enumerate() {
+        alias_by_fqdn
+            .entry(declared_fqdn(&alias.apex, &alias.subdomain))
+            .or_insert(index);
+    }
+    (route_by_fqdn, alias_by_fqdn)
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -123,6 +201,7 @@ mod tests {
         Apex {
             suffix: suffix.to_owned(),
             fallthrough: ft,
+            wildcard: ft.default_wildcard(),
         }
     }
 
@@ -130,11 +209,14 @@ mod tests {
         // Cannot call from_config without a LoadedConfig — build directly and
         // manually sort.
         let mut apexes = apexes;
-        apexes.sort_by(|a, b| b.suffix.len().cmp(&a.suffix.len()));
+        apexes.sort_by_key(|apex| std::cmp::Reverse(apex.suffix.len()));
+        let (route_by_fqdn, alias_by_fqdn) = index_hosts(&routes, &[]);
         RouteTable {
             apexes: Arc::new(apexes),
             routes: Arc::new(routes),
             aliases: Arc::new(Vec::new()),
+            route_by_fqdn: Arc::new(route_by_fqdn),
+            alias_by_fqdn: Arc::new(alias_by_fqdn),
         }
     }
 
@@ -145,11 +227,14 @@ mod tests {
         aliases: Vec<Alias>,
     ) -> RouteTable {
         let mut apexes = apexes;
-        apexes.sort_by(|a, b| b.suffix.len().cmp(&a.suffix.len()));
+        apexes.sort_by_key(|apex| std::cmp::Reverse(apex.suffix.len()));
+        let (route_by_fqdn, alias_by_fqdn) = index_hosts(&routes, &aliases);
         RouteTable {
             apexes: Arc::new(apexes),
             routes: Arc::new(routes),
             aliases: Arc::new(aliases),
+            route_by_fqdn: Arc::new(route_by_fqdn),
+            alias_by_fqdn: Arc::new(alias_by_fqdn),
         }
     }
 
@@ -388,5 +473,46 @@ mod tests {
         );
         let (a, sub) = t.match_host("git.identikey.io").expect("match");
         assert!(t.lookup_local_fallback(a, &sub).is_none());
+    }
+
+    #[test]
+    fn nested_apex_does_not_steal_a_full_hostname_route_or_alias() {
+        let t = table_with_aliases(
+            vec![
+                apex("example.com", Fallthrough::None),
+                apex("team.example.com", Fallthrough::Iroh),
+            ],
+            vec![Route {
+                apex: "example.com".into(),
+                subdomain: "shop.team".into(),
+                backend: LocalBackend::Tcp("127.0.0.1:9".parse().unwrap()),
+                fallback_node: None,
+                fallback_port: None,
+            }],
+            vec![alias("example.com", "team", None)],
+        );
+        assert!(matches!(
+            t.classify_host("shop.team.example.com"),
+            HostClass::Local(route) if route.subdomain == "shop.team"
+        ));
+        assert!(matches!(
+            t.classify_host("team.example.com"),
+            HostClass::Alias(_)
+        ));
+        assert_eq!(t.class_word("node-3000.team.example.com"), "iroh");
+        assert_eq!(t.class_word("shop.team.example.com:443"), "local");
+    }
+
+    #[test]
+    fn wildcard_flag_does_not_change_none_routing() {
+        let t = table(
+            vec![Apex {
+                suffix: "example.com".into(),
+                fallthrough: Fallthrough::None,
+                wildcard: true,
+            }],
+            vec![],
+        );
+        assert_eq!(t.class_word("nope.example.com"), "reject");
     }
 }

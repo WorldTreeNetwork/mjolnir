@@ -29,6 +29,7 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 StateDirectory=mjolnir-gateway
 
 Restart=on-failure
+RestartForceExitStatus=SIGHUP
 RestartSec=5
 
 StandardOutput=journal

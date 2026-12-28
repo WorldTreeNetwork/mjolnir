@@ -67,9 +67,13 @@ fallthrough = "iroh"    # optional; this is the default
 # subdomains return 404 with no Iroh decode attempt. Cert SAN auto-derives
 # to {worldtree.network, <each route subdomain>.worldtree.network} — NO
 # wildcard, reducing attack surface and enumeration leakage (spec Decision 7).
+# `wildcard` defaults to true for iroh, parked and sites, and false for none.
+# Set it explicitly when a none apex should still be issued as `*.suffix`.
+# It does not change routing.
 [[domain]]
 suffix      = "worldtree.network"
 fallthrough = "none"
+# wildcard  = false
 
 # Parking apex: unmatched names (and the bare apex) serve the berth page.
 # Binding a name is an [[alias]] to the VM's Iroh node ID — NAT-reachable,

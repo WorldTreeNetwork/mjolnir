@@ -425,10 +425,7 @@ mod tests {
     #[test]
     fn origin_from_request_prefers_query_over_referer() {
         let req = b"GET /?from=a.identikey.me HTTP/1.1\r\nHost: park.worldtree.network\r\nReferer: https://b.identikey.me/\r\n\r\n";
-        assert_eq!(
-            origin_from_request(req).as_deref(),
-            Some("a.identikey.me")
-        );
+        assert_eq!(origin_from_request(req).as_deref(), Some("a.identikey.me"));
     }
 
     #[test]

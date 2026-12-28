@@ -2,10 +2,14 @@
 // Copyright (C) 2026 World Tree Network Foundation and the Mjolnir contributors
 
 pub mod acme;
+pub mod catalog;
 pub mod cloudflare;
 pub mod config;
+pub mod issuer;
 pub mod parked;
+pub mod publish;
 pub mod route;
 pub mod sites;
 pub mod sites_serve;
+pub mod store;
 pub mod tls;

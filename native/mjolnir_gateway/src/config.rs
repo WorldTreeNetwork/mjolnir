@@ -12,7 +12,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tracing::{info, warn};
 
@@ -31,6 +32,10 @@ pub enum ConfigError {
         addr: String,
         source: std::net::AddrParseError,
     },
+    /// The base file is not there. `config classify` prints `reject` for this
+    /// and no other failure.
+    #[error("config file is missing")]
+    Missing,
 }
 
 // ── TOML shape (wire types) ───────────────────────────────────────────────────
@@ -162,6 +167,10 @@ pub struct DomainDecl {
     pub suffix: String,
     #[serde(default)]
     pub fallthrough: Option<String>,
+    /// `None` means the historical default: on for iroh, parked and sites;
+    /// off for none. Routing does not read this.
+    #[serde(default)]
+    pub wildcard: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -173,6 +182,9 @@ pub struct RouteDecl {
     /// `false` or omitted on a unix backend is a startup/reload error.
     #[serde(default)]
     pub require_tls: Option<bool>,
+    /// `gateway.toml` or `gateway.d/<file>`. Not part of the TOML.
+    #[serde(skip)]
+    pub source_name: String,
 }
 
 /// A vanity-subdomain → Iroh node alias as declared in TOML. Unlike a
@@ -188,6 +200,9 @@ pub struct AliasDecl {
     /// Optional target port inside the VM. Omitted → gateway's `vm_default_port`.
     #[serde(default)]
     pub port: Option<u16>,
+    /// `gateway.toml` or `gateway.d/<file>`. Not part of the TOML.
+    #[serde(skip)]
+    pub source_name: String,
 }
 
 /// A bring-your-own TLS certificate as declared in TOML. The gateway serves
@@ -225,6 +240,26 @@ pub enum Fallthrough {
 pub struct Apex {
     pub suffix: String,
     pub fallthrough: Fallthrough,
+    /// Whether this apex contributes a one-label wildcard certificate name.
+    pub wildcard: bool,
+}
+
+impl Fallthrough {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Iroh => "iroh",
+            Self::None => "none",
+            Self::Parked => "parked",
+            Self::Sites => "sites",
+        }
+    }
+
+    pub fn default_wildcard(self) -> bool {
+        match self {
+            Self::Iroh | Self::Parked | Self::Sites => true,
+            Self::None => false,
+        }
+    }
 }
 
 /// Where a local `[[route]]` dials. TCP is the historical backend. `Unix` is
@@ -370,6 +405,21 @@ pub struct LoadedConfig {
     pub aliases: Vec<Alias>,
     pub extra_certs: Vec<CertEntry>,
     pub sites_resolver: Option<SitesResolver>,
+    /// Wanted certificate names from the base file, or `[acme].domains` when set.
+    pub names: Vec<String>,
+    /// Every accepted route and alias, including an alias a route shadows.
+    pub hosts: Vec<CheckedHost>,
+    /// SHA-256 over the base bytes and each drop-in name and bytes.
+    pub digest: String,
+}
+
+/// One accepted `[[route]]` or `[[alias]]`, in the shape `config check` prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedHost {
+    pub fqdn: String,
+    pub kind: &'static str,
+    pub source: String,
+    pub backend: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -643,19 +693,187 @@ pub fn derive_san_list(
 /// validation so a generated route uniformly shadows a base alias.
 ///
 /// Otherwise the env-var fallback path is used (see [`load_from_env`]).
+/// How a loader treats a missing base file and a bad drop-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadMode {
+    /// Missing base file falls back to the environment. Bad ordinary drop-ins
+    /// are skipped. A unix or `require_tls` drop-in that fails its schema is fatal.
+    Server,
+    /// No environment. Any drop-in that cannot be read or parsed is fatal.
+    Check,
+    /// Missing base file is [`ConfigError::Missing`]. An unparseable drop-in is
+    /// skipped. Any other base failure is returned.
+    Classify,
+}
+
+/// Substitute a drop-in that may not exist yet. `file_name` is a bare name.
+#[derive(Debug, Clone)]
+pub struct ReplaceFile {
+    pub file_name: String,
+    pub bytes: Vec<u8>,
+}
+
 pub fn load(path: &Path) -> Result<LoadedConfig, ConfigError> {
     if path.exists() {
-        let bytes = std::fs::read(path)?;
-        let text = std::str::from_utf8(&bytes).map_err(|e| {
-            ConfigError::TomlParse(format!("invalid UTF-8 in {}: {}", path.display(), e))
-        })?;
-        let mut file: FileConfig =
-            toml::from_str(text).map_err(|e| ConfigError::TomlParse(e.to_string()))?;
-        merge_dropins(&mut file, &config_d_dir(path))?;
-        validate_and_normalize(file, ConfigSource::Toml)
+        load_with(path, LoadMode::Server, None)
     } else {
         load_from_env()
     }
+}
+
+/// Load a TOML config that is already known to be the process's mode.
+/// A missing file is an error. Used by SIGHUP so a deleted file cannot fall
+/// through to the environment.
+pub fn load_existing(path: &Path) -> Result<LoadedConfig, ConfigError> {
+    if !path.exists() {
+        return Err(ConfigError::Invalid(format!(
+            "config file {} is missing; keeping the running config",
+            path.display()
+        )));
+    }
+    load_with(path, LoadMode::Server, None)
+}
+
+pub fn load_with(
+    path: &Path,
+    mode: LoadMode,
+    replace: Option<&ReplaceFile>,
+) -> Result<LoadedConfig, ConfigError> {
+    if mode == LoadMode::Check {
+        if let Some(replace) = replace {
+            validate_replace_name(&replace.file_name)?;
+        }
+    }
+    if !path.exists() {
+        return Err(ConfigError::Missing);
+    }
+    let base_bytes = std::fs::read(path)?;
+    let text = std::str::from_utf8(&base_bytes).map_err(|e| {
+        ConfigError::TomlParse(format!("invalid UTF-8 in {}: {}", path.display(), e))
+    })?;
+    let mut file: FileConfig =
+        toml::from_str(text).map_err(|e| ConfigError::TomlParse(e.to_string()))?;
+    tag_source(&mut file.routes, &mut file.aliases, "gateway.toml");
+    let dropins = read_dropins(path, mode, replace)?;
+    merge_parsed_dropins(&mut file, &dropins, mode)?;
+    let digest = config_digest(&base_bytes, &dropins);
+    let mut loaded = validate_and_normalize(file, ConfigSource::Toml)?;
+    loaded.digest = digest;
+    Ok(loaded)
+}
+
+fn validate_replace_name(name: &str) -> Result<(), ConfigError> {
+    if name.is_empty()
+        || name.contains('/')
+        || name.contains('\\')
+        || name == "."
+        || name == ".."
+        || !name.ends_with(".toml")
+    {
+        return Err(ConfigError::Invalid(format!(
+            "--replace file must be a bare *.toml name, got {name:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn tag_source(routes: &mut [RouteDecl], aliases: &mut [AliasDecl], source: &str) {
+    for route in routes {
+        route.source_name = source.to_owned();
+    }
+    for alias in aliases {
+        alias.source_name = source.to_owned();
+    }
+}
+
+/// SHA-256 over the base file bytes and each drop-in's source name and bytes,
+/// in sorted name order. A comment-only change changes the digest.
+pub fn config_digest(base: &[u8], dropins: &[(String, Vec<u8>)]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"mjolnir-gateway-config-v1\n");
+    hasher.update(b"gateway.toml\n");
+    hasher.update((base.len() as u64).to_le_bytes());
+    hasher.update(base);
+    for (name, bytes) in dropins {
+        hasher.update(name.as_bytes());
+        hasher.update(b"\n");
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    hex::encode(hasher.finalize())
+}
+
+pub fn declared_fqdn(apex: &str, subdomain: &str) -> String {
+    if subdomain.is_empty() {
+        apex.to_owned()
+    } else {
+        format!("{subdomain}.{apex}")
+    }
+}
+
+fn read_dropins(
+    base: &Path,
+    mode: LoadMode,
+    replace: Option<&ReplaceFile>,
+) -> Result<Vec<(String, Vec<u8>)>, ConfigError> {
+    let dir = if mode == LoadMode::Server {
+        config_d_dir(base)
+    } else {
+        // Check and classify do not consult GATEWAY_CONFIG_D.
+        base.parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("gateway.d")
+    };
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("toml"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let file_name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("drop-in.toml")
+                .to_owned();
+            let source = format!("gateway.d/{file_name}");
+            if mode == LoadMode::Check {
+                if let Some(replace) = replace {
+                    if replace.file_name == file_name {
+                        files.push((source, replace.bytes.clone()));
+                        continue;
+                    }
+                }
+            }
+            match std::fs::read(&path) {
+                Ok(bytes) => files.push((source, bytes)),
+                Err(e) => match mode {
+                    LoadMode::Check => {
+                        return Err(ConfigError::Io(e));
+                    }
+                    LoadMode::Server | LoadMode::Classify => {
+                        warn!(
+                            event = "config.dropin_read_error",
+                            path = %path.display(),
+                            error = %e,
+                            "could not read gateway drop-in — skipping"
+                        );
+                    }
+                },
+            }
+        }
+    }
+    if mode == LoadMode::Check {
+        if let Some(replace) = replace {
+            let source = format!("gateway.d/{}", replace.file_name);
+            if !files.iter().any(|(name, _)| name == &source) {
+                files.push((source, replace.bytes.clone()));
+                files.sort_by(|a, b| a.0.cmp(&b.0));
+            }
+        }
+    }
+    Ok(files)
 }
 
 /// Resolve the drop-in directory: `GATEWAY_CONFIG_D` if set, else
@@ -671,83 +889,83 @@ fn config_d_dir(base: &Path) -> PathBuf {
         .join("gateway.d")
 }
 
-/// Merge `[[route]]`/`[[alias]]` entries from every `*.toml` in `dir` into
-/// `base`, in sorted filename order for determinism. A missing directory is a
-/// no-op. A drop-in that is not TOML, or whose schema error is an ordinary TCP
-/// route, is warned and skipped. A structurally recognizable `unix:` route, or
-/// any route that sets `require_tls`, with a schema error fails the whole load
-/// so reload cannot install an empty table. Non-route/alias content is warned
-/// and ignored; only routes and aliases merge.
-fn merge_dropins(base: &mut FileConfig, dir: &Path) -> Result<(), ConfigError> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return Ok(()), // missing directory = no-op
-    };
-    let mut files: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("toml"))
-        .collect();
-    files.sort();
-
-    for path in files {
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
+fn merge_parsed_dropins(
+    base: &mut FileConfig,
+    dropins: &[(String, Vec<u8>)],
+    mode: LoadMode,
+) -> Result<(), ConfigError> {
+    for (source, bytes) in dropins {
+        let text = match std::str::from_utf8(bytes) {
+            Ok(text) => text,
             Err(e) => {
-                warn!(
-                    event = "config.dropin_read_error",
-                    path = %path.display(),
-                    error = %e,
-                    "could not read gateway drop-in — skipping"
-                );
-                continue;
-            }
-        };
-        let parsed: toml::Value = match toml::from_str(&text) {
-            Ok(v) => v,
-            Err(e) => {
-                warn!(
-                    event = "config.dropin_parse_error",
-                    path = %path.display(),
-                    error = %e,
-                    "malformed gateway drop-in — skipping"
-                );
-                continue;
-            }
-        };
-        let dropin: FileConfig = match FileConfig::deserialize(parsed.clone()) {
-            Ok(f) => f,
-            Err(e) => {
-                if dropin_route_schema_is_unix_or_tls(&parsed) {
-                    return Err(ConfigError::Invalid(format!(
-                        "gateway drop-in {} declares a unix or require_tls route that failed schema checks: {e}",
-                        path.display()
+                if mode == LoadMode::Check {
+                    return Err(ConfigError::TomlParse(format!(
+                        "invalid UTF-8 in {source}: {e}"
                     )));
                 }
                 warn!(
                     event = "config.dropin_parse_error",
-                    path = %path.display(),
+                    path = %source,
                     error = %e,
                     "malformed gateway drop-in — skipping"
                 );
                 continue;
             }
         };
-        // Security boundary: drop-ins must NOT declare apexes, certs, or any
-        // server/ACME/TLS settings. Warn and ignore those; merge only routes/aliases.
+        let parsed: toml::Value = match toml::from_str(text) {
+            Ok(v) => v,
+            Err(e) => {
+                if mode == LoadMode::Check {
+                    return Err(ConfigError::TomlParse(format!(
+                        "gateway drop-in {source}: {e}"
+                    )));
+                }
+                warn!(
+                    event = "config.dropin_parse_error",
+                    path = %source,
+                    error = %e,
+                    "malformed gateway drop-in — skipping"
+                );
+                continue;
+            }
+        };
+        let mut dropin: FileConfig = match FileConfig::deserialize(parsed.clone()) {
+            Ok(f) => f,
+            Err(e) => {
+                if dropin_route_schema_is_unix_or_tls(&parsed) && mode != LoadMode::Classify {
+                    return Err(ConfigError::Invalid(format!(
+                        "gateway drop-in {source} declares a unix or require_tls route that failed schema checks: {e}"
+                    )));
+                }
+                if mode == LoadMode::Check {
+                    return Err(ConfigError::TomlParse(format!(
+                        "gateway drop-in {source}: {e}"
+                    )));
+                }
+                warn!(
+                    event = "config.dropin_parse_error",
+                    path = %source,
+                    error = %e,
+                    "malformed gateway drop-in — skipping"
+                );
+                continue;
+            }
+        };
         if dropin.declares_non_route_alias_content() {
             warn!(
                 event = "config.dropin_forbidden_section",
-                path = %path.display(),
+                path = %source,
                 "gateway drop-in declares apex/cert/server settings — ignoring those; only [[route]]/[[alias]] are merged"
             );
         }
+        tag_source(&mut dropin.routes, &mut dropin.aliases, source);
         let n_routes = dropin.routes.len();
         let n_aliases = dropin.aliases.len();
         base.routes.extend(dropin.routes);
         base.aliases.extend(dropin.aliases);
         info!(
             event = "config.dropin_merged",
-            path = %path.display(),
+            path = %source,
             routes = n_routes,
             aliases = n_aliases,
             "merged gateway drop-in"
@@ -868,12 +1086,18 @@ pub fn load_from_env() -> Result<LoadedConfig, ConfigError> {
         )));
     }
     let apexes = vec![Apex {
-        suffix: suffix_lower,
+        suffix: suffix_lower.clone(),
         fallthrough: Fallthrough::Iroh,
+        wildcard: true,
     }];
 
     let listen = parse_optional_socketaddr(&Some(listen))?;
     let listen_tls = parse_optional_socketaddr(&Some(tls_listen))?;
+    let names = if let Some(explicit) = &acme_domains_env {
+        explicit.iter().map(|s| s.to_ascii_lowercase()).collect()
+    } else {
+        vec![suffix_lower.clone(), format!("*.{suffix_lower}")]
+    };
 
     Ok(LoadedConfig {
         source: ConfigSource::Env,
@@ -903,6 +1127,9 @@ pub fn load_from_env() -> Result<LoadedConfig, ConfigError> {
         aliases: Vec::new(),
         extra_certs: Vec::new(),
         sites_resolver: None,
+        names,
+        hosts: Vec::new(),
+        digest: config_digest(b"mjolnir-gateway-env\n", &[]),
     })
 }
 
@@ -936,6 +1163,7 @@ fn validate_and_normalize(
             )));
         }
         let fallthrough = parse_fallthrough(d.fallthrough.as_deref())?;
+        let wildcard = d.wildcard.unwrap_or_else(|| fallthrough.default_wildcard());
 
         // Warn on duplicate apex; keep first.
         if apexes.iter().any(|a| a.suffix == lower) {
@@ -950,6 +1178,7 @@ fn validate_and_normalize(
         apexes.push(Apex {
             suffix: lower,
             fallthrough,
+            wildcard,
         });
     }
 
@@ -964,13 +1193,15 @@ fn validate_and_normalize(
     // declaration on that key is a conflict even when its address is invalid,
     // so the skip path cannot drop it.
     let mut routes: Vec<Route> = Vec::new();
-    let mut unix_keys: Vec<(String, String)> = Vec::new();
+    let mut hosts: Vec<CheckedHost> = Vec::new();
+    let mut unix_fqdns: Vec<String> = Vec::new();
     for r in &file.routes {
         if unix_backend_path(&r.backend).is_none() {
             continue;
         }
         let apex_lower = r.apex.to_ascii_lowercase();
         let sub_lower = r.subdomain.to_ascii_lowercase();
+        let fqdn = declared_fqdn(&apex_lower, &sub_lower);
         let where_ = format!("{apex_lower}/{sub_lower}");
         let path = unix_backend_path(&r.backend)
             .expect("prefix checked above")
@@ -990,15 +1221,16 @@ fn validate_and_normalize(
                 "unix route {where_} subdomain is not a valid ASCII hostname label"
             )));
         }
-        if unix_keys
-            .iter()
-            .any(|(apex, sub)| apex == &apex_lower && sub == &sub_lower)
-        {
-            return Err(ConfigError::Invalid(format!(
-                "duplicate unix route {where_}"
-            )));
+        if unix_fqdns.iter().any(|existing| existing == &fqdn) {
+            return Err(ConfigError::Invalid(format!("duplicate unix route {fqdn}")));
         }
-        unix_keys.push((apex_lower.clone(), sub_lower.clone()));
+        unix_fqdns.push(fqdn.clone());
+        hosts.push(CheckedHost {
+            fqdn,
+            kind: "route",
+            source: source_of(r),
+            backend: r.backend.clone(),
+        });
         routes.push(Route {
             apex: apex_lower,
             subdomain: sub_lower,
@@ -1013,13 +1245,11 @@ fn validate_and_normalize(
         }
         let apex_lower = r.apex.to_ascii_lowercase();
         let sub_lower = r.subdomain.to_ascii_lowercase();
+        let fqdn = declared_fqdn(&apex_lower, &sub_lower);
         let where_ = format!("{apex_lower}/{sub_lower}");
-        if unix_keys
-            .iter()
-            .any(|(apex, sub)| apex == &apex_lower && sub == &sub_lower)
-        {
+        if unix_fqdns.iter().any(|existing| existing == &fqdn) {
             return Err(ConfigError::Invalid(format!(
-                "route {where_} conflicts with a unix route"
+                "route {fqdn} conflicts with a unix route"
             )));
         }
 
@@ -1068,16 +1298,22 @@ fn validate_and_normalize(
         };
         if routes
             .iter()
-            .any(|existing| existing.apex == apex_lower && existing.subdomain == sub_lower)
+            .any(|existing| declared_fqdn(&existing.apex, &existing.subdomain) == fqdn)
         {
             warn!(
                 event = "config.duplicate_route",
                 apex = %apex_lower,
                 subdomain = %sub_lower,
-                "duplicate [[route]] (apex, subdomain) — keeping first declaration"
+                "duplicate [[route]] hostname — keeping first declaration"
             );
             continue;
         }
+        hosts.push(CheckedHost {
+            fqdn,
+            kind: "route",
+            source: source_of(r),
+            backend: r.backend.clone(),
+        });
         routes.push(Route {
             apex: apex_lower,
             subdomain: sub_lower,
@@ -1092,12 +1328,10 @@ fn validate_and_normalize(
     for a in &file.aliases {
         let apex_lower = a.apex.to_ascii_lowercase();
         let sub_lower = a.subdomain.to_ascii_lowercase();
-        if unix_keys
-            .iter()
-            .any(|(apex, sub)| apex == &apex_lower && sub == &sub_lower)
-        {
+        let fqdn = declared_fqdn(&apex_lower, &sub_lower);
+        if unix_fqdns.iter().any(|existing| existing == &fqdn) {
             return Err(ConfigError::Invalid(format!(
-                "unix route {apex_lower}/{sub_lower} conflicts with [[alias]] (no Iroh fallback)"
+                "unix route {fqdn} conflicts with [[alias]] (no Iroh fallback)"
             )));
         }
 
@@ -1110,7 +1344,8 @@ fn validate_and_normalize(
             );
             continue;
         }
-        if !is_ascii_label(&sub_lower) {
+        // An empty subdomain is the bare apex. Any other value is one or more labels.
+        if !sub_lower.is_empty() && !is_ascii_label(&sub_lower) {
             warn!(
                 event = "config.invalid_alias_subdomain",
                 apex = %apex_lower,
@@ -1134,9 +1369,15 @@ fn validate_and_normalize(
         // list, but its Iroh node is RETAINED on the shadowing route as a
         // fallback so the gateway can fail over to the overlay when the local
         // backend is unreachable (Phase 3).
+        hosts.push(CheckedHost {
+            fqdn: fqdn.clone(),
+            kind: "alias",
+            source: source_of_alias(a),
+            backend: a.node.clone(),
+        });
         if let Some(route) = routes
             .iter_mut()
-            .find(|r| r.apex == apex_lower && r.subdomain == sub_lower)
+            .find(|r| declared_fqdn(&r.apex, &r.subdomain) == fqdn)
         {
             route.fallback_node = Some(a.node.clone());
             route.fallback_port = a.port;
@@ -1144,13 +1385,13 @@ fn validate_and_normalize(
                 event = "config.alias_shadowed_by_route",
                 apex = %apex_lower,
                 subdomain = %sub_lower,
-                "[[alias]] shadowed by a [[route]] with the same (apex, subdomain) — retaining Iroh node as route fallback"
+                "[[alias]] shadowed by a [[route]] for the same hostname — retaining Iroh node as route fallback"
             );
             continue;
         }
         if aliases
             .iter()
-            .any(|existing| existing.apex == apex_lower && existing.subdomain == sub_lower)
+            .any(|existing| declared_fqdn(&existing.apex, &existing.subdomain) == fqdn)
         {
             warn!(
                 event = "config.duplicate_alias",
@@ -1228,6 +1469,14 @@ fn validate_and_normalize(
         Some(t) => (t.cert, t.key),
         None => (None, None),
     };
+
+    let explicit_names = file.acme.as_ref().and_then(|acme| acme.domains.clone());
+    let names = wanted_names(
+        &apexes,
+        &file.routes,
+        &file.aliases,
+        explicit_names.as_deref(),
+    );
 
     // ── ACME ──────────────────────────────────────────────────────────────────
     let acme = file.acme.unwrap_or_default();
@@ -1337,7 +1586,95 @@ fn validate_and_normalize(
         aliases,
         extra_certs,
         sites_resolver,
+        names,
+        hosts,
+        digest: String::new(),
     })
+}
+
+fn source_of(route: &RouteDecl) -> String {
+    if route.source_name.is_empty() {
+        "gateway.toml".to_owned()
+    } else {
+        route.source_name.clone()
+    }
+}
+
+fn source_of_alias(alias: &AliasDecl) -> String {
+    if alias.source_name.is_empty() {
+        "gateway.toml".to_owned()
+    } else {
+        alias.source_name.clone()
+    }
+}
+
+/// Names from the base file only. Drop-ins do not add one. `[[cert]]` does not
+/// remove one. `[acme].domains`, when set, replaces the computed list.
+fn wanted_names(
+    apexes: &[Apex],
+    routes: &[RouteDecl],
+    aliases: &[AliasDecl],
+    explicit: Option<&[String]>,
+) -> Vec<String> {
+    if let Some(explicit) = explicit {
+        let mut out = Vec::new();
+        for name in explicit {
+            let lower = name.to_ascii_lowercase();
+            if !out.iter().any(|existing: &String| existing == &lower) {
+                out.push(lower);
+            }
+        }
+        return out;
+    }
+    let mut out = Vec::new();
+    let mut push = |name: String| {
+        if !out.iter().any(|existing: &String| existing == &name) {
+            out.push(name);
+        }
+    };
+    for apex in apexes {
+        push(apex.suffix.clone());
+        if apex.wildcard {
+            push(format!("*.{}", apex.suffix));
+        }
+    }
+    for route in routes {
+        if source_of(route) != "gateway.toml" {
+            continue;
+        }
+        let apex = route.apex.to_ascii_lowercase();
+        let sub = route.subdomain.to_ascii_lowercase();
+        if !apexes.iter().any(|item| item.suffix == apex) {
+            continue;
+        }
+        if !sub.is_empty() && !is_ascii_label(&sub) {
+            continue;
+        }
+        if unix_backend_path(&route.backend).is_none()
+            && route.backend.parse::<SocketAddr>().is_err()
+        {
+            continue;
+        }
+        push(declared_fqdn(&apex, &sub));
+    }
+    for alias in aliases {
+        if source_of_alias(alias) != "gateway.toml" {
+            continue;
+        }
+        let apex = alias.apex.to_ascii_lowercase();
+        let sub = alias.subdomain.to_ascii_lowercase();
+        if !apexes.iter().any(|item| item.suffix == apex) {
+            continue;
+        }
+        if !sub.is_empty() && !is_ascii_label(&sub) {
+            continue;
+        }
+        if !is_valid_node_z32(&alias.node) {
+            continue;
+        }
+        push(declared_fqdn(&apex, &sub));
+    }
+    out
 }
 
 impl LoadedConfig {
@@ -1388,6 +1725,58 @@ impl LoadedConfig {
             }
         }
         out
+    }
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct CheckFile {
+    pub version: u32,
+    pub digest: String,
+    pub apexes: Vec<CheckApex>,
+    pub names: Vec<String>,
+    pub hosts: Vec<CheckHost>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct CheckApex {
+    pub suffix: String,
+    pub fallthrough: String,
+    pub wildcard: bool,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct CheckHost {
+    pub fqdn: String,
+    pub kind: &'static str,
+    pub source: String,
+    pub backend: String,
+}
+
+/// The JSON object `config check --json` prints on success.
+pub fn check_file(cfg: &LoadedConfig) -> CheckFile {
+    CheckFile {
+        version: 1,
+        digest: cfg.digest.clone(),
+        apexes: cfg
+            .apexes
+            .iter()
+            .map(|apex| CheckApex {
+                suffix: apex.suffix.clone(),
+                fallthrough: apex.fallthrough.as_str().to_owned(),
+                wildcard: apex.wildcard,
+            })
+            .collect(),
+        names: cfg.names.clone(),
+        hosts: cfg
+            .hosts
+            .iter()
+            .map(|host| CheckHost {
+                fqdn: host.fqdn.clone(),
+                kind: host.kind,
+                source: host.source.clone(),
+                backend: host.backend.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -1745,6 +2134,7 @@ mod tests {
         let apexes = vec![Apex {
             suffix: "vm.worldtree.network".into(),
             fallthrough: Fallthrough::Iroh,
+            wildcard: false,
         }];
         let sans = derive_san_list(&apexes, &[], &[], &[]);
         assert_eq!(sans, vec!["*.vm.worldtree.network", "vm.worldtree.network"]);
@@ -1755,6 +2145,7 @@ mod tests {
         let apexes = vec![Apex {
             suffix: "identikey.me".into(),
             fallthrough: Fallthrough::Parked,
+            wildcard: false,
         }];
         let sans = derive_san_list(&apexes, &[], &[], &[]);
         assert_eq!(sans, vec!["*.identikey.me", "identikey.me"]);
@@ -1765,6 +2156,7 @@ mod tests {
         let apexes = vec![Apex {
             suffix: "worldtree.network".into(),
             fallthrough: Fallthrough::None,
+            wildcard: false,
         }];
         let routes = vec![
             Route {
@@ -1796,10 +2188,12 @@ mod tests {
             Apex {
                 suffix: "vm.worldtree.network".into(),
                 fallthrough: Fallthrough::Iroh,
+                wildcard: false,
             },
             Apex {
                 suffix: "worldtree.network".into(),
                 fallthrough: Fallthrough::None,
+                wildcard: false,
             },
         ];
         let routes = vec![Route {
@@ -1943,6 +2337,7 @@ mod tests {
         let apexes = vec![Apex {
             suffix: "identikey.io".into(),
             fallthrough: Fallthrough::None,
+            wildcard: false,
         }];
         let aliases = vec![Alias {
             apex: "identikey.io".into(),
@@ -1963,10 +2358,12 @@ mod tests {
             Apex {
                 suffix: "identikey.io".into(),
                 fallthrough: Fallthrough::None,
+                wildcard: false,
             },
             Apex {
                 suffix: "vm.worldtree.network".into(),
                 fallthrough: Fallthrough::Iroh,
+                wildcard: false,
             },
         ];
         let routes = vec![Route {
@@ -2399,6 +2796,84 @@ mod tests {
             &[("README.md", "not toml"), ("10-x.toml", dropin)],
         );
         assert!(cfg.routes.iter().any(|r| r.subdomain == "yes"));
+    }
+
+    #[test]
+    fn comment_only_change_changes_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("gateway.toml");
+        std::fs::write(
+            &base,
+            "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n",
+        )
+        .unwrap();
+        let drop = dir.path().join("gateway.d");
+        std::fs::create_dir(&drop).unwrap();
+        let apps = drop.join("apps.toml");
+        std::fs::write(&apps, "[[route]]\napex = \"example.com\"\nsubdomain = \"app\"\nbackend = \"10.0.0.1:3000\"\n# pub 1\n").unwrap();
+        let first = load_with(&base, LoadMode::Check, None).unwrap();
+        std::fs::write(&apps, "[[route]]\napex = \"example.com\"\nsubdomain = \"app\"\nbackend = \"10.0.0.1:3000\"\n# pub 2\n").unwrap();
+        let second = load_with(&base, LoadMode::Check, None).unwrap();
+        assert_ne!(first.digest, second.digest);
+        assert_eq!(first.digest.len(), 64);
+        let json = serde_json::to_value(check_file(&second)).unwrap();
+        assert_eq!(json["version"], 1);
+        assert_eq!(json["apexes"][0]["suffix"], "example.com");
+        assert_eq!(json["apexes"][0]["fallthrough"], "none");
+        assert_eq!(json["apexes"][0]["wildcard"], false);
+        assert_eq!(json["hosts"][0]["fqdn"], "app.example.com");
+        assert_eq!(json["hosts"][0]["kind"], "route");
+        assert_eq!(json["hosts"][0]["source"], "gateway.d/apps.toml");
+        assert_eq!(json["hosts"][0]["backend"], "10.0.0.1:3000");
+        assert!(json["names"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n == "example.com"));
+    }
+
+    #[test]
+    fn replace_for_a_file_that_does_not_exist_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("gateway.toml");
+        std::fs::write(
+            &base,
+            "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n",
+        )
+        .unwrap();
+        let candidate = dir.path().join("candidate.toml");
+        std::fs::write(
+            &candidate,
+            "[[route]]\napex = \"example.com\"\nsubdomain = \"app\"\nbackend = \"10.0.0.1:3000\"\n",
+        )
+        .unwrap();
+        let bytes = std::fs::read(&candidate).unwrap();
+        let cfg = load_with(
+            &base,
+            LoadMode::Check,
+            Some(&ReplaceFile {
+                file_name: "apps.toml".into(),
+                bytes,
+            }),
+        )
+        .unwrap();
+        assert_eq!(cfg.hosts[0].source, "gateway.d/apps.toml");
+        assert_eq!(cfg.hosts[0].backend, "10.0.0.1:3000");
+        assert!(cfg.names.iter().any(|n| n == "example.com"));
+        assert!(
+            !cfg.names.iter().any(|n| n == "app.example.com"),
+            "a drop-in route is not a wanted name"
+        );
+    }
+
+    #[test]
+    fn classify_missing_base_is_not_a_check_success() {
+        let missing = std::path::Path::new("/tmp/mjolnir-gateway-no-such-config.toml");
+        assert!(matches!(
+            load_with(missing, LoadMode::Classify, None),
+            Err(ConfigError::Missing)
+        ));
+        assert!(load_with(missing, LoadMode::Check, None).is_err());
     }
 
     #[test]

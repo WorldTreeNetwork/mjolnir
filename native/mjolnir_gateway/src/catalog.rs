@@ -1,0 +1,438 @@
+//! Certificate selection for TLS and QUIC. One catalog is updated in place
+//! and shared by both listeners.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use arc_swap::ArcSwap;
+use rustls::server::{ClientHello, ResolvesServerCert};
+use rustls::sign::CertifiedKey;
+use rustls::ServerConfig;
+
+use crate::config::{cert_host_covers, CertEntry};
+use crate::tls::{build_certified_key, should_refuse_handshake, CertMetadata, TlsError};
+
+#[derive(Clone)]
+pub struct Material {
+    pub key: Arc<CertifiedKey>,
+    pub sans: Vec<String>,
+    pub not_before: SystemTime,
+    pub not_after: SystemTime,
+}
+
+#[derive(Clone, Default)]
+pub struct Catalog {
+    /// Exact `[[cert]]` entries, including a last-good copy when the files
+    /// cannot be re-read.
+    pub exact: HashMap<String, Material>,
+    /// Stored per-name bundles, keyed by the single name (`*.apex` included).
+    pub stored: HashMap<String, Material>,
+    pub combined: Option<Material>,
+    /// Static `[tls]` certificate. Used only as the default when nothing in
+    /// domain order is usable, which is today's ACME-off behaviour.
+    pub static_cert: Option<Material>,
+    /// Apex suffixes in declaration order.
+    pub apexes: Vec<String>,
+    pub fail_within: Duration,
+}
+
+pub struct CatalogResolver {
+    catalog: Arc<ArcSwap<Catalog>>,
+}
+
+impl CatalogResolver {
+    pub fn new(catalog: Arc<ArcSwap<Catalog>>) -> Self {
+        Self { catalog }
+    }
+
+    pub fn handle(&self) -> Arc<ArcSwap<Catalog>> {
+        Arc::clone(&self.catalog)
+    }
+
+    pub fn certificate_for(&self, sni: Option<&str>, now: SystemTime) -> Option<Arc<CertifiedKey>> {
+        select(&self.catalog.load(), sni, now).map(|m| Arc::clone(&m.key))
+    }
+}
+
+impl ResolvesServerCert for CatalogResolver {
+    fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        self.certificate_for(client_hello.server_name(), SystemTime::now())
+    }
+}
+
+impl std::fmt::Debug for CatalogResolver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CatalogResolver").finish_non_exhaustive()
+    }
+}
+
+/// TLS `ServerConfig` whose resolver is shared by cloning. QUIC takes a clone
+/// of the same config the TCP acceptor holds.
+pub fn server_config(resolver: Arc<CatalogResolver>, session_cache: usize) -> Arc<ServerConfig> {
+    let mut config = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_cert_resolver(resolver);
+    config.session_storage = rustls::server::ServerSessionMemoryCache::new(session_cache);
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config.max_early_data_size = 0;
+    Arc::new(config)
+}
+
+pub fn select<'a>(
+    catalog: &'a Catalog,
+    sni: Option<&str>,
+    now: SystemTime,
+) -> Option<&'a Material> {
+    if let Some(name) = sni.map(|s| s.trim().trim_end_matches('.').to_ascii_lowercase()) {
+        if !name.is_empty() {
+            if let Some(found) = exact_then_stored(catalog, &name, now) {
+                return Some(found);
+            }
+        }
+    }
+    default_cert(catalog, now)
+}
+
+fn exact_then_stored<'a>(
+    catalog: &'a Catalog,
+    name: &str,
+    now: SystemTime,
+) -> Option<&'a Material> {
+    if let Some(cert) = catalog.exact.get(name) {
+        if usable(cert, name, catalog.fail_within, now) {
+            return Some(cert);
+        }
+    }
+    if let Some(cert) = catalog.stored.get(name) {
+        if usable(cert, name, catalog.fail_within, now) {
+            return Some(cert);
+        }
+    }
+    if let Some(parent) = one_label_parent(name) {
+        let wild = format!("*.{parent}");
+        if let Some(cert) = catalog.stored.get(&wild) {
+            if usable(cert, name, catalog.fail_within, now) {
+                return Some(cert);
+            }
+        }
+    }
+    if let Some(cert) = catalog.combined.as_ref() {
+        if usable(cert, name, catalog.fail_within, now) {
+            return Some(cert);
+        }
+    }
+    None
+}
+
+fn default_cert(catalog: &Catalog, now: SystemTime) -> Option<&Material> {
+    for apex in &catalog.apexes {
+        if let Some(found) = exact_then_stored(catalog, apex, now) {
+            return Some(found);
+        }
+    }
+    catalog.static_cert.as_ref().filter(|cert| {
+        now >= cert.not_before && !should_refuse_handshake(cert.not_after, catalog.fail_within, now)
+    })
+}
+
+fn usable(cert: &Material, name: &str, fail_within: Duration, now: SystemTime) -> bool {
+    if now < cert.not_before {
+        return false;
+    }
+    if should_refuse_handshake(cert.not_after, fail_within, now) {
+        return false;
+    }
+    cert.sans.iter().any(|san| cert_host_covers(san, name))
+}
+
+fn one_label_parent(name: &str) -> Option<&str> {
+    let (label, rest) = name.split_once('.')?;
+    if label.is_empty() || rest.is_empty() || label.contains('*') || !rest.contains('.') {
+        return None;
+    }
+    Some(rest)
+}
+
+pub fn material_from_pem(chain_and_or_separate: &[u8], key_pem: Option<&[u8]>) -> Option<Material> {
+    let (chain, key) = split_pem(chain_and_or_separate, key_pem)?;
+    if !key_matches(&chain, &key) {
+        return None;
+    }
+    let (certified, not_after) = build_certified_key(&chain, &key).ok()?;
+    let meta = metadata_of(&chain).ok()?;
+    let sans = dns_sans(&chain).ok()?;
+    if sans.is_empty() {
+        return None;
+    }
+    Some(Material {
+        key: certified,
+        sans,
+        not_before: meta.not_before,
+        not_after,
+    })
+}
+
+pub fn not_after_of_pem(pem: &[u8]) -> Option<SystemTime> {
+    material_from_pem(pem, None).map(|m| m.not_after)
+}
+
+fn split_pem(bytes: &[u8], key_pem: Option<&[u8]>) -> Option<(Vec<u8>, Vec<u8>)> {
+    if let Some(key) = key_pem {
+        return Some((bytes.to_vec(), key.to_vec()));
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let key_start = text.find("-----BEGIN ")?;
+    let cert_start = text.find("-----BEGIN CERTIFICATE-----")?;
+    if key_start < cert_start {
+        Some((
+            text.as_bytes()[cert_start..].to_vec(),
+            text.as_bytes()[..cert_start].to_vec(),
+        ))
+    } else {
+        let key_at = text[cert_start + 1..]
+            .find("-----BEGIN ")
+            .map(|i| cert_start + 1 + i)?;
+        Some((
+            text.as_bytes()[..key_at].to_vec(),
+            text.as_bytes()[key_at..].to_vec(),
+        ))
+    }
+}
+
+fn key_matches(chain_pem: &[u8], key_pem: &[u8]) -> bool {
+    (|| -> Option<bool> {
+        let certs = crate::tls::parse_cert_chain(chain_pem).ok()?;
+        let (_, cert) = x509_parser::parse_x509_certificate(certs[0].as_ref()).ok()?;
+        let raw = cert.public_key().raw;
+        let key_text = std::str::from_utf8(key_pem).ok()?;
+        let pair = rcgen::KeyPair::from_pem(key_text).ok()?;
+        let spki = pair.public_key_der();
+        Some(spki.windows(raw.len()).any(|window| window == raw))
+    })()
+    .unwrap_or(false)
+}
+
+fn metadata_of(chain_pem: &[u8]) -> Result<CertMetadata, TlsError> {
+    let certs = crate::tls::parse_cert_chain(chain_pem)?;
+    crate::tls::extract_cert_metadata(certs[0].as_ref())
+}
+
+fn dns_sans(chain_pem: &[u8]) -> Result<Vec<String>, TlsError> {
+    use x509_parser::prelude::*;
+    let certs = crate::tls::parse_cert_chain(chain_pem)?;
+    let (_, cert) = X509Certificate::from_der(certs[0].as_ref())
+        .map_err(|e| TlsError::CertParse(e.to_string()))?;
+    let mut sans = Vec::new();
+    if let Ok(Some(san)) = cert.subject_alternative_name() {
+        for name in &san.value.general_names {
+            if let GeneralName::DNSName(dns) = name {
+                sans.push(dns.to_ascii_lowercase());
+            }
+        }
+    }
+    Ok(sans)
+}
+
+/// Rebuild the catalog. A `[[cert]]` whose files are unreadable or whose key
+/// does not match keeps the previous entry.
+pub fn rebuild(
+    previous: &Catalog,
+    extras: &[CertEntry],
+    stored_pem: &[(String, Vec<u8>)],
+    combined: Option<Material>,
+    static_cert: Option<Material>,
+    apexes: Vec<String>,
+    fail_within: Duration,
+) -> Catalog {
+    let mut exact = HashMap::new();
+    for entry in extras {
+        match load_extra(entry) {
+            Some(material) => {
+                exact.insert(entry.host.clone(), material);
+            }
+            None => {
+                if let Some(prev) = previous.exact.get(&entry.host) {
+                    exact.insert(entry.host.clone(), prev.clone());
+                }
+            }
+        }
+    }
+    let mut stored = HashMap::new();
+    for (name, pem) in stored_pem {
+        if let Some(material) = material_from_pem(pem, None) {
+            if material.sans.iter().any(|san| san == name) {
+                stored.insert(name.clone(), material);
+            }
+        }
+    }
+    Catalog {
+        exact,
+        stored,
+        combined,
+        static_cert,
+        apexes,
+        fail_within,
+    }
+}
+
+fn load_extra(entry: &CertEntry) -> Option<Material> {
+    let chain = std::fs::read(&entry.cert_path).ok()?;
+    let key = std::fs::read(&entry.key_path).ok()?;
+    material_from_pem(&chain, Some(&key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcgen::{CertificateParams, KeyPair};
+
+    fn install() {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+
+    fn issued(
+        names: &[&str],
+        not_before: (i32, u8, u8),
+        not_after: (i32, u8, u8),
+    ) -> (String, Material) {
+        install();
+        let mut params =
+            CertificateParams::new(names.iter().map(|s| (*s).to_string()).collect::<Vec<_>>())
+                .unwrap();
+        params.not_before = rcgen::date_time_ymd(not_before.0, not_before.1, not_before.2);
+        params.not_after = rcgen::date_time_ymd(not_after.0, not_after.1, not_after.2);
+        let key = KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        let pem = format!("{}{}", key.serialize_pem(), cert.pem());
+        let material = material_from_pem(pem.as_bytes(), None).expect("material");
+        (pem, material)
+    }
+
+    /// 2024-06-01T00:00:00Z. Cert fixtures use 2020 (already valid) and 2035.
+    fn now() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_717_200_000)
+    }
+
+    const EARLY: (i32, u8, u8) = (2020, 1, 1);
+    const LATE: (i32, u8, u8) = (2035, 1, 1);
+    const EXPIRED: (i32, u8, u8) = (2021, 1, 1);
+    const FUTURE: (i32, u8, u8) = (2030, 1, 1);
+
+    #[test]
+    fn upgrade_serves_the_combined_certificate_until_a_stored_name_exists() {
+        let now = now();
+        let (_pem, combined) = issued(&["a.example.com", "b.example.com"], EARLY, LATE);
+        let mut catalog = Catalog {
+            combined: Some(combined),
+            apexes: vec!["example.com".into()],
+            fail_within: Duration::from_secs(3600),
+            ..Catalog::default()
+        };
+        let served = select(&catalog, Some("a.example.com"), now).unwrap();
+        assert!(served.sans.iter().any(|s| s == "a.example.com"));
+        let (_pem, exact) = issued(&["a.example.com"], EARLY, LATE);
+        catalog.stored.insert("a.example.com".into(), exact);
+        let served = select(&catalog, Some("a.example.com"), now).unwrap();
+        assert_eq!(served.sans, vec!["a.example.com".to_string()]);
+        let other = select(&catalog, Some("b.example.com"), now).unwrap();
+        assert!(other.sans.iter().any(|s| s == "b.example.com"));
+    }
+
+    #[test]
+    fn unusable_exact_cert_falls_through_to_the_stored_wildcard() {
+        let now = now();
+        let (_pem, expired) = issued(&["a.example.com"], EARLY, EXPIRED);
+        let (_pem, wild) = issued(&["*.example.com"], EARLY, LATE);
+        let mut exact = HashMap::new();
+        exact.insert("a.example.com".into(), expired);
+        let mut stored = HashMap::new();
+        stored.insert("*.example.com".into(), wild);
+        let catalog = Catalog {
+            exact,
+            stored,
+            fail_within: Duration::from_secs(3600),
+            apexes: vec!["example.com".into()],
+            ..Catalog::default()
+        };
+        let served = select(&catalog, Some("a.example.com"), now).unwrap();
+        assert!(served.sans.iter().any(|s| s == "*.example.com"));
+    }
+
+    #[test]
+    fn not_yet_valid_and_mismatched_key_are_not_usable() {
+        let now = now();
+        let (_pem, future) = issued(&["a.example.com"], FUTURE, LATE);
+        let catalog = Catalog {
+            stored: HashMap::from([("a.example.com".into(), future)]),
+            fail_within: Duration::from_secs(60),
+            ..Catalog::default()
+        };
+        assert!(select(&catalog, Some("a.example.com"), now).is_none());
+
+        install();
+        let mut params = CertificateParams::new(vec!["a.example.com".into()]).unwrap();
+        params.not_before = rcgen::date_time_ymd(EARLY.0, EARLY.1, EARLY.2);
+        params.not_after = rcgen::date_time_ymd(LATE.0, LATE.1, LATE.2);
+        let key_a = KeyPair::generate().unwrap();
+        let key_b = KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key_a).unwrap();
+        let pem = format!("{}{}", key_b.serialize_pem(), cert.pem());
+        assert!(material_from_pem(pem.as_bytes(), None).is_none());
+    }
+
+    #[test]
+    fn cold_catalog_then_first_issuance_is_visible_to_both_clones() {
+        install();
+        let shared = Arc::new(ArcSwap::from_pointee(Catalog::default()));
+        let resolver = Arc::new(CatalogResolver::new(Arc::clone(&shared)));
+        let tcp = server_config(Arc::clone(&resolver), 16);
+        let quic = tcp.clone();
+        assert!(Arc::ptr_eq(&tcp.cert_resolver, &quic.cert_resolver));
+        let now = now();
+        assert!(resolver
+            .certificate_for(Some("a.example.com"), now)
+            .is_none());
+        let (_pem, material) = issued(&["a.example.com"], EARLY, LATE);
+        let mut stored = HashMap::new();
+        stored.insert("a.example.com".into(), material);
+        shared.store(Arc::new(Catalog {
+            stored,
+            fail_within: Duration::from_secs(60),
+            ..Catalog::default()
+        }));
+        assert!(resolver
+            .certificate_for(Some("a.example.com"), now)
+            .is_some());
+        assert!(resolver
+            .certificate_for(Some("a.example.com"), now)
+            .is_some());
+    }
+
+    #[test]
+    fn reload_keeps_the_last_good_exact_cert_when_the_file_is_unreadable() {
+        let now = now();
+        let (pem, material) = issued(&["a.example.com"], EARLY, LATE);
+        let _ = pem;
+        let previous = Catalog {
+            exact: HashMap::from([("a.example.com".into(), material)]),
+            ..Catalog::default()
+        };
+        let entry = CertEntry {
+            host: "a.example.com".into(),
+            cert_path: "/no/such/cert.pem".into(),
+            key_path: "/no/such/key.pem".into(),
+        };
+        let rebuilt = rebuild(
+            &previous,
+            &[entry],
+            &[],
+            None,
+            None,
+            vec![],
+            Duration::from_secs(60),
+        );
+        assert!(select(&rebuilt, Some("a.example.com"), now).is_some());
+    }
+}
