@@ -52,6 +52,10 @@ if [[ "${1:-}" != "--install-only" ]]; then
     "$CARGO" build -p mjolnir-blob-door --release --locked
 fi
 install -d "$BIN_DIR"
+# Kept so restart-blob-door.sh can put it back if the new one is not healthy.
+if [[ -s "$BIN_DST" ]]; then
+    install -m 0755 "$BIN_DST" "$BIN_DST.previous"
+fi
 install -m 0755 "$NATIVE/target/release/mjolnir-blob-door" "$BIN_DST"
 install -m 0755 "$NATIVE/target/release/mjolnir-b3" "$B3_DST"
 if [[ ! -s "$BIN_DST" || ! -s "$B3_DST" ]]; then
@@ -254,10 +258,7 @@ fi
 systemctl daemon-reload
 systemctl enable mjolnir-blob-door
 # enable --now will not pick up a replaced binary if the unit is already active
-systemctl restart mjolnir-blob-door
-sleep 1
-curl -fsS "http://${HOST_IP}:7222/health"
-echo
+bash "$HERE/restart-blob-door.sh" "$BIN_DST" "http://${HOST_IP}:7222/health"
 ss -lntp | grep 7222 || true
 remove_legacy_cache
 echo "=== blob door installed ==="

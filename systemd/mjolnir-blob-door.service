@@ -22,6 +22,8 @@ PrivateTmp=yes
 # BLOB_DOOR_CACHE_DIR is selected.
 ReadWritePaths=/var/lib/mjolnir/blobs
 Restart=on-failure
+# The door drains open transfers for up to 15 s (BLOB_DOOR_DRAIN_SECS).
+TimeoutStopSec=30
 
 [Install]
 WantedBy=multi-user.target

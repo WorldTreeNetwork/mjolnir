@@ -1,7 +1,8 @@
-use std::future::IntoFuture;
+use std::future::{Future, IntoFuture};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::serve::Listener;
 use futures_util::FutureExt;
@@ -12,6 +13,7 @@ use mjolnir_blob_door::{
     DEFAULT_CACHE_BYTES, DEFAULT_CACHE_DIR, DEFAULT_MAX_BYTES,
 };
 use tokio::net::TcpListener;
+use tokio::signal::unix::{signal, SignalKind};
 
 use mjolnir_blob_door::gateway_listener::{self, GatewayListener};
 
@@ -116,19 +118,49 @@ async fn serve<S: mjolnir_blob_door::CanonicalStore + 'static>(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = TcpListener::bind(bind).await?;
     tracing::info!(%bind, "blob door listening");
-    let shutdown = shutdown().shared();
+    let drain = drain_limit()?;
+    let shutdown = shutdown()?.shared();
     let overlay = axum::serve(listener, router(state)).with_graceful_shutdown(shutdown.clone());
-    if let Some((listener, app)) = gateway {
-        tracing::info!(bind = %listener.local_addr()?, "blob read gateway listening");
-        let gateway = axum::serve(listener, app).with_graceful_shutdown(shutdown);
-        tokio::try_join!(overlay.into_future(), gateway.into_future())?;
-    } else {
-        overlay.await?;
+    let deadline = shutdown.clone();
+    let serving = async move {
+        if let Some((listener, app)) = gateway {
+            tracing::info!(bind = %listener.local_addr()?, "blob read gateway listening");
+            let gateway = axum::serve(listener, app).with_graceful_shutdown(shutdown);
+            tokio::try_join!(overlay.into_future(), gateway.into_future())?;
+        } else {
+            overlay.await?;
+        }
+        Ok(())
+    };
+    // A slow client must not hold the restart open. New connections are
+    // already refused while the accepted ones finish.
+    tokio::select! {
+        result = serving => result,
+        _ = async { deadline.await; tokio::time::sleep(drain).await } => {
+            tracing::warn!(seconds = drain.as_secs(), "drain limit reached, closing open transfers");
+            Ok(())
+        }
     }
-    Ok(())
 }
 
-async fn shutdown() {
-    let _ = tokio::signal::ctrl_c().await;
-    tracing::info!("shutdown");
+/// Keep below TimeoutStopSec in mjolnir-blob-door.service.
+fn drain_limit() -> Result<Duration, Box<dyn std::error::Error + Send + Sync>> {
+    match std::env::var("BLOB_DOOR_DRAIN_SECS") {
+        Ok(v) => Ok(Duration::from_secs(v.parse().map_err(|_| {
+            format!("BLOB_DOOR_DRAIN_SECS is not a number: {v}")
+        })?)),
+        Err(_) => Ok(Duration::from_secs(15)),
+    }
+}
+
+/// systemd stops the service with SIGTERM. Ctrl-C covers a terminal.
+fn shutdown() -> std::io::Result<impl Future<Output = ()>> {
+    let mut term = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+        tracing::info!("shutdown, finishing open transfers");
+    })
 }
