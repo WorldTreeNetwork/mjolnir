@@ -94,7 +94,7 @@ A `[[route]]` or `[[alias]]` SHALL be matched by its full hostname before apex f
 - AND after the config is repaired the routes are rendered without another VM event
 
 ### Requirement: An app binding cannot break routing
-Binding an app domain, by setting it or by deploying, SHALL refuse a name that is not canonical DNS with `400 invalid_fqdn` and a host with a `[[route]]` outside the generated file with `409 host_reserved`. A deploy SHALL apply these checks, including to an inherited domain, before it replaces a running VM, and SHALL stop the previous VM only after the gateway has applied a configuration in which the domain points to the new VM and no host points to the previous one. When that is not confirmed the previous VM SHALL keep running, and a deploy whose request is still open SHALL name it. The previous VM is the one displaced by the registry write. After waiting for confirmation, a deploy SHALL NOT stop a VM that any app entry uses, or that any app entry has named since the deploy displaced it. Stored values that break either rule SHALL lose only their own route.
+Binding an app domain, by setting it or by deploying, SHALL refuse a name that is not canonical DNS with `400 invalid_fqdn` and a host with a `[[route]]` outside the generated file with `409 host_reserved`. A deploy SHALL apply these checks, including to an inherited domain, before it replaces a running VM, and SHALL stop the previous VM only after the gateway has applied a configuration in which the domain points to the new VM and no host points to the previous one. When that is not confirmed the previous VM SHALL keep running, and a deploy whose request is still open SHALL name it. The previous VM is the one displaced by the registry write. After waiting for confirmation, a deploy SHALL NOT stop a VM that any other app entry or configured extra domain named at any moment from the replacement on, even if that reference was not being served or has since gone. Stored values that break either rule SHALL lose only their own route.
 
 #### Scenario: Protected host
 - GIVEN `call.example.com` has a unix route in a drop-in
@@ -129,6 +129,11 @@ Binding an app domain, by setting it or by deploying, SHALL refuse a name that i
 #### Scenario: Another app starts using the previous VM
 - GIVEN a deploy that replaced VM A with VM B in one app, while a second app without a domain also names A
 - WHEN the second app is given a domain and is then moved to another VM, before the deploy decides
+- THEN A keeps running
+
+#### Scenario: Hidden reference to the previous VM
+- GIVEN a deploy that replaced VM A with VM B in one app, while an extra domain also leads to A but another app's custom domain wins that hostname
+- WHEN that custom domain is cleared before the deploy decides
 - THEN A keeps running
 
 #### Scenario: Overlapping deploys
