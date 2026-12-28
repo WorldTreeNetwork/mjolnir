@@ -1,0 +1,88 @@
+# Design
+
+Revision 5. Revision 4 closed the findings of review 3; this one closes the cutover finding of review 4. Revision 2 put several names in one certificate and gave the controller its own config parser. Most findings in both reviews came from those two choices, so both are gone: **one certificate per name**, and **the gateway is the only judge of its config**.
+
+## D1. Wanted names
+Computed once from the **base** file, before drop-ins merge. For each `[[domain]]`: `<suffix>`, and `*.<suffix>` when `wildcard` is on. For each valid base `[[route]]` and `[[alias]]`: its FQDN (an empty subdomain is the apex), including an alias that a generated route shadows.
+
+- Each name is its own certificate with that single SAN. There are no name sets, so nothing expands, shrinks or needs a partial renewal.
+- An exact name is always ordered, even when a wildcard covers it. Production has five such names under `vm.worldtree.network`. No name's renewal depends on another's.
+- `wildcard` defaults to today's behaviour: true for `iroh`, `parked`, `sites`; false for `none`. It does not affect routing.
+- `[[cert]]` hosts do not remove a name. Drop-ins do not add one; app hosts keep their HTTP-01 `[[cert]]` path.
+- `[acme].domains`, when present, replaces the computed list, one certificate per entry. The binary and the production config can then change separately.
+
+## D2. Zone check
+Before an order, find the zone for the name's `_acme-challenge` FQDN. If the token cannot see one, skip the name without contacting the CA and log on change of state. Checked again on each reload and 12-hour tick, so widening the token takes effect at the next reload.
+
+## D3. Issuance
+One background task takes due names in sequence, soonest expiry first. Every network await is bounded and one attempt is limited to 5 minutes including TXT cleanup, which runs on every returned error and deletes only records this attempt created. A name and its wildcard share one TXT owner, so allow for the 60-second TTL of an earlier answer before signalling readiness. The token file is re-read on reload. Reloads during a pass coalesce into one following pass with the newest config.
+
+Before creating an order, durably write the name's `attempt.json` with the next permitted time: 1 hour, doubling to 24, or the CA's Retry-After if longer. Remove it only after the certificate is stored. Any incomplete attempt waits, restarts included. If it cannot be written, do not order. A stored certificate that is fresh is never reordered.
+
+## D4. Storage and upgrade
+`acme/account.json` stays. Each name stores one file, `acme/names/<name>/bundle.pem` (`*.` becomes `_wildcard.`), holding key and chain, mode 0600: unique temporary file, validate, sync, rename, sync directory. A name's certificate can only be replaced by a newer valid one for the same name, so there is no publish rule. SANs and dates are read from the leaf; there is no metadata file. An unreadable bundle is a missing bundle.
+
+The combined `acme/fullchain.pem` pair is read-only input and serves the names it covers until each has its own. The new binary never writes or deletes any file the old binary reads.
+
+## D5. SNI selection
+A candidate is usable when its key matches, its SANs cover the requested name, `not_before` has passed and it is outside `tls_expiry_fail_secs`. Order: 1. exact `[[cert]]`; 2. exact stored name; 3. one-label stored wildcard; 4. the combined certificate; 5. the default.
+
+The default is the first usable certificate in `[[domain]]` order and serves absent SNI and any name nothing covers, as now. That client fails hostname verification either way, so a separate refusal adds nothing.
+
+On reload, a still-declared `[[cert]]` whose files are unreadable or mismatched keeps its last good entry in memory. One resolver, initially empty and updated in place, serves TLS and QUIC.
+
+## D6. Startup, reload, routing
+- Register the SIGHUP stream first in `main`. Set `RestartForceExitStatus=SIGHUP` in the unit for the instant between exec and registration.
+- Load the store, bind, serve, then issue. Missing certificates or token do not stop the gateway. A malformed config still exits.
+- In TOML mode a reload that finds the file missing is an error and keeps the running config.
+- **Explicit entries match by full hostname first.** Routes and aliases are indexed by FQDN. Classification looks up the host as a local route, then as an alias, and only then finds the longest apex for `fallthrough`. A nested apex therefore cannot strand a route or alias, and an alias at a bare apex still resolves. Declarations are validated as written; unix conflicts, duplicates and alias fallback attachment compare FQDNs.
+
+## D7. `mjolnir-gateway config check`
+`config check --json [--config PATH] [--replace FILE=CANDIDATE]` runs the real loader offline: no network, no writes, no environment fallback, logs on stderr. It exits non-zero on anything the gateway would refuse to load, and also when a drop-in cannot be read or parsed. Output: `apexes`, wanted `names`, `hosts` (FQDN, source file, kind, backend) and `digest`, a SHA-256 over the base file and each drop-in's name and bytes as loaded. `--replace` substitutes a candidate at that drop-in's sorted position, also when the destination does not exist yet.
+
+After the server loads a config at startup or reload and swaps the route table, it atomically writes that digest to `applied-config` in its state directory. A rejected reload does not change it. This is the evidence that a route is live.
+
+`config classify HOST` returns `local`, `iroh`, `parked` or `reject` from the same loader, with the tolerance `site-certs` requires: a missing base file is `reject`, an unparseable drop-in is skipped, any other base failure exits non-zero. It replaces the parser in `Gateway.Classify`, which keeps its API and errors.
+
+## D8. Controller
+`Mjolnir.Gateway.Config.check/1` runs D7 through an injectable seam. When `:gateway_routes_enabled` is false (dev, tests) it is not run and the configured apex list is used. Otherwise any failure, including a missing file or an older binary, is `{:error, :gateway_config_unreadable}`. It replaces `:gateway_apexes` reads in `Gateway.Routes`, `API.Domains` and `Gateway.Certs`.
+
+- **Render:** get apexes, build routes, write a candidate, run `check --replace`, rename, reload, and wait up to 10 seconds for confirmation. A route is confirmed when `applied-config` equals the digest of a fresh `config check` whose `hosts` contain that hostname with the intended backend. An unrelated drop-in edit in between therefore changes the digest without causing a false failure. An error before the rename leaves `apps.toml` alone. Any error, including a reload that was not applied, retries every 30 seconds until one is applied. Renders are serialized in the reconciler, which also offers a synchronous `publish/0`.
+- **Host rules:** a domain must be a canonical lowercase DNS name (400 `invalid_fqdn`) and must not be a `[[route]]` host in any file other than the generated one (409 `host_reserved`). Aliases do not reserve, because generated routes shadow them on purpose. An app may set its own domain again. `build_routes` applies the same rules to stored values, dropping and logging only that route.
+- **Deploy:** when the app has an effective custom domain, given or inherited, run the check and the host rules before the response is committed; return the same 400, 409 or 503. Then, on both runtime paths, register the new VM, call `publish/0`, and stop the old VM only once the new backend is confirmed. **Neither VM is stopped while the applied route is unknown.** If confirmation fails, report the failed cutover in the deploy's final result, restore the previous registry entry, and leave both VMs running. The reconciler keeps publishing; when the old backend is confirmed it stops the new VM. This pending cutover is stored with the registry entry so a controller restart resumes it, and carries the deploy's identity so a later deploy of the same app replaces it instead of being overwritten by it. `publish/0` is called outside the base-file lock and outside registry callbacks. Apps with no domain are unaffected.
+- Listings still return 200, with apex status `null` when the check fails.
+- `MJOLNIR_GATEWAY_APEXES` no longer applies in production; log once if it names an undeclared apex. The 400 text says to add a `[[domain]]` and reload.
+- Every read-modify-write of the base `gateway.toml` (`Certs.ensure`, `Certs.remove`, renewal, which runs in the controller through rpc) takes one node-wide lock and uses a unique temporary file. `Gateway.Certs.remove_acme_pin/1` drops `[acme].domains`, and sets `wildcard = false` on the suffixes it is given, in one edit under the same lock, validating the result with `config check` first. This closes `mjolnir-gljv`.
+- App install does not invent a `[[domain]]`. Remove the unused `:acme` mode of `Gateway.Certs`.
+
+## Rollout
+0. Save the running gateway binary, unit, `gateway.toml` and `gateway.d`. Record the served certificate and backend for every public host.
+1. Deploy with `--gateway` only, config unchanged. Run the new binary's `config check` on the live files before the restart. Check every host, and QUIC. The six pinned names get their own certificates.
+   *Rollback window:* until step 2 begins, restore the saved binary and unit. First confirm as user `mjolnir` that the token is not empty, the combined pair matches, its metadata parses, it covers the pinned names, and it has more than 30 days left.
+2. Compare a dry render with the live `apps.toml`, deploy the controller, confirm they are identical. The controller now needs the new gateway binary, so from here fix forward.
+3. Run `remove_acme_pin/1` over rpc with `park.worldtree.network`. Confirm `config check` still lists the six names and the `[[cert]]` host-to-path map is unchanged. The pin can be restored at any time.
+
+## Not fixed here
+Each exists today and is not made worse: an HTTP-01 `[[cert]]` pair is written as two files, so a crash between them loses that pair after a restart (`mjolnir-v8g6`, with the slug collision); app owners can claim operator names that have no route (`mjolnir-nq5x`); a failing exact renewal starves others (`mjolnir-l2g1`).
+
+## Review 2 findings
+| # | Disposition |
+|---|---|
+| 1 | Removed: single-name certificates have no fallback renewal or publish rule |
+| 2 | Removed: D1, an exact name is always ordered |
+| 3 | Fixed: D6, full-hostname lookup before apex handling |
+| 4 | Fixed: D7, the gateway's own loader validates |
+| 5 | Fixed: D8, check before replacing a VM, and retry until rendered |
+| 6 | Group half removed by D4. The `[[cert]]` half exists today and is filed. Default rule stated in D5 and the spec |
+| 7 | Fixed: the old binary is only a step 1 rollback, checked first |
+| 8 | Fixed: D8, the edit runs in the controller under the writers' lock |
+
+## Review 3 findings
+| # | Disposition |
+|---|---|
+| 1 | Removed: D1, exact names are never suppressed |
+| 2 | Fixed: D7 `applied-config`, D8 publish before stopping the old VM |
+| 3 | Fixed: D8 lock and `remove_acme_pin/1`; rollout reordered |
+
+## Review 4 finding
+A missed confirmation could stop the VM that was serving. Fixed in D8: confirmation is by hostname and backend, and neither VM stops while the applied route is unknown.
