@@ -66,7 +66,11 @@ export class Line implements Transport {
     this.#input = input;
     this.#output = output;
     const changed = () => {
-      for (const fn of [...this.#listeners]) quiet(fn);
+      // A copy, so a listener may add or remove. Membership is checked again: close() drops the
+      // set, and no listener after that call may run (call/dial.ts: close, no onChange follows it).
+      for (const fn of [...this.#listeners]) {
+        if (this.#listeners.has(fn)) quiet(fn);
+      }
     };
     // Subscribed in the step that made the line, so no end can fall between the two.
     this.closed = Promise.resolve(session.closed.then((e) => (changed(), causeOf(e))));

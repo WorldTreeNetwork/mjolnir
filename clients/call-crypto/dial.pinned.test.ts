@@ -365,6 +365,44 @@ test("A1c discovery that is lost on a usable line is told while the session stay
   r.session.abort();
 });
 
+test("A1c a listener that closes the line, or drops a later listener, stops the rest of that dispatch", { timeout: 30_000 }, async () => {
+  const pair = createMockTransportPair(LITE);
+  const relayStreams = resettable(pair);
+  const a = attempt();
+  const [d, r] = await Promise.all([dial({ connect: over(pair) }, a), relay(pair)]);
+  const l = line(d);
+  const feed = await feedOf(l);
+  await until(() => usable(l, feed), "usable");
+  let closedFrom = 0;
+  let afterClose = 0;
+  l.onChange(() => {
+    closedFrom++;
+    l.close();
+  });
+  l.onChange(() => afterClose++);
+  relayStreams.all();
+  await until(() => closedFrom > 0, "the first listener ran");
+  assert.equal(l.ended(), "lost");
+  assert.equal(afterClose, 0, "a listener registered after the one that closed hears nothing");
+  // The same dispatch rule without close: dropping the next listener skips it.
+  const pair2 = createMockTransportPair(LITE);
+  const relay2 = resettable(pair2);
+  const [d2, r2] = await Promise.all([dial({ connect: over(pair2) }, attempt()), relay(pair2)]);
+  const l2 = line(d2);
+  const feed2 = await feedOf(l2);
+  await until(() => usable(l2, feed2), "usable");
+  let dropped = 0;
+  let off = () => {};
+  l2.onChange(() => off());
+  off = l2.onChange(() => dropped++);
+  relay2.all();
+  await until(() => l2.discovering() === false, "discovery lost");
+  assert.equal(dropped, 0, "a listener removed by an earlier one in this dispatch does not run");
+  l2.close();
+  r.session.abort();
+  r2.session.abort();
+});
+
 test("A1c a typed close that comes after discovery was lost is still the cause, as long as the line was not closed", { timeout: 30_000 }, async () => {
   const pair = createMockTransportPair(LITE);
   const relayStreams = resettable(pair);
