@@ -13,7 +13,7 @@ defmodule Mjolnir.Gateway.Certs do
       `zine.identikey.io` and `startupcentral.build` are served today.
 
   This module owns the Elixir side of the **Origin-CA / BYO** path (the primary
-  path for custom apex domains) and a guarded ACME path:
+  path for custom apex domains). `:acme` is not an install mode:
 
     * writes the cert + key PEM under `/etc/mjolnir/certs/<slug>/`
       (`fullchain.pem` / `privkey.pem`), owned by the gateway user (999:988),
@@ -85,21 +85,21 @@ defmodule Mjolnir.Gateway.Certs do
 
     * `mode: :origin_ca` (default) — bring-your-own / Cloudflare Origin CA.
       Requires `cert:` and `key:` PEM strings. Validates the pair (public keys
-      match) and that the cert's SANs cover `fqdn`, writes the PEM under
-      `/etc/mjolnir/certs/<slug>/`, ensures the `[[cert]]` + `[[domain]]` TOML,
-      and reloads the gateway. Idempotent: a re-`ensure` with the same PEM +
-      existing TOML entry is a no-op returning `{:ok, :unchanged}`.
+      match) and that the cert's SANs cover `fqdn` before any live file
+      changes, writes the PEM under `/etc/mjolnir/certs/<slug>/`, ensures the
+      `[[cert]]` entry, and reloads the gateway. A `[[domain]]` block is added
+      only for an apex the gateway already declared. Idempotent: a re-`ensure`
+      with the same PEM and existing TOML entry is `{:ok, :unchanged}`.
+      Renewal (`domain: false`) reloads even when those paths already match.
+      This path does not run the strict route check, so a malformed drop-in
+      cannot block a site certificate.
 
-    * `mode: :acme` — only viable when `fqdn` is under an ACME-issuable zone
-      (`:acme_zones`, default the worldtree zones). Adds `fqdn` to
-      `[acme].domains` + a `[[domain]]` and reloads. Non-worldtree zones return
-      `{:error, {:acme_unsupported_zone, fqdn}}`.
-
-  Returns `{:ok, :installed | :unchanged | :acme_requested}` or `{:error, reason}`.
+  Returns `{:ok, :installed | :unchanged}` or `{:error, reason}`.
+  `mode: :acme` returns `{:error, {:unsupported_mode, :acme}}`.
 
   ## Options
 
-    * `:mode` — `:origin_ca` (default) | `:acme`
+    * `:mode` — `:origin_ca` (default). `:acme` is rejected.
     * `:cert`, `:key` — PEM strings (origin_ca)
     * `:apex` — extra apex candidate. The longest candidate that covers the
       host wins, including `:gateway_apexes` and suffixes already in the file.
@@ -216,11 +216,10 @@ defmodule Mjolnir.Gateway.Certs do
     wanted = MapSet.new(Enum.map(suffixes, &normalize_fqdn/1))
 
     Mjolnir.Gateway.BaseFile.transact(fn ->
-      with {:ok, content} <- read_toml(eff) do
-        content
-        |> drop_acme_domains()
-        |> force_wildcard_false(wanted)
-        |> write_and_reload(eff, fn -> :unpinned end, opts)
+      with {:ok, content} <- read_toml(eff),
+           :ok <- after_read(opts),
+           {:ok, edited} <- edit_pin(content, wanted) do
+        write_and_reload(edited, eff, fn -> :unpinned end, Keyword.put(opts, :strict, true))
       end
     end)
   end
@@ -311,19 +310,33 @@ defmodule Mjolnir.Gateway.Certs do
          {:ok, key} <- fetch_pem(opts, :key),
          :ok <- eff.validate_pair.(cert, key),
          :ok <- eff.cert_covers.(cert, fqdn),
-         {:ok, content} <- read_toml(eff) do
-      files_present? =
+         {:ok, content} <- read_toml(eff),
+         :ok <- after_read(opts) do
+      edited =
+        content
+        |> ensure_cert_block(fqdn, cert_path, key_path)
+        |> maybe_ensure_domain(fqdn, opts)
+
+      files_same? =
         read_matches?(eff, cert_path, cert) and read_matches?(eff, key_path, key)
 
-      if files_present? and toml_cert_paths(content, fqdn) == {cert_path, key_path} do
-        {:ok, :unchanged}
-      else
-        with :ok <- write_cert_files(eff, dir, cert_path, key_path, cert, key) do
-          content
-          |> ensure_cert_block(fqdn, cert_path, key_path)
-          |> maybe_ensure_domain(fqdn, opts)
-          |> write_and_reload(eff, fn -> :installed end, opts)
-        end
+      paths_same? = toml_cert_paths(content, fqdn) == {cert_path, key_path}
+      renewal? = Keyword.get(opts, :domain, true) == false
+
+      cond do
+        files_same? and paths_same? and edited == content and not renewal? ->
+          {:ok, :unchanged}
+
+        files_same? and paths_same? and edited == content ->
+          eff.reload.()
+          {:ok, :installed}
+
+        true ->
+          with :ok <- validate_edit(edited, opts),
+               :ok <- write_cert_files(eff, dir, cert_path, key_path, cert, key),
+               {:ok, :installed} <- write_and_reload(edited, eff, fn -> :installed end, opts) do
+            {:ok, :installed}
+          end
       end
     end
   end
@@ -354,7 +367,8 @@ defmodule Mjolnir.Gateway.Certs do
     maybe_yield(opts)
 
     with :ok <- validate_edit(content, opts),
-         :ok <- eff.write_file.(eff.gateway_toml_path, content) do
+         :ok <- eff.write_file.(eff.gateway_toml_path, content),
+         :ok <- eff.chmod.(eff.gateway_toml_path, 0o644) do
       tag = on_ok.()
       eff.reload.()
       Logger.info("Gateway.Certs: #{tag}; wrote #{eff.gateway_toml_path} and reloaded")
@@ -383,7 +397,7 @@ defmodule Mjolnir.Gateway.Certs do
       check = Keyword.get(opts, :check) ->
         check.(content)
 
-      Mjolnir.Gateway.Config.routes_enabled?(opts) ->
+      Keyword.get(opts, :strict, false) and Mjolnir.Gateway.Config.routes_enabled?(opts) ->
         Mjolnir.Gateway.Config.validate_document(content, opts)
 
       true ->
@@ -391,32 +405,143 @@ defmodule Mjolnir.Gateway.Certs do
     end
   end
 
-  defp drop_acme_domains(content) do
-    content
-    |> chunks()
-    |> Enum.reject(fn chunk -> match?({"acme", false}, chunk_type(chunk)) end)
-    |> flatten_chunks()
+  defp after_read(opts) do
+    case Keyword.get(opts, :after_read) do
+      fun when is_function(fun, 0) ->
+        fun.()
+        :ok
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp edit_pin(content, wanted) do
+    with {:ok, content} <- drop_domains_assignment(content),
+         {:ok, content} <- force_wildcard_false(content, wanted),
+         :ok <- verify_wildcards(content, wanted) do
+      {:ok, content}
+    end
+  end
+
+  defp drop_domains_assignment(content) do
+    case drop_domains_lines(String.split(content, "\n"), :outside, []) do
+      {:ok, lines} -> {:ok, Enum.join(lines, "\n")}
+      :error -> {:error, :unsupported_acme_syntax}
+    end
+  end
+
+  defp drop_domains_lines([], _section, acc), do: {:ok, Enum.reverse(acc)}
+
+  defp drop_domains_lines([line | rest], section, acc) do
+    cond do
+      header_line?(line) ->
+        drop_domains_lines(rest, section_of(line), [line | acc])
+
+      section == :acme and domains_key?(line) ->
+        case domains_form(line) do
+          :inline ->
+            drop_domains_lines(rest, section, acc)
+
+          :open_array ->
+            case take_array(rest, []) do
+              {:ok, rest} -> drop_domains_lines(rest, section, acc)
+              :error -> :error
+            end
+
+          :unsupported ->
+            :error
+        end
+
+      true ->
+        drop_domains_lines(rest, section, [line | acc])
+    end
+  end
+
+  defp section_of(line) do
+    case chunk_type([line]) do
+      {"acme", false} -> :acme
+      _ -> :other
+    end
+  end
+
+  defp domains_key?(line), do: String.match?(line, ~r/^\s*domains\s*=/)
+
+  defp domains_form(line) do
+    value = line |> String.replace(~r/^\s*domains\s*=\s*/, "") |> String.trim()
+
+    cond do
+      value =~ ~r/[']|"""|'''|\+/ -> :unsupported
+      String.contains?(value, "[") and String.contains?(value, "]") -> :inline
+      String.contains?(value, "[") -> :open_array
+      value =~ ~r/\A"[^"]*"\z/ -> :inline
+      true -> :unsupported
+    end
+  end
+
+  defp take_array([], _acc), do: :error
+
+  defp take_array([line | rest], acc) do
+    cond do
+      line =~ ~r/[']|"""|'''/ -> :error
+      String.contains?(line, "]") -> {:ok, rest}
+      true -> take_array(rest, [line | acc])
+    end
   end
 
   defp force_wildcard_false(content, wanted) do
-    content
-    |> chunks()
-    |> Enum.map(fn chunk ->
-      case chunk_type(chunk) do
-        {"domain", true} ->
-          suffix = chunk_get(chunk, "suffix")
+    {chunks, status} =
+      content
+      |> chunks()
+      |> Enum.map_reduce(:ok, fn chunk, status ->
+        case chunk_type(chunk) do
+          {"domain", true} ->
+            case quoted_suffix(chunk) do
+              {:ok, suffix} ->
+                if MapSet.member?(wanted, normalize_fqdn(suffix)) do
+                  case set_wildcard_false(chunk) do
+                    {:ok, updated} -> {updated, status}
+                    :error -> {chunk, :error}
+                  end
+                else
+                  {chunk, status}
+                end
 
-          if is_binary(suffix) and MapSet.member?(wanted, normalize_fqdn(suffix)) do
-            set_wildcard_false(chunk)
-          else
-            chunk
+              :unsupported ->
+                {chunk, :error}
+
+              :none ->
+                {chunk, status}
+            end
+
+          _ ->
+            {chunk, status}
+        end
+      end)
+
+    if status == :ok do
+      {:ok, flatten_chunks(chunks)}
+    else
+      {:error, :unsupported_acme_syntax}
+    end
+  end
+
+  defp quoted_suffix(chunk) do
+    Enum.find_value(chunk, :none, fn line ->
+      cond do
+        String.match?(line, ~r/^\s*suffix\s*=\s*"/) ->
+          case Regex.run(~r/^\s*suffix\s*=\s*"([^"]*)"/, line) do
+            [_, value] -> {:ok, value}
+            _ -> :unsupported
           end
 
-        _ ->
-          chunk
+        String.match?(line, ~r/^\s*suffix\s*=/) ->
+          :unsupported
+
+        true ->
+          nil
       end
     end)
-    |> flatten_chunks()
   end
 
   defp set_wildcard_false(lines) do
@@ -424,12 +549,44 @@ defmodule Mjolnir.Gateway.Certs do
 
     case Enum.find_index(lines, &String.match?(&1, ~r/^\s*wildcard\s*=/)) do
       nil ->
-        lines ++ [rendered]
+        {:ok, lines ++ [rendered]}
 
       i ->
-        indent = lines |> Enum.at(i) |> String.replace(~r/\S.*\z/s, "")
-        List.replace_at(lines, i, indent <> rendered)
+        line = Enum.at(lines, i)
+
+        cond do
+          String.match?(line, ~r/^\s*wildcard\s*=\s*false\s*$/) ->
+            {:ok, lines}
+
+          String.match?(line, ~r/^\s*wildcard\s*=\s*true\s*$/) ->
+            indent = String.replace(line, ~r/\S.*\z/s, "")
+            {:ok, List.replace_at(lines, i, indent <> rendered)}
+
+          true ->
+            :error
+        end
     end
+  end
+
+  defp verify_wildcards(content, wanted) do
+    chunks = chunks(content)
+
+    ok? =
+      Enum.all?(wanted, fn suffix ->
+        Enum.any?(chunks, fn chunk ->
+          match?({"domain", true}, chunk_type(chunk)) and
+            case quoted_suffix(chunk) do
+              {:ok, quoted} ->
+                normalize_fqdn(quoted) == suffix and
+                  Enum.any?(chunk, &String.match?(&1, ~r/^\s*wildcard\s*=\s*false\s*$/))
+
+              _ ->
+                false
+            end
+        end)
+      end)
+
+    if ok?, do: :ok, else: {:error, :wildcard_not_cleared}
   end
 
   # An existing [[cert]] keeps its host but must point at the PEMs just written.
@@ -688,18 +845,8 @@ defmodule Mjolnir.Gateway.Certs do
   defp default_read_file(path), do: File.read(path)
 
   defp default_write_file(path, contents) do
-    dir = Path.dirname(path)
-    tmp = path <> "." <> Integer.to_string(System.unique_integer([:positive])) <> ".part"
-
-    with :ok <- File.mkdir_p(dir),
-         :ok <- File.write(tmp, contents),
-         :ok <- File.rename(tmp, path) do
-      :ok
-    else
-      {:error, _} = err ->
-        _ = File.rm(tmp)
-        err
-    end
+    # Private create, then the caller chmods the public files. A key stays 0600.
+    Mjolnir.Gateway.BaseFile.write_private(path, contents)
   end
 
   defp default_chown(path, uid, gid), do: :file.change_owner(path, uid, gid)
@@ -781,18 +928,17 @@ defmodule Mjolnir.Gateway.Certs do
   end
 
   defp with_tmp(contents, fun) do
-    # ProtectSystem=strict makes the default /tmp unwritable. Prefer TMPDIR,
-    # then the service's /tmp/mjolnir (ReadWritePaths), then System.tmp_dir/0.
+    # ProtectSystem=strict makes ordinary /tmp unwritable. The unit allowlists
+    # /tmp/mjolnir. The file is created 0600 before any key bytes are written.
     tmp =
-      System.get_env("TMPDIR") ||
-        (File.dir?("/tmp/mjolnir") && "/tmp/mjolnir") ||
+      (File.dir?("/tmp/mjolnir") && "/tmp/mjolnir") ||
         System.tmp_dir() ||
         "/var/lib/mjolnir/tmp"
 
     path = Path.join(tmp, "mjolnir-cert-#{System.unique_integer([:positive])}.pem")
 
     try do
-      case File.write(path, contents) do
+      case Mjolnir.Gateway.BaseFile.write_private(path, contents) do
         :ok -> fun.(path)
         {:error, _} = err -> err
       end

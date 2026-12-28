@@ -141,6 +141,222 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     assert pin_and_install(dir, :install_first)
   end
 
+  test "the base-file lock excludes a second writer after the first has read" do
+    parent = self()
+
+    first =
+      Task.async(fn ->
+        Mjolnir.Gateway.BaseFile.transact(fn ->
+          send(parent, {:entered, self()})
+
+          receive do
+            :release -> :first
+          after
+            5_000 -> :stuck
+          end
+        end)
+      end)
+
+    assert_receive {:entered, pid}, 1_000
+
+    second =
+      Task.async(fn ->
+        Mjolnir.Gateway.BaseFile.transact(fn ->
+          send(parent, :second)
+          :second
+        end)
+      end)
+
+    refute_receive :second, 200
+    send(pid, :release)
+    assert Task.await(first) == :first
+    assert_receive :second, 1_000
+    assert Task.await(second) == :second
+  end
+
+  test "unpin removes only the domains assignment", %{dir: dir} do
+    toml = Path.join(dir, "gateway.toml")
+    original = pin_fixture()
+    File.write!(toml, original)
+
+    opts = [
+      gateway_toml_path: toml,
+      reload: fn -> :ok end,
+      chmod: fn _, _ -> :ok end,
+      check: fn _ -> {:error, :gateway_config_unreadable} end
+    ]
+
+    assert {:error, :gateway_config_unreadable} = Certs.remove_acme_pin(["example.com"], opts)
+    assert File.read!(toml) == original
+
+    quoted = String.replace(original, ~s(suffix = "example.com"), "suffix = 'example.com'")
+    File.write!(toml, quoted)
+    assert {:error, :unsupported_acme_syntax} = Certs.remove_acme_pin(["example.com"], opts)
+    assert File.read!(toml) == quoted
+  end
+
+  test "a newline in a label is not a hostname and is not published" do
+    assert {:error, :invalid_fqdn} = Mjolnir.Gateway.Names.check("a\n.example.com")
+
+    assert {:error, :invalid_fqdn} =
+             Admission.for_deploy("app", "a\n.example.com",
+               registry_get: fn _ -> {:error, :not_found} end,
+               reserved_hosts: fn -> {:ok, MapSet.new()} end
+             )
+
+    routes =
+      Routes.build_routes(
+        [
+          %{
+            app_name: "app",
+            service_vm_id: "vm",
+            custom_domain: "a\n.example.com",
+            port: 3000
+          }
+        ],
+        [],
+        ["vm"],
+        ["example.com"],
+        fn _ -> "10.0.0.1" end
+      )
+
+    assert routes == []
+    refute Routes.render_toml(routes) =~ "\n.example.com"
+  end
+
+  test "a failed publication deletes only its own candidate", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    File.write!(path, "keep\n")
+    other = Path.join(dir, "apps.toml.000.candidate")
+    File.write!(other, "other-writer\n")
+
+    check = fn
+      %{replace: _} -> {:error, :gateway_config_unreadable}
+      _ -> {:ok, published(%{})}
+    end
+
+    assert {:error, :gateway_config_unreadable} =
+             Publisher.render(publish_opts(path, check, confirm: false))
+
+    assert File.read!(other) == "other-writer\n"
+    assert candidates(dir) == ["apps.toml.000.candidate"]
+  end
+
+  test "a check does not need a writable temp directory and drops stderr", %{dir: dir} do
+    digest = String.duplicate("ab", 32)
+    script = Path.join(dir, "gw.sh")
+
+    File.write!(script, """
+    #!/bin/sh
+    echo 'secret-stderr' >&2
+    echo '{"version":1,"digest":"#{digest}","apexes":[{"suffix":"example.com"}],"hosts":[],"names":[]}'
+    """)
+
+    File.chmod!(script, 0o755)
+    base = Path.join(dir, "gateway.toml")
+    File.write!(base, "listen = \"127.0.0.1:8080\"\n")
+    previous = System.get_env("TMPDIR")
+    System.put_env("TMPDIR", Path.join(dir, "missing-tmp"))
+
+    on_exit(fn ->
+      if previous, do: System.put_env("TMPDIR", previous), else: System.delete_env("TMPDIR")
+    end)
+
+    assert {:ok, %{"digest" => ^digest} = body} =
+             Config.check(routes_enabled: true, bin: script, config: base)
+
+    refute inspect(body) =~ "secret-stderr"
+  end
+
+  test "a rejected certificate pair does not write a key, and a drop-in does not block install",
+       %{dir: dir} do
+    toml = Path.join(dir, "gateway.toml")
+    File.write!(toml, "# base\n")
+    key = Path.join(dir, "certs/app.example.com/privkey.pem")
+
+    opts = [
+      gateway_toml_path: toml,
+      certs_dir: Path.join(dir, "certs"),
+      routes_enabled: true,
+      domain: false,
+      runner: fn _ -> flunk("site install ran config check") end,
+      reload: fn -> :ok end,
+      chmod: fn _, _ -> :ok end,
+      chown: fn _, _, _ -> :ok end,
+      cert_covers: fn _, _ -> :ok end
+    ]
+
+    assert {:error, :key_pair_mismatch} =
+             Certs.ensure(
+               "app.example.com",
+               [
+                 cert: cert_pem(),
+                 key: key_pem(),
+                 validate_pair: fn _, _ -> {:error, :key_pair_mismatch} end
+               ] ++
+                 opts
+             )
+
+    refute File.exists?(key)
+
+    assert {:ok, :installed} =
+             Certs.ensure(
+               "app.example.com",
+               [cert: cert_pem(), key: key_pem(), validate_pair: fn _, _ -> :ok end] ++ opts
+             )
+
+    assert File.exists?(key)
+  end
+
+  test "a failed apex check is not reported as an empty apex list" do
+    calls = :counters.new(1, [])
+
+    apexes = fn ->
+      n = :counters.get(calls, 1)
+      :counters.add(calls, 1, 1)
+
+      if n == 0 do
+        {:ok, ["example.com"]}
+      else
+        {:error, :gateway_config_unreadable}
+      end
+    end
+
+    assert {:error, {:apex_not_registered, "other.dev", ["example.com"]}} =
+             Mjolnir.API.Domains.set_domain("app", "other.dev",
+               ops: [
+                 apexes: apexes,
+                 reserved_hosts: fn -> {:ok, MapSet.new()} end,
+                 registry_get: fn _ -> {:ok, %{}} end,
+                 registry_put: fn _, _ -> flunk("wrote a domain the apex list refused") end,
+                 reconcile: fn -> :ok end
+               ]
+             )
+
+    assert :counters.get(calls, 1) == 1
+  end
+
+  test "a malformed registry record is logged without its contents", %{dir: dir} do
+    File.write!(Path.join(dir, "bad.json"), "SECRET-RECORD-BODY")
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        reg!(dir)
+      end)
+
+    assert log =~ "invalid"
+    refute log =~ "SECRET-RECORD-BODY"
+  end
+
+  test "renamed gateway files stay readable and key files start private", %{dir: dir} do
+    readable = Path.join(dir, "gateway.toml")
+    private = Path.join(dir, "key.pem")
+    assert :ok = Mjolnir.Gateway.BaseFile.write_readable(readable, "listen = 1\n")
+    assert :ok = Mjolnir.Gateway.BaseFile.write_private(private, "secret-key\n")
+    assert Bitwise.band(File.stat!(readable).mode, 0o044) == 0o044
+    assert Bitwise.band(File.stat!(private).mode, 0o777) == 0o600
+  end
+
   test "unrelated edit during confirmation does not fail the publication", %{dir: dir} do
     path = Path.join(dir, "apps.toml")
     polls = :counters.new(1, [])
@@ -727,40 +943,40 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
 
   defp pin_and_install(dir, order) do
     toml = Path.join(dir, "gateway.toml")
-
-    File.write!(toml, """
-    [acme]
-    domains = ["example.com"]
-
-    [[domain]]
-    suffix = "example.com"
-    wildcard = true
-    """)
-
+    File.write!(toml, pin_fixture())
     parent = self()
 
-    check = fn _content ->
-      send(parent, :holding)
-      :ok
+    hold = fn ->
+      send(parent, {:entered, self()})
+
+      receive do
+        :release -> :ok
+      after
+        5_000 -> flunk("writer was not released")
+      end
     end
 
     common = [
       gateway_toml_path: toml,
-      check: check,
+      after_read: hold,
+      check: fn content ->
+        assert content =~ "enabled = true"
+        :ok
+      end,
       reload: fn -> :ok end,
       read_file: &File.read/1,
-      write_file: &File.write/2
+      write_file: &File.write/2,
+      chmod: fn _, _ -> :ok end
     ]
 
-    install = fn yield ->
+    install = fn ->
       Certs.ensure(
         "app.example.com",
         [
           cert: cert_pem(),
           key: key_pem(),
-          yield_ms: yield,
+          domain: false,
           mkdir_p: &File.mkdir_p/1,
-          chmod: fn _, _ -> :ok end,
           chown: fn _, _, _ -> :ok end,
           validate_pair: fn _, _ -> :ok end,
           cert_covers: fn _, _ -> :ok end,
@@ -769,26 +985,60 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
       )
     end
 
-    removal = fn yield ->
-      Certs.remove_acme_pin(["example.com"], [yield_ms: yield] ++ common)
+    removal = fn ->
+      Certs.remove_acme_pin(["example.com"], common)
     end
 
     {first, second} =
       case order do
-        :removal_first -> {fn -> removal.(300) end, fn -> install.(0) end}
-        :install_first -> {fn -> install.(300) end, fn -> removal.(0) end}
+        :removal_first -> {removal, install}
+        :install_first -> {install, removal}
       end
 
     holder = Task.async(first)
-    assert_receive :holding, 1_000
+    assert_receive {:entered, first_pid}, 1_000
     waiter = Task.async(second)
+    refute_receive {:entered, _}, 200
+    send(first_pid, :release)
     assert {:ok, _} = Task.await(holder, 5_000)
+    assert_receive {:entered, second_pid}, 1_000
+    send(second_pid, :release)
     assert {:ok, _} = Task.await(waiter, 5_000)
 
     final = File.read!(toml)
     assert final =~ "host = \"app.example.com\""
-    refute final =~ "[acme]"
+    assert final =~ "host = \"keep.example.com\""
+    assert final =~ "enabled = true"
+    assert final =~ "email = \"ops@example.com\""
+    assert final =~ "directory = \"https://acme.example/dir\""
+    assert final =~ "# keep this comment"
+    refute final =~ ~r/^\s*domains\s*=/m
     assert final =~ "wildcard = false"
+    refute final =~ "wildcard = true"
+    :ok
+  end
+
+  defp pin_fixture do
+    """
+    # keep this comment
+    [acme]
+    enabled = true
+    email = "ops@example.com"
+    domains = [
+      "example.com",
+      "other.test",
+    ]
+    directory = "https://acme.example/dir"
+
+    [[cert]]
+    host = "keep.example.com"
+    cert = "/certs/keep.pem"
+    key = "/certs/keep.key"
+
+    [[domain]]
+    suffix = "example.com"
+    wildcard = true
+    """
   end
 
   defp assert_eventually(fun, attempts \\ 50) do

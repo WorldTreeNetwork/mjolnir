@@ -580,6 +580,33 @@ defmodule Mjolnir.Gateway.CertsTest do
       after_renew = Fake.toml(pid)
       refute after_renew =~ "[[domain]]"
       assert after_renew =~ ~s(host = "blog.example.com")
+
+      assert {:ok, :installed} =
+               Certs.ensure(
+                 "blog.example.com",
+                 [cert: renewed, key: @key_pem, domain: false] ++ Fake.opts(pid)
+               )
+
+      assert Fake.reloads(pid) == 3
+    end
+
+    test "a malformed drop-in is not a site-install failure" do
+      pid = Fake.start(%{"/etc/mjolnir/gateway.toml" => "# base\n"})
+
+      assert {:ok, :installed} =
+               Certs.ensure(
+                 "blog.example.com",
+                 [
+                   cert: @cert_pem,
+                   key: @key_pem,
+                   domain: false,
+                   routes_enabled: true,
+                   runner: fn _ -> flunk("site install ran config check") end
+                 ] ++ Fake.opts(pid)
+               )
+
+      refute Fake.toml(pid) =~ "[[domain]]"
+      assert Fake.reloads(pid) == 1
     end
   end
 end

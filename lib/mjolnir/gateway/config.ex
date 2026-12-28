@@ -73,7 +73,6 @@ defmodule Mjolnir.Gateway.Config do
       {:ok, body} ->
         case suffixes_of(body) do
           {:ok, suffixes} ->
-            if routes_enabled?(opts), do: log_undeclared(suffixes)
             {:ok, suffixes}
 
           :error ->
@@ -194,8 +193,18 @@ defmodule Mjolnir.Gateway.Config do
     args = replace_args(args, Keyword.get(opts, :replace))
 
     case exec(args, opts) do
-      {:ok, stdout, _stderr, 0} -> decode_check(stdout)
-      _ -> {:error, :gateway_config_unreadable}
+      {:ok, stdout, _stderr, 0} ->
+        case decode_check(stdout) do
+          {:ok, body} = ok ->
+            log_undeclared_once(body)
+            ok
+
+          other ->
+            other
+        end
+
+      _ ->
+        {:error, :gateway_config_unreadable}
     end
   end
 
@@ -230,51 +239,42 @@ defmodule Mjolnir.Gateway.Config do
     end
   end
 
+  # mjolnir.service sets ProtectSystem=strict. /tmp is not writable; /tmp/mjolnir
+  # is. Stderr is discarded on /dev/null so a check needs no temp file, and a
+  # gateway log line cannot be parsed as the JSON document. Setup stays inside
+  # the rescue so a bad path returns an error instead of raising.
   defp port_exec(args, opts) do
-    timeout = Keyword.get(opts, :timeout, @check_timeout)
-    err_path = Path.join(System.tmp_dir!(), "mjolnir-gw-" <> unique() <> ".err")
-    env = child_env(opts, err_path)
-
     try do
+      timeout = Keyword.get(opts, :timeout, @check_timeout)
+      env = child_env(opts)
+
       port =
         Port.open({:spawn_executable, "/bin/sh"}, [
           :binary,
           :exit_status,
           :hide,
-          {:args, ["-c", ~s(exec "$BIN" "$@" 2>"$ERRFILE"), "sh" | args]},
+          {:args, ["-c", ~s(exec "$BIN" "$@" 2>/dev/null), "sh" | args]},
           {:env, env}
         ])
 
-      collect(port, timeout, err_path, "")
+      collect(port, timeout, "")
     rescue
-      _ ->
-        _ = File.rm(err_path)
-        {:error, :gateway_config_unreadable}
+      _ -> {:error, :gateway_config_unreadable}
     catch
-      _, _ ->
-        _ = File.rm(err_path)
-        {:error, :gateway_config_unreadable}
+      _, _ -> {:error, :gateway_config_unreadable}
     end
   end
 
-  defp collect(port, timeout, err_path, acc) do
+  defp collect(port, timeout, acc) do
     receive do
       {^port, {:data, chunk}} ->
-        collect(port, timeout, err_path, acc <> chunk)
+        collect(port, timeout, acc <> chunk)
 
       {^port, {:exit_status, code}} ->
-        stderr =
-          case File.read(err_path) do
-            {:ok, text} -> text
-            _ -> ""
-          end
-
-        _ = File.rm(err_path)
-        {:ok, acc, stderr, code}
+        {:ok, acc, "", code}
     after
       timeout ->
         kill_port(port)
-        _ = File.rm(err_path)
         {:error, :gateway_config_unreadable}
     end
   end
@@ -297,7 +297,7 @@ defmodule Mjolnir.Gateway.Config do
     _, _ -> :ok
   end
 
-  defp child_env(opts, err_path) do
+  defp child_env(opts) do
     base = base_path(opts)
     dropin = dropin_dir(opts)
 
@@ -308,7 +308,6 @@ defmodule Mjolnir.Gateway.Config do
       "BIN",
       Keyword.get(opts, :bin, Application.get_env(:mjolnir, :gateway_bin, @default_bin))
     )
-    |> Map.put("ERRFILE", err_path)
     |> Enum.map(fn {k, v} -> {String.to_charlist(k), String.to_charlist(v)} end)
   end
 
@@ -345,6 +344,13 @@ defmodule Mjolnir.Gateway.Config do
   defp apex_suffix(%{"suffix" => suffix}) when is_binary(suffix), do: suffix
   defp apex_suffix(%{suffix: suffix}) when is_binary(suffix), do: suffix
   defp apex_suffix(_), do: nil
+
+  defp log_undeclared_once(body) do
+    case suffixes_of(body) do
+      {:ok, suffixes} -> log_undeclared(suffixes)
+      _ -> :ok
+    end
+  end
 
   defp log_undeclared(declared) do
     case System.get_env("MJOLNIR_GATEWAY_APEXES") do

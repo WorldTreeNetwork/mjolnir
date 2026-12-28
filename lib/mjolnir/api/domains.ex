@@ -73,8 +73,13 @@ defmodule Mjolnir.API.Domains do
     ops = merged_ops(opts)
 
     with :ok <- Mjolnir.Gateway.Names.check(fqdn),
-         {:ok, apexes} <- load_apexes(ops),
-         :ok <- reserved?(fqdn, ops),
+         {:ok, apexes} <- load_apexes(ops) do
+      commit_domain(app_name, fqdn, apexes, ops)
+    end
+  end
+
+  defp commit_domain(app_name, fqdn, apexes, ops) do
+    with :ok <- reserved?(fqdn, ops),
          {:ok, entry} <- ops.registry_get.(app_name),
          {:ok, {_sub, _apex}} <- validate_apex(fqdn, apexes),
          {:ok, updated} <-
@@ -103,12 +108,6 @@ defmodule Mjolnir.API.Domains do
         {:error, :gateway_config_unreadable}
 
       {:error, :no_apex} ->
-        apexes =
-          case load_apexes(ops) do
-            {:ok, list} -> list
-            _ -> []
-          end
-
         {:error, {:apex_not_registered, fqdn, apexes}}
 
       {:error, reason} ->

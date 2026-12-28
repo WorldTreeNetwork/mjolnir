@@ -78,11 +78,12 @@ defmodule Mjolnir.Gateway.Publisher do
   end
 
   defp publish(path, running, opts) do
+    id = publication_id()
+
     with {:ok, entries} <- load_entries(opts),
          {:ok, checked} <- gateway(opts, %{}),
          {:ok, apexes} <- suffixes(checked),
          routes <- build(opts, running, apexes, checked, entries),
-         id <- publication_id(),
          toml <- Routes.render_toml(routes, id),
          :ok <- write_candidate(path, id, toml),
          candidate = candidate_path(path, id),
@@ -104,7 +105,7 @@ defmodule Mjolnir.Gateway.Publisher do
       end
     else
       {:error, reason} = err ->
-        cleanup_candidates(path)
+        cleanup_candidate(path, id)
 
         Logger.warning(
           "Gateway.Routes: publication refused (#{inspect(reason)}); apps.toml unchanged"
@@ -113,7 +114,7 @@ defmodule Mjolnir.Gateway.Publisher do
         err
 
       other ->
-        cleanup_candidates(path)
+        cleanup_candidate(path, id)
         {:error, other}
     end
   end
@@ -241,35 +242,16 @@ defmodule Mjolnir.Gateway.Publisher do
   end
 
   defp write_candidate(path, id, toml) do
-    candidate = candidate_path(path, id)
-
-    with :ok <- File.mkdir_p(Path.dirname(path)),
-         :ok <- File.write(candidate, toml) do
-      :ok
-    else
-      {:error, reason} -> {:error, reason}
-    end
+    Mjolnir.Gateway.BaseFile.write_readable(candidate_path(path, id), toml)
   end
 
   defp candidate_path(path, id) do
     Path.join(Path.dirname(path), Path.basename(path) <> "." <> id <> ".candidate")
   end
 
-  defp cleanup_candidates(path) do
-    dir = Path.dirname(path)
-    base = Path.basename(path)
-
-    case File.ls(dir) do
-      {:ok, names} ->
-        Enum.each(names, fn name ->
-          if String.starts_with?(name, base <> ".") and String.ends_with?(name, ".candidate") do
-            _ = File.rm(Path.join(dir, name))
-          end
-        end)
-
-      _ ->
-        :ok
-    end
+  defp cleanup_candidate(path, id) do
+    _ = File.rm(candidate_path(path, id))
+    :ok
   end
 
   defp reload(opts) do

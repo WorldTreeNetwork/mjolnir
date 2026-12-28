@@ -426,6 +426,10 @@ defmodule Mjolnir.Deploy.Registry do
     end
   end
 
+  defp record_problem(%Jason.DecodeError{position: pos}), do: "invalid json at #{pos}"
+  defp record_problem(reason) when is_atom(reason), do: Atom.to_string(reason)
+  defp record_problem(_reason), do: "invalid record"
+
   defp load_one(path, table) do
     with {:ok, bin} <- File.read(path),
          {:ok, map} <- Jason.decode(bin),
@@ -433,7 +437,7 @@ defmodule Mjolnir.Deploy.Registry do
       :ets.insert(table, {entry.app_name, entry})
     else
       {:error, reason} ->
-        Logger.warning("Deploy.Registry skipping #{path}: #{inspect(reason)}")
+        Logger.warning("Deploy.Registry skipping #{path}: #{record_problem(reason)}")
     end
   end
 end

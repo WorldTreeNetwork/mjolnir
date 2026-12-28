@@ -15,22 +15,14 @@
 #            Optional: --path PATH --status CODE (default / and 200) and
 #            --expect APP=PATH:CODE, repeated per app. --host overrides MJOLNIR_HOST.
 #            A bare extra argument is still the SSH target.
-#   snapshot Records the current route drop-in + ACME cert fingerprint as the rollback
-#            baseline. Run this when things are known-good, e.g. before a deploy.
-#   restore-apex <apex>
-#            Re-adds an apex to :gateway_apexes and regenerates routes. This is the fix
-#            when an orchestrator restart drops a custom-domain apex.
-#   restore-routes
-#            Restores the snapshotted route drop-in and reloads the gateway directly,
-#            bypassing the orchestrator. Stopgap for when the reconciler itself is broken;
-#            a later VM lifecycle event will regenerate the file, so follow with
-#            restore-apex.
+#   snapshot Records the ACME cert fingerprint as a rate-limit baseline.
+#   publish  Asks the route reconciler to publish. It does not copy an old
+#            apps.toml and it does not render routes itself. A missing apex is
+#            a [[domain]] in /etc/mjolnir/gateway.toml, then a gateway reload.
 #
 # Background — why each assertion is written the way it is:
-#   * The apex list is the ONLY restart-volatile piece. Deploy.Registry is durable (one
-#     JSON per app under /var/lib/mjolnir/deploy/registry/), so custom_domain survives a
-#     restart; :gateway_apexes lives in config + MJOLNIR_GATEWAY_APEXES and a runtime
-#     put_env does NOT survive. If a domain 404s after a restart, suspect the apex first.
+#   * Apexes come from [[domain]] in the base gateway.toml. A missing name is fixed
+#     there, then the gateway is reloaded. The controller does not invent apexes.
 #   * Origin curl MUST use -k: a Cloudflare Origin CA cert is trusted only by Cloudflare,
 #     never by a public root store. A cert error at the origin is expected, not an outage.
 #     So we assert on the SAN instead. Assert on the SAN, NOT the issuer string: issuer OU
@@ -127,7 +119,6 @@ HOST="${MJOLNIR_HOST:-root@45.76.77.97}"
 EXPECT_PATH="/"
 EXPECT_STATUS="200"
 EXPECT_FILE=""
-APEX_ARG=""
 if [[ $# -gt 0 ]]; then
   shift
 fi
@@ -146,11 +137,7 @@ while [[ $# -gt 0 ]]; do
     --) shift; break ;;
     -*) echo "unknown argument: $1" >&2; exit 2 ;;
     *)
-      if [[ "$CMD" == "restore-apex" && -z "$APEX_ARG" ]]; then
-        APEX_ARG="$1"
-      else
-        HOST="$1"
-      fi
+      HOST="$1"
       shift
       ;;
   esac
@@ -207,7 +194,7 @@ verify)
     if printf '%s\n' "$routes" | route_matches "$domain"; then
       ok "route present (backend $backend)"
     else
-      bad "NO route for $domain in $ROUTES — apex likely missing from :gateway_apexes; try: $0 restore-apex $domain"
+      bad "NO route for $domain in $ROUTES — add a [[domain]] in /etc/mjolnir/gateway.toml, reload the gateway, then run: $0 publish"
     fi
 
     # 2. Origin serves. -k is required; see header.
@@ -248,34 +235,16 @@ verify)
 snapshot)
   ssh "$HOST" "
     mkdir -p $STATE
-    cp -a $ROUTES $STATE/apps.toml
     openssl x509 -in $ACME -noout -fingerprint -sha256 | sed 's/.*=//' > $STATE/acme-fingerprint
     echo 'baseline saved:'; ls -la $STATE"
   ;;
 
-restore-apex)
-  apex="${APEX_ARG:-}"
-  [ -z "$apex" ] && { echo "usage: $0 restore-apex <apex>" >&2; exit 2; }
-  # render_and_reload/1 takes :apexes explicitly, so this works even on an older
-  # orchestrator build that cannot read MJOLNIR_GATEWAY_APEXES. put_env keeps it in place
-  # for later reconciler runs until the next restart -- persist it in /etc/mjolnir/env to
-  # make it durable.
-  cur="$(rpc 'Application.get_env(:mjolnir, :gateway_apexes) |> inspect() |> IO.puts()' | tr -d '\r')"
-  echo "current: $cur"
-  new="$(echo "$cur" | sed "s/\]$/, \"$apex\"]/")"
-  rpc "Application.put_env(:mjolnir, :gateway_apexes, $new)"
-  rpc "Mjolnir.Gateway.Routes.render_and_reload(apexes: $new) |> inspect(pretty: true) |> IO.puts()"
-  echo "NOTE: persist it — add a [[domain]] for $apex in /etc/mjolnir/gateway.toml and reload the gateway"
-  ;;
-
-restore-routes)
-  ssh "$HOST" "
-    [ -f $STATE/apps.toml ] || { echo 'no snapshot — run: $0 snapshot' >&2; exit 1; }
-    cp -a $STATE/apps.toml $ROUTES
-    systemctl reload mjolnir-gateway
-    echo 'restored + reloaded:'; cat $ROUTES"
+publish)
+  echo "If the apex is missing, add a [[domain]] in /etc/mjolnir/gateway.toml and reload mjolnir-gateway."
+  echo "Publishing through the reconciler. This does not copy a saved apps.toml and does not render on its own."
+  rpc 'Mjolnir.Gateway.RouteReconciler.publish() |> inspect() |> IO.puts()'
   ;;
 
 *)
-  echo "usage: $0 {verify|snapshot|restore-apex <apex>|restore-routes} [--host TARGET] [--path PATH] [--status CODE] [--expect APP=PATH:CODE]" >&2; exit 2 ;;
+  echo "usage: $0 {verify|snapshot|publish} [--host TARGET] [--path PATH] [--status CODE] [--expect APP=PATH:CODE]" >&2; exit 2 ;;
 esac

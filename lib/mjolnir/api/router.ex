@@ -2241,8 +2241,8 @@ defmodule Mjolnir.API.Router do
       {:error, :fqdn_required} ->
         json(conn, 400, %{error: "fqdn is required"})
 
-      {:error, {:issue_failed, _code, output}} ->
-        Logger.error("Cert issue failed for #{fqdn}: #{output}")
+      {:error, {:issue_failed, code, _output}} ->
+        Logger.error("Cert issue failed for #{fqdn}: exit #{inspect(code)}")
         json(conn, 500, %{error: "cert_issue_failed"})
 
       {:error, {:ensure_failed, reason}} ->

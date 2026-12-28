@@ -87,4 +87,104 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
                config: Path.join(dir, "missing.toml")
              )
   end
+
+  test "a new apex is visible to a bind only after the fixture gains it", %{dir: dir} do
+    base = Path.join(dir, "gateway.toml")
+
+    File.write!(base, """
+    listen = "127.0.0.1:8080"
+
+    [[domain]]
+    suffix = "example.com"
+    fallthrough = "parked"
+    """)
+
+    opts = [routes_enabled: true, bin: @bin, config: base]
+    assert {:ok, suffixes} = Mjolnir.Gateway.Config.apex_suffixes(opts)
+    refute "fresh.dev" in suffixes
+
+    File.write!(
+      base,
+      File.read!(base) <>
+        """
+        [[domain]]
+        suffix = "fresh.dev"
+        fallthrough = "parked"
+        """
+    )
+
+    assert {:ok, suffixes} = Mjolnir.Gateway.Config.apex_suffixes(opts)
+    assert "fresh.dev" in suffixes
+    assert "example.com" in suffixes
+  end
+
+  test "a drop-in route reserves the host and a free name does not", %{dir: dir} do
+    base = Path.join(dir, "gateway.toml")
+
+    File.write!(base, """
+    listen = "127.0.0.1:8080"
+
+    [[domain]]
+    suffix = "example.com"
+    fallthrough = "parked"
+    """)
+
+    File.write!(Path.join(dir, "gateway.d/taken.toml"), """
+    [[route]]
+    apex = "example.com"
+    subdomain = "taken"
+    backend = "10.0.0.9:3000"
+    """)
+
+    opts = [routes_enabled: true, bin: @bin, config: base]
+    assert {:ok, reserved} = Mjolnir.Gateway.Config.reserved_hosts(opts)
+    assert MapSet.member?(reserved, "taken.example.com")
+
+    assert {:error, :host_reserved} =
+             Mjolnir.Gateway.Admission.for_deploy("app", "taken.example.com",
+               registry_get: fn _ -> {:error, :not_found} end,
+               reserved_hosts: fn -> {:ok, reserved} end
+             )
+
+    assert :ok =
+             Mjolnir.Gateway.Admission.for_deploy("app", "free.example.com",
+               registry_get: fn _ -> {:error, :not_found} end,
+               reserved_hosts: fn -> {:ok, reserved} end
+             )
+  end
+
+  test "a malformed drop-in fails a strict check and still allows a site install", %{dir: dir} do
+    base = Path.join(dir, "gateway.toml")
+
+    File.write!(base, """
+    listen = "127.0.0.1:8080"
+
+    [[domain]]
+    suffix = "example.com"
+    fallthrough = "parked"
+    """)
+
+    File.write!(Path.join(dir, "gateway.d/broken.toml"), "[[route]\n")
+    opts = [routes_enabled: true, bin: @bin, config: base]
+    assert {:error, :gateway_config_unreadable} = Mjolnir.Gateway.Config.check(opts)
+
+    assert {:ok, :installed} =
+             Mjolnir.Gateway.Certs.ensure("blog.example.com",
+               routes_enabled: true,
+               bin: @bin,
+               gateway_toml_path: base,
+               config: base,
+               domain: false,
+               cert: "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n",
+               key: "-----BEGIN PRIVATE KEY-----\nFAKE\n-----END PRIVATE KEY-----\n",
+               certs_dir: Path.join(dir, "certs"),
+               validate_pair: fn _, _ -> :ok end,
+               cert_covers: fn _, _ -> :ok end,
+               reload: fn -> :ok end,
+               chown: fn _, _, _ -> :ok end
+             )
+
+    assert File.read!(base) =~ "blog.example.com"
+    refute File.read!(base) =~ "[[domain]]\nsuffix = \"blog.example.com\""
+  end
 end

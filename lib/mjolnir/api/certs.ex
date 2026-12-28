@@ -44,9 +44,8 @@ defmodule Mjolnir.API.Certs do
   @typedoc "Injectable effect seam; defaults capture the real host commands."
   @type ops :: %{
           issue_cmd: (String.t() -> {:ok, map()} | {:error, term()}),
-          ensure:
-            (String.t(), String.t(), String.t(), keyword() ->
-               {:ok, atom()} | {:error, term()}),
+          ensure: (String.t(), String.t(), String.t(), keyword() ->
+                     {:ok, atom()} | {:error, term()}),
           list_certs: (-> {:ok, [map()]} | {:error, term()})
         }
 
@@ -352,7 +351,7 @@ defmodule Mjolnir.API.Certs do
         read_issued(out)
 
       {output, code} ->
-        Logger.error("cert issue failed for #{fqdn} (exit #{code}): #{output}")
+        Logger.error("cert issue failed for #{fqdn} (exit #{code})")
         {:error, {:issue_failed, code, output}}
     end
   rescue

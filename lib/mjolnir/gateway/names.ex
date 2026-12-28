@@ -18,6 +18,6 @@ defmodule Mjolnir.Gateway.Names do
   end
 
   defp label?(label) do
-    byte_size(label) in 1..63 and label =~ ~r/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
+    byte_size(label) in 1..63 and label =~ ~r/\A[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\z/
   end
 end
