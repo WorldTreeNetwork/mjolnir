@@ -10,6 +10,11 @@ publish with `mj`. Do not commit keypair files.
 | `lightning-mesh` | lightning.worldtree.network | `9m9YdqCFcQKGtLzAk2rKYMLK9xw9zERpJiEqWk3NAfaQ` | `~/work/WorldTree/lightning-mesh/docs-web` | `build/` (`./scripts/publish.sh`) | `~/.config/mjolnir/identikey.json` |
 | `intentional` | intentional.agency, www.intentional.agency | `DkDaveebrZXCEoqxcFAJDLu7o2qqRm3zuBDfyGFCDcPZ` | `mjolnir/sites/intentional-agency/` | the folder itself | `~/.config/mjolnir/intentional-identikey.json` (host `/etc/mjolnir/intentional-identikey.json`) |
 | `park` | park.worldtree.network | `5N6QezYt2LhQyrNDywUvsYoaVJEC2xWDV7QTnfGRH6rw` | `mjolnir/sites/park/` | the folder itself | `~/.config/mjolnir/park-identikey.json` (host `/etc/mjolnir/park-identikey.json`) |
+| `offline` | catalog.worldtree.network, openstacks.worldtree.network | same as `park` | `mjolnir/sites/offline/` | the folder itself | same as `park` |
+
+`openstacks` served the site `worldtree-catalog` (fp `AEydMSo2notD7gnt9rb5yuDnvq2esAZMUcnUaZsUcLpo`)
+until 2026-12-28. Its files are still on the host. To bring it back, write that
+fp and site into the alias index file (see Remint).
 
 `~/work/WorldTree/intentional.agency/` is notes, not the published tree.
 Skip `e2e` / `e2e2` / `prunetest` — fixtures, not materialized.
