@@ -705,3 +705,50 @@ The `Transport` of §4.2 has five more members, because D3 cannot be answered fr
 **S5 was not started.** Its gate (F6) needs real captures and encoders in two browsers and a real-device pass (C1 standalone), and its adapter needs the pinned Hang publish sources, which this machine's dependency tree does not hold.
 
 **The three P2 of the call-out order review, before S6.** Read again in `cef9ecb8` and run on 2026-12-27: with `C/bridge.ts` and `C/owned-reader.ts` as they were before it, X1 to X4 (`mjolnir-rurh.9.2.9`), R1, R2, R3 and R5 (`.10`) and W2 (`.11`) fail; with today's sources they pass. W1 (`.11`) passes on both: it pins a decision, not a change.
+
+## S6 implementation notes
+
+Added with commit S6: `C/call/supervised.ts`, with `C/call/supervised.test.ts` (fakes), `C/call/supervised.mutants.test.mjs` and `C/supervised.pinned.test.ts` (the real adapter and the real reader). Nothing above is changed. Nothing imports the module and today's page is as it was; the import is S8's. S6 depends on S1–S4 and not on S5.
+
+**What S6 is.** `SupervisedCore`: `join()`, `reconnect()`, `hint("online" | "visible")`, `leave()`, `view()`, and one listener that is told when the view changed. It owns the `Pacing`, the `Opaques` and the `Readers` of the session, at most one attempt, and at most one current connection. It is the only caller of the dial port. It publishes nothing: every place where S7 adds a step of §4.3 or §4.4 is marked `S7` in the text.
+
+Every call, settled promise and timer is one synchronous step: the call is applied, everything is read again (the clocks, `ended()`, the feed, the admission), the page is told. A call from inside a step runs after it, in the same turn. There is one timer, set anew after each step.
+
+**What S6 claims, by rule.** Each line is a test, and at least one named change in the mutants file.
+
+- **D1, D3, D4.** An attempt has 10 s, compared on every step, so a timer that slept lets nothing late in. A candidate is installed at the change that completes D3's conditions, whichever comes last, and in the same step the end, the limit, its own revision, the call's end and the stop are read again. One outcome: installed, failed with one cause and charged once, or given up here and not charged. What arrives after the outcome is closed and nobody is told.
+- **§4.3, steps 1, 2, 5 and 6.** A close, a feed that ends or fails, discovery that is lost and the expiry of the connection's own revision are each one loss. The readers go offline in the step in which the connection goes, once each, before the next dial. Steps 3 and 4 are S7's.
+- **§4.4, the transport rows.** A handoff that fails, is refused, is answered `expired`, ends or passes its limit leaves A, its feed and its readers untouched, uncharged, with `kept` in the view. One that succeeds: readers offline, B current, readers reconciled from B's set, then A closed; A's late close is no loss. A ending while B is pending: one loss step, no second round, B installs as the outage's first.
+- **§4.8 on the core.** P4's 83 times exactly, with rounds failing and with rounds that install and drop; the timer alone at maximum jitter; the four counts apart; 29 s and 31 s; the stop, also when its timer slept.
+- **§4.9, with an injected source.** The candidate is read for each relay and never kept; the token is held by no field. The call's end stops everything, before any call is applied. `expired` from a relay rejects the revision presented and no other. With nothing to present no round starts, by time or by click.
+- **Leave.** In one step every dial is aborted, every session, input, output and reader let go of, and no timer or listener is left; also from inside an install and from the page's own listener.
+- **T18.** The view, the causes and the core itself hold no token, address or relay text, and nothing is printed.
+- **On the real parts** (`C/supervised.pinned.test.ts`, the pinned Lite-06 pair and a real `DecryptBridge`). After a drop the core dials again by itself and the same reader accepts the same epoch and plays into the mirror a player already holds. A connector call that is out when discovery is lost has settled when the loss step returns (the condition the S2 review set). After a failed handoff the reader plays on; after a successful one it plays from the new line.
+
+**The interface of the admission.** `AdmissionSnapshot` is §4.9's. `AdmissionSource` has one method more: `admitted(rev)`, called by the core in the install step and nowhere else. A3 says the supervisor sets `active`; with `snapshot` and `onChange` alone it had no way to.
+
+**Readings taken where the text left a choice.**
+
+1. **A loss waits up to 100 ms for its cause** (left open by the S4 notes). When the streams fail and `ended()` says nothing, the connection stops being current and its readers go offline at once; only the transport is held, up to 100 ms, to hear a code. The loss is given to the pacing then. So a `refused` paces as one. Cost: a loss with no code is redialed at most 100 ms later. No round starts meanwhile, and a replacement that becomes usable meanwhile installs at once, the loss being settled first. The same wait applies to a candidate whose feed ends.
+2. **`expired` from another relay does not end a healthy connection.** If a handoff presents the revision A was admitted with and B's relay says `Expired`, the revision is not presented again and A is kept until its own close or its own expiry by the page clock. §4.4 says A is untouched; P7 speaks of dials.
+3. **A candidate whose discovery is refused waits for the limit** and then fails as `lost`, as D3 says, if its session stays open. It is not failed sooner.
+4. **A round is charged if a relay failed any attempt of it.** One that ended only because its revision expired or its candidate was withdrawn is abandoned: uncharged, next round at the hint floor.
+5. **`join()` returns nothing here.** G5's promise depends on the gate and is S7's.
+6. **A changed admission is a hint only if the candidate's revision changed**, and only with no connection.
+
+**For S7.**
+
+- The gate, generations, sources, choices, the self reader and the guard; steps 3 and 4 of the loss step; `join()`'s promise. The handoff scheduled 60 s before an expiry, once per pair (A4), and A3's comparison of a shorter replacement: here a paste while healthy asks for nothing.
+- **The pause step.** The core acknowledges a pause as soon as it has let go of the attempt, since it holds nothing else. S7 must release the sources and pending acquisitions before that call (`#tick`, marked).
+- `Readers` skips the own label; the feed collects its paths.
+- T10's clause on the self reader and its deferred events, and the generation columns of T7 and T16, are not shown here.
+
+**For S8.**
+
+- The real `AdmissionSource` over `admission.ts`, the real reader port, the text of each state. `view().pacing.budget.limiting` is P9's line; `retryAt` is the countdown, on the monotonic clock.
+- "Transport API missing" (§4.10) is not a state of this core yet.
+- **Transport constructors are counted only if the adapter reports them.** `DialOptions` has a new optional `opened()`, which the core passes to the pacing; `C/page/dial.ts` does not call it, because the pin has no hook for it. T11 shows the count with a fake. A count of real constructors (S9's C3 and the four-address ceiling) needs its own instrumentation, and until then `counts.opens` is 0 on the page.
+
+**What cannot be shown by one change** is listed in the mutants file: guards that stand twice.
+
+**Not in S6.** No generation, output, source or page wiring. S5 was not started: its gate needs real captures and encoders in Firefox and Brave, a real-device pass and the pinned Hang publish sources. Nothing was run in a browser or through a relay process; how a real browser orders a stream's failure and the close code is still C4's and C5's to show. No page build, no artifact, no deploy; `sources_sha256` moved, as with S3 and S4.
