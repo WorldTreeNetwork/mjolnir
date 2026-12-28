@@ -610,6 +610,47 @@ const MUTANTS = [
     kills: [/^budget: the view says when the budget is what holds the next round/],
     oracle: true,
   },
+  // ---- a cause heard after the loss (review of S6, P1) ----
+  {
+    name: "late-refusal-ignored",
+    breaks: "a refusal heard after the loss puts the outage on the slow tier",
+    find: '    if (cause === "refused" || cause === "incompatible") o.slow = true;\n    return true;\n  }\n\n  /** Leave',
+    put: "    return true;\n  }\n\n  /** Leave",
+    kills: [/^a cause heard after the loss/],
+    oracle: true,
+  },
+  {
+    name: "late-busy-ignored",
+    breaks: "a busy heard after the loss holds the next round 5 s from that reply",
+    find: '    this.#unexplained = null;\n    if (cause === "busy") this.#hold(now);\n',
+    put: "    this.#unexplained = null;\n",
+    kills: [/^a cause heard after the loss/],
+    oracle: true,
+  },
+  {
+    name: "cause-of-any-loss",
+    breaks: "a cause is taken for the connection that was lost without one, and no other",
+    find: "    if (o === null || this.#unexplained !== round) return false;",
+    put: "    if (o === null) return false;",
+    kills: [/^a cause heard after the loss/, /^handoff: A ends and nobody says why/],
+    oracle: true,
+  },
+  {
+    name: "cause-taken-twice",
+    breaks: "a loss has one cause",
+    find: '    this.#unexplained = null;\n    if (cause === "busy") this.#hold(now);\n',
+    put: '    if (cause === "busy") this.#hold(now);\n',
+    kills: [/^a cause heard after the loss/],
+    oracle: true,
+  },
+  {
+    name: "cause-after-the-replacement",
+    breaks: "once another connection is installed the old one's cause changes nothing",
+    find: "    this.#want = { hint: false, click: false };\n    this.#unexplained = null;\n",
+    put: "    this.#want = { hint: false, click: false };\n",
+    kills: [/^a cause heard after the loss/],
+    oracle: true,
+  },
   // ---- clock readings (review P2) ----
   {
     name: "numeric-string-accepted-as-a-clock",

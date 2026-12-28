@@ -724,6 +724,57 @@ test("handoff: a refusal B received before A ended is kept for the round: the ou
   assert.deepEqual([sim.p.view().tier, sim.p.view().failures, sim.p.view().eligibleAt], ["slow", 1, 131 * S]);
 });
 
+test("handoff: A ends and nobody says why, B is refused, and then A's cause is heard: the count, the tier and the next round are those of a loss whose cause was known at once", () => {
+  for (const cause of ["lost", "refused", "incompatible", "expired"] as const) {
+    const after = [true, false].map((atOnce) => {
+      const { sim, a } = healthy();
+      sim.p.click();
+      const b = begun(sim);
+      sim.t = 101 * S;
+      assert.equal(sim.p.lost(a.id, atOnce ? cause : undefined), true);
+      assert.deepEqual([sim.p.view().state, sim.p.view().round?.id], ["dialing", b.id], "B is the outage's round from the loss on");
+      sim.t += 50;
+      sim.p.answer(b.id, "refused");
+      sim.p.fail(b.id);
+      sim.t += 50;
+      assert.equal(sim.p.explain(a.id, cause), !atOnce);
+      const v = sim.p.view();
+      return [v.failures, v.tier, v.outageStartedAt, v.eligibleAt];
+    });
+    assert.deepEqual(after, [[1, "slow", 101 * S, 131_050], [1, "slow", 101 * S, 131_050]], cause);
+  }
+});
+
+test("a cause heard after the loss: a refusal is slow and busy holds 5 s from that reply, nothing is charged again; it is taken once, for that connection, and not after another was installed", () => {
+  const { sim, a } = healthy();
+  sim.p.lost(a.id);
+  assert.deepEqual([sim.p.view().tier, sim.p.view().failures, sim.p.view().eligibleAt], ["fast", 0, sim.t]);
+  assert.equal(sim.p.explain(a.id + 1, "refused"), false, "another connection's");
+  sim.t += 60;
+  assert.equal(sim.p.explain(a.id, "busy"), true);
+  assert.equal(sim.p.view().holdUntil, sim.t + 5 * S);
+  assert.equal(sim.p.explain(a.id, "refused"), false, "once");
+  assert.deepEqual([sim.p.view().tier, sim.p.view().failures], ["fast", 0]);
+  sim.t += 5 * S;
+  const b = begun(sim);
+  sim.p.install(b.id);
+  sim.p.lost(b.id);
+  assert.equal(sim.p.explain(b.id, "incompatible"), true);
+  assert.deepEqual([sim.p.view().tier, sim.p.view().failures], ["slow", 1]);
+  // A loss that had its cause takes no second one.
+  const typed = healthy();
+  typed.sim.p.lost(typed.a.id, "lost");
+  assert.equal(typed.sim.p.explain(typed.a.id, "refused"), false);
+  // Nor one whose replacement is already in.
+  const late = healthy();
+  late.sim.p.click();
+  const next = begun(late.sim);
+  late.sim.p.lost(late.a.id);
+  late.sim.p.install(next.id);
+  assert.equal(late.sim.p.explain(late.a.id, "refused"), false);
+  assert.equal(late.sim.p.view().tier, "fast");
+});
+
 test("handoff: B replaces A; A's late close is ignored; B lost before 30 s is a charge even though no outage was open", () => {
   const { sim, a } = healthy();
   sim.p.click();

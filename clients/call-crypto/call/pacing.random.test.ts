@@ -2,7 +2,8 @@
 //
 // The generator issues every call the module has, in every state it knows: Join, hints of each
 // kind, Reconnect clicks, rounds that fail, are cancelled or install, relay answers of each cause,
-// port calls and transport opens, losses of the current and of replaced connections, stale ids,
+// port calls and transport opens, losses of the current and of replaced connections, with a cause,
+// without one and with one that is heard later, stale ids,
 // the pause acknowledgement, Leave, and clock moves from 0 ms to past the 30-minute stop, aimed at
 // the boundaries (the next eligible instant and the millisecond before it, 30 s of stability, 120 s
 // into the outage, the stop, and the instant 30 s before the stop so that the two coincide), with
@@ -115,6 +116,8 @@ class Oracle {
   fullAt = 0;
   pauses = 0;
   owed = false;
+  /** The lost connection nobody has said the cause of. */
+  unsaid: number | null = null;
   /** The round the stop cancelled last, and how often the stop and stability fell on one instant. */
   cancelledByStop: number | null = null;
   ties = 0;
@@ -370,11 +373,12 @@ class Oracle {
     if (r === null || r.id !== id) return false;
     this.round = null;
     this.conn = { id, at: this.now };
+    this.unsaid = null;
     if (this.outage !== null) this.outage.log.push({ k: "installed" });
     this.asked = { hint: false, click: false };
     return true;
   }
-  lost(id: number, cause: Cause, j: number): boolean {
+  lost(id: number, cause: Cause | undefined, j: number): boolean {
     const c = this.conn;
     if (this.closed || c === null || c.id !== id) return false;
     const short = this.now - c.at < STABLE;
@@ -388,6 +392,15 @@ class Oracle {
     if (o.cut) this.pause(o);
     if (cause === "busy") this.hold = Math.max(this.hold, this.now + BUSY);
     if (cause === "refused" || cause === "incompatible" || (this.round !== null && this.round.refused)) o.slow = true;
+    if (cause === undefined) this.unsaid = id;
+    return true;
+  }
+  /** The cause of a loss, heard after it: P2 applies from now on, and P3 has had its charge. */
+  explain(id: number, cause: Cause): boolean {
+    if (this.closed || this.unsaid !== id) return false;
+    this.unsaid = null;
+    if (cause === "busy") this.hold = Math.max(this.hold, this.now + BUSY);
+    if ((cause === "refused" || cause === "incompatible") && this.outage !== null) this.outage.slow = true;
     return true;
   }
   pauseHandled(): boolean {
@@ -612,6 +625,7 @@ function runSeed(seed: number): void {
     eq(p.abandon(id), false, "stale abandon");
     eq(p.answer(id, cause), false, "stale answer");
     eq(p.dial(id, 0), false, "stale dial");
+    if (id !== m.unsaid) eq(p.explain(id, cause), false, "stale explain");
     hit(id === m.cancelledByStop ? "stop:late install refused" : "stale");
   };
 
@@ -663,6 +677,7 @@ function runSeed(seed: number): void {
             m.owed ? (state === "paused" ? 12 : 30) : 1,
           ],
     );
+    const explains = m.unsaid !== null && choice !== 0 && choice !== 5 && int(4) === 0;
     if (choice === 0) {
       op = "move";
       move(v, to);
@@ -671,6 +686,23 @@ function runSeed(seed: number): void {
         fresh = false;
         hit("clock:silent move");
         continue;
+      }
+    } else if (explains) {
+      // The cause of an earlier loss, after whatever happened since; now and then for another round.
+      const id = int(5) === 0 ? someId() : m.unsaid!;
+      const cause = pick(causes);
+      op = `explain ${id} ${cause}`;
+      m.pass(clock);
+      const was = m.tier(m.now);
+      const charges = m.charges();
+      const accepted = p.explain(id, cause);
+      eq(accepted, m.explain(id, cause), "explain");
+      eq(p.view().failures, charges, "a cause heard late is no charge");
+      if (accepted) {
+        hit("explained");
+        if (charges > 0 && was === "fast" && m.tier(m.now) === "slow") hit("explained:slow after a charge");
+        if (m.round !== null) hit("explained:while a round is outstanding");
+        eq(p.explain(id, cause), false, "the same cause twice");
       }
     } else if (choice === 8) {
       op = "join";
@@ -749,8 +781,13 @@ function runSeed(seed: number): void {
       } else if (k < 48) {
         op = `install ${id}`;
         const had = m.conn !== null;
+        const unsaid = m.unsaid;
         const accepted = p.install(id);
         eq(accepted, m.install(id), "install");
+        if (accepted && unsaid !== null) {
+          eq(p.explain(unsaid, "refused"), false, "a cause after the replacement is in");
+          hit("explained:too late");
+        }
         if (accepted) installedAt.set(id, m.now);
         if (m.conn?.id === id && had) hit("install:handoff");
       } else if (k < 55) {
@@ -767,7 +804,7 @@ function runSeed(seed: number): void {
       }
     } else if (choice === 5 && m.conn !== null) {
       const id = int(5) === 0 ? someId() : m.conn.id;
-      const cause = pick(causes);
+      const cause = pick([...causes, undefined, undefined, undefined]);
       op = `lost ${id} ${cause}`;
       m.pass(clock);
       const c = m.conn;
@@ -863,6 +900,10 @@ test("pacing: random calls and clock moves reached every state, boundary and eve
     "connected:offered at or after stability": 700,
     "connected:pending request has its wake": 9000,
     "connected:pending request the stop will drop": 150,
+    "explained": 1200,
+    "explained:slow after a charge": 60,
+    "explained:too late": 60,
+    "explained:while a round is outstanding": 350,
     "fail:charged": 19000,
     "fail:kept the connection": 200,
     "install:handoff": 250,

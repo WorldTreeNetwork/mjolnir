@@ -214,6 +214,8 @@ export class Pacing {
   #lastStart = -Infinity;
   #retry: Retry | null = null;
   #want = { hint: false, click: false };
+  /** The connection whose loss was given without a cause, until one is or another is installed. */
+  #unexplained: number | null = null;
   #holdUntil = -Infinity;
   /** The budget, in milliseconds of refill: BUDGET_REFILL_MS is one token. */
   #credit = BUDGET_TOKENS * BUDGET_REFILL_MS;
@@ -404,11 +406,17 @@ export class Pacing {
     this.#conn = { id: round, installedAt: now };
     this.#retry = null;
     this.#want = { hint: false, click: false };
+    this.#unexplained = null;
     return true;
   }
 
-  /** The connection installed by `round` ended. False for any other, such as one already replaced. */
-  lost(round: number, cause: Cause): boolean {
+  /**
+   * The connection installed by `round` ended, now. False for any other, such as one already replaced.
+   * Called at the instant the connection is known to be gone, whether or not it is known why: from
+   * here it gathers no stability, and an outstanding round is the outage's. Without a cause it is an
+   * ordinary loss until `explain` says otherwise.
+   */
+  lost(round: number, cause?: Cause): boolean {
     const now = this.#advance();
     const c = this.#conn;
     if (this.#closed || c === null || c.id !== round) return false;
@@ -431,6 +439,22 @@ export class Pacing {
     }
     if (cause === "busy") this.#hold(now);
     if (cause === "refused" || cause === "incompatible" || (this.#live !== null && this.#live.slow)) o.slow = true;
+    if (cause === undefined) this.#unexplained = round;
+    return true;
+  }
+
+  /**
+   * Why the connection of `round` ended, when `lost` was called for it without a cause. Once, and
+   * not after another connection was installed. It charges nothing and schedules nothing: it can
+   * only put the outage on the slow tier, or hold the next round for 5 s from this reply.
+   */
+  explain(round: number, cause: Cause): boolean {
+    const now = this.#advance();
+    const o = this.#outage;
+    if (o === null || this.#unexplained !== round) return false;
+    this.#unexplained = null;
+    if (cause === "busy") this.#hold(now);
+    if (cause === "refused" || cause === "incompatible") o.slow = true;
     return true;
   }
 
