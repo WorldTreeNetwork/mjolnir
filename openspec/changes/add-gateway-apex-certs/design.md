@@ -44,6 +44,21 @@ After the server loads a config at startup or reload and swaps the route table, 
 
 `config classify HOST` returns `local`, `iroh`, `parked` or `reject` from the same loader, with the tolerance `site-certs` requires: a missing base file is `reject`, an unparseable drop-in is skipped, any other base failure exits non-zero. It replaces the parser in `Gateway.Classify`, which keeps its API and errors.
 
+### Interface between the two builds
+`config check --json` on success, exit 0, one object on stdout:
+```json
+{"version": 1,
+ "digest": "<64 lowercase hex>",
+ "apexes": [{"suffix": "example.com", "fallthrough": "none", "wildcard": true}],
+ "names": ["example.com", "*.example.com"],
+ "hosts": [{"fqdn": "app.example.com", "kind": "route", "source": "gateway.d/apps.toml", "backend": "10.0.0.1:3000"}]}
+```
+`kind` is `route` or `alias`. `source` is `gateway.toml` or `gateway.d/<file name>`; with `--replace` it is the destination's name. `backend` is as written (`ip:port`, `unix:/path`), or the node id for an alias. `hosts` lists every accepted declaration, including an alias shadowed by a route. Failure: exit 1, nothing on stdout, reason on stderr. Unknown keys are ignored by the reader; a different `version` is an error.
+
+`--replace FILE=CANDIDATE`: `FILE` is a bare name in the drop-in directory. `applied-config` is `<state dir>/applied-config` (production `/var/lib/mjolnir-gateway/applied-config`), mode 0644, holding the digest and a newline.
+
+`config classify HOST`: exit 0 and one word on stdout, `local`, `iroh`, `parked` or `reject`. Any base file failure other than a missing file: exit 1, nothing on stdout. Both commands accept `--config PATH`.
+
 ## D8. Controller
 `Mjolnir.Gateway.Config.check/1` runs D7 through an injectable seam. When `:gateway_routes_enabled` is false (dev, tests) it is not run and the configured apex list is used. Otherwise any failure, including a missing file or an older binary, is `{:error, :gateway_config_unreadable}`. It replaces `:gateway_apexes` reads in `Gateway.Routes`, `API.Domains` and `Gateway.Certs`.
 
