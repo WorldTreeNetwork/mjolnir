@@ -90,18 +90,38 @@ defmodule Mjolnir.Gateway.Classify do
   # The gateway binary reads files, so the documents go to a private directory
   # for the one call. Drop-ins keep their order.
   defp with_documents(base_toml, dropins, fun) do
-    dir =
-      Path.join(
-        System.tmp_dir!(),
-        "mjolnir-classify-" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
-      )
+    name = "mjolnir-classify-" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
 
+    # The first place that takes the directory. Under the service unit `/tmp`
+    # is read-only and `/tmp/mjolnir` is not.
+    made =
+      Enum.find_value(scratch_parents(), fn parent ->
+        dir = Path.join(parent, name)
+        if File.mkdir(dir) == :ok, do: dir
+      end)
+
+    case made do
+      nil -> {:error, :gateway_config_unreadable}
+      dir -> in_directory(dir, base_toml, dropins, fun)
+    end
+  end
+
+  defp scratch_parents do
+    case Process.get(:mjolnir_gateway_scratch_dirs) do
+      dirs when is_list(dirs) ->
+        dirs
+
+      _ ->
+        Enum.filter([System.tmp_dir(), "/tmp/mjolnir", "/var/run/mjolnir"], &is_binary/1)
+    end
+  end
+
+  defp in_directory(dir, base_toml, dropins, fun) do
     base = Path.join(dir, "gateway.toml")
     dropin_dir = Path.join(dir, "gateway.d")
 
     try do
-      with :ok <- File.mkdir(dir),
-           :ok <- File.chmod(dir, 0o700),
+      with :ok <- File.chmod(dir, 0o700),
            :ok <- File.mkdir(dropin_dir),
            :ok <- File.write(base, base_toml),
            :ok <- write_dropins(dropin_dir, dropins) do

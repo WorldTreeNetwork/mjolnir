@@ -61,6 +61,26 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     assert before ==
              File.ls!(System.tmp_dir!())
              |> Enum.filter(&String.starts_with?(&1, "mjolnir-classify-"))
+
+    # Under the service unit the usual temporary directory is read-only.
+    locked = Path.join(dir, "locked")
+    child = Path.join(dir, "child")
+    File.mkdir_p!(locked)
+    File.mkdir_p!(child)
+    File.chmod!(locked, 0o555)
+    on_exit(fn -> Process.delete(:mjolnir_gateway_scratch_dirs) end)
+
+    Process.put(:mjolnir_gateway_scratch_dirs, [locked, Path.join(dir, "absent"), child])
+    assert {:ok, :local} = Classify.classify("app.example.com", base, [route.("app")])
+    assert File.ls!(child) == []
+
+    Process.put(:mjolnir_gateway_scratch_dirs, [locked])
+
+    assert {:error, :gateway_config_unreadable} =
+             Classify.classify("app.example.com", base, [route.("app")])
+
+    Process.put(:mjolnir_gateway_scratch_dirs, [])
+    assert {:error, :gateway_config_unreadable} = Classify.classify("app.example.com", base)
   end
 
   test "the real binary reports apexes, a unix collision, a missing file, and classify", %{
