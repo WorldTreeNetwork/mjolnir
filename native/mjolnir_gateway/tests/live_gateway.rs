@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! The real `mjolnir-gateway` binary, on loopback, against stand-in ACME and
 //! Cloudflare servers. These tests fail when a bad name, a stuck order, a
 //! wrong certificate, or a bad file stops another host or the accept loop.
@@ -21,6 +22,7 @@ struct Fakes {
     slow: Vec<String>,
     orders_by_url: Vec<(String, String, u8)>,
     next_id: u32,
+    issued: std::collections::HashMap<String, String>,
 }
 
 fn b64url_decode(input: &str) -> Option<Vec<u8>> {
@@ -69,6 +71,33 @@ fn jws_json(body: &str) -> Option<serde_json::Value> {
     }
     let raw = b64url_decode(payload)?;
     serde_json::from_slice(&raw).ok()
+}
+
+fn chain_for_finalize(body: &str, fallback: &str) -> String {
+    let der = jws_json(body)
+        .and_then(|value| {
+            value
+                .get("csr")
+                .and_then(|item| item.as_str())
+                .map(str::to_owned)
+        })
+        .and_then(|csr| b64url_decode(&csr));
+    let ca_key = rcgen::KeyPair::generate().unwrap();
+    let mut ca_params = rcgen::CertificateParams::new(vec!["Fake CA".into()]).unwrap();
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    ca_params.not_before = rcgen::date_time_ymd(2024, 1, 1);
+    ca_params.not_after = rcgen::date_time_ymd(2035, 1, 1);
+    let ca = ca_params.self_signed(&ca_key).unwrap();
+    if let Some(der) = der {
+        let csr = rustls::pki_types::CertificateSigningRequestDer::from(der.as_slice());
+        if let Ok(params) = rcgen::CertificateSigningRequestParams::from_der(&csr) {
+            if let Ok(cert) = params.signed_by(&ca, &ca_key) {
+                return format!("{}{}", cert.pem(), ca.pem());
+            }
+        }
+    }
+    let _ = (ca, ca_key);
+    pem_for(fallback)
 }
 
 fn pem_for(name: &str) -> String {
@@ -291,11 +320,20 @@ fn acme_response(
         {
             item.2 = 2;
         }
+        let name = g
+            .orders_by_url
+            .iter()
+            .find(|(url, _, _)| url.ends_with(&format!("/order/{id}")))
+            .map(|(_, name, _)| name.clone())
+            .unwrap_or_default();
         let doc = serde_json::json!({
             "status": "valid",
+            "authorizations": [format!("{base}/authz/{id}")],
             "certificate": format!("{base}/cert/{id}"),
             "finalize": format!("{base}/finalize/{id}"),
         });
+        g.issued
+            .insert(id.to_owned(), chain_for_finalize(body, &name));
         return (200, String::new(), doc.to_string());
     }
     if let Some(id) = path.strip_prefix("/cert/") {
@@ -310,6 +348,15 @@ fn acme_response(
             let wrong = g.wrong.iter().any(|item| item == &name);
             (name, wrong)
         };
+        let stored = {
+            let g = state.lock().unwrap();
+            g.issued.get(id).cloned()
+        };
+        if let Some(chain) = stored {
+            if !wrong {
+                return (200, String::new(), chain);
+            }
+        }
         let issued = if wrong {
             "other.example".to_owned()
         } else {
@@ -380,10 +427,23 @@ fn start_gateway(config: &Path, state: &Path) -> Gateway {
     let tls_port = tls.local_addr().unwrap().port();
     drop(plain);
     drop(tls);
-    let child = Command::new(env!("CARGO_BIN_EXE_mjolnir-gateway"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mjolnir-gateway"));
+    command
         .env("STATE_DIRECTORY", state)
         .env("GATEWAY_CONFIG", config)
-        .env_remove("GATEWAY_ACME")
+        .env("MJOLNIR_GATEWAY_RELAY", "off")
+        .env("MJOLNIR_TEST_ATTEMPT_BUDGET_SECS", "20")
+        .env("MJOLNIR_TEST_PROPAGATION_SECS", "0")
+        .env("MJOLNIR_TEST_HTTP_TIMEOUT_MS", "2000")
+        .env("MJOLNIR_TEST_ORDER_POLL_MS", "40")
+        .env("MJOLNIR_TEST_PASS_INTERVAL_SECS", "1")
+        .env_remove("GATEWAY_ACME");
+    if let Some(parent) = config.parent() {
+        if let Ok(base) = std::fs::read_to_string(parent.join("cf-base")) {
+            command.env("MJOLNIR_TEST_CLOUDFLARE_API", base.trim().to_owned());
+        }
+    }
+    let child = command
         .stdout(Stdio::null())
         .stderr(std::fs::File::create(state.join("gw.err")).unwrap())
         .spawn()
@@ -412,7 +472,7 @@ fn wait_plain(port: u16) -> bool {
 }
 
 fn acme_config(acme: SocketAddr, cf: SocketAddr, dir: &Path, extra: &str) -> String {
-    format!(
+    let body = format!(
         r#"
 listen = "127.0.0.1:{{plain}}"
 listen_tls = "127.0.0.1:{{tls}}"
@@ -442,16 +502,12 @@ enabled = true
 email = "certs@example.com"
 directory = "http://{acme}/directory"
 cloudflare_api_token_file = "{token}"
-cloudflare_api_base = "http://{cf}/client/v4"
-attempt_budget_secs = 15
-propagation_secs = 0
-http_timeout_ms = 2000
-order_poll_ms = 40
-pass_interval_secs = 1
 {extra}
 "#,
         token = dir.join("token").display(),
-    )
+    );
+    std::fs::write(dir.join("cf-base"), format!("http://{cf}/client/v4")).unwrap();
+    body
 }
 
 #[test]
@@ -622,6 +678,7 @@ fn fill_ports(template: &str, plain: u16, tls: u16) -> String {
         .replace("127.0.0.1:{tls}", &format!("127.0.0.1:{tls}"))
 }
 
+#[cfg(feature = "issuance-test-hooks")]
 #[test]
 fn one_hanging_order_does_not_stop_the_next_name_or_plain_requests() {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -637,6 +694,7 @@ fn one_hanging_order_does_not_stop_the_next_name_or_plain_requests() {
         slow: vec!["slow.example.com".into()],
         orders_by_url: Vec::new(),
         next_id: 0,
+        issued: std::collections::HashMap::new(),
     }));
     let acme = spawn_http(Arc::clone(&fakes), true);
     let cf = spawn_http(Arc::clone(&fakes), false);
@@ -681,6 +739,7 @@ fn one_hanging_order_does_not_stop_the_next_name_or_plain_requests() {
     let _ = gw;
 }
 
+#[cfg(feature = "issuance-test-hooks")]
 #[test]
 fn ca_down_at_boot_recovers_without_a_restart() {
     let dir = tempfile::tempdir().unwrap();
@@ -695,6 +754,7 @@ fn ca_down_at_boot_recovers_without_a_restart() {
         slow: Vec::new(),
         orders_by_url: Vec::new(),
         next_id: 0,
+        issued: std::collections::HashMap::new(),
     }));
     let acme = spawn_http(Arc::clone(&fakes), true);
     let cf = spawn_http(Arc::clone(&fakes), false);
@@ -731,6 +791,7 @@ fn ca_down_at_boot_recovers_without_a_restart() {
     assert!(gw.child.try_wait().unwrap().is_none(), "gateway exited");
 }
 
+#[cfg(feature = "issuance-test-hooks")]
 #[test]
 fn two_sighups_during_an_order_place_one_order() {
     let dir = tempfile::tempdir().unwrap();
@@ -745,6 +806,7 @@ fn two_sighups_during_an_order_place_one_order() {
         slow: Vec::new(),
         orders_by_url: Vec::new(),
         next_id: 0,
+        issued: std::collections::HashMap::new(),
     }));
     let acme = spawn_http(Arc::clone(&fakes), true);
     let cf = spawn_http(Arc::clone(&fakes), false);
@@ -778,6 +840,7 @@ fn two_sighups_during_an_order_place_one_order() {
     assert!(gw.child.try_wait().unwrap().is_none());
 }
 
+#[cfg(feature = "issuance-test-hooks")]
 #[test]
 fn a_wrong_name_from_the_ca_is_not_stored() {
     let dir = tempfile::tempdir().unwrap();
@@ -792,6 +855,7 @@ fn a_wrong_name_from_the_ca_is_not_stored() {
         slow: Vec::new(),
         orders_by_url: Vec::new(),
         next_id: 0,
+        issued: std::collections::HashMap::new(),
     }));
     let acme = spawn_http(Arc::clone(&fakes), true);
     let cf = spawn_http(Arc::clone(&fakes), false);
@@ -825,6 +889,7 @@ fn a_wrong_name_from_the_ca_is_not_stored() {
     assert!(gw.child.try_wait().ok().flatten().is_none());
 }
 
+#[cfg(feature = "issuance-test-hooks")]
 #[test]
 fn restart_with_a_bad_name_keeps_serving_the_stored_certificate() {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -854,6 +919,7 @@ fn restart_with_a_bad_name_keeps_serving_the_stored_certificate() {
         slow: Vec::new(),
         orders_by_url: Vec::new(),
         next_id: 0,
+        issued: std::collections::HashMap::new(),
     }));
     let acme = spawn_http(Arc::clone(&fakes), true);
     let cf = spawn_http(Arc::clone(&fakes), false);
@@ -949,6 +1015,7 @@ fn handshake(port: u16, host: &str, der: &[u8]) -> bool {
         .is_ok()
 }
 
+#[cfg(feature = "issuance-test-hooks")]
 #[test]
 fn wildcard_turns_on_when_the_config_is_reloaded() {
     let dir = tempfile::tempdir().unwrap();
@@ -963,6 +1030,7 @@ fn wildcard_turns_on_when_the_config_is_reloaded() {
         slow: Vec::new(),
         orders_by_url: Vec::new(),
         next_id: 0,
+        issued: std::collections::HashMap::new(),
     }));
     let acme = spawn_http(Arc::clone(&fakes), true);
     let cf = spawn_http(Arc::clone(&fakes), false);
@@ -1020,9 +1088,12 @@ fn an_expired_1969_certificate_does_not_stop_startup() {
     let key_path = dir.path().join("key.pem");
     std::fs::write(&cert_path, cert.pem()).unwrap();
     std::fs::write(&key_path, key.serialize_pem()).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let plain = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tls_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = plain.local_addr().unwrap().port();
+    let tls = tls_listener.local_addr().unwrap().port();
+    drop(plain);
+    drop(tls_listener);
     let cfg = write_config(
         dir.path(),
         &format!(
@@ -1038,7 +1109,7 @@ fallthrough = "none"
 cert = "{cert}"
 key = "{key}"
 "#,
-            tls = port + 1,
+            tls = tls,
             cert = cert_path.display(),
             key = key_path.display(),
         ),
@@ -1054,6 +1125,7 @@ key = "{key}"
     drop(gw);
 }
 
+#[cfg(feature = "issuance-test-hooks")]
 #[test]
 fn upgrade_from_a_combined_certificate_completes_a_tls_handshake() {
     let _ = rustls::crypto::ring::default_provider().install_default();

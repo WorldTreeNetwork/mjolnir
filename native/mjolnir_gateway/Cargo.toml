@@ -7,6 +7,10 @@ authors = ["World Tree Network Foundation"]
 description = "Mjolnir edge gateway for HTTP, HTTPS and QUIC"
 repository = "https://github.com/Identikey/mjolnir"
 
+[features]
+# Loopback issuance timings for tests. Production builds leave this off.
+issuance-test-hooks = []
+
 [dependencies]
 mjolnir-protocol = { path = "../mjolnir_protocol", features = ["iroh"] }
 iroh = "1.0"
@@ -40,7 +44,7 @@ tower-http = { version = "0.6", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
-rcgen = "0.13"
+rcgen = { version = "0.13", features = ["x509-parser"] }
 
 [dev-dependencies]
 rand = "0.9"

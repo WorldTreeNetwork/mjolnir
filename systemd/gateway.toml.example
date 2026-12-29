@@ -35,6 +35,10 @@ tls_session_cache    = 4096     # session resumption tickets kept in memory
 # Only Cloudflare DNS-01 is supported in this iteration (spec Decision 2).
 # When [acme].enabled = true, the gateway obtains + renews its own certs.
 # When disabled, use the [tls] static-cert path below.
+# Each pinned name is one order. The legacy fullchain.pem, privkey.pem and
+# metadata.json files are read-only; the daemon never writes them. Roll back
+# only while those files are still the certificate you intend to serve.
+# One publisher owns the route table, the certificate catalog and applied-config.
 [acme]
 enabled            = true
 email              = "duke@worldtree.io"

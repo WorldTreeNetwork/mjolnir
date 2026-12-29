@@ -23,7 +23,7 @@ pub fn read_regular(path: &Path, max: u64) -> io::Result<Vec<u8>> {
         use std::os::unix::fs::OpenOptionsExt;
         let mut options = OpenOptions::new();
         options.read(true).custom_flags(O_NONBLOCK);
-        let mut file = options.open(path)?;
+        let file = options.open(path)?;
         let meta = file.metadata()?;
         if !meta.file_type().is_file() {
             return Err(io::Error::new(
@@ -31,14 +31,8 @@ pub fn read_regular(path: &Path, max: u64) -> io::Result<Vec<u8>> {
                 format!("{} is not a regular file", path.display()),
             ));
         }
-        if meta.len() > max {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{} is larger than {max} bytes", path.display()),
-            ));
-        }
         let mut buf = Vec::new();
-        file.read_to_end(&mut buf)?;
+        file.take(max + 1).read_to_end(&mut buf)?;
         if buf.len() as u64 > max {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,

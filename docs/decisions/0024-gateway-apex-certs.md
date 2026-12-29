@@ -11,15 +11,19 @@ stored name replaces it.
 length as a little-endian `u64`, the base bytes, then each drop-in in sorted
 source-name order as the name, a newline, the length, and the bytes. The
 digest is lowercase hex SHA-256. A comment that carries a new publication id
-changes it. The server writes that digest and a newline to
-`<state directory>/applied-config` at mode `0644` only after the route table
-swap. A failed write removes the file. Startup removes a marker left by an
-earlier process before the first swap.
+changes it. One publisher writes the route table, the certificate catalog, and
+`<state directory>/applied-config` (mode `0644`, digest plus a newline). It
+stages the marker, swaps both values, then renames the marker into place. An
+unchanged digest does not rewrite the marker. A failed stage keeps the live
+state. A failed rename puts the previous state back. Startup replaces a stale
+marker and retries a failed replace without exiting.
 
-Issuance runs on its own thread. It reads one configuration snapshot per pass
-and tells the accept loop when a name was stored. The accept loop is the only
-writer of the certificate catalog, so a reload cannot be overwritten by an
-older snapshot.
+Issuance runs on its own thread. Each pinned name is one order. The issuer
+sends the stored certificate to the publisher and does not write the catalog.
+The accept loop only loads the current state. The legacy
+`fullchain.pem` / `privkey.pem` / `metadata.json` triple stays readable for an
+older binary and is never written by this daemon. Leave `acme/names` in place
+until that older binary is no longer the rollback target.
 
 `config check --json` prints one object, version 1, with `digest`, `apexes`
 (`suffix`, `fallthrough`, `wildcard`), `names`, and `hosts` (`fqdn`, `kind`,

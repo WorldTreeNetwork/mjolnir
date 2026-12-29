@@ -135,6 +135,8 @@ fn atomic_write(path: &std::path::Path, data: &[u8]) -> Result<(), AcmeError> {
         let _ = fs::remove_file(&tmp_path);
         return Err(err.into());
     }
+    let dir = fs::File::open(parent)?;
+    dir.sync_all()?;
     Ok(())
 }
 
@@ -862,10 +864,16 @@ async fn cleanup_records(cf: &CloudflareClient, records: &[(ZoneId, crate::cloud
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 
+pub struct AccountFail {
+    pub message: String,
+    pub retry_after: Option<std::time::Duration>,
+}
+
 /// One account and the orders it opens. Calls are async on the issuer thread.
 pub struct CaSession {
     account: instant_acme::Account,
     retries: std::sync::Arc<std::sync::Mutex<Option<std::time::Duration>>>,
+    pending_creds: Option<(std::path::PathBuf, Vec<u8>)>,
 }
 
 pub struct OrderFail {
@@ -963,6 +971,16 @@ impl DnsOrder {
 }
 
 impl CaSession {
+    /// Retry storing credentials that were registered but not yet on disk.
+    pub fn flush_pending(&mut self) -> Result<(), AcmeError> {
+        let Some((path, bytes)) = self.pending_creds.clone() else {
+            return Ok(());
+        };
+        atomic_write(&path, &bytes)?;
+        self.pending_creds = None;
+        Ok(())
+    }
+
     pub async fn begin(&self, name: &str) -> Result<DnsOrder, OrderFail> {
         use instant_acme::{AuthorizationStatus, ChallengeType, Identifier, NewOrder};
         let _ = take_retry(&self.retries);
@@ -1015,17 +1033,31 @@ pub async fn open_account(
     email: &str,
     account_dir: &std::path::Path,
     timeout: std::time::Duration,
-) -> Result<CaSession, AcmeError> {
+) -> Result<CaSession, AccountFail> {
     let retries = std::sync::Arc::new(std::sync::Mutex::new(None));
-    let http = RetryClient {
-        inner: reqwest::ClientBuilder::new()
-            .timeout(timeout)
-            .build()
-            .map_err(|e| AcmeError::Acme(e.to_string()))?,
-        last_retry: std::sync::Arc::clone(&retries),
+    let http = match reqwest::ClientBuilder::new().timeout(timeout).build() {
+        Ok(inner) => RetryClient {
+            inner,
+            last_retry: std::sync::Arc::clone(&retries),
+        },
+        Err(err) => {
+            return Err(AccountFail {
+                message: err.to_string(),
+                retry_after: None,
+            });
+        }
     };
-    let account = load_or_create_account(directory, email, account_dir, Box::new(http)).await?;
-    Ok(CaSession { account, retries })
+    match load_or_create_account(directory, email, account_dir, Box::new(http)).await {
+        Ok((account, pending_creds)) => Ok(CaSession {
+            account,
+            retries,
+            pending_creds,
+        }),
+        Err(err) => Err(AccountFail {
+            message: err.to_string(),
+            retry_after: take_retry(&retries),
+        }),
+    }
 }
 
 struct RetryClient {
@@ -1093,7 +1125,9 @@ fn parse_retry_after(text: &str) -> Option<std::time::Duration> {
         return Some(std::time::Duration::from_secs(secs));
     }
     let date = httpdate::parse_http_date(text).ok()?;
-    date.duration_since(std::time::SystemTime::now()).ok()
+    let wait = date.duration_since(std::time::SystemTime::now()).ok()?;
+    let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    Some(std::time::Duration::from_secs(secs))
 }
 
 fn take_retry(
@@ -1107,18 +1141,54 @@ async fn load_or_create_account(
     email: &str,
     account_dir: &std::path::Path,
     http: Box<dyn instant_acme::HttpClient>,
-) -> Result<instant_acme::Account, AcmeError> {
+) -> Result<(instant_acme::Account, Option<(std::path::PathBuf, Vec<u8>)>), AcmeError> {
     use instant_acme::{Account, AccountCredentials, NewAccount};
+    let created = !account_dir.exists();
     fs::create_dir_all(account_dir)?;
+    if created {
+        if let Some(parent) = account_dir.parent() {
+            let dir = fs::File::open(parent)?;
+            dir.sync_all()?;
+        }
+    }
     let account_path = account_dir.join("account.json");
     match crate::files::read_regular(&account_path, crate::files::MAX_PEM) {
         Ok(data) => {
+            #[derive(serde::Deserialize)]
+            struct SavedDirectory {
+                directory: Option<String>,
+            }
+            let saved: SavedDirectory = serde_json::from_slice(&data)
+                .map_err(|e| AcmeError::Acme(format!("account.json parse: {e}")))?;
+            if saved.directory.as_deref() != Some(directory) {
+                tracing::error!(
+                    saved = ?saved.directory,
+                    configured = directory,
+                    "account file is for a different ACME directory; leaving the file in place"
+                );
+                return Err(AcmeError::Acme(
+                    "saved ACME directory does not match the configured directory".into(),
+                ));
+            }
             let creds: AccountCredentials = serde_json::from_slice(&data)
                 .map_err(|e| AcmeError::Acme(format!("account.json parse: {e}")))?;
-            return Ok(Account::from_credentials_and_http(creds, http).await?);
+            return Ok((Account::from_credentials_and_http(creds, http).await?, None));
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
+    }
+    // Prove the directory can store the key before the CA registers one.
+    let probe = account_dir.join(format!(".account-probe-{}", std::process::id()));
+    {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(&probe)?;
+        fs::remove_file(&probe)?;
     }
     let contact = format!("mailto:{email}");
     let (account, credentials) = Account::create_with_http(
@@ -1134,8 +1204,12 @@ async fn load_or_create_account(
     .await?;
     let creds_json = serde_json::to_vec(&credentials)
         .map_err(|e| AcmeError::Acme(format!("serialize credentials: {e}")))?;
-    atomic_write(&account_path, &creds_json)?;
-    Ok(account)
+    if let Err(err) = atomic_write(&account_path, &creds_json) {
+        // The key is already registered. Keep it and retry the write.
+        tracing::error!(error = %err, "account credentials could not be stored; retrying the write");
+        return Ok((account, Some((account_path, creds_json))));
+    }
+    Ok((account, None))
 }
 
 #[cfg(test)]

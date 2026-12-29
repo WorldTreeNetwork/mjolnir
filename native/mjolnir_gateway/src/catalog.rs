@@ -130,21 +130,42 @@ fn exact_then_stored<'a>(
     None
 }
 
+fn dates_ok(cert: &Material, fail_within: Duration, now: SystemTime) -> bool {
+    now >= cert.not_before && !should_refuse_handshake(cert.not_after, fail_within, now)
+}
+
 fn default_cert(catalog: &Catalog, now: SystemTime) -> Option<&Material> {
     if !catalog.acme_enabled {
-        return catalog.static_cert.as_ref().filter(|cert| {
-            now >= cert.not_before
-                && !should_refuse_handshake(cert.not_after, catalog.fail_within, now)
-        });
+        return catalog
+            .static_cert
+            .as_ref()
+            .filter(|cert| dates_ok(cert, catalog.fail_within, now));
     }
     for apex in &catalog.apexes {
         if let Some(found) = exact_then_stored(catalog, apex, now) {
             return Some(found);
         }
     }
-    catalog.static_cert.as_ref().filter(|cert| {
-        now >= cert.not_before && !should_refuse_handshake(cert.not_after, catalog.fail_within, now)
-    })
+    // No apex matched. Keep the first usable certificate, combined included,
+    // even when it has no apex SAN. DNS names are required only to index a name.
+    if let Some(cert) = catalog.combined.as_ref() {
+        if dates_ok(cert, catalog.fail_within, now) {
+            return Some(cert);
+        }
+    }
+    let mut stored: Vec<&String> = catalog.stored.keys().collect();
+    stored.sort();
+    for name in stored {
+        if let Some(cert) = catalog.stored.get(name) {
+            if dates_ok(cert, catalog.fail_within, now) {
+                return Some(cert);
+            }
+        }
+    }
+    catalog
+        .static_cert
+        .as_ref()
+        .filter(|cert| dates_ok(cert, catalog.fail_within, now))
 }
 
 fn usable(cert: &Material, name: &str, fail_within: Duration, now: SystemTime) -> bool {
@@ -179,9 +200,6 @@ pub fn material_from_pem(chain_and_or_separate: &[u8], key_pem: Option<&[u8]>) -
         return None;
     }
     let sans = dns_sans(&chain).ok()?;
-    if sans.is_empty() {
-        return None;
-    }
     Some(Material {
         key: certified,
         sans,
@@ -343,17 +361,20 @@ pub fn rebuild(
 
 /// Insert one stored name into a copy of the catalog. The caller is the
 /// serving loop; the issuer does not call this.
-pub fn insert_stored(catalog: &Catalog, name: &str, pem: &[u8]) -> Catalog {
+pub fn insert_material(catalog: &Catalog, name: &str, material: Material) -> Catalog {
     let mut next = catalog.clone();
-    if !next.acme_enabled {
-        return next;
-    }
-    if let Some(material) = material_from_pem(pem, None) {
-        if sole_san(&material, name) {
-            next.stored.insert(name.to_owned(), material);
-        }
+    if next.acme_enabled {
+        next.stored.insert(name.to_owned(), material);
     }
     next
+}
+
+pub fn insert_stored(catalog: &Catalog, name: &str, pem: &[u8]) -> Catalog {
+    let Some(material) = material_from_pem(pem, None).filter(|material| sole_san(material, name))
+    else {
+        return catalog.clone();
+    };
+    insert_material(catalog, name, material)
 }
 
 fn load_extra(entry: &CertEntry) -> Option<Material> {
@@ -552,5 +573,20 @@ AiAlRuwO3/iUYpjiRaei2E4n40FCTk1VclIfG483LPVQwA==\n\
         let material = material_from_pem(cert.as_bytes(), Some(key.as_bytes()))
             .expect("SEC1 key matches the certificate");
         assert!(sole_san(&material, "a.example.com"));
+    }
+
+    #[test]
+    fn no_apex_match_keeps_the_combined_certificate_as_the_default() {
+        let now = now();
+        let (_pem, combined) = issued(&["shop.example.com"], EARLY, LATE);
+        let catalog = Catalog {
+            combined: Some(combined),
+            apexes: vec!["example.com".into()],
+            fail_within: Duration::from_secs(3600),
+            acme_enabled: true,
+            ..Catalog::default()
+        };
+        let served = select(&catalog, None, now).unwrap();
+        assert!(served.sans.iter().any(|san| san == "shop.example.com"));
     }
 }

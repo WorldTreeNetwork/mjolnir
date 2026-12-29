@@ -84,8 +84,11 @@ pub fn read_attempt(root: &Path, name: &str) -> AttemptRead {
     match read_regular(&attempt_path(root, name), 64 * 1024) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => AttemptRead::Absent,
         Err(e) => AttemptRead::Unreadable(e.to_string()),
-        Ok(bytes) => match serde_json::from_slice(&bytes) {
-            Ok(record) => AttemptRead::Present(record),
+        Ok(bytes) => match serde_json::from_slice::<AttemptRecord>(&bytes) {
+            Ok(record) => match from_unix(record.next_permitted_unix) {
+                Some(_) => AttemptRead::Present(record),
+                None => AttemptRead::Unreadable("attempt time is out of range".into()),
+            },
             Err(e) => AttemptRead::Unreadable(e.to_string()),
         },
     }
@@ -94,11 +97,7 @@ pub fn read_attempt(root: &Path, name: &str) -> AttemptRead {
 /// Durably record the next permitted time. Failure means the caller must not order.
 pub fn write_attempt(root: &Path, name: &str, record: &AttemptRecord) -> Result<(), StoreError> {
     let dir = name_dir(root, name);
-    fs::create_dir_all(&dir)?;
-    sync_dir(&dir)?;
-    if let Some(parent) = dir.parent() {
-        sync_dir(parent)?;
-    }
+    ensure_dir(&dir)?;
     let bytes = serde_json::to_vec(record).map_err(|_| StoreError::Invalid("attempt json"))?;
     atomic_write(&dir.join("attempt.json"), &bytes, 0o600)?;
     Ok(())
@@ -115,8 +114,7 @@ pub fn read_txt_ids(root: &Path, name: &str) -> Result<Vec<TxtId>, StoreError> {
 
 pub fn write_txt_ids(root: &Path, name: &str, ids: &[TxtId]) -> Result<(), StoreError> {
     let dir = name_dir(root, name);
-    fs::create_dir_all(&dir)?;
-    sync_dir(&dir)?;
+    ensure_dir(&dir)?;
     let path = dir.join("txt.json");
     if ids.is_empty() {
         return match fs::remove_file(&path) {
@@ -164,20 +162,19 @@ pub enum StoreOutcome {
 /// Replace the bundle only when the leaf is a newer valid certificate for
 /// this exact name. Expiry comes from the leaf. An unreadable bundle is missing.
 pub fn store_bundle(root: &Path, name: &str, pem: &[u8]) -> Result<StoreOutcome, StoreError> {
+    if pem.len() as u64 > files::MAX_PEM {
+        return Err(StoreError::Invalid("certificate exceeds the read limit"));
+    }
     let now = SystemTime::now();
-    let incumbent = read_bundle(root, name).and_then(|bytes| {
-        crate::catalog::material_from_pem(&bytes, None)
-            .filter(|material| crate::catalog::sole_san(material, name))
-            .map(|material| material.not_after)
-    });
+    let incumbent = read_bundle(root, name)
+        .and_then(|bytes| crate::catalog::schedule_expiry(&bytes, name, now));
     if crate::catalog::acceptable_replacement(pem, name, incumbent, now).is_none() {
         return Err(StoreError::Invalid(
             "certificate is not a newer valid certificate for this name",
         ));
     }
     let dir = name_dir(root, name);
-    fs::create_dir_all(&dir)?;
-    sync_dir(&dir)?;
+    ensure_dir(&dir)?;
     atomic_write(&dir.join("bundle.pem"), pem, 0o600)?;
     Ok(StoreOutcome::Stored)
 }
@@ -227,6 +224,30 @@ pub fn snapshot_legacy(root: &Path) -> Vec<(String, Option<Vec<u8>>)> {
         .collect()
 }
 
+/// Create `dir` and every missing ancestor. Each new directory is followed by
+/// a sync of its parent, so a crash cannot lose the directory entry.
+fn ensure_dir(dir: &Path) -> Result<(), StoreError> {
+    if dir.as_os_str().is_empty() || dir.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = dir.parent() {
+        if !parent.as_os_str().is_empty() {
+            ensure_dir(parent)?;
+        }
+    }
+    match fs::create_dir(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(e) => return Err(e.into()),
+    }
+    if let Some(parent) = dir.parent() {
+        if !parent.as_os_str().is_empty() {
+            sync_dir(parent)?;
+        }
+    }
+    Ok(())
+}
+
 fn sync_dir(path: &Path) -> Result<(), StoreError> {
     let dir = File::open(path)?;
     dir.sync_all()?;
@@ -235,7 +256,7 @@ fn sync_dir(path: &Path) -> Result<(), StoreError> {
 
 fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<(), StoreError> {
     let parent = path.parent().ok_or(StoreError::Invalid("no parent"))?;
-    fs::create_dir_all(parent)?;
+    ensure_dir(parent)?;
     let tmp = parent.join(format!(
         ".{}.{}.{}.tmp",
         path.file_name().and_then(|s| s.to_str()).unwrap_or("blob"),
@@ -270,12 +291,15 @@ fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<(), StoreError> {
     Ok(())
 }
 
-pub fn unix_secs(t: SystemTime) -> u64 {
-    t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+pub fn from_unix(secs: u64) -> Option<SystemTime> {
+    UNIX_EPOCH.checked_add(Duration::from_secs(secs))
 }
 
-pub fn from_unix(secs: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(secs)
+pub fn unix_secs(t: SystemTime) -> u64 {
+    match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => d.as_secs() + u64::from(d.subsec_nanos() > 0),
+        Err(_) => 0,
+    }
 }
 
 #[cfg(test)]

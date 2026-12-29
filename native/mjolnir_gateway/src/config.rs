@@ -125,6 +125,7 @@ pub enum QuicProtocol {
 }
 
 #[derive(Debug, Deserialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct AcmeSection {
     #[serde(default)]
     pub enabled: bool,
@@ -139,24 +140,6 @@ pub struct AcmeSection {
     /// Optional explicit name list. When set, it replaces the computed names.
     #[serde(default)]
     pub domains: Option<Vec<String>>,
-    /// Hidden test seam. Production configuration does not set this.
-    #[serde(default)]
-    pub cloudflare_api_base: Option<String>,
-    /// Hidden test seam. Production configuration does not set this.
-    #[serde(default)]
-    pub attempt_budget_secs: Option<u64>,
-    /// Hidden test seam. Production configuration does not set this.
-    #[serde(default)]
-    pub propagation_secs: Option<u64>,
-    /// Hidden test seam. Production configuration does not set this.
-    #[serde(default)]
-    pub http_timeout_ms: Option<u64>,
-    /// Hidden test seam. Production configuration does not set this.
-    #[serde(default)]
-    pub order_poll_ms: Option<u64>,
-    /// Hidden test seam. Production configuration does not set this.
-    #[serde(default)]
-    pub pass_interval_secs: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Default, Clone)]
@@ -378,46 +361,6 @@ pub struct AcmeSettings {
     pub cloudflare_api_token_file: Option<PathBuf>,
     /// Explicit name override, if the user set `[acme].domains`.
     pub explicit_domains: Option<Vec<String>>,
-}
-
-/// Hidden issuance timings. They are not fields of [`AcmeSettings`] because
-/// other crates construct that struct literally. A load stores them here.
-#[derive(Debug, Clone, Default)]
-pub struct IssuanceKnobs {
-    pub cloudflare_api_base: Option<String>,
-    pub attempt_budget_secs: Option<u64>,
-    pub propagation_secs: Option<u64>,
-    pub http_timeout_ms: Option<u64>,
-    pub order_poll_ms: Option<u64>,
-    pub pass_interval_secs: Option<u64>,
-}
-
-static ISSUANCE_KNOBS: std::sync::Mutex<IssuanceKnobs> = std::sync::Mutex::new(IssuanceKnobs {
-    cloudflare_api_base: None,
-    attempt_budget_secs: None,
-    propagation_secs: None,
-    http_timeout_ms: None,
-    order_poll_ms: None,
-    pass_interval_secs: None,
-});
-
-pub fn issuance_knobs() -> IssuanceKnobs {
-    ISSUANCE_KNOBS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-}
-
-fn store_issuance_knobs(acme: &AcmeSection) {
-    let knobs = IssuanceKnobs {
-        cloudflare_api_base: acme.cloudflare_api_base.clone(),
-        attempt_budget_secs: acme.attempt_budget_secs,
-        propagation_secs: acme.propagation_secs,
-        http_timeout_ms: acme.http_timeout_ms,
-        order_poll_ms: acme.order_poll_ms,
-        pass_interval_secs: acme.pass_interval_secs,
-    };
-    *ISSUANCE_KNOBS.lock().unwrap_or_else(|e| e.into_inner()) = knobs;
 }
 
 /// Default root of the materialized-plaintext site tree. Must track the Elixir
@@ -693,13 +636,31 @@ fn one_token_path(path: &Path) -> Result<PathBuf, ConfigError> {
     Ok(path.to_path_buf())
 }
 
-/// A gateway that would refuse to bind is not a successful check or reload.
+/// A gateway that would refuse to bind is not a successful check, classify or reload.
 pub fn require_listener(cfg: &LoadedConfig) -> Result<(), ConfigError> {
     if cfg.listen.is_none() && cfg.listen_tls.is_none() && cfg.quic.is_none() {
-        Err(ConfigError::Invalid("no listeners configured".into()))
-    } else {
-        Ok(())
+        return Err(ConfigError::Invalid("no listeners configured".into()));
     }
+    let mut seen: Vec<std::net::SocketAddr> = Vec::new();
+    for addr in [
+        cfg.listen,
+        cfg.listen_tls,
+        cfg.quic.as_ref().map(|q| q.listen),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if addr.port() == 0 {
+            continue;
+        }
+        if seen.contains(&addr) {
+            return Err(ConfigError::Invalid(format!(
+                "listeners share {addr}; two sockets cannot bind the same address"
+            )));
+        }
+        seen.push(addr);
+    }
+    Ok(())
 }
 
 // ── Loader entry points ───────────────────────────────────────────────────────
@@ -780,6 +741,7 @@ pub fn load_with(
     let digest = config_digest(&base_bytes, &dropins);
     let mut loaded = validate_and_normalize(file, ConfigSource::Toml)?;
     loaded.digest = digest;
+    require_listener(&loaded)?;
     Ok(loaded)
 }
 
@@ -846,12 +808,40 @@ fn read_dropins(
             .join("gateway.d")
     };
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => Some(entries),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+    let meta = match std::fs::symlink_metadata(&dir) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // An absent directory is optional. A replacement candidate is still
+            // checked. A dangling link is not an absent directory.
+            if mode == LoadMode::Check {
+                if let Some(replace) = replace {
+                    files.push((
+                        format!("gateway.d/{}", replace.file_name),
+                        replace.bytes.clone(),
+                    ));
+                }
+            }
+            return Ok(files);
+        }
         Err(e) => return Err(ConfigError::Io(e)),
     };
-    if let Some(entries) = entries {
+    if meta.file_type().is_symlink() && std::fs::metadata(&dir).is_err() {
+        return Err(ConfigError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("drop-in directory {} is a dangling link", dir.display()),
+        )));
+    }
+    if !meta.file_type().is_dir() && !meta.file_type().is_symlink() {
+        return Err(ConfigError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("drop-in path {} is not a directory", dir.display()),
+        )));
+    }
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) => return Err(ConfigError::Io(e)),
+    };
+    {
         let mut paths: Vec<PathBuf> = Vec::new();
         for entry in entries {
             let entry = entry.map_err(ConfigError::Io)?;
@@ -878,15 +868,7 @@ fn read_dropins(
             }
             match crate::files::read_regular(&path, crate::files::MAX_CONFIG) {
                 Ok(bytes) => files.push((source, bytes)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => match mode {
-                    LoadMode::Check => {
-                        return Err(ConfigError::Io(e));
-                    }
-                    LoadMode::Server | LoadMode::Classify => {
-                        return Err(ConfigError::Io(e));
-                    }
-                },
+                Err(e) => return Err(ConfigError::Io(e)),
             }
         }
     }
@@ -1093,21 +1075,33 @@ pub fn load_from_env() -> Result<LoadedConfig, ConfigError> {
     let acme_renew_before_secs: u64 = env_opt("GATEWAY_ACME_RENEW_BEFORE_SECS")
         .map(|v| v.parse().unwrap_or(2_592_000))
         .unwrap_or(2_592_000);
-    let acme_domains_env = env_opt("GATEWAY_ACME_DOMAINS")
-        .map(|v| {
+    let acme_domains_env = match env_opt("GATEWAY_ACME_DOMAINS") {
+        None => None,
+        Some(v) => {
             let mut out = Vec::new();
             for name in v.split(',') {
                 let name = name.trim().to_ascii_lowercase();
-                if name.is_empty() || name.contains('/') || name.contains('\\') {
+                if name.is_empty() {
                     continue;
+                }
+                let stripped = name.strip_prefix("*.").unwrap_or(name.as_str());
+                if !is_ascii_fqdn(stripped) {
+                    return Err(ConfigError::Invalid(format!(
+                        "GATEWAY_ACME_DOMAINS entry {name:?} is not a valid ASCII FQDN"
+                    )));
                 }
                 if !out.iter().any(|existing: &String| existing == &name) {
                     out.push(name);
                 }
             }
-            out
-        })
-        .filter(|v: &Vec<String>| !v.is_empty());
+            if out.is_empty() {
+                return Err(ConfigError::Invalid(
+                    "GATEWAY_ACME_DOMAINS has no names".into(),
+                ));
+            }
+            Some(out)
+        }
+    };
 
     // Env-mode always yields exactly one apex, derived from GATEWAY_DOMAIN, with
     // Iroh fallthrough (matches pre-upgrade behavior).
@@ -1132,8 +1126,7 @@ pub fn load_from_env() -> Result<LoadedConfig, ConfigError> {
         vec![suffix_lower.clone(), format!("*.{suffix_lower}")]
     };
 
-    store_issuance_knobs(&AcmeSection::default());
-    Ok(LoadedConfig {
+    let loaded = LoadedConfig {
         source: ConfigSource::Env,
         listen,
         listen_tls,
@@ -1164,7 +1157,9 @@ pub fn load_from_env() -> Result<LoadedConfig, ConfigError> {
         names,
         hosts: Vec::new(),
         digest: config_digest(b"mjolnir-gateway-env\n", &[]),
-    })
+    };
+    require_listener(&loaded)?;
+    Ok(loaded)
 }
 
 // ── TOML validation ───────────────────────────────────────────────────────────
@@ -1532,7 +1527,6 @@ fn validate_and_normalize(
             }
         }
     }
-    store_issuance_knobs(&acme);
     let acme_settings = AcmeSettings {
         enabled: acme.enabled,
         email: acme.email.unwrap_or_default(),
@@ -2515,6 +2509,8 @@ mod tests {
     // ── Drop-in directory loader tests (Phase 1) ──────────────────────────────
 
     const BASE_TOML: &str = r#"
+        listen = "127.0.0.1:9"
+
         [[domain]]
         suffix = "identikey.io"
         fallthrough = "none"
@@ -2588,6 +2584,7 @@ mod tests {
         // proving the merge happens BEFORE validation.
         let base = format!(
             r#"
+            listen = "127.0.0.1:9"
             [[domain]]
             suffix = "identikey.io"
             fallthrough = "none"
@@ -2653,7 +2650,11 @@ mod tests {
         // Server/ACME/TLS settings untouched (base declared none → defaults).
         assert!(!cfg.acme.enabled, "drop-in ACME ignored");
         assert_eq!(cfg.vm_default_port, 80, "drop-in vm_default_port ignored");
-        assert!(cfg.listen.is_none(), "drop-in listen ignored");
+        assert_eq!(
+            cfg.listen,
+            Some("127.0.0.1:9".parse().unwrap()),
+            "drop-in listen ignored"
+        );
         assert!(cfg.tls_cert_path.is_none(), "drop-in tls cert ignored");
         // But the route IS merged.
         assert!(cfg.routes.iter().any(|r| r.subdomain == "ok"));
@@ -2739,7 +2740,7 @@ mod tests {
         let base = dir.path().join("gateway.toml");
         std::fs::write(
             &base,
-            "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n",
+            "listen = \"127.0.0.1:9\"\n[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n",
         )
         .unwrap();
         let drop = dir.path().join("gateway.d");
@@ -2773,7 +2774,7 @@ mod tests {
         let base = dir.path().join("gateway.toml");
         std::fs::write(
             &base,
-            "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n",
+            "listen = \"127.0.0.1:9\"\n[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n",
         )
         .unwrap();
         let candidate = dir.path().join("candidate.toml");
@@ -3053,6 +3054,7 @@ mod tests {
         std::fs::write(
             &base_path,
             r#"
+            listen = "127.0.0.1:9"
             [[domain]]
             suffix = "example.org"
             fallthrough = "none"
@@ -3121,6 +3123,7 @@ mod tests {
         std::fs::write(
             &base_path,
             r#"
+            listen = "127.0.0.1:9"
             [[domain]]
             suffix = "example.org"
             fallthrough = "none"

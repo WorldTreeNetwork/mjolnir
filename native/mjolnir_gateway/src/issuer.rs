@@ -67,10 +67,13 @@ pub struct Snapshot {
     pub pass_interval: Duration,
 }
 
-#[derive(Clone, Debug)]
-pub struct StoredName {
+#[derive(Clone)]
+pub struct StoredCert {
     pub name: String,
+    pub material: crate::catalog::Material,
 }
+
+const REPLAY_CAP: usize = 4;
 
 pub struct Handle {
     snapshots: watch::Sender<Snapshot>,
@@ -92,16 +95,35 @@ pub fn start(
     initial: Snapshot,
 ) -> (
     Handle,
-    mpsc::UnboundedReceiver<StoredName>,
+    mpsc::UnboundedReceiver<StoredCert>,
     std::thread::JoinHandle<()>,
 ) {
     let (snapshots_tx, snapshots_rx) = watch::channel(initial);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (stored_tx, stored_rx) = mpsc::unbounded_channel();
-    let join = std::thread::Builder::new()
-        .name("mjolnir-issuer".into())
-        .spawn(move || supervise(snapshots_rx, shutdown_rx, stored_tx))
-        .expect("issuer thread");
+    let worker_snapshots = snapshots_rx;
+    let worker_shutdown = shutdown_rx;
+    let worker_stored = stored_tx;
+    let join = loop {
+        let snapshots_rx = worker_snapshots.clone();
+        let shutdown_rx = worker_shutdown.clone();
+        let stored_tx = worker_stored.clone();
+        match std::thread::Builder::new()
+            .name("mjolnir-issuer".into())
+            .spawn(move || supervise(snapshots_rx, shutdown_rx, stored_tx))
+        {
+            Ok(join) => {
+                drop(worker_snapshots);
+                drop(worker_shutdown);
+                drop(worker_stored);
+                break join;
+            }
+            Err(err) => {
+                tracing::error!(error = %err, "issuer thread did not start; retrying");
+                std::thread::sleep(RESTART_DELAY);
+            }
+        }
+    };
     (
         Handle {
             snapshots: snapshots_tx,
@@ -115,7 +137,7 @@ pub fn start(
 fn supervise(
     snapshots: watch::Receiver<Snapshot>,
     shutdown: watch::Receiver<bool>,
-    stored: mpsc::UnboundedSender<StoredName>,
+    stored: mpsc::UnboundedSender<StoredCert>,
 ) {
     loop {
         if *shutdown.borrow() {
@@ -125,10 +147,16 @@ fn supervise(
         let mut shutdown_watch = shutdown.clone();
         let stored = stored.clone();
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            let runtime = tokio::runtime::Builder::new_current_thread()
+            let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .expect("issuer runtime");
+            {
+                Ok(runtime) => runtime,
+                Err(err) => {
+                    tracing::error!(error = %err, "issuer runtime did not start");
+                    return;
+                }
+            };
             let local = tokio::task::LocalSet::new();
             runtime.block_on(local.run_until(async move {
                 tokio::select! {
@@ -149,14 +177,31 @@ fn supervise(
     }
 }
 
-async fn run(mut snapshots: watch::Receiver<Snapshot>, stored: mpsc::UnboundedSender<StoredName>) {
+async fn run(mut snapshots: watch::Receiver<Snapshot>, stored: mpsc::UnboundedSender<StoredCert>) {
     let mut account: Option<CaSession> = None;
     let mut account_key: Option<(String, String)> = None;
     let mut states: HashMap<String, &'static str> = HashMap::new();
+    let mut hold_until: Option<tokio::time::Instant> = None;
     loop {
+        if let Some(until) = hold_until {
+            if tokio::time::Instant::now() < until {
+                tokio::select! {
+                    changed = snapshots.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                        hold_until = None;
+                        continue;
+                    }
+                    _ = tokio::time::sleep_until(until) => {
+                        hold_until = None;
+                    }
+                }
+            }
+        }
         let snapshot = snapshots.borrow().clone();
         if snapshot.enabled {
-            if let Err(err) = one_pass(
+            match one_pass(
                 &snapshot,
                 &mut account,
                 &mut account_key,
@@ -165,7 +210,17 @@ async fn run(mut snapshots: watch::Receiver<Snapshot>, stored: mpsc::UnboundedSe
             )
             .await
             {
-                tracing::error!(error = %err, "issuance pass failed");
+                Ok(Some(delay)) => {
+                    hold_until = Some(tokio::time::Instant::now() + delay);
+                    note(
+                        &mut states,
+                        "-",
+                        "waiting",
+                        "account setup failed; holding every name",
+                    );
+                }
+                Ok(None) => {}
+                Err(err) => tracing::error!(error = %err, "issuance pass failed"),
             }
         } else {
             note(&mut states, "-", "disabled", "ACME is off; not ordering");
@@ -198,14 +253,14 @@ async fn one_pass(
     snapshot: &Snapshot,
     account: &mut Option<CaSession>,
     account_key: &mut Option<(String, String)>,
-    stored: &mpsc::UnboundedSender<StoredName>,
+    stored: &mpsc::UnboundedSender<StoredCert>,
     states: &mut HashMap<String, &'static str>,
-) -> Result<(), String> {
+) -> Result<Option<Duration>, String> {
     let token = match read_token(snapshot) {
         Ok(token) => token,
         Err(err) => {
             note(states, "-", "skipped", &err);
-            return Ok(());
+            return Ok(None);
         }
     };
     let client = CloudflareClient::with_options(
@@ -216,7 +271,13 @@ async fn one_pass(
     .map_err(|e| e.to_string())?;
     if let Ok(names) = store::list_name_dirs(&snapshot.directory) {
         for name in names {
-            retry_txt(&client, &snapshot.directory, &name).await;
+            retry_txt(
+                &client,
+                &snapshot.directory,
+                &name,
+                tokio::time::Instant::now() + snapshot.attempt_budget,
+            )
+            .await;
         }
     }
     let key = (snapshot.directory_url.clone(), snapshot.email.clone());
@@ -224,15 +285,59 @@ async fn one_pass(
         *account = None;
         *account_key = Some(key);
     }
+    if account.is_none() {
+        match tokio::time::timeout(
+            snapshot.attempt_budget,
+            acme::open_account(
+                &snapshot.directory_url,
+                &snapshot.email,
+                &snapshot.directory,
+                snapshot.http_timeout,
+            ),
+        )
+        .await
+        {
+            Ok(Ok(session)) => *account = Some(session),
+            Ok(Err(err)) => {
+                tracing::error!(error = %err.message, "account setup failed; no names will be ordered");
+                return Ok(err.retry_after);
+            }
+            Err(_) => {
+                tracing::error!(
+                    "account setup exceeded the attempt budget; no names will be ordered"
+                );
+                return Ok(None);
+            }
+        }
+    }
+    if let Some(session) = account.as_mut() {
+        if let Err(err) = session.flush_pending() {
+            tracing::error!(error = %err, "account file was not written; keeping the registered key");
+        }
+    }
     let mut due = Vec::new();
     for name in &snapshot.wanted {
-        let not_after = store::read_bundle(&snapshot.directory, name)
-            .and_then(|pem| crate::catalog::schedule_expiry(&pem, name, SystemTime::now()));
-        due.push((name.clone(), not_after));
+        let window = store::read_bundle(&snapshot.directory, name).and_then(|pem| {
+            let material = crate::catalog::material_from_pem(&pem, None)?;
+            if !crate::catalog::sole_san(&material, name) {
+                return None;
+            }
+            Some((material.not_before, material.not_after))
+        });
+        due.push((name.clone(), window));
     }
-    due.sort_by_key(|(_, expiry)| expiry.unwrap_or(SystemTime::UNIX_EPOCH));
-    for (name, not_after) in due {
-        if !is_due(not_after, snapshot.renew_before, SystemTime::now()) {
+    due.sort_by_key(|(_, window)| window.map(|(_, exp)| exp).unwrap_or(SystemTime::UNIX_EPOCH));
+    for (name, window) in due {
+        let (not_before, not_after) = match window {
+            Some((start, exp)) => (Some(start), Some(exp)),
+            None => (None, None),
+        };
+        if !is_due(
+            not_before,
+            not_after,
+            snapshot.renew_before,
+            SystemTime::now(),
+        ) {
             continue;
         }
         let directory = snapshot.directory.clone();
@@ -257,8 +362,11 @@ async fn one_pass(
         .catch_unwind()
         .await;
         match outcome {
-            Ok(Ok(Some(()))) => {
-                let _ = stored.send(StoredName { name: name.clone() });
+            Ok(Ok(Some(material))) => {
+                let _ = stored.send(StoredCert {
+                    name: name.clone(),
+                    material,
+                });
                 note(states, &name, "stored", "certificate stored");
             }
             Ok(Ok(None)) => {}
@@ -272,7 +380,7 @@ async fn one_pass(
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -287,11 +395,14 @@ async fn attempt_name(
     budget: Duration,
     propagation: Duration,
     poll: Duration,
-) -> Result<Option<()>, String> {
+) -> Result<Option<crate::catalog::Material>, String> {
     let now = SystemTime::now();
     match store::read_attempt(directory, name) {
         AttemptRead::Present(record) => {
-            if now < store::from_unix(record.next_permitted_unix) {
+            let Some(permitted) = store::from_unix(record.next_permitted_unix) else {
+                return Err("attempt record time is out of range".into());
+            };
+            if now < permitted {
                 tracing::info!(name, "waiting for the recorded attempt");
                 return Ok(None);
             }
@@ -323,24 +434,10 @@ async fn attempt_name(
         Ok(Err(err)) => return Err(err.to_string()),
         Err(_) => return Err("zone lookup exceeded the attempt budget".into()),
     };
-    let session = match account {
-        Some(session) => session,
-        None => {
-            match tokio::time::timeout_at(
-                work_deadline,
-                acme::open_account(directory_url, email, directory, snapshot.http_timeout),
-            )
-            .await
-            {
-                Ok(Ok(session)) => {
-                    *account = Some(session);
-                    account.as_mut().expect("just inserted")
-                }
-                Ok(Err(err)) => return Err(err.to_string()),
-                Err(_) => return Err("account setup exceeded the attempt budget".into()),
-            }
-        }
-    };
+    let session = account
+        .as_mut()
+        .ok_or_else(|| "account is not open".to_owned())?;
+    let _ = (email, directory_url, snapshot);
     let backoff = next_backoff(previous.as_ref(), None);
     let next = SystemTime::now()
         .checked_add(backoff)
@@ -370,7 +467,13 @@ async fn attempt_name(
                     zone: zone.0.clone(),
                     id: id.0.clone(),
                 };
-                remember_txt(directory, name, &txt)?;
+                if let Err(err) = remember_txt(directory, name, &txt) {
+                    tracing::error!(
+                        name,
+                        error = %err,
+                        "TXT journal was not written; the known record will still be deleted"
+                    );
+                }
                 created = Some(txt);
             }
             Ok(Err(err)) => return Err(err.to_string()),
@@ -381,22 +484,29 @@ async fn attempt_name(
         tokio::time::sleep(pause).await;
     }
     let finish = finish_order(order, work_deadline, poll).await;
+    if let Err(err) = &finish {
+        if let Err(write) = extend_attempt(directory, name, &record, err.retry_after) {
+            tracing::error!(name, error = %write, "retry time was not stored");
+        }
+    }
     if let Some(txt) = &created {
-        delete_one(client, directory, name, txt).await;
+        delete_one(client, directory, name, txt, deadline).await;
     }
     match finish {
         Ok(pem) => match store::store_bundle(directory, name, &pem) {
             Ok(StoreOutcome::Stored) => {
-                store::clear_attempt(directory, name).map_err(|e| e.to_string())?;
-                Ok(Some(()))
+                if let Err(err) = store::clear_attempt(directory, name) {
+                    tracing::error!(name, error = %err, "attempt file was not removed");
+                }
+                crate::catalog::material_from_pem(&pem, None)
+                    .filter(|material| crate::catalog::sole_san(material, name))
+                    .ok_or_else(|| "stored certificate did not parse".to_owned())
+                    .map(Some)
             }
             Ok(StoreOutcome::KeptCurrent) => Err("incumbent is still newer".into()),
             Err(err) => Err(err.to_string()),
         },
-        Err(err) => {
-            extend_attempt(directory, name, &record, err.retry_after)?;
-            Err(err.message)
-        }
+        Err(err) => Err(err.message),
     }
 }
 
@@ -424,7 +534,9 @@ fn extend_attempt(
         return Ok(());
     };
     let now = SystemTime::now();
-    let backoff = next_backoff(Some(record), Some(retry_after));
+    let hint =
+        Duration::from_secs(retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0));
+    let backoff = Duration::from_secs(record.backoff_secs).max(hint);
     let Some(next) = now.checked_add(backoff) else {
         tracing::error!(name, "retry-after could not be added to the clock");
         return Err("retry-after overflowed".into());
@@ -485,18 +597,29 @@ fn remember_txt(directory: &Path, name: &str, txt: &TxtId) -> Result<(), String>
     store::write_txt_ids(directory, name, &ids).map_err(|e| e.to_string())
 }
 
-async fn delete_one(client: &CloudflareClient, directory: &Path, name: &str, txt: &TxtId) {
-    match client
-        .delete_txt(&ZoneId(txt.zone.clone()), &RecordId(txt.id.clone()))
-        .await
-    {
-        Ok(()) => {
+async fn delete_one(
+    client: &CloudflareClient,
+    directory: &Path,
+    name: &str,
+    txt: &TxtId,
+    deadline: tokio::time::Instant,
+) {
+    let deleted = tokio::time::timeout_at(
+        deadline,
+        client.delete_txt(&ZoneId(txt.zone.clone()), &RecordId(txt.id.clone())),
+    )
+    .await;
+    match deleted {
+        Err(_) => {
+            tracing::error!(name, record = %txt.id, "TXT delete exceeded the attempt budget");
+        }
+        Ok(Ok(())) => {
             if let Ok(mut ids) = store::read_txt_ids(directory, name) {
                 ids.retain(|existing| existing != txt);
                 let _ = store::write_txt_ids(directory, name, &ids);
             }
         }
-        Err(err) => {
+        Ok(Err(err)) => {
             tracing::error!(
                 name,
                 zone = %txt.zone,
@@ -508,19 +631,47 @@ async fn delete_one(client: &CloudflareClient, directory: &Path, name: &str, txt
     }
 }
 
-async fn retry_txt(client: &CloudflareClient, directory: &Path, name: &str) {
+async fn retry_txt(
+    client: &CloudflareClient,
+    directory: &Path,
+    name: &str,
+    deadline: tokio::time::Instant,
+) {
     let Ok(ids) = store::read_txt_ids(directory, name) else {
         return;
     };
-    for txt in ids {
-        delete_one(client, directory, name, &txt).await;
+    for txt in ids.into_iter().take(REPLAY_CAP) {
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        delete_one(client, directory, name, &txt, deadline).await;
     }
 }
 
-pub fn is_due(not_after: Option<SystemTime>, renew_before: Duration, now: SystemTime) -> bool {
+pub fn capped_lead(
+    not_before: SystemTime,
+    not_after: SystemTime,
+    configured: Duration,
+) -> Duration {
+    let life = not_after.duration_since(not_before).unwrap_or_default();
+    configured.min(life / 3)
+}
+
+pub fn is_due(
+    not_before: Option<SystemTime>,
+    not_after: Option<SystemTime>,
+    renew_before: Duration,
+    now: SystemTime,
+) -> bool {
     match not_after {
         None => true,
-        Some(exp) => exp.duration_since(now).unwrap_or_default() <= renew_before,
+        Some(exp) => {
+            let lead = match not_before {
+                Some(start) => capped_lead(start, exp, renew_before),
+                None => renew_before,
+            };
+            exp.duration_since(now).unwrap_or_default() <= lead
+        }
     }
 }
 
@@ -578,6 +729,20 @@ mod tests {
         assert_eq!(PROPAGATION, Duration::from_secs(60));
         assert_eq!(BACKOFF_MIN, Duration::from_secs(3600));
         assert_eq!(BACKOFF_MAX, Duration::from_secs(86400));
+    }
+
+    #[test]
+    fn a_short_lifetime_caps_the_renewal_lead() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let end = start + Duration::from_secs(15 * 24 * 3600);
+        let lead = capped_lead(start, end, Duration::from_secs(30 * 24 * 3600));
+        assert_eq!(lead, Duration::from_secs(5 * 24 * 3600));
+        assert!(!is_due(
+            Some(start),
+            Some(end),
+            Duration::from_secs(30 * 24 * 3600),
+            start
+        ));
     }
 
     #[test]

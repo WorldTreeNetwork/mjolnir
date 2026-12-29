@@ -81,32 +81,109 @@ pub fn write_applied(state_dir: &Path, digest: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Swap the table, drop the previous marker, then write the new digest.
-/// If the previous marker cannot be removed, the new digest is not written.
-/// A failed write leaves no marker, so the previous digest cannot confirm the
-/// table that was just installed.
-pub fn apply_table<T>(
-    table: &ArcSwap<T>,
-    state_dir: &Path,
-    next: Arc<T>,
-    digest: &str,
-) -> io::Result<()> {
-    table.store(next);
-    clear_applied(state_dir)?;
-    if let Err(e) = write_applied(state_dir, digest) {
-        let _ = clear_applied(state_dir);
-        return Err(e);
+fn digest_line(digest: &str) -> io::Result<String> {
+    if digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "digest must be 64 lowercase hex characters",
+        ));
+    }
+    Ok(format!("{digest}\n"))
+}
+
+/// Write and chmod the temporary marker. Failure leaves the live state alone.
+pub fn stage_applied(state_dir: &Path, digest: &str) -> io::Result<PathBuf> {
+    let line = digest_line(digest)?;
+    fs::create_dir_all(state_dir)?;
+    let tmp = state_dir.join(format!(
+        ".applied-config.{}.tmp",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let write = (|| -> io::Result<()> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o644);
+        }
+        let mut file = options.open(&tmp)?;
+        file.write_all(line.as_bytes())?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = file.metadata()?.permissions();
+            perms.set_mode(0o644);
+            fs::set_permissions(&tmp, perms)?;
+        }
+        Ok(())
+    })();
+    if let Err(err) = write {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(tmp)
+}
+
+fn commit_applied(state_dir: &Path, tmp: &Path) -> io::Result<()> {
+    fs::rename(tmp, applied_path(state_dir))?;
+    if let Ok(dir) = File::open(state_dir) {
+        let _ = dir.sync_all();
     }
     Ok(())
 }
 
-/// In-memory stand-in used to show consecutive publishes cannot invert.
-pub fn commit_marker(marker: &mut Option<String>, digest: &str, write_ok: bool) {
-    if write_ok {
-        *marker = Some(format!("{digest}\n"));
-    } else {
-        *marker = None;
+/// Stage the marker, then swap both values, then rename the marker into place.
+/// An unchanged digest does not touch the marker. A failed stage keeps the
+/// previous values. A failed rename puts those values back.
+pub fn publish_pair<A, B>(
+    routes: &ArcSwap<A>,
+    catalog: &ArcSwap<B>,
+    state_dir: &Path,
+    next_routes: Arc<A>,
+    next_catalog: Arc<B>,
+    digest: &str,
+) -> io::Result<()> {
+    let line = digest_line(digest)?;
+    if read_applied(state_dir)?.as_deref() == Some(line.as_str()) {
+        routes.store(next_routes);
+        catalog.store(next_catalog);
+        return Ok(());
     }
+    let tmp = stage_applied(state_dir, digest)?;
+    let old_routes = routes.load_full();
+    let old_catalog = catalog.load_full();
+    routes.store(next_routes);
+    catalog.store(Arc::clone(&next_catalog));
+    if let Err(err) = commit_applied(state_dir, &tmp) {
+        routes.store(old_routes);
+        catalog.store(old_catalog);
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Replace a stale startup marker. On failure the caller removes it and retries.
+pub fn install_applied(state_dir: &Path, digest: &str) -> io::Result<()> {
+    let line = digest_line(digest)?;
+    if read_applied(state_dir)?.as_deref() == Some(line.as_str()) {
+        return Ok(());
+    }
+    let tmp = stage_applied(state_dir, digest)?;
+    if let Err(err) = commit_applied(state_dir, &tmp) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -114,14 +191,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stale_marker_is_absent_until_the_first_apply() {
+    fn stale_marker_is_replaced_by_the_first_publish() {
         let dir = tempfile::tempdir().unwrap();
         write_applied(dir.path(), &"ab".repeat(32)).unwrap();
-        clear_applied(dir.path()).unwrap();
-        assert!(read_applied(dir.path()).unwrap().is_none());
-        let table = ArcSwap::from_pointee(1u32);
-        apply_table(&table, dir.path(), Arc::new(2), &"cd".repeat(32)).unwrap();
-        assert_eq!(*table.load_full(), 2);
+        let routes = ArcSwap::from_pointee(1u32);
+        let catalog = ArcSwap::from_pointee(1u32);
+        publish_pair(
+            &routes,
+            &catalog,
+            dir.path(),
+            Arc::new(2),
+            Arc::new(3),
+            &"cd".repeat(32),
+        )
+        .unwrap();
+        assert_eq!(*routes.load_full(), 2);
+        assert_eq!(*catalog.load_full(), 3);
         assert_eq!(
             read_applied(dir.path()).unwrap().unwrap(),
             format!("{}\n", "cd".repeat(32))
@@ -139,29 +224,72 @@ mod tests {
     }
 
     #[test]
-    fn consecutive_applies_leave_the_latest_digest() {
+    fn an_unchanged_digest_does_not_replace_the_marker() {
         let dir = tempfile::tempdir().unwrap();
-        let table = ArcSwap::from_pointee(0u32);
-        apply_table(&table, dir.path(), Arc::new(1), &"11".repeat(32)).unwrap();
-        apply_table(&table, dir.path(), Arc::new(2), &"22".repeat(32)).unwrap();
-        assert_eq!(*table.load_full(), 2);
+        let digest = "11".repeat(32);
+        let routes = ArcSwap::from_pointee(1u32);
+        let catalog = ArcSwap::from_pointee(1u32);
+        publish_pair(
+            &routes,
+            &catalog,
+            dir.path(),
+            Arc::new(1),
+            Arc::new(1),
+            &digest,
+        )
+        .unwrap();
+        let inode = fs::metadata(applied_path(dir.path())).unwrap();
+        publish_pair(
+            &routes,
+            &catalog,
+            dir.path(),
+            Arc::new(1),
+            Arc::new(9),
+            &digest,
+        )
+        .unwrap();
+        assert_eq!(*catalog.load_full(), 9);
+        assert_eq!(
+            fs::metadata(applied_path(dir.path()))
+                .unwrap()
+                .modified()
+                .ok(),
+            inode.modified().ok()
+        );
         assert_eq!(
             read_applied(dir.path()).unwrap().unwrap(),
-            format!("{}\n", "22".repeat(32))
+            format!("{digest}\n")
         );
     }
 
     #[test]
-    fn a_failed_write_does_not_leave_the_previous_digest() {
-        let mut marker = Some(format!("{}\n", "aa".repeat(32)));
-        commit_marker(&mut marker, &"bb".repeat(32), false);
-        assert!(marker.is_none());
+    fn a_failed_stage_keeps_the_previous_state_and_marker() {
         let dir = tempfile::tempdir().unwrap();
-        let table = ArcSwap::from_pointee(1u32);
-        apply_table(&table, dir.path(), Arc::new(1), &"aa".repeat(32)).unwrap();
-        let err = apply_table(&table, dir.path(), Arc::new(2), "not-a-digest");
+        let routes = ArcSwap::from_pointee(1u32);
+        let catalog = ArcSwap::from_pointee(1u32);
+        publish_pair(
+            &routes,
+            &catalog,
+            dir.path(),
+            Arc::new(1),
+            Arc::new(1),
+            &"aa".repeat(32),
+        )
+        .unwrap();
+        let err = publish_pair(
+            &routes,
+            &catalog,
+            dir.path(),
+            Arc::new(2),
+            Arc::new(2),
+            "not-a-digest",
+        );
         assert!(err.is_err());
-        assert!(read_applied(dir.path()).unwrap().is_none());
-        assert_eq!(*table.load_full(), 2);
+        assert_eq!(*routes.load_full(), 1);
+        assert_eq!(*catalog.load_full(), 1);
+        assert_eq!(
+            read_applied(dir.path()).unwrap().unwrap(),
+            format!("{}\n", "aa".repeat(32))
+        );
     }
 }
