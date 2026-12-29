@@ -1,6 +1,8 @@
 # add-one-certificate-store
 
-> **PENDING**
+> **ACTIVE BUILD**
+
+The contract review accepted this change in round 6 (`reviews/2026-12-29-advise-6.md`), and the orchestrator set ACTIVE BUILD on 2026-12-29 under the grant below. The build starts after `add-gateway-serving-query` has landed, because both change the gateway's `main.rs` and `config.rs`. The four "Builder must watch" items of round 6 bind the build.
 
 Contract only. Node `mjolnir-08hs.2` of the campaign `mjolnir-08hs` (restructure-gateway-boundaries). The node asks for a human go-ahead before it is built; the grant recorded on `mjolnir-08hs` on 2026-12-29 lets the orchestrator flip this banner after an accepted review.
 
