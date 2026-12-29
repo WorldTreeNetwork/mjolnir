@@ -90,7 +90,7 @@ Subject to the order of "Every wanted name has one declared issuer", the DNS-01 
 
 ### Requirement: No order for a zone the token cannot see
 <!-- base: 8d6c2afc16005d00a81f92ae789cd4b79d802881 openspec/specs/gateway-certs/spec.md -->
-The gateway SHALL confirm the DNS zone for a DNS-01 name before it creates an ACME order for it. When the zone is not visible it SHALL skip that name and check again on the next reload or twelve hours after the lookup, and not sooner; the check after twelve hours SHALL be made also when the issuer has not slept in between. A zone lookup that fails, by an error of the API, a timeout or an answer that cannot be read, SHALL NOT be taken for a zone that is not visible: the name SHALL be reported as waiting for a local retry, SHALL be tried again ten minutes after its turn began and not sooner, also when a reload arrives, and the other names SHALL have their turns meanwhile. An HTTP-01 name SHALL NOT need a zone, the Cloudflare token, or any request to Cloudflare, and while the token cannot be read the gateway SHALL skip the DNS-01 names only.
+The gateway SHALL confirm the DNS zone for a DNS-01 name before it creates an ACME order for it. When the zone is not visible it SHALL skip that name and check again on the next reload or twelve hours after the lookup, and not sooner; the check after twelve hours SHALL be made also when the issuer has not slept in between, SHALL be made in the name's next turn under "The issuer takes work in a stated order", and SHALL NOT be made outside a turn or as a second turn in a round. A zone lookup that fails, by an error of the API, a timeout or an answer that cannot be read, SHALL NOT be taken for a zone that is not visible: the name SHALL be reported as waiting for a local retry, SHALL be tried again ten minutes after its turn began and not sooner, also when a reload arrives, and the other names SHALL have their turns meanwhile. An HTTP-01 name SHALL NOT need a zone, the Cloudflare token, or any request to Cloudflare, and while the token cannot be read the gateway SHALL skip the DNS-01 names only.
 
 #### Scenario: Foreign zone
 - GIVEN a DNS-01 apex whose zone the token cannot see
@@ -105,9 +105,16 @@ The gateway SHALL confirm the DNS zone for a DNS-01 name before it creates an AC
 - AND exactly one zone lookup was made for the first name in those ten minutes, and the next is made after them
 
 #### Scenario: The recheck after twelve hours during continuous work
-- GIVEN a DNS-01 name whose zone was found not visible, and an issuer that has a turn to give at least every ten minutes for thirteen hours
+- GIVEN a DNS-01 name whose zone was found not visible, and an issuer that gives turns to five other names for thirteen hours, in rounds that each last less than an hour
 - WHEN twelve hours have passed since the lookup, with no reload
-- THEN the zone is looked up again at the next choice
+- THEN the zone is looked up again in that name's next turn, which starts before any of the other names has had two more turns
+- AND no lookup for it is made outside a turn
+
+#### Scenario: A recheck that falls due inside a long round
+- GIVEN a DNS-01 name whose zone was found not visible in its turn, and a round that is still giving first turns to other names twelve hours later
+- WHEN the twelve hours have passed
+- THEN no lookup for that name is made in that round
+- AND the zone is looked up in the name's turn in the next round
 
 #### Scenario: An HTTP-01 name in a foreign zone
 - GIVEN an HTTP-01 name whose zone the token cannot see, and a readable token
@@ -414,7 +421,7 @@ The gateway SHALL read requested names from the requests file at startup and on 
 - AND the gateway reports the digest of the new requests file
 
 ### Requirement: The issuer takes work in a stated order
-The issuer SHALL work in turns, one at a time. It SHALL choose the name of the next turn again after every turn, from the newest configuration handed to it, among the names that are runnable and have not had a turn in the current round. A name is runnable when it is declared to an issuer that may act, due, past the name's own wait and past any retry time of its own, with the account not waiting, and, for a first certificate of a requested name, with a place free. A round SHALL end, and every name SHALL again be open to choice, only when no runnable name is left that has not had a turn in it; a reload SHALL NOT end a round. Every turn that ends without a stored certificate SHALL leave its name not runnable until an instant in the future: the wait in its attempt record when an attempt was started; ten minutes after the turn began when the turn failed before that for a cause that is not the account's; the next reload or twelve hours when the name was found held or blocked. A reload SHALL NOT shorten a wait or a ten-minute retry time. The order SHALL be: first the names the base configuration declares, those without a usable certificate before the others and then by soonest expiry; then requested names that have a certificate of their own in the store, usable or expired, by soonest expiry; then requested names that have none, in the order of the requests file, starting after the last such name it attempted and wrapping at the end. When that last name has left the file the search SHALL start at the position it had. A pass SHALL end only when no name is runnable. From the instant a name is runnable and has not had a turn in the current round, for as long as it stays runnable and until its turn starts, the issuer SHALL give turns only to names ahead of it in this order, and at most one to each.
+The issuer SHALL work in turns, one at a time. It SHALL choose the name of the next turn again after every turn, from the newest configuration handed to it, among the names that are runnable and have not had a turn in the current round. A name is runnable when it is declared to an issuer that may act, due, past the name's own wait and past any retry time of its own, with the account not waiting, and, for a first certificate of a requested name, with a place free. A round SHALL end, and every name SHALL again be open to choice, only when no runnable name is left that has not had a turn in it; a reload SHALL NOT end a round. A requested name that enters the list in force during a round SHALL NOT be chosen in that round while another runnable name has not had a turn in it. The end of a wait, of a retry time or of the twelve hours of a recheck SHALL make a name eligible for its next turn and SHALL NOT give it a second turn in a round. Every turn that ends without a stored certificate SHALL leave its name not runnable until an instant in the future: the wait in its attempt record when an attempt was started; ten minutes after the turn began when the turn failed before that for a cause that is not the account's; the next reload or twelve hours when the name was found held or blocked. A reload SHALL NOT shorten a wait or a ten-minute retry time. The order SHALL be: first the names the base configuration declares, those without a usable certificate before the others and then by soonest expiry; then requested names that have a certificate of their own in the store, usable or expired, by soonest expiry; then requested names that have none, in the order of the requests file, starting after the last such name it attempted and wrapping at the end; a turn that ends before its attempt SHALL NOT move that starting point. When that last name has left the file the search SHALL start at the position it had. A pass SHALL end only when no name is runnable. From the instant a name is runnable and has not had a turn in the current round, for as long as it stays runnable and until its turn starts, the issuer SHALL give turns only to names ahead of it in this order, and at most one to each. For a name that entered the list during the round, every name that was already waiting SHALL count as ahead of it in that round.
 
 #### Scenario: Operator names and renewals first
 - GIVEN twelve newly requested names, one requested name due for renewal and one base-declared name that is due
@@ -455,6 +462,19 @@ The issuer SHALL work in turns, one at a time. It SHALL choose the name of the n
 - WHEN three sixty-minute windows have passed in one process
 - THEN every one of the twenty-five has been attempted at least once
 - AND the second name was attempted again only after the names behind it had their turn
+
+#### Scenario: A request added during a round
+- GIVEN a round in progress in which a base-declared renewal and the requested name `first.example.com`, which has no certificate and stands at the head of the requests file, before the cursor, are waiting for their turns
+- WHEN a requests file that adds `new.example.com` at its end, after the cursor, is handed over
+- THEN the renewal and `first.example.com` have their turns before `new.example.com` has its first
+- AND in the next round `new.example.com` is chosen at its place in the order of the file
+
+#### Scenario: A turn that fails before its attempt does not move the cursor
+- GIVEN three requested names without a certificate, in file order, with the cursor before the first, and the store lock held by another process while the first has its turn
+- WHEN the round goes on with the lock free again
+- THEN the first name's turn ended with a ten-minute retry time and took no place
+- AND the second and the third are attempted in that round, and the first is not chosen again in it
+- AND when the first name's retry time has passed, it is attempted before the second or the third is attempted again
 
 #### Scenario: The cursor's name is withdrawn
 - GIVEN the last first certificate was attempted for the fourth of eight requested names, and that name is then withdrawn
@@ -650,7 +670,7 @@ The controller SHALL treat a name as claimed while it has a row in the requests 
 - AND after its withdrawal is complete the nightly renewal renews its block
 
 ### Requirement: A request for an allow-listed name writes only the requests file
-For a name on the store allow-list the controller SHALL NOT write or edit `gateway.toml`, SHALL NOT start the one-shot issue, and SHALL NOT read or write a private key of the gateway. To obtain a certificate it SHALL add the name, with the binding and the caller it was requested through, to the requests file. It SHALL take the name's declaration from one invocation of the gateway's tolerant loader and SHALL write nothing when: the name is `manual` or reserved (`409 name_managed_by_gateway`); the gateway does not report HTTP-01 support (`503 certificate_requests_unsupported`); the file is full and the name is not in it (`503 certificate_requests_full`). It SHALL add a request only when the request would be the name's declaration in force: for a name the base configuration declares with `dns-01` or `http-01` it SHALL write none, whichever binding the name was found through, and SHALL report what the gateway serves.
+For a name on the store allow-list the controller SHALL NOT write or edit `gateway.toml`, SHALL NOT start the one-shot issue, and SHALL NOT read or write a private key of the gateway. To obtain a certificate it SHALL add the name, with the binding and the caller it was requested through, to the requests file. It SHALL take the name's declaration from one invocation of the gateway's tolerant loader and SHALL write nothing when: the name is `manual` or reserved (`409 name_managed_by_gateway`); the gateway does not report HTTP-01 support (`503 certificate_requests_unsupported`); the file is full, which it is with 16 rows, counting requested names and names being withdrawn and whether or not those names are on the allow-list, and the name is not in it (`503 certificate_requests_full`). For a name that is not in the file it SHALL also write nothing when: either directory the one-shot issue uses for the name, the one its certificates are installed in or the one it writes its output to, exists or cannot be examined, also when that directory belongs to another name that shares it (`409 name_has_old_path_files`); the running gateway gives no usable answer about the name (`503 certificate_store_unobserved`); or that answer, asked while the request is being admitted, says that the store has a directory for the name (`409 name_has_stored_directory`). None of these three SHALL apply to a name that is already in the file. It SHALL add a request only when the request would be the name's declaration in force: for a name the base configuration declares with `dns-01` or `http-01` it SHALL write none, whichever binding the name was found through, and SHALL report what the gateway serves.
 
 #### Scenario: Custom domain
 - GIVEN an app with custom domain `shop.example.com`, which is on the list
@@ -682,14 +702,55 @@ For a name on the store allow-list the controller SHALL NOT write or edit `gatew
 - THEN the status is 503 and the error is `certificate_requests_unsupported`
 - AND no requests file is written
 
+#### Scenario: Sixteen rows
+- GIVEN a requests file with fourteen requested names and two names being withdrawn, and `new.example.com`, which is on the list and in neither group
+- WHEN its owner issues a certificate
+- THEN the status is 503 and the error is `certificate_requests_full`
+- AND the requests file has the bytes it had before
+
+#### Scenario: The allow-list is replaced while sixteen names are requested
+- GIVEN sixteen requested names, a list that is then replaced by one holding only `seventeenth.example.com`, and a controller restarted with it
+- WHEN the owner of `seventeenth.example.com` issues a certificate
+- THEN the status is 503 and the error is `certificate_requests_full`, and the requests file is unchanged
+- AND the controller reports sixteen claimed names, none of which is on the list
+
+#### Scenario: Files of the old path
+- GIVEN `shop.example.com` is on the list and has no `[[cert]]` block, and the directory the one-shot issue installs its certificates in exists
+- WHEN its owner issues a certificate
+- THEN the status is 409 and the error is `name_has_old_path_files`
+- AND no requests file is written and the gateway is not reloaded
+
+#### Scenario: A directory that another name shares
+- GIVEN `a-b.example.com` is on the list, and the output directory of an earlier one-shot issue for `a--b.example.com`, which has the same directory name, exists
+- WHEN the owner of `a-b.example.com` issues a certificate
+- THEN the status is 409 and the error is `name_has_old_path_files`
+
+#### Scenario: A one-shot issue that outlives a controller restart
+- GIVEN a one-shot issue for `shop.example.com` that was started through the API, has created its output directory and has not ended, and a controller that was restarted meanwhile with `shop.example.com` on the list
+- WHEN its owner issues a certificate
+- THEN the status is 409 and the error is `name_has_old_path_files`, and nothing is written
+- AND the answer is the same after the one-shot issue has ended
+
+#### Scenario: A stored directory without a request
+- GIVEN `gone.example.com` is on the list, is not in the requests file, and the gateway answers that the store has a directory for it, which holds no certificate
+- WHEN its owner issues a certificate
+- THEN the status is 409 and the error is `name_has_stored_directory`
+- AND the requests file is unchanged
+
+#### Scenario: The gateway cannot be asked at admission
+- GIVEN the query socket does not answer, `new.example.com` is on the list and not in the requests file, and `shop.example.com` is on the list and in it
+- WHEN a certificate is issued for each
+- THEN the first answer is 503 with `certificate_store_unobserved` and the requests file is unchanged
+- AND the second answer is 202 with `status` `pending`
+
 #### Scenario: Full file, name already in it
-- GIVEN a requests file with 1,000 names, one of them `shop.example.com`
+- GIVEN a requests file with 16 rows, one of them the requested name `shop.example.com`
 - WHEN the owner of `shop.example.com` issues a certificate again
 - THEN the status is not 503
 - AND the requests file has the bytes it had before
 
 ### Requirement: A certificate request reaches the running gateway
-One controller process SHALL own the requests file and SHALL replace it whole and durably: the new file synced before the rename and its directory after it. Every write SHALL carry a value that no earlier write carried, so that no two writes have the same bytes, also when their rows are the same; a file the controller takes over after it was edited by hand SHALL be written once more in that way. A failure before the rename SHALL leave the file unchanged and SHALL be reported as `503 certificate_requests_unwritable`. A failure to sync the directory after the rename SHALL be reported as `503 certificate_requests_uncertain`, SHALL leave the new bytes as the controller's list, and SHALL be repaired without a change of bytes: on the same request sent again and at every observation the controller SHALL sync the file and its directory again, and SHALL answer the request as admitted only once that succeeds. When the file cannot be read, is not valid, has an unsupported version, has a row the controller cannot understand, or has one name both requested and being withdrawn, the controller SHALL write nothing to it and SHALL refuse requests and withdrawals with `503 certificate_requests_unreadable`. For as long as it has a requests file or a non-empty allow-list, the controller SHALL compare the bytes it holds with the list the running gateway reports to be in force: at start, after every change, shortly after an agreement, and then at least every 60 seconds, without end. Agreement SHALL need the gateway to report an accepted file with the digest of those bytes and its last read as accepted, and SHALL be the only evidence on which the controller reports a request as acknowledged. Whenever an answer shows no agreement the controller SHALL reload the gateway, at most once in ten seconds, and a change that arrives inside those ten seconds SHALL be followed by one reload when they end. While the gateway gives no usable answer the controller SHALL reload once per change and once at start, SHALL keep asking, and SHALL report the list as not known to be in force. A withdrawal SHALL be reconciled the same way. A request for a name already in the file SHALL start an observation.
+One controller process SHALL own the requests file and SHALL replace it whole and durably: the new file synced before the rename and its directory after it. No other part of the controller and no command of the gateway SHALL write the file. A file replaced or edited by hand is outside this capability, except that the controller keeps running as stated below: what it then holds about a name that such an edit removed is not evidence of a withdrawal. Every write SHALL carry a value that no earlier write carried, so that no two writes have the same bytes, also when their rows are the same; a file the controller takes over after it was edited by hand SHALL be written once more in that way. A failure before the rename SHALL leave the file unchanged and SHALL be reported as `503 certificate_requests_unwritable`. A failure to sync the directory after the rename SHALL be reported as `503 certificate_requests_uncertain`, SHALL leave the new bytes as the controller's list, and SHALL be repaired without a change of bytes: on the same request sent again and at every observation the controller SHALL sync the file and its directory again, and SHALL answer the request as admitted only once that succeeds. When the file cannot be read, is not valid, has an unsupported version, has a row the controller cannot understand, or has one name both requested and being withdrawn, the controller SHALL write nothing to it and SHALL refuse requests and withdrawals with `503 certificate_requests_unreadable`. For as long as it has a requests file or a non-empty allow-list, the controller SHALL compare the bytes it holds with the list the running gateway reports to be in force: at start, after every change, shortly after an agreement, and then at least every 60 seconds, without end. Agreement SHALL need the gateway to report an accepted file with the digest of those bytes and its last read as accepted, and SHALL be the only evidence on which the controller reports a request as acknowledged. Whenever an answer shows no agreement the controller SHALL reload the gateway, at most once in ten seconds, and a change that arrives inside those ten seconds SHALL be followed by one reload when they end. While the gateway gives no usable answer the controller SHALL reload once per change and once at start, SHALL keep asking, and SHALL report the list as not known to be in force. A withdrawal SHALL be reconciled the same way. A request for a name already in the file SHALL start an observation.
 
 #### Scenario: The controller stops between the rename and the reload
 - GIVEN the controller replaced the requests file with a new name and was stopped before it signalled the gateway
@@ -810,8 +871,8 @@ For a name on the store allow-list the controller SHALL take "a certificate is s
 
 #### Scenario: A gateway that lacks the operation
 - GIVEN a running gateway that answers the `certificates` request with `bad_request`
-- WHEN a certificate is issued for a new name on the list and a route is published
-- THEN the issue returns 202 with `status` `pending`, with the name in the requests file
+- WHEN a certificate is issued for a name on the list whose request is already in the file, and a route is published
+- THEN the issue returns 202 with `status` `pending`
 - AND the publication is confirmed through the socket, not by inference
 
 #### Scenario: The publication setting is off
@@ -854,7 +915,7 @@ For a name on the store allow-list the controller SHALL take "a certificate is s
 - THEN `certificates` has a row for `new.example.com` declared by `request`
 
 ### Requirement: A withdrawn request ends renewal and nothing else
-Withdrawing a name from the requests file SHALL leave the name's bundle and its authority record in the store. The gateway SHALL create no further order for the name, and SHALL keep serving the stored certificate whenever its ordinary selection picks it. A name that is requested again, after its withdrawal is complete, SHALL be renewed again under the authority it has.
+Withdrawing a name from the requests file SHALL leave the name's bundle and its authority record in the store. The gateway SHALL create no further order for the name, and SHALL keep serving the stored certificate whenever its ordinary selection picks it. A name whose withdrawal is complete SHALL NOT be admitted again while its directory is in the store, and the request SHALL be refused with `409 name_has_stored_directory`; once its directory has been removed it SHALL be admitted as a name that was never requested.
 
 #### Scenario: Withdrawn
 - GIVEN a requested name with a stored certificate that is served
@@ -865,8 +926,8 @@ Withdrawing a name from the requests file SHALL leave the name's bundle and its 
 #### Scenario: Requested again
 - GIVEN that name, its withdrawal complete, with its certificate still served
 - WHEN it is issued again through the API while on the store allow-list
-- THEN the request is in the file again and the answer is `unchanged`
-- AND the name is renewed when due
+- THEN the status is 409 and the error is `name_has_stored_directory`, and the requests file is unchanged
+- AND after its directory was removed from the store and the gateway reloaded, the same call adds the request and a first certificate is ordered for it
 
 ### Requirement: A withdrawal is complete only on evidence from the gateway
 A withdrawal SHALL be one durable write that takes the name out of the requested names and records it in the same file as being withdrawn, so that a controller that restarts finds the withdrawal. While a name is being withdrawn the controller SHALL refuse a new request for it with `409 certificate_withdrawal_in_progress` and SHALL keep treating it as claimed. The controller SHALL count the withdrawal as complete only when an answer of the running gateway, read after that write, shows all of: agreement on the bytes the controller holds; no name entry for the name that a request declares, which includes that no turn begun under an earlier list is still running for it; and the controller's file durably written. An answer of `bad_request` to the `certificates` request from a peer that passed the gateway check SHALL count as that evidence too, when the file is durably written, because that gateway reads no requests file. No other observation SHALL complete a withdrawal: not an agreement seen before the write, not an answer that cannot be used, and not the passing of time. On completion the controller SHALL take the name out of the record of withdrawals and log it. Until then it SHALL go on observing, across its own restarts, and SHALL report the name as being withdrawn and what is still missing. The operator's call SHALL return whether the withdrawal completed within its wait.
