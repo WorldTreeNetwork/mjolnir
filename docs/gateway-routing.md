@@ -67,12 +67,12 @@ local dial fails, the gateway falls back to Iroh instead of returning 502.
 
 ## TLS / certificates
 
-- Per-domain Let's Encrypt via **DNS-01** (Cloudflare), SAN order over `AcmeConfig.domains`
-  (`acme.rs`). Bring-your-own certs via `[[cert]]` entries (`config.rs`).
-- **Custom domains feed the cert SAN list**: `config.rs` derives SANs that include aliases
-  under a `none` apex (test `san_derivation_includes_alias_under_none_apex`). So adding a
-  custom domain needs *both* a routing entry *and* cert coverage — they are coupled and
-  should be automated together.
+- One Let's Encrypt DNS-01 certificate per name, chosen by SNI, stored under
+  `<state>/acme/names/<name>/`. `[acme].domains`, when set, is that list;
+  otherwise the base file's domains, wildcards, routes and aliases are.
+  Bring-your-own certs stay `[[cert]]` entries. Production still pins
+  `[acme].domains`. Procedure and the 2026-12-29 state:
+  `docs/runbooks/application-releases.md`. Decision: `docs/decisions/0024-gateway-apex-certs.md`.
 
 ## VM IP allocation
 

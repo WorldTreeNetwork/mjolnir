@@ -54,9 +54,14 @@ renew_before_secs  = 2592000                                  # 30 days
 # One-line token; whitespace stripped. Never commit the actual token to git.
 # Falls back to CLOUDFLARE_API_TOKEN env var if this is unset.
 cloudflare_api_token_file = "/etc/mjolnir/cloudflare-token"
-# Optional: explicit name list. Usually leave unset — the names are derived
-# from each [[domain]] and the base file's routes. When set it replaces them.
-# Each name is its own certificate.
+# Optional explicit name list. When set it replaces the names derived from
+# each [[domain]] (the suffix, plus *.<suffix> when wildcard is on) and from
+# each base [[route]] and [[alias]] host. Each entry is its own certificate.
+# Production keeps this pin (bead mjolnir-xies). Without it that host's
+# config orders every [[domain]] suffix, including zones the Cloudflare
+# token cannot write. A new wildcard apex there is a [[domain]] block and
+# the matching names in this list, then a reload. See
+# docs/runbooks/application-releases.md.
 # domains = ["*.vm.worldtree.network", "vm.worldtree.network", "git.worldtree.network"]
 
 # ── Static TLS cert (only when [acme].enabled = false) ────────────────────────
@@ -142,9 +147,11 @@ backend   = "127.0.0.1:3000"
 # port      = 3000
 
 # ── Bring-your-own TLS certs ([[cert]], SNI multi-cert serving) ────────────────
-# Serve a per-host certificate selected by the TLS ClientHello's SNI, falling
-# back to the primary cert (the ACME-managed wildcard above, or the [tls] static
-# cert) when no [[cert]] host matches. This lets you front any hostname pointed
+# Serve a per-host certificate selected by the TLS ClientHello's SNI. An
+# unmatched name uses an exact stored certificate, then a one-label stored
+# wildcard, then the legacy combined certificate, then the first usable
+# certificate in [[domain]] order (or the [tls] static cert when ACME is
+# off). This lets you front any hostname pointed
 # at the gateway WITHOUT the gateway holding a Cloudflare API token for that
 # host's DNS zone — useful for one-off domains in zones you don't control.
 #

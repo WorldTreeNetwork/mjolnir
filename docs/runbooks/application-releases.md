@@ -39,8 +39,12 @@ The deployment syncs the working tree, as before; commit intended changes first.
 Every deployment creates a new tree, copying dependency/build caches and installed
 helpers without hardlinks. Rsync never writes through the active symlink. The
 host's `.mise.toml` pins select the compiler/runtime through `mise exec`. Native
-compilation and the Hex advisory/retirement audit finish before controller
-activation. Elixir and native builds each run with a two-CPU quota and4GiB memory limit;
+compilation and the Hex advisory audit finish before controller
+activation. `scripts/build-release.sh` runs `mix hex.audit` and refuses the
+release when the SARIF report has any result. On 2026-12-29 that refused
+mint 1.12.1; 1.12.2 is the fix. An activation that fails on a `TimeoutError`
+in its pre-switch guest check changed nothing: rerun
+`scripts/cutover-release.sh` on the staged tree. Elixir and native builds each run with a two-CPU quota and4GiB memory limit;
 native compilation also limits Cargo to one concurrent job. Build and activation
 run as separate transient systemd units and
 survive SSH disconnection. A disconnected build can finish, but deployment does
@@ -76,6 +80,129 @@ before deployment. No release or backup is automatically deleted.
 Default full deployments apply host sidecar installations after controller
 verification; failures there report a failed command with the controller already
 updated. `--app-only` provides the isolated controller maintenance path.
+
+## Gateway certificates
+
+Decision record: `docs/decisions/0024-gateway-apex-certs.md`. State root is
+`$STATE_DIRECTORY`, in production `/var/lib/mjolnir-gateway`.
+
+### What the gateway issues
+
+One certificate per name, each with a single SAN, in
+`<state>/acme/names/<name>/` (`_wildcard.<apex>` for a wildcard). The old
+combined certificate in `<state>/acme/{fullchain,privkey}.pem` is read only,
+and serves a name only until that name has its own certificate.
+
+Wanted names come from the base file, before drop-ins merge. For each
+`[[domain]]`: the suffix, plus `*.<suffix>` when `wildcard` is on. `wildcard`
+defaults to true for fallthrough `iroh`, `parked` and `sites`, and false for
+`none`. It does not change routing. Each base `[[route]]` and `[[alias]]`
+host is wanted too. `[acme].domains`, when present, replaces that list.
+
+The gateway starts on the certificates it has stored and issues in the
+background. A failed order does not stop serving. Due names run one at a
+time, soonest expiry first. One attempt is limited to 5 minutes, including
+TXT cleanup. Before an order the issuer writes that name's `attempt.json`
+with the next permitted time: 1 hour, doubling up to 24 hours, or the CA's
+`Retry-After` when that is longer. The file is removed only after the
+certificate is stored. An incomplete attempt waits, including across a
+restart of the process. When the account cannot be opened, no name is
+ordered until one shared time: an hour when the request may have reached
+registration, the CA's `Retry-After` if that is longer, and five minutes
+when the CA was not reached. That wait is in memory, so a process restart
+tries once more. A changed directory, email or token may be tried at once.
+Before any order or account registration the store's parent directories are
+synced.
+
+`native/vendor/instant-acme` is vendored instant-acme 0.7.2 (see its
+`VENDOR.md`). Let's Encrypt staging serves a `dns-persist-01` challenge
+without a `token`, which the upstream crate (also 0.8.6) refuses for the
+whole authorization. Production Let's Encrypt did not offer that challenge
+on 2026-12-29. The gateway refuses a selected challenge whose token is
+empty or not base64url.
+
+At load, the listener check refuses TCP listeners, including the QUIC
+metrics endpoint, that this host cannot bind together. `SIGHUP`
+(`systemctl reload mjolnir-gateway`) reloads config and certificates in
+place. The unit sets `RestartForceExitStatus=SIGHUP`.
+
+`applied-config` in the state root holds the digest of the config the
+running gateway applied. On start the gateway exits 1 when a marker with a
+different digest cannot be removed or truncated.
+
+Run `mjolnir-gateway config check --json` as user `mjolnir`. It prints
+version, digest, apexes, names and hosts. `mjolnir-gateway config classify <host>`
+prints one word: `local`, `iroh`, `parked` or `reject`. Neither command
+reads `GATEWAY_CONFIG`. The controller takes apexes from this check, not
+from `MJOLNIR_GATEWAY_APEXES`.
+
+A deploy stops the previous VM only after the gateway confirms the route on
+the new VM. Otherwise both keep running, and the warning names the old one.
+
+### Production on 2026-12-29
+
+Gateway binary from commit `899b72c6`, sha256
+`53561a5e15c9083e1b1f995c78b3a3c2d461b9b5f0aa1d182c64f4f1fedc4c27`, live
+since 2026-12-29 08:36 UTC. It was built in a `ci-ubuntu-24.04` Mjolnir VM
+and installed with the same steps `deploy.sh --gateway` runs. Controller
+release `87eec25f` live since 08:53 UTC. That controller expects the new
+gateway's `config check`. The previous gateway binary is a valid rollback
+only together with the previous controller. Rollback material is
+`/var/lib/mjolnir/rollback/gateway-2026-12-29` (previous binary, unit and
+config).
+
+These six names each have their own certificate, valid to 2027-03-29. They
+were issued within 15 seconds of the first start because Let's Encrypt
+still held valid authorizations:
+
+- `*.vm.worldtree.network`
+- `vm.worldtree.network`
+- `worldtree.network`
+- `mimir.worldtree.network`
+- `*.sites.worldtree.network`
+- `sites.worldtree.network`
+
+`[acme].domains` is still in `/etc/mjolnir/gateway.toml` and must stay for
+now (bead `mjolnir-xies`). `Mjolnir.Gateway.Certs.remove_acme_pin/1` was
+not run. Without the pin the production config yields 22 names, because
+every `[[domain]]` suffix is ordered and eight of the twelve are in zones
+the Cloudflare token cannot write: identikey.me, identikey.io,
+hypersigil.world, intentional.agency, mutualdream.net, provisions.coop,
+startupcentral.build, taskmaster.dev.
+
+A new wildcard apex in a worldtree zone needs a `[[domain]]` block, its
+names added to `[acme].domains`, then `systemctl reload mjolnir-gateway`.
+No deploy. A failed issue keeps the current certificates.
+
+### Issuance test before a gateway deploy
+
+This is the staging procedure that worked on 2026-12-29. Never print the
+token.
+
+Copy the binary to the host. Write a config with loopback listeners (for
+example `127.0.0.1:18080` and `127.0.0.1:18443`), directory
+`https://acme-staging-v02.api.letsencrypt.org/directory`, the production
+token file path, and one throwaway `[[domain]]` under `worldtree.network`
+with `wildcard = true`. Start it with its own state directory:
+
+```sh
+systemd-run --unit=<name> \
+  -p User=mjolnir -p Group=mjolnir \
+  -p StateDirectory=<own name> \
+  -E GATEWAY_CONFIG=<file> \
+  <binary>
+```
+
+Expect `certificate stored` in the journal once per name, after about a
+minute each. Check a name with:
+
+```sh
+openssl s_client -connect 127.0.0.1:18443 -servername <name>
+```
+
+`systemctl kill -s HUP <name>` must keep the same pid. A restart must log
+`no certificate is due`. Then stop the unit and remove its config and its
+state directory.
 
 ## Inspect and roll back
 

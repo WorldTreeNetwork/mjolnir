@@ -1,10 +1,12 @@
 # 0024. Gateway apex certificates
 
 One certificate per name. The gateway stores each under
-`acme/names/<name>/bundle.pem` and never writes or deletes the legacy
-`fullchain.pem`, `privkey.pem`, or `metadata.json`. An old binary can still
-start from those three files. The combined certificate is served only until a
-stored name replaces it.
+`acme/names/<name>/bundle.pem` (`*.<apex>` is stored as `_wildcard.<apex>`)
+and never writes or deletes the legacy `fullchain.pem`, `privkey.pem`, or
+`metadata.json`. Those three files are read only, as a fallback until each
+name has its own certificate. An older binary can still start from them. It
+is a valid rollback only together with the controller from before release
+`87eec25f`: that release expects `mjolnir-gateway config check`.
 
 `config check` hashes file bytes, not parsed values. The preimage is
 `mjolnir-gateway-config-v1`, a newline, `gateway.toml`, a newline, the base
@@ -20,8 +22,9 @@ marker. A marker that cannot be staged or removed refuses the reload and the
 previous table stays live. A rename that fails leaves the new table live with
 no marker, and the publisher tries the write again every two seconds while it
 goes on taking reloads and certificates. Startup removes a marker left by an
-earlier process before it loads anything. Serving an issued certificate changes
-no route and does not touch the marker.
+earlier process before it loads anything. On start the gateway exits 1 when a
+marker with a different digest cannot be removed or truncated. Serving an
+issued certificate changes no route and does not touch the marker.
 
 Issuance runs on its own thread. Each pinned name is one order. The issuer
 sends the stored certificate to the publisher and does not write the catalog.
@@ -64,3 +67,28 @@ dev-dependency with that feature, so every test build has it and no other
 build does. A release build with the feature does not compile, so
 `cargo test --release` fails by design, and the test harness does not compile
 without it. The live tests need no network and no root.
+
+## Production (2026-12-29)
+
+The gateway binary built from commit `899b72c6`, sha256
+`53561a5e15c9083e1b1f995c78b3a3c2d461b9b5f0aa1d182c64f4f1fedc4c27`, has been
+live since 2026-12-29 08:36 UTC. It was built in a `ci-ubuntu-24.04` Mjolnir
+VM and installed with the same steps `deploy.sh --gateway` runs. Controller
+release `87eec25f` has been live since 08:53 UTC.
+
+`[acme].domains` is still in `/etc/mjolnir/gateway.toml` and stays there
+(bead `mjolnir-xies`). `Mjolnir.Gateway.Certs.remove_acme_pin/1` was not run.
+Without the pin the production config yields 22 names, because every
+`[[domain]]` suffix is ordered and eight of the twelve are in zones the
+Cloudflare token cannot write: identikey.me, identikey.io, hypersigil.world,
+intentional.agency, mutualdream.net, provisions.coop, startupcentral.build,
+taskmaster.dev. The six pinned names each have their own certificate, valid
+to 2027-03-29: `*.vm.worldtree.network`, `vm.worldtree.network`,
+`worldtree.network`, `mimir.worldtree.network`, `*.sites.worldtree.network`,
+`sites.worldtree.network`. They were issued within 15 seconds of the first
+start because Let's Encrypt still held valid authorizations.
+
+Rollback material for this rollout is
+`/var/lib/mjolnir/rollback/gateway-2026-12-29` on the host (previous binary,
+unit, and config). Operator procedure:
+`docs/runbooks/application-releases.md`.

@@ -6,6 +6,8 @@ see `clients/call-crypto/logs/prod-call/2026-12-26.md`. Section 1 describes the 
 Differences from the text as run: the first Stage 1 activation hit a `TimeoutError` in its guest check and passed on a
 second attempt; the `fractal1` route and its release check were removed the same day; the open-transaction check in
 Stage 4 did not run because of a quoting error in the operator's shell.
+Gateway certificates changed on 2026-12-29. Sentences below that say a failed ACME order, or a name the certificate does not cover, makes the next `mjolnir-gateway` restart exit describe the binary from before that date. Current issuance, the pin, and rollback are in `docs/runbooks/application-releases.md`. The certificate table in section 1 is the host as read on 2026-12-26.
+
 The host was only read (2026-12-26). This is a hand-run procedure for `call.worldtree.network`
 on `root@45.76.77.97`. It adds no product code and no deploy automation: two automated delivery
 paths were built and reverted (`c843c720`). Three helper scripts live in the appendices; each was
