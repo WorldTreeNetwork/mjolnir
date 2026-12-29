@@ -1042,10 +1042,11 @@ fn padded_route(subdomain: &str, zeros: usize) -> String {
 fn g6_hung_clients_are_dropped_in_time_while_a_reload_and_requests_go_on() {
     let dir = sock_dir();
     let (env, sock) = env_with_socket(&dir);
-    let app = backend("g6-hung");
-    // Far more than a socket buffer holds.
-    write_wide(&env.dir().join("gateway.d"), 700);
-    let big = body_routing(app);
+    // The answer is far more than a socket buffer holds. The reload is to a
+    // small file, so that its own cost, which grows with the file and is a
+    // second and more for this one in a debug build, hides no wait.
+    let small = body_routing(backend("g6-hung-b"));
+    let big = body_routing(backend("g6-hung-a")) + &padded_route("wide", 1_100_000);
     env.write_config(&big);
     let gw = env.start();
     wait_ready(&gw);
@@ -1072,14 +1073,15 @@ fn g6_hung_clients_are_dropped_in_time_while_a_reload_and_requests_go_on() {
         (begun.elapsed(), until_closed(&mut blocked).len())
     });
 
-    env.write_config(&format!("{big}# again\n"));
+    proxied(&gw, "g6-hung-a");
+    env.write_config(&small);
     gw.hup();
-    proxied(&gw, "g6-hung");
     assert!(eventually(WAIT, || gw
         .log()
         .contains("route table swapped")));
-    proxied(&gw, "g6-hung");
+    proxied(&gw, "g6-hung-b");
     let served = begun.elapsed();
+    eprintln!("reloaded and answered {served:?} after the clients connected");
 
     let idle = idle.join().unwrap();
     let (blocked, got) = blocked.join().unwrap();
@@ -1138,7 +1140,7 @@ fn g6_a_random_source_that_fails_gives_routes_and_no_socket() {
     env.finish();
 }
 
-/// The hook only breaks the descriptor. The error is the kernel's, from the
+/// The hook only replaces the descriptor. The error is the kernel's, from the
 /// same `accept` that serves.
 #[test]
 fn g6_a_listener_that_fails_is_logged_once_and_cleaned_up_at_shutdown() {
@@ -1150,6 +1152,7 @@ fn g6_a_listener_that_fails_is_logged_once_and_cleaned_up_at_shutdown() {
     wait_ready(&gw);
     assert_eq!(generation(&ask(&sock, None)), 0);
     gw.wait_log("serving listener ended");
+    assert!(gw.log().contains("Invalid argument"), "{}", gw.log());
     for attempt in 1..=2 {
         assert!(
             UnixStream::connect(&sock).is_err(),
@@ -2361,6 +2364,10 @@ fn linux_the_unit_holds_one_process_through_reloads_a_certificate_and_requests()
         body_routing(backend("g8-unit")),
         env.acme("domains = [\"a.example.com\"]\n")
     ));
+    // The stand-in CA holds the order until the script asks for it, after a
+    // first reload. The gateway has to wait as long.
+    env.timing.http = 240_000;
+    env.timing.budget = 240_000;
     let unit = Unit(format!("mjg-test-{}", std::process::id()));
     let name = unit.0.clone();
     let program = env.dir().join("mjolnir-gateway");
@@ -2418,6 +2425,8 @@ fn linux_the_unit_holds_one_process_through_reloads_a_certificate_and_requests()
     // The script asks for the certificate by making this file.
     let wanted = env.dir().join("store-now");
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/serving-cgroup.sh");
+    let said = env.dir().join("script.log");
+    let output = std::fs::File::create(&said).unwrap();
     let mut run = std::process::Command::new("sh")
         .arg(script)
         .arg(format!("{name}.service"))
@@ -2426,6 +2435,8 @@ fn linux_the_unit_holds_one_process_through_reloads_a_certificate_and_requests()
         .env("GATEWAY_BIN", bin())
         .env("SERVING_SOCKET", &sock)
         .stdin(std::process::Stdio::null())
+        .stdout(output.try_clone().unwrap())
+        .stderr(output)
         .spawn()
         .unwrap();
     let mut released = false;
@@ -2437,7 +2448,13 @@ fn linux_the_unit_holds_one_process_through_reloads_a_certificate_and_requests()
         run.try_wait().unwrap()
     })
     .expect("the script did not end");
-    assert!(status.success(), "{status}\n{}", journal());
+    let said = std::fs::read_to_string(said).unwrap();
+    assert!(
+        status.success(),
+        "the script: {status}\n{said}\nthe unit:\n{}",
+        journal()
+    );
+    eprintln!("{said}");
     assert!(released);
     assert_eq!(env.world.issued("a.example.com").len(), 1);
 

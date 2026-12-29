@@ -21,8 +21,10 @@ cannot() {
     echo "not run: $1" >&2
     exit 2
 }
+work=
 fail() {
     echo "FAILED: $1" >&2
+    [ -z "$work" ] || touch "$work/said"
     exit 1
 }
 
@@ -52,11 +54,19 @@ procs=$group/cgroup.procs
 
 work=$(mktemp -d)
 sampler=
+# No exit without a reason: `set -e` ends the script silently.
 finish() {
+    status=$?
+    if [ "$status" -ne 0 ] && [ ! -e "$work/said" ]; then
+        echo "FAILED: a command ended with status $status, $step" >&2
+        status=1
+    fi
     touch "$work/stop"
     [ -z "$sampler" ] || wait "$sampler"
     rm -rf "$work"
+    exit "$status"
 }
+step="before the first reload"
 trap finish EXIT
 : >"$work/bad"
 : >"$work/during"
@@ -155,6 +165,7 @@ stored() {
 reload() {
     before=$(generation)
     reloads=$((reloads + 1))
+    step="in reload $reloads"
     echo "$reloads" >"$work/next"
     mv "$work/next" "$work/reloading"
     systemctl reload "$unit"
@@ -167,7 +178,7 @@ reload() {
     now=$before
     while [ "$now" -le "$before" ]; do
         tries=$((tries + 1))
-        [ "$tries" -lt 300 ] || fail "the reload was not applied"
+        [ "$tries" -lt 300 ] || fail "reload $reloads was not applied: the generation is still $now"
         sleep 0.1
         now=$(generation)
     done
@@ -179,18 +190,21 @@ sample &
 sampler=$!
 
 reload
+step="storing a certificate"
 had=$(stored)
 sh -c "$store" || fail "the store command failed"
 tries=0
 now=$had
 while [ "$now" -le "$had" ]; do
     tries=$((tries + 1))
-    [ "$tries" -lt 300 ] || fail "no certificate was stored"
+    [ "$tries" -lt 300 ] || fail "no certificate was stored after '$store'. The journal says of it:
+$(sed -n '/issuance/p' "$work/journal" | tail -n 5)"
     sleep 0.2
     now=$(stored)
 done
 reload
 reload
+step="asking twenty times"
 asked=0
 while [ "$asked" -lt 20 ]; do
     ask
@@ -198,6 +212,7 @@ while [ "$asked" -lt 20 ]; do
 done
 sleep 0.5
 
+step="after the requests"
 touch "$work/stop"
 wait "$sampler"
 sampler=

@@ -667,15 +667,17 @@ fn remove_bound(inner: &Inner) {
 }
 
 /// `fail` is a test's request for an error, once a first connection was served.
-/// On Linux the kernel gives it: a listener that is shut down cannot accept.
+/// The kernel gives it: a socket that does not listen takes the listener's
+/// descriptor, and `accept` on that is `EINVAL`. Shutting the listener down
+/// would not do. A nonblocking accept then gives `EAGAIN` on Linux, for ever.
 async fn accept(
     listener: &tokio::net::UnixListener,
     fail: bool,
 ) -> std::io::Result<(tokio::net::UnixStream, tokio::net::unix::SocketAddr)> {
     if fail {
-        let shut = unsafe { libc::shutdown(listener.as_raw_fd(), libc::SHUT_RDWR) };
-        if shut != 0 || !cfg!(target_os = "linux") {
-            return Err(std::io::Error::other("test hook"));
+        let deaf = unix_socket(true).map_err(std::io::Error::other)?;
+        if unsafe { libc::dup2(deaf.as_raw_fd(), listener.as_raw_fd()) } < 0 {
+            return Err(io_error());
         }
     }
     listener.accept().await
