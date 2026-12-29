@@ -235,6 +235,63 @@ defmodule Mjolnir.Gateway.PublicationTest do
       assert {note.started, last.generation, last.rejected["attempt"]} == {5, 6, 7}
     end
 
+    # Wrong: waiting on after the refusal, to the deadline or for a round more.
+    test "the wait ends within two poll intervals of the refusal", %{sim: sim} do
+      at_five(sim)
+      parent = self()
+
+      # Attempt 6 is applied and 7 is in flight when the third question is
+      # answered. It is refused a moment later, between two rounds.
+      then_at(sim, fn ->
+        load(sim)
+        Sim.save!(sim, "gateway.d/x.toml", "BROKEN")
+        Sim.begin(sim)
+
+        spawn_link(fn ->
+          Process.sleep(100)
+          Sim.finish(sim)
+          send(parent, {:refused_at, System.monotonic_time(:millisecond)})
+        end)
+      end)
+
+      poll = 400
+      opts = [confirm_poll: poll, budget: 10_000]
+      log = capture_log(fn -> assert kind(publish(sim, opts)) == :pending end)
+      returned = System.monotonic_time(:millisecond)
+
+      assert log =~ "(reload attempt 7 refused, parse;"
+      assert_received {:refused_at, refused}
+      assert (returned - refused) in 0..(2 * poll)
+      assert [_, _, in_flight, last] = for({:ask, ask} <- Sim.events(sim), do: ask.head)
+      assert {in_flight.started, in_flight.finished} == {7, 6}
+      assert {last.generation, last.rejected["attempt"]} == {6, 7}
+    end
+
+    # Wrong: an answer compared with the note alone. Generation 6 is above it.
+    test "an answer below one already seen decides nothing", %{sim: sim} do
+      at_five(sim)
+
+      Sim.hook(sim, :ask, fn
+        # Generation 7, and the check that follows does not agree with it.
+        3 -> for(_ <- 1..2, do: load(sim)) && :answer
+        4 -> Sim.set(sim, started: 6, finished: 6, generation: 6) && :answer
+        _ -> :answer
+      end)
+
+      Sim.hook(sim, :check, fn
+        {call, 3, {:ok, body}} when call == %{} -> {:ok, %{body | "digest" => "other"}}
+        {_, _, result} -> result
+      end)
+
+      log = capture_log(fn -> assert kind(publish(sim, confirm_timeout: 80)) == :pending end)
+      assert log =~ "(generation)"
+      heads = for {:ask, ask} <- Sim.events(sim), do: ask.head
+      assert [5, 5, 7, 6 | _] = Enum.map(heads, & &1.generation)
+      # All else agreed at 6.
+      assert List.last(heads).digest == Sim.load!(sim).digest
+      assert Sim.count(sim, :generated) == 1
+    end
+
     test "attempt 6 refused and 7 applied goes on to the digests", %{sim: sim} do
       at_five(sim)
 
@@ -436,9 +493,31 @@ defmodule Mjolnir.Gateway.PublicationTest do
           assert {label, at, kind(Publisher.render(opts.(address)))} == {label, at, expected}
           assert {label, at, Sim.count(sim, :marker)} == {label, at, 0}
           assert {label, at, Sim.count(sim, :reload)} == {label, at, 1}
+
+          # What came right after the reply that is no answer, in full.
+          events = Enum.map(Sim.events(sim), &step/1)
+          assert {label, at, events} == {label, at, after_no_answer(at)}
         end
       end)
     end
+
+    defp step({:ask, %{n: n}}), do: {:ask, n}
+    defp step({:check, %{replace: _}}), do: :candidate
+    defp step({kind, _}), do: kind
+
+    # The unchanged check goes on to the write, without the file and the check
+    # that only an answer leads to. The note ends the publication. In the wait
+    # the round of question 3 reads and checks nothing, and the valid round of
+    # question 4 reads and checks once.
+    defp after_no_answer(1),
+      do: [:check, {:ask, 1}, :candidate, {:ask, 2}, :reload, {:ask, 3}, :generated, :check]
+
+    defp after_no_answer(2), do: [:check, {:ask, 1}, :candidate, {:ask, 2}, :reload]
+
+    defp after_no_answer(3),
+      do:
+        [:check, {:ask, 1}, :candidate, {:ask, 2}, :reload] ++
+          [{:ask, 3}, {:ask, 4}, :generated, :check]
 
     test "another digest at a generation already seen, at the note and in the wait", %{sim: sim} do
       {_, _, build} = Replies.contradiction()
@@ -472,6 +551,190 @@ defmodule Mjolnir.Gateway.PublicationTest do
     defp load(sim) do
       Sim.begin(sim)
       Sim.finish(sim)
+    end
+  end
+
+  # ── D7, what the log says of a budget ─────────────────────────────────────
+
+  describe "C1 and C2, a budget that an answer passed is in the log" do
+    setup do
+      Logger.put_module_level(Publisher, :info)
+      on_exit(fn -> Logger.delete_module_level(Publisher) end)
+    end
+
+    # Each really passes its budget. They are given to the client's own reader.
+    defp over(word) do
+      case word do
+        "too_large" -> ~s({"v":1,"error":"too_large"}\n)
+        "frame" -> String.duplicate(" ", 8 * 1024 * 1024)
+        "heap" -> "[" <> String.duplicate("[1],", 2_000_000) <> "1]\n"
+        "deadline" -> Process.sleep(1_200) && :answer
+      end
+    end
+
+    # The one line that ends the publication, without its number.
+    defp ending(sim, opts) do
+      opts = Keyword.merge([budget: 6_000], opts)
+      log = capture_log(fn -> send(self(), {:result, publish(sim, opts)}) end)
+      assert_received {:result, result}
+      assert [[line]] = Regex.scan(~r/publication \d+ (.*)$/m, log, capture: :all_but_first)
+      {kind(result), line}
+    end
+
+    @tail "; an answer was outside a budget: "
+
+    for word <- ~w(too_large frame heap deadline) do
+      test "#{word}", %{sim: sim} do
+        word = unquote(word)
+        published!(sim, ip: "10.0.0.9")
+
+        # At the unchanged check, and recovered from.
+        ask_at(sim, 1, fn -> over(word) end)
+        assert {:socket, line} = ending(sim, ip: "10.0.0.3")
+        assert line =~ ~r/^confirmed by socket at generation \d+; an answer/
+        assert String.ends_with?(line, @tail <> word <> " at the unchanged check")
+
+        # At the note. It is the reason itself.
+        Sim.clear(sim)
+        ask_at(sim, 2, fn -> over(word) end)
+        assert {:pending, line} = ending(sim, ip: "10.0.0.4")
+        assert line == "was not confirmed (#{word}); leaving both generations running"
+
+        # In one round of the wait, and recovered from.
+        Sim.clear(sim)
+        ask_at(sim, 3, fn -> over(word) end)
+        assert {:socket, line} = ending(sim, ip: "10.0.0.5")
+        assert line =~ ~r/^confirmed by socket at generation \d+; an answer/
+        assert String.ends_with?(line, @tail <> word <> " at the wait")
+
+        # In each round of the wait, to its end.
+        Sim.clear(sim)
+        Sim.hook(sim, :ask, fn n -> if n >= 3, do: over(word), else: :answer end)
+        assert {:pending, line} = ending(sim, ip: "10.0.0.6", confirm_timeout: 700)
+        assert line =~ "was not confirmed (#{word}); leaving both"
+        assert String.ends_with?(line, @tail <> word <> " at the wait")
+
+        # And nothing is left of it in the next publication.
+        Sim.clear(sim)
+        Sim.hook(sim, :ask, nil)
+        assert {:socket, line} = ending(sim, ip: "10.0.0.7")
+        refute line =~ "budget"
+      end
+    end
+
+    # Wrong: one more question when no time is left. It can only say `deadline`.
+    test "the end of the publication does not hide the reason", %{sim: sim} do
+      Sim.hook(sim, :ask, fn n ->
+        if n in [1, 2], do: :answer, else: over("too_large")
+      end)
+
+      # The wait and the publication end together, and a poll is longer than the
+      # time that is left.
+      {us, {kind, line}} =
+        :timer.tc(fn -> ending(sim, budget: 500, confirm_poll: 350) end)
+
+      assert kind == :pending
+      assert line =~ "was not confirmed (too_large)"
+      assert us in 450_000..800_000
+
+      Sim.clear(sim)
+
+      {us, {:pending, line}} =
+        :timer.tc(fn -> ending(sim, ip: "10.0.0.3", budget: 300, confirm_poll: 60_000) end)
+
+      assert line =~ "(too_large)"
+      assert us < 800_000
+    end
+
+    test "a question that the end cuts short does not hide the reason either", %{sim: sim} do
+      Sim.hook(sim, :ask, fn n ->
+        cond do
+          n in [1, 2] -> :answer
+          n == 3 -> over("too_large")
+          true -> Process.sleep(2_000) && :answer
+        end
+      end)
+
+      assert {:pending, line} = ending(sim, budget: 500)
+      assert line =~ "was not confirmed (too_large)"
+      refute line =~ "deadline"
+    end
+
+    test "each place keeps its own reason, also when the marker decides", %{sim: sim} do
+      Sim.hook(sim, :ask, fn n ->
+        case n do
+          1 -> over("frame")
+          2 -> :answer
+          _ -> over("too_large")
+        end
+      end)
+
+      assert {:pending, line} = ending(sim, confirm_timeout: 60)
+
+      assert String.ends_with?(
+               line,
+               @tail <> "frame at the unchanged check, too_large at the wait"
+             )
+
+      Sim.clear(sim)
+      ask_at(sim, 1, fn -> over("frame") end)
+      serving = looks(sim, [:socket, :absent])
+      assert {:inference, line} = ending(sim, ip: "10.0.0.3", serving: serving)
+      assert line == "confirmed by inference" <> @tail <> "frame at the unchanged check"
+
+      Sim.clear(sim)
+      ask_at(sim, 1, fn -> over("frame") end)
+      serving = looks(sim, [:socket, :absent])
+      opts = [ip: "10.0.0.4", serving: serving, read_applied: fn -> {:error, :enoent} end]
+      assert {:pending, line} = ending(sim, opts ++ [confirm_timeout: 60])
+
+      assert line ==
+               "was not confirmed; leaving both generations running" <>
+                 @tail <> "frame at the unchanged check"
+    end
+  end
+
+  describe "a reload that does not return in time" do
+    # Wrong: "apps.toml unchanged", which is only true before the rename.
+    test "is said to have come after the write", %{sim: sim} do
+      published!(sim, ip: "10.0.0.9")
+
+      for mode <- [:auto, :off] do
+        before = File.read!(sim.path)
+        ip = if mode == :auto, do: "10.0.0.3", else: "10.0.0.4"
+        slow = fn -> Process.sleep(1_000) end
+        opts = [ip: ip, reload: slow, budget: 300, gateway_serving_query: mode]
+
+        log =
+          capture_log(fn -> assert publish(sim, opts) == {:error, :deadline} end)
+
+        assert log =~ ~r/publication \d+ is written to apps.toml, and the reload did not return/
+        assert log =~ "leaving both generations running"
+        refute log =~ "unchanged"
+        refute File.read!(sim.path) == before
+        assert File.read!(sim.path) =~ ip
+        assert Path.wildcard(sim.path <> ".*") == []
+      end
+
+      # Refused before the rename, the file is as it was.
+      Sim.save!(sim, "gateway.d/x.toml", "BROKEN")
+      before = File.read!(sim.path)
+      log = capture_log(fn -> assert {:error, _} = publish(sim, ip: "10.0.0.5") end)
+      assert log =~ "publication refused"
+      assert log =~ "apps.toml unchanged"
+      assert File.read!(sim.path) == before
+    end
+
+    test "and still says what the note was told", %{sim: sim} do
+      ask_at(sim, 2, fn -> ~s({"v":1,"error":"too_large"}\n) end)
+      slow = fn -> Process.sleep(1_000) end
+
+      log =
+        capture_log(fn ->
+          assert publish(sim, reload: slow, budget: 300) == {:error, :deadline}
+        end)
+
+      assert log =~ "did not return (:deadline, too_large)"
     end
   end
 
@@ -711,8 +974,10 @@ defmodule Mjolnir.Gateway.PublicationTest do
       File.mkdir!(Path.join(dir, "shut"))
       File.chmod!(Path.join(dir, "shut"), 0o000)
 
+      # Root may search any directory, so for root the refusal is a seam's.
       root? = System.cmd("id", ["-u"]) == {"0\n", 0}
-      if root?, do: IO.puts("skipped: a refused lstat, because this runs as root")
+      shut = Path.join([dir, "shut", "s.sock"])
+      refused = fn :lstat -> {:unavailable, "permission"} end
 
       cases =
         [
@@ -722,8 +987,9 @@ defmodule Mjolnir.Gateway.PublicationTest do
           {"not_socket", file},
           {"link", link},
           {"link", dangling},
-          {"link", Path.join([dir, "linked", "none.sock"])}
-        ] ++ if(root?, do: [], else: [{"permission", Path.join([dir, "shut", "s.sock"])}])
+          {"link", Path.join([dir, "linked", "none.sock"])},
+          {"permission", shut}
+        ]
 
       for {{word, path}, i} <- Enum.with_index(cases) do
         Sim.clear(sim)
@@ -733,7 +999,7 @@ defmodule Mjolnir.Gateway.PublicationTest do
             result =
               publish(sim,
                 ip: "10.0.1.#{i + 1}",
-                serving: nil,
+                serving: if(root? and path == shut, do: refused),
                 socket: path,
                 unit_pids: fn -> {:ok, [Sim.os_pid()]} end,
                 budget: 3_000

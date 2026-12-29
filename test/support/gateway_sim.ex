@@ -133,6 +133,12 @@ defmodule Mjolnir.Test.GatewaySim do
     end)
   end
 
+  @doc "Write `applied-config` for the live table, which a `marker:` had held back."
+  def write_marker(sim) do
+    update(sim, &%{&1 | marker: :prompt, applied: &1.live.digest})
+    record(sim, :marker_written, nil)
+  end
+
   @doc "Another process of the unit, started on the files as they are now."
   def restart(sim, live \\ nil) do
     {:ok, loaded} = if live, do: {:ok, live}, else: read(sim.dir, nil)
@@ -154,6 +160,17 @@ defmodule Mjolnir.Test.GatewaySim do
 
   # ── The seams ──────────────────────────────────────────────────────────────
 
+  @doc """
+  Nothing at the path of the socket, for every caller in the test that does not
+  bring a seam of its own: the inference path, chosen by the seam and not by a
+  file that happens to be missing.
+  """
+  def absent! do
+    # Anything but the look at the path raises, which is never an absence.
+    Application.put_env(:mjolnir, :gateway_serving, fn :lstat -> :absent end)
+    ExUnit.Callbacks.on_exit(fn -> Application.delete_env(:mjolnir, :gateway_serving) end)
+  end
+
   @doc "Options for `Publisher.render/1` and the reconciler's `render_opts`."
   def opts(sim) do
     [
@@ -165,8 +182,9 @@ defmodule Mjolnir.Test.GatewaySim do
         read_marker(sim)
       end,
       read_generated: fn path ->
-        record(sim, :generated, nil)
-        File.read(path)
+        read = File.read(path)
+        record(sim, :generated, read)
+        read
       end,
       confirm_poll: 5,
       budget: 1_000

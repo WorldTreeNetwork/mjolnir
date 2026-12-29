@@ -7,6 +7,7 @@ defmodule Mjolnir.Gateway.ServingQueryTest do
   alias Mjolnir.Gateway.RouteReconciler
   alias Mjolnir.Gateway.Routes
   alias Mjolnir.Gateway.Serving
+  alias Mjolnir.Test.GatewayUnit
 
   @peer 4242
   @instance "ab" |> String.duplicate(16)
@@ -232,21 +233,20 @@ defmodule Mjolnir.Gateway.ServingQueryTest do
              )
   end
 
-  @tag :linux
+  # The default reader, with only the peer replaced: a process of the unit is
+  # believed, and a gateway that the same user started by hand is not.
+  @tag timeout: 120_000
   test "the real control group reader finds the unit on Linux" do
-    path =
-      Application.get_env(
-        :mjolnir,
-        :gateway_serving_unit_procs,
-        "/sys/fs/cgroup/system.slice/mjolnir-gateway.service/cgroup.procs"
-      )
+    GatewayUnit.with_unit(fn _socket ->
+      copy = GatewayUnit.copy!()
+      assert GatewayUnit.user(copy.pid) == GatewayUnit.user()
+      frame = Jason.encode!(answer()) <> "\n"
 
-    if :os.type() == {:unix, :linux} and File.regular?(path) do
-      assert {:ok, body} = File.read(path)
-      assert body =~ ~r/\d+/
-    else
-      IO.puts("skipped: no control group of mjolnir-gateway on this machine")
-    end
+      for pid <- GatewayUnit.pids(),
+          do: assert({:ok, _} = Serving.ask([], serving: seam({:ok, frame, pid})))
+
+      assert Serving.ask([], serving: seam({:ok, frame, copy.pid})) == {:unavailable, "peer"}
+    end)
   end
 
   test "the note is taken after the rename and before the reload", %{path: path} do

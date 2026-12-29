@@ -173,6 +173,25 @@ defmodule Mjolnir.Gateway.VetoDeployTest do
       kept(ctx, "points", after_publish: loads(ctx, hand))
     end
 
+    # Wrong: a gateway or a reader that drops the scope of a mapped address.
+    test "a route to a mapped address with a scope keeps, and one without does not", %{ctx: ctx} do
+      route = &Sim.route("other.example.com", "[::ffff:10.0.0.30#{&1}]:80")
+      kept(ctx, "points", after_publish: loads(ctx, route.("%3")))
+      assert [%{"scope" => 3, "ip" => "10.0.0.30"}] = others(ctx.sim)
+
+      # The same deploy again, and the reload adds the address without a scope.
+      Cutover.seed!(ctx, "app", ctx.a, @domain)
+      Sim.set(ctx.sim, phase: :publication)
+      loads(ctx, "").()
+      stopped(%{ctx | b: Mjolnir.VmId.generate()}, after_publish: loads(ctx, route.("")))
+      assert [%{"ip" => "10.0.0.30"} = tcp] = others(ctx.sim)
+      refute Map.has_key?(tcp, "scope")
+    end
+
+    defp others(sim) do
+      for %{"fqdn" => "other.example.com", "tcp" => tcp} <- Sim.get(sim, :live).hosts, do: tcp
+    end
+
     test "the domain served at another address", %{ctx: ctx, sim: sim} do
       kept(ctx, "served",
         after_publish: fn ->

@@ -12,10 +12,18 @@ defmodule Mjolnir.Test.GatewayBinary do
   alias Mjolnir.Gateway.Config
   alias Mjolnir.Test.GatewaySim, as: Sim
 
-  @bin Path.expand("native/target/debug/mjolnir-gateway")
   @request ~s({"v":1,"op":"serving"}\n)
 
-  def bin, do: @bin
+  @doc "What `cargo build` made: in `CARGO_TARGET_DIR` when it is set, as cargo does."
+  def bin do
+    target =
+      case System.get_env("CARGO_TARGET_DIR") do
+        dir when dir in [nil, ""] -> "native/target"
+        dir -> dir
+      end
+
+    Path.expand(Path.join(target, "debug/mjolnir-gateway"))
+  end
 
   @doc "Files with `config` after the listeners and the certificate."
   def files!(config) do
@@ -49,11 +57,15 @@ defmodule Mjolnir.Test.GatewayBinary do
 
   @doc """
   Start it on the files in `dir`. `socket:` is the path it listens at, or
-  `false` for none. Each copy has a state directory of its own.
+  `false` for none. Each copy has a state directory of its own. `bin:` is another
+  binary, `under:` a command that executes it, `owner:` that of the state.
   """
   def start!(dir, opts \\ []) do
     state = Path.join(dir, "state-#{Mjolnir.VmId.generate()}")
     File.mkdir_p!(state)
+    if opts[:owner], do: {_, 0} = System.cmd("chown", [opts[:owner], state])
+
+    [command | args] = Keyword.get(opts, :under, []) ++ [Keyword.get(opts, :bin, bin())]
     socket = Keyword.get_lazy(opts, :socket, fn -> Path.join(dir, "s.sock") end)
     gate = if opts[:gate], do: gate!()
 
@@ -74,11 +86,11 @@ defmodule Mjolnir.Test.GatewayBinary do
     owner =
       spawn_link(fn ->
         port =
-          Port.open({:spawn_executable, @bin}, [
+          Port.open({:spawn_executable, System.find_executable(command)}, [
             :binary,
             :stderr_to_stdout,
             :exit_status,
-            args: [],
+            args: args,
             cd: dir,
             env: for({key, value} <- env, do: {to_charlist(key), to_charlist(value)})
           ])
@@ -226,7 +238,7 @@ defmodule Mjolnir.Test.GatewayBinary do
 
   def check(gw, call \\ %{}) do
     Config.check(
-      [bin: @bin, config: Path.join(gw.dir, "gateway.toml"), routes_enabled: true] ++
+      [bin: bin(), config: Path.join(gw.dir, "gateway.toml"), routes_enabled: true] ++
         Map.to_list(call)
     )
   end

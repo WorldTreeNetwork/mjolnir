@@ -12,6 +12,7 @@ defmodule Mjolnir.Gateway.ServingClientTest do
   alias Mjolnir.Gateway.Serving
   alias Mjolnir.Test.GatewayReplies, as: Replies
   alias Mjolnir.Test.GatewaySim, as: Sim
+  alias Mjolnir.Test.GatewayUnit
 
   @frame 8 * 1024 * 1024
 
@@ -174,6 +175,57 @@ defmodule Mjolnir.Gateway.ServingClientTest do
       end)
     end
 
+    # The whole of the VM is measured, because a large binary is on no process's
+    # heap. Measured on 2026-12-29 with four at once: 53 to 74 MiB for valid
+    # answers near the limit; 230 to 249 MiB for replies that reach the cap, and
+    # 580 to 1,030 MiB for the same replies without a cap.
+    test "four decoders at once stay within four caps, and keep nothing", %{sim: sim} do
+      answer = Sim.answer(sim)
+
+      for {label, frame, expected, most} <- [
+            {:near_the_limit, Replies.padded(with_hosts(answer, routes(2_100)), @frame), :ok,
+             160},
+            {:too_many_rows, Sim.frame(with_hosts(answer, routes(40_000))), "heap", 300},
+            {:nested, "[" <> String.duplicate("[1],", 2_000_000) <> "1]\n", "heap", 300}
+          ] do
+        # A frame of its own for each, as a socket would give.
+        serving = &if &1 == :lstat, do: :socket, else: {:ok, :binary.copy(frame), 7}
+        opts = [serving: serving, unit_pids: fn -> {:ok, [7]} end, deadline_ms: 10_000]
+        before = memory()
+        sampler = spawn_link(fn -> sample(0) end)
+
+        results =
+          for(_ <- 1..4, do: Task.async(fn -> Serving.ask([], opts) end))
+          |> Task.await_many(15_000)
+          |> Enum.map(fn
+            {:ok, _} -> :ok
+            {:unavailable, word} -> word
+          end)
+
+        send(sampler, {:peak, self()})
+        assert_receive {^sampler, peak}
+        assert {label, results} == {label, List.duplicate(expected, 4)}
+
+        mib = div(peak - before, 1024 * 1024)
+        # Four frames at the least, or nothing was measured.
+        assert {label, mib, mib in 20..most} == {label, mib, true}
+        assert {label, memory() - before < 8 * 1024 * 1024} == {label, true}
+      end
+    end
+
+    defp memory do
+      Enum.each(Process.list(), &:erlang.garbage_collect/1)
+      :erlang.memory(:total)
+    end
+
+    defp sample(peak) do
+      receive do
+        {:peak, from} -> send(from, {self(), peak})
+      after
+        0 -> sample(max(peak, :erlang.memory(:total)))
+      end
+    end
+
     test "large unknown fields inside a refusal do not leave with it", %{
       sim: sim,
       path: path,
@@ -312,10 +364,17 @@ defmodule Mjolnir.Gateway.ServingClientTest do
       result = Serving.ask([], Keyword.put(opts, :socket, Path.join(shut, "serving.sock")))
       File.chmod!(shut, 0o700)
 
-      # Root may search any directory.
+      # Root may search any directory. The line below holds for root as well.
       if System.cmd("id", ["-u"]) == {"0\n", 0},
-        do: IO.puts("skipped: a refused lstat, because this runs as root"),
+        do: IO.puts("skipped: a refused lstat of the kernel, because this runs as root"),
         else: assert(result == {:unavailable, "permission"})
+
+      # Refused at the directory, and at the entry in it.
+      for refused <- [shut, Path.join(shut, "serving.sock")] do
+        stat = &if &1 == refused, do: {:error, :eacces}, else: File.lstat(&1)
+        opts = Keyword.merge(opts, socket: Path.join(shut, "serving.sock"), stat: stat)
+        assert Serving.ask([], opts) == {:unavailable, "permission"}
+      end
     end
 
     test "a socket nobody listens on refuses, and is not absence", %{path: path, opts: opts} do
@@ -400,28 +459,160 @@ defmodule Mjolnir.Gateway.ServingClientTest do
       assert Serving.ask([], opts) == :absent
     end
 
-    test "Linux: the default reader finds the service and refuses a copy started by hand", %{
-      opts: _opts
-    } do
-      procs = "/sys/fs/cgroup/system.slice/mjolnir-gateway.service/cgroup.procs"
-      socket = "/run/mjolnir-gateway/serving.sock"
+    @tag timeout: 120_000
+    test "Linux: the default reader finds the service and refuses a copy started by hand" do
+      GatewayUnit.with_unit(fn socket ->
+        assert {:ok, %{head: unit}} = Serving.ask([], socket: socket)
 
-      cond do
-        :os.type() != {:unix, :linux} ->
-          IO.puts("skipped: cgroup.procs of a real unit, because this is not Linux")
+        copy = GatewayUnit.copy!()
+        assert GatewayUnit.user(copy.pid) == GatewayUnit.user()
+        refute copy.pid in GatewayUnit.pids()
 
-        not File.regular?(procs) or File.lstat(socket) == {:error, :enoent} ->
-          IO.puts("skipped: cgroup.procs of a real unit, because mjolnir-gateway is not running")
+        # It answers like any gateway. Only the process list tells it apart.
+        listed = [socket: copy.socket, unit_pids: fn -> {:ok, [copy.pid]} end]
+        assert {:ok, %{head: head}} = Serving.ask([], listed)
+        assert head.instance != unit.instance
+        assert Serving.ask([], socket: copy.socket) == {:unavailable, "peer"}
 
-        true ->
-          assert {:ok, %{head: head}} = Serving.ask([], socket: socket)
-          assert head.instance =~ ~r/\A[0-9a-f]{32}\z/
+        # The unit is still the one that is believed.
+        assert {:ok, %{head: %{instance: instance}}} = Serving.ask([], socket: socket)
+        assert instance == unit.instance
+      end)
+    end
 
-          # This process is outside the unit, whoever runs it.
-          by_hand = Sim.socket_path()
-          Sim.listener!(by_hand, fn -> "{}\n" end)
-          assert Serving.ask([], socket: by_hand) == {:unavailable, "peer"}
+    test "the binary under test is the one cargo was told to build" do
+      saved = System.get_env("CARGO_TARGET_DIR")
+      on_exit(fn -> System.put_env(%{"CARGO_TARGET_DIR" => saved}) end)
+
+      for {set, dir} <- [
+            {nil, Path.expand("native/target")},
+            {"", Path.expand("native/target")},
+            {"/shared/target", "/shared/target"}
+          ] do
+        System.put_env(%{"CARGO_TARGET_DIR" => set})
+        assert Mjolnir.Test.GatewayBinary.bin() == Path.join(dir, "debug/mjolnir-gateway")
       end
+    end
+
+    test "a missing Linux fixture is said, and fails where it is required" do
+      name = "MJOLNIR_TEST_REQUIRE_LINUX_FIXTURES"
+      saved = System.get_env(name)
+      on_exit(fn -> System.put_env(%{name => saved}) end)
+
+      System.delete_env(name)
+
+      assert ExUnit.CaptureIO.capture_io(fn -> GatewayUnit.skip("no unit") end) ==
+               "skipped: no unit\n"
+
+      System.put_env(name, "1")
+      assert_raise ExUnit.AssertionError, ~r/no unit/, fn -> GatewayUnit.skip("no unit") end
+    end
+  end
+
+  # The limit of a reply is 8 MiB with its newline. The sizes are written out
+  # here, and counted on the bytes that are sent.
+  describe "C5c, the edge of 8 MiB" do
+    @below 8_388_607
+    @limit 8_388_608
+    @above 8_388_609
+
+    defp line(answer, size) do
+      frame = Replies.padded(answer, size)
+      assert {byte_size(frame), :binary.matches(frame, "\n")} == {size, [{size - 1, 1}]}
+      frame
+    end
+
+    # A named question adds `host`, which the client drops.
+    defp named(answer) do
+      Map.put(answer, "host", %{"name" => "app.example.com", "class" => "local"})
+    end
+
+    test "a line of 8 MiB is an answer, and one byte more is not", %{
+      sim: sim,
+      path: path,
+      opts: opts
+    } do
+      reply = listen(path, [])
+      opts = opts ++ [deadline_ms: 3_000]
+
+      for answer <- [Sim.answer(sim), named(Sim.answer(sim))] do
+        for size <- [@below, @limit] do
+          reply.([line(answer, size)])
+          assert {^size, {:ok, _}} = {size, Serving.ask([], opts)}
+        end
+
+        # Whether the peer closes or not.
+        for rest <- [[], [:hang]] do
+          reply.([line(answer, @above) | rest])
+          assert {rest, Serving.ask([], opts)} == {rest, {:unavailable, "frame"}}
+        end
+      end
+
+      # Within the limit the end of the stream is still required.
+      reply.([line(Sim.answer(sim), @limit), :hang])
+      assert Serving.ask([], Keyword.put(opts, :deadline_ms, 300)) == {:unavailable, "deadline"}
+    end
+
+    # Wrong: one more read at the limit. It gives `truncated` or `deadline`.
+    test "8 MiB without a newline is refused at once", %{sim: sim, path: path, opts: opts} do
+      reply = listen(path, [])
+      opts = opts ++ [deadline_ms: 3_000]
+
+      for answer <- [Sim.answer(sim), named(Sim.answer(sim))] do
+        open = fn size ->
+          bytes = binary_part(line(answer, size + 1), 0, size)
+          assert {byte_size(bytes), :binary.match(bytes, "\n")} == {size, :nomatch}
+          bytes
+        end
+
+        for size <- [@limit, @above], rest <- [[], [:hang]] do
+          reply.([open.(size) | rest])
+          {us, result} = :timer.tc(fn -> Serving.ask([], opts) end)
+          assert {size, rest, result} == {size, rest, {:unavailable, "frame"}}
+          assert us < 2_000_000
+        end
+
+        # One byte less can still become a line.
+        reply.([open.(@below)])
+        assert Serving.ask([], opts) == {:unavailable, "truncated"}
+        reply.([open.(@below), :hang])
+        assert Serving.ask([], Keyword.put(opts, :deadline_ms, 300)) == {:unavailable, "deadline"}
+        reply.([open.(@below), {:sleep, 50}, "\n"])
+        assert {:ok, _} = Serving.ask([], opts)
+      end
+    end
+
+    test "the seam has the same edge", %{sim: sim} do
+      ask = fn frame ->
+        serving = &if &1 == :lstat, do: :socket, else: {:ok, frame, 7}
+        opts = [serving: serving, unit_pids: fn -> {:ok, [7]} end, deadline_ms: 3_000]
+        Serving.ask([], opts)
+      end
+
+      assert {:ok, _} = ask.(line(Sim.answer(sim), @limit))
+      assert ask.(line(Sim.answer(sim), @above)) == {:unavailable, "frame"}
+      assert ask.(String.duplicate(" ", @limit)) == {:unavailable, "frame"}
+      assert ask.(String.duplicate(" ", @below)) == {:unavailable, "truncated"}
+    end
+  end
+
+  describe "C1, compared with an answer that is held" do
+    test "one instance does not go back, and another starts anywhere", %{
+      sim: sim,
+      path: path,
+      opts: opts
+    } do
+      listen(path, Sim.frame(Sim.answer(sim)))
+      held = Sim.head(sim)
+      assert held.generation == 3
+      ask = fn previous -> Serving.ask([], opts ++ [previous: previous]) end
+
+      assert ask.(%{held | generation: 4}) == {:unavailable, "generation"}
+      assert ask.(%{held | generation: 4, digest: "other"}) == {:unavailable, "generation"}
+      assert {:ok, _} = ask.(held)
+      assert {:ok, _} = ask.(%{held | generation: 2, digest: "other"})
+      assert {:ok, _} = ask.(%{held | generation: 4, instance: Sim.instance()})
+      assert {:ok, _} = ask.(nil)
     end
   end
 
@@ -515,6 +706,7 @@ defmodule Mjolnir.Gateway.ServingClientTest do
       refute alone.([at("10.0.0.9", 81)])
       refute alone.([at("10.0.0.9"), at("10.0.0.8")])
       refute alone.([at("10.0.0.9", 80, %{"scope" => 1})])
+      refute alone.([Replies.route(Sim.endpoint("[::ffff:10.0.0.9%3]:80"))])
       refute alone.([unix()])
       refute alone.([alias_row()])
     end
@@ -527,6 +719,15 @@ defmodule Mjolnir.Gateway.ServingClientTest do
       assert points.([at("::ffff:10.0.0.1")], "10.0.0.1")
       assert points.([at("fe80::1", 80, %{"scope" => 3})], "10.0.0.1")
       refute points.([at("10.0.0.2"), alias_row()], "10.0.0.1")
+
+      # `[::ffff:10.0.0.30%3]:80` as the gateway writes it (D2): dotted, and with
+      # its scope. The controller does not compare a scope, so it may be A.
+      mapped = Sim.endpoint("[::ffff:10.0.0.30%3]:80")
+      assert mapped == %{"tcp" => %{"ip" => "10.0.0.30", "port" => 80, "scope" => 3}}
+      assert points.([Replies.route(mapped)], "10.0.0.1")
+      unscoped = Sim.endpoint("[::ffff:10.0.0.30]:80")
+      assert unscoped == %{"tcp" => %{"ip" => "10.0.0.30", "port" => 80}}
+      refute points.([Replies.route(unscoped)], "10.0.0.1")
       refute points.([unix()], "10.0.0.1")
       assert points.([], "no address")
     end

@@ -3,7 +3,7 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
 
   @moduletag :gateway_binary
 
-  @bin Path.expand("native/target/debug/mjolnir-gateway")
+  defp bin, do: Mjolnir.Test.GatewayBinary.bin()
 
   setup do
     dir = Path.join(System.tmp_dir!(), "mj-gw-bin-#{System.unique_integer([:positive])}")
@@ -22,7 +22,7 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
           do: {key, Application.fetch_env(:mjolnir, key)}
 
     Application.put_env(:mjolnir, :gateway_routes_enabled, true)
-    Application.put_env(:mjolnir, :gateway_bin, @bin)
+    Application.put_env(:mjolnir, :gateway_bin, bin())
     Process.put(:mjolnir_gateway_toml_path, Path.join(dir, "gateway.toml"))
 
     on_exit(fn ->
@@ -101,7 +101,7 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     backend = "10.1.2.3:3000"
     """)
 
-    opts = [routes_enabled: true, bin: @bin, config: base]
+    opts = [routes_enabled: true, bin: bin(), config: base]
 
     assert {:ok, %{"digest" => digest, "apexes" => apexes}} =
              Mjolnir.Gateway.Config.check(opts)
@@ -139,7 +139,7 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     assert {:error, :gateway_config_unreadable} =
              Mjolnir.Gateway.Config.check(
                routes_enabled: true,
-               bin: @bin,
+               bin: bin(),
                config: unix,
                replace: {"apps.toml", candidate}
              )
@@ -147,14 +147,14 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     assert {:error, :gateway_config_unreadable} =
              Mjolnir.Gateway.Config.check(
                routes_enabled: true,
-               bin: @bin,
+               bin: bin(),
                config: Path.join(dir, "missing.toml")
              )
 
     assert {:ok, :reject} =
              Mjolnir.Gateway.Config.classify_host("app.example.com",
                routes_enabled: true,
-               bin: @bin,
+               bin: bin(),
                config: Path.join(dir, "missing.toml")
              )
   end
@@ -201,7 +201,7 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     assert {:ok, body} =
              Mjolnir.Gateway.Config.check(
                routes_enabled: true,
-               bin: @bin,
+               bin: bin(),
                config: base,
                replace: {"apps.toml", candidate}
              )
@@ -241,7 +241,7 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     assert {:ok, alone} =
              Mjolnir.Gateway.Config.check(
                routes_enabled: true,
-               bin: @bin,
+               bin: bin(),
                config: base,
                replace: {"apps.toml", candidate}
              )
@@ -260,7 +260,7 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     fallthrough = "parked"
     """)
 
-    opts = [routes_enabled: true, bin: @bin, config: base]
+    opts = [routes_enabled: true, bin: bin(), config: base]
     assert {:ok, suffixes} = Mjolnir.Gateway.Config.apex_suffixes(opts)
     refute "fresh.dev" in suffixes
 
@@ -297,7 +297,7 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     backend = "10.0.0.9:3000"
     """)
 
-    opts = [routes_enabled: true, bin: @bin, config: base]
+    opts = [routes_enabled: true, bin: bin(), config: base]
     assert {:ok, reserved} = Mjolnir.Gateway.Config.reserved_hosts(opts)
     assert MapSet.member?(reserved, "taken.example.com")
 
@@ -326,13 +326,13 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     """)
 
     File.write!(Path.join(dir, "gateway.d/broken.toml"), "[[route]\n")
-    opts = [routes_enabled: true, bin: @bin, config: base]
+    opts = [routes_enabled: true, bin: bin(), config: base]
     assert {:error, :gateway_config_unreadable} = Mjolnir.Gateway.Config.check(opts)
 
     assert {:ok, :installed} =
              Mjolnir.Gateway.Certs.ensure("blog.example.com",
                routes_enabled: true,
-               bin: @bin,
+               bin: bin(),
                gateway_toml_path: base,
                config: base,
                domain: false,

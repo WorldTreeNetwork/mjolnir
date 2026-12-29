@@ -11,6 +11,10 @@ defmodule Mjolnir.Gateway.Publisher do
   @publication_budget 10_000
   @confirm_poll 100
 
+  # One answer may cost the controller this long (D7).
+  @ask_budget 1_000
+  @budget_words ~w(too_large frame heap deadline)
+
   @spec render(keyword()) ::
           {:ok, [Routes.Route.t()], :confirmed | :pending} | {:error, term()}
   def render(opts \\ []) do
@@ -57,7 +61,7 @@ defmodule Mjolnir.Gateway.Publisher do
         {:ok, _, _} = done ->
           done
 
-        {:write, held} ->
+        {:write, held, opts} ->
           write_publication(path, id, routes, entries, running, opts, held)
       end
     else
@@ -83,28 +87,15 @@ defmodule Mjolnir.Gateway.Publisher do
          candidate = candidate_path(path, id),
          {:ok, routes} <- settle(path, id, routes, opts),
          :ok <- time_left(opts),
-         :ok <- File.rename(candidate, path),
-         # After the rename: an attempt counted before it may have read the old
-         # file. What happens here decides the path of the whole publication.
-         choice = choose_path(opts, held),
-         :ok <- reload(opts) do
-      case choice do
-        :inference ->
-          finish_inference(path, id, routes, entries, running, opts)
-
-        {:socket, noted} ->
-          finish_socket(path, id, routes, entries, running, opts, noted)
-
-        {:unconfirmed, word} ->
-          log_unconfirmed(id, word)
-          {:ok, routes, :pending}
-      end
+         :ok <- File.rename(candidate, path) do
+      finish_write(path, id, routes, entries, running, opts, held)
     else
       {:error, reason} = err ->
         cleanup_candidate(path, id)
 
         Logger.warning(
-          "Gateway.Routes: publication refused (#{inspect(reason)}); apps.toml unchanged"
+          "Gateway.Routes: publication refused (#{inspect(reason)}); apps.toml unchanged" <>
+            over_budget(opts)
         )
 
         err
@@ -115,13 +106,43 @@ defmodule Mjolnir.Gateway.Publisher do
     end
   end
 
+  # The generated file is the new one from here on, whatever follows.
+  defp finish_write(path, id, routes, entries, running, opts, held) do
+    # After the rename: an attempt counted before it may have read the old
+    # file. What happens here decides the path of the whole publication.
+    choice = choose_path(opts, held)
+
+    case {reload(opts), choice} do
+      {{:error, reason} = err, choice} ->
+        why = with {:unconfirmed, word} <- choice, do: ", #{word}", else: (_ -> "")
+
+        Logger.warning(
+          "Gateway.Routes: publication #{id} is written to apps.toml, and the reload did not " <>
+            "return (#{inspect(reason)}#{why}); leaving both generations running" <>
+            over_budget(opts)
+        )
+
+        err
+
+      {:ok, :inference} ->
+        finish_inference(path, id, routes, entries, running, opts)
+
+      {:ok, {:socket, noted}} ->
+        finish_socket(path, id, routes, entries, running, opts, noted)
+
+      {:ok, {:unconfirmed, word}} ->
+        log_unconfirmed(id, word, opts)
+        {:ok, routes, :pending}
+    end
+  end
+
   # D10. The gateway's word is taken first, then the generated file is read,
   # then the files are checked again, and that check is the body handed on. The
   # check that `routes` were built from is evidence of nothing here: it is older
   # than the answer.
   #
-  # `{:write, held}` carries the answer, if there was one, so that the next can
-  # be compared with it.
+  # `{:write, held, opts}` carries the answer, if there was one, so that the
+  # next can be compared with it, and otherwise a budget that it passed.
   defp try_unchanged(path, id, routes, entries, running, opts) do
     expected = expected_endpoints(routes)
 
@@ -143,10 +164,10 @@ defmodule Mjolnir.Gateway.Publisher do
            true <- fresh["digest"] == head.digest do
         deliver(id, routes, entries, running, opts, fresh, evidence(:unchanged, head))
       else
-        _ -> {:write, head}
+        _ -> {:write, head, opts}
       end
     else
-      _ -> {:write, nil}
+      other -> {:write, nil, passed_budget(opts, :unchanged, other)}
     end
   end
 
@@ -212,7 +233,8 @@ defmodule Mjolnir.Gateway.Publisher do
 
       {:error, :unconfirmed} ->
         Logger.warning(
-          "Gateway.Routes: publication #{id} was not confirmed; leaving both generations running"
+          "Gateway.Routes: publication #{id} was not confirmed; leaving both generations running" <>
+            over_budget(opts)
         )
 
         {:ok, routes, :pending}
@@ -221,11 +243,11 @@ defmodule Mjolnir.Gateway.Publisher do
 
   defp finish_socket(path, id, routes, entries, running, opts, noted) do
     case await_socket(path, id, opts, noted) do
-      {:ok, fresh, head} ->
+      {:ok, fresh, head, opts} ->
         deliver(id, routes, entries, running, opts, fresh, evidence(:socket, head))
 
-      {:error, why} ->
-        log_unconfirmed(id, why)
+      {:error, why, opts} ->
+        log_unconfirmed(id, why, opts)
         {:ok, routes, :pending}
     end
   end
@@ -237,12 +259,13 @@ defmodule Mjolnir.Gateway.Publisher do
     # Read last: a late answer must not authorise a stop.
     case time_left(opts) do
       :ok ->
-        log_confirmed(id, evidence)
+        log_confirmed(id, evidence, opts)
         confirmed(routes, fresh, omitted, evidence)
 
       _ ->
         Logger.warning(
-          "Gateway.Routes: publication #{id} confirmed after the deadline; leaving both generations running"
+          "Gateway.Routes: publication #{id} confirmed after the deadline; leaving both generations running" <>
+            over_budget(opts)
         )
 
         {:ok, routes, :pending}
@@ -253,29 +276,60 @@ defmodule Mjolnir.Gateway.Publisher do
     {word, head.instance, head.generation, head.digest}
   end
 
-  defp log_confirmed(id, :inference) do
-    Logger.info("Gateway.Routes: publication #{id} confirmed by inference")
+  defp log_confirmed(id, :inference, opts) do
+    Logger.info("Gateway.Routes: publication #{id} confirmed by inference" <> over_budget(opts))
   end
 
-  defp log_confirmed(id, {word, _instance, generation, _digest}) do
+  defp log_confirmed(id, {word, _instance, generation, _digest}, opts) do
     Logger.info(
-      "Gateway.Routes: publication #{id} confirmed by #{word} at generation #{generation}"
+      "Gateway.Routes: publication #{id} confirmed by #{word} at generation #{generation}" <>
+        over_budget(opts)
     )
   end
 
-  defp log_unconfirmed(id, why) do
+  defp log_unconfirmed(id, why, opts) do
     Logger.warning(
-      "Gateway.Routes: publication #{id} was not confirmed (#{why}); leaving both generations running"
+      "Gateway.Routes: publication #{id} was not confirmed (#{why}); leaving both generations running" <>
+        over_budget(opts)
     )
+  end
+
+  # A budget that an answer passed is what an operator must act on, and it may
+  # be hidden by what happens later: the publication goes on, and can still be
+  # confirmed. So it is kept for the one line that ends the publication, at most
+  # one word for the unchanged check and one for the wait. The note needs none:
+  # an answer that fails there is the reason the line gives.
+  #
+  # A deadline does not replace another word. It is the least specific.
+  defp passed_budget(opts, place, {:unavailable, word}) when word in @budget_words do
+    passed = Keyword.get(opts, :passed_budgets, %{})
+
+    if word == "deadline" and is_map_key(passed, place),
+      do: opts,
+      else: Keyword.put(opts, :passed_budgets, Map.put(passed, place, word))
+  end
+
+  defp passed_budget(opts, _place, _answer), do: opts
+
+  defp over_budget(opts) do
+    passed = Keyword.get(opts, :passed_budgets, %{})
+
+    case for {place, name} <- [unchanged: "unchanged check", wait: "wait"],
+             word = passed[place],
+             do: "#{word} at the #{name}" do
+      [] -> ""
+      words -> "; an answer was outside a budget: " <> Enum.join(words, ", ")
+    end
   end
 
   defp ask_opts(opts, held) do
-    left = max(Keyword.fetch!(opts, :deadline) - System.monotonic_time(:millisecond), 0)
-
     opts
     |> Keyword.take([:serving, :unit_pids, :peer_pid, :socket])
-    |> Keyword.merge(deadline_ms: min(left, 1_000), previous: held)
+    |> Keyword.merge(deadline_ms: min(left(opts), @ask_budget), previous: held)
   end
+
+  defp left(opts),
+    do: max(Keyword.fetch!(opts, :deadline) - System.monotonic_time(:millisecond), 0)
 
   defp at_rest?(head), do: head.started == head.finished
 
@@ -294,8 +348,19 @@ defmodule Mjolnir.Gateway.Publisher do
     })
   end
 
-  defp socket_loop(%{noted: noted} = wait) do
-    case Serving.ask([], ask_opts(wait.opts, wait.held)) do
+  # Without time left nothing is asked: that answer could only be `deadline`,
+  # and would hide what the gateway last said.
+  defp socket_loop(wait) do
+    if System.monotonic_time(:millisecond) >= wait.deadline,
+      do: {:error, wait.why, wait.opts},
+      else: socket_round(wait)
+  end
+
+  defp socket_round(%{noted: noted} = wait) do
+    ask = ask_opts(wait.opts, wait.held)
+    whole = ask[:deadline_ms] == @ask_budget
+
+    case Serving.ask([], ask) do
       {:ok, %{head: head}} ->
         wait = %{wait | held: head}
         loaded = {head.generation, head.digest}
@@ -306,7 +371,7 @@ defmodule Mjolnir.Gateway.Publisher do
           head.instance != noted.instance ->
             case reload(wait.opts) do
               :ok -> socket_again(%{wait | noted: head, seen: nil, why: "instance"})
-              {:error, :deadline} -> {:error, "deadline"}
+              {:error, :deadline} -> {:error, "deadline", wait.opts}
             end
 
           not at_rest?(head) ->
@@ -315,7 +380,7 @@ defmodule Mjolnir.Gateway.Publisher do
           head.rejected != nil and head.rejected.attempt > noted.started ->
             {:error,
              "reload attempt #{head.rejected.attempt} refused, #{head.rejected.kind}; " <>
-               "see the journal of mjolnir-gateway"}
+               "see the journal of mjolnir-gateway", wait.opts}
 
           head.rejected != nil or head.generation <= noted.started ->
             socket_again(%{wait | why: "no reload after the rename"})
@@ -326,23 +391,26 @@ defmodule Mjolnir.Gateway.Publisher do
 
           true ->
             case applied_check(wait.path, wait.id, wait.opts, head.digest) do
-              {:ok, fresh} -> {:ok, fresh, head}
+              {:ok, fresh} -> {:ok, fresh, head, wait.opts}
               :continue -> socket_again(%{wait | seen: loaded, why: "digest"})
             end
         end
 
+      # The publication's end cut this question short, which says nothing about
+      # the gateway.
+      {:unavailable, "deadline"} when not whole ->
+        socket_again(wait)
+
       other ->
-        socket_again(%{wait | why: word_of(other)})
+        opts = passed_budget(wait.opts, :wait, other)
+        socket_again(%{wait | why: word_of(other), opts: opts})
     end
   end
 
   defp socket_again(wait) do
-    if System.monotonic_time(:millisecond) >= wait.deadline do
-      {:error, wait.why}
-    else
-      Process.sleep(wait.poll)
-      socket_loop(wait)
-    end
+    left = max(wait.deadline - System.monotonic_time(:millisecond), 0)
+    Process.sleep(min(wait.poll, left))
+    socket_loop(wait)
   end
 
   # The file still carries this publication or a later one, and a fresh check

@@ -60,8 +60,8 @@ defmodule Mjolnir.Gateway.Serving do
 
   Options: `:deadline_ms`; `:previous`, the head of an earlier answer that this
   one must not contradict; `:socket`; `:unit_procs`. Tests replace the gateway
-  with `:serving`, the process list with `:unit_pids` and the kernel's answer
-  about the peer with `:peer_pid`.
+  with `:serving`, the process list with `:unit_pids`, the kernel's answer
+  about the peer with `:peer_pid` and `lstat` with `:stat`.
   """
   @spec ask(keyword() | map(), keyword()) ::
           {:ok, %{head: head(), answers: map()}} | :absent | {:unavailable, String.t()}
@@ -205,21 +205,26 @@ defmodule Mjolnir.Gateway.Serving do
     if head.digest == previous.digest, do: :ok, else: {:unavailable, "contradiction"}
   end
 
+  # One process only counts up.
+  defp consistent(%{instance: i} = head, %{instance: i} = previous)
+       when head.generation < previous.generation,
+       do: {:unavailable, "generation"}
+
   defp consistent(_head, _previous), do: :ok
 
   # ── The path ───────────────────────────────────────────────────────────────
 
   defp look(path, opts) do
     case seam(opts) do
-      nil -> look_os(path)
+      nil -> look_os(path, Keyword.get(opts, :stat, &File.lstat/1))
       fun -> fun.(:lstat)
     end
   end
 
-  defp look_os(path) do
-    with {:ok, dir} <- File.lstat(Path.dirname(path)),
+  defp look_os(path, stat) do
+    with {:ok, dir} <- stat.(Path.dirname(path)),
          :ok <- directory(dir),
-         {:ok, entry} <- File.lstat(path) do
+         {:ok, entry} <- stat.(path) do
       cond do
         (entry.mode &&& @type_mask) == @type_socket -> :socket
         entry.type == :symlink -> {:unavailable, "link"}
@@ -329,6 +334,7 @@ defmodule Mjolnir.Gateway.Serving do
     case :binary.split(frame, "\n") do
       [line, ""] -> {:ok, line}
       [_line, _rest] -> {:unavailable, "trailing"}
+      [_] when byte_size(frame) == @frame_max -> {:unavailable, "frame"}
       [_] -> {:unavailable, "truncated"}
     end
   end
@@ -379,6 +385,11 @@ defmodule Mjolnir.Gateway.Serving do
         frame = acc <> chunk
 
         case :binary.match(chunk, "\n") do
+          # Full, and the newline would be one byte more. Nothing the peer does
+          # next can make it an answer, so it is not waited for.
+          :nomatch when byte_size(frame) == @frame_max ->
+            {:unavailable, "frame"}
+
           :nomatch ->
             recv_line(socket, deadline, frame)
 
@@ -621,8 +632,11 @@ defmodule Mjolnir.Gateway.Serving do
        else: {:unavailable, "type"}
   end
 
+  # The labels that the gateway's loader accepts, for a suffix and for the names
+  # under it. No label starts with `*`: a wildcard is not a name it serves.
   defp hostname?(name, max) do
-    is_binary(name) and byte_size(name) <= max and name =~ ~r/\A[a-z0-9.-]+\z/
+    is_binary(name) and byte_size(name) <= max and
+      name =~ ~r/\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.(?!\z)|\z))+\z/
   end
 
   defp covered?(name, suffixes) do

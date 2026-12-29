@@ -31,7 +31,7 @@ defmodule Mjolnir.Test.GatewayReplies do
 
   @doc "`previous` is the address of the previous VM."
   def refused(previous) do
-    fields() ++ contents() ++ duplicates(previous) ++ framing()
+    fields() ++ contents() ++ labels() ++ duplicates(previous) ++ framing()
   end
 
   # Every field, absent and of another type.
@@ -170,6 +170,34 @@ defmodule Mjolnir.Test.GatewayReplies do
     ]
   end
 
+  # What the loader refuses in a label (`is_ascii_label`, `is_ascii_fqdn`), in a
+  # suffix and in a name under one. The rest of the name is in order.
+  defp labels do
+    bad = [
+      {"an empty label at its start", ""},
+      {"an empty label inside", "a..b"},
+      {"a label of 64 bytes", String.duplicate("l", 64)},
+      {"a second label of 64 bytes", "a." <> String.duplicate("l", 64)},
+      {"a label that starts with a hyphen", "-a"},
+      {"a label that ends in a hyphen", "a-"},
+      {"a second label that starts with a hyphen", "a.-b"},
+      {"a second label that ends in a hyphen", "a.b-"},
+      {"a wildcard", "*"},
+      {"an underscore", "a_b"}
+    ]
+
+    [
+      {"an empty suffix", ~w(apex), fn a, _ -> ok(apex(a, "")) end},
+      {"a suffix that ends in a dot", ~w(apex), fn a, _ -> ok(apex(a, "a.org.")) end}
+    ] ++
+      Enum.flat_map(bad, fn {what, label} ->
+        [
+          {"a suffix with #{what}", ~w(apex), fn a, _ -> ok(apex(a, label <> ".org")) end},
+          {"a name with #{what}", ~w(host), rival(%{"fqdn" => label <> ".example.com"})}
+        ]
+      end)
+  end
+
   defp duplicates(previous) do
     dirty =
       route(%{"backend" => previous <> ":9", "tcp" => %{"ip" => previous, "port" => 9}})
@@ -204,6 +232,8 @@ defmodule Mjolnir.Test.GatewayReplies do
       {"no end of stream", ~w(deadline), fn a, _ -> [frame(a), :hang] end},
       {"no byte", ~w(deadline), fn _, _ -> [:hang] end},
       {"closed without a byte", ~w(truncated), fn _, _ -> [] end},
+      {"8 MiB, no newline and no end of stream", ~w(frame),
+       fn _, _ -> [String.duplicate(" ", @frame), :hang] end},
       {"no newline within 8 MiB", ~w(frame), fn _, _ -> [String.duplicate(" ", @frame + 1)] end},
       {"a newline just past 8 MiB", ~w(frame), fn a, _ -> [padded(a, @frame + 1)] end},
       {"a byte each 50 ms and no newline", ~w(deadline),
@@ -243,6 +273,12 @@ defmodule Mjolnir.Test.GatewayReplies do
        fn a ->
          suffix = name(253)
          a |> apex(suffix) |> add([route(%{"fqdn" => name(253) <> "." <> suffix})])
+       end},
+      {"labels of 63 bytes, and hyphens inside a label",
+       fn a ->
+         label = String.duplicate("l", 63)
+         suffix = label <> ".a--b.org"
+         a |> apex(suffix) |> add([route(%{"fqdn" => "x-1.#{label}.#{suffix}"})])
        end},
       {"a route to port 0", &add(&1, [put_in(route()["tcp"]["port"], 0)])},
       {"a source of 2,000 bytes", &add(&1, [route(%{"source" => String.duplicate("s", 2_000)})])},

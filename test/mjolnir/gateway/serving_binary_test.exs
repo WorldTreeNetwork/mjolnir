@@ -1,8 +1,8 @@
 defmodule Mjolnir.Gateway.ServingBinaryTest do
   @moduledoc """
   The controller against the gateway binary of this change. Excluded until
-  `mix test --include gateway_binary`. The binary is
-  `native/target/debug/mjolnir-gateway`; these tests do not build it.
+  `mix test --include gateway_binary`. The binary is that of
+  `Mjolnir.Test.GatewayBinary.bin/0`; these tests do not build it.
 
   The bytes are the wire format the binary sends. `Serving.ask` decodes that
   line through the seam, which is the same decoder a live socket uses. A direct
@@ -14,7 +14,7 @@ defmodule Mjolnir.Gateway.ServingBinaryTest do
 
   @moduletag :gateway_binary
 
-  @bin Path.expand("native/target/debug/mjolnir-gateway")
+  defp bin, do: Mjolnir.Test.GatewayBinary.bin()
 
   setup do
     dir = Path.join(System.tmp_dir!(), "mj-serving-bin-#{System.unique_integer([:positive])}")
@@ -26,7 +26,7 @@ defmodule Mjolnir.Gateway.ServingBinaryTest do
   test "C6 without a runtime directory the binary creates no socket and the marker confirms", %{
     dir: dir
   } do
-    assert File.regular?(@bin)
+    assert File.regular?(bin())
     gw = start_gateway(dir, %{})
     assert log_has?(gw, "serving socket was not created")
     refute File.exists?(Path.join(dir, "serving.sock"))
@@ -117,7 +117,7 @@ defmodule Mjolnir.Gateway.ServingBinaryTest do
     after_stat = File.stat!(Path.join(gw.state, "applied-config"))
     assert after_stat.mtime == before.mtime
 
-    checked = Mjolnir.Gateway.Config.check(bin: @bin, config: gw.config, routes_enabled: true)
+    checked = Mjolnir.Gateway.Config.check(bin: bin(), config: gw.config, routes_enabled: true)
     assert {:ok, %{"hosts" => [host]}} = checked
     assert Map.keys(host) |> Enum.sort() == ["backend", "fqdn", "kind", "source"]
 
@@ -128,7 +128,7 @@ defmodule Mjolnir.Gateway.ServingBinaryTest do
     base = write_config(dir)
 
     assert {:ok, %{"hosts" => [host]}} =
-             Mjolnir.Gateway.Config.check(bin: @bin, config: base, routes_enabled: true)
+             Mjolnir.Gateway.Config.check(bin: bin(), config: base, routes_enabled: true)
 
     refute Map.has_key?(host, "tcp")
     refute Map.has_key?(host, "unix")
@@ -147,7 +147,7 @@ defmodule Mjolnir.Gateway.ServingBinaryTest do
           registry_entries: [],
           check: fn _ ->
             Mjolnir.Gateway.Config.check(
-              bin: @bin,
+              bin: bin(),
               config: gw.config,
               routes_enabled: true
             )
@@ -190,7 +190,7 @@ defmodule Mjolnir.Gateway.ServingBinaryTest do
         end)
 
     port =
-      Port.open({:spawn_executable, @bin}, [
+      Port.open({:spawn_executable, bin()}, [
         :binary,
         :exit_status,
         :stderr_to_stdout,
@@ -306,7 +306,7 @@ defmodule Mjolnir.Gateway.ServingBinaryTest do
     {_, 0} =
       System.cmd("sh", [
         "-c",
-        ~s("#{String.replace(@bin, "\"", "")}" #{Enum.join(args, " ")} >"#{out}" 2>"#{err}")
+        ~s("#{String.replace(bin(), "\"", "")}" #{Enum.join(args, " ")} >"#{out}" 2>"#{err}")
       ])
 
     line = File.read!(out)
