@@ -205,6 +205,8 @@ Two "can follow" items of that review also belong here.
 
 The review's table of test coverage names these assertions for the requirements that moved here: `plan` writes nothing; `apply` skips every `keep` row; resume after an undo; the frozen message and its stated end.
 
+**12. A first-issue count that survives a restart** (review round 3 of `add-one-certificate-store`, "For the owner" 1; its `steer.md`, point 20). In that change the count of first certificates for requested names is in memory: a restart releases another ten distinct starts and clears the account hold, while renewals and pinned names share the CA's capacity. Persist the count before admission is widened beyond proof names.
+
 ## Owed to the spec deltas once add-one-certificate-store is folded
 
 The deltas under `specs/` hold only what can be written against the living specs of today: two removals, and the added requirements for adoption, the renewal owner, the freeze and the end of controller writes. The following changes are to requirements that `add-one-certificate-store` adds or modifies, so they can be written, and given their base stamps, only after that change is folded.
