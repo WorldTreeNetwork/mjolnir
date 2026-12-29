@@ -159,10 +159,7 @@ defmodule Mjolnir.Test.GatewaySim do
     [
       path: sim.path,
       check: &check(sim, &1),
-      reload: fn ->
-        record(sim, :reload, nil)
-        signal(sim)
-      end,
+      reload: fn -> reload(sim) end,
       read_applied: fn ->
         record(sim, :marker, nil)
         read_marker(sim)
@@ -181,28 +178,37 @@ defmodule Mjolnir.Test.GatewaySim do
     [serving: &serve(sim, &1), unit_pids: fn -> {:ok, [@peer]} end]
   end
 
+  @doc "The controller's reload command, which is a signal that is recorded."
+  def reload(sim) do
+    record(sim, :reload, nil)
+    signal(sim)
+  end
+
   def check(sim, call) do
     n = record(sim, :check, call)
-
-    result =
-      with {:ok, loaded} <- read(sim.dir, call[:replace]) do
-        {:ok,
-         %{
-           "version" => 1,
-           "digest" => loaded.digest,
-           "apexes" => Enum.map(loaded.apexes, &Map.take(&1, ["suffix"])),
-           "hosts" => Enum.map(loaded.hosts, &Map.take(&1, ~w(fqdn kind source backend))),
-           "names" => [],
-           # Tells one check's body from another's.
-           "mark" => n
-         }}
-      else
-        _ -> {:error, :gateway_config_unreadable}
-      end
+    result = look(sim, call, n)
 
     case Agent.get(sim.pid, & &1.hooks[:check]) do
       nil -> result
       fun -> fun.({call, n, result})
+    end
+  end
+
+  @doc "What a check says, without being one that is recorded."
+  def look(sim, call, n \\ 0) do
+    with {:ok, loaded} <- read(sim.dir, call[:replace]) do
+      {:ok,
+       %{
+         "version" => 1,
+         "digest" => loaded.digest,
+         "apexes" => Enum.map(loaded.apexes, &Map.take(&1, ["suffix"])),
+         "hosts" => Enum.map(loaded.hosts, &Map.take(&1, ~w(fqdn kind source backend))),
+         "names" => [],
+         # Tells one check's body from another's.
+         "mark" => n
+       }}
+    else
+      _ -> {:error, :gateway_config_unreadable}
     end
   end
 

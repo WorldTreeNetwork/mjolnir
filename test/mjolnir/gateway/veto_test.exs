@@ -21,7 +21,8 @@ defmodule Mjolnir.Gateway.VetoTest do
           "lib/mjolnir/vm.ex",
           "lib/mjolnir/deploy/vm_lock.ex",
           "lib/mjolnir/deploy/registry.ex",
-          "lib/mjolnir/api/domains.ex"
+          "lib/mjolnir/api/domains.ex",
+          "lib/mjolnir/api/router.ex"
         ] do
       {out, 0} = System.cmd("git", ["show", "87eec25f:#{file}"])
       assert File.read!(file) == out
