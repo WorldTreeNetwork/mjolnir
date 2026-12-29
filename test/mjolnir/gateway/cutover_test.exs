@@ -6,6 +6,8 @@ defmodule Mjolnir.Gateway.CutoverStandIn do
 
   @impl true
   def init(opts) do
+    # Like a real VM, it outlives the registry it is linked to.
+    if opts[:on_state], do: Process.flag(:trap_exit, true)
     if key = opts[:register], do: {:ok, _} = Registry.register(Mjolnir.VMRegistry, key, nil)
     {:ok, Map.new(opts)}
   end
@@ -17,12 +19,21 @@ defmodule Mjolnir.Gateway.CutoverStandIn do
     {:reply, state.snap, %{state | swap_to: nil}}
   end
 
+  # Runs between the state request and the decision to stop.
+  def handle_call(:get_state, _from, %{on_state: fun} = state) do
+    fun.()
+    {:reply, state.snap, state}
+  end
+
   def handle_call(:get_state, _from, state), do: {:reply, state.snap, state}
 
   def handle_call({:take, key}, _from, state) do
     {:ok, _} = Registry.register(Mjolnir.VMRegistry, key, nil)
     {:reply, :ok, state}
   end
+
+  @impl true
+  def handle_info(_, state), do: {:noreply, state}
 end
 
 defmodule Mjolnir.Gateway.CutoverTest do
@@ -941,6 +952,62 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert Process.alive?(original)
   end
 
+  test "a VM registry that goes down leaves the previous VM named, not a crash",
+       %{registry: name} do
+    id = "99dn6s7bZoVpjzYciVNgN"
+    down = fn -> :ok = Supervisor.terminate_child(Mjolnir.Supervisor, Mjolnir.VMRegistry) end
+
+    on_exit(fn -> Supervisor.restart_child(Mjolnir.Supervisor, Mjolnir.VMRegistry) end)
+
+    # Down while the VM answers, then already down at the first lookup.
+    for {app, first} <- [{"app", :up}, {"app2", :down}] do
+      seed(name, app, id, @domain)
+      {vm, ops} = bound_stop(name, id, if(first == :up, do: down, else: fn -> :ok end))
+      if first == :down, do: down.()
+
+      assert {:ok, %{route: "pending", route_detail: detail}} =
+               Runtime.start(app, "snap", @plan,
+                 ops: ops,
+                 guest: @guest,
+                 routes_enabled: true
+               )
+
+      assert detail =~ id
+      assert Process.alive?(vm)
+      Registry.delete(name, app)
+      {:ok, _} = Supervisor.restart_child(Mjolnir.Supervisor, Mjolnir.VMRegistry)
+    end
+  end
+
+  test "an app that takes the previous VM during the state read keeps it", %{registry: name} do
+    id = "99dn6s7bZoVpjzYciVNgN"
+    seed(name, "app", id, @domain)
+    {vm, ops} = bound_stop(name, id, fn -> seed(name, "other", id, nil) end)
+
+    assert {:ok, %{route: "pending", route_detail: detail}} = start_linux(ops)
+    assert detail =~ id
+    assert Process.alive?(vm)
+  end
+
+  defp bound_stop(name, id, on_state) do
+    {:ok, vm} =
+      Mjolnir.Gateway.CutoverStandIn.start_link(
+        register: id,
+        on_state: on_state,
+        snap: %{state: :running, net_config: %{guest_ip: "10.253.0.107"}}
+      )
+
+    on_exit(fn -> if Process.alive?(vm), do: Process.exit(vm, :kill) end)
+
+    ops =
+      ops(name,
+        stop_if: &Mjolnir.VM.stop_if/2,
+        publish: fn -> {:ok, :confirmed, hosts_body([exact("10.0.0.2", 3000)])} end
+      )
+
+    {vm, ops}
+  end
+
   test "the microkernel URL is the domain the write stored", %{registry: name} do
     seed(name, "app", "vm-a", "old.example.com")
 
@@ -1540,7 +1607,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
       a=$(stat -f %d:%i /dev/fd/2)
       b=$(stat -f %d:%i /dev/null)
     else
-      a=$(stat -c %d:%i /dev/fd/2)
+      a=$(stat -Lc %d:%i /dev/fd/2)
       b=$(stat -c %d:%i /dev/null)
     fi
     if [ "$a" = "$b" ]; then echo stderr-is-null; fi

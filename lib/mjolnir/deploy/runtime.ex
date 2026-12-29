@@ -591,16 +591,19 @@ defmodule Mjolnir.Deploy.Runtime do
           keep_previous(ops, app_name, report, new_vm_id)
         else
           Mjolnir.Deploy.VmLock.transact(prev, fn ->
-            if generation_holds?(ops, prev, report) do
-              case stop_bound(ops, prev, fn state ->
-                     prev_ip = state_ip(state)
-                     is_binary(prev_ip) and serves_new_only?(body, domain, new_ip, prev_ip, port)
-                   end) do
-                :ok -> :confirmed
-                _ -> keep_previous(ops, app_name, report, new_vm_id)
-              end
-            else
-              keep_previous(ops, app_name, report, new_vm_id)
+            # The count is read last: reading the state can block, and an app
+            # may be given this VM in the meantime.
+            decide = fn state ->
+              prev_ip = state_ip(state)
+
+              is_binary(prev_ip) and
+                serves_new_only?(body, domain, new_ip, prev_ip, port) and
+                generation_holds?(ops, prev, report)
+            end
+
+            case stop_bound(ops, prev, decide) do
+              :ok -> :confirmed
+              _ -> keep_previous(ops, app_name, report, new_vm_id)
             end
           end)
         end
@@ -711,9 +714,9 @@ defmodule Mjolnir.Deploy.Runtime do
   end
 
   defp unconfirmed_line(id) do
-    "the route is not confirmed; previous VM #{id} is still running. " <>
+    "the route is not confirmed; previous VM #{id} may still be running. " <>
       "Check that no route or app still uses it before mj kill #{id}. " <>
-      "Until then both versions run, including scheduled jobs against a shared database."
+      "Until then both versions can run, including scheduled jobs against a shared database."
   end
 
   defp same_vm?(a, b) when is_binary(a) and is_binary(b) do

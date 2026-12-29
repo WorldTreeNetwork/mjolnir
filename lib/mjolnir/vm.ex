@@ -528,6 +528,10 @@ defmodule Mjolnir.VM do
       [] ->
         {:error, :not_found}
     end
+  rescue
+    # Registry.lookup raises while the registry itself is restarting. The VM
+    # can outlive it, so this is "unknown", like any other failed read.
+    ArgumentError -> {:error, :not_confirmed}
   end
 
   defp same_process?(vm_id, pid) do
