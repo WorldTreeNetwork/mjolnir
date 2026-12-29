@@ -1943,6 +1943,8 @@ defmodule Mjolnir.Gateway.CutoverTest do
                 ~r/apex\s*= "([^"]+)"\nsubdomain\s*= "([^"]+)"\nbackend\s*= "([^"]+)"/,
                 text
               ),
+            # The gateway skips a backend it cannot parse.
+            Mjolnir.Gateway.Config.parse_backend(backend) != :error,
             do: %{
               "fqdn" => sub <> "." <> apex,
               "backend" => backend,
