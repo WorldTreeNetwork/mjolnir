@@ -825,6 +825,40 @@ fn t12_cert_issue_twice_into_the_same_ordinary_directory() {
 }
 
 #[test]
+fn t12_cert_issue_removes_its_challenge_file_when_the_ready_answer_has_no_token() {
+    let env = Env::new();
+    env.world.allow_orders("h.example.com", 1);
+    env.world.set_empty_ready_token("h.example.com");
+    let out = env.dir().join("issued");
+    let webroot = env.dir().join("webroot");
+    let run = env.run(&[
+        "cert",
+        "issue",
+        "--domain",
+        "h.example.com",
+        "--email",
+        "ops@example.com",
+        "--out",
+        out.to_str().unwrap(),
+        "--http01-dir",
+        webroot.to_str().unwrap(),
+    ]);
+    assert!(
+        !run.status.success(),
+        "a ready answer without a token passed"
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("no token"), "{stderr}");
+    assert!(!out.join("fullchain.pem").exists());
+    assert_eq!(
+        std::fs::read_dir(&webroot).unwrap().count(),
+        0,
+        "challenge files left"
+    );
+    env.finish();
+}
+
+#[test]
 fn t12_cert_issue_refuses_the_daemon_store_also_through_a_symlink() {
     let env = Env::new();
     env.world.allow_accounts(0);

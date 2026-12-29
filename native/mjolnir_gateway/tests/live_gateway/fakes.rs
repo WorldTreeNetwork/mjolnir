@@ -291,6 +291,8 @@ struct Inner {
     order_error: HashMap<String, (u16, Option<String>)>,
     /// The order never leaves `pending`.
     never_ready: HashSet<String>,
+    /// Names whose challenge-ready answer carries an empty token.
+    empty_ready_token: HashSet<String>,
     /// The order turns `invalid` once the challenge is answered.
     invalid: HashSet<String>,
     leaves: HashMap<String, Leaf>,
@@ -397,6 +399,10 @@ impl World {
         self.lock()
             .order_error
             .insert(name.to_owned(), (status, retry_after.map(str::to_owned)));
+    }
+
+    pub fn set_empty_ready_token(&self, name: &str) {
+        self.lock().empty_ready_token.insert(name.to_owned());
     }
 
     pub fn set_never_ready(&self, name: &str) {
@@ -724,6 +730,11 @@ impl World {
                 let mut inner = self.lock();
                 let never = inner.never_ready.contains(&name);
                 let invalid = inner.invalid.contains(&name);
+                let token = if inner.empty_ready_token.contains(&name) {
+                    ""
+                } else {
+                    "token-dns"
+                };
                 if let Some(order) = inner.orders.get_mut(id) {
                     if invalid {
                         order.status = "invalid";
@@ -734,7 +745,7 @@ impl World {
                 Response::json(
                     200,
                     serde_json::json!({
-                        "type": "dns-01", "status": "processing", "token": "token-dns",
+                        "type": "dns-01", "status": "processing", "token": token,
                         "url": format!("{base}/chal/{id}"),
                     }),
                 )

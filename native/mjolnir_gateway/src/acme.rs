@@ -545,7 +545,16 @@ pub async fn issue_http01(
         .await?;
 
     let authorizations = order.authorizations().await?;
-    let mut planted: Vec<std::path::PathBuf> = Vec::new();
+    // Challenge files go when this function returns, on every path.
+    struct Planted(Vec<std::path::PathBuf>);
+    impl Drop for Planted {
+        fn drop(&mut self) {
+            for path in &self.0 {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+    let mut planted = Planted(Vec::new());
 
     // Every challenge is checked before the first file is written, so a bad
     // one in a later authorization leaves nothing in the webroot.
@@ -570,7 +579,7 @@ pub async fn issue_http01(
         let body = order.key_authorization(challenge).as_str().to_string();
         let path = webroot.join(&challenge.token);
         atomic_write(&path, body.as_bytes())?;
-        planted.push(path);
+        planted.0.push(path);
     }
 
     for authz in &authorizations {
@@ -586,9 +595,6 @@ pub async fn issue_http01(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
     let ready = loop {
         if tokio::time::Instant::now() >= deadline {
-            for p in &planted {
-                let _ = fs::remove_file(p);
-            }
             return Err(AcmeError::Timeout("order did not become ready"));
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -596,9 +602,6 @@ pub async fn issue_http01(
         match state.status {
             OrderStatus::Ready => break true,
             OrderStatus::Invalid => {
-                for p in &planted {
-                    let _ = fs::remove_file(p);
-                }
                 let desc = state
                     .error
                     .as_ref()
@@ -621,9 +624,6 @@ pub async fn issue_http01(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let chain_pem = loop {
         if tokio::time::Instant::now() >= deadline {
-            for p in &planted {
-                let _ = fs::remove_file(p);
-            }
             return Err(AcmeError::Timeout("certificate not available"));
         }
         match order.certificate().await? {
@@ -632,9 +632,7 @@ pub async fn issue_http01(
         }
     };
 
-    for p in &planted {
-        let _ = fs::remove_file(p);
-    }
+    drop(planted);
     finalize_issued_cert(cfg, chain_pem, key_pem)
 }
 
