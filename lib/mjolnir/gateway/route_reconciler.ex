@@ -222,11 +222,30 @@ defmodule Mjolnir.Gateway.RouteReconciler do
 
     state =
       case result do
-        {:ok, _, {:confirmed, _, omitted}} when omitted != [] -> schedule_retry(state)
-        {:ok, _, {:confirmed, _}} -> cancel_retry(state)
-        {:ok, _, :pending} -> schedule_retry(state)
-        {:ok, _} -> cancel_retry(state)
-        _ -> schedule_retry(state)
+        {:ok, _, {:confirmed, _, {kind, _, _, _}}} when kind in [:socket, :unchanged] ->
+          cancel_retry(state)
+
+        {:ok, _, {:confirmed, _, omitted, {kind, _, _, _}}}
+        when kind in [:socket, :unchanged] and omitted != [] ->
+          schedule_retry(state)
+
+        {:ok, _, {:confirmed, _, _omitted, {kind, _, _, _}}} when kind in [:socket, :unchanged] ->
+          cancel_retry(state)
+
+        {:ok, _, {:confirmed, _, omitted}} when is_list(omitted) and omitted != [] ->
+          schedule_retry(state)
+
+        {:ok, _, {:confirmed, _}} ->
+          cancel_retry(state)
+
+        {:ok, _, :pending} ->
+          schedule_retry(state)
+
+        {:ok, _} ->
+          cancel_retry(state)
+
+        _ ->
+          schedule_retry(state)
       end
 
     if state.again do
@@ -244,10 +263,18 @@ defmodule Mjolnir.Gateway.RouteReconciler do
     end)
   end
 
+  defp public_result({:ok, _routes, {:confirmed, body, omitted, evidence}})
+       when is_map(body) and is_list(omitted) and is_tuple(evidence),
+       do: {:ok, :confirmed, body, omitted, evidence}
+
+  defp public_result({:ok, _routes, {:confirmed, body, {kind, _, _, _} = evidence}})
+       when is_map(body) and kind in [:socket, :unchanged],
+       do: {:ok, :confirmed, body, [], evidence}
+
   defp public_result({:ok, _routes, {:confirmed, body, []}}) when is_map(body),
     do: {:ok, :confirmed, body}
 
-  defp public_result({:ok, _routes, {:confirmed, body, omitted}}) when is_map(body),
+  defp public_result({:ok, _routes, {:confirmed, body, omitted}}) when is_map(body) and is_list(omitted),
     do: {:ok, :confirmed, body, omitted}
 
   defp public_result({:ok, _routes, {:confirmed, body}}) when is_map(body),
@@ -277,7 +304,17 @@ defmodule Mjolnir.Gateway.RouteReconciler do
             Logger.debug("Gateway.RouteReconciler: rendered #{length(routes)} route(s)")
             ok
 
-          {:ok, routes, {:confirmed, body, _omitted}} = ok when is_map(body) ->
+          {:ok, routes, {:confirmed, body, omitted, evidence}} = ok
+          when is_map(body) and is_list(omitted) and is_tuple(evidence) ->
+            Logger.debug("Gateway.RouteReconciler: rendered #{length(routes)} route(s)")
+            ok
+
+          {:ok, routes, {:confirmed, body, {kind, _, _, _}}} = ok
+          when is_map(body) and kind in [:socket, :unchanged] ->
+            Logger.debug("Gateway.RouteReconciler: rendered #{length(routes)} route(s)")
+            ok
+
+          {:ok, routes, {:confirmed, body, omitted}} = ok when is_map(body) and is_list(omitted) ->
             Logger.debug("Gateway.RouteReconciler: rendered #{length(routes)} route(s)")
             ok
 

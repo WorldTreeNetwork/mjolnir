@@ -119,6 +119,13 @@ config :mjolnir,
   # TCP (no ~7s Iroh cold-start). OFF by default so `mix test` and Macs never
   # write /etc; prod.exs flips it on. See docs/plans/gateway-local-routing.md.
   gateway_routes_enabled: false,
+  # Read-only gateway socket. auto confirms a publication from the socket when
+  # it answers and from applied-config when the path is absent. off is the
+  # deployed confirmation. required never reads the marker.
+  gateway_serving_query: :auto,
+  gateway_serving_socket: "/run/mjolnir-gateway/serving.sock",
+  gateway_serving_unit_procs:
+    "/sys/fs/cgroup/system.slice/mjolnir-gateway.service/cgroup.procs",
   # Drop-in file the gateway SIGHUP-merges (must contain only [[route]] blocks).
   gateway_routes_path: "/etc/mjolnir/gateway.d/apps.toml",
   # Apexes the gateway declares as [[domain]] entries. A custom-domain fqdn is

@@ -558,12 +558,20 @@ defmodule Mjolnir.Deploy.Runtime do
 
   defp finish_routed(ops, app_name, report, domain, new_vm_id, port) do
     case publish_route(ops) do
-      {:confirmed, body, omitted} ->
+      {:confirmed, body, omitted, evidence} when is_list(omitted) ->
         if domain in omitted do
           source = conflict(ops, app_name, domain, new_vm_id, port, body)
           keep_previous(ops, app_name, report, new_vm_id, source)
         else
-          maybe_stop(ops, app_name, report, domain, new_vm_id, port, body)
+          maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, evidence)
+        end
+
+      {:confirmed, body, omitted} when is_list(omitted) ->
+        if domain in omitted do
+          source = conflict(ops, app_name, domain, new_vm_id, port, body)
+          keep_previous(ops, app_name, report, new_vm_id, source)
+        else
+          maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, :inference)
         end
 
       _ ->
@@ -575,7 +583,7 @@ defmodule Mjolnir.Deploy.Runtime do
     cutover_previous(ops, app_name, previous_id(report), new_vm_id)
   end
 
-  defp maybe_stop(ops, app_name, report, domain, new_vm_id, port, body) do
+  defp maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, evidence) do
     prev = previous_id(report)
     new_ip = live_ip(ops, new_vm_id)
 
@@ -604,6 +612,7 @@ defmodule Mjolnir.Deploy.Runtime do
 
             is_binary(prev_ip) and
               serves_new_only?(body, domain, new_ip, prev_ip, port) and
+              serving_veto?(ops, evidence, domain, new_ip, prev_ip, port) and
               generation_holds?(ops, prev, report)
           end
 
@@ -613,6 +622,91 @@ defmodule Mjolnir.Deploy.Runtime do
           end
         end)
     end
+  end
+
+  # D9. Asked only for a socket or unchanged confirmation. Any other outcome
+  # is false, and the function never raises: stop_if only catches exits.
+  defp serving_veto?(_ops, :inference, _domain, _new_ip, _prev_ip, _port), do: true
+
+  defp serving_veto?(ops, {kind, instance, generation, digest}, domain, new_ip, prev_ip, port)
+       when kind in [:socket, :unchanged] and is_binary(instance) and is_integer(generation) and
+              is_binary(digest) do
+    if Mjolnir.Gateway.Serving.query_mode(gateway_query_opts(ops)) == :off do
+      true
+    else
+      try do
+        ask = Map.get(ops, :serving_ask, &Mjolnir.Gateway.Serving.ask/2)
+
+        case ask.(
+               [served_alone: {domain, new_ip, port}, points_to: prev_ip],
+               serving_ask_opts(ops, %{instance: instance, generation: generation, digest: digest})
+             ) do
+          {:ok, %{head: head, answers: answers}} ->
+            case veto_word(head, answers, instance, generation, digest) do
+              :ok ->
+                true
+
+              word ->
+                Logger.warning("Deploy.Runtime: veto kept the previous VM (#{word})")
+                false
+            end
+
+          :absent ->
+            Logger.warning("Deploy.Runtime: veto kept the previous VM (absent)")
+            false
+
+          {:unavailable, word} when is_binary(word) ->
+            Logger.warning("Deploy.Runtime: veto kept the previous VM (#{safe_word(word)})")
+            false
+
+          _ ->
+            Logger.warning("Deploy.Runtime: veto kept the previous VM (internal)")
+            false
+        end
+      catch
+        kind, reason ->
+          _ = {kind, reason}
+          Logger.warning("Deploy.Runtime: veto kept the previous VM (internal)")
+          false
+      end
+    end
+  end
+
+  defp serving_veto?(_ops, _evidence, _domain, _new_ip, _prev_ip, _port), do: true
+
+  defp gateway_query_opts(ops) do
+    case Map.fetch(ops, :gateway_serving_query) do
+      {:ok, value} -> [gateway_serving_query: value]
+      :error -> []
+    end
+  end
+
+  defp veto_word(head, answers, instance, generation, digest) do
+    cond do
+      head.started != head.finished -> "busy"
+      head.rejected != nil -> "refused"
+      head.instance != instance -> "instance"
+      head.generation < generation -> "generation"
+      head.generation == generation and head.digest != digest -> "digest"
+      answers[:served_alone] != true -> "served"
+      answers[:points_to] != false -> "points"
+      true -> :ok
+    end
+  end
+
+  defp safe_word(word) do
+    if Mjolnir.Gateway.Serving.log_word?(word), do: word, else: "internal"
+  end
+
+  defp serving_ask_opts(ops, previous) do
+    opts = [deadline_ms: 1_000, previous: previous]
+
+    Enum.reduce([:serving, :unit_pids, :socket, :gateway_serving_query], opts, fn key, acc ->
+      case Map.fetch(ops, key) do
+        {:ok, value} -> Keyword.put(acc, key, value)
+        :error -> acc
+      end
+    end)
   end
 
   # The file that also declares the name, when the confirmed body shows one.
@@ -758,6 +852,10 @@ defmodule Mjolnir.Deploy.Runtime do
 
     try do
       case fun.() do
+        {:ok, :confirmed, body, omitted, evidence}
+        when is_map(body) and is_list(omitted) and is_tuple(evidence) ->
+          {:confirmed, body, omitted, evidence}
+
         {:ok, :confirmed, body, omitted} when is_map(body) and is_list(omitted) ->
           {:confirmed, body, omitted}
 

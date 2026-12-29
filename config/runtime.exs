@@ -189,6 +189,22 @@ case System.get_env("MJOLNIR_GATEWAY_ROUTES_ENABLED") do
   _ -> :ok
 end
 
+case System.get_env("MJOLNIR_GATEWAY_SERVING_QUERY") do
+  "auto" -> config :mjolnir, gateway_serving_query: :auto
+  "off" -> config :mjolnir, gateway_serving_query: :off
+  "required" -> config :mjolnir, gateway_serving_query: :required
+  nil -> :ok
+  _ -> config :mjolnir, gateway_serving_query: :required
+end
+
+if socket = System.get_env("MJOLNIR_GATEWAY_SERVING_SOCKET") do
+  if socket != "", do: config(:mjolnir, gateway_serving_socket: socket)
+end
+
+if procs = System.get_env("MJOLNIR_GATEWAY_SERVING_UNIT_PROCS") do
+  if procs != "", do: config(:mjolnir, gateway_serving_unit_procs: procs)
+end
+
 # :gateway_apexes is runtime-configurable so an operator can add a custom-domain
 # apex DURABLY (e.g. in /etc/mjolnir/env) WITHOUT recompiling/redeploying the
 # orchestrator — the value is re-read on every boot, so it survives restarts.

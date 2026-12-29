@@ -6,6 +6,7 @@ defmodule Mjolnir.Gateway.Publisher do
   alias Mjolnir.Deploy.Registry
   alias Mjolnir.Gateway.Config
   alias Mjolnir.Gateway.Routes
+  alias Mjolnir.Gateway.Serving
 
   @publication_budget 10_000
   @confirm_poll 100
@@ -51,40 +52,13 @@ defmodule Mjolnir.Gateway.Publisher do
          {:ok, entries} <- load_entries(opts),
          {:ok, checked} <- gateway(opts, %{}),
          {:ok, apexes} <- suffixes(checked),
-         routes <- build(opts, running, apexes, checked, entries),
-         toml <- Routes.render_toml(routes, id),
-         :ok <- write_candidate(path, id, toml),
-         candidate = candidate_path(path, id),
-         {:ok, routes} <- settle(path, id, routes, opts),
-         :ok <- time_left(opts),
-         :ok <- File.rename(candidate, path),
-         :ok <- reload(opts) do
-      case confirm(path, id, opts) do
-        {:ok, fresh} ->
-          omitted =
-            Enum.uniq(
-              omitted_names(entries, routes) ++ unserved(wanted(opts, running, entries), fresh)
-            )
+         routes <- build(opts, running, apexes, checked, entries) do
+      case try_unchanged(path, id, routes, entries, running, opts) do
+        {:ok, _, _} = done ->
+          done
 
-          # Read last: a late answer must not authorise a stop.
-          case time_left(opts) do
-            :ok ->
-              confirmed(routes, fresh, omitted)
-
-            _ ->
-              Logger.warning(
-                "Gateway.Routes: publication #{id} confirmed after the deadline; leaving both generations running"
-              )
-
-              {:ok, routes, :pending}
-          end
-
-        {:error, :unconfirmed} ->
-          Logger.warning(
-            "Gateway.Routes: publication #{id} was not confirmed; leaving both generations running"
-          )
-
-          {:ok, routes, :pending}
+        :continue ->
+          write_publication(path, id, routes, entries, running, opts)
       end
     else
       {:error, reason} = err ->
@@ -99,6 +73,321 @@ defmodule Mjolnir.Gateway.Publisher do
       other ->
         cleanup_candidate(path, id)
         {:error, other}
+    end
+  end
+
+  defp write_publication(path, id, routes, entries, running, opts) do
+    toml = Routes.render_toml(routes, id)
+
+    with :ok <- write_candidate(path, id, toml),
+         candidate = candidate_path(path, id),
+         {:ok, routes} <- settle(path, id, routes, opts),
+         :ok <- time_left(opts),
+         :ok <- File.rename(candidate, path),
+         {:ok, choice} <- choose_path(opts),
+         :ok <- time_left(opts),
+         :ok <- reload(opts) do
+      case choice do
+        :inference ->
+          finish_inference(path, id, routes, entries, running, opts)
+
+        {:socket, noted} ->
+          finish_socket(path, id, routes, entries, running, opts, noted)
+
+        {:unconfirmed, word} ->
+          log_unconfirmed(id, word)
+          {:ok, routes, :pending}
+      end
+    else
+      {:error, reason} = err ->
+        cleanup_candidate(path, id)
+        Logger.warning("Gateway.Routes: publication refused (#{inspect(reason)}); apps.toml unchanged")
+        err
+
+      other ->
+        cleanup_candidate(path, id)
+        {:error, other}
+    end
+  end
+
+  # D10. C0 has already been used to build R. The seven conditions are asked
+  # only here, and the check of condition 7 runs only when the first six hold.
+  defp try_unchanged(path, id, routes, entries, running, opts) do
+    if Serving.query_mode(opts) == :off do
+      :continue
+    else
+      source = Config.generated_source(opts)
+      expected = expected_endpoints(routes)
+
+      if length(expected) != length(routes) do
+        :continue
+      else
+        unchanged_ask(path, id, routes, entries, running, opts, source, expected)
+      end
+    end
+  end
+
+  defp unchanged_ask(path, id, routes, entries, running, opts, source, expected) do
+    case Serving.ask(
+             [generated_equals: {source, expected}, served_alone: expected],
+             ask_opts(opts, nil)
+           ) do
+        {:ok, %{head: head, answers: answers}} ->
+          cond do
+            not at_rest?(head) or head.rejected != nil ->
+              :continue
+
+            answers[:generated_equals] != true or answers[:served_alone] != true ->
+              :continue
+
+            not file_is_r?(path, routes) ->
+              :continue
+
+            true ->
+              unchanged_check(path, id, routes, entries, running, opts, head)
+          end
+
+        _ ->
+          :continue
+      end
+  end
+
+  defp unchanged_check(path, id, routes, entries, running, opts, head) do
+    case time_left(opts) do
+      :ok ->
+        case gateway(opts, %{}) do
+          {:ok, fresh} ->
+            if fresh["digest"] == head.digest do
+              deliver(path, id, routes, entries, running, opts, fresh, evidence(:unchanged, head))
+            else
+              :continue
+            end
+
+          _ ->
+            :continue
+        end
+
+      _ ->
+        :continue
+    end
+  end
+
+  defp file_is_r?(path, routes) do
+    case File.read(path) do
+      {:ok, body} ->
+        case Regex.run(~r/^# mjolnir-publication: (\d+)\s*$/m, body) do
+          [_, file_id] -> body == Routes.render_toml(routes, file_id)
+          _ -> false
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  defp expected_endpoints(routes) do
+    Enum.flat_map(routes, fn route ->
+      case Config.parse_backend(route.backend) do
+        {:ok, {ip, port}} when is_binary(ip) and is_integer(port) ->
+          [{Routes.route_fqdn(route), ip, port}]
+
+        _ ->
+          []
+      end
+    end)
+  end
+
+  defp choose_path(opts) do
+    case Serving.query_mode(opts) do
+      :off ->
+        {:ok, :inference}
+
+      mode ->
+        case Serving.ask([], ask_opts(opts, nil)) do
+          {:ok, %{head: head}} ->
+            {:ok, {:socket, head}}
+
+          :absent when mode == :auto ->
+            Logger.warning(
+              "Gateway.Routes: serving socket absent at #{Serving.socket_path(opts)}; confirming by inference"
+            )
+
+            {:ok, :inference}
+
+          :absent ->
+            {:ok, {:unconfirmed, "absent"}}
+
+          {:unavailable, word} ->
+            {:ok, {:unconfirmed, Serving.log_word?(word) && word || "internal"}}
+
+          _ ->
+            {:ok, {:unconfirmed, "internal"}}
+        end
+    end
+  end
+
+  defp finish_inference(path, id, routes, entries, running, opts) do
+    case confirm(path, id, opts) do
+      {:ok, fresh} ->
+        deliver(path, id, routes, entries, running, opts, fresh, :inference)
+
+      {:error, :unconfirmed} ->
+        log_unconfirmed(id, "unconfirmed")
+        {:ok, routes, :pending}
+    end
+  end
+
+  defp finish_socket(path, id, routes, entries, running, opts, noted) do
+    case await_socket(path, id, opts, noted) do
+      {:ok, fresh, head} ->
+        deliver(path, id, routes, entries, running, opts, fresh, evidence(:socket, head))
+
+      {:error, :unconfirmed} ->
+        log_unconfirmed(id, "unconfirmed")
+        {:ok, routes, :pending}
+
+      {:error, :refused, kind} ->
+        Logger.warning(
+          "Gateway.Routes: publication #{id} refused by the gateway (#{kind}); see the gateway journal"
+        )
+
+        {:ok, routes, :pending}
+    end
+  end
+
+  defp deliver(_path, id, routes, entries, running, opts, fresh, evidence) do
+    omitted =
+      Enum.uniq(omitted_names(entries, routes) ++ unserved(wanted(opts, running, entries), fresh))
+
+    case time_left(opts) do
+      :ok ->
+        log_confirmed(id, evidence)
+        confirmed(routes, fresh, omitted, evidence)
+
+      _ ->
+        Logger.warning(
+          "Gateway.Routes: publication #{id} confirmed after the deadline; leaving both generations running"
+        )
+
+        {:ok, routes, :pending}
+    end
+  end
+
+  defp evidence(word, head) do
+    {word, head.instance, head.generation, head.digest}
+  end
+
+  defp log_confirmed(id, :inference) do
+    Logger.info("Gateway.Routes: publication #{id} confirmed by inference")
+  end
+
+  defp log_confirmed(id, {word, _instance, generation, _digest}) do
+    Logger.info("Gateway.Routes: publication #{id} confirmed by #{word} at generation #{generation}")
+  end
+
+  defp log_unconfirmed(id, word) do
+    Logger.warning(
+      "Gateway.Routes: publication #{id} was not confirmed (#{word}); leaving both generations running"
+    )
+  end
+
+  defp ask_opts(opts, previous) do
+    left = max(Keyword.fetch!(opts, :deadline) - System.monotonic_time(:millisecond), 0)
+
+    base = [
+      deadline_ms: min(left, 1_000),
+      socket: Keyword.get(opts, :socket, Serving.socket_path(opts))
+    ]
+
+    base =
+      Enum.reduce([:serving, :unit_pids, :gateway_serving_query], base, fn key, acc ->
+        case Keyword.fetch(opts, key) do
+          {:ok, value} -> Keyword.put(acc, key, value)
+          :error -> acc
+        end
+      end)
+
+    if is_map(previous), do: Keyword.put(base, :previous, previous), else: base
+  end
+
+  defp at_rest?(head), do: head.started == head.finished
+
+  defp await_socket(path, id, opts, noted) do
+    poll = Keyword.get(opts, :confirm_poll, @confirm_poll)
+    overall = Keyword.fetch!(opts, :deadline)
+
+    deadline =
+      case Keyword.get(opts, :confirm_timeout) do
+        ms when is_integer(ms) -> min(overall, System.monotonic_time(:millisecond) + ms)
+        _ -> overall
+      end
+
+    socket_loop(path, id, opts, deadline, poll, noted, :none)
+  end
+
+  defp socket_loop(path, id, opts, deadline, poll, noted, seen) do
+    previous = %{instance: noted.instance, generation: noted.generation, digest: noted.digest}
+
+    case Serving.ask([], ask_opts(opts, previous)) do
+      {:ok, %{head: head}} ->
+        judge_socket(path, id, opts, deadline, poll, noted, seen, head)
+
+      _ ->
+        socket_again(path, id, opts, deadline, poll, noted, seen)
+    end
+  end
+
+  defp judge_socket(path, id, opts, deadline, poll, noted, seen, head) do
+    cond do
+      head.instance != noted.instance ->
+        case reload(opts) do
+          :ok ->
+            socket_loop(path, id, opts, deadline, poll, head, :none)
+
+          {:error, :deadline} ->
+            {:error, :unconfirmed}
+        end
+
+      not at_rest?(head) ->
+        socket_again(path, id, opts, deadline, poll, noted, seen)
+
+      match?(nil, head.rejected) and head.generation > noted.started ->
+        key = {head.generation, head.digest}
+
+        if key != seen do
+          case applied_check(path, id, opts, head) do
+            {:ok, fresh} -> {:ok, fresh, head}
+            :continue -> socket_again(path, id, opts, deadline, poll, noted, key)
+          end
+        else
+          socket_again(path, id, opts, deadline, poll, noted, seen)
+        end
+
+      match?(%{attempt: _attempt}, head.rejected) and head.rejected.attempt > noted.started ->
+        {:error, :refused, head.rejected.kind}
+
+      true ->
+        socket_again(path, id, opts, deadline, poll, noted, seen)
+    end
+  end
+
+  defp applied_check(path, id, opts, head) do
+    with {:ok, body} <- File.read(path),
+         true <- Routes.publication_current?(body, id),
+         {:ok, fresh} <- gateway(opts, %{}),
+         true <- fresh["digest"] == head.digest do
+      {:ok, fresh}
+    else
+      _ -> :continue
+    end
+  end
+
+  defp socket_again(path, id, opts, deadline, poll, noted, seen) do
+    if System.monotonic_time(:millisecond) >= deadline do
+      {:error, :unconfirmed}
+    else
+      Process.sleep(poll)
+      socket_loop(path, id, opts, deadline, poll, noted, seen)
     end
   end
 
@@ -209,8 +498,14 @@ defmodule Mjolnir.Gateway.Publisher do
     end)
   end
 
-  defp confirmed(routes, fresh, []), do: {:ok, routes, {:confirmed, fresh}}
-  defp confirmed(routes, fresh, omitted), do: {:ok, routes, {:confirmed, fresh, omitted}}
+  defp confirmed(routes, fresh, [], :inference), do: {:ok, routes, {:confirmed, fresh}}
+  defp confirmed(routes, fresh, omitted, :inference), do: {:ok, routes, {:confirmed, fresh, omitted}}
+
+  defp confirmed(routes, fresh, [], evidence),
+    do: {:ok, routes, {:confirmed, fresh, evidence}}
+
+  defp confirmed(routes, fresh, omitted, evidence),
+    do: {:ok, routes, {:confirmed, fresh, omitted, evidence}}
 
   defp time_left(opts) do
     if System.monotonic_time(:millisecond) >= Keyword.fetch!(opts, :deadline) do
