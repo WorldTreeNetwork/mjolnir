@@ -1356,13 +1356,11 @@ mod tests {
     fn answers_share_the_prepared_bytes() {
         let (loaded, table) = one_route();
         let (_writer, reader) = start(&loaded, table).unwrap();
-        let body = |host| match encode(&reader.inner.snapshot().unwrap(), host) {
-            Reply::Answer { applied, .. } => applied.body.as_ptr(),
-            Reply::Fixed(_) => panic!("no answer"),
-        };
-        let first = body(None);
-        assert_eq!(first, body(None));
-        assert_eq!(first, body(Some("a.example.com")));
+        // All three are alive together, so equal means the same bytes.
+        let replies = [None, None, Some("a.example.com")]
+            .map(|host| encode(&reader.inner.snapshot().unwrap(), host));
+        let bodies = replies.each_ref().map(|reply| reply.parts()[1].as_ptr());
+        assert_eq!(bodies, [bodies[0]; 3]);
     }
 
     /// The declaration behind a name is looked up, not searched for in the

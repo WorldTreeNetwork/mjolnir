@@ -399,7 +399,11 @@ fn g6_unchanged_reload_digest_and_restart() {
     let next_digest = check_digest(&path);
     assert!(eventually(WAIT, || ask(&sock, None)["applied"]["digest"]
         == next_digest));
-    assert!(eventually(WAIT, || gw.marker().unwrap().trim() == next_digest));
+    assert!(eventually(WAIT, || gw.marker()
+        == Some(format!(
+            "{next_digest}
+"
+        ))));
 
     drop(gw);
     let gw = env.start();
@@ -1731,6 +1735,9 @@ fn close_on_exec(fdinfo: &str) -> bool {
 #[test]
 fn g8_the_proc_readers_tell_the_flags_apart() {
     assert!(close_on_exec("pos:\t0\nflags:\t02000002\nmnt_id:\t15\n"));
+    // The lock of a gateway as Linux printed it, and the same without the flag.
+    assert!(close_on_exec("pos:\t0\nflags:\t02500002\nmnt_id:\t15\n"));
+    assert!(!close_on_exec("pos:\t0\nflags:\t0500002\nmnt_id:\t15\n"));
     // Read and write without the flag. The low bits are the access mode.
     assert!(!close_on_exec("pos:\t0\nflags:\t02\nmnt_id:\t15\n"));
     assert!(!close_on_exec("pos:\t0\nflags:\t0100001\nmnt_id:\t15\n"));
