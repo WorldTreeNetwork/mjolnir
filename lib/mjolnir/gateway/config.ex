@@ -265,10 +265,17 @@ defmodule Mjolnir.Gateway.Config do
 
   def serves_unambiguous?(_, _, _, _), do: false
 
-  @doc "Some route for `fqdn` is not `ip`:`port`."
-  @spec contested?(map(), String.t(), String.t(), integer()) :: boolean()
-  def contested?(body, fqdn, ip, port) do
-    route_declarations(body, fqdn) != [] and not serves_unambiguous?(body, fqdn, ip, port)
+  @doc "Every route declaration by name: `%{fqdn => [{parsed_backend, source}]}`."
+  @spec route_index(map()) :: %{String.t() => [{term(), term()}]}
+  def route_index(body) do
+    for host <- hosts_of(body),
+        host_field(host, "kind") == "route",
+        name = normal_fqdn(host_field(host, "fqdn")),
+        reduce: %{} do
+      index ->
+        entry = {parse_backend(host_field(host, "backend")), host_field(host, "source")}
+        Map.update(index, name, [entry], &(&1 ++ [entry]))
+    end
   end
 
   @doc "Source of a route for `fqdn` that is not `ip`:`port`, when the body names one."

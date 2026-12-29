@@ -51,31 +51,30 @@ defmodule Mjolnir.Gateway.Publisher do
          {:ok, entries} <- load_entries(opts),
          {:ok, checked} <- gateway(opts, %{}),
          {:ok, apexes} <- suffixes(checked),
-         routes <- build(opts, running, apexes, checked, entries),
+         wanted <- build(opts, running, apexes, entries),
+         routes <- unreserved(wanted, checked, opts),
          toml <- Routes.render_toml(routes, id),
          :ok <- write_candidate(path, id, toml),
          candidate = candidate_path(path, id),
-         {:ok, routes, contested} <- settle(path, id, routes, opts, []),
+         {:ok, routes} <- settle(path, id, routes, opts),
          :ok <- time_left(opts),
          :ok <- File.rename(candidate, path),
          :ok <- reload(opts) do
       case confirm(path, id, opts) do
         {:ok, fresh} ->
-          if System.monotonic_time(:millisecond) >= Keyword.fetch!(opts, :deadline) do
-            Logger.warning(
-              "Gateway.Routes: publication #{id} confirmed after the deadline; leaving both generations running"
-            )
+          omitted = Enum.uniq(omitted_names(entries, routes) ++ unserved(wanted, fresh))
 
-            {:ok, routes, :pending}
-          else
-            late =
-              for route <- routes, route_contested?(fresh, route), do: Routes.route_fqdn(route)
+          # Read last: a late answer must not authorise a stop.
+          case time_left(opts) do
+            :ok ->
+              confirmed(routes, fresh, omitted)
 
-            confirmed(
-              routes,
-              fresh,
-              Enum.uniq(omitted_names(entries, routes) ++ contested ++ late)
-            )
+            _ ->
+              Logger.warning(
+                "Gateway.Routes: publication #{id} confirmed after the deadline; leaving both generations running"
+              )
+
+              {:ok, routes, :pending}
           end
 
         {:error, :unconfirmed} ->
@@ -101,77 +100,99 @@ defmodule Mjolnir.Gateway.Publisher do
     end
   end
 
-  defp build(opts, running, apexes, checked, entries) do
+  # Every route the controller wants, before looking at who else declares it.
+  defp build(opts, running, apexes, entries) do
     extra =
       Keyword.get(opts, :extra_domains, Application.get_env(:mjolnir, :gateway_extra_domains, []))
 
     ip = Keyword.get(opts, :ip_resolver, &Mjolnir.Network.allocate_ip/1)
+    Routes.build_routes(entries, extra, running, apexes, ip)
+  end
+
+  defp unreserved(wanted, checked, opts) do
     reserved = Config.reserved_set(checked, Config.generated_source(opts))
 
-    Routes.build_routes(entries, extra, running, apexes, ip, reserved: reserved)
+    Enum.reject(wanted, fn route ->
+      fqdn = Routes.route_fqdn(route)
+      reserved? = MapSet.member?(reserved, fqdn)
+
+      if reserved? do
+        Logger.warning(
+          "Gateway.Routes: DROPPING route for #{fqdn} — it is reserved by a route outside the generated file"
+        )
+      end
+
+      reserved?
+    end)
   end
 
   # Checks the candidate until it holds no contested route. A route whose name
   # another file also declares is written out and the file is checked again, so
   # the file that goes live is always one that passed. Each pass drops at least
-  # one route. The dropped names are returned so the caller retries them.
+  # one route.
   #
-  # A route the check does not list at all is not a conflict. That refuses the
-  # publication: a check that lost our routes must not empty the file.
-  defp settle(path, id, routes, opts, contested) do
+  # A check that does not list one of our routes at its own address refuses the
+  # publication, whatever else it lists: it must not empty the file.
+  defp settle(path, id, routes, opts) do
     replace = {Path.basename(path), candidate_path(path, id)}
 
     with :ok <- time_left(opts),
-         {:ok, checked} <- gateway(opts, %{replace: replace}) do
-      case Enum.split_with(routes, &route_contested?(checked, &1)) do
-        {[], routes} ->
-          with :ok <- intended(routes, checked), do: {:ok, routes, contested}
+         {:ok, checked} <- gateway(opts, %{replace: replace}),
+         index = Config.route_index(checked),
+         :ok <- listed(routes, index) do
+      case Enum.split_with(routes, &(rivals(&1, index) == [])) do
+        {routes, []} ->
+          {:ok, routes}
 
-        {dropped, keep} ->
-          Enum.each(dropped, &warn_contested(checked, &1))
+        {keep, dropped} ->
+          Enum.each(dropped, &warn_contested(&1, index))
 
-          with :ok <- rewrite(path, id, keep) do
-            settle(path, id, keep, opts, contested ++ Enum.map(dropped, &Routes.route_fqdn/1))
+          with :ok <- time_left(opts), :ok <- rewrite(path, id, keep) do
+            settle(path, id, keep, opts)
           end
       end
     end
   end
 
-  defp warn_contested(checked, route) do
-    fqdn = Routes.route_fqdn(route)
-    {:ok, {ip, port}} = Config.parse_backend(route.backend)
-    source = Config.conflicting_source(checked, fqdn, ip, port)
+  defp listed(routes, index) do
+    if Enum.all?(routes, &own?(&1, index)), do: :ok, else: {:error, :route_not_in_check}
+  end
+
+  # Wanted names the gateway does not serve at our address alone, whatever the
+  # reason: reserved, contested before or after the check, or not listed.
+  defp unserved(wanted, fresh) do
+    index = Config.route_index(fresh)
+
+    for route <- wanted, not own?(route, index) or rivals(route, index) != [] do
+      Routes.route_fqdn(route)
+    end
+  end
+
+  defp own?(route, index) do
+    endpoint = Config.parse_backend(route.backend)
+
+    endpoint != :error and
+      Enum.any?(declared(route, index), fn {found, _source} -> found == endpoint end)
+  end
+
+  defp rivals(route, index) do
+    endpoint = Config.parse_backend(route.backend)
+    Enum.reject(declared(route, index), fn {found, _source} -> found == endpoint end)
+  end
+
+  defp declared(route, index), do: Map.get(index, Routes.route_fqdn(route), [])
+
+  defp warn_contested(route, index) do
+    [{_, source} | _] = rivals(route, index)
     where = if is_binary(source), do: " in #{source}", else: ""
-    Logger.warning("Gateway.Routes: leaving out #{fqdn}; another declaration#{where}")
+
+    Logger.warning(
+      "Gateway.Routes: leaving out #{Routes.route_fqdn(route)}; another declaration#{where}"
+    )
   end
 
   defp rewrite(path, id, routes) do
     write_candidate(path, id, Routes.render_toml(routes, id))
-  end
-
-  defp route_clear?(checked, route) do
-    case Config.parse_backend(route.backend) do
-      {:ok, {ip, port}} ->
-        Config.serves_unambiguous?(checked, Routes.route_fqdn(route), ip, port)
-
-      _ ->
-        false
-    end
-  end
-
-  defp route_contested?(checked, route) do
-    case Config.parse_backend(route.backend) do
-      {:ok, {ip, port}} -> Config.contested?(checked, Routes.route_fqdn(route), ip, port)
-      _ -> false
-    end
-  end
-
-  defp intended(routes, checked) do
-    if Enum.all?(routes, &route_clear?(checked, &1)) do
-      :ok
-    else
-      {:error, :route_not_in_check}
-    end
   end
 
   defp omitted_names(entries, routes) do

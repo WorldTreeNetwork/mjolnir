@@ -808,24 +808,16 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     }
   end
 
-  defp published(call) do
-    hosts =
-      case call do
-        %{replace: _} ->
-          [
-            %{
-              "fqdn" => "app.example.com",
-              "kind" => "route",
-              "source" => "gateway.d/apps.toml",
-              "backend" => "10.1.2.3:3000"
-            }
-          ]
-
-        _ ->
-          []
-      end
-
-    body(["example.com"], hosts)
+  # The generated file already lists the route, as on a running host.
+  defp published(_call) do
+    body(["example.com"], [
+      %{
+        "fqdn" => "app.example.com",
+        "kind" => "route",
+        "source" => "gateway.d/apps.toml",
+        "backend" => "10.1.2.3:3000"
+      }
+    ])
   end
 
   defp publish_opts(path, check, confirm: confirmed?) do

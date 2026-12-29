@@ -1127,7 +1127,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
             File.read!(candidate)
 
           _ ->
-            ""
+            if File.exists?(path), do: File.read!(path), else: ""
         end
 
       n = Agent.get(replaces, & &1)
@@ -2022,15 +2022,17 @@ defmodule Mjolnir.Gateway.CutoverTest do
   end
 
   test "a passing conflict is retried without another event", %{dir: dir} do
-    # At 1 the conflict is in the candidate check; at 2 it appears after it.
-    for conflict_at <- [1, 2], kind <- [:registry, :extra] do
+    # Calls of one render: 0 base, 1 candidate, 2 recheck or confirmation. A
+    # range that ends at 4 also covers the base read of the retry.
+    for {conflict_at, expected} <- [{1..1, 2}, {2..2, 2}, {1..4, 3}, {2..3, 3}],
+        kind <- [:registry, :extra] do
       # Another file name would make the publisher reserve its own routes.
-      path = Path.join([dir, "#{conflict_at}-#{kind}", "apps.toml"])
+      path = Path.join([dir, "#{inspect(conflict_at)}-#{kind}", "apps.toml"])
       File.mkdir_p!(Path.dirname(path))
 
       {check, _calls} =
         file_check(path, fn n ->
-          if n == conflict_at, do: [elsewhere("app.example.com")], else: []
+          if n in conflict_at, do: [elsewhere("app.example.com")], else: []
         end)
 
       {:ok, reloads} = Agent.start_link(fn -> 0 end)
@@ -2041,7 +2043,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
           :extra -> {[], [%{fqdn: "app.example.com", vm_id: "vm-b", port: 3000}]}
         end
 
-      server = :"conflict_retry_#{conflict_at}_#{kind}"
+      server = :"conflict_retry_#{inspect(conflict_at)}_#{kind}"
 
       start_supervised!(%{
         id: server,
@@ -2062,13 +2064,102 @@ defmodule Mjolnir.Gateway.CutoverTest do
            ]}
       })
 
-      assert_eventually(fn -> Agent.get(reloads, & &1) == 2 end)
+      assert_eventually(fn -> Agent.get(reloads, & &1) == expected end)
       assert File.read!(path) =~ "subdomain = \"app\""
 
       # Recovered, so it stops retrying.
       Process.sleep(120)
-      assert Agent.get(reloads, & &1) == 2
+      assert Agent.get(reloads, & &1) == expected
       stop_supervised!(server)
+    end
+  end
+
+  test "a route missing from the confirmed inventory is retried", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {check, _} = file_check(path, fn _ -> [] end)
+    {:ok, n} = Agent.start_link(fn -> 0 end)
+
+    lost = fn call ->
+      # 0 base, 1 candidate, 2 confirmation without the route.
+      if Agent.get_and_update(n, &{&1, &1 + 1}) == 2,
+        do: {:ok, hosts_body([])},
+        else: check.(call)
+    end
+
+    assert {:ok, [_], {:confirmed, _, ["app.example.com"]}} =
+             Publisher.render(file_opts(path, lost, [row("app", "vm-b")]))
+  end
+
+  test "a check that lists only another file's route leaves the file alone", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    File.write!(path, "before\n")
+    {:ok, n} = Agent.start_link(fn -> 0 end)
+
+    check = fn _ ->
+      case Agent.get_and_update(n, &{&1, &1 + 1}) do
+        0 -> {:ok, hosts_body([])}
+        _ -> {:ok, hosts_body([elsewhere("app.example.com")])}
+      end
+    end
+
+    assert {:error, :route_not_in_check} =
+             Publisher.render(
+               file_opts(path, check, [row("app", "vm-b")], reload: fn -> flunk("reloaded") end)
+             )
+
+    assert File.read!(path) == "before\n"
+  end
+
+  test "thousands of routes confirm well inside the deadline", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {check, _} = file_check(path, fn _ -> [] end)
+    entries = for i <- 1..2_100, do: row("app#{i}", "vm-b")
+    started = System.monotonic_time(:millisecond)
+
+    assert {:ok, routes, {:confirmed, _}} =
+             Publisher.render(file_opts(path, check, entries, budget: 10_000))
+
+    assert length(routes) == 2_100
+    assert System.monotonic_time(:millisecond) - started < 5_000
+  end
+
+  test "an answer that arrives after the deadline is pending", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {check, _} = file_check(path, fn _ -> [] end)
+    {:ok, n} = Agent.start_link(fn -> 0 end)
+
+    slow = fn call ->
+      if Agent.get_and_update(n, &{&1, &1 + 1}) == 2, do: Process.sleep(700)
+      check.(call)
+    end
+
+    assert {:ok, _, :pending} =
+             Publisher.render(file_opts(path, slow, [row("app", "vm-b")], budget: 600))
+  end
+
+  test "no previous VM does not make a wrong endpoint a success", %{registry: name} do
+    for {hosts, i} <-
+          Enum.with_index([
+            [],
+            [exact("10.9.9.9", 3000)],
+            [exact("10.0.0.2", 3001)],
+            [exact("10.0.0.2", 3000), elsewhere(@domain)]
+          ]),
+        previous <- [nil, "vm-b"] do
+      app = "neg#{i}#{previous && "b"}"
+      if previous, do: seed(name, app, previous, @domain)
+      ops = ops(name, publish: fn -> {:ok, :confirmed, hosts_body(hosts)} end)
+
+      assert {:ok, %{route: "pending"}} =
+               Runtime.start(app, "snap", @plan,
+                 ops: ops,
+                 routes_enabled: true,
+                 custom_domain: @domain,
+                 ticket_timeout: 1_000,
+                 gateway_domain: "vm.example"
+               )
+
+      assert stops(ops) == []
     end
   end
 
