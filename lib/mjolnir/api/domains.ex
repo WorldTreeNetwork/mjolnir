@@ -70,11 +70,14 @@ defmodule Mjolnir.API.Domains do
   @spec set_domain(String.t(), String.t(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def set_domain(app_name, fqdn, opts \\ []) when is_binary(app_name) and is_binary(fqdn) do
-    ops = share_check(merged_ops(opts))
+    ops = merged_ops(opts)
 
-    with :ok <- Mjolnir.Gateway.Names.check(fqdn),
-         {:ok, apexes} <- load_apexes(ops) do
-      commit_domain(app_name, fqdn, apexes, ops)
+    with :ok <- Mjolnir.Gateway.Names.check(fqdn) do
+      ops = share_check(ops)
+
+      with {:ok, apexes} <- load_apexes(ops) do
+        commit_domain(app_name, fqdn, apexes, ops)
+      end
     end
   end
 

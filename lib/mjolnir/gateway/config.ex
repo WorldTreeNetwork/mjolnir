@@ -347,7 +347,8 @@ defmodule Mjolnir.Gateway.Config do
   # GNU timeout puts the command in its own group and KILLs that group when
   # the limit elapses, including a child that ignores TERM. Its clock keeps
   # running if this process dies. A remaining time of zero is not started:
-  # GNU timeout treats 0 as no limit. Stderr stays off the JSON stdout.
+  # GNU timeout treats 0 as no limit. Stderr is sent to /dev/null and is not
+  # part of the JSON on stdout.
   @port_grace 500
 
   defp port_exec(args, opts) do
@@ -368,12 +369,23 @@ defmodule Mjolnir.Gateway.Config do
           timeout_bin when is_binary(timeout_bin) ->
             seconds = :erlang.float_to_binary(remaining / 1000, decimals: 3)
 
+            sh = System.find_executable("sh") || "/bin/sh"
+
             port =
-              Port.open({:spawn_executable, timeout_bin}, [
+              Port.open({:spawn_executable, sh}, [
                 :binary,
                 :exit_status,
                 :hide,
-                {:args, ["-s", "KILL", seconds, bin | args]},
+                {:args,
+                 [
+                   "-c",
+                   ~s(exec "$0" "$@" 2>/dev/null),
+                   timeout_bin,
+                   "-s",
+                   "KILL",
+                   seconds,
+                   bin | args
+                 ]},
                 {:env, child_env(opts)}
               ])
 

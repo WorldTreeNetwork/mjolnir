@@ -585,26 +585,24 @@ defmodule Mjolnir.Deploy.Runtime do
         keep_previous(ops, app_name, report, new_vm_id)
 
       true ->
-        prev_ip = live_ip(ops, prev)
         new_ip = live_ip(ops, new_vm_id)
 
-        cond do
-          prev_ip == :gone ->
-            :confirmed
-
-          not is_binary(prev_ip) or not is_binary(new_ip) ->
-            keep_previous(ops, app_name, report, new_vm_id)
-
-          true ->
-            Mjolnir.Deploy.VmLock.transact(prev, fn ->
-              if generation_holds?(ops, prev, report) and
-                   serves_new_only?(body, domain, new_ip, prev_ip, port) do
-                stop_displaced(ops, app_name, report, new_vm_id)
-                :confirmed
-              else
-                keep_previous(ops, app_name, report, new_vm_id)
+        if not is_binary(new_ip) do
+          keep_previous(ops, app_name, report, new_vm_id)
+        else
+          Mjolnir.Deploy.VmLock.transact(prev, fn ->
+            if generation_holds?(ops, prev, report) do
+              case stop_bound(ops, prev, fn state ->
+                     prev_ip = state_ip(state)
+                     is_binary(prev_ip) and serves_new_only?(body, domain, new_ip, prev_ip, port)
+                   end) do
+                :ok -> :confirmed
+                _ -> keep_previous(ops, app_name, report, new_vm_id)
               end
-            end)
+            else
+              keep_previous(ops, app_name, report, new_vm_id)
+            end
+          end)
         end
     end
   end
@@ -638,20 +636,28 @@ defmodule Mjolnir.Deploy.Runtime do
       not Enum.any?(hosts, &points_at_previous?(&1, prev_ip))
   end
 
-  # The address is the one on the process VM.stop would find. An id is not
-  # hashed into an address. No process means there is nothing to stop.
+  # The new VM's address, read before the lock. An id is not hashed into one.
+  # A missing process is unknown: the guest may still be waiting to reattach.
   defp live_ip(ops, vm_id) do
     read = Map.get(ops, :vm_state, &Mjolnir.VM.get/1)
 
     case read.(vm_id) do
       {:ok, %{net_config: %{guest_ip: ip}}} -> normalize_ip(ip) || :unknown
-      {:error, :not_found} -> :gone
       _ -> :unknown
     end
   rescue
     _ -> :unknown
   catch
     _, _ -> :unknown
+  end
+
+  defp state_ip(%{net_config: %{guest_ip: ip}}), do: normalize_ip(ip)
+  defp state_ip(_), do: nil
+
+  # One pid: the fun sees that process's state, and only that pid is stopped.
+  defp stop_bound(ops, vm_id, fun) do
+    stop_if = Map.get(ops, :stop_if, &Mjolnir.VM.stop_if/2)
+    stop_if.(vm_id, fun)
   end
 
   defp serves_exact?(host, domain, ip, port) do

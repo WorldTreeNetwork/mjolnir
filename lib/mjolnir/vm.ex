@@ -496,6 +496,45 @@ defmodule Mjolnir.VM do
   end
 
   @doc """
+  Stop the one process `vm_id` resolves to, when `fun` returns true for its state.
+
+  The pid is resolved once and the state is read from that pid. A process that
+  is gone, replaced, or not running is left alone. A failed or timed-out stop
+  is not followed by an id-based force kill.
+  """
+  @spec stop_if(vm_id(), (t() -> boolean())) :: :ok | {:error, term()}
+  def stop_if(vm_id, fun) when is_function(fun, 1) do
+    case registered(vm_id) do
+      [{pid, _}] ->
+        timeout = Application.get_env(:mjolnir, :vm_stop_timeout_ms, 10_000)
+
+        try do
+          state = GenServer.call(pid, :get_state, timeout)
+
+          still =
+            same_process?(vm_id, pid) and match?(%{state: :running}, state) and
+              fun.(state) == true
+
+          if still and same_process?(vm_id, pid) do
+            GenServer.stop(pid, :normal, timeout)
+            :ok
+          else
+            {:error, :not_confirmed}
+          end
+        catch
+          :exit, _ -> {:error, :not_confirmed}
+        end
+
+      [] ->
+        {:error, :not_found}
+    end
+  end
+
+  defp same_process?(vm_id, pid) do
+    match?([{^pid, _}], registered(vm_id))
+  end
+
+  @doc """
   Create a named snapshot of a running VM's filesystem.
 
   Quiesces the VM (sync + pause), takes a consistent reflink copy,

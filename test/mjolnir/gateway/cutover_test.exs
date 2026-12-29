@@ -1,3 +1,30 @@
+defmodule Mjolnir.Gateway.CutoverStandIn do
+  @moduledoc false
+  use GenServer
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
+
+  @impl true
+  def init(opts) do
+    if key = opts[:register], do: {:ok, _} = Registry.register(Mjolnir.VMRegistry, key, nil)
+    {:ok, Map.new(opts)}
+  end
+
+  @impl true
+  def handle_call(:get_state, _from, %{swap_to: to, register: key} = state) when is_pid(to) do
+    Registry.unregister(Mjolnir.VMRegistry, key)
+    :ok = GenServer.call(to, {:take, key})
+    {:reply, state.snap, %{state | swap_to: nil}}
+  end
+
+  def handle_call(:get_state, _from, state), do: {:reply, state.snap, state}
+
+  def handle_call({:take, key}, _from, state) do
+    {:ok, _} = Registry.register(Mjolnir.VMRegistry, key, nil)
+    {:reply, :ok, state}
+  end
+end
+
 defmodule Mjolnir.Gateway.CutoverTest do
   use ExUnit.Case, async: false
 
@@ -869,9 +896,49 @@ defmodule Mjolnir.Gateway.CutoverTest do
         publish: confirm_body("10.0.0.2", 3000)
       )
 
-    assert {:ok, gone_result} = start_linux(gone)
-    refute Map.has_key?(gone_result, :route)
+    assert {:ok, %{route: "pending", route_detail: detail}} = start_linux(gone)
+    assert detail =~ uuid
     assert stops(gone) == []
+  end
+
+  test "a replaced process at a confirmed address keeps running", %{registry: name} do
+    uuid = "01234567-89ab-cdef-0123-456789abcdef"
+    canonical = "99dn6s7bZoVpjzYciVNgN"
+    seed(name, "app", uuid, @domain)
+
+    {:ok, replacement} =
+      Mjolnir.Gateway.CutoverStandIn.start_link(
+        snap: %{state: :running, net_config: %{guest_ip: "10.224.22.140"}}
+      )
+
+    {:ok, original} =
+      Mjolnir.Gateway.CutoverStandIn.start_link(
+        register: canonical,
+        swap_to: replacement,
+        snap: %{state: :running, net_config: %{guest_ip: "10.253.0.107"}}
+      )
+
+    on_exit(fn ->
+      for pid <- [original, replacement], Process.alive?(pid), do: GenServer.stop(pid)
+      Elixir.Registry.unregister(Mjolnir.VMRegistry, canonical)
+    end)
+
+    ops =
+      ops(name,
+        stop_if: &Mjolnir.VM.stop_if/2,
+        publish: fn ->
+          {:ok, :confirmed,
+           hosts_body([
+             exact("10.0.0.2", 3000),
+             %{"fqdn" => "hand.example.com", "backend" => "10.224.22.140:9876"}
+           ])}
+        end
+      )
+
+    assert {:ok, %{route: "pending", route_detail: detail}} = start_linux(ops)
+    assert detail =~ uuid
+    assert Process.alive?(replacement)
+    assert Process.alive?(original)
   end
 
   test "the microkernel URL is the domain the write stored", %{registry: name} do
@@ -1453,6 +1520,55 @@ defmodule Mjolnir.Gateway.CutoverTest do
              )
 
     assert Agent.get(domain_checks, & &1) == 1
+
+    assert {:error, :invalid_fqdn} =
+             Mjolnir.API.Domains.set_domain("missing", "NOT A HOST",
+               ops: [check_opts: [runner: domain_runner, routes_enabled: true]]
+             )
+
+    assert Agent.get(domain_checks, & &1) == 1
+  end
+
+  test "a token in a malformed config does not reach stderr or the log" do
+    token = "super-secret-token-#{System.unique_integer([:positive])}"
+    script = Path.join(System.tmp_dir!(), "gw-err-#{System.unique_integer([:positive])}.sh")
+
+    File.write!(script, """
+    #!/bin/sh
+    echo #{token} >&2
+    if stat -f %d:%i /dev/null >/dev/null 2>&1; then
+      a=$(stat -f %d:%i /dev/fd/2)
+      b=$(stat -f %d:%i /dev/null)
+    else
+      a=$(stat -c %d:%i /dev/fd/2)
+      b=$(stat -c %d:%i /dev/null)
+    fi
+    if [ "$a" = "$b" ]; then echo stderr-is-null; fi
+    exit 1
+    """)
+
+    File.chmod!(script, 0o755)
+    on_exit(fn -> File.rm(script) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        err =
+          ExUnit.CaptureIO.capture_io(:stderr, fn ->
+            assert {:ok, out, "", _code} =
+                     Mjolnir.Gateway.Config.exec_group([script], timeout: 2_000)
+
+            send(self(), {:checked, out})
+          end)
+
+        send(self(), {:err, err})
+      end)
+
+    assert_receive {:checked, out}
+    assert_receive {:err, err}
+    assert out =~ "stderr-is-null"
+    refute out =~ token
+    refute err =~ token
+    refute log =~ token
   end
 
   test "a host without kind or backend is not a checked config", %{dir: dir} do
@@ -1520,14 +1636,30 @@ defmodule Mjolnir.Gateway.CutoverTest do
 
     merged = Map.merge(base, Map.new(extra))
 
-    Map.put_new_lazy(merged, :vm_state, fn ->
-      ip = merged.guest_ip
+    merged =
+      Map.put_new_lazy(merged, :vm_state, fn ->
+        ip = merged.guest_ip
 
-      fn id ->
-        case ip.(id) do
-          addr when is_binary(addr) -> {:ok, %{net_config: %{guest_ip: addr}}}
-          _ -> {:ok, %{net_config: nil}}
+        fn id ->
+          case ip.(id) do
+            addr when is_binary(addr) -> {:ok, %{net_config: %{guest_ip: addr}}}
+            _ -> {:ok, %{net_config: nil}}
+          end
         end
+      end)
+
+    Map.put_new(merged, :stop_if, fn id, fun ->
+      case merged.vm_state.(id) do
+        {:ok, state} ->
+          if fun.(state) == true do
+            Agent.update(agent, &[{:stop, id} | &1])
+            :ok
+          else
+            {:error, :not_confirmed}
+          end
+
+        _ ->
+          {:error, :not_found}
       end
     end)
   end
