@@ -7,6 +7,7 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
   @digest String.duplicate("ab", 32)
 
   setup do
+    Mjolnir.Test.GatewaySim.absent!()
     dir = Path.join(System.tmp_dir!(), "mj-gw-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf!(dir) end)

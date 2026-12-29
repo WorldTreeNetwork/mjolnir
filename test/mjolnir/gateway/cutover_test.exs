@@ -54,6 +54,7 @@ defmodule Mjolnir.Gateway.CutoverTest do
   }
 
   setup do
+    Mjolnir.Test.GatewaySim.absent!()
     dir = Path.join(System.tmp_dir!(), "cutover-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf(dir) end)

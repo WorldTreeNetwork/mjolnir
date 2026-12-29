@@ -79,6 +79,26 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     {0, "B's address in its mapped spelling", :stopped}
   ]
 
+  # What the answers path does in a case: `:check` before the reload (the files,
+  # and the candidate), `:reload`, the generated file read for its id, and
+  # `:check` after the reload. No case is of an unchanged pass; those are C5f's.
+  @whole {2, 1, 1, 1}
+  @counts %{
+    # The publisher is not reached.
+    "the write to the registry fails" => {0, 0, 0, 0},
+    "routes are disabled" => {0, 0, 0, 0},
+    "the domain is cleared before the write" => {0, 0, 0, 0},
+    "the reconciler is not running" => {0, 0, 0, 0},
+    "the reconciler exits" => {0, 0, 0, 0},
+    # The check of the files on disk refuses them, and nothing is written.
+    "the files are refused before the write" => {1, 0, 0, 0},
+    # No answer is of a load after the note, so nothing is looked at.
+    "no reload is delivered" => {2, 1, 0, 0},
+    "the files are refused by the reload" => {2, 1, 0, 0},
+    # The file is read, and its id forbids the check.
+    "the generated file has an older id" => {2, 1, 1, 0}
+  }
+
   for {row, label, outcome} <- @table do
     test "row #{row}: #{label}" do
       expected = unquote(Macro.escape(outcome))
@@ -101,6 +121,7 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
       assert length(socket.vetoes) <= 1
       assert absent.vetoes == [] and off.vetoes == []
 
+      assert counts(socket.events) == Map.get(@counts, unquote(label), @whole)
       wait_as_deployed(socket.events)
       assert Enum.all?(off.events, &(elem(&1, 0) != :ask))
     end
@@ -112,13 +133,42 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     assert Enum.uniq(rows) |> Enum.sort() == Enum.to_list(1..12) -- [6]
   end
 
+  test "each case with a count of its own is in the table" do
+    labels = for {_, label, _} <- @table, do: label
+    assert Map.keys(@counts) -- labels == []
+  end
+
   # T1, the one intended difference.
   test "a marker that comes after the deadline: stopped by the answer, kept under off" do
     for {path, a} <- [{:socket, :stopped}, {:absent, :kept}, {:off, :kept}] do
       result = run("the marker is late", path)
       assert {path, result.run.a} == {path, a}
-      # The gateway had applied the file each time.
-      assert Sim.head(result.sim).digest == Sim.load!(result.sim).digest
+      # The gateway had applied the file each time, and had not written so.
+      digest = Sim.head(result.sim).digest
+      assert digest == Sim.load!(result.sim).digest
+      assert Sim.get(result.sim, :applied) != digest
+      refute Enum.any?(result.events, &(elem(&1, 0) == :marker_written))
+
+      # Then the marker comes, and is the one the inference waited for.
+      written(result.sim)
+      assert Sim.get(result.sim, :applied) == digest
+
+      # The deployed controller had read the marker, each time before that.
+      kinds = result.sim |> Sim.events() |> Enum.map(&elem(&1, 0))
+      reads = Enum.count(result.events, &(elem(&1, 0) == :marker))
+      assert Enum.count(kinds, &(&1 == :marker)) == reads
+      assert if(path == :socket, do: reads == 0, else: reads > 2)
+
+      # It is too late for A as well.
+      if a == :kept, do: assert(is_map(GenServer.call(result.vm_a, :get_state)))
+    end
+  end
+
+  defp written(sim, left \\ 200) do
+    cond do
+      Enum.any?(Sim.events(sim), &(elem(&1, 0) == :marker_written)) -> :ok
+      left == 0 -> flunk("the marker was not written")
+      true -> Process.sleep(10) && written(sim, left - 1)
     end
   end
 
@@ -149,6 +199,9 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
 
     log = capture_log(fn -> send(self(), {:run, Cutover.redeploy(ctx, opts)}) end)
     assert_received {:run, run}
+
+    # The deploy did not wait for the publication. The count of its calls does.
+    if label == "the reply is later than the caller waits", do: Process.sleep(200)
     Supervisor.restart_child(Mjolnir.Supervisor, Mjolnir.VMRegistry)
     Application.delete_env(:mjolnir, :gateway_extra_domains)
     assert Cutover.lock_free?(ctx.a)
@@ -158,6 +211,7 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     %{
       run: run,
       sim: ctx.sim,
+      vm_a: ctx.vm_a,
       log: log,
       said: said(log, ctx),
       left_out: left_out(run.reply),
@@ -211,6 +265,12 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
   defp left_out({:ok, :confirmed, _}), do: []
   defp left_out(other), do: other
 
+  defp counts(events) do
+    {before, wait} = Enum.split_while(events, &(elem(&1, 0) != :reload))
+    n = fn list, kind -> Enum.count(list, &(elem(&1, 0) == kind)) end
+    {n.(before, :check), n.(events, :reload), n.(wait, :generated), n.(wait, :check)}
+  end
+
   # C4b. The wait asks where the deployed one reads the marker, and is the same
   # otherwise: the file's id and then one check for each load that is new.
   defp wait_as_deployed(events) do
@@ -218,10 +278,18 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     events = Enum.reject(events, &match?({:ask, %{phase: :veto}}, &1))
     {before, wait} = Enum.split_while(events, &(elem(&1, 0) != :reload))
 
-    if wait != [] do
-      [{:ask, %{head: note}} | _] = Enum.reverse(before)
-      walk(wait, %{note: note, seen: nil, reload: true})
+    if wait == [] do
+      # Nothing was written, so nothing was asked either.
+      refute Enum.any?(events, &(elem(&1, 0) == :ask))
+    else
+      [{:ask, %{head: note, generated: text}} | _] = Enum.reverse(before)
+      walk(wait, %{note: note, id: publication(text), seen: nil, reload: true})
     end
+  end
+
+  defp publication(text) do
+    [_, id] = Regex.run(~r/^# mjolnir-publication: (\d+)$/m, text)
+    String.to_integer(id)
   end
 
   defp walk([], state), do: refute(state.reload)
@@ -234,19 +302,24 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
 
     cond do
       head.instance != state.note.instance ->
-        walk(rest, %{note: head, seen: nil, reload: true})
+        walk(rest, %{state | note: head, seen: nil, reload: true})
 
       head.started != head.finished or head.rejected != nil or
         head.generation <= state.note.started or load == state.seen ->
         walk(rest, state)
 
       true ->
-        assert [{:generated, _} | rest] = rest
+        assert [{:generated, {:ok, text}} | rest] = rest
 
+        # A file of this publication or a later one is always checked. One with
+        # an older id never is: the walk then goes on at a question or its end.
         rest =
-          case rest do
-            [{:check, %{} = call} | rest] when call == %{} -> rest
-            rest -> rest
+          if publication(text) >= state.id do
+            assert [{:check, call} | rest] = rest
+            assert call == %{}
+            rest
+          else
+            rest
           end
 
         walk(rest, %{state | seen: load})
@@ -605,6 +678,12 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
   defp arrange("the marker is late", ctx, _) do
     old = Sim.head(ctx.sim).digest
     Sim.set(ctx.sim, marker: {:holds, fn -> old end})
-    [render: [confirm_timeout: 80]]
+
+    reload = fn ->
+      Sim.reload(ctx.sim)
+      spawn(fn -> Process.sleep(500) && Sim.write_marker(ctx.sim) end)
+    end
+
+    [render: [confirm_timeout: 80, reload: reload]]
   end
 end

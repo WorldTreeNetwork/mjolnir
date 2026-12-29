@@ -71,40 +71,77 @@ defmodule Mjolnir.Gateway.ServingRealTest do
     do: answers |> Enum.map(& &1["applied"]["generation"]) |> Enum.dedup()
 
   describe "C5a" do
-    test "a reload that read the old files, then the one of the publication" do
+    # The sequence of G2c. A is live at `g`. A publication to B is on disk, and
+    # the reload that read it stalls: that is `s`. Then the app is back on A.
+    # What the publication wants is live before its own load, and is not it.
+    #
+    # Sent at once, the publication's own signal waits behind `s`, and `s` is only
+    # seen with the next attempt begun. Delivered later, the gateway is at rest at
+    # `s` with B live. Wrong implementations that must fail the second: neither the
+    # counter nor the digest.
+    test "A live, B read by a stalled reload, and a publication back to A" do
+      for signal <- [:at_once, :later], do: back_to_a(signal)
+    end
+
+    defp back_to_a(signal) do
       gw = Binary.start!(Binary.files!(Sim.domain("example.com")), gate: true)
       assert {:ok, _, {:confirmed, _, {:socket, _, g, _}}} = publish(gw, ip: "10.0.0.9")
 
-      # An attempt has read the files and stalls. It is `s`.
-      Binary.hold(gw, "reload:built")
-      Binary.hangup(gw)
-      Binary.await_held("reload:built")
+      stalled = fn ->
+        Binary.hold(gw, "reload:built")
+        Binary.hangup(gw)
+        Binary.await_held("reload:built")
+      end
+
+      capture_log(fn ->
+        assert {:ok, _, :pending} =
+                 publish(gw, ip: "10.0.0.2", reload: stalled, confirm_timeout: 200)
+      end)
+
       s = g + 1
+      assert File.read!(Path.join(gw.dir, "gateway.d/apps.toml")) =~ "10.0.0.2:3000"
+      assert Binary.generation(gw) == g
 
       {seam, answers} =
         recorded(gw, fn n ->
           # Two rounds in flight; then it ends, and the next one is held for two.
           if n == 5 do
-            Binary.hold(gw, "reload:start")
+            if signal == :at_once, do: Binary.hold(gw, "reload:start")
             Binary.release(gw)
             Binary.eventually(fn -> Binary.generation(gw) == s end)
           end
 
-          if n == 8, do: Binary.release(gw)
+          if n == 8,
+            do: if(signal == :at_once, do: Binary.release(gw), else: Binary.hangup(gw))
         end)
 
+      reload = if signal == :at_once, do: fn -> Binary.hangup(gw) end, else: fn -> :ok end
+
       {check, checks} = counted(gw)
-      result = publish(gw, serving: seam, check: check)
+      result = publish(gw, ip: "10.0.0.9", serving: seam, check: check, reload: reload)
       assert {:ok, _, {:confirmed, body, {:socket, _, generation, digest}}} = result
       assert generation == s + 1
       assert body["digest"] == digest
-      assert [%{"backend" => "10.0.0.2:3000"}] = body["hosts"]
+      assert [%{"backend" => "10.0.0.9:3000"}] = body["hosts"]
 
       assert generations(answers.()) == [g, s, s + 1]
       note = Enum.at(answers.(), 1)
       assert %{"started" => ^s, "finished" => ^g} = note["reload"]
-      at_s = Enum.find(answers.(), &(&1["applied"]["generation"] == s))
-      assert [%{"backend" => "10.0.0.9:3000"}] = at_s["applied"]["hosts"]
+
+      # In flight at `g`, and applied at `s`.
+      assert Enum.count(answers.(), &(&1["applied"]["generation"] == g)) >= 4
+
+      live =
+        for %{"applied" => %{"generation" => n, "hosts" => [host]}} <- answers.(),
+            uniq: true,
+            do: {n, host["backend"]}
+
+      assert live == [{g, "10.0.0.9:3000"}, {s, "10.0.0.2:3000"}, {s + 1, "10.0.0.9:3000"}]
+
+      at_rest? =
+        Enum.any?(answers.(), &match?(%{"started" => ^s, "finished" => ^s}, &1["reload"]))
+
+      assert {signal, at_rest?} == {signal, signal == :later}
 
       # One to build the routes, one to confirm.
       assert checks.() == 2
@@ -316,6 +353,21 @@ defmodule Mjolnir.Gateway.ServingRealTest do
       Sim.route("mapped.example.com", "[::ffff:10.0.0.25]:80")
   end
 
+  # The answer, once more through the checks that it went through, and the head.
+  defp passes(gw, answer, previous, questions \\ []) do
+    frame = Jason.encode!(answer) <> "\n"
+
+    assert {:ok, %{head: head, answers: answers}} =
+             Mjolnir.Gateway.Serving.ask(questions,
+               serving: &if(&1 == :lstat, do: :socket, else: {:ok, frame, gw.pid}),
+               unit_pids: fn -> {:ok, [gw.pid]} end,
+               previous: previous
+             )
+
+    if questions != [], do: assert(answers == %{served_alone: true, points_to: false})
+    head
+  end
+
   defp block(kind, apex, sub, key, value),
     do: ~s([[#{kind}]]\napex = "#{apex}"\nsubdomain = "#{sub}"\n#{key} = "#{value}"\n)
 
@@ -340,10 +392,35 @@ defmodule Mjolnir.Gateway.ServingRealTest do
       log =
         capture_log(fn ->
           assert {:ok, :confirmed, _, [], {:socket, _, _, _}} = RouteReconciler.publish(name)
-          run = redeploy(ctx, gw)
-          assert {:ok, :confirmed, _, [], {:socket, _, _, _}} = run.reply
+
+          # This redeploy's questions are forwarded, so that each is seen.
+          {publication, asked} = recorded(gw, fn _ -> :ok end)
+          {stop, before_stop} = recorded(gw, fn _ -> :ok end)
+
+          run =
+            redeploy(ctx, gw,
+              render: Binary.render(gw) |> Keyword.merge(serving: publication),
+              ops: Binary.asking(gw) |> Keyword.merge(serving: stop)
+            )
+
+          assert {:ok, :confirmed, _, [], {:socket, instance, generation, digest}} = run.reply
           assert run.a == :stopped
           refute Map.has_key?(elem(run.result, 1), :route)
+
+          # A0, the note, and the round that confirmed. Each passes D7 and D16.
+          assert [first, note | rounds] = asked.()
+          first = passes(gw, first, nil)
+          assert {first.started, first.finished} == {generation - 1, generation - 1}
+          note = passes(gw, note, first)
+          assert note == first
+          last = passes(gw, List.last(rounds), note)
+          assert {last.generation, last.finished, last.digest} == {generation, generation, digest}
+
+          # One question before the stop, and it passes and lets A go.
+          assert [veto] = before_stop.()
+          evidence = %{instance: instance, generation: generation, digest: digest}
+          questions = [served_alone: {@domain, "10.0.0.2", 3000}, points_to: Cutover.ip_a()]
+          assert passes(gw, veto, evidence, questions) == last
 
           # The first question passes too: a second pass is unchanged.
           assert {:ok, :confirmed, _, [], {:unchanged, _, _, _}} = RouteReconciler.publish(name)
@@ -351,6 +428,7 @@ defmodule Mjolnir.Gateway.ServingRealTest do
 
       refute log =~ "veto kept"
       refute log =~ "not confirmed"
+      refute log =~ "outside a budget"
 
       # An unrelated route to port 0, as under `off`.
       File.write!(
@@ -382,6 +460,22 @@ defmodule Mjolnir.Gateway.ServingRealTest do
 
       # The answer has the port, and was accepted.
       assert Enum.any?(Binary.answer(gw)["applied"]["hosts"], &(&1["tcp"]["port"] == 0))
+    end
+  end
+
+  describe "D2 and D9" do
+    # The gateway writes a mapped address dotted. Its scope has to survive that.
+    test "a mapped address keeps its scope from the file to the question" do
+      for {scope, points} <- [{"%3", true}, {"", false}] do
+        other = Sim.route("other.example.com", "[::ffff:10.0.0.30#{scope}]:80")
+        gw = Binary.start!(Binary.files!(Sim.domain("example.com") <> other))
+
+        assert {:ok, %{answers: answers}} =
+                 Mjolnir.Gateway.Serving.ask([points_to: "10.0.0.1"], Binary.asking(gw))
+
+        assert [%{"tcp" => tcp}] = Binary.answer(gw)["applied"]["hosts"]
+        assert {scope, tcp["ip"], answers.points_to} == {scope, "10.0.0.30", points}
+      end
     end
   end
 
