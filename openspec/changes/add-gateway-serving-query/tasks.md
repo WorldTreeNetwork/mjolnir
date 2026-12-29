@@ -139,13 +139,13 @@ A box is work this change owes. `D1` to `D13` and `D16` are the decisions in [`d
 
 ## Rollout (design, section Rollout)
 
-- [ ] R0 Check and record preconditions P1 and P2, the second on the effective unit with the `systemctl show` line of the design. Save the gateway binary, unit, `gateway.toml` and `gateway.d`; record what every public host serves.
-- [ ] ASK: R1 The owner confirms and runs the gateway deploy (`deploy.sh --gateway`), which restarts the public gateway. The checks of rollout step 1 pass, P2 among them.
+- [x] R0 Check and record preconditions P1 and P2, the second on the effective unit with the `systemctl show` line of the design. Save the gateway binary, unit, `gateway.toml` and `gateway.d`; record what every public host serves.
+- [x] ASK: R1 The owner confirms and runs the gateway deploy (`deploy.sh --gateway`), which restarts the public gateway. The checks of rollout step 1 pass, P2 among them. *Run 2026-12-29 23:15 UTC by the orchestrator under the owner's grant on `mjolnir-08hs`; record in `reviews/2026-12-29-rollout.md`.*
 - [x] R2a Rehearsal of the real transition, in a Mjolnir VM with systemd, with both unit files and a copy of the production configuration, the new controller on `auto` unless a line says otherwise. The eight lines of rollout step 2 in the design, in that order, each run and its result recorded in the change's review notes. Every line that requires a confirmation first changes a route, so that it cannot be answered by an unchanged pass. Record: `reviews/2026-12-29-rehearsal-r2a.md`.
   - *Watch (note 5).* The rollback is rehearsed with both controllers. Before it is repeated with the old controller, the forward state is restored (new unit, new gateway, socket in place). The leftover entry is forced only after an explicit transition back to the old unit, in the order the design gives.
   - *Watch (note 5).* "A path still open" is established without relying on a path name in `/proc/<pid>/fd`: a listening unix socket shows as `socket:[inode]` there. Use `/proc/<pid>/net/unix` or `ss -xl`.
   - *Watch (note 5).* The first pass of the new controller may be `unchanged` and that is correct. The line that requires a `socket` confirmation is the test redeploy, which has to write (design, rollout step 2).
-- [ ] ASK: R2 The owner confirms and runs the controller deploy (`--app-only`, with the call page artifact variables). The checks of rollout step 2 pass.
+- [ ] ASK: R2 The owner confirms and runs the controller deploy (`--app-only`, with the call page artifact variables). The checks of rollout step 2 pass. *Deployed 2026-12-29 23:21 UTC under the grant; every check passed except the test redeploy, which needs an app the owner chooses (`reviews/2026-12-29-rollout.md`).*
 
 ## Not owed by this change
 
