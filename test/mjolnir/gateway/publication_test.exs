@@ -657,7 +657,44 @@ defmodule Mjolnir.Gateway.PublicationTest do
 
       assert {:pending, line} = ending(sim, budget: 500)
       assert line =~ "was not confirmed (too_large)"
-      refute line =~ "deadline"
+      assert String.ends_with?(line, @tail <> "too_large and deadline at the wait")
+    end
+
+    # Wrong: a deadline that counts only when the question had its whole second.
+    test "a last question that is cut short and gets part of a reply is named", %{sim: sim} do
+      {_, socket} = Sim.listen(sim)
+      held(sim, [])
+
+      Sim.hook(sim, :ask, fn
+        n when n in [1, 2] -> :answer
+        3 -> Sim.begin(sim) && :answer
+        _ -> [{:send, ~s({"v":1,)}, :hang]
+      end)
+
+      opts = [serving: nil, budget: 700] ++ socket
+      assert {:pending, line} = ending(sim, opts)
+
+      assert line ==
+               "was not confirmed (reload in flight); leaving both generations running" <>
+                 @tail <> "deadline at the wait"
+
+      # The one question that failed is the fourth, with less than a second left.
+      assert [_, _, %{started: 1, finished: 0}, _] =
+               for({:ask, ask} <- Sim.events(sim), do: ask.head)
+    end
+
+    test "a later limit replaces an earlier one and its deadline", %{sim: sim} do
+      Sim.hook(sim, :ask, fn n ->
+        case n do
+          3 -> over("too_large")
+          4 -> over("deadline")
+          5 -> over("frame")
+          _ -> :answer
+        end
+      end)
+
+      assert {:socket, line} = ending(sim, [])
+      assert String.ends_with?(line, @tail <> "frame at the wait")
     end
 
     test "each place keeps its own reason, also when the marker decides", %{sim: sim} do

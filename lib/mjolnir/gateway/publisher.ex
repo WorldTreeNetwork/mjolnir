@@ -296,17 +296,18 @@ defmodule Mjolnir.Gateway.Publisher do
 
   # A budget that an answer passed is what an operator must act on, and it may
   # be hidden by what happens later: the publication goes on, and can still be
-  # confirmed. So it is kept for the one line that ends the publication, at most
-  # one word for the unchanged check and one for the wait. The note needs none:
-  # an answer that fails there is the reason the line gives.
+  # confirmed. So it is kept for the one line that ends the publication: for the
+  # unchanged check and for the wait, the word of the last answer that passed
+  # one. The note needs none: an answer that fails there is the reason the line
+  # gives.
   #
-  # A deadline does not replace another word. It is the least specific.
+  # A deadline does not replace another word, it is added to it. It is the least
+  # specific, and the end of a publication can cause it.
   defp passed_budget(opts, place, {:unavailable, word}) when word in @budget_words do
     passed = Keyword.get(opts, :passed_budgets, %{})
 
-    if word == "deadline" and is_map_key(passed, place),
-      do: opts,
-      else: Keyword.put(opts, :passed_budgets, Map.put(passed, place, word))
+    other = if word == "deadline", do: List.delete(Map.get(passed, place, []), word), else: []
+    Keyword.put(opts, :passed_budgets, Map.put(passed, place, other ++ [word]))
   end
 
   defp passed_budget(opts, _place, _answer), do: opts
@@ -315,8 +316,8 @@ defmodule Mjolnir.Gateway.Publisher do
     passed = Keyword.get(opts, :passed_budgets, %{})
 
     case for {place, name} <- [unchanged: "unchanged check", wait: "wait"],
-             word = passed[place],
-             do: "#{word} at the #{name}" do
+             words = passed[place],
+             do: "#{Enum.join(words, " and ")} at the #{name}" do
       [] -> ""
       words -> "; an answer was outside a budget: " <> Enum.join(words, ", ")
     end
@@ -349,17 +350,16 @@ defmodule Mjolnir.Gateway.Publisher do
   end
 
   # Without time left nothing is asked: that answer could only be `deadline`,
-  # and would hide what the gateway last said.
+  # and would say nothing about the gateway.
   defp socket_loop(wait) do
-    if System.monotonic_time(:millisecond) >= wait.deadline,
+    ask = ask_opts(wait.opts, wait.held)
+
+    if ask[:deadline_ms] == 0 or System.monotonic_time(:millisecond) >= wait.deadline,
       do: {:error, wait.why, wait.opts},
-      else: socket_round(wait)
+      else: socket_round(wait, ask)
   end
 
-  defp socket_round(%{noted: noted} = wait) do
-    ask = ask_opts(wait.opts, wait.held)
-    whole = ask[:deadline_ms] == @ask_budget
-
+  defp socket_round(%{noted: noted} = wait, ask) do
     case Serving.ask([], ask) do
       {:ok, %{head: head}} ->
         wait = %{wait | held: head}
@@ -396,14 +396,13 @@ defmodule Mjolnir.Gateway.Publisher do
             end
         end
 
-      # The publication's end cut this question short, which says nothing about
-      # the gateway.
-      {:unavailable, "deadline"} when not whole ->
-        socket_again(wait)
-
       other ->
         opts = passed_budget(wait.opts, :wait, other)
-        socket_again(%{wait | why: word_of(other), opts: opts})
+
+        # The end of the publication left this question less than a whole budget.
+        # That it passed what it had is kept, beside what the gateway last said.
+        cut? = other == {:unavailable, "deadline"} and ask[:deadline_ms] < @ask_budget
+        socket_again(%{wait | why: if(cut?, do: wait.why, else: word_of(other)), opts: opts})
     end
   end
 

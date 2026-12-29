@@ -136,7 +136,7 @@ defmodule Mjolnir.Test.GatewaySim do
   @doc "Write `applied-config` for the live table, which a `marker:` had held back."
   def write_marker(sim) do
     update(sim, &%{&1 | marker: :prompt, applied: &1.live.digest})
-    record(sim, :marker_written, nil)
+    record(sim, :marker_written, System.monotonic_time(:millisecond))
   end
 
   @doc "Another process of the unit, started on the files as they are now."

@@ -142,22 +142,32 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
   test "a marker that comes after the deadline: stopped by the answer, kept under off" do
     for {path, a} <- [{:socket, :stopped}, {:absent, :kept}, {:off, :kept}] do
       result = run("the marker is late", path)
+      ended = System.monotonic_time(:millisecond)
       assert {path, result.run.a} == {path, a}
-      # The gateway had applied the file each time, and had not written so.
+
+      # The deadline that the publisher itself was given, and nothing shorter.
+      assert_received {:publication_deadline, deadline}
+      written = written(result.sim)
+      assert {path, written > deadline} == {path, true}
+
+      # The gateway had applied the file each time. The marker that came after
+      # the deadline is the one the inference waited for.
       digest = Sim.head(result.sim).digest
       assert digest == Sim.load!(result.sim).digest
-      assert Sim.get(result.sim, :applied) != digest
-      refute Enum.any?(result.events, &(elem(&1, 0) == :marker_written))
-
-      # Then the marker comes, and is the one the inference waited for.
-      written(result.sim)
       assert Sim.get(result.sim, :applied) == digest
 
-      # The deployed controller had read the marker, each time before that.
-      kinds = result.sim |> Sim.events() |> Enum.map(&elem(&1, 0))
+      # The answer ends it before the deadline. The deployed controller reads
+      # the old marker up to the deadline, and is unconfirmed.
       reads = Enum.count(result.events, &(elem(&1, 0) == :marker))
-      assert Enum.count(kinds, &(&1 == :marker)) == reads
-      assert if(path == :socket, do: reads == 0, else: reads > 2)
+
+      if path == :socket do
+        assert ended < deadline
+        assert reads == 0
+      else
+        assert ended >= deadline
+        assert reads > 2
+        assert result.run.reply == {:ok, :pending}
+      end
 
       # It is too late for A as well.
       if a == :kept, do: assert(is_map(GenServer.call(result.vm_a, :get_state)))
@@ -165,10 +175,10 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
   end
 
   defp written(sim, left \\ 200) do
-    cond do
-      Enum.any?(Sim.events(sim), &(elem(&1, 0) == :marker_written)) -> :ok
-      left == 0 -> flunk("the marker was not written")
-      true -> Process.sleep(10) && written(sim, left - 1)
+    case List.keyfind(Sim.events(sim), :marker_written, 0) do
+      {_, at} -> at
+      nil when left == 0 -> flunk("the marker was not written")
+      nil -> Process.sleep(10) && written(sim, left - 1)
     end
   end
 
@@ -679,11 +689,20 @@ defmodule Mjolnir.Gateway.CutoverPathsTest do
     old = Sim.head(ctx.sim).digest
     Sim.set(ctx.sim, marker: {:holds, fn -> old end})
 
+    # The publisher keeps a deadline that it is given. Without `confirm_timeout`
+    # the wait ends there too, so one clock gates the wait and the marker.
+    deadline = System.monotonic_time(:millisecond) + 600
+    send(self(), {:publication_deadline, deadline})
+
     reload = fn ->
       Sim.reload(ctx.sim)
-      spawn(fn -> Process.sleep(500) && Sim.write_marker(ctx.sim) end)
+
+      spawn(fn ->
+        Process.sleep(max(deadline + 1 - System.monotonic_time(:millisecond), 0))
+        Sim.write_marker(ctx.sim)
+      end)
     end
 
-    [render: [confirm_timeout: 80, reload: reload]]
+    [render: [deadline: deadline, reload: reload]]
   end
 end
