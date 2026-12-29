@@ -64,3 +64,8 @@ Round 4 (`reviews/2026-12-29-advise-4.md`) found promise (a) true for normal pub
 23. (orchestrator) **The unchanged pass (D10) keeps the deployed order of observation.** After the gateway's snapshot is taken, the pass runs a fresh `config check`; the result is `unchanged` only if that check's digest equals the answer's digest, and the body handed to a waiting deploy is the body of that later check. This is done on every unchanged pass, with or without a waiting deploy, so there is one path. A pass that fails this takes the normal path (write, reload, confirm).
 24. (orchestrator) **Test T3 must fail when the counter comparison is removed**, as the review specifies.
 25. (orchestrator) **Veto keeps are counted by reason** in the rollout (step 3) and reported to the owner; a VM kept by a transient veto is not stopped later by this change (`mjolnir-migo`).
+
+## Accepted (2026-12-29)
+
+26. (orchestrator) **Round 5 accepts the contract** (`reviews/2026-12-29-advise-5.md`). ACTIVE BUILD. The builder reads that review's four "Builder must watch" items together with the Watch lines in `tasks.md`: keep C3's exceptions auditable; separate the C5a deadline and success runs; observe the actual reads in C5f; follow D10's seven explicit conditions over the explanatory shorthand.
+27. (owner) **Production deploys are granted** for this epic: "yeah deploy each change once it's accepted & tested." (Duke, 2026-12-29). The orchestrator deploys this change after the code review accepts and the Linux tests pass, with the rollback prepared first.

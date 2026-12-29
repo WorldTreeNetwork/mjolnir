@@ -1,8 +1,8 @@
 # add-gateway-serving-query
 
-> **PENDING**
+> **ACTIVE BUILD**
 
-The campaign grant on `mjolnir-08hs` ("ok orchestrate the restructuring", Duke, 2026-12-29) covers this node. The orchestrator sets ACTIVE BUILD when the contract review accepts it. Production deploys stay with the owner (the `ASK` boxes in `tasks.md`).
+The campaign grant on `mjolnir-08hs` ("ok orchestrate the restructuring", Duke, 2026-12-29) covers this node. The contract review accepted it in round 5 (`reviews/2026-12-29-advise-5.md`), and the orchestrator set ACTIVE BUILD on 2026-12-29. The owner granted production deploys for this epic on 2026-12-29 ("deploy each change once it's accepted & tested"); the `ASK` boxes in `tasks.md` are answered by that grant.
 
 **Rigor:** architecture (public TLS endpoint, deploy cutover)
 **Capability:** gateway-serving-query (new)
