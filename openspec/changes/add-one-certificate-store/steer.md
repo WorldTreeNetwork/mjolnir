@@ -13,3 +13,9 @@ Decisions by the orchestrator of campaign `mjolnir-08hs` (2026-12-29), on the fo
 6. (orchestrator) **`MJOLNIR_CERT_INSTALLS` unset means `open`.** A default of `frozen` would make every new host refuse installs until someone finds the setting. The rollout sets `frozen` explicitly before the handoff, and the handoff does not proceed until the running controller reports that it is frozen.
 7. (orchestrator) **The new controller is activated at the handoff itself.** One code path per release; a rollback of certificate behaviour restores the saved controller release and the handoff base file together.
 8. (orchestrator) **A failed name is retried when its recorded wait ends** (one hour doubling to a day), for DNS-01 names too, in place of the twelve-hour tick.
+
+## After review round 2 (2026-12-29)
+
+9. (orchestrator) **The change is split**, as the second review recommends. This change, `add-one-certificate-store`, keeps: the gateway's issuer placing HTTP-01 orders for requested names into the store, authority and provenance, the requests file and its reconciliation, the `certificates` operation, and the API projection. The existing renewal (the nightly timer, `cert issue`, `[[cert]]` editing in `certs.ex`) stays untouched and keeps serving every existing certificate. On production the new path is admitted only for proof names named by the operator, until the second change.
+10. (orchestrator) **Second change: `add-certificate-handover`** (bead `mjolnir-08hs.8`). It holds `cert adopt`, the handoff H1 to H5, the install freeze, procedure RB, retirement of the timer and the removal of the `[[cert]]` editor. It stays a provisional draft until this change has issued and renewed proof names on production. Round-2 items 5 to 9 belong to it.
+11. (orchestrator) **Round-2 items 1 to 4 are fixed in this change.**
