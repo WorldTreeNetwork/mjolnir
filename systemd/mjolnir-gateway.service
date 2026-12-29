@@ -27,6 +27,11 @@ ProtectSystem=true
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 StateDirectory=mjolnir-gateway
+# The serving socket lives here. systemd creates the directory empty at each
+# start and removes it at each stop. Mode 0750: the group can enter, and the
+# socket's own mode is what keeps them out.
+RuntimeDirectory=mjolnir-gateway
+RuntimeDirectoryMode=0750
 
 Restart=on-failure
 RestartForceExitStatus=SIGHUP

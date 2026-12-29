@@ -44,6 +44,11 @@ pub fn var(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|value| !value.is_empty())
 }
 
+#[cfg(not(feature = "issuance-test-hooks"))]
+pub fn var(_key: &str) -> Option<String> {
+    None
+}
+
 /// Exit when stdin closes, so a gateway started by a test does not outlive it.
 #[cfg(feature = "issuance-test-hooks")]
 pub fn exit_with_stdin() {

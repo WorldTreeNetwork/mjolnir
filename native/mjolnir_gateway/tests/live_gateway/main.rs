@@ -9,6 +9,7 @@
 
 mod fakes;
 mod harness;
+mod serving;
 
 use std::net::SocketAddr;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};

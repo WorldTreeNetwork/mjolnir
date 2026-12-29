@@ -3678,6 +3678,7 @@ dependencies = [
  "instant-acme",
  "iroh",
  "iroh-relay",
+ "libc",
  "mjolnir-gateway",
  "mjolnir-protocol",
  "mockito",

@@ -420,6 +420,53 @@ pub struct CheckedHost {
     pub kind: &'static str,
     pub source: String,
     pub backend: String,
+    /// The backend as the loader parsed it. An alias has none: version 1 of
+    /// the serving answer shows the node id and not the optional port.
+    pub endpoint: Option<ParsedEndpoint>,
+}
+
+/// A route backend after parsing. An IPv4-mapped IPv6 address is dotted IPv4.
+/// `scope` is set only when an IPv6 scope id is not zero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParsedEndpoint {
+    Tcp {
+        ip: String,
+        port: u16,
+        scope: Option<u32>,
+    },
+    Unix(String),
+}
+
+impl ParsedEndpoint {
+    pub fn from_tcp(addr: std::net::SocketAddr) -> Self {
+        match addr {
+            std::net::SocketAddr::V4(v4) => Self::Tcp {
+                ip: v4.ip().to_string(),
+                port: v4.port(),
+                scope: None,
+            },
+            std::net::SocketAddr::V6(v6) => {
+                if let Some(v4) = v6.ip().to_ipv4_mapped() {
+                    Self::Tcp {
+                        ip: v4.to_string(),
+                        port: v6.port(),
+                        scope: None,
+                    }
+                } else {
+                    let scope = v6.scope_id();
+                    Self::Tcp {
+                        ip: v6.ip().to_string(),
+                        port: v6.port(),
+                        scope: (scope != 0).then_some(scope),
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn from_unix(path: &Path) -> Self {
+        Self::Unix(path.to_string_lossy().into_owned())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1309,6 +1356,7 @@ fn validate_and_normalize(
             kind: "route",
             source: source_of(r),
             backend: r.backend.clone(),
+            endpoint: Some(ParsedEndpoint::from_unix(&path)),
         });
         routes.push(Route {
             apex: apex_lower,
@@ -1380,6 +1428,7 @@ fn validate_and_normalize(
             kind: "route",
             source: source_of(r),
             backend: r.backend.clone(),
+            endpoint: Some(ParsedEndpoint::from_tcp(backend)),
         });
         if routes
             .iter()
@@ -1453,6 +1502,7 @@ fn validate_and_normalize(
             kind: "alias",
             source: source_of_alias(a),
             backend: a.node.clone(),
+            endpoint: None,
         });
         if let Some(route) = routes
             .iter_mut()
@@ -1865,6 +1915,22 @@ pub fn check_file(cfg: &LoadedConfig) -> CheckFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_json_does_not_carry_the_parsed_endpoint() {
+        // `config check --json` is the deployed controller's view. The
+        // endpoint added for the serving answer must not appear in it.
+        // Byte comparison with the binary of 0b0029e3 is not run here: that
+        // binary is not in the tree. This fails if CheckHost grows a field.
+        let cfg = load_from_toml_str(
+            "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n\n[[route]]\napex = \"example.com\"\nsubdomain = \"git\"\nbackend = \"127.0.0.1:9\"\n",
+        )
+        .unwrap();
+        let json = serde_json::to_string(&check_file(&cfg)).unwrap();
+        assert!(!json.contains("endpoint"));
+        assert!(!json.contains("tcp"));
+        assert!(json.contains("\"fqdn\":\"git.example.com\",\"kind\":\"route\",\"source\":\"gateway.toml\",\"backend\":\"127.0.0.1:9\""));
+    }
 
     #[test]
     fn toml_minimal_valid() {

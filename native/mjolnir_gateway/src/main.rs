@@ -1543,6 +1543,14 @@ enum Commands {
         #[command(subcommand)]
         command: ConfigCommands,
     },
+    /// Ask the running gateway what it serves.
+    Serving {
+        /// Hostname to classify against the live table.
+        host: Option<String>,
+        /// Socket path. Defaults to `/run/mjolnir-gateway/serving.sock`.
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1784,6 +1792,7 @@ struct PublishState {
     digest: String,
     /// `applied-config` holds `digest`. False after a write that failed.
     marker_written: bool,
+    serving: Option<mjolnir_gateway::serving::Writer>,
 }
 
 /// How often a marker that could not be written is tried again.
@@ -1852,6 +1861,10 @@ fn publish_stored(live: &PublishState, cert: mjolnir_gateway::issuer::StoredCert
 }
 
 async fn reload_from_disk(live: &mut PublishState) {
+    let tracked = match &live.serving {
+        Some(serving) => serving.begin(),
+        None => false,
+    };
     gate("reload:start");
     let source = live.source;
     let config_path = live.config_path.clone();
@@ -1865,17 +1878,34 @@ async fn reload_from_disk(live: &mut PublishState) {
         match reload {
             Ok(loaded) => {
                 let next = store_catalog_from(Some(previous.as_ref()), &loaded, &state_dir);
-                Some((loaded, next))
+                Ok((loaded, next))
             }
             Err(err) => {
                 error!("SIGHUP: config reload failed, keeping previous: {err}");
-                None
+                Err(mjolnir_gateway::serving::RejectionKind::from_load(&err))
             }
         }
     })
     .await;
-    let Ok(Some((new_loaded, next_catalog))) = built else {
-        return;
+    let (new_loaded, next_catalog) = match built {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(kind)) => {
+            if tracked {
+                if let Some(serving) = &live.serving {
+                    serving.finish_refused(kind);
+                }
+            }
+            return;
+        }
+        Err(err) => {
+            error!("SIGHUP: config reload task failed, keeping previous: {err}");
+            if tracked {
+                if let Some(serving) = &live.serving {
+                    serving.finish_refused(mjolnir_gateway::serving::RejectionKind::Internal);
+                }
+            }
+            return;
+        }
     };
     if new_loaded.listen != live.initial_listen
         || new_loaded.listen_tls != live.initial_listen_tls
@@ -1884,7 +1914,7 @@ async fn reload_from_disk(live: &mut PublishState) {
         warn!("SIGHUP: listener settings changed — ignored (listener change requires restart)");
     }
     gate("reload:built");
-    let new_table = RouteTable::from_config(&new_loaded);
+    let new_table = Arc::new(RouteTable::from_config(&new_loaded));
     let route_count = new_table.route_count();
     let apex_count = new_table.apex_count();
     let digest = new_loaded.digest.clone();
@@ -1893,10 +1923,31 @@ async fn reload_from_disk(live: &mut PublishState) {
         let catalog = Arc::clone(&live.catalog);
         let root = live.state_root.clone();
         let digest = digest.clone();
+        let serving = live.serving.clone();
+        let loaded = new_loaded.clone();
+        let table = Arc::clone(&new_table);
         tokio::task::spawn_blocking(move || {
             mjolnir_gateway::publish::publish(&root, &digest, || {
-                routes.store(Arc::new(new_table));
-                catalog.store(Arc::new(next_catalog));
+                let mut retired_routes = None;
+                let mut retired_catalog = None;
+                let swap_tables = || {
+                    retired_routes = Some(mjolnir_gateway::serving::retire(
+                        &routes,
+                        Arc::clone(&table),
+                    ));
+                    retired_catalog = Some(catalog.swap(Arc::new(next_catalog)));
+                };
+                if tracked {
+                    if let Some(serving) = &serving {
+                        serving.finish_load(Arc::clone(&table), &loaded, swap_tables);
+                    } else {
+                        swap_tables();
+                    }
+                } else {
+                    swap_tables();
+                }
+                drop(retired_routes);
+                drop(retired_catalog);
             })
         })
         .await
@@ -1910,6 +1961,11 @@ async fn reload_from_disk(live: &mut PublishState) {
         }
         Err(err) => {
             error!(error = %err, "reload was not published; the previous table stays live");
+            if tracked {
+                if let Some(serving) = &live.serving {
+                    serving.finish_refused(mjolnir_gateway::serving::RejectionKind::Marker);
+                }
+            }
             return;
         }
     }
@@ -2213,6 +2269,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(Commands::Config { command }) = &cli.command {
         return run_config(command).await;
     }
+    if let Some(Commands::Serving { host, socket }) = &cli.command {
+        return mjolnir_gateway::serving::run_cli(host.as_deref(), socket.as_deref());
+    }
     if let Some(Commands::Cert {
         command:
             CertCommands::Issue {
@@ -2382,7 +2441,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         default_port: loaded.vm_default_port,
     });
 
-    let route_table = Arc::new(ArcSwap::from_pointee(RouteTable::from_config(&loaded)));
+    let initial_table = Arc::new(RouteTable::from_config(&loaded));
+    let route_table = Arc::new(ArcSwap::from(Arc::clone(&initial_table)));
+    let serving = match mjolnir_gateway::serving::start(&loaded, Arc::clone(&initial_table)) {
+        Some(pair) => Some(pair),
+        None => {
+            mjolnir_gateway::serving::log_no_socket("random source");
+            None
+        }
+    };
 
     let ctx = Arc::new(AppCtx {
         ep: Arc::new(endpoint),
@@ -2438,8 +2505,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             iroh_cfg: Arc::clone(&ctx.iroh_cfg),
             digest: loaded.digest.clone(),
             marker_written: true,
+            serving: serving.as_ref().map(|(writer, _)| writer.clone()),
         },
     ));
+    let serving_listener = serving.map(|(_, reader)| mjolnir_gateway::serving::spawn(reader));
 
     loop {
         enum Event {
@@ -2530,6 +2599,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Event::QuicStopped => return Err("QUIC listener exited".into()),
             Event::Shutdown => {
                 info!("Shutting down");
+                if let Some(listener) = &serving_listener {
+                    listener.shutdown().await;
+                }
                 break;
             }
             #[cfg(unix)]

@@ -11,6 +11,7 @@ pub mod issuer;
 pub mod parked;
 pub mod publish;
 pub mod route;
+pub mod serving;
 pub mod sites;
 pub mod sites_serve;
 pub mod store;
