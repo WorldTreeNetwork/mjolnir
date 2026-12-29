@@ -91,6 +91,36 @@ fn challenge_fqdn(domain: &str) -> String {
     format!("_acme-challenge.{}", strip_wildcard(domain))
 }
 
+/// The challenge of `kind` for `name`, or an error when it is missing or has
+/// no token. An empty token must not become a TXT value or an HTTP-01 path:
+/// `webroot.join("")` is the webroot directory itself.
+fn challenge_of<'a>(
+    name: &str,
+    challenges: &'a [instant_acme::Challenge],
+    kind: instant_acme::ChallengeType,
+) -> Result<&'a instant_acme::Challenge, String> {
+    let label = match kind {
+        instant_acme::ChallengeType::Http01 => "http-01",
+        instant_acme::ChallengeType::Dns01 => "dns-01",
+        instant_acme::ChallengeType::TlsAlpn01 => "tls-alpn-01",
+        instant_acme::ChallengeType::Unknown(_) => "unknown",
+    };
+    let challenge = challenges
+        .iter()
+        .find(|c| c.r#type == kind)
+        .ok_or_else(|| format!("no {label} challenge found for {name}"))?;
+    if challenge.token.is_empty() {
+        return Err(format!("{label} challenge for {name} has an empty token"));
+    }
+    Ok(challenge)
+}
+
+fn authz_dns_name(authz: &instant_acme::Authorization) -> &str {
+    match &authz.identifier {
+        instant_acme::Identifier::Dns(name) => name,
+    }
+}
+
 fn system_time_to_unix(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
@@ -370,12 +400,9 @@ pub async fn issue_manual(
         if authz.status == AuthorizationStatus::Valid {
             continue;
         }
-        let challenge = authz
-            .challenges
-            .iter()
-            .find(|c| c.r#type == ChallengeType::Dns01)
-            .ok_or_else(|| AcmeError::Acme("no dns-01 challenge found".into()))?;
         let Identifier::Dns(domain) = &authz.identifier;
+        let challenge = challenge_of(domain, &authz.challenges, ChallengeType::Dns01)
+            .map_err(AcmeError::Acme)?;
         let fqdn = challenge_fqdn(domain);
         let dns_value = order.key_authorization(challenge).dns_value();
         records.push((fqdn, dns_value));
@@ -389,11 +416,9 @@ pub async fn issue_manual(
         if authz.status == AuthorizationStatus::Valid {
             continue;
         }
-        let challenge = authz
-            .challenges
-            .iter()
-            .find(|c| c.r#type == ChallengeType::Dns01)
-            .ok_or_else(|| AcmeError::Acme("no dns-01 challenge found".into()))?;
+        let Identifier::Dns(domain) = &authz.identifier;
+        let challenge = challenge_of(domain, &authz.challenges, ChallengeType::Dns01)
+            .map_err(AcmeError::Acme)?;
         order.set_challenge_ready(&challenge.url).await?;
     }
 
@@ -515,11 +540,9 @@ pub async fn issue_http01(
         if authz.status == AuthorizationStatus::Valid {
             continue;
         }
-        let challenge = authz
-            .challenges
-            .iter()
-            .find(|c| c.r#type == ChallengeType::Http01)
-            .ok_or_else(|| AcmeError::Acme("no http-01 challenge found".into()))?;
+        let name = authz_dns_name(authz);
+        let challenge = challenge_of(name, &authz.challenges, ChallengeType::Http01)
+            .map_err(AcmeError::Acme)?;
         let body = order.key_authorization(challenge).as_str().to_string();
         let path = webroot.join(&challenge.token);
         atomic_write(&path, body.as_bytes())?;
@@ -530,11 +553,9 @@ pub async fn issue_http01(
         if authz.status == AuthorizationStatus::Valid {
             continue;
         }
-        let challenge = authz
-            .challenges
-            .iter()
-            .find(|c| c.r#type == ChallengeType::Http01)
-            .ok_or_else(|| AcmeError::Acme("no http-01 challenge found".into()))?;
+        let name = authz_dns_name(authz);
+        let challenge = challenge_of(name, &authz.challenges, ChallengeType::Http01)
+            .map_err(AcmeError::Acme)?;
         order.set_challenge_ready(&challenge.url).await?;
     }
 
@@ -736,15 +757,15 @@ impl CaSession {
             if authz.status == AuthorizationStatus::Valid {
                 continue;
             }
-            let Some(challenge) = authz
-                .challenges
-                .iter()
-                .find(|c| c.r#type == ChallengeType::Dns01)
-            else {
-                return Err(OrderFail {
-                    message: "authorization is not valid and has no dns-01 challenge".into(),
-                    retry_after: take_retry(&self.retries),
-                });
+            let name = authz_dns_name(authz);
+            let challenge = match challenge_of(name, &authz.challenges, ChallengeType::Dns01) {
+                Ok(challenge) => challenge,
+                Err(message) => {
+                    return Err(OrderFail {
+                        message,
+                        retry_after: take_retry(&self.retries),
+                    });
+                }
             };
             txt = Some(order.key_authorization(challenge).dns_value());
             challenge_url = Some(challenge.url.clone());
@@ -1025,6 +1046,69 @@ mod tests {
     }
 
     // 6. challenge_fqdn_is_prefixed_with_underscore_acme_challenge
+    #[test]
+    fn authorization_with_dns_persist_01_selects_dns01() {
+        let json = r#"{
+            "status": "pending",
+            "identifier": {"type": "dns", "value": "example.com"},
+            "challenges": [
+                {"type": "http-01", "status": "pending", "token": "http-tok", "url": "https://ca.example/http"},
+                {"type": "dns-01", "status": "pending", "token": "dns-tok", "url": "https://ca.example/dns"},
+                {"type": "tls-alpn-01", "status": "pending", "token": "tls-tok", "url": "https://ca.example/tls"},
+                {"type": "dns-persist-01", "status": "pending", "url": "https://ca.example/persist", "issuer-domain-names": ["example.com"]}
+            ]
+        }"#;
+        let authz: instant_acme::Authorization =
+            serde_json::from_str(json).expect("authorization with dns-persist-01 parses");
+        let persist = authz
+            .challenges
+            .iter()
+            .find(|c| matches!(c.r#type, instant_acme::ChallengeType::Unknown(ref t) if t == "dns-persist-01"))
+            .expect("dns-persist-01 is present");
+        assert!(persist.token.is_empty(), "persist challenge has no token");
+        let selected = challenge_of(
+            "example.com",
+            &authz.challenges,
+            instant_acme::ChallengeType::Dns01,
+        )
+        .expect("dns-01 is selected");
+        assert_eq!(selected.token, "dns-tok");
+        assert_eq!(selected.url, "https://ca.example/dns");
+    }
+
+    #[test]
+    fn empty_token_challenge_is_refused() {
+        let json = r#"{
+            "status": "pending",
+            "identifier": {"type": "dns", "value": "example.com"},
+            "challenges": [
+                {"type": "dns-01", "status": "pending", "token": "", "url": "https://ca.example/dns"},
+                {"type": "http-01", "status": "pending", "url": "https://ca.example/http"}
+            ]
+        }"#;
+        let authz: instant_acme::Authorization = serde_json::from_str(json).expect("parses");
+        let dns = challenge_of(
+            "example.com",
+            &authz.challenges,
+            instant_acme::ChallengeType::Dns01,
+        )
+        .expect_err("empty dns-01 token");
+        assert!(
+            dns.contains("example.com") && dns.contains("empty token"),
+            "{dns}"
+        );
+        let http = challenge_of(
+            "example.com",
+            &authz.challenges,
+            instant_acme::ChallengeType::Http01,
+        )
+        .expect_err("missing http-01 token");
+        assert!(
+            http.contains("example.com") && http.contains("empty token"),
+            "{http}"
+        );
+    }
+
     #[test]
     fn challenge_fqdn_is_prefixed_with_underscore_acme_challenge() {
         assert_eq!(

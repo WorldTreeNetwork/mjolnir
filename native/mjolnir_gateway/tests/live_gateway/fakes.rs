@@ -706,6 +706,9 @@ impl World {
                              "url": format!("{base}/chal/{id}")},
                             {"type": "http-01", "status": "pending", "token": "token-http",
                              "url": format!("{base}/chal/{id}")},
+                            {"type": "dns-persist-01", "status": "pending",
+                             "url": format!("{base}/chal/{id}/persist"),
+                             "issuer-domain-names": [value]},
                         ],
                     }),
                 )

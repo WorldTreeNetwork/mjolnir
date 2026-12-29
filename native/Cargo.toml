@@ -35,3 +35,8 @@ exclude = [
     "mjolnir_blob_mesh",
     "mjolnir_blob_erasure",
 ]
+
+# Let's Encrypt staging serves dns-persist-01 without a token. Upstream
+# instant-acme 0.7.2 and 0.8.6 require the field. See vendor/instant-acme/VENDOR.md.
+[patch.crates-io]
+instant-acme = { path = "vendor/instant-acme" }
