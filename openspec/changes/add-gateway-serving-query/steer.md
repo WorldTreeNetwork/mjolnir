@@ -33,3 +33,9 @@ Round 2 (`reviews/2026-12-29-advise-2.md`) settled four of the eight round-1 ite
     - A file saved after the stop step's check, by an operator or any tool outside the controller.
     - A VM kept and not stopped later (`mjolnir-migo`); guest health, connection draining and address reuse.
 12. (orchestrator) **Can-follow items of round 2** go into tasks where they are a test line or a bound (1, 3, 4); 2 and 5 are documented.
+
+## After amend 2 (2026-12-29)
+
+13. (orchestrator) **Reading of point 9, first promise.** "Never weaker" is stated over conditions, not over schedules: every condition the controller of commit 87eec25f requires before it stops a previous VM is still required, on evidence at least as current. On the socket path a deploy that the old controller kept only because its marker arrived late may now complete; that is intended and is not a weakening. On the inference path and under `off` the property holds literally.
+14. (orchestrator) **The stop step may hold the reconciler up to 16 seconds** in the worst case (1 s lock, 2 s check, 1 s gateway, 2 s registry, up to 10 s stop wait). This replaces "about 12 seconds" in point 7.
+15. (orchestrator) **Refusal kinds `listen` and `missing` are dropped** because today's gateway applies a listener change with a warning and reports a missing base file as invalid. The gateway exiting when its publisher ends is bead `mjolnir-zbz1`.
