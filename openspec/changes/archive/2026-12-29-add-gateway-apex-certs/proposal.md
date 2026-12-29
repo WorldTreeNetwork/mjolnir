@@ -1,6 +1,8 @@
 # add-gateway-apex-certs
 
-> **ACTIVE BUILD**
+> **ACTIVE BUILD, FOLDED 2026-12-29** into living spec [`gateway-certs`](../../../specs/gateway-certs/spec.md); archived here.
+>
+> Fold reconciliation. The text below is the original proposal. Live on production since 2026-12-29: gateway `899b72c6`, controller `87eec25f`. One statement did not come true: `[acme].domains` was not removed from production (What, item 3; design rollout step 3). Removing it there yields 22 names, not six, so the pin stays and the question is `mjolnir-xies`. The vendored `native/vendor/instant-acme` landed after the design and is not described in it.
 
 Activated by the campaign grant on `mjolnir-9514` ("get your plan reviewed, then orchestrate completing those changes", Duke, 2026-12-28). The gateway tasks (G) are active now. The controller tasks (C) start when the D8 cutover rule is accepted in `reviews/2026-12-28-advise-5.md`.
 

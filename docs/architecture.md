@@ -553,6 +553,19 @@ A site alias can be a certificate subject. A site-only install writes
 already classify as local or Iroh is refused before HTTP-01. See
 [`docs/decisions/0013-site-alias-certs.md`](decisions/0013-site-alias-certs.md).
 
+The gateway holds one ACME certificate per name, chosen by SNI. It
+serves what it has at startup and issues in the background, so a name
+that cannot be issued does not affect the others. The gateway is the
+only judge of its configuration: the controller reads apexes from
+`mjolnir-gateway config check` and validates generated routes with it
+before publishing them. A deploy that replaces a VM behind a custom
+domain stops the previous VM only after the gateway reports, through
+`applied-config`, that it applied the new route. Otherwise both VMs keep
+running and the deploy names the previous one. See
+[`docs/decisions/0024-gateway-apex-certs.md`](decisions/0024-gateway-apex-certs.md);
+living spec [`gateway-certs`](../openspec/specs/gateway-certs/spec.md)
+(`add-gateway-apex-certs` folded 2026-12-29).
+
 ---
 
 ## Technical Choices and Their Benefits
