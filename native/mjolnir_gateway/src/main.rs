@@ -1993,10 +1993,6 @@ async fn run_config(command: &ConfigCommands) -> Result<(), Box<dyn std::error::
             };
             match config::load_with(&path, config::LoadMode::Check, replacement.as_ref()) {
                 Ok(loaded) => {
-                    if let Err(e) = config::require_listener(&loaded) {
-                        eprintln!("{e}");
-                        std::process::exit(1);
-                    }
                     let body = serde_json::to_string(&config::check_file(&loaded))?;
                     println!("{body}");
                     Ok(())
@@ -2229,6 +2225,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(e) = mjolnir_gateway::publish::clear_applied(&state_root) {
         error!("could not clear applied-config: {e}; continuing");
     }
+    gate("startup:cleared");
 
     // ── Load config ───────────────────────────────────────────────────────────
     let config_path = config::resolve_config_path();
@@ -2258,11 +2255,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             subdomain = %route.subdomain,
             backend = %route.backend
         );
-    }
-
-    if let Err(e) = config::require_listener(&loaded) {
-        error!("{e}");
-        std::process::exit(1);
     }
 
     if loaded.tls_expiry_fail_secs == 0 {

@@ -41,9 +41,14 @@ fn pinned(names: &[&str]) -> String {
     format!("domains = [{}]", list.join(", "))
 }
 
-/// Let several issuance passes run.
+/// A pass interval no test outlives, as in production, where the next pass is
+/// twelve hours away. With it only the pass a start or a reload begins can
+/// make progress: nothing a pass leaves undone is picked up by the next.
+const ONE_PASS: u64 = 600_000;
+
+/// Let several issuance passes run. With [`ONE_PASS`], let the one finish.
 fn settle(env: &Env) {
-    std::thread::sleep(Duration::from_millis(env.timing.pass * 5 + 300));
+    std::thread::sleep(Duration::from_millis(env.timing.pass.min(400) * 5 + 300));
 }
 
 /// Wait until the CA has issued `count` leaves for `name`; return the last.
@@ -128,7 +133,8 @@ fn t01_issued_certificate_is_served_by_fingerprint_without_and_after_a_restart()
 
 #[test]
 fn t02_first_name_fails_and_the_second_is_served() {
-    let env = Env::new();
+    let mut env = Env::new();
+    env.timing.pass = ONE_PASS;
     env.world.allow_orders("bad.example.com", 1);
     env.world.allow_orders("good.example.com", 1);
     env.world.set_order_error("bad.example.com", 400, None);
@@ -159,6 +165,7 @@ fn t02_first_name_hangs_and_the_second_is_served_within_the_budget() {
     // far longer than the budget.
     env.timing.budget = 4_000;
     env.timing.http = 120_000;
+    env.timing.pass = ONE_PASS;
     env.world.allow_orders("slow.example.com", 1);
     env.world.allow_orders("fast.example.com", 1);
     env.world.hang(Stage::NewOrder, "slow.example.com");
@@ -210,7 +217,8 @@ fn t02_first_name_hangs_and_the_second_is_served_within_the_budget() {
 
 #[test]
 fn t03_upgrade_moves_six_pinned_names_off_the_combined_certificate() {
-    let env = Env::new();
+    let mut env = Env::new();
+    env.timing.pass = ONE_PASS;
     // (pinned name, a hostname that name covers)
     let pins: [(&str, &str); 6] = [
         ("example.com", "example.com"),
@@ -891,13 +899,30 @@ fn t05_marker_write_that_fails_after_the_swap_leaves_no_marker_and_is_retried() 
 #[test]
 fn t05_a_marker_left_by_an_earlier_process_does_not_survive_startup() {
     let env = Env::new().with_gate();
-    env.write_config(&domain("example.com", "none", Some(false)));
-    let stale = format!("{}\n", "ab".repeat(32));
-    std::fs::write(env.state().join("applied-config"), &stale).unwrap();
-    // Hold the first reload so the boot marker can be read undisturbed.
-    let gw = env.start();
-    assert!(eventually(WAIT, || gw.marker() == Some(gw.disk_marker())));
-    assert_ne!(gw.marker().unwrap(), stale);
+    let path = env.write_config(&domain("example.com", "none", Some(false)));
+    // The earlier process served this very configuration, so its marker is
+    // the digest a controller is waiting for. It must not be there while the
+    // new process has no table yet.
+    let earlier = format!("{}\n", check_digest(&path));
+    std::fs::write(env.state().join("applied-config"), &earlier).unwrap();
+    let gate = env.gate();
+    gate.hold("startup:cleared");
+    let state = env.state();
+    let (gw, while_starting) = std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            gate.wait_at("startup:cleared");
+            let seen = read_marker(&state);
+            gate.pass("startup:cleared");
+            seen
+        });
+        let gw = env.start();
+        (gw, watcher.join().expect("watcher"))
+    });
+    assert_eq!(
+        while_starting, None,
+        "the earlier marker was there before this process served anything"
+    );
+    assert!(eventually(WAIT, || gw.marker() == Some(earlier.clone())));
     assert_eq!(gw.marker_mode(), Some(0o644));
     env.finish();
 }

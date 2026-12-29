@@ -54,7 +54,9 @@ fn digest_line(digest: &str) -> io::Result<String> {
 }
 
 fn marker_is(state_dir: &Path, line: &str) -> bool {
-    fs::read_to_string(applied_path(state_dir)).is_ok_and(|text| text == line)
+    // A pipe at this path must not block the publisher.
+    crate::files::read_regular(&applied_path(state_dir), 128)
+        .is_ok_and(|bytes| bytes == line.as_bytes())
 }
 
 /// Write the marker beside its final place, synced and mode 0644.

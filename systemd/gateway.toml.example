@@ -35,10 +35,17 @@ tls_session_cache    = 4096     # session resumption tickets kept in memory
 # Only Cloudflare DNS-01 is supported in this iteration (spec Decision 2).
 # When [acme].enabled = true, the gateway obtains + renews its own certs.
 # When disabled, use the [tls] static-cert path below.
-# Each pinned name is one order. The legacy fullchain.pem, privkey.pem and
-# metadata.json files are read-only; the daemon never writes them. Roll back
-# only while those files are still the certificate you intend to serve.
+# Each pinned name is one order and one certificate. The legacy fullchain.pem,
+# privkey.pem and metadata.json files are read-only; the daemon never writes
+# them. Roll back only while those files are still the certificate you intend
+# to serve.
 # One publisher owns the route table, the certificate catalog and applied-config.
+# applied-config holds the digest of the table being served. It is removed
+# before a different table goes live and written after it.
+# If the ACME account cannot be opened, no name is ordered until one shared
+# time: an hour, or the CA's Retry-After if that is longer; five minutes when
+# the CA was not reached. A reload does not shorten the wait. Changing
+# `directory`, `email` or the token lets the next reload try at once.
 [acme]
 enabled            = true
 email              = "duke@worldtree.io"
@@ -47,9 +54,9 @@ renew_before_secs  = 2592000                                  # 30 days
 # One-line token; whitespace stripped. Never commit the actual token to git.
 # Falls back to CLOUDFLARE_API_TOKEN env var if this is unset.
 cloudflare_api_token_file = "/etc/mjolnir/cloudflare-token"
-# Optional: explicit SAN override. Usually leave unset — the SAN list is
-# auto-derived per [[domain]] (see spec Decision 7). Only set if you need
-# a cert shape the auto-derivation can't express.
+# Optional: explicit name list. Usually leave unset — the names are derived
+# from each [[domain]] and the base file's routes. When set it replaces them.
+# Each name is its own certificate.
 # domains = ["*.vm.worldtree.network", "vm.worldtree.network", "git.worldtree.network"]
 
 # ── Static TLS cert (only when [acme].enabled = false) ────────────────────────
@@ -162,6 +169,9 @@ backend   = "127.0.0.1:3000"
 #
 # It prints the _acme-challenge TXT records to create, waits for you to press
 # Enter once DNS is live, then writes fullchain.pem + privkey.pem to --out.
+# --out may be a directory that already holds those files. It may not be the
+# gateway's own certificate store (<state directory>/acme), also not through
+# a symlink.
 #
 # [[cert]]
 # host = "zine.identikey.io"

@@ -576,7 +576,7 @@ impl Gw {
 
     /// Raw contents of `applied-config`, if the file is there.
     pub fn marker(&self) -> Option<String> {
-        std::fs::read_to_string(self.state.join("applied-config")).ok()
+        read_marker(&self.state)
     }
 
     pub fn marker_mode(&self) -> Option<u32> {
@@ -599,12 +599,42 @@ impl Drop for Gw {
 }
 
 /// Run `config check --json` and return the parsed object.
+/// Raw contents of `applied-config` in `state`. Something that is not a
+/// regular file there counts as no marker, and opening a pipe would block.
+pub fn read_marker(state: &Path) -> Option<String> {
+    let path = state.join("applied-config");
+    if !std::fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+/// Run `command` to its end. A command that does not end in 90 seconds is
+/// killed and fails the test.
+fn bounded(mut command: Command, what: &str) -> std::process::Output {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the gateway");
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while child.try_wait().expect("wait").is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("`mjolnir-gateway {what}` did not finish");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output().expect("collect output")
+}
+
 pub fn config_check(config: &Path) -> Result<serde_json::Value, String> {
-    let out = Command::new(BIN)
+    let mut command = Command::new(BIN);
+    command
         .args(["config", "check", "--json", "--config"])
-        .arg(config)
-        .output()
-        .expect("run config check");
+        .arg(config);
+    let out = bounded(command, "config check");
     if !out.status.success() {
         assert!(out.stdout.is_empty(), "a failed check printed to stdout");
         return Err(String::from_utf8_lossy(&out.stderr).to_string());
@@ -827,23 +857,9 @@ impl Env {
 
     /// Run the binary to completion with these arguments.
     pub fn run(&self, args: &[&str]) -> std::process::Output {
-        let mut child = self
-            .command()
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn the gateway");
-        let deadline = Instant::now() + Duration::from_secs(90);
-        while child.try_wait().expect("wait").is_none() {
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                panic!("`mjolnir-gateway {}` did not finish", args.join(" "));
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        child.wait_with_output().expect("collect output")
+        let mut command = self.command();
+        command.args(args);
+        bounded(command, &args.join(" "))
     }
 
     /// End the test: the fakes must have seen nothing they were not told to

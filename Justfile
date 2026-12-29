@@ -51,6 +51,12 @@ format-rust-check:
 test:
     mix test
 
+# Gateway: unit tests and the live tests of the built binary against a local
+# stand-in CA and Cloudflare. No network, no root. Do not add --release: the
+# test seams do not compile into a release build.
+test-gateway:
+    cd native && cargo test -p mjolnir-gateway
+
 # ═══════════════════════════════════════════════════════════════════════
 # Chaos tests — run against MJOLNIR_HOST live server
 # ═══════════════════════════════════════════════════════════════════════

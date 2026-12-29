@@ -637,7 +637,7 @@ fn one_token_path(path: &Path) -> Result<PathBuf, ConfigError> {
 }
 
 /// A gateway that would refuse to bind is not a successful check, classify or reload.
-pub fn require_listener(cfg: &LoadedConfig) -> Result<(), ConfigError> {
+fn require_listener(cfg: &LoadedConfig) -> Result<(), ConfigError> {
     if cfg.listen.is_none() && cfg.listen_tls.is_none() && cfg.quic.is_none() {
         return Err(ConfigError::Invalid("no listeners configured".into()));
     }

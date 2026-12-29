@@ -86,7 +86,8 @@ fn ca_events(env: &Env) -> Vec<Ev> {
 
 #[test]
 fn t07_new_wildcard_that_cannot_issue_does_not_stop_the_exact_renewal() {
-    let env = Env::new();
+    let mut env = Env::new();
+    env.timing.pass = ONE_PASS;
     let apex = seed_bundle(&env.state(), "example.com", days(-1), days(80));
     let old = seed_bundle(&env.state(), "shop.example.com", days(-85), days(5));
     let shop = backend("shop");
@@ -260,6 +261,9 @@ fn t07_unusable_exact_certificate_falls_back_to_the_stored_wildcard() {
     let env = Env::new();
     env.world.allow_accounts(0);
     let wild = seed_bundle(&env.state(), "*.example.com", days(-1), days(80));
+    // The certificate a name with no match is given. It is not the wildcard,
+    // so a name served by the wildcard was found by its own lookup.
+    let apex = seed_bundle(&env.state(), "example.com", days(-1), days(80));
     let expired = self_signed(&["a.example.com"], days(-30), days(-1));
     let closing = self_signed(&["b.example.com"], days(-30), hours(1));
     let future = self_signed(&["c.example.com"], days(1), days(30));
@@ -302,6 +306,11 @@ fn t07_unusable_exact_certificate_falls_back_to_the_stored_wildcard() {
     }
     // A usable exact certificate still comes first.
     assert_eq!(tls_fp(gw.tls, "f.example.com"), Ok(fingerprint(&good.der)));
+    assert_eq!(tls_fp(gw.tls, "example.com"), Ok(fingerprint(&apex.der)));
+    assert_eq!(
+        tls_leaf(gw.tls, None).map(|der| fingerprint(&der)),
+        Ok(fingerprint(&apex.der))
+    );
     reload(&gw);
     assert_eq!(tls_fp(gw.tls, "a.example.com"), Ok(fingerprint(&wild.der)));
     assert_eq!(tls_fp(gw.tls, "f.example.com"), Ok(fingerprint(&good.der)));
@@ -547,6 +556,97 @@ fn t10_unreadable_store_on_reload_keeps_every_live_certificate() {
     std::fs::set_permissions(acme.join("names"), std::fs::Permissions::from_mode(0o700)).unwrap();
     settle(&env);
     assert_eq!(env.world.events(), Vec::<Ev>::new());
+    env.finish();
+}
+
+#[test]
+fn t10_a_store_that_cannot_be_listed_orders_nothing_for_a_new_name() {
+    let env = Env::new();
+    env.world.allow_accounts(0);
+    let a = seed_bundle(&env.state(), "a.example.com", days(-1), days(80));
+    let body = |names: &[&str]| {
+        format!(
+            "{}{}",
+            domain("example.com", "none", Some(false)),
+            env.acme(&pinned(names))
+        )
+    };
+    env.write_config(&body(&["a.example.com"]));
+    let gw = env.start();
+    assert_eq!(tls_fp(gw.tls, "a.example.com"), Ok(fingerprint(&a.der)));
+
+    // Search without read permission: every known path below still opens,
+    // and the directory cannot be listed. Root is not refused.
+    let names = env.state().join("acme").join("names");
+    std::fs::set_permissions(&names, std::fs::Permissions::from_mode(0o300)).unwrap();
+    if std::fs::read_dir(&names).is_ok() {
+        eprintln!("running as root: the unlistable store case was not exercised");
+        std::fs::set_permissions(&names, std::fs::Permissions::from_mode(0o700)).unwrap();
+        env.finish();
+        return;
+    }
+    assert!(bundle_path(&env.state(), "a.example.com").exists());
+    env.write_config(&body(&["a.example.com", "new.example.com"]));
+    reload(&gw);
+    gw.wait_log("stored certificates were not read");
+    assert_eq!(tls_fp(gw.tls, "a.example.com"), Ok(fingerprint(&a.der)));
+    settle(&env);
+    assert_eq!(
+        env.world.events(),
+        Vec::<Ev>::new(),
+        "a name was looked up or ordered against a store that could not be listed"
+    );
+    assert!(!name_dir(&env.state(), "new.example.com").exists());
+
+    // Listable again: the next pass orders the new name.
+    env.world.allow_accounts(1);
+    env.world.allow_orders("new.example.com", 1);
+    std::fs::set_permissions(&names, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let leaf = issued(&env, "new.example.com", 1);
+    served(&gw, "new.example.com", &leaf);
+    assert_eq!(tls_fp(gw.tls, "a.example.com"), Ok(fingerprint(&a.der)));
+    env.finish();
+}
+
+#[test]
+fn t10_a_certificate_that_arrives_after_acme_was_turned_off_is_not_served() {
+    let env = Env::new();
+    env.world.allow_orders("a.example.com", 1);
+    env.world.hold(Stage::Finalize, "a.example.com");
+    let on = format!(
+        "{}{}",
+        domain("example.com", "none", Some(false)),
+        env.acme(&pinned(&["a.example.com"]))
+    );
+    env.write_config(&on);
+    let gw = env.start();
+    env.world.wait_held(Stage::Finalize, "a.example.com");
+
+    // ACME is turned off while the order is in flight. The static
+    // certificate is now the only one.
+    env.write_config(&domain("example.com", "none", Some(false)));
+    reload(&gw);
+    let fixed = fingerprint(&env.static_cert.der);
+    assert_eq!(tls_fp(gw.tls, "a.example.com"), Ok(fixed.clone()));
+
+    env.world.release(Stage::Finalize, "a.example.com");
+    let leaf = issued(&env, "a.example.com", 1);
+    gw.wait_log("stored certificate is now served");
+    assert_eq!(
+        tls_fp(gw.tls, "a.example.com"),
+        Ok(fixed.clone()),
+        "a stored certificate was served with ACME off"
+    );
+    reload(&gw);
+    assert_eq!(tls_fp(gw.tls, "a.example.com"), Ok(fixed));
+
+    // Turned on again, the certificate that was stored is served, and it is
+    // not ordered a second time.
+    env.write_config(&on);
+    reload(&gw);
+    served(&gw, "a.example.com", &leaf);
+    settle(&env);
+    assert_eq!(env.world.orders_for("a.example.com"), 1);
     env.finish();
 }
 
@@ -1173,14 +1273,24 @@ fn t13_a_not_yet_valid_stored_certificate_is_replaced() {
     env.finish();
 }
 
-/// `account.json` holds `contents`. The gateway neither uses it at the
-/// configured CA nor registers a new account over it.
-fn account_file_is_left_alone(contents: &[u8], logged: &str) {
+/// `prepare` leaves the ACME directory in a state in which the account cannot
+/// be opened, or returns false when it cannot (root is refused nothing). The
+/// gateway then registers nothing, logs `logged` once however many reloads
+/// follow, and `after` checks the directory.
+fn no_account_is_registered(
+    prepare: impl FnOnce(&Path) -> bool,
+    logged: &str,
+    after: impl FnOnce(&Path),
+) {
     let env = Env::new();
     env.world.allow_accounts(0);
-    let file = env.state().join("acme").join("account.json");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, contents).unwrap();
+    let acme = env.state().join("acme");
+    std::fs::create_dir_all(&acme).unwrap();
+    if !prepare(&acme) {
+        eprintln!("running as root: this account case was not exercised");
+        env.finish();
+        return;
+    }
     env.write_config(&format!(
         "{}{}",
         domain("example.com", "none", Some(false)),
@@ -1194,15 +1304,28 @@ fn account_file_is_left_alone(contents: &[u8], logged: &str) {
     }
     settle(&env);
     assert_eq!(ca_events(&env), Vec::<Ev>::new());
-    assert_eq!(std::fs::read(&file).unwrap(), contents);
     assert_eq!(
         gw.log().matches(logged).count(),
         1,
         "the account was tried again on a reload\n{}",
         gw.log()
     );
+    after(&acme);
     assert!(attempt(&env, "a.example.com").is_none());
     env.finish();
+}
+
+/// `account.json` holds `contents`. The gateway neither uses it at the
+/// configured CA nor registers a new account over it.
+fn account_file_is_left_alone(contents: &[u8], logged: &str) {
+    no_account_is_registered(
+        |acme| {
+            std::fs::write(acme.join("account.json"), contents).unwrap();
+            true
+        },
+        logged,
+        |acme| assert_eq!(std::fs::read(acme.join("account.json")).unwrap(), contents),
+    );
 }
 
 #[test]
@@ -1219,6 +1342,40 @@ fn t13_an_account_saved_for_another_ca_is_not_used_and_not_replaced() {
 #[test]
 fn t13_an_unreadable_account_file_is_not_replaced() {
     account_file_is_left_alone(b"{ this is not json", "account setup failed");
+}
+
+#[test]
+fn t13_an_account_path_that_is_not_a_file_is_not_replaced() {
+    // Reading it fails for a reason other than "no such file".
+    no_account_is_registered(
+        |acme| {
+            std::fs::create_dir(acme.join("account.json")).unwrap();
+            true
+        },
+        "account setup failed",
+        |acme| assert!(acme.join("account.json").is_dir()),
+    );
+}
+
+#[test]
+fn t13_an_account_directory_that_cannot_be_written_registers_nothing() {
+    // The CA would accept the registration and the key could not be saved, so
+    // the next attempt would register another.
+    no_account_is_registered(
+        |acme| {
+            std::fs::set_permissions(acme, std::fs::Permissions::from_mode(0o555)).unwrap();
+            if std::fs::write(acme.join("probe"), b"").is_ok() {
+                std::fs::remove_file(acme.join("probe")).unwrap();
+                return false;
+            }
+            true
+        },
+        "account setup failed",
+        |acme| {
+            std::fs::set_permissions(acme, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(!acme.join("account.json").exists());
+        },
+    );
 }
 
 #[test]
@@ -1364,9 +1521,16 @@ fn t13_hanging_txt_deletes_do_not_hold_back_issuance() {
         waited < Duration::from_millis(3_500),
         "the first order waited {waited:?} behind deletes that never answer"
     );
-    // The certificate is served although its own TXT delete hangs too.
+    // The certificate is served although its own TXT delete hangs too, and
+    // without waiting for that delete to run out of time.
     let leaf = issued(&env, "a.example.com", 1);
+    let fetched = std::time::Instant::now();
     served(&gw, "a.example.com", &leaf);
+    assert!(
+        fetched.elapsed() < Duration::from_secs(2),
+        "the certificate waited {:?} behind its own TXT delete",
+        fetched.elapsed()
+    );
 
     env.world.set_hang_deletes(false);
     assert!(
@@ -1484,6 +1648,17 @@ fn t13_retry_after_from_the_ca_is_recorded_and_survives_a_restart() {
     let mut gw = env.start();
     env.world
         .wait_count("three orders", 3, |ev| matches!(ev, Ev::NewOrder(_)));
+    // The record is final once the refusal is logged: a Retry-After is
+    // written after the order's answer, not with the first record.
+    for name in names {
+        assert!(
+            eventually(WAIT, || gw.log().lines().any(
+                |line| line.contains(name) && line.contains("state=\"failed\"")
+            )),
+            "{name}: the refusal was not logged\n{}",
+            gw.log()
+        );
+    }
     let now = now_unix();
     for (name, wait) in [
         ("long.example.com", 7200),
@@ -1513,6 +1688,8 @@ fn t13_retry_after_from_the_ca_is_recorded_and_survives_a_restart() {
 fn t13_a_refused_order_removes_its_txt_record_and_waits() {
     let mut env = Env::new();
     env.timing.budget = 3_000;
+    // The attempt deletes its own record. No later pass does it for it.
+    env.timing.pass = ONE_PASS;
     let names = [
         "invalid.example.com",
         "wrong.example.com",
