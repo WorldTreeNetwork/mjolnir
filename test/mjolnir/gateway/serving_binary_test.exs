@@ -302,6 +302,7 @@ defmodule Mjolnir.Gateway.ServingBinaryTest do
 
     out = Path.join(Path.dirname(sock), "cli.out")
     err = Path.join(Path.dirname(sock), "cli.err")
+
     {_, 0} =
       System.cmd("sh", [
         "-c",
@@ -310,7 +311,10 @@ defmodule Mjolnir.Gateway.ServingBinaryTest do
 
     line = File.read!(out)
     assert String.ends_with?(line, "\n")
-    pid = err |> File.read!() |> String.split("\n", trim: true) |> List.last() |> String.to_integer()
+
+    pid =
+      err |> File.read!() |> String.split("\n", trim: true) |> List.last() |> String.to_integer()
+
     {line, pid}
   end
 

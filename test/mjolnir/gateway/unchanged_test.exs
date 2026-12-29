@@ -81,7 +81,10 @@ defmodule Mjolnir.Gateway.UnchangedTest do
     refute unchanged?(publish(path, events, frame))
   end
 
-  test "condition 4: a generated file that is not R is not unchanged", %{path: path, events: events} do
+  test "condition 4: a generated file that is not R is not unchanged", %{
+    path: path,
+    events: events
+  } do
     File.write!(path, String.replace(render_r(), "10.0.0.2:3000", "10.0.0.9:3000"))
 
     refute unchanged?(publish(path, events, answer()))

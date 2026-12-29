@@ -99,13 +99,24 @@ defmodule Mjolnir.Gateway.VetoTest do
   end
 
   test "busy, refused, another instance, a lower generation and another digest keep the VM" do
-    assert stops_of(frame(answer(reload: %{"started" => 5, "finished" => 4, "rejected" => nil}, generation: 4))) ==
+    assert stops_of(
+             frame(
+               answer(
+                 reload: %{"started" => 5, "finished" => 4, "rejected" => nil},
+                 generation: 4
+               )
+             )
+           ) ==
              []
 
     assert stops_of(
              frame(
                answer(
-                 reload: %{"started" => 5, "finished" => 5, "rejected" => %{"attempt" => 5, "kind" => "parse"}},
+                 reload: %{
+                   "started" => 5,
+                   "finished" => 5,
+                   "rejected" => %{"attempt" => 5, "kind" => "parse"}
+                 },
                  generation: 4
                )
              )
@@ -113,14 +124,28 @@ defmodule Mjolnir.Gateway.VetoTest do
 
     assert stops_of(frame(answer() |> Map.put("instance", String.duplicate("ef", 16)))) == []
     assert stops_of(frame(answer(generation: 1))) == []
-    assert stops_of(frame(put_in(answer(), ["applied", "digest"], String.duplicate("ef", 32)))) == []
+
+    assert stops_of(frame(put_in(answer(), ["applied", "digest"], String.duplicate("ef", 32)))) ==
+             []
   end
 
   test "no entry, a refusal, a foreign peer and a broken answer keep the VM" do
     assert stops_of(fn :lstat -> :absent end) == []
-    assert stops_of(fn :lstat -> :socket; {:request, _} -> {:error, :econnrefused} end) == []
-    assert stops_of(fn :lstat -> :socket; {:request, _} -> {:ok, "{\n", 9} end) == []
-    assert stops_of(fn :lstat -> :socket; {:request, _} -> {:ok, "{]\n", @peer} end) == []
+
+    assert stops_of(fn
+             :lstat -> :socket
+             {:request, _} -> {:error, :econnrefused}
+           end) == []
+
+    assert stops_of(fn
+             :lstat -> :socket
+             {:request, _} -> {:ok, "{\n", 9}
+           end) == []
+
+    assert stops_of(fn
+             :lstat -> :socket
+             {:request, _} -> {:ok, "{]\n", @peer}
+           end) == []
   end
 
   test "under off the veto is not asked and the deployed decision stops the VM" do
@@ -135,7 +160,11 @@ defmodule Mjolnir.Gateway.VetoTest do
 
   test "an unchanged confirmation asks the veto the same way" do
     assert stops_of(favorable(), {:unchanged, @instance, 2, @digest}) == ["vm-a"]
-    assert stops_of(rival("other.worldtree.network", "10.0.0.1", 80), {:unchanged, @instance, 2, @digest}) ==
+
+    assert stops_of(
+             rival("other.worldtree.network", "10.0.0.1", 80),
+             {:unchanged, @instance, 2, @digest}
+           ) ==
              []
   end
 
@@ -169,7 +198,9 @@ defmodule Mjolnir.Gateway.VetoTest do
 
   defp sleepy do
     fn
-      :lstat -> :socket
+      :lstat ->
+        :socket
+
       {:request, _} ->
         Process.sleep(2_000)
         {:ok, Jason.encode!(answer()) <> "\n", @peer}
@@ -331,7 +362,8 @@ defmodule Mjolnir.Gateway.VetoTest do
     %{
       "v" => 1,
       "instance" => Keyword.get(opts, :instance, @instance),
-      "reload" => Keyword.get(opts, :reload, %{"started" => 2, "finished" => 2, "rejected" => nil}),
+      "reload" =>
+        Keyword.get(opts, :reload, %{"started" => 2, "finished" => 2, "rejected" => nil}),
       "applied" => %{
         "generation" => Keyword.get(opts, :generation, 2),
         "digest" => Keyword.get(opts, :digest, @digest),

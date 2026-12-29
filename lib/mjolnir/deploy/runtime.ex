@@ -635,9 +635,7 @@ defmodule Mjolnir.Deploy.Runtime do
       true
     else
       try do
-        ask = Map.get(ops, :serving_ask, &Mjolnir.Gateway.Serving.ask/2)
-
-        case ask.(
+        case Mjolnir.Gateway.Serving.ask(
                [served_alone: {domain, new_ip, port}, points_to: prev_ip],
                serving_ask_opts(ops, %{instance: instance, generation: generation, digest: digest})
              ) do
@@ -672,7 +670,11 @@ defmodule Mjolnir.Deploy.Runtime do
     end
   end
 
-  defp serving_veto?(_ops, _evidence, _domain, _new_ip, _prev_ip, _port), do: true
+  # A term that is there and cannot be read is not a result without a term.
+  defp serving_veto?(_ops, _evidence, _domain, _new_ip, _prev_ip, _port) do
+    Logger.warning("Deploy.Runtime: veto kept the previous VM (internal)")
+    false
+  end
 
   defp gateway_query_opts(ops) do
     case Map.fetch(ops, :gateway_serving_query) do

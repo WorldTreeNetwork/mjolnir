@@ -189,12 +189,10 @@ case System.get_env("MJOLNIR_GATEWAY_ROUTES_ENABLED") do
   _ -> :ok
 end
 
-case System.get_env("MJOLNIR_GATEWAY_SERVING_QUERY") do
-  "auto" -> config :mjolnir, gateway_serving_query: :auto
-  "off" -> config :mjolnir, gateway_serving_query: :off
-  "required" -> config :mjolnir, gateway_serving_query: :required
-  nil -> :ok
-  _ -> config :mjolnir, gateway_serving_query: :required
+# auto, off or required. Any other text is kept as it is: Serving.query_mode/1
+# reads it as required, and the route reconciler warns about it when it starts.
+if mode = System.get_env("MJOLNIR_GATEWAY_SERVING_QUERY") do
+  config :mjolnir, gateway_serving_query: mode
 end
 
 if socket = System.get_env("MJOLNIR_GATEWAY_SERVING_SOCKET") do

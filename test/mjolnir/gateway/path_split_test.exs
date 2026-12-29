@@ -141,24 +141,34 @@ defmodule Mjolnir.Gateway.PathSplitTest do
              retry_ms: 40,
              settle_delays_ms: [],
              render_opts: [
-           path: path,
-           running_vm_ids: [],
-           registry_entries:
-             if(leave_out, do: [%{app_name: "old", custom_domain: "old.worldtree.network", port: 9, service_vm_id: "gone"}], else: []),
-           check: fn _ ->
-             :counters.add(checks, 1, 1)
-             {:ok, check_body()}
-           end,
-           reload: fn ->
-             :counters.add(loads, 1, 1)
-             :ok
-           end,
-           read_applied: fn -> flunk("marker") end,
-           serving: advancing(),
-           unit_pids: fn -> {:ok, [@peer]} end,
-           budget: 300,
-           confirm_timeout: 40
-         ]
+               path: path,
+               running_vm_ids: [],
+               registry_entries:
+                 if(leave_out,
+                   do: [
+                     %{
+                       app_name: "old",
+                       custom_domain: "old.worldtree.network",
+                       port: 9,
+                       service_vm_id: "gone"
+                     }
+                   ],
+                   else: []
+                 ),
+               check: fn _ ->
+                 :counters.add(checks, 1, 1)
+                 {:ok, check_body()}
+               end,
+               reload: fn ->
+                 :counters.add(loads, 1, 1)
+                 :ok
+               end,
+               read_applied: fn -> flunk("marker") end,
+               serving: advancing(),
+               unit_pids: fn -> {:ok, [@peer]} end,
+               budget: 300,
+               confirm_timeout: 40
+             ]
            ]
          ]}
     })
@@ -203,14 +213,19 @@ defmodule Mjolnir.Gateway.PathSplitTest do
           check_body()
 
         :rival ->
-          put_in(check_body(), ["hosts"], check_body()["hosts"] ++ [
-            %{
-              "fqdn" => "other.worldtree.network",
-              "kind" => "route",
-              "backend" => "10.0.0.1:9",
-              "source" => "gateway.d/hand.toml"
-            }
-          ])
+          put_in(
+            check_body(),
+            ["hosts"],
+            check_body()["hosts"] ++
+              [
+                %{
+                  "fqdn" => "other.worldtree.network",
+                  "kind" => "route",
+                  "backend" => "10.0.0.1:9",
+                  "source" => "gateway.d/hand.toml"
+                }
+              ]
+          )
       end
 
     published =

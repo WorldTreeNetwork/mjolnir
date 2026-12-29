@@ -101,6 +101,7 @@ defmodule Mjolnir.Gateway.RouteReconciler do
   def init(opts) do
     Process.flag(:trap_exit, true)
     Mjolnir.EventBus.subscribe(:all)
+    Mjolnir.Gateway.Serving.log_mode(Keyword.get(opts, :render_opts, []))
 
     state = %{
       debounce: Keyword.get(opts, :debounce_ms, @debounce_ms),
@@ -274,8 +275,9 @@ defmodule Mjolnir.Gateway.RouteReconciler do
   defp public_result({:ok, _routes, {:confirmed, body, []}}) when is_map(body),
     do: {:ok, :confirmed, body}
 
-  defp public_result({:ok, _routes, {:confirmed, body, omitted}}) when is_map(body) and is_list(omitted),
-    do: {:ok, :confirmed, body, omitted}
+  defp public_result({:ok, _routes, {:confirmed, body, omitted}})
+       when is_map(body) and is_list(omitted),
+       do: {:ok, :confirmed, body, omitted}
 
   defp public_result({:ok, _routes, {:confirmed, body}}) when is_map(body),
     do: {:ok, :confirmed, body}
@@ -314,7 +316,8 @@ defmodule Mjolnir.Gateway.RouteReconciler do
             Logger.debug("Gateway.RouteReconciler: rendered #{length(routes)} route(s)")
             ok
 
-          {:ok, routes, {:confirmed, body, omitted}} = ok when is_map(body) and is_list(omitted) ->
+          {:ok, routes, {:confirmed, body, omitted}} = ok
+          when is_map(body) and is_list(omitted) ->
             Logger.debug("Gateway.RouteReconciler: rendered #{length(routes)} route(s)")
             ok
 
