@@ -52,11 +52,11 @@ defmodule Mjolnir.Gateway.Publisher do
          {:ok, checked} <- gateway(opts, %{}),
          {:ok, apexes} <- suffixes(checked),
          routes <- build(opts, running, apexes, checked, entries),
-         omitted = omitted_names(entries, routes),
          toml <- Routes.render_toml(routes, id),
          :ok <- write_candidate(path, id, toml),
          candidate = candidate_path(path, id),
-         {:ok, replaced} <- gateway(opts, %{replace: {Path.basename(path), candidate}}),
+         {:ok, routes, replaced} <- settle(path, id, routes, opts),
+         omitted = omitted_names(entries, routes),
          :ok <- intended(routes, replaced),
          :ok <- time_left(opts),
          :ok <- File.rename(candidate, path),
@@ -106,21 +106,67 @@ defmodule Mjolnir.Gateway.Publisher do
     Routes.build_routes(entries, extra, running, apexes, ip, reserved: reserved)
   end
 
+  # A conflict seen on the candidate check is left out of this publication.
+  # One more check covers a declaration that appears in that window. The
+  # other routes still activate.
+  defp settle(path, id, routes, opts) do
+    candidate = candidate_path(path, id)
+
+    with {:ok, checked} <- gateway(opts, %{replace: {Path.basename(path), candidate}}) do
+      separate(path, id, routes, checked, opts, 0)
+    end
+  end
+
+  defp separate(path, id, routes, checked, opts, pass) do
+    {keep, dropped} = Enum.split_with(routes, &route_clear?(checked, &1))
+
+    Enum.each(dropped, fn route ->
+      fqdn = Routes.route_fqdn(route)
+
+      source =
+        case Config.parse_backend(route.backend) do
+          {:ok, {ip, port}} -> Config.conflicting_source(checked, fqdn, ip, port)
+          _ -> nil
+        end
+
+      where = if is_binary(source), do: " in #{source}", else: ""
+      Logger.warning("Gateway.Routes: leaving out #{fqdn}; another declaration#{where}")
+    end)
+
+    cond do
+      dropped == [] ->
+        {:ok, routes, checked}
+
+      pass >= 1 ->
+        rewrite(path, id, keep)
+        {:ok, keep, checked}
+
+      true ->
+        rewrite(path, id, keep)
+
+        case gateway(opts, %{replace: {Path.basename(path), candidate_path(path, id)}}) do
+          {:ok, again} -> separate(path, id, keep, again, opts, pass + 1)
+          {:error, _} = err -> err
+        end
+    end
+  end
+
+  defp rewrite(path, id, routes) do
+    write_candidate(path, id, Routes.render_toml(routes, id))
+  end
+
+  defp route_clear?(checked, route) do
+    case Config.parse_backend(route.backend) do
+      {:ok, {ip, port}} ->
+        Config.serves_unambiguous?(checked, Routes.route_fqdn(route), ip, port)
+
+      _ ->
+        false
+    end
+  end
+
   defp intended(routes, checked) do
-    hosts = Config.hosts_of(checked)
-
-    missing =
-      Enum.reject(routes, fn route ->
-        fqdn = Routes.route_fqdn(route)
-
-        Enum.any?(hosts, fn host ->
-          Config.host_field(host, "kind") == "route" and
-            Config.host_field(host, "fqdn") == fqdn and
-            Config.host_field(host, "backend") == route.backend
-        end)
-      end)
-
-    if missing == [] do
+    if Enum.all?(routes, &route_clear?(checked, &1)) do
       :ok
     else
       {:error, :route_not_in_check}

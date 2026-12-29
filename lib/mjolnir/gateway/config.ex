@@ -242,6 +242,63 @@ defmodule Mjolnir.Gateway.Config do
 
   def host_complete?(_), do: false
 
+  @doc """
+  The fresh check lists a route for `fqdn`, and every route for that name is
+  `ip`:`port`. Another TCP address, a unix socket, or an unparseable backend
+  means the name is not confirmed. Aliases are not routes. Exact duplicates are.
+  """
+  @spec serves_unambiguous?(map(), String.t(), String.t(), integer()) :: boolean()
+  def serves_unambiguous?(body, fqdn, ip, port)
+      when is_map(body) and is_binary(fqdn) and is_binary(ip) and is_integer(port) do
+    case route_declarations(body, fqdn) do
+      [] ->
+        false
+
+      routes ->
+        wanted = {normalize_addr(ip), port}
+
+        Enum.all?(routes, fn host ->
+          parse_backend(host_field(host, "backend")) == {:ok, wanted}
+        end)
+    end
+  end
+
+  def serves_unambiguous?(_, _, _, _), do: false
+
+  @doc "Source of a route for `fqdn` that is not `ip`:`port`, when the body names one."
+  @spec conflicting_source(map(), String.t(), String.t(), integer()) :: String.t() | nil
+  def conflicting_source(body, fqdn, ip, port)
+      when is_map(body) and is_binary(fqdn) and is_binary(ip) and is_integer(port) do
+    wanted = {normalize_addr(ip), port}
+
+    Enum.find_value(route_declarations(body, fqdn), fn host ->
+      if parse_backend(host_field(host, "backend")) == {:ok, wanted} do
+        nil
+      else
+        case host_field(host, "source") do
+          source when is_binary(source) and source != "" -> source
+          _ -> nil
+        end
+      end
+    end)
+  end
+
+  def conflicting_source(_, _, _, _), do: nil
+
+  defp route_declarations(body, fqdn) do
+    name = normal_fqdn(fqdn)
+
+    Enum.filter(hosts_of(body), fn host ->
+      host_field(host, "kind") == "route" and normal_fqdn(host_field(host, "fqdn")) == name
+    end)
+  end
+
+  defp normal_fqdn(name) when is_binary(name) do
+    name |> String.trim() |> String.trim_trailing(".") |> String.downcase()
+  end
+
+  defp normal_fqdn(_), do: nil
+
   defp parse_tcp(backend) do
     with {:ok, {host, port}} <- split_host_port(backend),
          {:ok, tuple} <- :inet.parse_address(String.to_charlist(host)) do

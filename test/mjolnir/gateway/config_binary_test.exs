@@ -88,6 +88,96 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
              )
   end
 
+  test "a losing declaration for the same name is not an unambiguous backend", %{dir: dir} do
+    base = Path.join(dir, "gateway.toml")
+
+    File.write!(base, """
+    listen = "127.0.0.1:8080"
+
+    [[domain]]
+    suffix = "example.com"
+    fallthrough = "parked"
+
+    [[route]]
+    apex = "example.com"
+    subdomain = "app"
+    backend = "10.9.9.9:3000"
+    """)
+
+    early = Path.join(dir, "gateway.d/00-early.toml")
+
+    File.write!(early, """
+    [[route]]
+    apex = "example.com"
+    subdomain = "other"
+    backend = "10.8.8.8:3000"
+    """)
+
+    candidate = Path.join(dir, "apps.toml.candidate")
+
+    File.write!(candidate, """
+    [[route]]
+    apex = "example.com"
+    subdomain = "app"
+    backend = "10.0.0.2:3000"
+
+    [[route]]
+    apex = "example.com"
+    subdomain = "other"
+    backend = "10.0.0.3:3000"
+    """)
+
+    assert {:ok, body} =
+             Mjolnir.Gateway.Config.check(
+               routes_enabled: true,
+               bin: @bin,
+               config: base,
+               replace: {"apps.toml", candidate}
+             )
+
+    refute Mjolnir.Gateway.Config.serves_unambiguous?(body, "app.example.com", "10.0.0.2", 3000)
+
+    assert Mjolnir.Gateway.Config.conflicting_source(body, "app.example.com", "10.0.0.2", 3000) ==
+             "gateway.toml"
+
+    refute Mjolnir.Gateway.Config.serves_unambiguous?(body, "other.example.com", "10.0.0.3", 3000)
+
+    assert Mjolnir.Gateway.Config.conflicting_source(body, "other.example.com", "10.0.0.3", 3000) ==
+             "gateway.d/00-early.toml"
+
+    File.write!(base, """
+    listen = "127.0.0.1:8080"
+
+    [[domain]]
+    suffix = "example.com"
+    fallthrough = "parked"
+    """)
+
+    File.rm!(early)
+
+    File.write!(candidate, """
+    [[route]]
+    apex = "example.com"
+    subdomain = "app"
+    backend = "10.0.0.2:3000"
+
+    [[route]]
+    apex = "example.com"
+    subdomain = "app"
+    backend = "10.0.0.2:3000"
+    """)
+
+    assert {:ok, alone} =
+             Mjolnir.Gateway.Config.check(
+               routes_enabled: true,
+               bin: @bin,
+               config: base,
+               replace: {"apps.toml", candidate}
+             )
+
+    assert Mjolnir.Gateway.Config.serves_unambiguous?(alone, "app.example.com", "10.0.0.2", 3000)
+  end
+
   test "a new apex is visible to a bind only after the fixture gains it", %{dir: dir} do
     base = Path.join(dir, "gateway.toml")
 

@@ -1008,6 +1008,226 @@ defmodule Mjolnir.Gateway.CutoverTest do
     {vm, ops}
   end
 
+  test "a shadowed route does not stop the previous VM", %{registry: name} do
+    for source <- ["gateway.toml", "gateway.d/00-early.toml"] do
+      seed(name, "app", "vm-a", @domain)
+
+      ops =
+        ops(name,
+          publish: fn ->
+            {:ok, :confirmed,
+             hosts_body([
+               %{
+                 "fqdn" => @domain,
+                 "kind" => "route",
+                 "backend" => "10.9.9.9:3000",
+                 "source" => source
+               },
+               exact("10.0.0.2", 3000)
+             ])}
+          end
+        )
+
+      assert {:ok, %{route: "pending", route_detail: detail}} = start_linux(ops)
+      assert detail =~ "vm-a"
+      assert detail =~ source
+      assert stops(ops) == []
+    end
+  end
+
+  test "an exact duplicate confirms and a unix route for the name does not", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+
+    duplicate =
+      ops(name,
+        publish: fn ->
+          {:ok, :confirmed,
+           hosts_body([
+             exact("10.0.0.2", 3000),
+             %{"fqdn" => @domain, "backend" => "10.0.0.2:3000", "source" => "gateway.toml"}
+           ])}
+        end
+      )
+
+    assert {:ok, result} = start_linux(duplicate)
+    refute Map.has_key?(result, :route)
+    assert stops(duplicate) == ["vm-a"]
+
+    seed(name, "app", "vm-a", @domain)
+
+    unix =
+      ops(name,
+        publish: fn ->
+          {:ok, :confirmed,
+           hosts_body([
+             exact("10.0.0.2", 3000),
+             %{
+               "fqdn" => @domain,
+               "kind" => "route",
+               "backend" => "unix:/tmp/mj-app.sock",
+               "source" => "gateway.toml"
+             }
+           ])}
+        end
+      )
+
+    assert {:ok, %{route: "pending", route_detail: detail}} = start_linux(unix)
+    assert detail =~ "vm-a"
+    assert detail =~ "gateway.toml"
+    assert stops(unix) == []
+  end
+
+  test "a cleared shadow confirms on the retry", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+    {:ok, n} = Agent.start_link(fn -> 0 end)
+
+    ops =
+      ops(name,
+        publish: fn ->
+          i = Agent.get_and_update(n, fn v -> {v, v + 1} end)
+
+          body =
+            if i == 0 do
+              hosts_body([
+                %{
+                  "fqdn" => @domain,
+                  "kind" => "route",
+                  "backend" => "10.9.9.9:3000",
+                  "source" => "gateway.toml"
+                },
+                exact("10.0.0.2", 3000)
+              ])
+            else
+              hosts_body([exact("10.0.0.2", 3000)])
+            end
+
+          {:ok, :confirmed, body}
+        end
+      )
+
+    assert {:ok, %{route: "pending", route_detail: detail}} = start_linux(ops)
+    assert detail =~ "vm-a"
+    assert stops(ops) == []
+
+    seed(name, "app", "vm-a", @domain)
+    assert {:ok, result} = start_linux(ops)
+    refute Map.has_key?(result, :route)
+    assert stops(ops) == ["vm-a"]
+  end
+
+  test "one shadowed name is left out and another still publishes", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {:ok, replaces} = Agent.start_link(fn -> 0 end)
+
+    check = fn call ->
+      text =
+        case call do
+          %{replace: {_name, candidate}} ->
+            Agent.update(replaces, &(&1 + 1))
+            File.read!(candidate)
+
+          _ ->
+            ""
+        end
+
+      n = Agent.get(replaces, & &1)
+
+      app =
+        cond do
+          text =~ "subdomain = \"app\"" and n <= 2 ->
+            [
+              %{
+                "fqdn" => "app.example.com",
+                "kind" => "route",
+                "backend" => "10.9.9.9:3000",
+                "source" => "gateway.toml"
+              },
+              %{
+                "fqdn" => "app.example.com",
+                "kind" => "route",
+                "backend" => "10.0.0.2:3000",
+                "source" => "gateway.d/apps.toml"
+              }
+            ]
+
+          text =~ "subdomain = \"app\"" ->
+            [
+              %{
+                "fqdn" => "app.example.com",
+                "kind" => "route",
+                "backend" => "10.0.0.2:3000",
+                "source" => "gateway.d/apps.toml"
+              }
+            ]
+
+          true ->
+            []
+        end
+
+      other =
+        if text =~ "subdomain = \"other\"" do
+          [
+            %{
+              "fqdn" => "other.example.com",
+              "kind" => "route",
+              "backend" => "10.0.0.3:3000",
+              "source" => "gateway.d/apps.toml"
+            }
+          ]
+        else
+          []
+        end
+
+      hosts = app ++ other
+
+      {:ok, hosts_body(hosts)}
+    end
+
+    entries = [
+      %{app_name: "app", service_vm_id: "vm-b", custom_domain: "app.example.com", port: 3000},
+      %{app_name: "other", service_vm_id: "vm-c", custom_domain: "other.example.com", port: 3000}
+    ]
+
+    assert {:ok, _routes, {:confirmed, _body, omitted}} =
+             Publisher.render(
+               path: path,
+               check: check,
+               registry_entries: entries,
+               running_vm_ids: ["vm-b", "vm-c"],
+               ip_resolver: fn
+                 "vm-c" -> "10.0.0.3"
+                 _ -> "10.0.0.2"
+               end,
+               reload: fn -> :ok end,
+               read_applied: fn -> {:ok, digest()} end,
+               budget: 2_000
+             )
+
+    assert "app.example.com" in omitted
+    written = File.read!(path)
+    assert written =~ "subdomain = \"other\""
+    refute written =~ "subdomain = \"app\""
+
+    assert {:ok, _routes, {:confirmed, _body}} =
+             Publisher.render(
+               path: path,
+               check: check,
+               registry_entries: entries,
+               running_vm_ids: ["vm-b", "vm-c"],
+               ip_resolver: fn
+                 "vm-c" -> "10.0.0.3"
+                 _ -> "10.0.0.2"
+               end,
+               reload: fn -> :ok end,
+               read_applied: fn -> {:ok, digest()} end,
+               budget: 2_000
+             )
+
+    retried = File.read!(path)
+    assert retried =~ "subdomain = \"app\""
+    assert retried =~ "subdomain = \"other\""
+  end
+
   test "the microkernel URL is the domain the write stored", %{registry: name} do
     seed(name, "app", "vm-a", "old.example.com")
 

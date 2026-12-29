@@ -578,34 +578,48 @@ defmodule Mjolnir.Deploy.Runtime do
     prev = previous_id(report)
 
     cond do
-      not is_binary(prev) or same_vm?(prev, new_vm_id) ->
-        :confirmed
-
       report.named ->
         keep_previous(ops, app_name, report, new_vm_id)
 
       true ->
         new_ip = live_ip(ops, new_vm_id)
+        ip = if is_binary(new_ip), do: new_ip, else: ""
 
-        if not is_binary(new_ip) do
-          keep_previous(ops, app_name, report, new_vm_id)
-        else
-          Mjolnir.Deploy.VmLock.transact(prev, fn ->
-            # The count is read last: reading the state can block, and an app
-            # may be given this VM in the meantime.
-            decide = fn state ->
-              prev_ip = state_ip(state)
+        cond do
+          not Mjolnir.Gateway.Config.serves_unambiguous?(body, domain, ip, port) ->
+            source = Mjolnir.Gateway.Config.conflicting_source(body, domain, ip, port)
 
-              is_binary(prev_ip) and
-                serves_new_only?(body, domain, new_ip, prev_ip, port) and
-                generation_holds?(ops, prev, report)
+            if is_binary(source) do
+              Logger.warning(
+                "Deploy.Runtime: #{app_name} #{domain} is also declared in #{source}"
+              )
             end
 
-            case stop_bound(ops, prev, decide) do
-              :ok -> :confirmed
-              _ -> keep_previous(ops, app_name, report, new_vm_id)
-            end
-          end)
+            keep_previous(ops, app_name, report, new_vm_id, source)
+
+          not is_binary(prev) or same_vm?(prev, new_vm_id) ->
+            :confirmed
+
+          not is_binary(new_ip) ->
+            keep_previous(ops, app_name, report, new_vm_id)
+
+          true ->
+            Mjolnir.Deploy.VmLock.transact(prev, fn ->
+              # The count is read last: reading the state can block, and an app
+              # may be given this VM in the meantime.
+              decide = fn state ->
+                prev_ip = state_ip(state)
+
+                is_binary(prev_ip) and
+                  serves_new_only?(body, domain, new_ip, prev_ip, port) and
+                  generation_holds?(ops, prev, report)
+              end
+
+              case stop_bound(ops, prev, decide) do
+                :ok -> :confirmed
+                _ -> keep_previous(ops, app_name, report, new_vm_id)
+              end
+            end)
         end
     end
   end
@@ -635,7 +649,7 @@ defmodule Mjolnir.Deploy.Runtime do
       end)
 
     complete? and is_binary(new_ip) and is_binary(prev_ip) and is_integer(port) and
-      Enum.any?(hosts, &serves_exact?(&1, domain, new_ip, port)) and
+      Mjolnir.Gateway.Config.serves_unambiguous?(body, domain, new_ip, port) and
       not Enum.any?(hosts, &points_at_previous?(&1, prev_ip))
   end
 
@@ -663,17 +677,6 @@ defmodule Mjolnir.Deploy.Runtime do
     stop_if.(vm_id, fun)
   end
 
-  defp serves_exact?(host, domain, ip, port) do
-    Mjolnir.Gateway.Config.host_field(host, "kind") == "route" and
-      Mjolnir.Gateway.Config.host_field(host, "fqdn") == domain and
-      case Mjolnir.Gateway.Config.parse_backend(
-             Mjolnir.Gateway.Config.host_field(host, "backend")
-           ) do
-        {:ok, {^ip, ^port}} when is_binary(ip) -> true
-        _ -> false
-      end
-  end
-
   # An unparseable TCP backend counts as the previous VM. A unix socket and
   # an alias never do: production serves the call page that way.
   defp points_at_previous?(host, prev_ip) do
@@ -697,13 +700,13 @@ defmodule Mjolnir.Deploy.Runtime do
   defp normalize_ip(ip) when is_binary(ip), do: Mjolnir.Gateway.Config.normalize_addr(ip)
   defp normalize_ip(_), do: nil
 
-  defp keep_previous(ops, app_name, report, new_vm_id) do
+  defp keep_previous(_ops, app_name, report, new_vm_id, source \\ nil) do
     case previous_id(report) do
       id when is_binary(id) ->
         if same_vm?(id, new_vm_id) do
           :pending
         else
-          line = unconfirmed_line(id)
+          line = unconfirmed_line(id, source)
           Logger.warning("Deploy.Runtime: #{app_name} #{line}")
           {:pending, id, line}
         end
@@ -713,10 +716,17 @@ defmodule Mjolnir.Deploy.Runtime do
     end
   end
 
-  defp unconfirmed_line(id) do
-    "the route is not confirmed; previous VM #{id} may still be running. " <>
-      "Check that no route or app still uses it before mj kill #{id}. " <>
-      "Until then both versions can run, including scheduled jobs against a shared database."
+  defp unconfirmed_line(id, source) do
+    line =
+      "the route is not confirmed; previous VM #{id} may still be running. " <>
+        "Check that no route or app still uses it before mj kill #{id}. " <>
+        "Until then both versions can run, including scheduled jobs against a shared database."
+
+    if is_binary(source) and source != "" do
+      line <> " A conflicting declaration is in #{source}."
+    else
+      line
+    end
   end
 
   defp same_vm?(a, b) when is_binary(a) and is_binary(b) do
