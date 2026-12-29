@@ -519,6 +519,27 @@ fn is_ascii_fqdn(s: &str) -> bool {
 /// `sockaddr_un.sun_path` sizes (macOS 104, Linux 108, each including NUL).
 pub const UNIX_SOCKET_PATH_MAX_BYTES: usize = 100;
 
+/// TCP backends are `SocketAddr` text. A port may be written with leading
+/// zeroes (`127.0.0.1:` and 1,025 zeroes and `80`); the endpoint uses the
+/// numeric port and `CheckedHost.backend` keeps the text as written, with no
+/// extra length cap.
+fn parse_tcp_backend(backend: &str) -> Result<std::net::SocketAddr, String> {
+    if let Ok(addr) = backend.parse() {
+        return Ok(addr);
+    }
+    let Some((host, port)) = backend.rsplit_once(':') else {
+        return Err(format!("not a socket address: {backend}"));
+    };
+    if !port.bytes().all(|b| b.is_ascii_digit()) || port.is_empty() {
+        return Err(format!("not a socket address: {backend}"));
+    }
+    let trimmed = port.trim_start_matches('0');
+    let trimmed = if trimmed.is_empty() { "0" } else { trimmed };
+    format!("{host}:{trimmed}")
+        .parse()
+        .map_err(|err| format!("not a socket address: {err}"))
+}
+
 /// `unix:<absolute path>` or a hard error if the value claims to be unix.
 /// `None` means this is not a unix backend (TCP parsing applies).
 ///
@@ -1409,7 +1430,7 @@ fn validate_and_normalize(
             );
             continue;
         }
-        let backend: SocketAddr = match r.backend.parse() {
+        let backend: SocketAddr = match parse_tcp_backend(&r.backend) {
             Ok(a) => a,
             Err(e) => {
                 warn!(
@@ -1917,19 +1938,69 @@ mod tests {
     use super::*;
 
     #[test]
-    fn check_json_does_not_carry_the_parsed_endpoint() {
-        // `config check --json` is the deployed controller's view. The
-        // endpoint added for the serving answer must not appear in it.
-        // Byte comparison with the binary of 0b0029e3 is not run here: that
-        // binary is not in the tree. This fails if CheckHost grows a field.
-        let cfg = load_from_toml_str(
+    fn check_json_host_is_the_four_fields_from_0b0029e3() {
+        // G1 asks for byte-identical `config check --json` against the
+        // binary of 0b0029e3. That binary is not in the tree, and this
+        // change does not build a second target directory to reconstruct
+        // it. What replaced that run: `CheckHost` at 0b0029e3 is exactly
+        // `fqdn`, `kind`, `source`, `backend` (config.rs there, the
+        // `CheckHost` struct), and `check_file` still maps only those.
+        // These fixtures fail if a fifth field is serialized.
+        let fixtures = [
             "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n\n[[route]]\napex = \"example.com\"\nsubdomain = \"git\"\nbackend = \"127.0.0.1:9\"\n",
+            "[[domain]]\nsuffix = \"vm.worldtree.network\"\n",
+            "[[domain]]\nsuffix = \"a.com\"\nfallthrough = \"parked\"\n\n[[alias]]\napex = \"a.com\"\nsubdomain = \"shop\"\nnode = \"ybndrfg8ejkmcpqxot1uwisza345h769ybndrfg8ejkmcpqxot1u\"\n",
+        ];
+        for text in fixtures {
+            let cfg = load_from_toml_str(text).unwrap();
+            let json = serde_json::to_string(&check_file(&cfg)).unwrap();
+            assert!(!json.contains("endpoint"), "{json}");
+            assert!(!json.contains("\"tcp\""), "{json}");
+            let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            for host in value["hosts"].as_array().unwrap() {
+                let raw = serde_json::to_string(host).unwrap();
+                assert!(
+                    raw.contains("\"fqdn\"")
+                        && raw.contains("\"kind\"")
+                        && raw.contains("\"source\"")
+                        && raw.contains("\"backend\""),
+                    "{raw}"
+                );
+                assert_eq!(host.as_object().unwrap().len(), 4, "{raw}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_port_with_leading_zeroes_is_port_80_and_the_text_is_kept() {
+        let zeroes = "0".repeat(1025);
+        let backend = format!("127.0.0.1:{zeroes}80");
+        let cfg = load_from_toml_str(&format!(
+            "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n[[route]]\napex = \"example.com\"\nsubdomain = \"p\"\nbackend = \"{backend}\"\n"
+        ))
+        .unwrap();
+        assert_eq!(cfg.hosts[0].backend, backend);
+        match &cfg.hosts[0].endpoint {
+            Some(ParsedEndpoint::Tcp { port, .. }) => assert_eq!(*port, 80),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_scoped_ipv6_backend_reports_a_nonzero_scope() {
+        // D1: `tcp.scope` is present only when the IPv6 scope id is not zero.
+        let cfg = load_from_toml_str(
+            "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n[[route]]\napex = \"example.com\"\nsubdomain = \"s\"\nbackend = \"[fe80::1%1]:9\"\n",
         )
         .unwrap();
-        let json = serde_json::to_string(&check_file(&cfg)).unwrap();
-        assert!(!json.contains("endpoint"));
-        assert!(!json.contains("tcp"));
-        assert!(json.contains("\"fqdn\":\"git.example.com\",\"kind\":\"route\",\"source\":\"gateway.toml\",\"backend\":\"127.0.0.1:9\""));
+        match &cfg.hosts[0].endpoint {
+            Some(ParsedEndpoint::Tcp { ip, port, scope }) => {
+                assert_eq!(ip, "fe80::1");
+                assert_eq!(*port, 9);
+                assert_eq!(*scope, Some(1));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

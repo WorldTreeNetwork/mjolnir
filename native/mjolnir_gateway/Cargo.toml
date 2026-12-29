@@ -50,6 +50,7 @@ toml = "0.8"
 rcgen = "0.13"
 
 [dev-dependencies]
+libc = "0.2.192"
 # Builds the library and the binary with the test seams whenever tests are built.
 mjolnir-gateway = { path = ".", features = ["issuance-test-hooks"] }
 # The stand-in CA signs the CSR the gateway submits.

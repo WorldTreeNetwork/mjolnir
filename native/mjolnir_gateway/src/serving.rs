@@ -494,9 +494,12 @@ fn bind_socket(path: &Path) -> Result<(tokio::net::UnixListener, u64, u64), Stri
         return Err(format!("socket: {}", io_error()));
     }
     let _ = unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-    // The mode is set on the unbound socket. On Linux a failure here is
-    // fatal: the name is never created and nothing is chmod'd by path.
-    // macOS rejects fchmod on a socket; the mode is promised on Linux only.
+    // Production is Linux. The mode is set on the unbound socket, before
+    // bind, and a failure there refuses the socket: the name is never
+    // created and nothing is chmod'd by path. macOS returns ENOTSUP from
+    // fchmod on a socket, so a development build ignores that failure and
+    // the macOS socket mode is not the production promise. The Linux branch
+    // below reads the bound name back and refuses it unless it is 0600.
     let chmod_rc = unsafe { libc::fchmod(fd, 0o600) };
     if chmod_rc != 0 && cfg!(target_os = "linux") {
         unsafe { libc::close(fd) };
@@ -674,6 +677,41 @@ fn peer_ok(stream: &tokio::net::UnixStream) -> bool {
 /// Root, or this process. Anyone else is closed with nothing read or written.
 pub fn peer_allowed(peer_uid: u32, our_uid: u32) -> bool {
     peer_uid == 0 || peer_uid == our_uid
+}
+
+/// The CLI prints the answering pid. `u32::MAX` is the macOS sentinel for
+/// "uid was readable, pid was not" (`LOCAL_PEERPID` failed). That is a
+/// failure, not a pid to print.
+pub fn peer_pid_for_cli(pid: u32) -> Result<u32, String> {
+    if pid == u32::MAX {
+        Err("peer credentials unreadable".into())
+    } else {
+        Ok(pid)
+    }
+}
+
+/// Whether a resting answer (counters at 0, `rejected` null, a fixed
+/// instance) passes 8 MiB once `host` is attached. `host` None is the line
+/// without that member. The length matches [`encode`] for that snapshot.
+pub fn resting_line_too_large(applied: &[u8], host: Option<&str>) -> bool {
+    let prefix = format!(
+        "{{\"v\":1,\"instance\":\"{}\",\"reload\":{{\"started\":0,\"finished\":0,\"rejected\":null}},\"applied\":",
+        "0".repeat(32)
+    );
+    let host_len = host
+        .map(|name| {
+            let body = serde_json::json!({
+                "name": name,
+                "class": "reject",
+                "apex": null,
+                "serving": null,
+            })
+            .to_string();
+            // `replacen` of the first `{` with `,"host":{` adds seven bytes.
+            body.len() + 7
+        })
+        .unwrap_or(0);
+    prefix.len() + applied.len() + host_len + 2 > ANSWER_LIMIT
 }
 
 struct ParsedRequest {
@@ -910,9 +948,7 @@ pub fn exchange(path: &Path, host: Option<&str>) -> Result<(Vec<u8>, u32), Strin
     let mut stream =
         std::os::unix::net::UnixStream::connect(path).map_err(|err| one_line(&err.to_string()))?;
     let (_uid, pid) = peer_cred_raw(stream.as_raw_fd()).map_err(|_| "peer credentials unreadable".to_owned())?;
-    if pid == u32::MAX {
-        return Err("peer credentials unreadable".into());
-    }
+    let pid = peer_pid_for_cli(pid)?;
     let mut request = serde_json::json!({"v": 1, "op": "serving"});
     if let Some(host) = host {
         request["host"] = serde_json::Value::String(host.to_owned());
@@ -1147,6 +1183,13 @@ mod tests {
             build_applied(&loaded, &table, 0),
             Prepared::TooLarge
         ));
+    }
+
+    #[test]
+    fn an_unreadable_peer_pid_is_not_printed() {
+        let err = peer_pid_for_cli(u32::MAX).unwrap_err();
+        assert!(err.contains("peer credentials unreadable"), "{err}");
+        assert_eq!(peer_pid_for_cli(1).unwrap(), 1);
     }
 }
 

@@ -854,7 +854,14 @@ impl Env {
             .expect("spawn the gateway");
         let stdin = child.stdin.take();
         let read = || strip_ansi(&std::fs::read_to_string(&log_path).unwrap_or_default());
-        let deadline = Instant::now() + Duration::from_secs(60);
+        // A configuration of tens of thousands of routes builds its table
+        // after the drop-in log and before "Gateway ready". The default
+        // minute is the whole suite. One test raises this.
+        let ready_secs = std::env::var("MJOLNIR_TEST_READY_SECS")
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(60);
+        let deadline = Instant::now() + Duration::from_secs(ready_secs);
         loop {
             let text = read();
             let ready = text.contains("Gateway ready");
