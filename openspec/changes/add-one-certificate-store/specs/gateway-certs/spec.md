@@ -5,13 +5,17 @@ directory tree under `<state>/acme/names/`. "The requests file" is
 `cert-requests.json` beside the base configuration. "The pin" is
 `[acme].domains`. "Authority" is the store's record of who may replace a
 name's certificate; "provenance" is its record of what produced the
-certificate stored now. Design: [`design.md`](../../design.md).
+certificate stored now. "The store allow-list" is the controller setting
+`MJOLNIR_CERT_STORE_NAMES`. "The old path" is the controller's one-shot
+issue that installs a `[[cert]]` block, with its nightly renewal; this
+change leaves it in place and removes no requirement. Design:
+[`design.md`](../../design.md).
 
 ## MODIFIED Requirements
 
 ### Requirement: One ACME certificate per name
 <!-- base: 8d6c2afc16005d00a81f92ae789cd4b79d802881 openspec/specs/gateway-certs/spec.md -->
-When ACME is enabled, each DNS-01 name whose zone the token can see, and each HTTP-01 name, SHALL have its own certificate, ordered by the gateway's issuer and kept as one file holding key and chain in that name's directory of the store. Failure for one name SHALL NOT prevent issuance, renewal or serving for another, whichever issuer either has, and SHALL delay the names after it by at most five minutes per pass. A failed issue SHALL leave the certificate that is being served in place.
+When ACME is enabled, each DNS-01 name whose zone the token can see, and each HTTP-01 name, SHALL have its own certificate, ordered by the gateway's issuer and kept as one file holding key and chain in that name's directory of the store. Failure for one name SHALL NOT prevent issuance, renewal or serving for another, whichever issuer either has. A failed attempt SHALL delay the start of the next attempt by at most five minutes; a failed attempt for a first certificate of a requested name SHALL also use one place of the allowance for such certificates, as a successful one does. A failed issue SHALL leave the certificate that is being served in place.
 
 #### Scenario: One name fails
 - GIVEN two names due for issuance and the first fails
@@ -24,12 +28,19 @@ When ACME is enabled, each DNS-01 name whose zone the token can see, and each HT
 - WHEN the issuance pass runs
 - THEN the same certificate is still served for that name
 - AND the bundle file is unchanged
-- AND the name waits at least one hour before its next order
+- AND the name waits at least one hour before its next attempt
 
 #### Scenario: A failing HTTP-01 name does not starve the others
 - GIVEN three HTTP-01 names are due and the CA refuses the first
 - WHEN the issuance pass runs
 - THEN the second and the third receive their certificates in that pass
+
+#### Scenario: A failed first certificate used its place
+- GIVEN ten places for first certificates, nine used, and two newly requested names
+- AND the CA refuses the first of the two
+- WHEN the issuance pass runs
+- THEN the second is reported as deferred until a place becomes free
+- AND it is not attempted within five minutes of that failure
 
 ### Requirement: Wanted names come from the base configuration
 <!-- base: 8d6c2afc16005d00a81f92ae789cd4b79d802881 openspec/specs/gateway-certs/spec.md -->
@@ -70,7 +81,7 @@ Subject to the order of "Every wanted name has one declared issuer", the DNS-01 
 
 ### Requirement: No order for a zone the token cannot see
 <!-- base: 8d6c2afc16005d00a81f92ae789cd4b79d802881 openspec/specs/gateway-certs/spec.md -->
-The gateway SHALL confirm the DNS zone for a DNS-01 name before it creates an ACME order for it. When the zone is not visible it SHALL skip that name and check again on the next reload. An HTTP-01 name SHALL NOT need a zone, the Cloudflare token, or any request to Cloudflare, and a pass in which the token cannot be read SHALL skip the DNS-01 names only.
+The gateway SHALL confirm the DNS zone for a DNS-01 name before it creates an ACME order for it. When the zone is not visible it SHALL skip that name and check again on the next reload or after the pass interval, and not sooner. An HTTP-01 name SHALL NOT need a zone, the Cloudflare token, or any request to Cloudflare, and while the token cannot be read the gateway SHALL skip the DNS-01 names only.
 
 #### Scenario: Foreign zone
 - GIVEN a DNS-01 apex whose zone the token cannot see
@@ -90,12 +101,6 @@ The gateway SHALL confirm the DNS zone for a DNS-01 name before it creates an AC
 - AND no order is created for the DNS-01 name
 - AND no request of any kind reaches Cloudflare
 
-## REMOVED Requirements
-
-### Requirement: Edits to the gateway config are serialized
-<!-- base: 8d6c2afc16005d00a81f92ae789cd4b79d802881 openspec/specs/gateway-certs/spec.md -->
-Replaced by "The controller does not write the base gateway configuration": with no controller edit of that file there is nothing left to serialize.
-
 ## ADDED Requirements
 
 ### Requirement: Every wanted name has one declared issuer
@@ -112,6 +117,12 @@ The gateway's loader SHALL give each name at most one issuer, by the first rule 
 - WHEN the requests file lists `shop.example.com` and the gateway reloads
 - THEN no order is created for it
 - AND no directory for it appears in the store
+
+#### Scenario: A name the old path installs later
+- GIVEN `blog.example.com` is requested and has a stored certificate
+- WHEN a `[[cert]]` block for `blog.example.com` is added to the base configuration and the gateway reloads
+- THEN the name is `manual` and no order is created for it
+- AND the block's certificate is served while it is usable, and the stored bundle is unchanged
 
 #### Scenario: A requested name
 - GIVEN `blog.example.com` is not declared by the base configuration
@@ -152,7 +163,7 @@ The gateway's loader SHALL give each name at most one issuer, by the first rule 
 - THEN it exits non-zero
 
 ### Requirement: The store records who may replace each certificate
-Each name's directory in the store SHALL record its authority as one of `dns-01`, `http-01` (a name the base configuration declares) and `request` (a name in the requests file). A directory that holds a bundle and no record SHALL be read as `dns-01`. A directory that holds neither SHALL be unclaimed, like a name with no directory. A record that cannot be read, or holds anything else, SHALL block every issuer from ordering that name. An issuer SHALL write its authority durably before the first attempt record of a name it claims. A name whose only declaration is the requests file SHALL NOT be ordered while its authority is `dns-01` or `http-01`. Authority SHALL be the only record a decision to order, transfer or hold reads. In every one of these cases the stored certificate SHALL keep being served.
+Each name's directory in the store SHALL record its authority as one of `dns-01`, `http-01` (a name the base configuration declares) and `request` (a name in the requests file). A directory that holds a bundle and no record SHALL be read as `dns-01`. A directory that holds neither SHALL be unclaimed, like a name with no directory. A record that cannot be read, or holds anything else, SHALL block every issuer from ordering that name. An issuer SHALL write its authority durably before the first attempt record of a name it claims. A name whose only declaration is the requests file SHALL NOT be ordered while its authority is `dns-01` or `http-01`. Authority SHALL be the only record a decision to order, transfer or hold reads, and the comparison SHALL be of the whole word, so that `request` and `http-01` are different authorities. None of these cases SHALL remove or rewrite the stored bundle.
 
 #### Scenario: A requested name is held
 - GIVEN the store holds a bundle for `api.example.net` with no record, and the base configuration no longer declares that name
@@ -178,7 +189,7 @@ Each name's directory in the store SHALL record its authority as one of `dns-01`
 - GIVEN the gateway is stopped after the authority and the attempt record of a new HTTP-01 name are written and before its certificate is stored
 - WHEN it starts again
 - THEN the directory has its authority and no bundle
-- AND the name is ordered again only after its recorded wait
+- AND the name is attempted again only after its recorded wait
 
 #### Scenario: Unreadable record
 - GIVEN three names whose authority record is, in turn, not readable, an unknown word, and larger than 64 bytes
@@ -186,44 +197,99 @@ Each name's directory in the store SHALL record its authority as one of `dns-01`
 - THEN no issuer orders any of them and each is reported as blocked
 - AND their stored certificates are still served
 
-### Requirement: Authority moves without losing the served certificate
-An issuer SHALL take over a name recorded under another authority only when the base configuration declares it the issuer of that name; it SHALL rewrite the authority durably before its order, and SHALL NOT remove or rewrite the bundle. When the authority cannot be written, the name SHALL NOT be ordered in that pass and SHALL be tried again in the next. `mjolnir-gateway cert authority set <name> <authority>` SHALL replace the authority record of an existing name directory and nothing else. A reload SHALL take effect before the next order starts. An attempt in flight when the declaration or the authority of its name changes SHALL finish, and its certificate SHALL be stored only if the newest loaded configuration and the authority record both still name that issuer; otherwise the certificate SHALL be dropped. The certificate served for the name SHALL be the incumbent until a newer valid certificate for that single name is stored.
-
-#### Scenario: The operator reassigns a name and the first order is refused
-- GIVEN a stored certificate for `example.org` with authority `http-01`, and the operator changes its apex to `certificates = "dns-01"` and reloads
-- AND the CA refuses the DNS-01 order
-- WHEN the pass has run and the gateway is restarted
-- THEN the authority reads `dns-01`
-- AND the earlier certificate is served, with the same bundle bytes
-- AND when the operator changes the apex back to `"http-01"`, the authority returns to `http-01` and the name is renewed over HTTP-01 when due
+### Requirement: Issuer decisions and commits have one ordering point
+The gateway SHALL have one store lock, taken by the issuer and by `mjolnir-gateway cert authority set`. An order for a name SHALL start only at the end of a start section that, holding the lock, takes the newest configuration handed to the issuer, decides the name's declaration from it, reads the authority record, writes the authority when it claims or transfers, and writes the attempt record; a name that is no longer declared to that issuer, or is held or blocked, SHALL get no attempt record and no order. A certificate SHALL be stored only in a commit section that, holding the lock from its last read to the sync after the rename of the bundle, finds the name still declared with the word the attempt acts under and the authority record still holding that word; otherwise the certificate SHALL be dropped and the incumbent left in place. The hand-over of a newly loaded configuration to the issuer SHALL NOT happen inside either section, and SHALL be the instant at which a reload takes effect for certificates. `cert authority set` SHALL hold the lock from reading the old word to the sync of the new one. No section SHALL wait on the network, and the proxy path, the TLS listener and the query socket SHALL NOT take the lock.
 
 #### Scenario: A reload while an order is open
 - GIVEN an HTTP-01 order for `example.org` is open
 - WHEN the operator changes its apex to `certificates = "dns-01"`, the gateway reloads, and the order then completes
-- THEN the certificate from that order is not stored
+- THEN the certificate from that order is not stored and the attempt is reported as superseded
 - AND the earlier certificate is still served
 - AND the next order for the name is a DNS-01 order
 
-#### Scenario: Queued work follows the reload
-- GIVEN a pass with three requested names waiting behind an open order, and a reload that removes the third from the requests file
-- WHEN the pass continues
-- THEN no order is created for the third
+#### Scenario: A reload during the commit
+- GIVEN the issuer has made its last check for `example.org` and has not yet renamed the bundle
+- WHEN a reload that changes the name's declaration reaches its hand-over to the issuer
+- THEN the hand-over completes only after the bundle is renamed and synced
+- AND the certificate is stored, and the new declaration applies from the name's next attempt
+
+#### Scenario: The operator's command during the commit
+- GIVEN the issuer is inside the commit section for a requested name
+- WHEN the operator runs `cert authority set <name> dns-01`
+- THEN the command returns only after the bundle is renamed, and the record then reads `dns-01`
+- AND had the command finished before the section began, the certificate would not have been stored
+
+#### Scenario: A claim does not overwrite the operator's word
+- GIVEN an unclaimed directory, and `cert authority set` writes `dns-01` to it while a requested name's attempt is being prepared
+- WHEN the start section runs
+- THEN it reads `dns-01`, creates no order, and reports the name as held
+- AND the record still reads `dns-01`
+
+#### Scenario: A queued withdrawal
+- GIVEN three requested names wait behind an open order, and a reload removes the third from the requests file
+- WHEN the issuance goes on
+- THEN no attempt record and no order exist for the third
+
+#### Scenario: A withdrawal during preparation
+- GIVEN a requested name leaves the requests file while the account is being opened for its attempt
+- WHEN the start section runs
+- THEN the attempt ends with no attempt record and no order
+
+#### Scenario: The lock cannot be taken
+- GIVEN another process holds the store lock and does not release it
+- WHEN the issuer reaches a start section, and in another run a commit section
+- THEN the start section gives up within five seconds, creates no order, and the name is tried again after ten minutes
+- AND the commit section drops its certificate at the attempt's deadline and stores nothing outside a section
+
+### Requirement: Authority moves without losing the served certificate
+An issuer SHALL take over a name recorded under another authority only when the base configuration declares it the issuer of that name, and only in the start section of an attempt, so only when the name is due; until then the record SHALL keep its word and the gateway SHALL report the name as waiting for a transfer, with the record's word and the declaration's word. A transfer SHALL rewrite the authority durably and SHALL NOT remove or rewrite the bundle. When the authority cannot be written, the name SHALL NOT be ordered and SHALL be tried again after ten minutes. A name that was transferred to a base authority and whose base declaration is then removed SHALL be held for a request, and SHALL be released only by the operator. `mjolnir-gateway cert authority set <name> <authority>` SHALL replace the authority record of an existing name directory and nothing else, SHALL refuse a name that has no directory, and SHALL tell the operator that a reload starts a pass; `cert authority show <name>` SHALL print the record, the declaration, and what the issuer will do. The certificate served for the name SHALL be the incumbent until a newer valid certificate for that single name is stored.
+
+#### Scenario: The operator reassigns a name and the first order is refused
+- GIVEN a stored certificate for `example.org` with authority `http-01` that is due, and the operator changes its apex to `certificates = "dns-01"` and reloads
+- AND the CA refuses the DNS-01 order
+- WHEN the pass has run and the gateway is restarted
+- THEN the authority reads `dns-01`
+- AND the earlier certificate is served, with the same bundle bytes
+- AND when the operator changes the apex back to `"http-01"`, the authority returns to `http-01` at the name's next attempt and the name is renewed over HTTP-01
+
+#### Scenario: A reassigned name that is not due
+- GIVEN a stored certificate for `example.org` with authority `http-01`, sixty days from its renewal lead
+- WHEN the operator changes its apex to `certificates = "dns-01"` and reloads
+- THEN the authority record still reads `http-01` and no order is created
+- AND the gateway reports the name as waiting for a transfer from `http-01` to `dns-01`
+
+#### Scenario: A request becomes a base name and back, before a transfer
+- GIVEN a requested name with authority `request` that is not due
+- WHEN the base configuration declares it with `http-01`, the gateway reloads, the declaration is removed again and the gateway reloads
+- THEN the authority record reads `request` throughout
+- AND the name is renewed as a request when it is due
+
+#### Scenario: A request becomes a base name and back, after a transfer
+- GIVEN a requested name that became due while the base configuration declared it with `http-01`, so that its authority reads `http-01`
+- WHEN the base declaration is removed and the gateway reloads, with the name still in the requests file
+- THEN no order is created and the name is reported as held
+- AND after `cert authority set <name> request` and a reload it is attempted when due
 
 #### Scenario: A held name is handed over
 - GIVEN a held requested name with a served certificate and authority `dns-01`
-- WHEN the operator runs `cert authority set <name> request` and the certificate is due
+- WHEN the operator runs `cert authority set <name> request` and reloads, and the certificate is due
 - THEN the name is ordered over HTTP-01
 - AND the earlier certificate is served until the new one is stored, and stays if the order fails
 
 #### Scenario: The authority cannot be written
-- GIVEN a name the base configuration reassigns, in a directory where the record cannot be replaced
+- GIVEN a due name the base configuration reassigns, in a directory where the record cannot be replaced
 - WHEN the issuance pass runs
-- THEN no order is created for it and it is reported as blocked
+- THEN no order is created for it and it is reported as waiting for a local retry
 - AND its stored certificate is still served
-- AND the next pass tries the transfer again
+- AND it is tried again after ten minutes
+
+#### Scenario: A name without a directory
+- GIVEN a name the store has no directory for
+- WHEN the operator runs `cert authority set` for it
+- THEN the command exits non-zero and creates nothing
 
 ### Requirement: The store records what produced each stored certificate
-The store SHALL record, keyed by the fingerprint of the leaf, whether a stored certificate was obtained by the issuer under `dns-01`, `http-01` or `request`, or adopted from a `[[cert]]` block. The gateway SHALL report that provenance only for a certificate whose fingerprint equals a recorded one, and SHALL report `unknown` otherwise. Provenance SHALL NOT take part in any decision to order, transfer, hold or adopt.
+The store SHALL record, keyed by the fingerprint of the leaf, whether a stored certificate was obtained by the issuer under `dns-01`, `http-01` or `request`. The entry SHALL be written in the commit section before the bundle is replaced, and the record SHALL hold at most two entries. The gateway SHALL report that provenance only for a certificate whose fingerprint equals a recorded one, and SHALL report `unknown` otherwise. Provenance SHALL NOT take part in any decision to order, transfer or hold.
 
 #### Scenario: Provenance follows the leaf, not the authority
 - GIVEN a certificate obtained under `http-01` is served, and the name's authority is then changed to `dns-01` and the DNS-01 order is refused
@@ -239,6 +305,11 @@ The store SHALL record, keyed by the fingerprint of the leaf, whether a stored c
 - GIVEN a bundle with no provenance record
 - WHEN the gateway is asked about the name
 - THEN its provenance is `unknown`
+
+#### Scenario: Three renewals
+- GIVEN a name renewed three times
+- WHEN its provenance record is read
+- THEN it holds two entries, one of which matches the bundle in place
 
 ### Requirement: The gateway issues HTTP-01 certificates into the store
 The gateway's issuer SHALL order HTTP-01 names itself, answer the challenge from the running gateway, and store the certificate in the store. It SHALL answer a challenge token only while the attempt for it is running, and SHALL stop answering when the attempt ends in any way. The webroot directory SHALL keep answering as before. Issuing or renewing an HTTP-01 name SHALL NOT write the base configuration, a drop-in, or any file outside the gateway's state directory.
@@ -266,19 +337,31 @@ The gateway's issuer SHALL order HTTP-01 names itself, answer the challenge from
 - THEN the file's content is returned
 
 ### Requirement: Certificate requests arrive in one file
-The gateway SHALL read requested names from the requests file at startup and on reload. It SHALL accept at most 1 MiB and at most 1,000 names, SHALL treat a `version` other than 1 as an unreadable file, and SHALL skip any name that is not a canonical lowercase hostname of at most 253 bytes without a wildcard while keeping the valid names around it. A missing file SHALL be an empty list. A file that cannot be read or parsed SHALL NOT prevent startup or a reload: at startup the list SHALL be empty, and on reload the previous list SHALL stay in force while routes are published as usual. The file SHALL NOT be part of the configuration digest. The gateway SHALL report the SHA-256 of the bytes of the file it last accepted, and, when the last read was refused, that it was.
+The gateway SHALL read requested names from the requests file at startup and on reload. It SHALL accept at most 1 MiB and at most 1,000 names, SHALL treat a `version` other than 1 as an unreadable file, and SHALL skip any name that is not a canonical lowercase hostname of at most 253 bytes without a wildcard while keeping the valid names around it. A missing file SHALL make the list in force empty, at startup and on reload, also after an earlier file was accepted. A file that cannot be read or parsed SHALL NOT prevent startup or a reload: at startup the list SHALL be empty, and on reload the previous list SHALL stay in force while routes are published as usual. The file SHALL NOT be part of the configuration digest. The gateway SHALL report where the list in force came from: an accepted file, with the SHA-256 of its bytes; a missing file; or nothing accepted in this process. That report SHALL change when the reload takes effect for certificates and not before. It SHALL also report the outcome of its last read, and for a refused read the kind of refusal, with the digest of the refused bytes when bytes were read and no digest when none were.
 
 #### Scenario: Unparseable file on reload
 - GIVEN the gateway runs with two requested names
 - WHEN the requests file is replaced by bytes that are not JSON, a route is added to a drop-in, and the gateway reloads
 - THEN the new route is live and `applied-config` holds the new digest
 - AND the two names are still wanted
-- AND the gateway reports the digest of the earlier file and that the last read was refused
+- AND the gateway reports the earlier file as the list in force and the last read as refused, with the digest of the refused bytes
 
 #### Scenario: Unparseable file at startup
 - GIVEN a requests file that is not JSON
 - WHEN the gateway starts
 - THEN it serves its stored certificates and orders no requested name
+- AND it reports that no list was accepted in this process
+
+#### Scenario: The file is removed after it was accepted
+- GIVEN the gateway runs with two requested names from an accepted file
+- WHEN the file is removed and the gateway reloads
+- THEN the list in force is empty and is reported as coming from a missing file
+- AND no requested name is ordered, and their stored certificates stay in the store
+
+#### Scenario: A read that returns no bytes
+- GIVEN, in turn, a requests file that is a directory, one that cannot be opened, and one of 1 MiB and one byte
+- WHEN the gateway reloads on each
+- THEN the previous list stays in force and the last read is reported as refused with its kind and no digest
 
 #### Scenario: Hostile names among valid ones
 - GIVEN a requests file listing `../x`, `a/b`, `UPPER.example.com`, `*.example.com`, `a.example.com.` and the valid name `ok.example.com`
@@ -287,9 +370,9 @@ The gateway SHALL read requested names from the requests file at startup and on 
 - AND no file or directory is created outside the store's name directories
 
 #### Scenario: Size and version
-- GIVEN, in turn, a file of exactly 1 MiB, a file one byte larger, a file with `version` 2, and a file with 1,001 valid names
+- GIVEN, in turn, a file of exactly 1 MiB, a file with `version` 2, and a file with 1,001 valid names
 - WHEN the gateway reloads on each
-- THEN the first is accepted, the second and third leave the previous list in force, and the fourth yields the first 1,000 names
+- THEN the first is accepted, the second leaves the previous list in force and is reported with its digest, and the third yields the first 1,000 names
 
 #### Scenario: A request does not disturb a route publication
 - GIVEN a configuration digest `D`
@@ -298,76 +381,118 @@ The gateway SHALL read requested names from the requests file at startup and on 
 - AND the gateway reports the digest of the new requests file
 
 ### Requirement: The issuer takes work in a stated order
-Within a pass the issuer SHALL try each name at most once and SHALL choose the next name again after every attempt, from the newest loaded configuration: first the names the base configuration declares, those without a usable certificate before the others and then by soonest expiry; then renewals of requested names by soonest expiry; then requested names that have no certificate, in the order of the requests file, starting after the last such name it ordered and wrapping at the end. One order SHALL run at a time.
+The issuer SHALL choose its next name again after every attempt, from the newest configuration handed to it, among the names that are runnable: declared to an issuer that may act, due, past the name's own wait, with the account not waiting, and, for a first certificate of a requested name, with a place free. The order SHALL be: first the names the base configuration declares, those without a usable certificate before the others and then by soonest expiry; then requested names that have a certificate of their own in the store, usable or expired, by soonest expiry; then requested names that have none, in the order of the requests file, starting after the last such name it attempted and wrapping at the end. When that last name has left the file the search SHALL start at the position it had. A pass SHALL end only when no name is runnable. One attempt SHALL run at a time. From the instant a name is runnable until its attempt starts, the issuer SHALL start attempts only for names ahead of it in this order, and at most one for each in any sixty minutes.
 
 #### Scenario: Operator names and renewals first
 - GIVEN twelve newly requested names, one requested name due for renewal and one base-declared name that is due
 - WHEN the issuance pass runs
-- THEN the base-declared name is ordered first and the renewal second
+- THEN the base-declared name is attempted first and the renewal second
 
 #### Scenario: A renewal that becomes due during a pass
 - GIVEN a pass that is ordering first certificates for requested names, with one order open
 - WHEN the certificate of another requested name enters its renewal lead
-- THEN the order after the open one is that renewal
+- THEN the attempt after the open one is that renewal
+
+#### Scenario: A wait that ends during a long pass
+- GIVEN sixteen names due for renewal, each attempt taking five minutes, and the first refused at minute zero with a wait of one hour
+- WHEN minute sixty passes while the pass is still running
+- THEN the first name is the next one chosen
+- AND every other name still receives its attempt, and the issuer does not sleep while a name is runnable
 
 #### Scenario: The tail of the list gets its turn
 - GIVEN twenty-five requested names without a certificate, of which the second is refused by the CA every time
 - WHEN three sixty-minute windows have passed in one process
-- THEN every one of the twenty-five has been ordered at least once
-- AND the second name was ordered again only after the names behind it had their turn
+- THEN every one of the twenty-five has been attempted at least once
+- AND the second name was attempted again only after the names behind it had their turn
+
+#### Scenario: The cursor's name is withdrawn
+- GIVEN the last first certificate was attempted for the fourth of eight requested names, and that name is then withdrawn
+- WHEN the next first certificate is chosen
+- THEN it is for the name that was fifth
+
+#### Scenario: An expired certificate of the name's own
+- GIVEN a requested name whose stored certificate has expired, and ten newly requested names with every place used
+- WHEN the issuance pass runs
+- THEN the expired name is attempted, as a renewal, without a place
 
 ### Requirement: The issuer wakes for work that becomes due
-After a pass the issuer SHALL start the next one no later than 60 seconds after the earliest of: the pass interval; the instant a wanted certificate enters its renewal lead; the end of the recorded wait of a due name; the instant a place for a first certificate becomes free when such work was deferred; the end of an account wait. A renewal that becomes due SHALL be ordered within ten minutes plus five minutes for each due name ahead of it in the stated order.
+While a name is runnable the issuer SHALL NOT be idle for longer than 60 seconds. When no name is runnable it SHALL sleep, and SHALL wake no later than 60 seconds after the earliest future instant at which a name can become runnable: a wanted certificate enters its renewal lead; the wait of a due name ends; a place for a first certificate becomes free while such a certificate waits for one; the account's wait ends; a retry time set after a local failure arrives; or the pass interval ends. An instant in the past SHALL NOT be a reason to wake. A name's wait SHALL be the earliest instant at which another attempt for it may start, and SHALL NOT be a promise that an attempt starts then. While the account waits, no attempt SHALL start and the issuer SHALL wake at the end of that wait.
 
 #### Scenario: A renewal becomes due while the issuer sleeps
 - GIVEN an idle issuer with a pass interval of twelve hours and a requested name whose certificate enters its renewal lead one hour from now
 - WHEN that instant passes, with no reload
-- THEN an order for that name is created within ten minutes
+- THEN an attempt for that name starts within 60 seconds
 
-#### Scenario: Deferred first certificates
-- GIVEN twelve newly requested names, of which ten were ordered and two deferred
-- WHEN sixty minutes have passed since the first of the ten orders, with no reload
-- THEN the two deferred names are ordered within ten minutes
+#### Scenario: Places that become free one by one
+- GIVEN ten first certificates started six minutes apart, and four more requested names waiting
+- WHEN sixty minutes have passed since the first of the ten, with no reload
+- THEN the four are attempted one each as a place becomes free, at about minutes 60, 66, 72 and 78
 
-#### Scenario: A failed name is tried when its wait ends
-- GIVEN a name whose order failed and whose recorded wait is one hour
+#### Scenario: A failed name with nothing ahead of it
+- GIVEN a name whose order failed and whose recorded wait is one hour, and no other runnable name
 - WHEN the hour has passed, with no reload
-- THEN the name is ordered again within ten minutes, and not before the hour
+- THEN the name is attempted within 60 seconds, and not before the hour
+
+#### Scenario: A failed name with names ahead of it
+- GIVEN that name, and four runnable names ahead of it in the stated order when its wait ends
+- WHEN the hour has passed
+- THEN the four are attempted first and the name after them
+
+#### Scenario: No spin while the account waits
+- GIVEN the account waits for one hour and three names are due whose own waits are in the past
+- WHEN the hour runs
+- THEN no attempt starts and the issuer chooses at most once before the hour ends
+- AND the three are attempted within 60 seconds of its end
+
+#### Scenario: A DNS-01 retry during other work
+- GIVEN a DNS-01 name refused at minute zero while HTTP-01 attempts go on for seventy minutes
+- WHEN minute sixty has passed
+- THEN the DNS-01 name is the next attempt of its class, with no reload and before the pass interval ends
 
 ### Requirement: First certificates for requested names are limited within one process lifetime
-Within the lifetime of one gateway process, the issuer SHALL create at most ten orders in any sixty minutes for requested names that have no certificate. An order SHALL count when it is created, whatever its outcome. This count SHALL NOT be promised across a restart: after a restart the bound on any one name is its recorded wait of at least one hour.
+Within the lifetime of one gateway process, the issuer SHALL start at most ten attempts in any sixty minutes for requested names that have no certificate of their own. An attempt SHALL count when it starts, before the CA is asked, whatever its outcome, and a place SHALL become free sixty minutes after the attempt that took it started. This count SHALL NOT be promised across a restart: after a restart the bound on any one name is its recorded wait of at least one hour.
 
 #### Scenario: Many new requests
 - GIVEN twelve newly requested names
 - WHEN the issuance pass runs
-- THEN ten of them are ordered and two are reported as deferred
+- THEN ten of them are attempted and two are reported as deferred
 
 #### Scenario: A timeout uses a place
 - GIVEN ten newly requested names, the first of which never completes its order
 - WHEN the pass has run
-- THEN the first attempt ended at its five-minute limit, the other nine were ordered, and no place is left in that sixty minutes
+- THEN the first attempt ended at its five-minute limit, the other nine were attempted, and no place is left in that sixty minutes
+
+#### Scenario: An order the CA accepted and the gateway did not hear of
+- GIVEN the CA accepts a new order for a requested name and its answer is lost
+- WHEN the attempt fails
+- THEN one place is used and the name waits at least one hour
 
 #### Scenario: A restart
-- GIVEN ten first orders were created and the gateway is restarted, with five more requested names that were never tried
+- GIVEN ten first certificates were attempted and the gateway is restarted, with five more requested names that were never tried
 - WHEN the first pass after the restart runs
-- THEN the five are ordered
-- AND none of the ten earlier names that still lack a certificate is ordered before its recorded wait ends
+- THEN the five are attempted
+- AND none of the ten earlier names that still lack a certificate is attempted before its recorded wait ends
 
 ### Requirement: An account failure is not a name's failure
-When the ACME account cannot be opened or registered, the issuer SHALL order no name until the account's wait ends, SHALL NOT write or lengthen the attempt record of any name, SHALL NOT use a place for a first certificate, and SHALL report the state as the account's. When one order fails, only that name SHALL wait.
+When the ACME account cannot be opened or registered, the issuer SHALL start no attempt until the account's wait ends, SHALL NOT write or lengthen the attempt record of any name, SHALL NOT use a place for a first certificate, and SHALL report the state as the account's. When one order fails, only that name SHALL wait. A `Retry-After` from the CA that is longer than the computed wait SHALL be kept, for a name and for the account.
 
 #### Scenario: The account cannot be registered
 - GIVEN three HTTP-01 names are due and the CA refuses the account registration
 - WHEN the issuance pass runs
 - THEN no order is created and no attempt record exists for any of the three
 - AND the gateway reports an account wait with its end, and no failure for a name
-- AND when the wait ends the three names are ordered
+- AND when the wait ends the three names are attempted
 
 #### Scenario: One order fails
 - GIVEN the account is open and the CA refuses the order of the first of three due names
 - WHEN the issuance pass runs
 - THEN that name has a recorded wait and the gateway reports no account wait
 - AND the other two receive their certificates
+
+#### Scenario: The CA asks for a longer wait
+- GIVEN the CA refuses an order with a `Retry-After` of three hours
+- WHEN the attempt ends
+- THEN the name's recorded wait is three hours, not one
 
 ### Requirement: A store directory belongs to one name
 The directory of a name in the store SHALL be derived from the name so that two different names never share a directory and the directory maps back to the name.
@@ -377,14 +502,56 @@ The directory of a name in the store SHALL be derived from the name so that two 
 - WHEN both are issued
 - THEN each has its own directory and its own certificate
 
-### Requirement: The controller does not write the base gateway configuration
-The controller SHALL NOT write or edit `gateway.toml`, SHALL NOT order certificates, and SHALL NOT read or write a private key of the gateway. To obtain a certificate it SHALL add the name, with the binding and the caller it was requested through, to the requests file. It SHALL take the name's declaration from one invocation of the gateway's tolerant loader and SHALL write nothing when: the name is `manual` or reserved (`409 name_managed_by_gateway`); the gateway does not report HTTP-01 support (`503 certificate_requests_unsupported`); the file is full and the name is not in it (`503 certificate_requests_full`). For a name the base configuration declares with `dns-01` or `http-01` it SHALL write no request and SHALL report what the gateway serves.
+### Requirement: Certificate requests are admitted only for names on the store allow-list
+The controller SHALL have a setting that lists exact hostnames, the store allow-list, which SHALL be empty when unset. It SHALL normalize each entry as it normalizes a name of the API, SHALL ignore and log as an error an entry that is not a canonical hostname without a wildcard, and SHALL use at most 16 entries. The running controller SHALL report the list in force in its own process. For a name on the list, `POST /api/certs/issue`, after its lookup and the refusals of that lookup, SHALL take the request path this capability defines. For every other name it SHALL issue as it did before this change: by the one-shot issue that installs a `[[cert]]` block. The nightly renewal SHALL NOT consult the list and SHALL renew every `[[cert]]` block as before. With the list empty the controller SHALL answer `POST /api/certs/issue`, `GET /api/certs` and every domain status as it did before this change, SHALL read no certificate state from the gateway, SHALL create no requests file and SHALL reload nothing on account of one. The list SHALL govern admission and what the API reports, and SHALL NOT govern renewal: a name whose request is in the requests file SHALL stay there, and be renewed by the gateway, when the name leaves the list.
+
+#### Scenario: A name that is not on the list
+- GIVEN the list holds `proof.example.com` and an app has custom domain `shop.example.com`
+- WHEN the owner of `shop.example.com` issues a certificate
+- THEN the one-shot issue runs and a `[[cert]]` block for `shop.example.com` is installed, as before this change
+- AND no requests file is written or read and the gateway is not asked about certificates
+
+#### Scenario: The list is empty
+- GIVEN the setting is not set
+- WHEN a certificate is issued, the certificate list is read, a domain is set and an app's status is read
+- THEN each answer equals the answer of the controller before this change
+- AND no requests file exists and the gateway was not asked about certificates
+
+#### Scenario: The nightly renewal ignores the list
+- GIVEN a `[[cert]]` block for `shop.example.com` that is due, and `shop.example.com` is on the list
+- WHEN the nightly renewal runs
+- THEN it reissues that certificate by the one-shot issue and reinstalls the block
+
+#### Scenario: A bad entry
+- GIVEN the setting holds `proof.example.com, *.example.com, a/b`
+- WHEN the controller starts
+- THEN the list in force is `proof.example.com` and the two other entries are logged as errors
+
+#### Scenario: The environment file changed after the start
+- GIVEN the controller was started with an empty list and a name has since been added to the environment file
+- WHEN the operator asks the running controller for its list
+- THEN it reports an empty list
+
+#### Scenario: A name leaves the list
+- GIVEN `proof.example.com` is requested, stored and served, and is then removed from the list and the controller restarted
+- WHEN its certificate becomes due
+- THEN the gateway renews it
+- AND a new `POST /api/certs/issue` for it takes the one-shot issue
+
+### Requirement: A request for an allow-listed name writes only the requests file
+For a name on the store allow-list the controller SHALL NOT write or edit `gateway.toml`, SHALL NOT start the one-shot issue, and SHALL NOT read or write a private key of the gateway. To obtain a certificate it SHALL add the name, with the binding and the caller it was requested through, to the requests file. It SHALL take the name's declaration from one invocation of the gateway's tolerant loader and SHALL write nothing when: the name is `manual` or reserved (`409 name_managed_by_gateway`); the gateway does not report HTTP-01 support (`503 certificate_requests_unsupported`); the file is full and the name is not in it (`503 certificate_requests_full`). It SHALL add a request only when the request would be the name's declaration in force: for a name the base configuration declares with `dns-01` or `http-01` it SHALL write none, whichever binding the name was found through, and SHALL report what the gateway serves.
 
 #### Scenario: Custom domain
-- GIVEN an app with custom domain `shop.example.com`
+- GIVEN an app with custom domain `shop.example.com`, which is on the list
 - WHEN its owner issues a certificate
 - THEN `shop.example.com` is in the requests file with binding `app`, that app, and that caller
 - AND `gateway.toml` has the bytes it had before
+
+#### Scenario: A name that already has a block
+- GIVEN `shop.example.com` is on the list and the base configuration has a `[[cert]]` block for it
+- WHEN its owner issues a certificate
+- THEN the status is 409 and the error is `name_managed_by_gateway`
+- AND the requests file is unchanged, and the block is still served and still renewed by the nightly renewal
 
 #### Scenario: Reserved name
 - GIVEN the gateway reports `api.example.net` as reserved by the base configuration with no issuer
@@ -398,14 +565,9 @@ The controller SHALL NOT write or edit `gateway.toml`, SHALL NOT order certifica
 - THEN the status is 200 with `status` `unchanged`
 - AND the requests file is unchanged
 
-#### Scenario: Concurrent requests
-- GIVEN fifty requests for fifty different names arrive together
-- WHEN all have returned
-- THEN the requests file lists all fifty
-
 #### Scenario: Older gateway
 - GIVEN a gateway binary that does not know `config classify --json`
-- WHEN a certificate is issued
+- WHEN a certificate is issued for a name on the list
 - THEN the status is 503 and the error is `certificate_requests_unsupported`
 - AND no requests file is written
 
@@ -416,7 +578,7 @@ The controller SHALL NOT write or edit `gateway.toml`, SHALL NOT order certifica
 - AND the requests file has the bytes it had before
 
 ### Requirement: A certificate request reaches the running gateway
-One controller process SHALL own the requests file and SHALL replace it whole and durably: the new file synced before the rename and its directory after it. A replacement that is not durable SHALL be reported to the caller as an error (`503 certificate_requests_unwritable`). When the file cannot be read, is not valid, has an unsupported version, or has a row the controller cannot understand, the controller SHALL write nothing to it and SHALL refuse requests and withdrawals with `503 certificate_requests_unreadable`. At start, after every change, and repeatedly while they differ, the controller SHALL compare the digest of its file with the digest the running gateway reports and SHALL reload the gateway until they are equal; a withdrawal SHALL be retried the same way. A request for a name already in the file SHALL start that comparison.
+One controller process SHALL own the requests file and SHALL replace it whole and durably: the new file synced before the rename and its directory after it. A failure before the rename SHALL leave the file unchanged and SHALL be reported as `503 certificate_requests_unwritable`. A failure to sync the directory after the rename SHALL be reported as `503 certificate_requests_uncertain`, SHALL leave the new bytes as the controller's list, and SHALL be repaired without a change of bytes: on the same request sent again and at every observation the controller SHALL sync the file and its directory again, and SHALL answer the request as admitted only once that succeeds. When the file cannot be read, is not valid, has an unsupported version, or has a row the controller cannot understand, the controller SHALL write nothing to it and SHALL refuse requests and withdrawals with `503 certificate_requests_unreadable`. For as long as it has a requests file or a non-empty allow-list, the controller SHALL compare the bytes it holds with the list the running gateway reports to be in force: at start, after every change, shortly after an agreement, and then at least every 60 seconds, without end. Agreement SHALL need the gateway to report an accepted file with the digest of those bytes and its last read as accepted. Whenever an answer shows no agreement the controller SHALL reload the gateway, at most once in ten seconds, and a change that arrives inside those ten seconds SHALL be followed by one reload when they end. While the gateway gives no usable answer the controller SHALL reload once per change and once at start, SHALL keep asking, and SHALL report the list as not known to be in force. A withdrawal SHALL be reconciled the same way. A request for a name already in the file SHALL start an observation.
 
 #### Scenario: The controller stops between the rename and the reload
 - GIVEN the controller replaced the requests file with a new name and was stopped before it signalled the gateway
@@ -434,25 +596,55 @@ One controller process SHALL own the requests file and SHALL replace it whole an
 - WHEN the operator withdraws it and the first reload is lost
 - THEN the controller reloads again until the gateway reports the digest of the file without that name
 
+#### Scenario: An older reload arrives after the agreement
+- GIVEN the gateway is reloading with a file that names `b.example.com`, and before that reload takes effect the controller withdraws the name and sees the gateway still report the earlier, equal list
+- WHEN the reload takes effect and the gateway reports the list with `b.example.com`
+- THEN the controller's next observation finds no agreement and reloads the gateway
+- AND the gateway then reports the list without `b.example.com`
+
+#### Scenario: The gateway restarts with a read failure
+- GIVEN the controller and the gateway agree, and the gateway is restarted while the requests file cannot be read
+- WHEN the file is readable again, with no API call
+- THEN the controller's next observation finds that the gateway accepted no list, and reloads it
+- AND the requested names are wanted again
+
+#### Scenario: The socket returns after a lost withdrawal
+- GIVEN the gateway gives no usable answer, a name is withdrawn, and the one reload sent for it is lost
+- WHEN the gateway answers again and reports the list with the name
+- THEN the controller reloads the gateway until it reports the list without it
+
+#### Scenario: Two changes within ten seconds
+- GIVEN a request is added and the gateway reloaded, and three seconds later a second request is added
+- WHEN ten seconds have passed since the first reload
+- THEN exactly one more reload is sent
+- AND agreement is reported only for the file with both names
+
 #### Scenario: A file the controller cannot understand
 - GIVEN, in turn, a requests file that is not JSON, one with `version` 2, and one with a row that has no `name`
-- WHEN a certificate is issued for a new name
+- WHEN a certificate is issued for a new name on the list
 - THEN the status is 503 and the error is `certificate_requests_unreadable`
 - AND the file has the bytes it had before
 
+#### Scenario: The file cannot be written
+- GIVEN the sync of the new file fails before the rename
+- WHEN a certificate is issued for a new name on the list
+- THEN the status is 503 and the error is `certificate_requests_unwritable`
+- AND the requests file has the bytes it had before
+
 #### Scenario: The directory cannot be synced
 - GIVEN the sync of the directory fails after the rename
-- WHEN a certificate is issued for a new name
-- THEN the status is 503 and the error is `certificate_requests_unwritable`
-- AND the controller's list is what the file on disk holds
+- WHEN a certificate is issued for a new name on the list
+- THEN the status is 503 and the error is `certificate_requests_uncertain`
+- AND the name is in the file, the controller reports that durability is owed, and the gateway is still brought to that list
+- AND when the same request is sent again and the sync succeeds, it is answered as admitted and durability is no longer owed
 
 ### Requirement: The controller reports a certificate when the gateway serves it
-The controller SHALL take "a certificate is served for this host" from the running gateway, through the `certificates` operation of its query socket, and from nowhere else. It SHALL read that operation only through the one socket reader capability `gateway-serving-query` defines, with that reader's check of the answering peer, its deadline and its bounds unchanged, and SHALL treat an answer from a peer that is not the gateway service, a reply that fails its checks, a missing socket, and a gateway that answers `bad_request` because it lacks the operation, alike as no answer. The setting that selects how a publication is confirmed SHALL NOT turn certificate reads off. It SHALL count a host as served only when the gateway's TLS listener is bound and the listener would select a usable certificate that covers the host. Before it adds a request it SHALL ask the gateway once and keep whether the name is already served exactly, the gateway's instance and the issuer's attempt number. After admission it SHALL wait at most 120 seconds and return: 200 with `status` `unchanged` when the name was served exactly before; 200 with `status` `installed` and `not_after` when the gateway comes to serve a certificate selected for exactly that name; `500 cert_issue_failed`, with the gateway's one word for the kind of failure as `reason` and no text of the CA, when the gateway reports a failed attempt for the name that is newer than the one it noted, by instance and attempt number; otherwise 202 with `status` `pending` and a null `not_after`. Without the earlier answer it SHALL NOT return `cert_issue_failed`. The request SHALL stay in the file in every case. `not_after` SHALL be a string in the form the API returned before this change. `cert_present` SHALL stay a boolean wherever it was one: true only when the host is served, false otherwise, including when the gateway cannot be asked; a new field `cert_state` SHALL be `served`, `absent` or `unknown`.
+For a name on the store allow-list the controller SHALL take "a certificate is served for this host" from the running gateway, through the `certificates` operation of its query socket, and from nowhere else. It SHALL read that operation only through the one socket reader capability `gateway-serving-query` defines, with that reader's check of the answering peer, its deadline and its bounds unchanged, and SHALL treat an answer from a peer that is not the gateway service, a reply that fails its checks, a missing socket, and a gateway that answers `bad_request` because it lacks the operation, alike as no answer. The setting that selects how a publication is confirmed SHALL NOT turn certificate reads off. It SHALL count a host as served only when the gateway's TLS listener is bound and the listener would select a usable certificate that covers the host, and SHALL read that from the catalog part of an answer alone. Before it adds a request it SHALL ask the gateway once and keep whether the name is already served exactly, the gateway's instance and the issuer's attempt number. After admission it SHALL wait at most 120 seconds and return: 200 with `status` `unchanged` when the name was served exactly before; 200 with `status` `installed` when the gateway comes to serve a certificate selected for exactly that name; `500 cert_issue_failed`, with the gateway's one word for the kind of failure as `reason` and no text of the CA, when the gateway reports a failed attempt for the name that is newer than the one it noted, by instance and attempt number; otherwise 202 with `status` `pending` and a null `not_after`. Without the earlier answer it SHALL NOT return `cert_issue_failed`. The request SHALL stay in the file in every case. `not_after` in the answer of `POST /api/certs/issue` SHALL be the expiry as an ISO 8601 string in UTC, the form that answer had before this change, or null. `cert_present` SHALL stay a boolean wherever it was one: for a name on the list, true only when the host is served and false otherwise, including when the gateway cannot be asked, with a new field `cert_state` of `served`, `absent` or `unknown` beside it; for a name not on the list, the value it had before this change and no `cert_state`.
 
 #### Scenario: Served
 - GIVEN the gateway stores and serves the certificate twenty seconds after the reload
 - WHEN the issue request is waiting
-- THEN it returns 200 with `status` `installed` and the certificate's `not_after` as a string
+- THEN it returns 200 with `status` `installed` and `not_after` in the form `2027-03-20T12:00:00Z`
 
 #### Scenario: Already served
 - GIVEN the gateway serves a certificate selected for exactly `shop.example.com` before the request
@@ -464,6 +656,11 @@ The controller SHALL take "a certificate is served for this host" from the runni
 - WHEN the wait ends
 - THEN the response is 202 with `status` `pending`
 - AND the name is still in the requests file
+
+#### Scenario: Stored and not yet in the catalog
+- GIVEN an answer whose issuer part reports the name's attempt as stored and whose catalog part does not yet cover the host
+- WHEN the issue request reads it
+- THEN it does not return `installed` on that answer and asks again
 
 #### Scenario: Refused by the CA
 - GIVEN the gateway reports a failed attempt of kind `validation` for the name, with a higher attempt number than the one noted before the request
@@ -478,57 +675,31 @@ The controller SHALL take "a certificate is served for this host" from the runni
 - THEN the response is 202 with `status` `pending`, not 500
 
 #### Scenario: A catalog without a listener
-- GIVEN a gateway whose configuration has no TLS listener and whose store holds a certificate for the host
+- GIVEN a gateway whose configuration has no TLS listener and whose store holds a certificate for a host on the list
 - WHEN a domain status is read
 - THEN `cert_present` is false and `cert_state` is `absent`
 
 #### Scenario: Gateway cannot be asked
 - GIVEN the query socket does not answer
-- WHEN a domain is set and its status is read
+- WHEN a domain on the list is set and its status is read
 - THEN both answers have status 200, `cert_present` false and `cert_state` `unknown`
 - AND the `mj` client built before this change prints the answer without an error
 
 #### Scenario: A gateway that lacks the operation
 - GIVEN a running gateway that answers the `certificates` request with `bad_request`
-- WHEN a certificate is issued for a new name and a route is published
+- WHEN a certificate is issued for a new name on the list and a route is published
 - THEN the issue returns 202 with `status` `pending`, with the name in the requests file
 - AND the publication is confirmed through the socket, not by inference
 
 #### Scenario: The publication setting is off
-- GIVEN the setting that selects how a publication is confirmed is `off`, and the gateway serves a certificate for a host
+- GIVEN the setting that selects how a publication is confirmed is `off`, and the gateway serves a certificate for a host on the list
 - WHEN the status of that host's domain is read
 - THEN `cert_present` is true and `cert_state` is `served`
 
-### Requirement: New certificate installs can be frozen
-The controller SHALL have a setting with the values `open` and `frozen`. It SHALL treat an unset value as `open`, and a value that is set and is neither word as `frozen`. The running controller SHALL report the value in force in its own process to the operator. While frozen it SHALL refuse a certificate request for a name that is not in the requests file and that the base configuration does not declare, with `503 certificate_installs_frozen` and a message that says existing certificates keep being served and renewed; it SHALL write nothing for that name; it SHALL NOT withdraw a request; and it SHALL answer for every other name as when open.
-
-#### Scenario: A new name during the freeze
-- GIVEN installs are frozen and `new.example.com` is an app's custom domain with no request
-- WHEN its owner issues a certificate
-- THEN the status is 503 and the error is `certificate_installs_frozen`
-- AND the requests file has the bytes it had before
-
-#### Scenario: A name that already has a request
-- GIVEN installs are frozen and `shop.example.com` is in the requests file and served
-- WHEN its owner issues a certificate
-- THEN the status is 200 and `status` is `unchanged`
-
-#### Scenario: The setting is missing
-- GIVEN the setting is not set
-- WHEN a certificate is issued for a new name
-- THEN the name is added to the requests file
-- AND the running controller reports `open`
-
-#### Scenario: The setting is misspelt
-- GIVEN the setting holds `frozzen`
-- WHEN the controller starts and a certificate is issued for a new name
-- THEN the status is 503 and the error is `certificate_installs_frozen`
-- AND the running controller reports `frozen` and has logged the value as an error
-
-#### Scenario: The handoff asks the running controller
-- GIVEN the environment file holds `frozen` and the controller was started before that line was added
-- WHEN the operator asks the running controller for its mode
-- THEN it reports `open`
+#### Scenario: A name that is not on the list
+- GIVEN an app whose custom domain is not on the list and has a `[[cert]]` block
+- WHEN its status is read
+- THEN `cert_present` is true, as before this change, and the answer has no `cert_state`
 
 ### Requirement: The configuration check reports issuers
 `mjolnir-gateway config check --json` SHALL report `http01`, true when the gateway will order requested names, and `certificates`, one row for every name the base configuration declares or reserves and for every requested name, giving the name, the issuer or null, whether the pin, a `[[cert]]`, a `[[domain]]` or a request declared it, the apex that decided, the reason a reserved name has no issuer, and whether it is also requested. `names` SHALL be the DNS-01 names. The object's `version` SHALL stay 1. `--requests FILE` SHALL substitute a candidate requests file. `mjolnir-gateway config classify --json <host>` SHALL load as `config classify` does and SHALL report the host's class, `http01`, and that same declaration for the host, or null for an undeclared name.
@@ -544,9 +715,10 @@ The controller SHALL have a setting with the values `open` and `frozen`. It SHAL
 - THEN the unlisted route, the names of the `none` apex and the wildcard of the `http-01` apex each have a row with a null issuer and the reasons `not_in_pin`, `certificates_none` and `wildcard_needs_dns01`
 
 #### Scenario: A configuration shaped like production
-- GIVEN the twelve `[[domain]]` blocks and base routes of production with the keys of the rollout, and the pin
+- GIVEN the twelve `[[domain]]` blocks and base routes of production, the pin, and a `[[cert]]` block for some of the names
 - WHEN `config check --json` runs
-- THEN `certificates` has a row for each of the 22 names the base configuration yields
+- THEN `certificates` has a row for each of the 22 names the base configuration yields and for each `[[cert]]` host
+- AND `names` is the six pinned names
 
 #### Scenario: One host, tolerant loader
 - GIVEN a base configuration with a requested name `blog.example.com` and a drop-in that does not parse
@@ -558,80 +730,26 @@ The controller SHALL have a setting with the values `open` and `frozen`. It SHAL
 - WHEN `config check --json --requests <candidate>` runs
 - THEN `certificates` has a row for `new.example.com` declared by `request`
 
-### Requirement: Every certificate the old renewal served has a renewal owner
-`mjolnir-gateway cert adopt plan` SHALL list every `[[cert]]` block of the base file as written, including blocks the loader does not use, and SHALL write nothing. For each it SHALL give the issuer and authority its host would have if the block were removed, an action, whether the controller's nightly renewal served it, and its renewal owner after the handoff: the gateway's DNS-01 or HTTP-01 issuer, the operator, or none. It SHALL exit non-zero while a block the nightly renewal served has no renewal owner, unless the operator named that host as accepted. It SHALL print the earliest instant at which any listed certificate would be refused.
+### Requirement: A withdrawn request ends renewal and nothing else
+Withdrawing a name from the requests file SHALL leave the name's bundle and its authority record in the store. The gateway SHALL create no further order for the name, and SHALL keep serving the stored certificate whenever its ordinary selection picks it. A name that is requested again SHALL be renewed again under the authority it has.
 
-#### Scenario: A kept block is not a renewer
-- GIVEN a `[[cert]]` with a valid single-name certificate for a host that is neither declared by the base configuration nor requested
-- WHEN `plan` runs
-- THEN the row's renewal owner is none and `plan` exits non-zero
-- AND after a request for that host exists, the row's action is `adopt` and its renewal owner is the gateway's HTTP-01 issuer
+#### Scenario: Withdrawn
+- GIVEN a requested name with a stored certificate that is served
+- WHEN the operator withdraws it and the gateway holds the new list
+- THEN the certificate is still served and the bundle is unchanged
+- AND when the certificate enters its renewal lead no order is created for it
 
-#### Scenario: Accepted by the operator
-- GIVEN that first row and `--accept-unrenewed` naming its host
-- WHEN `plan` runs
-- THEN it exits zero and prints the host with the date its certificate ends
+#### Scenario: Requested again
+- GIVEN that name, withdrawn, with its certificate still served
+- WHEN it is issued again through the API while on the store allow-list
+- THEN the request is in the file again and the answer is `unchanged`
+- AND the name is renewed when due
 
-#### Scenario: A block the loader skips
-- GIVEN a `[[cert]]` whose host is a wildcard
-- WHEN `plan` runs
-- THEN the block has a row with action `keep`, the reason, and renewal owner operator
+### Requirement: The previous gateway serves a store this change has written
+Every file this change adds to the gateway's state directory or beside the base configuration SHALL be one that the gateway build deployed before this change ignores. That build SHALL start on such a state, SHALL serve every single-name bundle in the store while ACME is enabled, and SHALL create no order for a name it did not order before.
 
-### Requirement: Existing certificates are adopted by copy
-`cert adopt apply` SHALL copy a certificate into the store only when it is valid now, its only name is the host, its key matches, and the host's declaration after removal of the block is `http-01`. It SHALL create the name's directory complete, with its authority, its provenance `adopted`, and key and full chain equal to the block's files as read back through the store's reader, in one step that fails when the directory exists. It SHALL refuse, before writing anything, a name whose directory exists, except that a directory already holding the same leaf under the same authority SHALL be reported as already adopted. It SHALL report a row as failed when the result was not synced to disk. It SHALL NOT replace anything in the store, and SHALL NOT change or delete the files of the block, the configuration, or any other file that existed before it ran. `cert adopt verify` SHALL run as the gateway's user and SHALL fail, naming the host, for every block removed in a candidate configuration unless, with the requests file the gateway will read: ACME is enabled in the candidate; the name has a declared issuer whose authority the store records; the listener's selection for that host, from the candidate and the store, is the stored certificate of that exact name; and its key and full chain equal the block's.
-
-#### Scenario: Adoption
-- GIVEN a `[[cert]]` for a requested name with a valid single-name certificate
-- WHEN `apply` runs and the gateway reloads with the block removed
-- THEN the same certificate, with the same chain, is served for that name
-- AND the files of the block have the bytes and modification time they had before
-
-#### Scenario: Undo
-- GIVEN the block of an adopted name has been removed
-- WHEN the saved configuration with the block is restored and the gateway reloads
-- THEN the same certificate is served for that name
-
-#### Scenario: Not adoptable
-- GIVEN `[[cert]]` blocks holding a certificate with several names, a wildcard host, an expired certificate, and a host with no declaration after removal
-- WHEN `apply` runs
-- THEN none of them is copied
-- AND `plan` gives the reason for each
-
-#### Scenario: Killed in the middle
-- GIVEN `apply` is killed at each point between its first write and its last sync, with other rows still to do
-- WHEN the store is inspected and `apply` runs again
-- THEN at no point did the store hold a directory with a bundle and no authority, or part of a bundle
-- AND after the second run every adoptable certificate is in the store
-
-#### Scenario: The daemon commits first
-- GIVEN `apply` has inspected a name with no directory, and the running gateway then creates that directory for an order
-- WHEN `apply` reaches its publishing step
-- THEN the row is refused and reported
-- AND every file the gateway wrote in that directory is unchanged
-
-#### Scenario: The same certificate under another authority
-- GIVEN the store holds the block's certificate for the host, with no authority record
-- WHEN `apply` runs
-- THEN the row is reported as a conflict and nothing is written
-
-#### Scenario: Another certificate is already stored
-- GIVEN the store holds a different certificate for the host of a block
-- WHEN `apply` runs
-- THEN that row is refused and reported
-- AND the stored bundle is unchanged
-
-#### Scenario: Not synced
-- GIVEN the sync of the store's directory fails
-- WHEN `apply` runs
-- THEN the row is reported as not durable and `apply` exits non-zero
-- AND a second run with a working sync reports the row as already adopted and exits zero
-
-#### Scenario: Block removed too early
-- GIVEN a candidate configuration without the block of a name that was not adopted
-- WHEN `verify --candidate` runs
-- THEN it exits non-zero and names that host
-
-#### Scenario: A candidate that would not serve the copy
-- GIVEN adopted names and, in turn, a candidate with ACME disabled, and a candidate in which an adopted name's authority is held
-- WHEN `verify --candidate` runs on each
-- THEN it exits non-zero and names the hosts
+#### Scenario: The previous binary on a store with a requested name
+- GIVEN a state directory holding a requested name's bundle with its authority and provenance records and the store lock file, and a requests file beside the base configuration
+- WHEN the previous gateway build starts on it with the unchanged base configuration
+- THEN it starts, serves that name's certificate for its server name, and serves every other certificate as before
+- AND it creates no order for that name
