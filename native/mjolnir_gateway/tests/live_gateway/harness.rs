@@ -16,7 +16,42 @@ use time::OffsetDateTime;
 
 use crate::fakes::World;
 
-pub const BIN: &str = env!("CARGO_BIN_EXE_mjolnir-gateway");
+/// The gateway binary under test: the first of these that is a file.
+///
+/// 1. `CARGO_BIN_EXE_mjolnir-gateway` in the environment. Cargo sets it when
+///    it runs the tests, and a person can set it to choose a binary.
+/// 2. The same variable as it was when the tests were compiled. Some cargo
+///    versions set it only at run time, so it may be absent here.
+/// 3. `mjolnir-gateway` in the profile directory this test executable was
+///    built into (`target/<profile>/deps/live_gateway-*` is two levels below
+///    it). That finds the binary when a prebuilt test executable is run
+///    directly, by another user or with an empty environment.
+pub fn bin() -> &'static Path {
+    static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BIN.get_or_init(|| {
+        const KEY: &str = "CARGO_BIN_EXE_mjolnir-gateway";
+        let beside = std::env::current_exe().ok().and_then(|exe| {
+            let profile_dir = exe.parent()?.parent()?;
+            Some(profile_dir.join("mjolnir-gateway"))
+        });
+        let candidates: Vec<PathBuf> = [
+            std::env::var_os(KEY).map(PathBuf::from),
+            option_env!("CARGO_BIN_EXE_mjolnir-gateway").map(PathBuf::from),
+            beside,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        match candidates.iter().find(|path| path.is_file()) {
+            Some(path) => path.clone(),
+            None => panic!(
+                "no mjolnir-gateway binary to test. Looked at {candidates:?}. Build it with \
+                 `cargo test -p mjolnir-gateway --no-run`, or set {KEY} to a binary built with \
+                 the issuance-test-hooks feature."
+            ),
+        }
+    })
+}
 
 // The binary under test must carry the test seams. Without them it would talk
 // to the real Cloudflare and ignore the timings below.
@@ -630,7 +665,7 @@ fn bounded(mut command: Command, what: &str) -> std::process::Output {
 }
 
 pub fn config_check(config: &Path) -> Result<serde_json::Value, String> {
-    let mut command = Command::new(BIN);
+    let mut command = Command::new(bin());
     command
         .args(["config", "check", "--json", "--config"])
         .arg(config);
@@ -757,7 +792,7 @@ impl Env {
     }
 
     pub fn command(&self) -> Command {
-        let mut command = Command::new(BIN);
+        let mut command = Command::new(bin());
         command
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
