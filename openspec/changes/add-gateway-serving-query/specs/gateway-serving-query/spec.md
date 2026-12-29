@@ -227,7 +227,7 @@ After it has put a generated route file in place, the controller SHALL ask the g
 - GIVEN a redeploy whose publication is confirmed by the gateway
 - WHEN the deploy receives the result
 - THEN the body it judges is the body of the `config check` run after the reload
-- AND the same case with the setting `off` hands on an equal body
+- AND the same case with the setting `off` hands on a body with the same hosts
 
 #### Scenario: The files change after the gateway applied them
 - GIVEN the gateway has applied a load above the noted count
@@ -342,10 +342,10 @@ The controller SHALL read a reply under one time limit that covers connecting, r
 ### Requirement: A stop needs every condition the earlier controller needed
 The controller SHALL decide the stop of a deploy's previous VM where the controller of commit `87eec25f` decides it, in the deploy's process and under the same lock, and SHALL evaluate every condition of that controller with the same code on the same input: the body of the publication's `config check`, the registry count and epoch read last, and the registered process compared immediately before the stop is sent. A stop SHALL NOT be sent unless every one of those conditions holds. Two things SHALL differ from that controller and nothing else: the evidence on which a publication counts as applied by the gateway, and one added condition before the stop. With the setting `off`, and whenever a publication is confirmed by inference, nothing SHALL differ.
 
-Excluded. This requirement and the next do not promise that no sequence of events can stop a VM that is still routed. They do not cover: any change of the gateway's table after the question before the stop was answered; a later publication of the controller that changes what is served while a stop is decided; a domain edit that read the app's row before the deploy and writes afterwards, and its authorisation; a certificate install that writes an older base file back; a stop that was sent and not seen to finish, which may take effect later (all owned by bead `mjolnir-08hs.9`); a VM that an operator adopts before the deploy that created it has committed (bead `mjolnir-k9rm`); a kept VM, which nothing stops later (bead `mjolnir-migo`); who wrote `applied-config` when a publication is confirmed by inference (node `mjolnir-08hs.7`); a listener inherited from a process that has died; an app without a domain, whose previous VM is stopped at once as before; the health of the new VM, connections opened under an earlier table, and the reuse of an address.
+Excluded. This requirement and the next do not promise that no sequence of events can stop a VM that is still routed. They do not cover: any change of the gateway's table after the instant that the answer to the question before the stop describes; a later publication of the controller that changes what is served while a stop is decided; a domain edit that read the app's row before the deploy and writes afterwards, and its authorisation; a certificate install that writes an older base file back; a stop that was sent and not seen to finish, which may take effect later (all owned by bead `mjolnir-08hs.9`); a VM that an operator adopts before the deploy that created it has committed (bead `mjolnir-k9rm`); a kept VM, which nothing stops later (bead `mjolnir-migo`); who wrote `applied-config` when a publication is confirmed by inference (node `mjolnir-08hs.7`); a listener inherited from a process that has died; an app without a domain, whose previous VM is stopped at once as before; the health of the new VM, connections opened under an earlier table, and the reuse of an address.
 
 #### Scenario: Every keep of the earlier controller
-- GIVEN each case of the earlier controller's cutover tests in which the previous VM is kept
+- GIVEN each case of the earlier controller's cutover tests in which a deploy that displaced a VM of an app with a routed domain keeps that VM, other than the case of a marker that is late
 - WHEN the same case runs with the publication confirmed by inference, and again with it confirmed by the gateway
 - THEN the previous VM is kept in both
 
@@ -367,7 +367,7 @@ Excluded. This requirement and the next do not promise that no sequence of event
 - AND with the setting `off` the same case keeps the previous VM
 
 ### Requirement: One more look before the stop can only keep the VM
-When a publication was confirmed by the gateway, the deploy SHALL ask the gateway once more after every earlier condition has held and before it reads the registry count. It SHALL send the stop only when that answer passes every check; comes from the instance that confirmed the publication, with a generation not lower; shows the gateway at rest with its most recent reload applied; shows the app's domain served at the new VM's address and port alone; and shows no route declaration that points to the previous VM's address. In every other case, which includes no entry at the socket path, no answer in time and a reload in flight, the deploy SHALL keep the previous VM and SHALL report it by name as possibly still running, with the result it gives today for a route that is not confirmed. This condition SHALL NOT replace or relax any other condition, and SHALL NOT be asked when the publication was confirmed by inference. It does not exclude a change of the gateway's table after the answer was read; that is under "Excluded" in the requirement before this one.
+When a publication was confirmed by the gateway, the deploy SHALL ask the gateway once more after every earlier condition has held and before it reads the registry count. It SHALL send the stop only when that answer passes every check; comes from the instance that confirmed the publication, with a generation not lower; shows the gateway at rest with its most recent reload applied; shows the app's domain served at the new VM's address and port alone; and shows no route declaration that points to the previous VM's address. In every other case, which includes no entry at the socket path, no answer in time and a reload in flight, the deploy SHALL keep the previous VM and SHALL report it by name as possibly still running, with the result it gives today for a route that is not confirmed. This condition SHALL NOT replace or relax any other condition, and SHALL NOT be asked when the publication was confirmed by inference. It does not exclude a change of the gateway's table after the instant that the answer describes; that is under "Excluded" in the requirement before this one.
 
 #### Scenario: Nothing changed
 - GIVEN a redeploy that replaced VM A with VM B, confirmed by the gateway, and a gateway whose table has not changed since
@@ -417,7 +417,7 @@ When a publication was confirmed by the gateway, the deploy SHALL ask the gatewa
 - THEN the gateway is not asked, and the stop is decided as before this change
 
 ### Requirement: Nothing is written when the gateway already serves the routes
-The controller SHALL NOT write the generated file and SHALL NOT signal a reload when all of these hold: the gateway answers and is at rest; its most recent reload was applied; the generated file on disk holds exactly the routes the controller would write; the gateway's declarations from that file are exactly those routes; each of those routes is served alone at its address in the gateway's answer; and the digest in the gateway's answer equals the digest of the `config check` the controller ran in that pass. When any of them does not hold it SHALL publish in the normal way. A publication that ends without a write SHALL hand on the body of that check, and is a confirmation and nothing more: a stop after it is decided by the same conditions as after any other confirmation.
+The controller SHALL NOT write the generated file and SHALL NOT signal a reload when all of these hold: the gateway answers and is at rest; its most recent reload was applied; the generated file on disk holds exactly the routes the controller would write; the gateway's declarations from that file are exactly those routes; each of those routes is served alone at its address in the gateway's answer; and a fresh `config check` of the files on disk, which the controller SHALL run after it has that answer and under the publication's deadline, has the digest that is in the answer. The controller SHALL read the generated file for this comparison after it has the answer as well. When any of them does not hold it SHALL publish in the normal way. A publication that ends without a write SHALL hand on the body of that later check, whether or not a deploy is waiting for it, and is a confirmation and nothing more: a stop after it is decided by the same conditions as after any other confirmation.
 
 #### Scenario: An app that can never be published
 - GIVEN fifteen published domains and one registry domain under an undeclared apex
@@ -442,6 +442,21 @@ The controller SHALL NOT write the generated file and SHALL NOT signal a reload 
 - GIVEN the file and the live table both hold the routes the controller would write, and the gateway's most recent reload was refused
 - WHEN the controller publishes
 - THEN it writes the file and signals a reload
+
+#### Scenario: Nothing changed, and a deploy waits
+- GIVEN a deploy that replaced VM A with VM B, whose route an earlier pass has already published, and files and a live table that have not changed since
+- WHEN the pass that the deploy waits for runs
+- THEN nothing is written and no reload is signalled
+- AND the body the deploy judges is the body of a `config check` that was run after the gateway's answer
+- AND A is stopped
+
+#### Scenario: The disk was clean before the table was
+- GIVEN a deploy that replaced VM A with VM B, whose route an earlier pass has already published, and a hand-written drop-in, loaded by the gateway, that routes another name to A's address
+- AND the drop-in is removed and a reload that has read the files without it is held before its swap
+- AND the controller's pass reads the files, the drop-in is then put back without a signal, and the held reload swaps its table in before the controller asks the gateway
+- WHEN the pass continues, and nothing else happens
+- THEN the pass writes the file and signals a reload, because the check it runs after the answer has another digest
+- AND A keeps running
 
 #### Scenario: A route to the previous VM waits on disk
 - GIVEN a deploy that replaced VM A with VM B, and a generated file and a live table that both hold the routes the controller would write
