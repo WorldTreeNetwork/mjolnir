@@ -246,10 +246,9 @@ defmodule Mjolnir.Gateway.VetoDeployTest do
     end
 
     test "a socket nobody listens on", %{ctx: ctx} do
-      path = Path.join(System.tmp_dir!(), "v#{System.unique_integer([:positive])}.sock")
+      path = Sim.socket_path()
       {:ok, listener} = :gen_tcp.listen(0, ifaddr: {:local, path})
       :gen_tcp.close(listener)
-      on_exit(fn -> File.rm(path) end)
 
       kept(ctx, "connect",
         ops: [serving: nil, socket: path, unit_pids: fn -> {:ok, [Sim.os_pid()]} end]
@@ -261,8 +260,7 @@ defmodule Mjolnir.Gateway.VetoDeployTest do
     end
 
     test "a socket that never answers: about a second, and the lock is free", %{ctx: ctx} do
-      path = Path.join(System.tmp_dir!(), "v#{System.unique_integer([:positive])}.sock")
-      on_exit(fn -> File.rm(path) end)
+      path = Sim.socket_path()
       Sim.listener!(path, fn -> [:hang] end)
       parent = self()
 

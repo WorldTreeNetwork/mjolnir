@@ -256,9 +256,17 @@ defmodule Mjolnir.Test.GatewaySim do
   which the connection is closed. Returns the options that ask it.
   """
   def listen(sim) do
-    path = Path.join(System.tmp_dir!(), "sim-#{System.unique_integer([:positive])}.sock")
+    path = socket_path()
     listener = listener!(path, fn -> respond(sim) end)
     {listener, [socket: path, unit_pids: fn -> {:ok, [os_pid()]} end]}
+  end
+
+  @doc "A path short enough for a socket, not used before, and removed after the test."
+  def socket_path do
+    name = Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+    path = Path.join(System.tmp_dir!(), "mj-serving-#{name}.sock")
+    ExUnit.Callbacks.on_exit(fn -> File.rm(path) end)
+    path
   end
 
   def os_pid, do: String.to_integer(System.pid())

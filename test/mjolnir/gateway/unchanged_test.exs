@@ -129,7 +129,12 @@ defmodule Mjolnir.Gateway.UnchangedTest do
 
     # C0's digest equals the gateway. The check after the snapshot does not.
     # Comparing C0 would skip the write; this must not.
-    refute unchanged?(publish(path, events, answer(), later_digest: @other))
+    refute unchanged?(
+             publish(path, events, answer(), first_digest: @digest, later_digest: @other)
+           )
+
+    # And the other way round it is unchanged, whatever the first check said.
+    write_r!(path)
 
     assert {:ok, _, {:confirmed, body, {:unchanged, _, _, _}}} =
              publish(path, events, answer(), later_digest: @digest)
@@ -187,7 +192,7 @@ defmodule Mjolnir.Gateway.UnchangedTest do
 
           body =
             if n == 0 do
-              check_body("c0", @other)
+              check_body("c0", Keyword.get(extra, :first_digest, @other))
             else
               check_body("later", later)
             end

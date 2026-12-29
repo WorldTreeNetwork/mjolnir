@@ -16,17 +16,14 @@ defmodule Mjolnir.Gateway.ServingClientTest do
   @frame 8 * 1024 * 1024
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "client-#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "client-#{Mjolnir.VmId.generate()}")
     on_exit(fn -> File.rm_rf(dir) end)
 
     sim = Sim.start!(dir)
     Sim.save!(sim, "gateway.d/apps.toml", Sim.route("app.example.com", "10.0.0.2:3000"))
     for _ <- 1..3, do: Sim.signal(sim)
 
-    # A short path: a unix socket's path has about a hundred bytes.
-    path = Path.join(System.tmp_dir!(), "sc#{System.unique_integer([:positive])}.sock")
-    on_exit(fn -> File.rm(path) end)
-
+    path = Sim.socket_path()
     %{sim: sim, dir: dir, path: path, opts: [socket: path, unit_pids: &me/0]}
   end
 
@@ -421,8 +418,7 @@ defmodule Mjolnir.Gateway.ServingClientTest do
           assert head.instance =~ ~r/\A[0-9a-f]{32}\z/
 
           # This process is outside the unit, whoever runs it.
-          by_hand = Path.join(System.tmp_dir!(), "hand#{System.unique_integer([:positive])}.sock")
-          on_exit(fn -> File.rm(by_hand) end)
+          by_hand = Sim.socket_path()
           Sim.listener!(by_hand, fn -> "{}\n" end)
           assert Serving.ask([], socket: by_hand) == {:unavailable, "peer"}
       end

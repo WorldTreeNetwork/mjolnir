@@ -35,6 +35,9 @@ config :mjolnir,
   sites_materialized_root: "/tmp/mjolnir-test/sites/materialized",
   sites_token_dir: "/tmp/mjolnir-test/sites-tokens",
   deploy_state_dir: "/tmp/mjolnir-test/deploy/registry",
+  # Nothing is there, so a publication in a test that names no socket is
+  # confirmed by inference, on a host with a running gateway as well.
+  gateway_serving_socket: "/tmp/mjolnir-test/no-gateway/serving.sock",
   # Post-snapshot guest health-verify + in-place reboot recovery (mjolnir-l4i)
   # probes a real guest agent over vsock; disable it under test so snapshot
   # paths don't depend on (or block on) a live guest.

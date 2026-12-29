@@ -66,7 +66,7 @@ defmodule Mjolnir.Test.GatewayCutover do
 
   @doc "Options: `:base` and the others of `GatewaySim.start!/2`."
   def start!(opts \\ []) do
-    dir = Path.join(System.tmp_dir!(), "deploy-#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "deploy-#{Mjolnir.VmId.generate()}")
     on_exit(fn -> File.rm_rf(dir) end)
     sim = Sim.start!(dir, opts)
 

@@ -20,7 +20,7 @@ defmodule Mjolnir.Gateway.PublicationTest do
   @domain "app.example.com"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "publication-#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "publication-#{Mjolnir.VmId.generate()}")
     on_exit(fn -> File.rm_rf(dir) end)
     %{sim: Sim.start!(dir), dir: dir}
   end
@@ -692,17 +692,13 @@ defmodule Mjolnir.Gateway.PublicationTest do
     end
 
     test "an entry that is not a working socket is never the fallback", %{sim: sim, dir: dir} do
-      short = fn name ->
-        Path.join(System.tmp_dir!(), "p#{name}#{System.unique_integer([:positive])}")
-      end
-
-      closed = short.("closed")
+      closed = Sim.socket_path()
       {:ok, listener} = :gen_tcp.listen(0, ifaddr: {:local, closed})
       :gen_tcp.close(listener)
 
-      silent = short.("silent")
+      silent = Sim.socket_path()
       Sim.listener!(silent, fn -> [:hang] end)
-      failing = short.("failing")
+      failing = Sim.socket_path()
       Sim.listener!(failing, fn -> [~s({"v":1,"error":"internal"}\n)] end)
 
       file = Path.join(dir, "file")
@@ -714,7 +710,6 @@ defmodule Mjolnir.Gateway.PublicationTest do
       File.ln_s!(System.tmp_dir!(), Path.join(dir, "linked"))
       File.mkdir!(Path.join(dir, "shut"))
       File.chmod!(Path.join(dir, "shut"), 0o000)
-      on_exit(fn -> Enum.each([closed, silent, failing], &File.rm/1) end)
 
       root? = System.cmd("id", ["-u"]) == {"0\n", 0}
       if root?, do: IO.puts("skipped: a refused lstat, because this runs as root")
@@ -883,6 +878,17 @@ defmodule Mjolnir.Gateway.PublicationTest do
       assert {:ok, :confirmed, %{}} = RouteReconciler.publish(name)
       Cutover.seed!(ctx, "out", ctx.b, "out.elsewhere.org")
       assert {:ok, :confirmed, %{}, ["out.elsewhere.org"]} = RouteReconciler.publish(name)
+    end
+
+    test "the mode is logged when the reconciler starts, and not again", %{ctx: ctx} do
+      log =
+        capture_log(fn ->
+          name = Cutover.reconciler!(ctx, render: [gateway_serving_query: "sometimes"])
+          for _ <- 1..2, do: RouteReconciler.publish(name)
+        end)
+
+      assert length(Regex.scan(~r/serving query mode is required/, log)) == 1
+      assert log =~ "is not auto, off or required"
     end
 
     test "one line says how a publication ended", %{ctx: ctx} do

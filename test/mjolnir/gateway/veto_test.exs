@@ -272,8 +272,9 @@ defmodule Mjolnir.Gateway.VetoTest do
   end
 
   defp start_deploy_registry! do
-    dir = Path.join(System.tmp_dir!(), "veto-#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "veto-#{Mjolnir.VmId.generate()}")
     File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
     name = :"veto_#{System.unique_integer([:positive])}"
 
     start_supervised!(%{

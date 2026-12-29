@@ -405,8 +405,9 @@ defmodule Mjolnir.Gateway.ServingQueryTest do
   end
 
   test "the veto keeps a live route to the previous VM and stops when the table agrees" do
-    dir = Path.join(System.tmp_dir!(), "veto-reg-#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "veto-reg-#{Mjolnir.VmId.generate()}")
     File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
     name = :"veto_#{System.unique_integer([:positive])}"
     start_supervised!({Registry, keys: :unique, name: name})
     # Registry.start_link for Deploy.Registry needs a dir. Use the cutover shape.
@@ -606,8 +607,9 @@ defmodule Mjolnir.Gateway.ServingQueryTest do
   end
 
   defp start_deploy_registry! do
-    dir = Path.join(System.tmp_dir!(), "sreg-#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "sreg-#{Mjolnir.VmId.generate()}")
     File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
     name = :"sreg_#{System.unique_integer([:positive])}"
 
     start_supervised!(%{
