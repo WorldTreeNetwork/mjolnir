@@ -80,7 +80,7 @@ Every successful answer to the `serving` operation SHALL carry an instance id ch
 - THEN the instance id differs and the generation is 0
 
 ### Requirement: The socket only reads, and only for root and the gateway's own user
-No operation of the socket, in this change or added by a later one, SHALL change routing, certificates, configuration, a reload count, the generation or any file. A request for an operation the gateway does not know SHALL get the error `bad_request` and change nothing. The socket SHALL have mode 0600 and the gateway's user as owner from the moment its name exists. The gateway SHALL read the peer's user id from the kernel before reading a request, and SHALL close the connection of a peer that is neither root nor its own user without reading or writing a byte. When neither a runtime directory nor an explicit socket path is given, the gateway SHALL serve no socket. This requirement does not promise that other users cannot enter the socket's directory; the mode of the socket and the check of the peer are what is relied on.
+No operation of the socket, in this change or added by a later one, SHALL change routing, certificates, configuration, a reload count, the generation or any file. A request for an operation the gateway does not know SHALL get the error `bad_request` and change nothing. On Linux the socket SHALL have mode 0600 and the gateway's user as owner from the moment its name exists. The gateway SHALL read the peer's user id from the kernel before reading a request, and SHALL close the connection of a peer that is neither root nor its own user without reading or writing a byte. When neither a runtime directory nor an explicit socket path is given, the gateway SHALL serve no socket. This requirement does not promise that other users cannot enter the socket's directory; the mode of the socket and the check of the peer are what is relied on.
 
 #### Scenario: Another local user
 - GIVEN a process running as a user that is neither root nor the gateway's user, and a socket that the file system lets it reach
@@ -163,7 +163,7 @@ Before it examines, removes or binds anything at the socket path, the gateway SH
 - THEN the file is unchanged and the gateway serves its routes and no socket
 
 ### Requirement: The controller accepts an answer only from the gateway unit's control group
-Before the controller uses any answer, for the unchanged check, for the count it notes after the rename, for a poll or in the stop step, it SHALL read from the kernel the process id of the peer it is connected to and SHALL use the answer only when that number is among the processes of the gateway unit's control group, both before the connection is made and after the answer is read. When it cannot establish this it SHALL treat the answer as no answer, and SHALL NOT treat it as a missing socket. No setting SHALL turn this check off. The controller SHALL NOT treat an answer from another instance as the application of its file; it SHALL note that instance's started count and require a later load from that same instance. The gateway SHALL start no process while it serves, and SHALL keep its listening socket and its lock file closed across any program start. This requirement identifies the gateway process only while the unit runs one start command, a reload command that does not listen, the default kill mode and no delegation; it does not cover a listener inherited from a process that has died and whose number a process of the unit has since received.
+Before the controller uses any answer, for the unchanged check, for the count it notes after the rename, while it waits for a reload or before a stop, it SHALL read from the kernel the process id of the peer it is connected to and SHALL use the answer only when that number is among the processes of the gateway unit's control group, both before the connection is made and after the answer is read. When it cannot establish this it SHALL treat the answer as no answer, and SHALL NOT treat it as a missing socket. No setting SHALL turn this check off. The controller SHALL NOT treat an answer from another instance as the application of its file; it SHALL note that instance's started count and require a later load from that same instance. The gateway SHALL start no process while it serves, and SHALL keep its listening socket and its lock file closed across any program start. This requirement identifies the gateway process only while the effective unit runs one start command, a reload command that does not listen, no other command, the default kill mode and no delegation; it does not cover a listener inherited from a process that has died and whose number a process of the unit has since received.
 
 #### Scenario: Another process answers at the path
 - GIVEN a process that is not in the gateway unit's control group listens at the socket path and answers that the wanted route is served
@@ -192,11 +192,11 @@ Before the controller uses any answer, for the unchanged check, for the count it
 #### Scenario: The unit holds one process
 - GIVEN the gateway running under its unit
 - WHEN it has reloaded, stored a certificate and answered requests
-- THEN the unit's control group holds exactly one process
+- THEN, once the reload commands have ended, the unit's control group holds exactly one process
 - AND its listening socket and its lock file are marked to be closed when a program is started
 
 ### Requirement: The controller confirms a publication by asking the gateway
-After it has put a generated route file in place, the controller SHALL ask the gateway and note its instance and its count of started reloads, then signal the reload. It SHALL judge an answer only when the gateway is at rest. It SHALL treat the file as applied only on an answer from the noted instance, at rest, whose most recent attempt was applied and whose generation is greater than the noted count. When the gateway, at rest, names a refused attempt above the noted count, the controller SHALL end the publication as unconfirmed without waiting for the deadline. It SHALL judge which names are served on the answer that showed the file applied. On this path, after the rename, the controller SHALL NOT read `applied-config` or the publication id, and SHALL NOT run a second `config check`. A publication that is not confirmed SHALL be retried, and SHALL NOT cause any VM to be stopped. The result of a publication SHALL say by which path it was confirmed.
+After it has put a generated route file in place, the controller SHALL ask the gateway and note its instance and its count of started reloads, then signal the reload. It SHALL judge an answer only when the gateway is at rest. It SHALL treat the gateway as having applied the files only on an answer from the noted instance, at rest, whose most recent attempt was applied and whose generation is greater than the noted count. It SHALL then confirm the publication only when, in addition, the generated file carries this publication's id or a later one and the digest of a fresh `config check` of the files on disk equals the digest in that answer, and it SHALL hand on the body of that check, as it does when it confirms by `applied-config`. When the gateway, at rest, names a refused attempt above the noted count, the controller SHALL end the publication as unconfirmed without waiting for the deadline. On this path the controller SHALL NOT read `applied-config`. A publication that is not confirmed SHALL be retried, and SHALL NOT cause any VM to be stopped. The result of a publication SHALL say by which path it was confirmed.
 
 #### Scenario: The count is noted after the file is in place
 - GIVEN a publication that writes a new route file
@@ -210,12 +210,31 @@ After it has put a generated route file in place, the controller SHALL ask the g
 - THEN the previous VM keeps running
 - AND the deploy reports the route as unconfirmed and names the previous VM
 
+#### Scenario: A marker that says more than is true
+- GIVEN a gateway whose generation does not change, and an `applied-config` that holds the digest of the files now on disk
+- WHEN a redeploy publishes its route
+- THEN the publication is unconfirmed and the previous VM keeps running
+- AND `applied-config` was not read
+
 #### Scenario: The live table already looks right
 - GIVEN the gateway serves `app.example.com` from VM A, while a reload that has read a file routing it to VM B is still in progress
 - AND a deploy replaces B with A and puts a file in place that routes the name to A
 - WHEN the controller asks before that reload and the one after it have finished
 - THEN the publication is not confirmed on that answer
-- AND B is not stopped until an answer with a generation above the noted count shows the name at A and nothing at B
+- AND it is confirmed only after an answer at rest with a generation above the noted count
+
+#### Scenario: The body is the check's
+- GIVEN a redeploy whose publication is confirmed by the gateway
+- WHEN the deploy receives the result
+- THEN the body it judges is the body of the `config check` run after the reload
+- AND the same case with the setting `off` hands on an equal body
+
+#### Scenario: The files change after the gateway applied them
+- GIVEN the gateway has applied a load above the noted count
+- AND another configuration file is saved, without a signal, before the controller's fresh check
+- WHEN the controller compares the digests
+- THEN the publication is not confirmed in that round
+- AND it is confirmed after a later reload whose digest equals a fresh check, or ends unconfirmed at the deadline
 
 #### Scenario: The gateway refuses the reload
 - GIVEN a publication whose file is in place
@@ -232,8 +251,8 @@ After it has put a generated route file in place, the controller SHALL ask the g
 #### Scenario: Refused, then applied
 - GIVEN the controller noted a started count of 5
 - AND the gateway refused attempt 6 and then applied attempt 7
-- WHEN the controller's next answer shows generation 7 and no refused attempt
-- THEN the file counts as applied
+- WHEN the controller's next answer shows generation 7 and no refused attempt, and the fresh check's digest equals the answer's
+- THEN the publication is confirmed
 
 #### Scenario: A refusal while another reload runs
 - GIVEN the controller noted a started count of 5 and the gateway refused attempt 6
@@ -242,7 +261,7 @@ After it has put a generated route file in place, the controller SHALL ask the g
 
 #### Scenario: Applied, with a name left out
 - GIVEN a publication for a redeploy of `app.example.com`
-- WHEN the gateway applies the file and its answer shows another route declaration of that name at another address
+- WHEN the gateway applies the files and the fresh check shows another route declaration of that name at another address
 - THEN the publication is confirmed and names `app.example.com` as left out
 - AND the deploy is pending and its previous VM keeps running
 
@@ -253,13 +272,26 @@ After it has put a generated route file in place, the controller SHALL ask the g
 - AND `applied-config` was not read
 
 ### Requirement: An answer is used whole or not at all
-The controller SHALL read a reply under one time limit that covers connecting, reading and checking, SHALL stop reading at 8 MiB, SHALL decode nothing before a complete line has arrived, and SHALL decode and check it where a reply of any shape cannot exhaust the controller's memory. It SHALL accept every answer that a gateway serving a configuration its loader accepts can give, including an apex with the `sites` fallthrough, a hostname of up to 507 bytes and a route to port 0. It SHALL treat as no answer any reply that is not version 1; lacks a field or has one of another type; writes a key twice in an object it checks; has counts that contradict each other or lie outside 0 to 2^63 − 1; names a refused attempt inconsistently with its counts or with a kind outside the five words; has no apex, an apex twice, or a declaration under no apex; has an empty backend; holds a route without exactly one parsed backend or an alias with one; or marks as serving, for any hostname, anything but its first route declaration, or its first alias when it has no route. It SHALL pass on only the fields it checked. On this path it SHALL compare the addresses the gateway parsed and SHALL NOT parse the backend text of an answer. A name counts as served at an address only when the marked declaration is a route and every route declaration of that name has that address and port. A route whose address the controller cannot compare SHALL count as pointing to the previous VM. Text from a reply that is shown to a person SHALL be cut to a fixed length and cleaned of bytes outside printable ASCII.
+The controller SHALL read a reply under one time limit that covers connecting, reading, checking and questioning, SHALL stop reading at 8 MiB, SHALL decode nothing before a complete line has arrived, and SHALL decode, check and question it in a process whose memory is capped, so that a reply of any shape cannot exhaust the controller's memory. Nothing whose size depends on the reply SHALL leave that process: the caller receives the instance, the counts, the generation, the refusal, the digest and the answers to its questions. The controller SHALL accept every answer that a gateway serving a configuration its loader accepts can give, when that answer fits the frame of 8 MiB, the memory cap and the time limit; this includes an apex with the `sites` fallthrough, a hostname of up to 507 bytes, a route to port 0 and a backend written in any number of bytes. The gateway SHALL NOT leave out a declaration to make an answer fit, and SHALL answer `too_large` when the whole line would pass 8 MiB. An answer that does not fit SHALL be no answer, SHALL NOT be treated as a missing socket, and SHALL be logged with the limit it passed. The controller SHALL treat as no answer any reply that is not version 1; lacks a field or has one of another type; writes a key twice in an object it checks; has counts that contradict each other or lie outside 0 to 2^63 − 1; names a refused attempt inconsistently with its counts or with a kind outside the five words; has no apex, an apex twice, or a declaration under no apex; has an empty backend or source; holds a route without exactly one parsed backend, an alias with one, an address it cannot parse or a scope outside 1 to 2^32 − 1; gives a hostname that has a unix route another declaration; marks as serving, for any hostname, anything but its first route declaration, or its first alias when it has no route; or differs in its digest from an earlier answer of the same instance and generation. On an answer the controller SHALL compare the addresses the gateway parsed and SHALL NOT parse backend text. A name counts as served at an address only when the marked declaration is a route and every route declaration of that name has that address and port. A route whose address the controller cannot compare SHALL count as pointing to the previous VM.
 
 #### Scenario: A configuration with everything the loader accepts
-- GIVEN a gateway whose configuration holds an apex with `fallthrough = "sites"`, a hostname longer than 253 bytes, an alias behind a route, two identical routes of one name, a unix route, a route to port 0 and an address written as IPv4-mapped IPv6
+- GIVEN a gateway whose configuration holds an apex with `fallthrough = "sites"`, a hostname longer than 253 bytes, an alias behind a route, two identical routes of one name, a unix route, a route to port 0, a route whose port is written with 1,025 leading zeroes, and an address written as IPv4-mapped IPv6
 - WHEN an app under another apex of that gateway is redeployed
-- THEN the unchanged check, the count noted after the rename, the confirmation and the stop each use the gateway's answer
-- AND the previous VM is stopped
+- THEN the unchanged check, the count noted after the rename and the confirming round each use the gateway's answer, and the publication is confirmed by the gateway
+- AND the deploy ends as the same deploy ends with the setting `off`
+
+#### Scenario: A backend spelled in a thousand bytes
+- GIVEN a route whose backend is `10.0.0.9:` followed by 1,025 zeroes and `80`
+- WHEN the gateway is asked, and an app of that gateway is redeployed
+- THEN the answer lists that route with port 80 and its backend as written
+- AND the controller uses the answer, and the publication is confirmed by the gateway
+
+#### Scenario: An answer beyond the frame
+- GIVEN a configuration that the loader accepts and whose answer would pass 8 MiB, and the setting `auto`
+- WHEN an app is redeployed
+- THEN the gateway answers `too_large` and no declaration is left out of any answer
+- AND the publication is unconfirmed, the previous VM keeps running, the marker was not read, and the log names the limit
+- AND with the setting `off` the same deploy is confirmed by the marker
 
 #### Scenario: A host without a backend
 - GIVEN an answer in which one route declaration has neither an address nor a socket path
@@ -273,8 +305,8 @@ The controller SHALL read a reply under one time limit that covers connecting, r
 
 #### Scenario: No route wins
 - GIVEN a reply in which the route for `app.example.com` at the new address is not marked as serving and an alias of that name is, and another in which no declaration of that name is marked
-- WHEN a deploy of that name is decided on either
-- THEN the previous VM keeps running
+- WHEN the controller reads either
+- THEN it is no answer
 
 #### Scenario: The mark on the second of two identical routes
 - GIVEN a reply that lists two identical route declarations of one name and marks the second
@@ -291,33 +323,42 @@ The controller SHALL read a reply under one time limit that covers connecting, r
 - WHEN the controller reads it
 - THEN it is no answer
 
+#### Scenario: A unix route with a rival
+- GIVEN a reply in which one hostname has a unix route marked as serving and a TCP route to the previous VM's address
+- WHEN the controller reads it
+- THEN it is no answer
+
+#### Scenario: Two answers that contradict each other
+- GIVEN an answer the controller used, and a later reply with the same instance and generation and another digest
+- WHEN the controller reads the later one
+- THEN it is no answer
+
 #### Scenario: A reply built to cost memory
 - GIVEN a peer that sends 8 MiB of nested arrays, one that sends a complete line of deeply nested arrays, one that sends bytes slowly without a newline, and one that sends a valid answer with ten thousand unknown fields
 - WHEN the controller asks each, with three deploys waiting for the result
 - THEN the first three are no answer within the time limit and the controller keeps working
-- AND from the fourth the callers receive the checked fields only
-
-#### Scenario: A source that is too long, and one that is unclean
-- GIVEN an answer in which one source is 2,000 bytes, and another answer in which a conflicting declaration's source is 600 bytes with control characters
-- WHEN the controller reads them
-- THEN the first is no answer
-- AND from the second a deploy's output shows that source cut to 255 bytes with the control characters replaced
+- AND from the fourth the caller receives the head of the answer and the answers to its questions, and nothing else
 
 ### Requirement: A stop needs every condition the earlier controller needed
-A deploy SHALL keep its previous VM whenever one of the conditions fails on which the controller of commit `87eec25f` keeps it: the publication after the deploy's registry write is not confirmed, or left the domain out; the new VM's address is not known; in that publication's own result the domain is not served at the new VM's address and port by every route declaration of the name, or a route declaration points to the previous VM's address, or a host entry is incomplete; the previous VM was named by another entry at the write; the process registered for the previous VM is not the one whose state was read, or is not running; or the registry count or epoch of the previous VM, read last, differs from the displacement. With the setting `off`, and whenever a publication is confirmed by inference, these SHALL be the same checks on the same kind of evidence as in that controller. When a publication is confirmed by the gateway, the evidence that the files were applied SHALL be the gateway's answer in place of the marker, and every other condition SHALL stand.
+The controller SHALL decide the stop of a deploy's previous VM where the controller of commit `87eec25f` decides it, in the deploy's process and under the same lock, and SHALL evaluate every condition of that controller with the same code on the same input: the body of the publication's `config check`, the registry count and epoch read last, and the registered process compared immediately before the stop is sent. A stop SHALL NOT be sent unless every one of those conditions holds. Two things SHALL differ from that controller and nothing else: the evidence on which a publication counts as applied by the gateway, and one added condition before the stop. With the setting `off`, and whenever a publication is confirmed by inference, nothing SHALL differ.
 
-Excluded. This requirement and the next two do not promise that no sequence of events can stop a VM that is still routed. They do not cover: a route to the previous VM saved into the gateway's configuration, by an operator or a tool outside the controller, after the stop step has checked the files; a VM that an operator adopts before the deploy that created it has committed, and that another deploy then displaces (bead `mjolnir-k9rm`); a stop that was sent and not seen to finish, which may take effect at any later time; who wrote `applied-config` when a publication is confirmed by inference; a kept VM, which nothing stops later (bead `mjolnir-migo`); an app without a domain, whose previous VM is stopped at once as before; the health of the new VM, connections opened under an earlier table, and the reuse of an address.
+Excluded. This requirement and the next do not promise that no sequence of events can stop a VM that is still routed. They do not cover: any change of the gateway's table after the question before the stop was answered; a later publication of the controller that changes what is served while a stop is decided; a domain edit that read the app's row before the deploy and writes afterwards, and its authorisation; a certificate install that writes an older base file back; a stop that was sent and not seen to finish, which may take effect later (all owned by bead `mjolnir-08hs.9`); a VM that an operator adopts before the deploy that created it has committed (bead `mjolnir-k9rm`); a kept VM, which nothing stops later (bead `mjolnir-migo`); who wrote `applied-config` when a publication is confirmed by inference (node `mjolnir-08hs.7`); a listener inherited from a process that has died; an app without a domain, whose previous VM is stopped at once as before; the health of the new VM, connections opened under an earlier table, and the reuse of an address.
 
 #### Scenario: Every keep of the earlier controller
 - GIVEN each case of the earlier controller's cutover tests in which the previous VM is kept
 - WHEN the same case runs with the publication confirmed by inference, and again with it confirmed by the gateway
 - THEN the previous VM is kept in both
 
-#### Scenario: The publication's own result shows a route to the previous VM
-- GIVEN a publication confirmed by the gateway whose answer holds a route of another name to the previous VM's address
-- AND that route is gone from the gateway and from disk a moment later
-- WHEN the deploy decides
-- THEN the previous VM keeps running
+#### Scenario: A route to port 0 keeps the previous VM, as before
+- GIVEN a gateway configuration that holds a route of another name to another address on port 0
+- WHEN an app is redeployed and its publication is confirmed, by the gateway and again by inference
+- THEN the previous VM keeps running in both, as it does with the controller of `87eec25f`
+
+#### Scenario: The registered process changes just before the stop
+- GIVEN a deploy whose every other condition holds and whose question to the gateway was answered in its favour
+- AND the VM registry has restarted, so that the previous VM's process is no longer the registered one
+- WHEN the deploy comes to send the stop
+- THEN nothing is sent and the previous VM keeps running
 
 #### Scenario: Confirmed by the gateway where the marker would have been late
 - GIVEN a gateway that applies the file at once and writes `applied-config` only after the publication's deadline
@@ -325,131 +366,58 @@ Excluded. This requirement and the next two do not promise that no sequence of e
 - THEN the publication is confirmed and the previous VM is stopped
 - AND with the setting `off` the same case keeps the previous VM
 
-### Requirement: The sequences this change closes
-The controller SHALL keep the previous VM in each of these sequences: a later publication of the controller is running when the stop is decided and the domain is then served elsewhere; a domain edit that read the app's row before the deploy writes after the deploy's last look at the registry; a file that routes another name to the previous VM was saved before the stop step and is loaded by a reload the route reconciler did not ask for, before or just after the gateway is asked; and, when the publication was confirmed by inference, a reload after the confirmation has changed what `applied-config` holds.
+### Requirement: One more look before the stop can only keep the VM
+When a publication was confirmed by the gateway, the deploy SHALL ask the gateway once more after every earlier condition has held and before it reads the registry count. It SHALL send the stop only when that answer passes every check; comes from the instance that confirmed the publication, with a generation not lower; shows the gateway at rest with its most recent reload applied; shows the app's domain served at the new VM's address and port alone; and shows no route declaration that points to the previous VM's address. In every other case, which includes no entry at the socket path, no answer in time and a reload in flight, the deploy SHALL keep the previous VM and SHALL report it by name as possibly still running, with the result it gives today for a route that is not confirmed. This condition SHALL NOT replace or relax any other condition, and SHALL NOT be asked when the publication was confirmed by inference. It does not exclude a change of the gateway's table after the answer was read; that is under "Excluded" in the requirement before this one.
 
-#### Scenario: A later publication is already running
-- GIVEN B replaced A and was confirmed, and C replaced B, with C's publication in flight when B's deploy asks for its stop
-- WHEN C's publication ends confirmed and the name is served at C
-- THEN A keeps running and B's deploy names it
-- AND C's deploy stops B
+#### Scenario: Nothing changed
+- GIVEN a redeploy that replaced VM A with VM B, confirmed by the gateway, and a gateway whose table has not changed since
+- WHEN the deploy comes to its stop
+- THEN it asks the gateway once, reads the registry count after the answer, and stops A
 
-#### Scenario: A route to the previous VM is on disk and loaded by a certificate install
-- GIVEN B replaced A and was confirmed, and delivery of the confirmation to the deploy is delayed
-- AND a drop-in that routes another name to A's address was saved without a signal, and no route publication and no operator action follows
-- WHEN a certificate install reloads the gateway before the stop step
-- THEN A keeps running, with the publication confirmed by the gateway and with it confirmed by inference
+#### Scenario: A route to the previous VM is live just before the stop
+- GIVEN a redeploy that replaced VM A with VM B, confirmed by the gateway
+- AND a reload that has finished since then has made another hostname point to A's address
+- WHEN the deploy comes to its stop
+- THEN A keeps running and the deploy names it
+- AND with the setting `off` the same case stops A
 
-#### Scenario: A route to the previous VM is on disk and not loaded
-- GIVEN the same drop-in, saved before the stop step, and a certificate install whose reload has read the files and not yet swapped when the gateway is asked
-- WHEN the step runs
-- THEN A keeps running, whether the reload swaps before or after the registry is read
+#### Scenario: A route to the previous VM's address on port 0 is live
+- GIVEN the same deploy, and a reload since then that added a route of another name to A's address on port 0
+- WHEN the deploy comes to its stop
+- THEN A keeps running
 
-#### Scenario: On inference, a reload after the confirmation
-- GIVEN a publication confirmed by inference
-- AND a reload since then, after which `applied-config` no longer equals the digest of the files on disk
-- WHEN the stop step runs
+#### Scenario: The domain is served elsewhere just before the stop
+- GIVEN the same deploy, and a reload since then after which the app's domain is served at another address
+- WHEN the deploy comes to its stop
+- THEN A keeps running
+
+#### Scenario: A reload is in flight just before the stop
+- GIVEN the same deploy, and a gateway that reports a reload in flight when it is asked
+- WHEN the deploy comes to its stop
+- THEN A keeps running, and the gateway was asked once
+
+#### Scenario: The socket is gone just before the stop
+- GIVEN a publication confirmed by the gateway
+- WHEN no entry exists at the socket path, or nothing answers within the time limit, when the deploy comes to its stop
+- THEN the previous VM keeps running and `applied-config` was not read
+
+#### Scenario: Another instance answers just before the stop
+- GIVEN a publication confirmed by the gateway, and a gateway that has restarted since
+- WHEN the deploy comes to its stop
 - THEN the previous VM keeps running
 
-### Requirement: The stop is decided in one step of the reconciler, and sending it is the decision
-A deploy SHALL NOT stop a previous VM itself when a route was published for it. The reconciler, which alone starts publications, SHALL decide that stop and send it in one step during which it starts no publication, and SHALL run the step only when no publication is in flight. In that step it SHALL, in this order: check the files on disk with one `config check`, and continue only when no route declaration in it points to the previous VM's address; establish what is served, by asking the gateway and accepting only an answer at rest from the latest publication's instance with a generation not lower and its most recent reload applied, when that publication was confirmed by the gateway, or by reading `applied-config` again and requiring it to equal the digest of that check, when it was confirmed by inference; require that the app's domain is served at the new VM's address and port alone and that no route declaration points to the previous VM's address; read the registry count and epoch of the previous VM and require them to equal those of the displacement; and send the stop to the one process whose state the deploy read. When the latest publication is not confirmed, or any of these fails, nothing SHALL be sent and the previous VM keeps running. Once the stop has been sent it SHALL NOT be sent again, and when the VM is not seen to end the deploy SHALL report it by name as possibly still running. A request for the step SHALL be acted on only by the reconciler process it was sent to, SHALL NOT be started after its expiry or when its caller has ended, and a deploy whose reconciler ends or does not reply SHALL report the previous VM by name as possibly still running and SHALL NOT fail.
+#### Scenario: The answer is clean and another condition fails
+- GIVEN a publication confirmed by the gateway whose table is unchanged, and a registry count of the previous VM that differs from the displacement
+- WHEN the deploy comes to its stop
+- THEN the previous VM keeps running
 
-#### Scenario: A publication is asked for while the step runs
-- GIVEN a confirmed publication for a deploy that replaced VM A with VM B, and the stop step paused after it has checked the files
-- WHEN another registry write asks for a publication
-- THEN no file is written and no reload is signalled until the stop has been sent
-- AND that publication runs afterwards
-
-#### Scenario: A later publication is only queued
-- GIVEN B replaced A and was confirmed, and a further publication is queued and not started when B's deploy asks for its stop
-- WHEN the step runs
-- THEN A is stopped on evidence taken in the step
-- AND the queued publication starts after that
-
-#### Scenario: The latest publication is not confirmed
-- GIVEN a deploy that holds a confirmation, and a later publication that ended unconfirmed
-- WHEN the deploy asks for its stop
-- THEN nothing is sent and the previous VM keeps running
-
-#### Scenario: A reload is in flight when the gateway is asked
-- GIVEN a publication confirmed by the gateway
-- WHEN every answer within the step's second shows a reload in flight
-- THEN nothing is sent and the previous VM keeps running
-
-#### Scenario: A route to the previous VM is live in the step
-- GIVEN a publication confirmed by the gateway for a deploy that replaced VM A with VM B
-- AND a reload before the step has made another hostname point to A's address
-- WHEN the step asks the gateway
-- THEN nothing is sent and A keeps running
-
-#### Scenario: No answer in the step
-- GIVEN a publication confirmed by the gateway
-- WHEN the gateway does not answer in the step, or the answer comes from another instance
-- THEN nothing is sent, and the deploy names the previous VM
-
-#### Scenario: The stop is sent and the VM does not end in time
-- GIVEN a previous VM that answers its state request and then blocks
-- WHEN the step sends the stop and the wait for it ends
-- THEN the deploy reports the previous VM by name as possibly still running
-- AND the stop is not sent again, by the reconciler or by the deploy
-- AND when the VM is released later it ends once
-
-#### Scenario: The reconciler dies before the stop is sent
-- GIVEN a step paused before it sends the stop, a publication queued, and a deploy waiting
-- WHEN the reconciler process is killed
-- THEN the previous VM keeps running and the deploy reports it by name without failing
-- AND the reconciler that starts next publishes, and never acts on that request
-
-#### Scenario: The reconciler dies after the stop is sent
-- GIVEN a step that has sent the stop to a VM that has not yet ended, and a deploy waiting
-- WHEN the reconciler process is killed
-- THEN the deploy reports the previous VM by name as possibly still running, without failing
-- AND no second stop is sent
-
-#### Scenario: A request that waited too long
-- GIVEN several stop requests waiting behind a publication, of which the first ones take long enough for the last to pass its expiry
-- WHEN the publication ends
-- THEN the expired request is never started and its deploy names the previous VM
-- AND the queued publication starts after the requests that were waiting, not after ones that arrive later
-
-### Requirement: A domain edit changes the registry row as it is, for whoever may change it then
-Setting or removing an app's domain SHALL change only the domain and the time of the update of the app's registry row, as that row is at the moment of the write, and SHALL keep the service VM and every other field the row then has. It SHALL NOT write back a service VM that it read earlier. The write SHALL be made only when the existing app policy allows the requesting actor that action on the row as it is at that moment; when it does not, or the row no longer exists, the request SHALL fail as an app that is not found, as a request for another tenant's app does.
-
-#### Scenario: A domain edit that began before a deploy
-- GIVEN a domain edit for an app has read the app's row, which names VM A
-- AND a deploy then replaces A with B, is confirmed, and has read the registry count of A for the last time
-- WHEN the domain edit writes
-- THEN the row names B with the new domain
-- AND the count of A is unchanged and no route to A is rendered afterwards
-
-#### Scenario: The same owner, another VM
-- GIVEN a domain edit authorised for the app's owner, and a deploy by that owner that replaces the app's VM before the edit writes
-- WHEN the edit writes
-- THEN it succeeds on the row that names the new VM
-
-#### Scenario: The app changed owner
-- GIVEN a domain edit, and a domain removal, each authorised for the app's owner
-- AND an operator's forced adoption gives the app another owner before either writes
-- WHEN they write
-- THEN each fails with the same answer as for an app that does not exist, and the row is unchanged
-
-#### Scenario: The app is gone
-- GIVEN a domain edit authorised for the app's owner, and the app's row is deleted before the edit writes
-- WHEN it writes
-- THEN it fails as not found and no row is created
-
-#### Scenario: The operator
-- GIVEN a domain edit made by the operator on the unix socket, and an owner whose stored id is spelled in the other of its two forms
-- WHEN each sets the domain of that owner's app
-- THEN both succeed
-
-#### Scenario: The other fields of the row
-- GIVEN an app whose row holds a guest kind, a guest pin, an image digest and an image path
-- WHEN its domain is set and then removed
-- THEN those four fields, the owner, the port, the release and the URL are as they were
+#### Scenario: A publication confirmed by inference
+- GIVEN a publication confirmed by inference, and a socket that has appeared since
+- WHEN the deploy comes to its stop
+- THEN the gateway is not asked, and the stop is decided as before this change
 
 ### Requirement: Nothing is written when the gateway already serves the routes
-The controller SHALL NOT write the generated file and SHALL NOT signal a reload when all of these hold: the gateway answers and is at rest; its most recent reload was applied; the generated file on disk holds exactly the routes the controller would write; the gateway's declarations from that file are exactly those routes; and each of those routes is served alone at its address in the gateway's answer. When any of them does not hold it SHALL publish in the normal way. A publication that ends without a write is confirmed and nothing more: it SHALL NOT by itself permit a stop, which is decided in the stop step on the files and the answer of that step.
+The controller SHALL NOT write the generated file and SHALL NOT signal a reload when all of these hold: the gateway answers and is at rest; its most recent reload was applied; the generated file on disk holds exactly the routes the controller would write; the gateway's declarations from that file are exactly those routes; each of those routes is served alone at its address in the gateway's answer; and the digest in the gateway's answer equals the digest of the `config check` the controller ran in that pass. When any of them does not hold it SHALL publish in the normal way. A publication that ends without a write SHALL hand on the body of that check, and is a confirmation and nothing more: a stop after it is decided by the same conditions as after any other confirmation.
 
 #### Scenario: An app that can never be published
 - GIVEN fifteen published domains and one registry domain under an undeclared apex
@@ -475,11 +443,18 @@ The controller SHALL NOT write the generated file and SHALL NOT signal a reload 
 - WHEN the controller publishes
 - THEN it writes the file and signals a reload
 
-#### Scenario: Nothing was written, and a route to the previous VM waits on disk
-- GIVEN a deploy that replaced VM A with VM B and whose publication ended without a write, because the gateway already served the routes
+#### Scenario: A route to the previous VM waits on disk
+- GIVEN a deploy that replaced VM A with VM B, and a generated file and a live table that both hold the routes the controller would write
 - AND a hand-written drop-in that routes another name to A's address, saved without a signal and not loaded
-- WHEN the deploy asks for its stop
-- THEN A keeps running
+- WHEN the controller publishes
+- THEN it writes the file and signals a reload, because the digests differ
+- AND A keeps running, because the check body then shows a route to A
+
+#### Scenario: An edit saved and not applied
+- GIVEN an operator has saved a change of a comment in the base file without a signal, and the generated file and the live table both hold the routes the controller would write
+- WHEN the reconciler runs twice
+- THEN the first pass writes the file and signals a reload
+- AND the second pass writes nothing
 
 #### Scenario: A name that is deliberately left out
 - GIVEN a registry domain whose name a hand-written drop-in reserves for good, and every other generated route served alone
@@ -487,7 +462,7 @@ The controller SHALL NOT write the generated file and SHALL NOT signal a reload 
 - THEN nothing is written, and the publication names that domain as left out
 
 ### Requirement: Inference is used only when no entry exists at the socket path
-While the gateway still writes `applied-config`, the controller SHALL confirm by the earlier inference (the marker, a fresh check and the publication id) only when its setting is `off`, or the setting is `auto` and no entry of any kind exists at the socket path when the controller asks after putting the file in place. It SHALL decide that without following a symbolic link. An entry that is not a socket, a socket that refuses or times out, a peer outside the gateway unit's control group and a reply that fails its checks SHALL NOT lead to inference. With the setting `required` the controller SHALL NOT use inference. A publication SHALL use one path from that point to its end, and its stop step SHALL use the same path. The setting SHALL govern only how a publication is confirmed and how its stop is decided; another read-only operation of the socket SHALL still be asked when the setting is `off`. A publication confirmed by inference rests, as before this change, on the assumption that only the gateway writes `applied-config`. The gateway SHALL keep writing `applied-config` as before, so that a controller without this change confirms against it.
+While the gateway still writes `applied-config`, the controller SHALL confirm by the earlier inference (the marker, a fresh check and the publication id) only when its setting is `off`, or the setting is `auto` and no entry of any kind exists at the socket path when the controller asks after putting the file in place. It SHALL decide that without following a symbolic link. An entry that is not a socket, a socket that refuses or times out, a peer outside the gateway unit's control group and a reply that fails its checks SHALL NOT lead to inference. With the setting `required` the controller SHALL NOT use inference. A publication SHALL use one path from that point to its end, and the question before a stop SHALL be asked only for a publication that the gateway confirmed. The setting SHALL govern only how a publication is confirmed and whether that question is asked; another read-only operation of the socket SHALL still be asked when the setting is `off`. A publication confirmed by inference rests, as before this change, on the assumption that only the gateway writes `applied-config`. The gateway SHALL keep writing `applied-config` as before, so that a controller without this change confirms against it.
 
 #### Scenario: A gateway without the socket
 - GIVEN a gateway that serves no socket and writes `applied-config`, and the setting `auto`
@@ -511,7 +486,7 @@ While the gateway still writes `applied-config`, the controller SHALL confirm by
 - GIVEN no entry at the socket path when the controller asked after the rename, and the setting `auto`
 - WHEN a socket appears and answers before the publication and its stop have ended
 - THEN the publication is confirmed by the marker
-- AND the stop step reads the marker again and does not ask the socket
+- AND the stop is decided as before this change, and the socket is not asked
 
 #### Scenario: The socket disappears after it answered
 - GIVEN the gateway answered when the count was noted
@@ -527,7 +502,7 @@ While the gateway still writes `applied-config`, the controller SHALL confirm by
 #### Scenario: The setting off and another operation
 - GIVEN the setting `off` and a gateway that serves the socket
 - WHEN a publication is confirmed, and a caller then asks another read-only operation through the controller
-- THEN the publication was confirmed by the marker and the socket was not asked for it
+- THEN the publication was confirmed by the marker, and the socket was asked neither for it nor before its stop
 - AND the other operation asked the socket, with the same check of the peer
 
 #### Scenario: The setting required
