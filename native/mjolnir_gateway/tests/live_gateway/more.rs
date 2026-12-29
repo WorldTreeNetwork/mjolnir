@@ -1649,7 +1649,9 @@ fn t13_retry_after_from_the_ca_is_recorded_and_survives_a_restart() {
     env.world
         .wait_count("three orders", 3, |ev| matches!(ev, Ev::NewOrder(_)));
     // The record is final once the refusal is logged: a Retry-After is
-    // written after the order's answer, not with the first record.
+    // written after the order's answer, not with the first record. It is
+    // read once below: a wait that was shortened must not pass by being
+    // lengthened again when the next attempt begins.
     for name in names {
         assert!(
             eventually(WAIT, || gw.log().lines().any(
@@ -1665,12 +1667,8 @@ fn t13_retry_after_from_the_ca_is_recorded_and_survives_a_restart() {
         ("short.example.com", 3600),
         ("none.example.com", 3600),
     ] {
-        assert!(
-            eventually(WAIT, || attempt(&env, name).is_some_and(|(_, b)| b == wait)),
-            "{name}: {:?}",
-            attempt(&env, name)
-        );
-        let (next, _) = attempt(&env, name).unwrap();
+        let (next, backoff) = attempt(&env, name).expect("an attempt record");
+        assert_eq!(backoff, wait, "{name}");
         assert!(
             (now + wait - 30..=now + wait + 30).contains(&next),
             "{name} may be ordered again at {next}, now is {now}"
