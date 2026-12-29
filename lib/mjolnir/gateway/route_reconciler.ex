@@ -78,8 +78,9 @@ defmodule Mjolnir.Gateway.RouteReconciler do
   @spec publish_timeout_ms() :: pos_integer()
   def publish_timeout_ms, do: @publish_timeout_ms
 
-  @spec publish(GenServer.server()) :: :ok | {:ok, :confirmed | :pending} | {:error, term()}
-  def publish(server \\ __MODULE__) do
+  @spec publish(GenServer.server(), timeout()) ::
+          :ok | {:ok, :confirmed | :pending} | {:error, term()}
+  def publish(server \\ __MODULE__, timeout \\ @publish_timeout_ms) do
     case GenServer.whereis(server) do
       nil ->
         :ok
@@ -91,13 +92,14 @@ defmodule Mjolnir.Gateway.RouteReconciler do
         receive do
           {:route_publish, ^ref, result} -> result
         after
-          @publish_timeout_ms -> {:ok, :pending}
+          timeout -> {:ok, :pending}
         end
     end
   end
 
   @impl true
   def init(opts) do
+    Process.flag(:trap_exit, true)
     Mjolnir.EventBus.subscribe(:all)
 
     state = %{
@@ -157,9 +159,11 @@ defmodule Mjolnir.Gateway.RouteReconciler do
     {:noreply, finish_publication(state, result)}
   end
 
-  def handle_info({:DOWN, mon, :process, _pid, reason}, %{worker_mon: mon} = state) do
+  def handle_info({:EXIT, pid, reason}, %{worker: pid} = state) do
     {:noreply, finish_publication(state, {:error, {:render_exit, reason}})}
   end
+
+  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
 
   def handle_info(_msg, state), do: {:noreply, state}
 
@@ -187,12 +191,11 @@ defmodule Mjolnir.Gateway.RouteReconciler do
     opts = state.render_opts
 
     pid =
-      spawn(fn ->
+      spawn_link(fn ->
         send(parent, {:published, ref, render_now(opts)})
       end)
 
-    mon = Process.monitor(pid)
-    %{cancel_timer(state) | worker: pid, worker_ref: ref, worker_mon: mon}
+    %{cancel_timer(state) | worker: pid, worker_ref: ref, worker_mon: nil}
   end
 
   defp finish_publication(state, result) do
@@ -203,7 +206,9 @@ defmodule Mjolnir.Gateway.RouteReconciler do
 
     state =
       case result do
+        {:ok, _, {:confirmed, _, omitted}} when omitted != [] -> schedule_retry(state)
         {:ok, _, {:confirmed, _}} -> cancel_retry(state)
+        {:ok, _, :pending} -> schedule_retry(state)
         {:ok, _} -> cancel_retry(state)
         _ -> schedule_retry(state)
       end
@@ -222,6 +227,12 @@ defmodule Mjolnir.Gateway.RouteReconciler do
       _ -> :ok
     end)
   end
+
+  defp public_result({:ok, _routes, {:confirmed, body, []}}) when is_map(body),
+    do: {:ok, :confirmed, body}
+
+  defp public_result({:ok, _routes, {:confirmed, body, omitted}}) when is_map(body),
+    do: {:ok, :confirmed, body, omitted}
 
   defp public_result({:ok, _routes, {:confirmed, body}}) when is_map(body),
     do: {:ok, :confirmed, body}
@@ -247,6 +258,10 @@ defmodule Mjolnir.Gateway.RouteReconciler do
       try do
         case Routes.render_and_reload(opts) do
           {:ok, routes, {:confirmed, body}} = ok when is_map(body) ->
+            Logger.debug("Gateway.RouteReconciler: rendered #{length(routes)} route(s)")
+            ok
+
+          {:ok, routes, {:confirmed, body, _omitted}} = ok when is_map(body) ->
             Logger.debug("Gateway.RouteReconciler: rendered #{length(routes)} route(s)")
             ok
 

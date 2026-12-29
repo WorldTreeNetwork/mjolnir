@@ -45,8 +45,15 @@ defmodule Mjolnir.Deploy.RuntimeGuestTest do
       registry_get: fn _ -> Agent.get(box, & &1) end,
       registry_put: fn app, attrs ->
         record.({:registry_put, app, attrs})
-        Agent.update(box, fn _ -> {:ok, attrs} end)
-        {:ok, attrs}
+
+        written =
+          case Agent.get(box, & &1) do
+            {:ok, prev} -> apply_stored_url(attrs, prev)
+            _ -> apply_stored_url(attrs, nil)
+          end
+
+        Agent.update(box, fn _ -> {:ok, written} end)
+        {:ok, written}
       end,
       stop: fn vm ->
         record.({:stop, vm})
@@ -57,6 +64,32 @@ defmodule Mjolnir.Deploy.RuntimeGuestTest do
   end
 
   defp events(agent), do: agent |> Agent.get(& &1) |> Enum.reverse()
+
+  # Same rule as Deploy.Registry: a missing domain key keeps the row, and a
+  # microkernel URL is the domain that write stored.
+  defp apply_stored_url(attrs, prev) do
+    domain =
+      if Map.has_key?(attrs, :custom_domain),
+        do: Map.get(attrs, :custom_domain),
+        else: prev && Map.get(prev, :custom_domain)
+
+    url =
+      cond do
+        Map.get(attrs, :url_from_domain) == true and is_binary(domain) and domain != "" ->
+          "https://#{domain}"
+
+        Map.get(attrs, :url_from_domain) == true ->
+          Map.get(attrs, :guest_url) || Map.get(attrs, :url)
+
+        true ->
+          Map.get(attrs, :url)
+      end
+
+    attrs
+    |> Map.put(:url, url)
+    |> Map.put(:custom_domain, domain)
+    |> Map.drop([:url_from_domain, :guest_url])
+  end
 
   setup do
     {:ok, agent} = start_supervised({Agent, fn -> [] end})

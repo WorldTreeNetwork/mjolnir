@@ -29,14 +29,18 @@ defmodule Mjolnir.Gateway.Publisher do
 
       {:error, :running_vms_unknown}
     else
-      deadline =
-        Keyword.get(
-          opts,
-          :deadline,
-          System.monotonic_time(:millisecond) + Keyword.get(opts, :budget, @publication_budget)
-        )
+      opts =
+        if Keyword.has_key?(opts, :deadline) do
+          opts
+        else
+          Keyword.put(
+            opts,
+            :deadline,
+            System.monotonic_time(:millisecond) + Keyword.get(opts, :budget, @publication_budget)
+          )
+        end
 
-      publish(path, running, Keyword.put(opts, :deadline, deadline))
+      publish(path, running, opts)
     end
   end
 
@@ -48,17 +52,26 @@ defmodule Mjolnir.Gateway.Publisher do
          {:ok, checked} <- gateway(opts, %{}),
          {:ok, apexes} <- suffixes(checked),
          routes <- build(opts, running, apexes, checked, entries),
-         :ok <- included(entries, routes),
+         omitted = omitted_names(entries, routes),
          toml <- Routes.render_toml(routes, id),
          :ok <- write_candidate(path, id, toml),
          candidate = candidate_path(path, id),
          {:ok, replaced} <- gateway(opts, %{replace: {Path.basename(path), candidate}}),
          :ok <- intended(routes, replaced),
+         :ok <- time_left(opts),
          :ok <- File.rename(candidate, path),
          :ok <- reload(opts) do
       case confirm(path, id, opts) do
         {:ok, fresh} ->
-          {:ok, routes, {:confirmed, fresh}}
+          if System.monotonic_time(:millisecond) >= Keyword.fetch!(opts, :deadline) do
+            Logger.warning(
+              "Gateway.Routes: publication #{id} confirmed after the deadline; leaving both generations running"
+            )
+
+            {:ok, routes, :pending}
+          else
+            confirmed(routes, fresh, omitted)
+          end
 
         {:error, :unconfirmed} ->
           Logger.warning(
@@ -101,7 +114,8 @@ defmodule Mjolnir.Gateway.Publisher do
         fqdn = Routes.route_fqdn(route)
 
         Enum.any?(hosts, fn host ->
-          Config.host_field(host, "fqdn") == fqdn and
+          Config.host_field(host, "kind") == "route" and
+            Config.host_field(host, "fqdn") == fqdn and
             Config.host_field(host, "backend") == route.backend
         end)
       end)
@@ -113,17 +127,22 @@ defmodule Mjolnir.Gateway.Publisher do
     end
   end
 
-  defp included(entries, routes) do
+  defp omitted_names(entries, routes) do
     published = MapSet.new(Enum.map(routes, &Routes.route_fqdn/1))
 
-    omitted =
-      Enum.any?(entries, fn entry ->
-        domain = Map.get(entry, :custom_domain)
-        is_binary(domain) and domain != "" and not MapSet.member?(published, domain)
-      end)
+    Enum.flat_map(entries, fn entry ->
+      domain = Map.get(entry, :custom_domain)
 
-    if omitted, do: {:error, :route_omitted}, else: :ok
+      if is_binary(domain) and domain != "" and not MapSet.member?(published, domain) do
+        [domain]
+      else
+        []
+      end
+    end)
   end
+
+  defp confirmed(routes, fresh, []), do: {:ok, routes, {:confirmed, fresh}}
+  defp confirmed(routes, fresh, omitted), do: {:ok, routes, {:confirmed, fresh, omitted}}
 
   defp time_left(opts) do
     if System.monotonic_time(:millisecond) >= Keyword.fetch!(opts, :deadline) do
@@ -191,7 +210,10 @@ defmodule Mjolnir.Gateway.Publisher do
       fun when is_function(fun, 1) ->
         case fun.(call) do
           {:ok, body} = ok when is_map(body) ->
-            if is_list(body["apexes"] || body[:apexes]) and is_list(Config.hosts_of(body)) do
+            hosts = Config.hosts_of(body)
+
+            if is_list(body["apexes"] || body[:apexes]) and
+                 Enum.all?(hosts, &Config.host_complete?/1) do
               ok
             else
               {:error, :gateway_config_unreadable}
@@ -255,7 +277,13 @@ defmodule Mjolnir.Gateway.Publisher do
   end
 
   defp reload(opts) do
-    fun = Keyword.get(opts, :reload, &default_reload/0)
+    case Keyword.get(opts, :reload) do
+      fun when is_function(fun, 0) -> bound_call(fun, opts)
+      _ -> group_reload(opts)
+    end
+  end
+
+  defp bound_call(fun, opts) do
     remaining = max(Keyword.fetch!(opts, :deadline) - System.monotonic_time(:millisecond), 0)
     task = Task.async(fn -> fun.() end)
 
@@ -269,13 +297,21 @@ defmodule Mjolnir.Gateway.Publisher do
     end
   end
 
-  defp default_reload do
-    case System.cmd("systemctl", ["reload", "mjolnir-gateway"], stderr_to_stdout: true) do
-      {_, 0} -> :ok
-      {out, code} -> Logger.warning("Gateway.Routes: reload exited #{code}: #{out}")
+  defp group_reload(opts) do
+    case Config.exec_group(["systemctl", "reload", "mjolnir-gateway"], opts) do
+      {:ok, _, _, 0} ->
+        :ok
+
+      {:error, :deadline} ->
+        {:error, :deadline}
+
+      {:ok, out, _, code} ->
+        Logger.warning("Gateway.Routes: reload exited #{code}: #{out}")
+        :ok
+
+      _ ->
+        :ok
     end
-  rescue
-    e -> Logger.warning("Gateway.Routes: reload failed: #{Exception.message(e)}")
   end
 
   defp read_applied(opts) do

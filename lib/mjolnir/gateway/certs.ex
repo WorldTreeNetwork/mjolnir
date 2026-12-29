@@ -116,12 +116,16 @@ defmodule Mjolnir.Gateway.Certs do
     fqdn = normalize_fqdn(fqdn)
     eff = effects(opts)
 
-    Mjolnir.Gateway.BaseFile.transact(fn ->
-      case Keyword.get(opts, :mode, :origin_ca) do
-        mode when mode in [:origin_ca, :byo] -> ensure_origin_ca(fqdn, opts, eff)
-        other -> {:error, {:unsupported_mode, other}}
-      end
-    end)
+    result =
+      Mjolnir.Gateway.BaseFile.transact(fn ->
+        case Keyword.get(opts, :mode, :origin_ca) do
+          mode when mode in [:origin_ca, :byo] -> ensure_origin_ca(fqdn, opts, eff)
+          other -> {:error, {:unsupported_mode, other}}
+        end
+      end)
+
+    reload_after(eff, result)
+    result
   end
 
   @doc """
@@ -182,9 +186,13 @@ defmodule Mjolnir.Gateway.Certs do
     fqdn = normalize_fqdn(fqdn)
     eff = effects(opts)
 
-    Mjolnir.Gateway.BaseFile.transact(fn ->
-      remove_locked(fqdn, opts, eff)
-    end)
+    result =
+      Mjolnir.Gateway.BaseFile.transact(fn ->
+        remove_locked(fqdn, opts, eff)
+      end)
+
+    reload_after(eff, result)
+    result
   end
 
   defp remove_locked(fqdn, opts, eff) do
@@ -215,13 +223,17 @@ defmodule Mjolnir.Gateway.Certs do
     eff = effects(opts)
     wanted = MapSet.new(Enum.map(suffixes, &normalize_fqdn/1))
 
-    Mjolnir.Gateway.BaseFile.transact(fn ->
-      with {:ok, content} <- read_toml(eff),
-           :ok <- after_read(opts),
-           {:ok, edited} <- edit_pin(content, wanted) do
-        write_and_reload(edited, eff, fn -> :unpinned end, Keyword.put(opts, :strict, true))
-      end
-    end)
+    result =
+      Mjolnir.Gateway.BaseFile.transact(fn ->
+        with {:ok, content} <- read_toml(eff),
+             :ok <- after_read(opts),
+             {:ok, edited} <- edit_pin(content, wanted) do
+          write_and_reload(edited, eff, fn -> :unpinned end, Keyword.put(opts, :strict, true))
+        end
+      end)
+
+    reload_after(eff, result)
+    result
   end
 
   # ==========================================================================
@@ -328,7 +340,6 @@ defmodule Mjolnir.Gateway.Certs do
           {:ok, :unchanged}
 
         files_same? and paths_same? and edited == content ->
-          eff.reload.()
           {:ok, :installed}
 
         true ->
@@ -387,8 +398,7 @@ defmodule Mjolnir.Gateway.Certs do
              elem(eff.owner, 1)
            ) do
       tag = on_ok.()
-      eff.reload.()
-      Logger.info("Gateway.Certs: #{tag}; wrote #{eff.gateway_toml_path} and reloaded")
+      Logger.info("Gateway.Certs: #{tag}; wrote #{eff.gateway_toml_path}")
       {:ok, tag}
     else
       {:error, reason} = err ->
@@ -436,10 +446,36 @@ defmodule Mjolnir.Gateway.Certs do
   defp edit_pin(content, wanted) do
     with {:ok, content} <- drop_domains_assignment(content),
          {:ok, content} <- force_wildcard_false(content, wanted),
-         :ok <- verify_wildcards(content, wanted) do
+         :ok <- verify_wildcards(content, wanted),
+         :ok <- domains_gone(content) do
       {:ok, content}
     end
   end
+
+  # The line editor only sees a bare `domains` key. Decode the result and
+  # refuse any spelling the parser still finds, before the file is renamed.
+  defp domains_gone(content) do
+    case Toml.decode(content) do
+      {:ok, decoded} ->
+        acme = Map.get(decoded, "acme") || Map.get(decoded, :acme) || %{}
+
+        if Map.has_key?(acme, "domains") or Map.has_key?(acme, :domains) do
+          {:error, :acme_domains_remain}
+        else
+          :ok
+        end
+
+      {:error, _} ->
+        {:error, :unsupported_acme_syntax}
+    end
+  end
+
+  defp reload_after(eff, {:ok, tag}) when tag in [:installed, :removed, :unpinned] do
+    eff.reload.()
+    :ok
+  end
+
+  defp reload_after(_eff, _other), do: :ok
 
   defp drop_domains_assignment(content) do
     case drop_domains_lines(String.split(content, "\n"), :outside, []) do

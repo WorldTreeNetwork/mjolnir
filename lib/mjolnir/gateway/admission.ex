@@ -13,6 +13,8 @@ defmodule Mjolnir.Gateway.Admission do
   """
   @spec for_deploy(String.t(), String.t() | nil, keyword()) :: :ok | {:error, term()}
   def for_deploy(app_name, explicit_domain, opts \\ []) do
+    opts = materialize_snapshot(opts)
+
     entry =
       case registry_get(opts).(app_name) do
         {:ok, entry} -> entry
@@ -71,5 +73,30 @@ defmodule Mjolnir.Gateway.Admission do
 
   defp registry_get(opts) do
     Keyword.get(opts, :registry_get, &Registry.get/1)
+  end
+
+  # One checked body supplies both the reserved set and the apex list.
+  # Injected funs keep their own reads.
+  defp materialize_snapshot(opts) do
+    shared? =
+      Keyword.get(opts, :routes_enabled, false) and
+        not Keyword.has_key?(opts, :reserved_hosts) and
+        not Keyword.has_key?(opts, :apexes)
+
+    if shared? do
+      case Config.admission_snapshot(Keyword.get(opts, :check_opts, [])) do
+        {:ok, %{reserved: set, apexes: apexes}} ->
+          opts
+          |> Keyword.put(:reserved_hosts, fn -> {:ok, set} end)
+          |> Keyword.put(:apexes, fn -> {:ok, apexes} end)
+
+        _ ->
+          opts
+          |> Keyword.put(:reserved_hosts, fn -> {:error, :gateway_config_unreadable} end)
+          |> Keyword.put(:apexes, fn -> {:error, :gateway_config_unreadable} end)
+      end
+    else
+      opts
+    end
   end
 end

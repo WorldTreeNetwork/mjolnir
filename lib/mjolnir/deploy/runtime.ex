@@ -253,17 +253,14 @@ defmodule Mjolnir.Deploy.Runtime do
     prev_entry = previous_entry(ops, app_name) || %{}
     custom_domain = explicit_domain(meta[:custom_domain])
     owner_id = Mjolnir.Deploy.Owner.stamp(meta[:owner_id], Map.get(prev_entry, :owner_id))
-    served = custom_domain || present_inherited(prev_entry)
-
-    url =
-      if is_binary(served) and served != "",
-        do: "https://#{served}",
-        else: "http://#{guest_ip}:#{port}"
+    guest_url = "http://#{guest_ip}:#{port}"
 
     attrs = %{
       release_snapshot: release_snapshot,
       service_vm_id: vm_id,
-      url: url,
+      url: guest_url,
+      guest_url: guest_url,
+      url_from_domain: true,
       port: port,
       custom_domain: custom_domain,
       owner_id: owner_id,
@@ -275,7 +272,9 @@ defmodule Mjolnir.Deploy.Runtime do
     }
 
     case commit(ops, app_name, attrs, prev_entry, vm_id) do
-      {:ok, route} ->
+      {:ok, route, written} ->
+        url = Map.get(written, :url) || guest_url
+
         {:ok,
          %{
            app_name: app_name,
@@ -442,7 +441,7 @@ defmodule Mjolnir.Deploy.Runtime do
       }
 
       case commit(ops, app_name, attrs, prev_entry, vm_id) do
-        {:ok, route} ->
+        {:ok, route, _written} ->
           {:ok,
            %{
              app_name: app_name,
@@ -479,12 +478,18 @@ defmodule Mjolnir.Deploy.Runtime do
   # `prev_vm_id` MUST be captured before Registry.put — a post-put get returns
   # the new id and this clause never matches.
   defp admit(ops, app_name, _prev, explicit) do
-    Mjolnir.Gateway.Admission.for_deploy(app_name, explicit,
+    opts = [
       registry_get: fn name -> ops.registry_get.(name) end,
-      reserved_hosts: Map.get(ops, :reserved_hosts, &Mjolnir.Gateway.Config.reserved_hosts/0),
-      apexes: Map.get(ops, :apexes, &Mjolnir.Gateway.Config.apex_suffixes/0),
       routes_enabled: ops[:routes_enabled] == true
-    )
+    ]
+
+    opts =
+      if Map.has_key?(ops, :reserved_hosts),
+        do: Keyword.put(opts, :reserved_hosts, ops.reserved_hosts),
+        else: opts
+
+    opts = if Map.has_key?(ops, :apexes), do: Keyword.put(opts, :apexes, ops.apexes), else: opts
+    Mjolnir.Gateway.Admission.for_deploy(app_name, explicit, opts)
   end
 
   # A stored custom domain is published before the previous VM stops, and the
@@ -501,11 +506,11 @@ defmodule Mjolnir.Deploy.Runtime do
 
         if present_domain?(domain) and ops[:routes_enabled] == true do
           port = Map.get(written, :port)
-          {:ok, finish_routed(ops, app_name, report, domain, new_vm_id, port)}
+          {:ok, finish_routed(ops, app_name, report, domain, new_vm_id, port), written}
         else
           stop_displaced(ops, app_name, report, new_vm_id)
           Mjolnir.Gateway.RouteReconciler.trigger()
-          {:ok, :immediate}
+          {:ok, :immediate, written}
         end
 
       {:error, reason} ->
@@ -553,8 +558,12 @@ defmodule Mjolnir.Deploy.Runtime do
 
   defp finish_routed(ops, app_name, report, domain, new_vm_id, port) do
     case publish_route(ops) do
-      {:confirmed, body} ->
-        maybe_stop(ops, app_name, report, domain, new_vm_id, port, body)
+      {:confirmed, body, omitted} ->
+        if domain in omitted do
+          keep_previous(ops, app_name, report, new_vm_id)
+        else
+          maybe_stop(ops, app_name, report, domain, new_vm_id, port, body)
+        end
 
       _ ->
         keep_previous(ops, app_name, report, new_vm_id)
@@ -606,34 +615,56 @@ defmodule Mjolnir.Deploy.Runtime do
 
   defp serves_new_only?(body, domain, new_vm_id, prev, port, ops) do
     hosts = Mjolnir.Gateway.Config.hosts_of(body)
-    new_ip = normalize_ip(ops.guest_ip.(new_vm_id))
-    prev_ip = normalize_ip(ops.guest_ip.(prev))
+    new_ip = guest_addr(ops, new_vm_id)
+    prev_ip = guest_addr(ops, prev)
 
     complete? =
       Enum.all?(hosts, fn host ->
-        is_binary(Mjolnir.Gateway.Config.host_field(host, "fqdn")) and
-          is_binary(Mjolnir.Gateway.Config.host_field(host, "backend"))
+        Mjolnir.Gateway.Config.host_complete?(host)
       end)
 
-    complete? and is_integer(port) and
+    complete? and is_binary(new_ip) and is_binary(prev_ip) and is_integer(port) and
       Enum.any?(hosts, &serves_exact?(&1, domain, new_ip, port)) and
       not Enum.any?(hosts, &points_at_previous?(&1, prev_ip))
   end
 
+  defp guest_addr(ops, vm_id) do
+    id = Mjolnir.VmId.storage_id(vm_id)
+    normalize_ip(ops.guest_ip.(id)) || :unknown
+  rescue
+    _ -> :unknown
+  catch
+    _, _ -> :unknown
+  end
+
   defp serves_exact?(host, domain, ip, port) do
-    Mjolnir.Gateway.Config.host_field(host, "fqdn") == domain and
+    Mjolnir.Gateway.Config.host_field(host, "kind") == "route" and
+      Mjolnir.Gateway.Config.host_field(host, "fqdn") == domain and
       case Mjolnir.Gateway.Config.parse_backend(
              Mjolnir.Gateway.Config.host_field(host, "backend")
            ) do
-        {:ok, {^ip, ^port}} -> true
+        {:ok, {^ip, ^port}} when is_binary(ip) -> true
         _ -> false
       end
   end
 
+  # An unparseable TCP backend counts as the previous VM. A unix socket and
+  # an alias never do: production serves the call page that way.
   defp points_at_previous?(host, prev_ip) do
-    case Mjolnir.Gateway.Config.parse_backend(Mjolnir.Gateway.Config.host_field(host, "backend")) do
-      {:ok, {ip, _port}} -> ip == prev_ip
-      :error -> true
+    kind = Mjolnir.Gateway.Config.host_field(host, "kind")
+
+    cond do
+      kind in ["alias", :alias] ->
+        false
+
+      true ->
+        case Mjolnir.Gateway.Config.parse_backend(
+               Mjolnir.Gateway.Config.host_field(host, "backend")
+             ) do
+          {:ok, {:unix, _path}} -> false
+          {:ok, {ip, _port}} when is_binary(ip) -> ip == prev_ip
+          _ -> true
+        end
     end
   end
 
@@ -648,7 +679,6 @@ defmodule Mjolnir.Deploy.Runtime do
         else
           line = unconfirmed_line(id)
           Logger.warning("Deploy.Runtime: #{app_name} #{line}")
-          progress(ops, line)
           {:pending, id, line}
         end
 
@@ -661,13 +691,6 @@ defmodule Mjolnir.Deploy.Runtime do
     "the route is not confirmed; previous VM #{id} is still running. " <>
       "Check that no route or app still uses it before mj kill #{id}. " <>
       "Until then both versions run, including scheduled jobs against a shared database."
-  end
-
-  defp progress(ops, line) do
-    case Map.get(ops, :progress) do
-      fun when is_function(fun, 2) -> fun.("run", line)
-      _ -> :ok
-    end
   end
 
   defp same_vm?(a, b) when is_binary(a) and is_binary(b) do
@@ -696,10 +719,20 @@ defmodule Mjolnir.Deploy.Runtime do
 
     try do
       case fun.() do
-        {:ok, :confirmed, body} when is_map(body) -> {:confirmed, body}
-        {:ok, {:confirmed, body}} when is_map(body) -> {:confirmed, body}
-        {:ok, :confirmed} -> {:confirmed, %{"hosts" => []}}
-        _ -> :pending
+        {:ok, :confirmed, body, omitted} when is_map(body) and is_list(omitted) ->
+          {:confirmed, body, omitted}
+
+        {:ok, :confirmed, body} when is_map(body) ->
+          {:confirmed, body, []}
+
+        {:ok, {:confirmed, body}} when is_map(body) ->
+          {:confirmed, body, []}
+
+        {:ok, :confirmed} ->
+          {:confirmed, %{"hosts" => []}, []}
+
+        _ ->
+          :pending
       end
     catch
       :exit, _ -> :pending

@@ -35,17 +35,25 @@ defmodule Mjolnir.Gateway.BaseFile do
 
   defp write_new(path, contents, mode, prepare) do
     dir = Path.dirname(path)
-    tmp = path <> "." <> Integer.to_string(System.unique_integer([:positive])) <> ".part"
+
+    priv =
+      Path.join(dir, ".mjolnir-priv-" <> Integer.to_string(System.unique_integer([:positive])))
+
+    tmp = Path.join(priv, "part")
 
     with :ok <- File.mkdir_p(dir),
+         :ok <- File.mkdir(priv),
+         :ok <- File.chmod(priv, 0o700),
          :ok <- create_private(tmp, contents),
          :ok <- maybe_chmod(tmp, mode),
          :ok <- prepare.(tmp),
          :ok <- File.rename(tmp, path) do
+      _ = File.rmdir(priv)
       :ok
     else
       {:error, _} = err ->
         _ = File.rm(tmp)
+        _ = File.rmdir(priv)
         err
     end
   end

@@ -225,7 +225,22 @@ defmodule Mjolnir.Gateway.Routes do
   @spec render_and_reload(keyword()) :: {:ok, [Route.t()]} | {:error, term()}
   def render_and_reload(opts \\ []) do
     if publish?(opts) do
-      running = Keyword.get_lazy(opts, :running_vm_ids, &default_running_vm_ids/0)
+      budget = Keyword.get(opts, :budget, 10_000)
+
+      opts =
+        Keyword.put_new(
+          opts,
+          :deadline,
+          System.monotonic_time(:millisecond) + budget
+        )
+
+      running =
+        case Keyword.get(opts, :running_vm_ids, :default) do
+          :default -> default_running_vm_ids()
+          fun when is_function(fun, 0) -> fun.()
+          other -> other
+        end
+
       Mjolnir.Gateway.Publisher.render(Keyword.put(opts, :running_vm_ids, running))
     else
       legacy_render(opts)

@@ -176,17 +176,87 @@ defmodule Mjolnir.Gateway.Config do
   end
 
   @doc """
-  `{address, port}` with an IPv4-mapped address written as dotted IPv4.
+  A TCP backend is `{dotted_or_canonical_address, port}`.
 
-  `:error` when the backend has no host and numeric port.
+  IPv4-mapped IPv6, in any spelling `:inet` accepts, becomes dotted IPv4.
+  `unix:` is `{:unix, path}` and is not a VM address. `:error` is an
+  unparseable TCP backend.
   """
-  @spec parse_backend(term()) :: {:ok, {String.t(), 1..65535}} | :error
+  @spec parse_backend(term()) ::
+          {:ok, {String.t(), 1..65535}} | {:ok, {:unix, String.t()}} | :error
   def parse_backend(backend) when is_binary(backend) do
-    case Regex.run(~r/\A\[([^\]]+)\]:(\d+)\z/, String.trim(backend)) ||
-           Regex.run(~r/\A(.+):(\d+)\z/, String.trim(backend)) do
-      [_, addr, port] ->
+    trimmed = String.trim(backend)
+
+    cond do
+      String.starts_with?(trimmed, "unix:") ->
+        {:ok, {:unix, String.replace_prefix(trimmed, "unix:", "")}}
+
+      true ->
+        parse_tcp(trimmed)
+    end
+  end
+
+  def parse_backend(_), do: :error
+
+  @doc "Canonical address text. IPv4-mapped forms become dotted IPv4."
+  @spec normalize_addr(String.t()) :: String.t() | nil
+  def normalize_addr(addr) when is_binary(addr) do
+    case :inet.parse_address(String.to_charlist(String.trim(addr))) do
+      {:ok, tuple} -> format_addr(tuple)
+      _ -> nil
+    end
+  end
+
+  def normalize_addr(_), do: nil
+
+  @doc "One checked document: reserved route names and declared apexes."
+  @spec admission_snapshot(keyword()) ::
+          {:ok, %{reserved: MapSet.t(), apexes: [String.t()]}}
+          | {:error, :gateway_config_unreadable}
+  def admission_snapshot(opts \\ []) do
+    case check(opts) do
+      {:ok, body} ->
+        case suffixes_of(body) do
+          {:ok, apexes} ->
+            {:ok, %{reserved: reserved_set(body, generated_source(opts)), apexes: apexes}}
+
+          :error ->
+            {:error, :gateway_config_unreadable}
+        end
+
+      _ ->
+        {:error, :gateway_config_unreadable}
+    end
+  end
+
+  @doc false
+  @spec host_complete?(term()) :: boolean()
+  def host_complete?(host) when is_map(host) do
+    fqdn = host_field(host, "fqdn")
+    backend = host_field(host, "backend")
+    kind = host_field(host, "kind")
+
+    is_binary(fqdn) and fqdn != "" and is_binary(backend) and backend != "" and
+      kind in ["route", "alias"]
+  end
+
+  def host_complete?(_), do: false
+
+  defp parse_tcp(backend) do
+    with {:ok, {host, port}} <- split_host_port(backend),
+         {:ok, tuple} <- :inet.parse_address(String.to_charlist(host)) do
+      {:ok, {format_addr(tuple), port}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp split_host_port(backend) do
+    case Regex.run(~r/\A\[([^\]]+)\]:(\d+)\z/, backend) ||
+           Regex.run(~r/\A([^:]+):(\d+)\z/, backend) do
+      [_, host, port] ->
         case Integer.parse(port) do
-          {n, ""} when n > 0 and n < 65_536 -> {:ok, {normalize_addr(addr), n}}
+          {n, ""} when n > 0 and n < 65_536 -> {:ok, {host, n}}
           _ -> :error
         end
 
@@ -195,22 +265,22 @@ defmodule Mjolnir.Gateway.Config do
     end
   end
 
-  def parse_backend(_), do: :error
+  defp format_addr({a, b, c, d}), do: "#{a}.#{b}.#{c}.#{d}"
 
-  @doc "Dotted IPv4 for `::ffff:a.b.c.d`. Other text is returned unchanged."
-  @spec normalize_addr(String.t()) :: String.t()
-  def normalize_addr(addr) when is_binary(addr) do
-    case Regex.run(~r/\A::ffff:(\d{1,3}(?:\.\d{1,3}){3})\z/i, String.trim(addr)) do
-      [_, v4] -> v4
-      _ -> String.trim(addr)
-    end
+  # IPv4-mapped IPv6: ::ffff:0:0/96. The last 32 bits are the IPv4 address.
+  defp format_addr({0, 0, 0, 0, 0, 0xFFFF, hi, lo}) do
+    "#{div(hi, 256)}.#{rem(hi, 256)}.#{div(lo, 256)}.#{rem(lo, 256)}"
+  end
+
+  defp format_addr(tuple) when is_tuple(tuple) do
+    tuple |> :inet.ntoa() |> List.to_string()
   end
 
   @spec backend_ip(term()) :: String.t() | nil
   def backend_ip(backend) do
     case parse_backend(backend) do
-      {:ok, {ip, _port}} -> ip
-      :error -> nil
+      {:ok, {ip, _port}} when is_binary(ip) -> ip
+      _ -> nil
     end
   end
 
@@ -244,7 +314,7 @@ defmodule Mjolnir.Gateway.Config do
     case Jason.decode(String.trim(stdout)) do
       {:ok, %{"version" => 1, "apexes" => apexes, "hosts" => hosts, "digest" => digest} = body}
       when is_list(apexes) and is_list(hosts) and is_binary(digest) ->
-        if digest =~ ~r/^[0-9a-f]{64}$/ do
+        if digest =~ ~r/^[0-9a-f]{64}$/ and Enum.all?(hosts, &host_complete?/1) do
           {:ok, body}
         else
           {:error, :gateway_config_unreadable}
@@ -265,26 +335,45 @@ defmodule Mjolnir.Gateway.Config do
     end
   end
 
+  @doc "Run argv in the publication process group. The deadline reap owns that group."
+  @spec exec_group([String.t()], keyword()) ::
+          {:ok, String.t(), String.t(), integer()} | {:error, :gateway_config_unreadable}
+  def exec_group([bin | args], opts) when is_binary(bin) do
+    open_session(bin, args, opts)
+  end
+
+  def exec_group(_, _), do: {:error, :gateway_config_unreadable}
+
   # mjolnir.service sets ProtectSystem=strict. /tmp is not writable; /tmp/mjolnir
   # is. Stderr is discarded on /dev/null so a check needs no temp file, and a
   # gateway log line cannot be parsed as the JSON document. Setup stays inside
   # the rescue so a bad path returns an error instead of raising.
-  # perl becomes the session leader, then exec replaces it with the binary.
-  # The pid stays the group leader. A timeout signals that group only while
-  # `ps` still reports the same start time, so a reused pid is not signaled.
+  # perl stays the session leader and forks the command. On TERM it exits
+  # without signalling the group. The deadline reap KILLs whoever is left,
+  # including a child that ignores TERM. A reused leader pid is never
+  # signalled: survivors are killed by their own pid.
   @session_exec ~S"""
   use POSIX qw(setsid);
   open STDERR, ">", "/dev/null";
   setsid();
-  exec @ARGV or die $!;
+  my $pid = fork();
+  die "fork failed" unless defined $pid;
+  if ($pid == 0) { exec @ARGV or die $!; }
+  $SIG{TERM} = sub { exit 1; };
+  waitpid($pid, 0);
+  exit($? >> 8);
   """
 
   defp port_exec(args, opts) do
+    bin = Keyword.get(opts, :bin, Application.get_env(:mjolnir, :gateway_bin, @default_bin))
+    open_session(bin, args, opts)
+  end
+
+  defp open_session(bin, args, opts) do
     try do
       timeout = Keyword.get(opts, :timeout, @check_timeout)
       deadline = Keyword.get(opts, :deadline, System.monotonic_time(:millisecond) + timeout)
       env = child_env(opts)
-      bin = Keyword.get(opts, :bin, Application.get_env(:mjolnir, :gateway_bin, @default_bin))
 
       port =
         Port.open({:spawn_executable, "/usr/bin/perl"}, [
@@ -334,7 +423,7 @@ defmodule Mjolnir.Gateway.Config do
     stamp = pid && process_start(pid)
     signal_group(pid, stamp, "-TERM")
     await_exit(port, 200)
-    signal_group(pid, stamp, "-KILL")
+    kill_group(pid, stamp)
     await_exit(port, 200)
     if is_list(Port.info(port)), do: Port.close(port)
     :ok
@@ -362,6 +451,56 @@ defmodule Mjolnir.Gateway.Config do
     end
 
     :ok
+  end
+
+  # TERM reached the leader while it was still ours. KILL the group only in
+  # that case. If the leader has exited, kill whoever is left in its group by
+  # pid. A reused leader pid is never signalled.
+  defp kill_group(nil, _stamp), do: :ok
+
+  defp kill_group(pid, stamp) do
+    current = process_start(pid)
+
+    cond do
+      is_binary(stamp) and current == stamp ->
+        System.cmd("/bin/kill", ["-KILL", Integer.to_string(-pid)], stderr_to_stdout: true)
+
+      current == nil ->
+        Enum.each(group_members(pid), fn member ->
+          System.cmd("/bin/kill", ["-KILL", Integer.to_string(member)], stderr_to_stdout: true)
+        end)
+
+      true ->
+        :ok
+    end
+
+    :ok
+  end
+
+  defp group_members(leader) do
+    case System.cmd("/bin/ps", ["-ax", "-o", "pid=,pgid="], stderr_to_stdout: true) do
+      {out, 0} ->
+        out
+        |> String.split("\n", trim: true)
+        |> Enum.flat_map(fn line ->
+          case String.split(line) do
+            [pid, pgid] ->
+              with {member, ""} <- Integer.parse(pid),
+                   {group, ""} <- Integer.parse(pgid),
+                   true <- group == leader and member != leader do
+                [member]
+              else
+                _ -> []
+              end
+
+            _ ->
+              []
+          end
+        end)
+
+      _ ->
+        []
+    end
   end
 
   defp process_start(pid) do

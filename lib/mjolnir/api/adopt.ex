@@ -41,7 +41,9 @@ defmodule Mjolnir.API.Adopt do
     snap_name = Keyword.get(opts, :release_snapshot)
     force? = Keyword.get(opts, :force, false) == true
 
-    with {:ok, release_snapshot} <- ensure_snapshot(ops, vm_id, app_name, snap_name) do
+    with {:ok, _vm} <- fetch_vm(ops, vm_id),
+         :ok <- conflict(ops, app_name, vm_id, force?),
+         {:ok, release_snapshot} <- ensure_snapshot(ops, vm_id, app_name, snap_name) do
       result =
         Mjolnir.Deploy.VmLock.transact(vm_id, fn ->
           with {:ok, _vm} <- fetch_vm(ops, vm_id),

@@ -126,66 +126,30 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert stops(ops) == []
   end
 
-  test "overlapping deploys name the VM the write displaced", %{registry: name} do
+  test "the stop uses the VM the write displaced, not the earlier read", %{registry: name} do
     seed(name, "app", "vm-a", @domain)
-    {:ok, gate} = Agent.start_link(fn -> 0 end)
 
-    spawn_fun = fn _boot ->
-      n = Agent.get_and_update(gate, fn i -> {i, i + 1} end)
-      id = if n == 0, do: "vm-b", else: "vm-c"
-      send(self_holder!(), {:arrived, id, self()})
-      assert_receive(:release, 2_000)
-      {:ok, %{id: id}}
-    end
+    ops =
+      ops(name,
+        registry_put: fn app, attrs ->
+          {:ok, written} = Registry.put(name, app, attrs)
+          {:ok, %{count: count, epoch: epoch}} = Registry.generation(name, "vm-z")
 
-    publish = fn ->
-      receive do
-        {:publish_as, :stop} -> {:ok, :confirmed, hosts_body([exact("10.0.0.2", 3000)])}
-        {:publish_as, :keep} -> {:ok, :pending}
-      after
-        2_000 -> {:ok, :pending}
-      end
-    end
+          disp = %{
+            previous: %{service_vm_id: "vm-z", custom_domain: @domain},
+            named: false,
+            count: count,
+            epoch: epoch,
+            domain: @domain
+          }
 
-    parent = self()
+          {:ok, Map.put(written, :displacement, disp)}
+        end,
+        publish: confirm_body("10.0.0.2", 3000)
+      )
 
-    b =
-      Task.async(fn ->
-        Process.put(:cutover_holder, parent)
-        start_linux(ops(name, spawn: spawn_fun, publish: publish))
-      end)
-
-    c =
-      Task.async(fn ->
-        Process.put(:cutover_holder, parent)
-        start_linux(ops(name, spawn: spawn_fun, publish: publish))
-      end)
-
-    assert_receive {:arrived, "vm-b", b_pid}
-    assert_receive {:arrived, "vm-c", c_pid}
-    send(b_pid, :release)
-
-    assert_eventually(fn ->
-      match?({:ok, %{service_vm_id: "vm-b"}}, Registry.get(name, "app"))
-    end)
-
-    send(c_pid, :release)
-
-    assert_eventually(fn ->
-      match?({:ok, %{service_vm_id: "vm-c"}}, Registry.get(name, "app"))
-    end)
-
-    send(b_pid, {:publish_as, :stop})
-    send(c_pid, {:publish_as, :keep})
-
-    b_task = Enum.find([b, c], &(&1.pid == b_pid))
-    c_task = Enum.find([b, c], &(&1.pid == c_pid))
-    assert {:ok, b_result} = Task.await(b_task, 5_000)
-    assert {:ok, c_result} = Task.await(c_task, 5_000)
-    refute Map.has_key?(b_result, :route)
-    assert c_result.route == "pending"
-    assert c_result.route_detail =~ "vm-b"
-    refute c_result.route_detail =~ "vm-a"
+    assert {:ok, _} = start_linux(ops)
+    assert stops(ops) == ["vm-z"]
   end
 
   test "adoption on either side of the stop decides who keeps the VM", %{registry: name} do
@@ -324,6 +288,20 @@ defmodule Mjolnir.Gateway.CutoverTest do
 
     assert written.displacement.named
 
+    Application.put_env(:mjolnir, :gateway_extra_domains, [%{"app_name" => "sidecar"}])
+    seed(name, "app", "vm-a", @domain)
+    seed(name, "sidecar", "vm-a", "side.example.com")
+
+    {:ok, by_name} =
+      Registry.put(name, "app", %{
+        release_snapshot: "snap",
+        service_vm_id: "vm-b",
+        custom_domain: @domain,
+        port: 3000
+      })
+
+    assert by_name.displacement.named
+
     Application.put_env(:mjolnir, :gateway_extra_domains, [])
     seed(name, "app", "vm-a", @domain)
 
@@ -360,6 +338,15 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert stops(ops) == []
   end
 
+  test "another registry row on the previous VM keeps it", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+    seed(name, "other", "vm-a", "other.example.com")
+
+    ops = ops(name, publish: confirm_body("10.0.0.2", 3000))
+    assert {:ok, %{route: "pending"}} = start_linux(ops)
+    assert stops(ops) == []
+  end
+
   test "an inherited domain cleared before the write uses the domainless cutover", %{
     registry: name
   } do
@@ -378,35 +365,30 @@ defmodule Mjolnir.Gateway.CutoverTest do
   test "a domain changed during the build is the one that is confirmed", %{registry: name} do
     seed(name, "app", "vm-a", "old.example.com")
 
-    put = fn app, attrs ->
-      attrs = Map.delete(attrs, :custom_domain)
-      Registry.put(name, app, attrs)
-    end
-
-    # Change the stored domain before the deploy's write by doing it inside get
-    # after the first read: the second get is the write's existing row.
     ops =
       ops(name,
         registry_put: fn app, attrs ->
+          refute Map.has_key?(attrs, :custom_domain)
+
           Registry.put(name, "app", %{
             release_snapshot: "snap",
             service_vm_id: "vm-a",
-            custom_domain: "new.example.com",
+            custom_domain: "changed.example.com",
             port: 3000
           })
 
-          Registry.put(name, app, Map.delete(attrs, :custom_domain))
+          Registry.put(name, app, attrs)
         end,
         publish: fn ->
           {:ok, :confirmed,
-           hosts_body([%{"fqdn" => "new.example.com", "backend" => "10.0.0.2:3000"}])}
+           hosts_body([%{"fqdn" => "changed.example.com", "backend" => "10.0.0.2:3000"}])}
         end
       )
 
     assert {:ok, result} = start_linux(ops)
     refute Map.has_key?(result, :route)
     assert stops(ops) == ["vm-a"]
-    _ = put
+    assert {:ok, %{custom_domain: "changed.example.com"}} = Registry.get(name, "app")
   end
 
   test "a deploy during the boot render still waits its own publication", %{dir: dir} do
@@ -447,18 +429,29 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert {:ok, :confirmed, _body} = RouteReconciler.publish(name)
   end
 
+  test "a write during the stop bumps the count and keeps the VM", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+
+    ops =
+      ops(name,
+        publish: confirm_body("10.0.0.2", 3000),
+        generation: fn id ->
+          {:ok, %{count: count, epoch: epoch}} = Registry.generation(name, id)
+          {:ok, %{count: count + 1, epoch: epoch}}
+        end
+      )
+
+    assert {:ok, %{route: "pending"}} = start_linux(ops)
+    assert stops(ops) == []
+  end
+
   test "a controller restart drops the in-memory count so a late stop does not happen", %{
     dir: dir,
     registry: name
   } do
     seed(name, "app", "vm-a", @domain)
 
-    {:ok, %{displacement: %{count: count, epoch: epoch}}} =
-      Registry.put(name, "app", %{
-        release_snapshot: "snap",
-        service_vm_id: "vm-b",
-        port: 3000
-      })
+    {:ok, %{epoch: epoch}} = Registry.generation(name, "vm-a")
 
     GenServer.stop(Process.whereis(name))
 
@@ -471,8 +464,19 @@ defmodule Mjolnir.Gateway.CutoverTest do
 
     assert {:ok, %{count: 0, epoch: epoch2}} = Registry.generation(name2, "vm-a")
     assert epoch2 != epoch
-    assert count >= 0
     assert {:error, :not_found} = Registry.get(name2, "gone")
+
+    ops =
+      ops(name2,
+        generation: fn id ->
+          {:ok, %{count: seen, epoch: _epoch}} = Registry.generation(name2, id)
+          {:ok, %{count: seen, epoch: epoch}}
+        end,
+        publish: confirm_body("10.0.0.2", 3000)
+      )
+
+    assert {:ok, %{route: "pending"}} = start_linux(ops)
+    assert stops(ops) == []
   end
 
   test "invalid config is retried without another render call", %{dir: dir} do
@@ -511,35 +515,71 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert File.read!(path) != "original\n"
   end
 
-  test "a route left out of the render is not installed and is retried", %{dir: dir} do
+  test "a left-out route does not hold the file, and only that deploy stays unconfirmed", %{
+    dir: dir,
+    registry: name
+  } do
     path = Path.join(dir, "apps.toml")
     File.write!(path, "keep\n")
 
-    check = fn _ ->
-      {:ok, hosts_body([])}
-    end
+    bad = "a\n.example.com"
 
-    assert {:error, :route_not_in_check} =
+    assert {:ok, _routes, {:confirmed, _body, omitted}} =
              Publisher.render(
                path: path,
-               check: check,
+               check: fn _ ->
+                 {:ok,
+                  hosts_body([
+                    %{
+                      "fqdn" => "good.example.com",
+                      "backend" => "10.0.0.2:3000",
+                      "source" => "gateway.d/apps.toml"
+                    }
+                  ])}
+               end,
                registry_entries: [
-                 %{app_name: "app", service_vm_id: "vm", custom_domain: @domain, port: 3000}
+                 %{app_name: "bad", service_vm_id: "vm-a", custom_domain: bad, port: 3000},
+                 %{
+                   app_name: "good",
+                   service_vm_id: "vm-b",
+                   custom_domain: "good.example.com",
+                   port: 3000
+                 }
                ],
-               running_vm_ids: ["vm"],
+               running_vm_ids: ["vm-a", "vm-b"],
                ip_resolver: fn _ -> "10.0.0.2" end,
                reload: fn -> :ok end,
+               read_applied: fn -> {:ok, digest()} end,
                budget: 1_000
              )
 
-    assert File.read!(path) == "keep\n"
+    assert bad in omitted
+    body = File.read!(path)
+    assert body =~ "subdomain = \"good\""
+    refute body =~ "keep"
+
+    seed(name, "app", "vm-a", @domain)
+
+    ops =
+      ops(name,
+        publish: fn ->
+          {:ok, :confirmed, hosts_body([exact("10.0.0.2", 3000)]), [@domain]}
+        end
+      )
+
+    assert {:ok, %{route: "pending"}} = start_linux(ops)
+    assert stops(ops) == []
   end
 
   test "output does not extend the publication deadline and the child is gone" do
     script =
       Path.join(System.tmp_dir!(), "gw-sleep-#{System.unique_integer([:positive])}.sh")
 
-    File.write!(script, "#!/bin/sh\nwhile true; do echo tick; sleep 0.2; done\n")
+    File.write!(
+      script,
+      "#!/bin/sh\ntrap '' TERM\nsh -c 'trap \"\" TERM; sleep 30' &\nwhile true; do echo tick; sleep 0.2; done\n"
+    )
+
     File.chmod!(script, 0o755)
     on_exit(fn -> File.rm(script) end)
 
@@ -562,10 +602,18 @@ defmodule Mjolnir.Gateway.CutoverTest do
   test "triggers during a publication collapse into one later publication", %{dir: dir} do
     path = Path.join(dir, "apps.toml")
     {:ok, n} = Agent.start_link(fn -> 0 end)
+    parent = self()
 
-    check = fn _ ->
-      Agent.update(n, &(&1 + 1))
-      Process.sleep(80)
+    check = fn call ->
+      if match?(%{replace: _}, call) do
+        Agent.update(n, &(&1 + 1))
+
+        if Agent.get(n, & &1) == 1 do
+          send(parent, {:held, self()})
+          assert_receive(:release, 2_000)
+        end
+      end
+
       {:ok, empty_body()}
     end
 
@@ -585,17 +633,18 @@ defmodule Mjolnir.Gateway.CutoverTest do
            registry_entries: [],
            read_applied: fn -> {:ok, digest()} end,
            confirm_poll: 10,
-           budget: 1_000
+           budget: 2_000
          ]
        ]}
     )
 
-    RouteReconciler.trigger(name)
     task = Task.async(fn -> RouteReconciler.publish(name) end)
+    assert_receive {:held, worker}, 2_000
     RouteReconciler.trigger(name)
     RouteReconciler.trigger(name)
+    send(worker, :release)
     assert {:ok, :confirmed, _} = Task.await(task, 5_000)
-    Process.sleep(250)
+    assert_eventually(fn -> Agent.get(n, & &1) >= 2 end)
     assert Agent.get(n, & &1) <= 3
   end
 
@@ -608,6 +657,576 @@ defmodule Mjolnir.Gateway.CutoverTest do
                reserved_hosts: fn -> {:ok, MapSet.new()} end,
                apexes: fn -> {:ok, ["example.com"]} end,
                routes_enabled: true
+             )
+  end
+
+  test "the wrong address or the wrong port does not stop the previous VM", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+
+    wrong_ip =
+      ops(name, publish: fn -> {:ok, :confirmed, hosts_body([exact("10.9.9.9", 3000)])} end)
+
+    assert {:ok, %{route: "pending"}} = start_linux(wrong_ip)
+    assert stops(wrong_ip) == []
+
+    seed(name, "app", "vm-a", @domain)
+
+    wrong_port =
+      ops(name, publish: fn -> {:ok, :confirmed, hosts_body([exact("10.0.0.2", 9)])} end)
+
+    assert {:ok, %{route: "pending"}} = start_linux(wrong_port)
+    assert stops(wrong_port) == []
+  end
+
+  test "another row on the previous address keeps the VM", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+
+    body =
+      hosts_body([
+        exact("10.0.0.2", 3000),
+        %{"fqdn" => "other.example.com", "backend" => "10.0.0.1:9"}
+      ])
+
+    ops = ops(name, publish: fn -> {:ok, :confirmed, body} end)
+    assert {:ok, %{route: "pending"}} = start_linux(ops)
+    assert stops(ops) == []
+  end
+
+  test "a named extra and a stale epoch keep the VM", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+
+    named =
+      ops(name,
+        registry_put: fn app, attrs ->
+          {:ok, written} = Registry.put(name, app, attrs)
+          disp = %{written.displacement | named: true}
+          {:ok, %{written | displacement: disp}}
+        end,
+        publish: confirm_body("10.0.0.2", 3000)
+      )
+
+    assert {:ok, %{route: "pending"}} = start_linux(named)
+    assert stops(named) == []
+
+    seed(name, "app", "vm-a", @domain)
+
+    stale =
+      ops(name,
+        generation: fn id ->
+          {:ok, %{count: count, epoch: _epoch}} = Registry.generation(name, id)
+          {:ok, %{count: count, epoch: :stale}}
+        end,
+        publish: confirm_body("10.0.0.2", 3000)
+      )
+
+    assert {:ok, %{route: "pending"}} = start_linux(stale)
+    assert stops(stale) == []
+  end
+
+  test "a unix socket and an alias do not count as the previous VM", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+
+    body =
+      hosts_body([
+        exact("10.0.0.2", 3000),
+        %{
+          "fqdn" => "call.worldtree.network",
+          "kind" => "route",
+          "backend" => "unix:/run/call.sock"
+        },
+        %{"fqdn" => "alias.example.com", "kind" => "alias", "backend" => "node-id"}
+      ])
+
+    ops = ops(name, publish: fn -> {:ok, :confirmed, body} end)
+    assert {:ok, result} = start_linux(ops)
+    refute Map.has_key?(result, :route)
+    assert stops(ops) == ["vm-a"]
+  end
+
+  test "a hex-mapped address is the same VM, and an unknown address keeps it", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+
+    mapped =
+      hosts_body([
+        %{"fqdn" => @domain, "backend" => "[::ffff:a00:2]:3000"}
+      ])
+
+    ops = ops(name, publish: fn -> {:ok, :confirmed, mapped} end)
+    assert {:ok, result} = start_linux(ops)
+    refute Map.has_key?(result, :route)
+    assert stops(ops) == ["vm-a"]
+
+    seed(name, "app", "vm-a", @domain)
+
+    blind =
+      ops(name,
+        guest_ip: fn
+          "vm-b" -> "10.0.0.2"
+          _ -> nil
+        end,
+        publish: confirm_body("10.0.0.2", 3000)
+      )
+
+    assert {:ok, %{route: "pending"}} = start_linux(blind)
+    assert stops(blind) == []
+  end
+
+  test "the previous address is the VM's canonical id", %{registry: name} do
+    uuid = "01234567-89ab-cdef-0123-456789abcdef"
+    canonical = "99dn6s7bZoVpjzYciVNgN"
+    seed(name, "app", uuid, @domain)
+
+    ops =
+      ops(name,
+        guest_ip: fn
+          ^canonical -> "10.0.0.1"
+          "vm-b" -> "10.0.0.2"
+          _ -> nil
+        end,
+        publish: confirm_body("10.0.0.2", 3000)
+      )
+
+    assert {:ok, _} = start_linux(ops)
+    assert stops(ops) == [uuid]
+  end
+
+  test "the microkernel URL is the domain the write stored", %{registry: name} do
+    seed(name, "app", "vm-a", "old.example.com")
+
+    ops =
+      ops(name,
+        registry_put: fn app, attrs ->
+          Registry.put(name, app, %{
+            release_snapshot: "snap",
+            service_vm_id: "vm-a",
+            custom_domain: "changed.example.com",
+            port: 3000
+          })
+
+          Registry.put(name, app, attrs)
+        end,
+        publish: fn ->
+          {:ok, :confirmed,
+           hosts_body([%{"fqdn" => "changed.example.com", "backend" => "10.0.0.2:3000"}])}
+        end
+      )
+
+    assert {:ok, %{url: "https://changed.example.com"}} =
+             Runtime.start("app", "snap", @plan,
+               ops: ops,
+               guest: @guest,
+               routes_enabled: true,
+               custom_domain: nil,
+               gateway_domain: "vm.example"
+             )
+
+    assert {:ok, %{url: "https://changed.example.com", custom_domain: "changed.example.com"}} =
+             Registry.get(name, "app")
+
+    assert stops(ops) == ["vm-a"]
+  end
+
+  test "adoption checks before the snapshot and again under the lock", %{registry: name} do
+    parent = self()
+
+    assert {:error, :vm_not_found} =
+             Mjolnir.API.Adopt.adopt("missing", "vm-gone", 3000,
+               ops: [
+                 registry_get: fn _ -> {:error, :not_found} end,
+                 registry_put: fn _, _ -> flunk("put") end,
+                 vm_get: fn _ -> {:error, :not_found} end,
+                 snapshot: fn _, _ -> send(parent, :snap) end,
+                 reconcile: fn -> :ok end
+               ]
+             )
+
+    refute_received :snap
+
+    assert {:error, :app_exists} =
+             Mjolnir.API.Adopt.adopt("app", "vm-a", 3000,
+               ops: [
+                 registry_get: fn _ -> {:ok, %{stateful: false, service_vm_id: "vm-z"}} end,
+                 registry_put: fn _, _ -> flunk("put") end,
+                 vm_get: fn _ -> {:ok, %{id: "vm-a"}} end,
+                 snapshot: fn _, _ -> send(parent, :snap) end,
+                 reconcile: fn -> :ok end
+               ]
+             )
+
+    refute_received :snap
+
+    seed(name, "app", "vm-a", @domain)
+
+    ops =
+      ops(name,
+        publish: confirm_body("10.0.0.2", 3000),
+        generation: fn id ->
+          send(parent, {:holding, self()})
+          assert_receive(:release, 2_000)
+          Registry.generation(name, id)
+        end
+      )
+
+    deploy = Task.async(fn -> start_linux(ops) end)
+    assert_receive {:holding, holder}, 2_000
+
+    adopt =
+      Task.async(fn ->
+        Mjolnir.API.Adopt.adopt("side", "vm-a", 3000,
+          ops: [
+            registry_get: fn _ -> {:error, :not_found} end,
+            registry_put: fn app, attrs ->
+              send(parent, :adopt_put)
+              Registry.put(name, app, attrs)
+            end,
+            vm_get: fn id ->
+              if {:stop, id} in events(ops), do: {:error, :not_found}, else: {:ok, %{id: id}}
+            end,
+            snapshot: fn _, snap ->
+              send(parent, :snap)
+              {:ok, %{name: snap}}
+            end,
+            reconcile: fn -> :ok end
+          ]
+        )
+      end)
+
+    assert_receive :snap, 2_000
+    refute_received :adopt_put
+    send(holder, :release)
+    assert {:ok, _} = Task.await(deploy, 5_000)
+    assert stops(ops) == ["vm-a"]
+    assert {:error, :vm_not_found} = Task.await(adopt, 5_000)
+  end
+
+  test "a render that survives the reconciler does not publish", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    File.write!(path, "keep\n")
+    parent = self()
+
+    hold = fn call ->
+      if match?(%{replace: _}, call) do
+        send(parent, {:held, self()})
+        assert_receive(:release, 2_000)
+      end
+
+      {:ok,
+       hosts_body([
+         %{
+           "fqdn" => "a.example.com",
+           "kind" => "route",
+           "source" => "gateway.d/apps.toml",
+           "backend" => "10.0.0.1:3000"
+         }
+       ])}
+    end
+
+    opts = [
+      path: path,
+      reload: fn -> :ok end,
+      read_applied: fn -> {:ok, digest()} end,
+      confirm_poll: 10,
+      budget: 2_000,
+      running_vm_ids: ["vm"],
+      ip_resolver: fn _ -> "10.0.0.1" end
+    ]
+
+    first = :"hold_#{System.unique_integer([:positive])}"
+
+    start_supervised!(%{
+      id: first,
+      restart: :temporary,
+      start:
+        {RouteReconciler, :start_link,
+         [
+           [
+             name: first,
+             debounce_ms: 60_000,
+             settle_delays_ms: [],
+             retry_ms: 60_000,
+             render_opts:
+               opts ++
+                 [
+                   check: hold,
+                   registry_entries: [
+                     %{
+                       app_name: "a",
+                       service_vm_id: "vm",
+                       custom_domain: "a.example.com",
+                       port: 3000
+                     }
+                   ]
+                 ]
+           ]
+         ]}
+    })
+
+    task = Task.async(fn -> RouteReconciler.publish(first) end)
+    assert_receive {:held, worker}, 2_000
+    reconciler = Process.whereis(first)
+    ref = Process.monitor(worker)
+    Process.exit(reconciler, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^worker, _reason}, 1_000
+
+    second = :"next_#{System.unique_integer([:positive])}"
+
+    start_supervised!(
+      {RouteReconciler,
+       [
+         name: second,
+         debounce_ms: 60_000,
+         settle_delays_ms: [],
+         retry_ms: 60_000,
+         render_opts:
+           opts ++
+             [
+               check: fn _ ->
+                 {:ok,
+                  hosts_body([
+                    %{
+                      "fqdn" => "b.example.com",
+                      "kind" => "route",
+                      "source" => "gateway.d/apps.toml",
+                      "backend" => "10.0.0.1:3000"
+                    }
+                  ])}
+               end,
+               registry_entries: [
+                 %{app_name: "b", service_vm_id: "vm", custom_domain: "b.example.com", port: 3000}
+               ]
+             ]
+       ]}
+    )
+
+    assert {:ok, :confirmed, _} = RouteReconciler.publish(second)
+    send(worker, :release)
+    _ = Task.yield(task, 200)
+    body = File.read!(path)
+    assert body =~ "subdomain = \"b\""
+    refute body =~ "subdomain = \"a\""
+  end
+
+  test "the deadline covers enumeration and a late confirmation does not stop", %{
+    dir: dir,
+    registry: name
+  } do
+    path = Path.join(dir, "apps.toml")
+    File.write!(path, "keep\n")
+
+    assert {:error, :deadline} =
+             Mjolnir.Gateway.Routes.render_and_reload(
+               path: path,
+               check: fn _ -> {:ok, empty_body()} end,
+               running_vm_ids: fn ->
+                 Process.sleep(400)
+                 []
+               end,
+               registry_entries: [],
+               reload: fn -> :ok end,
+               budget: 150
+             )
+
+    assert File.read!(path) == "keep\n"
+
+    late = fn call ->
+      if call == %{} and File.exists?(path) and File.read!(path) != "keep\n" do
+        Process.sleep(400)
+      end
+
+      {:ok, empty_body()}
+    end
+
+    assert {:ok, _, :pending} =
+             Publisher.render(
+               path: path,
+               check: late,
+               registry_entries: [],
+               running_vm_ids: [],
+               reload: fn -> :ok end,
+               read_applied: fn -> {:ok, digest()} end,
+               budget: 200
+             )
+
+    seed(name, "app", "vm-a", @domain)
+    ops = ops(name, publish: fn -> {:ok, :pending} end)
+    assert {:ok, %{route: "pending"}} = start_linux(ops)
+    assert stops(ops) == []
+  end
+
+  test "a pending publication is retried and a queued caller sees the next body", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {:ok, n} = Agent.start_link(fn -> 0 end)
+    name = :"pending_#{System.unique_integer([:positive])}"
+
+    start_supervised!(
+      {RouteReconciler,
+       [
+         name: name,
+         debounce_ms: 60_000,
+         settle_delays_ms: [],
+         retry_ms: 30,
+         render_opts: [
+           path: path,
+           check: fn call ->
+             if match?(%{replace: _}, call), do: Agent.update(n, &(&1 + 1))
+             {:ok, empty_body()}
+           end,
+           reload: fn -> :ok end,
+           registry_entries: [],
+           read_applied: fn -> {:error, :enoent} end,
+           confirm_poll: 5,
+           confirm_timeout: 0,
+           budget: 500
+         ]
+       ]}
+    )
+
+    assert {:ok, :pending} = RouteReconciler.publish(name)
+    assert_eventually(fn -> Agent.get(n, & &1) >= 2 end)
+
+    parent = self()
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+    queued = :"queued_#{System.unique_integer([:positive])}"
+
+    start_supervised!(%{
+      id: queued,
+      start:
+        {RouteReconciler, :start_link,
+         [
+           [
+             name: queued,
+             debounce_ms: 60_000,
+             settle_delays_ms: [],
+             retry_ms: 60_000,
+             render_opts: [
+               path: Path.join(dir, "queued.toml"),
+               check: fn _ ->
+                 i = Agent.get_and_update(calls, fn v -> {v, v + 1} end)
+
+                 if i == 0 do
+                   send(parent, {:held, self()})
+                   assert_receive(:go, 2_000)
+                 end
+
+                 ip = if i < 3, do: "10.0.0.1", else: "10.0.0.2"
+                 {:ok, hosts_body([exact(ip, 3000)])}
+               end,
+               reload: fn -> :ok end,
+               registry_entries: [],
+               read_applied: fn -> {:ok, digest()} end,
+               confirm_poll: 5,
+               budget: 2_000
+             ]
+           ]
+         ]}
+    })
+
+    first = Task.async(fn -> RouteReconciler.publish(queued) end)
+    assert_receive {:held, worker}, 2_000
+    second = Task.async(fn -> RouteReconciler.publish(queued) end)
+    send(worker, :go)
+    assert {:ok, :confirmed, first_body} = Task.await(first, 5_000)
+    assert {:ok, :confirmed, second_body} = Task.await(second, 5_000)
+    assert hd(first_body["hosts"])["backend"] == "10.0.0.1:3000"
+    assert hd(second_body["hosts"])["backend"] == "10.0.0.2:3000"
+  end
+
+  test "a short deadline is not replaced by a fresh ten seconds" do
+    script = Path.join(System.tmp_dir!(), "gw-chunk-#{System.unique_integer([:positive])}.sh")
+    File.write!(script, "#!/bin/sh\nwhile true; do echo tick; sleep 0.05; done\n")
+    File.chmod!(script, 0o755)
+    on_exit(fn -> File.rm(script) end)
+    started = System.monotonic_time(:millisecond)
+
+    assert {:error, :gateway_config_unreadable} =
+             Mjolnir.Gateway.Config.check(
+               routes_enabled: true,
+               bin: script,
+               deadline: started + 300,
+               config: "/etc/mjolnir/gateway.toml"
+             )
+
+    assert System.monotonic_time(:millisecond) - started < 800
+  end
+
+  test "publish advertises its timeout and honors a shorter one", %{dir: dir} do
+    assert RouteReconciler.publish_timeout_ms() >= 40_000
+    name = :"bound_#{System.unique_integer([:positive])}"
+
+    start_supervised!(
+      {RouteReconciler,
+       [
+         name: name,
+         debounce_ms: 60_000,
+         settle_delays_ms: [],
+         retry_ms: 60_000,
+         render_opts: [
+           path: Path.join(dir, "apps.toml"),
+           check: fn _ ->
+             assert_receive(:never, 5_000)
+             {:ok, empty_body()}
+           end,
+           reload: fn -> :ok end,
+           registry_entries: []
+         ]
+       ]}
+    )
+
+    started = System.monotonic_time(:millisecond)
+    assert {:ok, :pending} = RouteReconciler.publish(name, 200)
+    assert System.monotonic_time(:millisecond) - started < 1_000
+  end
+
+  test "the unconfirmed warning is one progress line", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+    parent = self()
+
+    ops =
+      ops(name,
+        publish: fn -> {:ok, :pending} end,
+        progress: fn _, _ -> send(parent, :progress) end
+      )
+
+    assert {:ok, %{route_detail: detail}} = start_linux(ops)
+    assert detail =~ "vm-a"
+    refute_received :progress
+  end
+
+  test "admission reads reserved hosts and apexes from one check" do
+    {:ok, n} = Agent.start_link(fn -> 0 end)
+
+    runner = fn _args ->
+      Agent.update(n, &(&1 + 1))
+      {:ok, Jason.encode!(empty_body()), "", 0}
+    end
+
+    assert :ok =
+             Mjolnir.Gateway.Admission.for_deploy("app", "app.example.com",
+               routes_enabled: true,
+               registry_get: fn _ -> {:error, :not_found} end,
+               check_opts: [runner: runner, routes_enabled: true]
+             )
+
+    assert Agent.get(n, & &1) == 1
+  end
+
+  test "a host without kind or backend is not a checked config", %{dir: dir} do
+    assert {:error, :gateway_config_unreadable} =
+             Publisher.render(
+               path: Path.join(dir, "apps.toml"),
+               check: fn _ ->
+                 {:ok,
+                  %{
+                    "version" => 1,
+                    "digest" => digest(),
+                    "apexes" => [%{"suffix" => "example.com"}],
+                    "hosts" => [%{"fqdn" => "a.com", "backend" => "10.0.0.1:3000"}]
+                  }}
+               end,
+               reload: fn -> :ok end,
+               registry_entries: [],
+               running_vm_ids: [],
+               budget: 500
              )
   end
 
@@ -664,9 +1283,11 @@ defmodule Mjolnir.Gateway.CutoverTest do
     fn -> {:ok, :confirmed, hosts_body([exact(ip, port)])} end
   end
 
-  defp exact(ip, port), do: %{"fqdn" => @domain, "backend" => "#{ip}:#{port}"}
+  defp exact(ip, port), do: %{"fqdn" => @domain, "kind" => "route", "backend" => "#{ip}:#{port}"}
 
   defp hosts_body(hosts) do
+    hosts = Enum.map(hosts, &Map.put_new(&1, "kind", "route"))
+
     %{
       "version" => 1,
       "digest" => digest(),

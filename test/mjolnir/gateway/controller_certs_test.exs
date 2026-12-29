@@ -194,6 +194,14 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     File.write!(toml, quoted)
     assert {:error, :unsupported_acme_syntax} = Certs.remove_acme_pin(["example.com"], opts)
     assert File.read!(toml) == quoted
+
+    quoted_key = String.replace(original, "domains = [", ~s("domains" = [))
+    File.write!(toml, quoted_key)
+
+    assert {:error, :acme_domains_remain} =
+             Certs.remove_acme_pin(["example.com"], Keyword.put(opts, :check, fn _ -> :ok end))
+
+    assert File.read!(toml) == quoted_key
   end
 
   test "a newline in a label is not a hostname and is not published" do
@@ -358,13 +366,41 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     assert Bitwise.band(File.stat!(private).mode, 0o777) == 0o600
   end
 
+  test "reload does not hold the base-file lock", %{dir: dir} do
+    toml = Path.join(dir, "gateway.toml")
+    File.write!(toml, pin_fixture())
+    parent = self()
+
+    opts = [
+      gateway_toml_path: toml,
+      chmod: fn _, _ -> :ok end,
+      chown: fn _, _, _ -> :ok end,
+      check: fn _ -> :ok end,
+      reload: fn ->
+        task =
+          Task.async(fn ->
+            Mjolnir.Gateway.BaseFile.transact(fn ->
+              send(parent, :locked)
+              :ok
+            end)
+          end)
+
+        assert_receive :locked, 1_000
+        assert Task.await(task) == :ok
+      end
+    ]
+
+    assert {:ok, :unpinned} = Certs.remove_acme_pin(["example.com"], opts)
+  end
+
   test "the mode is already final when the temporary name is renamed", %{dir: dir} do
     toml = Path.join(dir, "gateway.toml")
     key = Path.join(dir, "key.pem")
 
     assert :ok =
              Mjolnir.Gateway.BaseFile.write_prepared(toml, "listen = 1\n", fn tmp ->
-               assert String.ends_with?(tmp, ".part")
+               priv = Path.dirname(tmp)
+               assert Bitwise.band(File.stat!(priv).mode, 0o777) == 0o700
                refute File.exists?(toml)
                :ok = File.chmod(tmp, 0o644)
                assert Bitwise.band(File.stat!(tmp).mode, 0o777) == 0o644

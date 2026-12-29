@@ -218,7 +218,7 @@ defmodule Mjolnir.Deploy.Registry do
       app_name: app_name,
       release_snapshot: Map.fetch!(attrs, :release_snapshot),
       service_vm_id: Map.get(attrs, :service_vm_id),
-      url: Map.get(attrs, :url),
+      url: stored_url(attrs, domain),
       custom_domain: domain,
       port: Map.get(attrs, :port),
       owner_id: Map.get(attrs, :owner_id),
@@ -229,6 +229,21 @@ defmodule Mjolnir.Deploy.Registry do
       image_path: Map.get(attrs, :image_path),
       updated_at: Map.get(attrs, :updated_at, System.os_time(:second))
     }
+  end
+
+  # The microkernel asks for the URL of the domain this write stored. The
+  # flags themselves are not entry fields, so they never reach the file.
+  defp stored_url(attrs, domain) do
+    cond do
+      Map.get(attrs, :url_from_domain) == true and is_binary(domain) and domain != "" ->
+        "https://#{domain}"
+
+      Map.get(attrs, :url_from_domain) == true ->
+        Map.get(attrs, :guest_url) || Map.get(attrs, :url)
+
+      true ->
+        Map.get(attrs, :url)
+    end
   end
 
   defp bump(state, vm_id) when is_binary(vm_id) do
