@@ -56,3 +56,11 @@ Round 3 (`reviews/2026-12-29-advise-3.md`) found five must-fix items. Three of t
 20. (orchestrator) **The digest tie and its consequences are accepted.** On the socket path the fresh `config check` and the controller's backend parser still run, and confirmation still rests on that check; the earlier claims "no process after the rename" and "no backend text parsed" are withdrawn. The closed sequences are the six of the design (T1 to T6). "A file changed between check and reload" and "an apex missing for one read" are handled as they are today.
 21. (orchestrator) **Moving the stop conditions onto the gateway's typed answer** (which is what lets the fresh check and the Elixir parser go) belongs to node `mjolnir-08hs.4` retire-elixir-gateway-parser. Node `mjolnir-08hs.7` then removes the marker and its branch.
 22. (orchestrator) **Accepted as designed:** D10's seventh condition (the answer's digest equals the digest of that pass's check); the veto asks once and keeps on a busy gateway, another instance or a refused reload, with rollout step 3 counting keeps by reason; the publication-id check stays on the socket path; the client entry point is `Serving.ask/2`, which answers inside its bounded process and returns a small head.
+
+## After review round 4 (2026-12-29)
+
+Round 4 (`reviews/2026-12-29-advise-4.md`) found promise (a) true for normal publications, the veto purely additive, and the six closed sequences sound. One must-fix remains.
+
+23. (orchestrator) **The unchanged pass (D10) keeps the deployed order of observation.** After the gateway's snapshot is taken, the pass runs a fresh `config check`; the result is `unchanged` only if that check's digest equals the answer's digest, and the body handed to a waiting deploy is the body of that later check. This is done on every unchanged pass, with or without a waiting deploy, so there is one path. A pass that fails this takes the normal path (write, reload, confirm).
+24. (orchestrator) **Test T3 must fail when the counter comparison is removed**, as the review specifies.
+25. (orchestrator) **Veto keeps are counted by reason** in the rollout (step 3) and reported to the owner; a VM kept by a transient veto is not stopped later by this change (`mjolnir-migo`).
