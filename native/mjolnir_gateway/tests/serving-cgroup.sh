@@ -11,8 +11,9 @@
 #   for the journal to say that it is served.
 # Environment: GATEWAY_BIN, SERVING_SOCKET (the production paths by default).
 # Exit 0 when every sample held the MainPID alone, or beside it, during a
-# reload, the /bin/kill of ExecReload. Exit 1 when one did not. Exit 2 when it
-# could not run here, which is not a pass.
+# reload, the one process that systemd names as the /bin/kill of that reload.
+# Exit 1 when one did not. Exit 2 when it could not run here, which is not a
+# pass.
 
 set -eu
 
@@ -60,45 +61,78 @@ trap finish EXIT
 : >"$work/bad"
 : >"$work/during"
 : >"$work/between"
+: >"$work/named"
+: >"$work/unnamed"
+reloads=0
 
-# The process systemd starts for ExecReload is in the group a moment before it
-# is /bin/kill. It has to become that, or be gone, within a second.
-is_kill() {
+# What process $1 is. systemd's process for ExecReload is in the group a moment
+# before it is /bin/kill, so it has a second to become that: `kill`, `gone` when
+# it ended before that was seen, or the name it kept.
+what_is() {
     tries=0
+    name=
     while [ "$tries" -lt 50 ]; do
-        name=$(cat "/proc/$1/comm" 2>/dev/null) || return 0
+        name=$(cat "/proc/$1/comm" 2>/dev/null) || {
+            echo gone
+            return
+        }
         case $name in
-        kill | '(kill)') return 0 ;;
+        kill | '(kill)')
+            echo kill
+            return
+            ;;
         esac
         tries=$((tries + 1))
         sleep 0.02
     done
-    return 1
+    echo "$name"
 }
 
-# The flag is up from before `systemctl reload` until well after it.
+# `reloading` is there from before `systemctl reload` until well after it, and
+# holds the number of that reload. A process beside the MainPID is only written
+# down here, in `extra.<number>`. `judge` decides, when systemd has said which
+# process the reload was.
 sample() {
     while [ ! -e "$work/stop" ]; do
-        if [ -e "$work/reloading" ]; then kind=during; else kind=between; fi
+        number=$(cat "$work/reloading" 2>/dev/null) || number=
         pids=$(cat "$procs") || {
             echo "cannot read $procs" >>"$work/bad"
             return
         }
         # A reload may have begun between the two lines above.
-        if [ -e "$work/reloading" ]; then kind=during; fi
+        [ -n "$number" ] || number=$(cat "$work/reloading" 2>/dev/null) || number=
         found=no
         for pid in $pids; do
             if [ "$pid" = "$main" ]; then
                 found=yes
-            elif [ "$kind" = between ]; then
+            elif [ -z "$number" ]; then
                 echo "process $pid beside $main, and no reload" >>"$work/bad"
-            elif ! is_kill "$pid"; then
-                echo "process $pid beside $main is not the kill of ExecReload" >>"$work/bad"
+            else
+                echo "$pid $(what_is "$pid")" >>"$work/extra.$number"
             fi
         done
         [ "$found" = yes ] || echo "$main is not in the group" >>"$work/bad"
-        echo . >>"$work/$kind"
+        if [ -n "$number" ]; then echo . >>"$work/during"; else echo . >>"$work/between"; fi
     done
+}
+
+# Every process seen beside the MainPID during reload $1 is the one that
+# systemd started for it. The process id settles that also for one that was
+# gone before its name was read.
+judge() {
+    [ -e "$work/extra.$1" ] || return 0
+    helper=$(cat "$work/helper.$1")
+    while read -r pid what; do
+        if [ "$pid" != "$helper" ]; then
+            echo "reload $1: process $pid ($what) beside $main, and its kill was $helper" >>"$work/bad"
+        elif [ "$what" = gone ]; then
+            echo . >>"$work/unnamed"
+        elif [ "$what" = kill ]; then
+            echo . >>"$work/named"
+        else
+            echo "reload $1: process $pid is $what and not kill" >>"$work/bad"
+        fi
+    done <"$work/extra.$1"
 }
 
 ask() {
@@ -120,8 +154,15 @@ stored() {
 
 reload() {
     before=$(generation)
-    touch "$work/reloading"
+    reloads=$((reloads + 1))
+    echo "$reloads" >"$work/next"
+    mv "$work/next" "$work/reloading"
     systemctl reload "$unit"
+    helper=$(show ExecReload | sed -n 's/.*; pid=\([0-9][0-9]*\) ;.*/\1/p')
+    case $helper in
+    '' | 0) fail "systemd does not name the process of ExecReload: $(show ExecReload)" ;;
+    esac
+    echo "$helper" >"$work/helper.$reloads"
     tries=0
     now=$before
     while [ "$now" -le "$before" ]; do
@@ -160,6 +201,7 @@ sleep 0.5
 touch "$work/stop"
 wait "$sampler"
 sampler=
+for number in 1 2 3; do judge "$number"; done
 [ ! -s "$work/bad" ] || fail "$(sort -u "$work/bad")"
 [ -s "$work/during" ] || fail "no sample was taken during a reload"
 [ -s "$work/between" ] || fail "no sample was taken between reloads"
@@ -167,4 +209,8 @@ sampler=
 [ "$(cat "$procs")" = "$main" ] || fail "at the end the group holds: $(cat "$procs")"
 children=$(find "$group" -mindepth 1 -type d)
 [ -z "$children" ] || fail "the control group has a child: $children"
-echo "$unit held process $main alone: $(wc -l <"$work/during") samples during three reloads, $(wc -l <"$work/between") between"
+count() {
+    echo $(($(wc -l <"$work/$1")))
+}
+echo "$unit held process $main alone: $(count during) samples during three reloads, $(count between) between"
+echo "beside it only the process of ExecReload: seen $(count named) times as kill, $(count unnamed) times gone before its name was read and known by its id"

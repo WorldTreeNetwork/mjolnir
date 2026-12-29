@@ -786,7 +786,20 @@ fn g6_what_is_marked_and_classed_is_what_is_served() {
         match body {
             Some(body) => assert_eq!(served, Some((200, body.to_owned())), "{name}"),
             // The node does not exist, so the dial fails. No route answered.
-            None => assert!(served.as_ref().unwrap().0 >= 500, "{name}: {served:?}"),
+            // The log says which node was dialled for it.
+            None => {
+                let status = served.map(|(status, _)| status);
+                assert!(matches!(status, Some(502 | 504)), "{name}: {status:?}");
+                let log = gw.log();
+                let dialled: Vec<_> = log
+                    .lines()
+                    .filter(|line| line.contains("proxy decision"))
+                    .filter(|line| line.contains(&format!("subdomain={NODE} ")))
+                    .collect();
+                assert_eq!(dialled.len(), 1, "{log}");
+                assert!(dialled[0].contains("route=\"iroh\""), "{dialled:?}");
+                assert!(dialled[0].contains("apex=example.com "), "{dialled:?}");
+            }
         }
     }
     let row = |name: &str| hosts.iter().find(|row| row["fqdn"] == name).unwrap();
@@ -1071,15 +1084,15 @@ fn g6_hung_clients_are_dropped_in_time_while_a_reload_and_requests_go_on() {
     let idle = idle.join().unwrap();
     let (blocked, got) = blocked.join().unwrap();
     assert!(
-        served < blocked,
-        "the reload waited for the client: {served:?}, {blocked:?}"
+        served < idle && served < blocked,
+        "the reload was not over while both hung: {served:?}, {idle:?}, {blocked:?}"
     );
     assert!(
-        idle >= Duration::from_millis(900) && idle < Duration::from_millis(1900),
+        idle >= Duration::from_millis(900) && idle < Duration::from_millis(1500),
         "{idle:?}"
     );
     assert!(
-        blocked >= Duration::from_millis(1900) && blocked < Duration::from_secs(4),
+        blocked >= Duration::from_millis(1900) && blocked < Duration::from_millis(2500),
         "{blocked:?}"
     );
     assert!(got < whole, "the answer was written to the end");
@@ -1278,6 +1291,8 @@ fn g6_cli_prints_the_answer_or_one_error_line() {
 
     let whole = raw(&sock, ASK);
     let cut = whole[..whole.len() - 1].to_vec();
+    let comma = whole.iter().position(|byte| *byte == b',').unwrap();
+    let split = [&whole[..=comma], b"\n", &whole[comma + 1..]].concat();
     for (at, (what, reply, reason)) in [
         ("nothing", Vec::new(), "no answer"),
         (
@@ -1292,7 +1307,22 @@ fn g6_cli_prints_the_answer_or_one_error_line() {
             b"{\"v\":1}\n".to_vec(),
             "not a version 1 answer",
         ),
-        ("two lines", [whole.clone(), whole.clone()].concat(), "JSON"),
+        (
+            "two lines",
+            [whole.clone(), whole.clone()].concat(),
+            "newline",
+        ),
+        ("a newline between two members", split, "newline"),
+        (
+            "a blank line after it",
+            [&whole[..], b"\n"].concat(),
+            "newline",
+        ),
+        (
+            "bytes after its newline",
+            [&whole[..], b" "].concat(),
+            "newline",
+        ),
         (
             "too_large",
             b"{\"v\":1,\"error\":\"too_large\"}\n".to_vec(),
@@ -1519,6 +1549,7 @@ fn g7_shutdown_leaves_an_entry_that_is_not_its_own() {
     let placed = entry(&replacement);
     assert_ne!(placed, entry(&sock));
     std::fs::rename(&replacement, &sock).unwrap();
+    proxied(&gw, "g7-replaced");
     gw.signal("-TERM");
     assert!(gw.wait_exit().success(), "{}", gw.log());
     assert_eq!(entry(&sock), placed);
@@ -1544,6 +1575,47 @@ fn g7_a_shutdown_during_the_bring_up_touches_nothing() {
     env.gate().pass("serving:unlink");
     assert!(gw.wait_exit().success(), "{}", gw.log());
     assert_eq!(entry(&sock), stale);
+    env.finish();
+}
+
+/// The shutdown gives up on a bring-up whose `bind` has succeeded and is not
+/// recorded yet. The bring-up comes last, so it removes the name.
+#[test]
+fn g7_a_bind_that_a_shutdown_did_not_wait_for_is_undone() {
+    let dir = sock_dir();
+    let (mut env, sock) = env_with_socket(&dir);
+    // Without it the runtime is gone before the bring-up goes on, and the
+    // listener fails for that reason.
+    hook(&mut env, "MJOLNIR_TEST_SERVING_OUTLAST_BRING_UP", "1");
+    env.gate().hold("serving:bound");
+    env.write_config(&body_routing(backend("g7-bound")));
+    let mut gw = env.start();
+    env.gate().wait_at("serving:bound");
+    proxied(&gw, "g7-bound");
+    let bound = entry(&sock);
+    gw.signal("-TERM");
+    gw.wait_log("the serving task did not end in time");
+    gw.wait_log("no socket name is recorded");
+    assert_eq!(entry(&sock), bound);
+
+    // The lock is still held, so no other copy is at the path meanwhile.
+    let mut other = Env::new();
+    set_socket(&mut other, &sock);
+    other.write_config(&body_routing(backend("g7-bound-other")));
+    let second = other.start();
+    no_socket(&second, "g7-bound-other");
+    assert_eq!(entry(&sock), bound);
+
+    env.gate().pass("serving:bound");
+    assert!(gw.wait_exit().success(), "{}", gw.log());
+    assert!(
+        sock.symlink_metadata().is_err(),
+        "the gateway left its own socket"
+    );
+    let log = gw.log();
+    assert!(log.contains("reason=\"shutting down\""), "{log}");
+    assert!(dir.join("serving.lock").is_file());
+    other.finish();
     env.finish();
 }
 
@@ -2062,15 +2134,21 @@ fn linux_a_full_backlog_is_waited_for_while_requests_are_answered() {
     proxied(&gw, "g7-backlog");
     let probing = Instant::now();
     env.gate().pass("serving:probe");
-    // Its limit is 250 ms. A connect that does not wait ends at once.
-    while probing.elapsed() < Duration::from_millis(150) {
-        proxied(&gw, "g7-backlog");
+    // Its limit is 250 ms. A connect that does not wait ends at once, and one
+    // that only the limit of the whole bring-up ends takes five seconds.
+    let mut answered = 0;
+    let waited = loop {
         let ended = gw.log().contains(NO_SOCKET);
-        assert!(
-            !ended || probing.elapsed() >= Duration::from_millis(200),
-            "it did not wait"
-        );
-    }
+        let elapsed = probing.elapsed();
+        if ended {
+            break elapsed;
+        }
+        assert!(elapsed < Duration::from_secs(1), "the probe has no limit");
+        proxied(&gw, "g7-backlog");
+        answered += 1;
+    };
+    assert!(waited >= Duration::from_millis(200), "it did not wait");
+    assert!(answered > 0, "nothing was answered during the probe");
     no_socket(&gw, "g7-backlog");
     assert_eq!(entry(&sock), before);
     assert_eq!(
@@ -2152,6 +2230,7 @@ fn linux_a_third_user_is_closed_with_nothing_read_or_written() {
     };
     let dir = sock_dir();
     let (mut env, sock) = env_with_socket(&dir);
+    hook(&mut env, "MJOLNIR_TEST_SERVING_LOG_READS", "1");
     env.run_as = Some((uid, gid));
     give_to(&dir, uid, gid);
     env.write_config(&body_routing(backend("g6-peer")));
@@ -2174,6 +2253,11 @@ fn linux_a_third_user_is_closed_with_nothing_read_or_written() {
     // It was the socket's mode and not the directory's: with the socket open
     // the same user connects, and the peer rule closes it.
     mode(&sock, 0o666);
+    // Said before every read of a request. A reset alone shows that something
+    // was left unread, not that nothing was read.
+    let reads = || gw.log().matches("reading a request").count();
+    let unread = reads();
+    assert!(unread > 0, "the gateway does not say when it reads");
     assert_eq!(ask_as(&sock, THIRD, gid), 'u');
 
     mode(&dir, 0o755);
@@ -2182,8 +2266,12 @@ fn linux_a_third_user_is_closed_with_nothing_read_or_written() {
         'u',
         "a third user was read or answered"
     );
+    assert_eq!(reads(), unread, "a third user's request was read from");
     assert_eq!(ask_as(&sock, uid, gid), 'd', "the gateway's own user");
+    let own = reads();
+    assert!(own > unread);
     assert_eq!(ask_as(&sock, 0, 0), 'd', "root");
+    assert!(reads() > own);
     assert_eq!(ask(&sock, None), before);
     proxied(&gw, "g6-peer");
     env.finish();
@@ -2334,7 +2422,8 @@ fn linux_the_unit_holds_one_process_through_reloads_a_certificate_and_requests()
         .arg(script)
         .arg(format!("{name}.service"))
         .arg(format!("touch {}", wanted.display()))
-        .env("GATEWAY_BIN", &program)
+        // Run by root, so not the copy that `nobody` owns.
+        .env("GATEWAY_BIN", bin())
         .env("SERVING_SOCKET", &sock)
         .stdin(std::process::Stdio::null())
         .spawn()

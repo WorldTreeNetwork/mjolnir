@@ -14,7 +14,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tracing::{info, warn};
 
@@ -346,8 +345,9 @@ impl Listener {
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .take();
-        if let Some(handle) = handle {
-            if tokio::time::timeout(Duration::from_secs(3), handle)
+        let mut late = None;
+        if let Some(mut handle) = handle {
+            if tokio::time::timeout(Duration::from_secs(3), &mut handle)
                 .await
                 .is_err()
             {
@@ -355,6 +355,7 @@ impl Listener {
                     event = "serving.shutdown",
                     "the serving task did not end in time"
                 );
+                late = Some(handle);
             }
         }
         let inner = Arc::clone(&self.inner);
@@ -367,10 +368,23 @@ impl Listener {
             if bound {
                 crate::hooks::gate("serving:shutdown");
                 remove_bound(&inner);
+            } else {
+                // A bring-up that is still at `bind` removes its own name:
+                // see `listen_on`.
+                info!(event = "serving.shutdown", "no socket name is recorded");
             }
         });
         if let Err(err) = removed.await {
             warn!(event = "serving.shutdown", error = %err, "the socket name was not removed");
+        }
+        // Whatever else the gateway ends after this keeps the runtime alive
+        // for an unknown time. A test makes that outlast the bring-up.
+        if let Some(late) =
+            late.filter(|_| crate::hooks::var("MJOLNIR_TEST_SERVING_OUTLAST_BRING_UP").is_some())
+        {
+            if let Err(err) = late.await {
+                warn!(event = "serving.shutdown", error = %err, "the serving task failed");
+            }
         }
     }
 }
@@ -586,7 +600,10 @@ fn bind_socket(inner: &Inner, path: &Path) -> Result<tokio::net::UnixListener, S
 }
 
 /// The steps after `bind`. The name is recorded first, so that a failure
-/// here, or a shutdown later, can remove it.
+/// here, or a shutdown later, can remove it. Only then is the close looked
+/// for. `shutdown` closes first and looks for the name second, so whichever
+/// of the two comes last sees the other and removes the name. The lock is in
+/// `inner`, which both hold.
 fn listen_on(
     inner: &Inner,
     path: &Path,
@@ -598,6 +615,9 @@ fn listen_on(
         dev: stat.st_dev as u64,
         ino: stat.st_ino,
     });
+    if inner.is_closed() {
+        return Err("shutting down".into());
+    }
     if cfg!(target_os = "linux") && stat.st_mode & 0o777 != 0o600 {
         return Err("bound socket mode was not 0600".into());
     }
@@ -714,7 +734,7 @@ fn reserve(inflight: &AtomicUsize) -> bool {
 }
 
 /// Both limits run from `accepted`, whenever this first gets to run.
-async fn handle(inner: &Inner, mut stream: tokio::net::UnixStream, accepted: Instant) {
+async fn handle(inner: &Inner, stream: tokio::net::UnixStream, accepted: Instant) {
     if !peer_ok(&stream) {
         return;
     }
@@ -724,7 +744,7 @@ async fn handle(inner: &Inner, mut stream: tokio::net::UnixStream, accepted: Ins
             panic!("serving test hook");
         }
     }
-    let Some(request) = read_request(&mut stream, accepted + READ_LIMIT).await else {
+    let Some(request) = read_request(&stream, accepted + READ_LIMIT).await else {
         return;
     };
     let reply = match parse_request(&request) {
@@ -734,20 +754,31 @@ async fn handle(inner: &Inner, mut stream: tokio::net::UnixStream, accepted: Ins
         },
         Err(error) => Reply::Fixed(error),
     };
-    write_reply(&mut stream, &reply, accepted + WRITE_LIMIT).await;
+    write_reply(&stream, &reply, accepted + WRITE_LIMIT).await;
 }
 
-/// The clock is read before every write. A timeout alone would let a write
-/// that is ready at once go out after the deadline.
-async fn write_reply(stream: &mut tokio::net::UnixStream, reply: &Reply, deadline: Instant) {
+/// Wait until the socket is `ready`. `false` once `deadline` has passed: a
+/// timeout polls what it wraps before its timer, so a socket that is ready
+/// late still wins there, and the clock is read again after it. The caller
+/// then does one read or write that cannot wait.
+async fn ready_in_time(
+    ready: impl std::future::Future<Output = std::io::Result<()>>,
+    deadline: Instant,
+) -> bool {
+    let ready = tokio::time::timeout_at(deadline.into(), ready).await;
+    matches!(ready, Ok(Ok(()))) && Instant::now() < deadline
+}
+
+async fn write_reply(stream: &tokio::net::UnixStream, reply: &Reply, deadline: Instant) {
     for part in reply.parts() {
         let mut rest = part;
         while !rest.is_empty() {
-            if Instant::now() >= deadline {
+            if !ready_in_time(stream.writable(), deadline).await {
                 return;
             }
-            match tokio::time::timeout_at(deadline.into(), stream.write(rest)).await {
-                Ok(Ok(written)) if written > 0 => rest = &rest[written..],
+            match stream.try_write(rest) {
+                Ok(written) if written > 0 => rest = &rest[written..],
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {}
                 _ => return,
             }
         }
@@ -1072,8 +1103,12 @@ fn check_answer(line: &[u8], named: bool) -> Result<(), String> {
     if line.is_empty() {
         return Err("no answer".into());
     }
-    let Some(text) = line.strip_suffix(b"\n") else {
-        return Err("the answer ended before its newline".into());
+    let text = match line.iter().position(|byte| *byte == b'\n') {
+        None => return Err("the answer ended before its newline".into()),
+        Some(end) if end + 1 < line.len() => {
+            return Err("the answer goes on after its first newline".into())
+        }
+        Some(end) => &line[..end],
     };
     let value: serde_json::Value = serde_json::from_slice(text)
         .map_err(|err| format!("the answer is not one JSON line: {err}"))?;
@@ -1104,18 +1139,24 @@ fn one_line(text: &str) -> String {
 
 /// The request without its newline, or `None` when it is late, too long or
 /// cut off.
-async fn read_request(stream: &mut tokio::net::UnixStream, deadline: Instant) -> Option<Vec<u8>> {
+async fn read_request(stream: &tokio::net::UnixStream, deadline: Instant) -> Option<Vec<u8>> {
     let mut line = [0u8; REQUEST_LIMIT];
     let mut filled = 0;
     while filled < REQUEST_LIMIT {
+        if !ready_in_time(stream.readable(), deadline).await {
+            return None;
+        }
+        if crate::hooks::var("MJOLNIR_TEST_SERVING_LOG_READS").is_some() {
+            info!(event = "serving.read", "reading a request");
+        }
+        let end = match stream.try_read(&mut line[filled..]) {
+            Ok(read) if read > 0 => filled + read,
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => continue,
+            _ => return None,
+        };
         if Instant::now() >= deadline {
             return None;
         }
-        let read = tokio::time::timeout_at(deadline.into(), stream.read(&mut line[filled..]));
-        let end = match read.await {
-            Ok(Ok(read)) if read > 0 => filled + read,
-            _ => return None,
-        };
         if let Some(at) = line[filled..end].iter().position(|byte| *byte == b'\n') {
             return Some(line[..filled + at].to_vec());
         }
@@ -1231,6 +1272,7 @@ pub fn retire<T>(slot: &arc_swap::ArcSwap<T>, next: Arc<T>) -> Arc<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     const APEX: &str = "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n";
     const ASK: &[u8] = b"{\"v\":1,\"op\":\"serving\"}\n";
@@ -1433,10 +1475,61 @@ mod tests {
             assert_eq!(!got.is_empty(), answered, "{late} ms late: {end:?}");
         }
         // The answer was ready, and its time had passed.
-        let (client, mut server) = tokio::net::UnixStream::pair().unwrap();
-        write_reply(&mut server, &Reply::Fixed(BAD_REQUEST), Instant::now()).await;
+        let (client, server) = tokio::net::UnixStream::pair().unwrap();
+        write_reply(&server, &Reply::Fixed(BAD_REQUEST), Instant::now()).await;
         drop(server);
         assert!(all_of(client).await.is_empty());
+    }
+
+    /// A wait that began in time and whose socket is ready only after the
+    /// deadline. This runtime has one thread, and the test blocks it over the
+    /// deadline: the next poll finds the socket and the timer both ready.
+    #[tokio::test]
+    async fn what_is_ready_after_the_deadline_is_neither_read_nor_written() {
+        let left = Duration::from_millis(500);
+        let (loaded, table) = one_route();
+        let (_writer, reader) = start(&loaded, table).unwrap();
+        for late in [false, true] {
+            let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+            let accepted = Instant::now() + left - READ_LIMIT;
+            let inner = Arc::clone(&reader.inner);
+            let task = tokio::spawn(async move { handle(&inner, server, accepted).await });
+            tokio::time::sleep(left / 10).await;
+            assert!(!task.is_finished(), "it did not wait for the request");
+            if late {
+                std::thread::sleep(left);
+            }
+            assert_eq!(client.try_write(ASK).unwrap(), ASK.len());
+            task.await.unwrap();
+            let mut got = Vec::new();
+            let end = client.read_to_end(&mut got).await;
+            assert_eq!(got.is_empty(), late, "{end:?}");
+        }
+
+        let long: &'static [u8] = Box::leak(vec![b'x'; 4 * 1024 * 1024].into_boxed_slice());
+        for late in [false, true] {
+            let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+            let deadline = Instant::now() + left;
+            let task = tokio::spawn(async move {
+                write_reply(&server, &Reply::Fixed(long), deadline).await;
+            });
+            tokio::time::sleep(left / 10).await;
+            assert!(!task.is_finished(), "it did not wait for the client");
+            if late {
+                std::thread::sleep(left);
+            }
+            // What was sent in time. There is room for more afterwards.
+            let mut sent = 0;
+            let mut chunk = [0u8; 64 * 1024];
+            while let Ok(read) = client.try_read(&mut chunk) {
+                sent += read;
+            }
+            assert!(sent > 0 && sent < long.len());
+            let mut more = Vec::new();
+            client.read_to_end(&mut more).await.unwrap();
+            task.await.unwrap();
+            assert_eq!(more.is_empty(), late, "{} bytes more", more.len());
+        }
     }
 
     #[tokio::test]
@@ -1541,7 +1634,23 @@ mod tests {
         for bad in ["{}\n", "null\n", "[]\n", "{\"v\":1}\n", "\n", "nonsense\n"] {
             assert!(check_answer(bad.as_bytes(), false).is_err(), "{bad:?}");
         }
-        assert!(check_answer(&[plain.clone(), plain].concat(), false).is_err());
+        // One line: the first newline is the last byte. JSON itself would
+        // take a newline between two members, or after the end.
+        let mut split = plain.clone();
+        split.insert(
+            plain.iter().position(|byte| *byte == b',').unwrap() + 1,
+            b'\n',
+        );
+        assert!(serde_json::from_slice::<serde_json::Value>(&split).is_ok());
+        for more in [
+            split,
+            [&plain[..], b"\n"].concat(),
+            [&plain[..], b" "].concat(),
+            [&plain[..], &plain[..]].concat(),
+        ] {
+            let err = check_answer(&more, false).unwrap_err();
+            assert!(err.contains("after its first newline"), "{err}");
+        }
     }
 
     #[test]
