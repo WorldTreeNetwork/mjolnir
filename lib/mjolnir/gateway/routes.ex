@@ -99,6 +99,21 @@ defmodule Mjolnir.Gateway.Routes do
   end
 
   @doc """
+  Desired specs with a canonical name whose VM should be reachable, whether or
+  not the gateway can route them now.
+  """
+  @spec reachable_specs([Mjolnir.Deploy.Registry.Entry.t()], [map()], [String.t()] | MapSet.t()) ::
+          [spec()]
+  def reachable_specs(registry_entries, extra_domains, running_vm_ids) do
+    running = running_set(running_vm_ids)
+
+    for spec <- desired_specs(registry_entries, extra_domains),
+        Mjolnir.Gateway.Names.canonical?(spec.fqdn),
+        MapSet.member?(running, spec.vm_id),
+        do: spec
+  end
+
+  @doc """
   Resolve desired specs into concrete `Route` structs.
 
   Skips (with a `Logger.warning`) any spec whose VM is not in `running_vm_ids`
@@ -393,6 +408,13 @@ defmodule Mjolnir.Gateway.Routes do
       not Mjolnir.Gateway.Names.canonical?(fqdn) ->
         Logger.warning(
           "Gateway.Routes: DROPPING route for app #{app_name} — #{inspect(fqdn)} is not a canonical DNS name"
+        )
+
+        []
+
+      port not in 1..65_535 ->
+        Logger.warning(
+          "Gateway.Routes: DROPPING route for app #{app_name} — #{fqdn} has the invalid port #{port}"
         )
 
         []

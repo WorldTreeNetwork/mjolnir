@@ -2110,6 +2110,95 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert File.read!(path) == "before\n"
   end
 
+  test "an extra whose apex is missing for one read comes back", %{dir: dir} do
+    # 0: the first render's base read. 3: the retry's, after a missing
+    # confirmation. Between them the name has a declared apex again.
+    for {gone, expected} <- [{[0], 2}, {[2, 3], 3}] do
+      path = Path.join([dir, "apex-#{length(gone)}", "apps.toml"])
+      File.mkdir_p!(Path.dirname(path))
+      {check, _} = file_check(path, fn _ -> [] end)
+      {:ok, n} = Agent.start_link(fn -> 0 end)
+      {:ok, reloads} = Agent.start_link(fn -> 0 end)
+
+      flapping = fn call ->
+        {:ok, body} = check.(call)
+
+        if Agent.get_and_update(n, &{&1, &1 + 1}) in gone do
+          {:ok, %{body | "apexes" => [%{"suffix" => "other.org"}], "hosts" => []}}
+        else
+          {:ok, body}
+        end
+      end
+
+      server = :"apex_retry_#{length(gone)}"
+
+      start_supervised!(%{
+        id: server,
+        start:
+          {RouteReconciler, :start_link,
+           [
+             [
+               name: server,
+               debounce_ms: 5,
+               retry_ms: 30,
+               settle_delays_ms: [],
+               render_opts:
+                 file_opts(path, flapping, [],
+                   extra_domains: [%{fqdn: "app.example.com", vm_id: "vm-b", port: 3000}],
+                   reload: fn -> Agent.update(reloads, &(&1 + 1)) end
+                 )
+             ]
+           ]}
+      })
+
+      assert_eventually(fn -> Agent.get(reloads, & &1) == expected end)
+      assert File.read!(path) =~ "subdomain = \"app\""
+      Process.sleep(120)
+      assert Agent.get(reloads, & &1) == expected
+      stop_supervised!(server)
+    end
+  end
+
+  test "an extra with an invalid port does not hold back the others", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {check, _} = file_check(path, fn _ -> [] end)
+
+    for port <- [70_000, 0, -1] do
+      assert {:ok, [_], {:confirmed, _, ["app.example.com"]}} =
+               Publisher.render(
+                 file_opts(path, check, [row("stable", "vm-d")],
+                   extra_domains: [%{fqdn: "app.example.com", vm_id: "vm-b", port: port}]
+                 )
+               )
+
+      assert File.read!(path) =~ "stable"
+    end
+  end
+
+  test "another file's copy of our route does not prove that ours was read", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    File.write!(path, "before\n")
+    {:ok, n} = Agent.start_link(fn -> 0 end)
+
+    check = fn _ ->
+      case Agent.get_and_update(n, &{&1, &1 + 1}) do
+        0 ->
+          {:ok, hosts_body([])}
+
+        _ ->
+          copy = %{elsewhere("app.example.com") | "backend" => "10.0.0.2:3000"}
+          {:ok, hosts_body([elsewhere("app.example.com"), copy])}
+      end
+    end
+
+    assert {:error, :route_not_in_check} =
+             Publisher.render(
+               file_opts(path, check, [row("app", "vm-b")], reload: fn -> flunk("reloaded") end)
+             )
+
+    assert File.read!(path) == "before\n"
+  end
+
   test "thousands of routes confirm well inside the deadline", %{dir: dir} do
     path = Path.join(dir, "apps.toml")
     {check, _} = file_check(path, fn _ -> [] end)
