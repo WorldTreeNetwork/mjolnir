@@ -292,7 +292,8 @@ defmodule Mjolnir.Gateway.Publisher do
         :ok
 
       _ ->
-        Task.shutdown(task, :brutal_kill)
+        Process.unlink(task.pid)
+        Process.demonitor(task.ref, [:flush])
         {:error, :deadline}
     end
   end

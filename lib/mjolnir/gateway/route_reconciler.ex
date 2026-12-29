@@ -167,6 +167,22 @@ defmodule Mjolnir.Gateway.RouteReconciler do
 
   def handle_info(_msg, state), do: {:noreply, state}
 
+  # A normal stop does not kill a linked worker. Finish the one that is
+  # still writing so it cannot rename over the next reconciler's file.
+  @impl true
+  def terminate(_reason, %{worker: worker}) when is_pid(worker) do
+    ref = Process.monitor(worker)
+    Process.exit(worker, :kill)
+
+    receive do
+      {:DOWN, ^ref, :process, ^worker, _} -> :ok
+    after
+      1_000 -> :ok
+    end
+  end
+
+  def terminate(_reason, _state), do: :ok
+
   defp note_trigger(%{worker: worker} = state) when worker != nil do
     %{cancel_timer(state) | again: true}
   end

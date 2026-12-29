@@ -70,7 +70,7 @@ defmodule Mjolnir.API.Domains do
   @spec set_domain(String.t(), String.t(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def set_domain(app_name, fqdn, opts \\ []) when is_binary(app_name) and is_binary(fqdn) do
-    ops = merged_ops(opts)
+    ops = share_check(merged_ops(opts))
 
     with :ok <- Mjolnir.Gateway.Names.check(fqdn),
          {:ok, apexes} <- load_apexes(ops) do
@@ -189,6 +189,30 @@ defmodule Mjolnir.API.Domains do
     end
   end
 
+  # Reserved hosts and apexes come from one checked document when the
+  # caller did not supply either read.
+  defp share_check(%{apexes: apexes, reserved_hosts: reserved} = ops) do
+    defaults? =
+      apexes == (&Mjolnir.Gateway.Config.apex_suffixes/0) and
+        reserved == (&Mjolnir.Gateway.Config.reserved_hosts/0)
+
+    if defaults? do
+      case Mjolnir.Gateway.Config.admission_snapshot(ops.check_opts) do
+        {:ok, %{reserved: set, apexes: list}} ->
+          %{ops | apexes: fn -> {:ok, list} end, reserved_hosts: fn -> {:ok, set} end}
+
+        _ ->
+          %{
+            ops
+            | apexes: fn -> {:error, :gateway_config_unreadable} end,
+              reserved_hosts: fn -> {:error, :gateway_config_unreadable} end
+          }
+      end
+    else
+      ops
+    end
+  end
+
   defp load_apexes(ops) do
     case ops.apexes.() do
       {:ok, list} when is_list(list) -> {:ok, list}
@@ -275,6 +299,7 @@ defmodule Mjolnir.API.Domains do
       reserved_hosts: &Mjolnir.Gateway.Config.reserved_hosts/0,
       running_vm_ids: &default_running_vm_ids/0,
       ip_resolver: &Mjolnir.Network.allocate_ip/1,
+      check_opts: [],
       cert_present: &default_cert_present/1,
       http01_ready: &default_http01_ready/1
     }

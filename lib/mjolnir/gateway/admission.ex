@@ -13,8 +13,6 @@ defmodule Mjolnir.Gateway.Admission do
   """
   @spec for_deploy(String.t(), String.t() | nil, keyword()) :: :ok | {:error, term()}
   def for_deploy(app_name, explicit_domain, opts \\ []) do
-    opts = materialize_snapshot(opts)
-
     entry =
       case registry_get(opts).(app_name) do
         {:ok, entry} -> entry
@@ -22,6 +20,8 @@ defmodule Mjolnir.Gateway.Admission do
       end
 
     if domain = effective_domain(explicit_domain, entry) do
+      opts = materialize_snapshot(opts)
+
       with :ok <- screen_name(domain, opts) do
         if Keyword.get(opts, :routes_enabled, false), do: declared_apex(domain, opts), else: :ok
       end

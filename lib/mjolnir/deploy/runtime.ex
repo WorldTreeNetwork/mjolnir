@@ -585,15 +585,27 @@ defmodule Mjolnir.Deploy.Runtime do
         keep_previous(ops, app_name, report, new_vm_id)
 
       true ->
-        Mjolnir.Deploy.VmLock.transact(prev, fn ->
-          if generation_holds?(ops, prev, report) and
-               serves_new_only?(body, domain, new_vm_id, prev, port, ops) do
-            stop_displaced(ops, app_name, report, new_vm_id)
+        prev_ip = live_ip(ops, prev)
+        new_ip = live_ip(ops, new_vm_id)
+
+        cond do
+          prev_ip == :gone ->
             :confirmed
-          else
+
+          not is_binary(prev_ip) or not is_binary(new_ip) ->
             keep_previous(ops, app_name, report, new_vm_id)
-          end
-        end)
+
+          true ->
+            Mjolnir.Deploy.VmLock.transact(prev, fn ->
+              if generation_holds?(ops, prev, report) and
+                   serves_new_only?(body, domain, new_ip, prev_ip, port) do
+                stop_displaced(ops, app_name, report, new_vm_id)
+                :confirmed
+              else
+                keep_previous(ops, app_name, report, new_vm_id)
+              end
+            end)
+        end
     end
   end
 
@@ -613,10 +625,8 @@ defmodule Mjolnir.Deploy.Runtime do
     end
   end
 
-  defp serves_new_only?(body, domain, new_vm_id, prev, port, ops) do
+  defp serves_new_only?(body, domain, new_ip, prev_ip, port) do
     hosts = Mjolnir.Gateway.Config.hosts_of(body)
-    new_ip = guest_addr(ops, new_vm_id)
-    prev_ip = guest_addr(ops, prev)
 
     complete? =
       Enum.all?(hosts, fn host ->
@@ -628,9 +638,16 @@ defmodule Mjolnir.Deploy.Runtime do
       not Enum.any?(hosts, &points_at_previous?(&1, prev_ip))
   end
 
-  defp guest_addr(ops, vm_id) do
-    id = Mjolnir.VmId.storage_id(vm_id)
-    normalize_ip(ops.guest_ip.(id)) || :unknown
+  # The address is the one on the process VM.stop would find. An id is not
+  # hashed into an address. No process means there is nothing to stop.
+  defp live_ip(ops, vm_id) do
+    read = Map.get(ops, :vm_state, &Mjolnir.VM.get/1)
+
+    case read.(vm_id) do
+      {:ok, %{net_config: %{guest_ip: ip}}} -> normalize_ip(ip) || :unknown
+      {:error, :not_found} -> :gone
+      _ -> :unknown
+    end
   rescue
     _ -> :unknown
   catch

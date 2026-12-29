@@ -575,9 +575,15 @@ defmodule Mjolnir.Gateway.CutoverTest do
     script =
       Path.join(System.tmp_dir!(), "gw-sleep-#{System.unique_integer([:positive])}.sh")
 
+    grand = Path.join(System.tmp_dir!(), "gw-grand-#{Path.basename(script)}")
+
+    File.write!(grand, "#!/bin/sh\ntrap '' TERM\nsleep 30\n")
+    File.chmod!(grand, 0o755)
+    on_exit(fn -> File.rm(grand) end)
+
     File.write!(
       script,
-      "#!/bin/sh\ntrap '' TERM\nsh -c 'trap \"\" TERM; sleep 30' &\nwhile true; do echo tick; sleep 0.2; done\n"
+      "#!/bin/sh\ntrap '' TERM\n#{grand} &\nwhile true; do echo tick; sleep 0.2; done\n"
     )
 
     File.chmod!(script, 0o755)
@@ -597,6 +603,41 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert elapsed < 2_000
     {out, _} = System.cmd("/bin/ps", ["-ax", "-o", "command="])
     refute out =~ Path.basename(script)
+    refute out =~ "gw-grand-#{Path.basename(script)}"
+  end
+
+  test "killing the checker leaves the command gone after the limit" do
+    name = "gw-die-#{System.unique_integer([:positive])}"
+    script = Path.join(System.tmp_dir!(), "#{name}.sh")
+    grand = Path.join(System.tmp_dir!(), "#{name}-grand.sh")
+
+    File.write!(grand, "#!/bin/sh\ntrap '' TERM\nsleep 30\n")
+    File.chmod!(grand, 0o755)
+
+    File.write!(
+      script,
+      "#!/bin/sh\ntrap '' TERM\n#{grand} &\nwhile true; do echo tick; sleep 0.2; done\n"
+    )
+
+    File.chmod!(script, 0o755)
+    on_exit(fn -> File.rm(script) end)
+    on_exit(fn -> File.rm(grand) end)
+
+    pid =
+      spawn(fn ->
+        Mjolnir.Gateway.Config.check(
+          routes_enabled: true,
+          bin: script,
+          timeout: 800,
+          config: "/etc/mjolnir/gateway.toml"
+        )
+      end)
+
+    Process.sleep(50)
+    Process.exit(pid, :kill)
+    Process.sleep(900)
+    {out, _} = System.cmd("/bin/ps", ["-ax", "-o", "command="])
+    refute out =~ name
   end
 
   test "triggers during a publication collapse into one later publication", %{dir: dir} do
@@ -771,23 +812,66 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert stops(blind) == []
   end
 
-  test "the previous address is the VM's canonical id", %{registry: name} do
+  test "the stop reads the live address, including a legacy id", %{registry: name} do
     uuid = "01234567-89ab-cdef-0123-456789abcdef"
     canonical = "99dn6s7bZoVpjzYciVNgN"
     seed(name, "app", uuid, @domain)
 
+    # The allocator's address for the canonical id is not the TAP that came
+    # back with the VM. A hand-written route still uses the recovered one.
     ops =
       ops(name,
         guest_ip: fn
-          ^canonical -> "10.0.0.1"
-          "vm-b" -> "10.0.0.2"
-          _ -> nil
+          ^canonical -> "10.224.22.140"
+          _ -> "10.224.22.140"
+        end,
+        vm_state: fn
+          ^uuid -> {:ok, %{net_config: %{guest_ip: "10.253.0.107"}}}
+          "vm-b" -> {:ok, %{net_config: %{guest_ip: "10.0.0.2"}}}
+          _ -> {:error, :not_found}
+        end,
+        publish: fn ->
+          {:ok, :confirmed,
+           hosts_body([
+             exact("10.0.0.2", 3000),
+             %{"fqdn" => "hand.example.com", "backend" => "10.253.0.107:9876"}
+           ])}
+        end
+      )
+
+    assert {:ok, %{route: "pending"}} = start_linux(ops)
+    assert stops(ops) == []
+
+    seed(name, "app", uuid, @domain)
+
+    missing_net =
+      ops(name,
+        vm_state: fn
+          ^uuid -> {:ok, %{net_config: nil}}
+          "vm-b" -> {:ok, %{net_config: %{guest_ip: "10.0.0.2"}}}
+          _ -> {:error, :not_found}
         end,
         publish: confirm_body("10.0.0.2", 3000)
       )
 
-    assert {:ok, _} = start_linux(ops)
-    assert stops(ops) == [uuid]
+    assert {:ok, %{route: "pending"}} = start_linux(missing_net)
+    assert stops(missing_net) == []
+
+    seed(name, "app", uuid, @domain)
+
+    gone =
+      ops(name,
+        vm_state: fn
+          ^uuid -> {:error, :not_found}
+          "vm-b" -> {:ok, %{net_config: %{guest_ip: "10.0.0.2"}}}
+          _ -> {:error, :not_found}
+        end,
+        publish: confirm_body("10.0.0.2", 3000)
+      )
+
+    assert {:ok, gone_result} = start_linux(gone)
+    refute Map.has_key?(gone_result, :route)
+    assert stops(gone) == []
   end
 
   test "the microkernel URL is the domain the write stored", %{registry: name} do
@@ -854,6 +938,19 @@ defmodule Mjolnir.Gateway.CutoverTest do
              )
 
     refute_received :snap
+
+    assert {:error, :vm_not_found} =
+             Mjolnir.API.Adopt.adopt("app", "vm-a", 3000,
+               ops: [
+                 registry_get: fn _ -> {:error, :not_found} end,
+                 registry_put: fn _, _ -> flunk("put") end,
+                 vm_get: fn _ -> {:ok, %{id: "vm-a"}} end,
+                 snapshot: fn _, _ ->
+                   exit({:noproc, {GenServer, :call, [self(), :snapshot, 5_000]}})
+                 end,
+                 reconcile: fn -> :ok end
+               ]
+             )
 
     seed(name, "app", "vm-a", @domain)
 
@@ -1004,6 +1101,124 @@ defmodule Mjolnir.Gateway.CutoverTest do
     body = File.read!(path)
     assert body =~ "subdomain = \"b\""
     refute body =~ "subdomain = \"a\""
+  end
+
+  test "a normal reconciler stop kills the render it was waiting on", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    File.write!(path, "keep\n")
+    parent = self()
+    {:ok, reloads} = Agent.start_link(fn -> 0 end)
+
+    hold = fn call ->
+      if match?(%{replace: _}, call) do
+        send(parent, {:held, self()})
+        assert_receive(:release, 2_000)
+      end
+
+      {:ok,
+       hosts_body([
+         %{
+           "fqdn" => "a.example.com",
+           "kind" => "route",
+           "source" => "gateway.d/apps.toml",
+           "backend" => "10.0.0.1:3000"
+         }
+       ])}
+    end
+
+    reload = fn -> Agent.update(reloads, &(&1 + 1)) end
+
+    opts = [
+      path: path,
+      reload: reload,
+      read_applied: fn -> {:ok, digest()} end,
+      confirm_poll: 10,
+      budget: 2_000,
+      running_vm_ids: ["vm"],
+      ip_resolver: fn _ -> "10.0.0.1" end
+    ]
+
+    first = :"normal_#{System.unique_integer([:positive])}"
+
+    start_supervised!(%{
+      id: first,
+      restart: :temporary,
+      start:
+        {RouteReconciler, :start_link,
+         [
+           [
+             name: first,
+             debounce_ms: 60_000,
+             settle_delays_ms: [],
+             retry_ms: 60_000,
+             render_opts:
+               opts ++
+                 [
+                   check: hold,
+                   registry_entries: [
+                     %{
+                       app_name: "a",
+                       service_vm_id: "vm",
+                       custom_domain: "a.example.com",
+                       port: 3000
+                     }
+                   ]
+                 ]
+           ]
+         ]}
+    })
+
+    task = Task.async(fn -> RouteReconciler.publish(first) end)
+    assert_receive {:held, worker}, 2_000
+    assert :ok = GenServer.stop(Process.whereis(first))
+    refute Process.alive?(worker)
+
+    second = :"after_#{System.unique_integer([:positive])}"
+
+    start_supervised!(%{
+      id: second,
+      start:
+        {RouteReconciler, :start_link,
+         [
+           [
+             name: second,
+             debounce_ms: 60_000,
+             settle_delays_ms: [],
+             retry_ms: 60_000,
+             render_opts:
+               opts ++
+                 [
+                   check: fn _ ->
+                     {:ok,
+                      hosts_body([
+                        %{
+                          "fqdn" => "b.example.com",
+                          "kind" => "route",
+                          "source" => "gateway.d/apps.toml",
+                          "backend" => "10.0.0.1:3000"
+                        }
+                      ])}
+                   end,
+                   registry_entries: [
+                     %{
+                       app_name: "b",
+                       service_vm_id: "vm",
+                       custom_domain: "b.example.com",
+                       port: 3000
+                     }
+                   ]
+                 ]
+           ]
+         ]}
+    })
+
+    assert {:ok, :confirmed, _} = RouteReconciler.publish(second)
+    send(worker, :release)
+    _ = Task.yield(task, 200)
+    body = File.read!(path)
+    assert body =~ "subdomain = \"b\""
+    refute body =~ "subdomain = \"a\""
+    assert Agent.get(reloads, & &1) == 1
   end
 
   test "the deadline covers enumeration and a late confirmation does not stop", %{
@@ -1208,6 +1423,36 @@ defmodule Mjolnir.Gateway.CutoverTest do
              )
 
     assert Agent.get(n, & &1) == 1
+
+    {:ok, quiet} = Agent.start_link(fn -> 0 end)
+
+    quiet_runner = fn _args ->
+      Agent.update(quiet, &(&1 + 1))
+      {:ok, Jason.encode!(empty_body()), "", 0}
+    end
+
+    assert :ok =
+             Mjolnir.Gateway.Admission.for_deploy("app", nil,
+               routes_enabled: true,
+               registry_get: fn _ -> {:error, :not_found} end,
+               check_opts: [runner: quiet_runner, routes_enabled: true]
+             )
+
+    assert Agent.get(quiet, & &1) == 0
+
+    {:ok, domain_checks} = Agent.start_link(fn -> 0 end)
+
+    domain_runner = fn _args ->
+      Agent.update(domain_checks, &(&1 + 1))
+      {:ok, Jason.encode!(empty_body()), "", 0}
+    end
+
+    assert {:error, :not_found} =
+             Mjolnir.API.Domains.set_domain("missing", "app.example.com",
+               ops: [check_opts: [runner: domain_runner, routes_enabled: true]]
+             )
+
+    assert Agent.get(domain_checks, & &1) == 1
   end
 
   test "a host without kind or backend is not a checked config", %{dir: dir} do
@@ -1273,7 +1518,18 @@ defmodule Mjolnir.Gateway.CutoverTest do
       __agent: agent
     }
 
-    Map.merge(base, Map.new(extra))
+    merged = Map.merge(base, Map.new(extra))
+
+    Map.put_new_lazy(merged, :vm_state, fn ->
+      ip = merged.guest_ip
+
+      fn id ->
+        case ip.(id) do
+          addr when is_binary(addr) -> {:ok, %{net_config: %{guest_ip: addr}}}
+          _ -> {:ok, %{net_config: nil}}
+        end
+      end
+    end)
   end
 
   defp stops(ops), do: for({:stop, id} <- events(ops), do: id)

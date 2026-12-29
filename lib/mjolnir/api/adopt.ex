@@ -118,9 +118,14 @@ defmodule Mjolnir.API.Adopt do
   defp ensure_snapshot(ops, vm_id, app_name, _) do
     name = "adopt-#{safe_slug(app_name)}-#{System.os_time(:second)}"
 
-    case ops.snapshot.(vm_id, name) do
-      {:ok, _} -> {:ok, name}
-      {:error, reason} -> {:error, {:snapshot_failed, reason}}
+    try do
+      case ops.snapshot.(vm_id, name) do
+        {:ok, _} -> {:ok, name}
+        {:error, :not_found} -> {:error, :vm_not_found}
+        {:error, reason} -> {:error, {:snapshot_failed, reason}}
+      end
+    catch
+      :exit, {:noproc, _} -> {:error, :vm_not_found}
     end
   end
 

@@ -335,7 +335,7 @@ defmodule Mjolnir.Gateway.Config do
     end
   end
 
-  @doc "Run argv in the publication process group. The deadline reap owns that group."
+  @doc "Run argv under GNU timeout. The limit owns the process group."
   @spec exec_group([String.t()], keyword()) ::
           {:ok, String.t(), String.t(), integer()} | {:error, :gateway_config_unreadable}
   def exec_group([bin | args], opts) when is_binary(bin) do
@@ -344,25 +344,11 @@ defmodule Mjolnir.Gateway.Config do
 
   def exec_group(_, _), do: {:error, :gateway_config_unreadable}
 
-  # mjolnir.service sets ProtectSystem=strict. /tmp is not writable; /tmp/mjolnir
-  # is. Stderr is discarded on /dev/null so a check needs no temp file, and a
-  # gateway log line cannot be parsed as the JSON document. Setup stays inside
-  # the rescue so a bad path returns an error instead of raising.
-  # perl stays the session leader and forks the command. On TERM it exits
-  # without signalling the group. The deadline reap KILLs whoever is left,
-  # including a child that ignores TERM. A reused leader pid is never
-  # signalled: survivors are killed by their own pid.
-  @session_exec ~S"""
-  use POSIX qw(setsid);
-  open STDERR, ">", "/dev/null";
-  setsid();
-  my $pid = fork();
-  die "fork failed" unless defined $pid;
-  if ($pid == 0) { exec @ARGV or die $!; }
-  $SIG{TERM} = sub { exit 1; };
-  waitpid($pid, 0);
-  exit($? >> 8);
-  """
+  # GNU timeout puts the command in its own group and KILLs that group when
+  # the limit elapses, including a child that ignores TERM. Its clock keeps
+  # running if this process dies. A remaining time of zero is not started:
+  # GNU timeout treats 0 as no limit. Stderr stays off the JSON stdout.
+  @port_grace 500
 
   defp port_exec(args, opts) do
     bin = Keyword.get(opts, :bin, Application.get_env(:mjolnir, :gateway_bin, @default_bin))
@@ -373,18 +359,30 @@ defmodule Mjolnir.Gateway.Config do
     try do
       timeout = Keyword.get(opts, :timeout, @check_timeout)
       deadline = Keyword.get(opts, :deadline, System.monotonic_time(:millisecond) + timeout)
-      env = child_env(opts)
+      remaining = deadline - System.monotonic_time(:millisecond)
 
-      port =
-        Port.open({:spawn_executable, "/usr/bin/perl"}, [
-          :binary,
-          :exit_status,
-          :hide,
-          {:args, ["-e", @session_exec, bin | args]},
-          {:env, env}
-        ])
+      if remaining <= 0 do
+        {:error, :gateway_config_unreadable}
+      else
+        case System.find_executable("timeout") do
+          timeout_bin when is_binary(timeout_bin) ->
+            seconds = :erlang.float_to_binary(remaining / 1000, decimals: 3)
 
-      collect(port, deadline, "")
+            port =
+              Port.open({:spawn_executable, timeout_bin}, [
+                :binary,
+                :exit_status,
+                :hide,
+                {:args, ["-s", "KILL", seconds, bin | args]},
+                {:env, child_env(opts)}
+              ])
+
+            collect(port, deadline + @port_grace, "")
+
+          _ ->
+            {:error, :gateway_config_unreadable}
+        end
+      end
     rescue
       _ -> {:error, :gateway_config_unreadable}
     catch
@@ -396,7 +394,7 @@ defmodule Mjolnir.Gateway.Config do
     remaining = deadline - System.monotonic_time(:millisecond)
 
     if remaining <= 0 do
-      reap(port)
+      close_port(port)
       {:error, :gateway_config_unreadable}
     else
       receive do
@@ -407,115 +405,17 @@ defmodule Mjolnir.Gateway.Config do
           {:ok, acc, "", code}
       after
         remaining ->
-          reap(port)
+          close_port(port)
           {:error, :gateway_config_unreadable}
       end
     end
   end
 
-  defp reap(port) do
-    pid =
-      case Port.info(port, :os_pid) do
-        {:os_pid, pid} when is_integer(pid) -> pid
-        _ -> nil
-      end
-
-    stamp = pid && process_start(pid)
-    signal_group(pid, stamp, "-TERM")
-    await_exit(port, 200)
-    kill_group(pid, stamp)
-    await_exit(port, 200)
+  defp close_port(port) do
     if is_list(Port.info(port)), do: Port.close(port)
     :ok
   rescue
     _ -> :ok
-  catch
-    _, _ -> :ok
-  end
-
-  defp await_exit(port, ms) do
-    receive do
-      {^port, {:exit_status, _}} -> :ok
-    after
-      ms -> :ok
-    end
-  end
-
-  # Signal only when the pid is still the process we spawned. A reused pid
-  # has a different start time and is left alone.
-  defp signal_group(nil, _stamp, _sig), do: :ok
-
-  defp signal_group(pid, stamp, sig) do
-    if is_binary(stamp) and process_start(pid) == stamp do
-      System.cmd("/bin/kill", [sig, Integer.to_string(-pid)], stderr_to_stdout: true)
-    end
-
-    :ok
-  end
-
-  # TERM reached the leader while it was still ours. KILL the group only in
-  # that case. If the leader has exited, kill whoever is left in its group by
-  # pid. A reused leader pid is never signalled.
-  defp kill_group(nil, _stamp), do: :ok
-
-  defp kill_group(pid, stamp) do
-    current = process_start(pid)
-
-    cond do
-      is_binary(stamp) and current == stamp ->
-        System.cmd("/bin/kill", ["-KILL", Integer.to_string(-pid)], stderr_to_stdout: true)
-
-      current == nil ->
-        Enum.each(group_members(pid), fn member ->
-          System.cmd("/bin/kill", ["-KILL", Integer.to_string(member)], stderr_to_stdout: true)
-        end)
-
-      true ->
-        :ok
-    end
-
-    :ok
-  end
-
-  defp group_members(leader) do
-    case System.cmd("/bin/ps", ["-ax", "-o", "pid=,pgid="], stderr_to_stdout: true) do
-      {out, 0} ->
-        out
-        |> String.split("\n", trim: true)
-        |> Enum.flat_map(fn line ->
-          case String.split(line) do
-            [pid, pgid] ->
-              with {member, ""} <- Integer.parse(pid),
-                   {group, ""} <- Integer.parse(pgid),
-                   true <- group == leader and member != leader do
-                [member]
-              else
-                _ -> []
-              end
-
-            _ ->
-              []
-          end
-        end)
-
-      _ ->
-        []
-    end
-  end
-
-  defp process_start(pid) do
-    case System.cmd("/bin/ps", ["-p", Integer.to_string(pid), "-o", "lstart="],
-           stderr_to_stdout: true
-         ) do
-      {out, 0} ->
-        case String.trim(out) do
-          "" -> nil
-          stamp -> stamp
-        end
-
-      _ ->
-        nil
-    end
   end
 
   defp child_env(opts) do
