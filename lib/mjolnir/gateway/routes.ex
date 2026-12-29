@@ -86,7 +86,12 @@ defmodule Mjolnir.Gateway.Routes do
           e.custom_domain != "",
           is_integer(e.port),
           is_binary(e.service_vm_id) do
-        %{fqdn: e.custom_domain, vm_id: e.service_vm_id, port: e.port, app_name: e.app_name}
+        %{
+          fqdn: e.custom_domain,
+          vm_id: Mjolnir.VmId.storage_id(e.service_vm_id),
+          port: e.port,
+          app_name: e.app_name
+        }
       end
 
     from_extra =
@@ -249,14 +254,17 @@ defmodule Mjolnir.Gateway.Routes do
           System.monotonic_time(:millisecond) + budget
         )
 
-      running =
+      {running, addresses} =
         case Keyword.get(opts, :running_vm_ids, :default) do
-          :default -> default_running_vm_ids()
-          fun when is_function(fun, 0) -> fun.()
-          other -> other
+          :default -> default_running_vms(Keyword.get(opts, :vm_list, &Mjolnir.VM.list/0))
+          fun when is_function(fun, 0) -> {fun.(), %{}}
+          other -> {other, %{}}
         end
 
-      Mjolnir.Gateway.Publisher.render(Keyword.put(opts, :running_vm_ids, running))
+      opts
+      |> Keyword.put(:running_vm_ids, running)
+      |> Keyword.put_new(:ip_resolver, &(addresses[&1] || Mjolnir.Network.allocate_ip(&1)))
+      |> Mjolnir.Gateway.Publisher.render()
     else
       legacy_render(opts)
     end
@@ -275,7 +283,10 @@ defmodule Mjolnir.Gateway.Routes do
     apexes = Keyword.get(opts, :apexes, configured_apexes())
     registry_entries = Keyword.get_lazy(opts, :registry_entries, &default_registry_entries/0)
     extra_domains = Keyword.get(opts, :extra_domains, configured_extra_domains())
-    running_vm_ids = Keyword.get_lazy(opts, :running_vm_ids, &default_running_vm_ids/0)
+
+    running_vm_ids =
+      Keyword.get_lazy(opts, :running_vm_ids, fn -> elem(default_running_vms(), 0) end)
+
     ip_resolver = Keyword.get(opts, :ip_resolver, &Mjolnir.Network.allocate_ip/1)
     path = Keyword.get(opts, :path, configured_path())
     reload = Keyword.get(opts, :reload, &default_reload/0)
@@ -365,13 +376,21 @@ defmodule Mjolnir.Gateway.Routes do
 
   defp normalize_extra(m, registry_entries) when is_map(m) do
     fqdn = Map.get(m, :fqdn) || Map.get(m, "fqdn")
-    port = Map.get(m, :port) || Map.get(m, "port") || @default_port
-    app_name = Map.get(m, :app_name) || Map.get(m, "app_name")
+    port = Map.get(m, :port, Map.get(m, "port", @default_port))
+
+    # Only a label. A malformed one must not stop the render where it is logged.
+    app_name =
+      case Map.get(m, :app_name) || Map.get(m, "app_name") do
+        name when is_binary(name) -> name
+        _ -> nil
+      end
 
     vm_id =
       Map.get(m, :vm_id) || Map.get(m, "vm_id") || resolve_app_vm(app_name, registry_entries)
 
     if is_binary(fqdn) and is_binary(vm_id) and is_integer(port) do
+      vm_id = Mjolnir.VmId.storage_id(vm_id)
+
       %{
         fqdn: fqdn,
         vm_id: vm_id,
@@ -396,7 +415,8 @@ defmodule Mjolnir.Gateway.Routes do
 
   defp app_name_for_vm(vm_id, registry_entries) do
     Enum.find_value(registry_entries, fn e ->
-      if e.service_vm_id == vm_id, do: e.app_name
+      if is_binary(e.service_vm_id) and Mjolnir.VmId.storage_id(e.service_vm_id) == vm_id,
+        do: e.app_name
     end)
   end
 
@@ -510,8 +530,8 @@ defmodule Mjolnir.Gateway.Routes do
     end
   end
 
-  defp running_set(%MapSet{} = set), do: set
-  defp running_set(list) when is_list(list), do: MapSet.new(list)
+  # Registry rows and static config may still spell an id as a UUID.
+  defp running_set(ids), do: MapSet.new(ids, &Mjolnir.VmId.storage_id/1)
 
   # TOML basic string. Our values (domains, "ip:port") contain no quotes or
   # backslashes; escape defensively all the same.
@@ -601,11 +621,18 @@ defmodule Mjolnir.Gateway.Routes do
   # behaviour was a 400: the domain reads as not existing at all, and it lasts
   # as long as the resume does — a VM that takes a minute to come back was a
   # minute of 400s.
-  defp default_running_vm_ids do
-    live =
-      Mjolnir.VM.list()
-      |> Enum.filter(&(Map.get(&1, :state) in [:running, :booting]))
-      |> Enum.map(& &1.id)
+  #
+  # Also returns the addresses the live VMs really have. A VM that survived a
+  # controller restart keeps its address even when the allocator would now pick
+  # another one.
+  defp default_running_vms(list \\ &Mjolnir.VM.list/0) do
+    vms = Enum.filter(list.(), &(Map.get(&1, :state) in [:running, :booting]))
+    live = Enum.map(vms, & &1.id)
+
+    addresses =
+      for %{id: id, net_config: %{guest_ip: ip}} when is_binary(ip) <- vms,
+          into: %{},
+          do: {Mjolnir.VmId.storage_id(id), ip}
 
     # Deliberately NOT inside the rescue/catch below in spirit: if VM.list/0 is
     # the thing that failed we return :unknown and never get here, and if the
@@ -624,15 +651,15 @@ defmodule Mjolnir.Gateway.Routes do
           []
       end
 
-    Enum.uniq(live ++ intended)
+    {Enum.uniq(live ++ intended), addresses}
   rescue
     e ->
       Logger.warning("Gateway.Routes: could not list VMs (#{Exception.message(e)})")
-      :unknown
+      {:unknown, %{}}
   catch
     :exit, reason ->
       Logger.warning("Gateway.Routes: VM.list exited (#{inspect(reason)})")
-      :unknown
+      {:unknown, %{}}
   end
 
   defp configured_apexes,

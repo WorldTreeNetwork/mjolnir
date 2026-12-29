@@ -722,7 +722,8 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     refute_receive {:entered, _}, 200
     send(first_pid, :release)
     assert {:ok, _} = Task.await(holder, 5_000)
-    assert_receive {:entered, second_pid}, 1_000
+    # `:global` retries after a random pause that grows to eight seconds.
+    assert_receive {:entered, second_pid}, 20_000
     send(second_pid, :release)
     assert {:ok, _} = Task.await(waiter, 5_000)
 

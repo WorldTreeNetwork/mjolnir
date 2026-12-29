@@ -2201,6 +2201,79 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert File.read!(path) == "before\n"
   end
 
+  @b58 "99dn6s7bZoVpjzYciVNgN"
+  @uuid "01234567-89ab-cdef-0123-456789abcdef"
+
+  test "a VM id spelled as a UUID is the same VM", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {check, _} = file_check(path, fn _ -> [] end)
+    domain = "app.example.com"
+
+    for {entries, extra} <- [
+          {[%{row("app", @uuid) | custom_domain: domain}], []},
+          {[], [%{fqdn: domain, vm_id: @uuid, port: 3000}]},
+          {[%{row("app", @uuid) | custom_domain: nil}], [%{fqdn: domain, app_name: "app"}]}
+        ],
+        running <- [@b58, @uuid] do
+      File.rm(path)
+
+      assert {:ok, [%{backend: "10.0.0.2:3000"}], {:confirmed, _}} =
+               Publisher.render(
+                 file_opts(path, check, entries,
+                   extra_domains: extra,
+                   running_vm_ids: [running],
+                   ip_resolver: fn @b58 -> "10.0.0.2" end
+                 )
+               )
+    end
+  end
+
+  test "a route uses the address the live VM has, not the one it would be given", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {check, _} = file_check(path, fn _ -> [] end)
+    real = "10.251.207.127"
+    refute Mjolnir.Network.allocate_ip(@b58) == real
+
+    opts =
+      file_opts(path, check, [row("app", @uuid), row("booting", "vm-new")],
+        vm_list: fn ->
+          [
+            %{id: @b58, state: :running, net_config: %{guest_ip: real}},
+            %{id: "vm-new", state: :booting, net_config: nil}
+          ]
+        end
+      )
+      |> Keyword.drop([:running_vm_ids, :ip_resolver])
+
+    assert {:ok, routes, {:confirmed, _}} = Mjolnir.Gateway.Routes.render_and_reload(opts)
+    booting = Mjolnir.Network.allocate_ip("vm-new")
+    assert Enum.map(routes, & &1.backend) == [real <> ":3000", booting <> ":3000"]
+  end
+
+  test "a malformed label or port of one extra does not stop the others", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {check, _} = file_check(path, fn _ -> [] end)
+
+    for {fqdn, port} <- [
+          {"app.example.com", 70_000},
+          {"app.nowhere.org", 3000},
+          {"app.example.com", false},
+          {"Bad Name", 3000}
+        ],
+        label <- [%{name: "zine"}, {:a}, 7] do
+      extra = [%{fqdn: fqdn, vm_id: "vm-b", port: port, app_name: label}]
+
+      assert {:ok, [%{subdomain: "stable"}], {:confirmed, _, _}} =
+               with(
+                 {:ok, routes, {:confirmed, body}} <-
+                   Publisher.render(
+                     file_opts(path, check, [row("stable", "vm-d")], extra_domains: extra)
+                   ),
+                 do: {:ok, routes, {:confirmed, body, []}}
+               )
+    end
+  end
+
   test "thousands of routes confirm well inside the deadline", %{dir: dir} do
     path = Path.join(dir, "apps.toml")
     {check, _} = file_check(path, fn _ -> [] end)
