@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
@@ -603,6 +604,14 @@ impl Gw {
         self.signal("-HUP");
     }
 
+    /// Wait until the process has ended by itself.
+    pub fn wait_exit(&mut self) -> std::process::ExitStatus {
+        wait_for(Duration::from_secs(30), || {
+            self.child.try_wait().expect("wait for the gateway")
+        })
+        .unwrap_or_else(|| panic!("the gateway did not end\n{}", self.log()))
+    }
+
     /// SIGKILL, as a crash or power loss would end it.
     pub fn kill(&mut self) {
         let _ = self.child.kill();
@@ -653,15 +662,25 @@ fn bounded(mut command: Command, what: &str) -> std::process::Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn the gateway");
-    let deadline = Instant::now() + Duration::from_secs(90);
-    while child.try_wait().expect("wait").is_none() {
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            panic!("`mjolnir-gateway {what}` did not finish");
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    // Read while it runs. A full pipe would stop it.
+    fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut all = Vec::new();
+            pipe.read_to_end(&mut all).expect("read output");
+            all
+        })
     }
-    child.wait_with_output().expect("collect output")
+    let stdout = drain(child.stdout.take().expect("stdout"));
+    let stderr = drain(child.stderr.take().expect("stderr"));
+    let Some(status) = wait_for(Duration::from_secs(90), || child.try_wait().expect("wait")) else {
+        child.kill().expect("kill the gateway");
+        panic!("`mjolnir-gateway {what}` did not finish");
+    };
+    std::process::Output {
+        status,
+        stdout: stdout.join().expect("stdout"),
+        stderr: stderr.join().expect("stderr"),
+    }
 }
 
 pub fn config_check(config: &Path) -> Result<serde_json::Value, String> {
@@ -684,6 +703,16 @@ pub fn check_digest(config: &Path) -> String {
         .to_owned()
 }
 
+/// `chown` of `path` and everything below it.
+pub fn give_to(path: &Path, uid: u32, gid: u32) {
+    std::os::unix::fs::lchown(path, Some(uid), Some(gid)).expect("chown");
+    if path.symlink_metadata().expect("lstat").is_dir() {
+        for entry in std::fs::read_dir(path).expect("read directory") {
+            give_to(&entry.expect("entry").path(), uid, gid);
+        }
+    }
+}
+
 /// One test's directory, fakes and gateway settings.
 pub struct Env {
     pub tmp: tempfile::TempDir,
@@ -691,6 +720,8 @@ pub struct Env {
     pub timing: Timing,
     pub gate: Option<Gate>,
     pub extra_env: Vec<(String, String)>,
+    /// Run the gateway as this user and group. The test must be root.
+    pub run_as: Option<(u32, u32)>,
     /// The `[tls]` certificate a config without ACME is given.
     pub static_cert: Made,
     starts: std::cell::Cell<u32>,
@@ -699,7 +730,11 @@ pub struct Env {
 
 impl Env {
     pub fn new() -> Self {
-        let tmp = tempfile::tempdir().expect("temp dir");
+        Self::new_in(&std::env::temp_dir())
+    }
+
+    pub fn new_in(parent: &Path) -> Self {
+        let tmp = tempfile::tempdir_in(parent).expect("temp dir");
         let world = World::new();
         world.grant("tok", &["example.com"]);
         std::fs::write(tmp.path().join("token"), "tok\n").expect("write token");
@@ -713,6 +748,7 @@ impl Env {
             timing: Timing::default(),
             gate: None,
             extra_env: Vec::new(),
+            run_as: None,
             static_cert,
             starts: std::cell::Cell::new(0),
             finished: std::cell::Cell::new(false),
@@ -792,7 +828,11 @@ impl Env {
     }
 
     pub fn command(&self) -> Command {
-        let mut command = Command::new(bin());
+        self.command_of(bin())
+    }
+
+    fn command_of(&self, program: &Path) -> Command {
+        let mut command = Command::new(program);
         command
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -844,8 +884,18 @@ impl Env {
         self.starts.set(n);
         let log_path = self.dir().join(format!("gateway.{n}.log"));
         let log = std::fs::File::create(&log_path).expect("log file");
-        let mut child = self
-            .command()
+        let mut command = self.command();
+        if let Some((uid, gid)) = self.run_as {
+            // The build directory may be closed to that user.
+            let copy = self.dir().join("mjolnir-gateway");
+            if !copy.exists() {
+                std::fs::copy(bin(), &copy).expect("copy the gateway");
+            }
+            give_to(self.dir(), uid, gid);
+            command = self.command_of(&copy);
+            command.uid(uid).gid(gid);
+        }
+        let mut child = command
             .env("MJOLNIR_TEST_EXIT_WITH_STDIN", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

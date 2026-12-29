@@ -4,16 +4,18 @@
 //! can store a route, a certificate, or a counter. Counters move only in
 //! [`Writer::begin`] and [`Writer::finish_load`] / [`Writer::finish_refused`].
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::Notify;
+use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::config::{CheckedHost, ConfigError, LoadedConfig, ParsedEndpoint};
@@ -25,6 +27,9 @@ const REQUEST_LIMIT: usize = 512;
 const READ_LIMIT: Duration = Duration::from_secs(1);
 const WRITE_LIMIT: Duration = Duration::from_secs(2);
 const PROBE_LIMIT: Duration = Duration::from_millis(250);
+/// The command-line client: connecting and each read, and the whole exchange.
+const CLI_STEP_LIMIT: Duration = Duration::from_secs(2);
+const CLI_LIMIT: Duration = Duration::from_secs(5);
 /// Apart from [`PROBE_LIMIT`]. Bounds every other step of bring-up.
 const BRING_UP_LIMIT: Duration = Duration::from_secs(5);
 const MAX_CONNECTIONS: usize = 4;
@@ -73,9 +78,21 @@ pub struct Rejection {
     pub kind: RejectionKind,
 }
 
+/// `applied` for one table. Every connection writes these same bytes.
+struct Applied {
+    body: Vec<u8>,
+    /// The marked declaration of each hostname that has one.
+    marks: HashMap<String, Mark>,
+}
+
+struct Mark {
+    kind: &'static str,
+    source: String,
+}
+
 #[derive(Clone)]
-pub enum Prepared {
-    Applied(Arc<[u8]>),
+enum Prepared {
+    Applied(Arc<Applied>),
     TooLarge,
 }
 
@@ -86,19 +103,57 @@ struct State {
     rejected: Option<Rejection>,
     prepared: Prepared,
     table: Arc<RouteTable>,
+    /// A counter reached its bound, or the gateway is shutting down. No
+    /// snapshot is taken from here on, by an accepted connection either.
+    closed: bool,
 }
 
 struct Inner {
     instance: String,
     state: Mutex<State>,
-    /// A counter reached its bound. The listener closes and stays closed.
-    sealed: AtomicBool,
-    /// Shutdown has been asked. Distinct from [`Self::sealed`].
-    halt: AtomicBool,
-    stop: Notify,
-    bound: Mutex<Option<(u64, u64)>>,
+    /// `State::closed`, for whoever waits on it. A `watch` keeps the value, so
+    /// a waiter that arrives after the change still sees it.
+    closed: watch::Sender<bool>,
+    /// The name this process bound, until it is removed.
+    bound: Mutex<Option<Bound>>,
     /// Held until the process drops this status, so the lock outlives the listener.
     lock_fd: Mutex<Option<OwnedFd>>,
+}
+
+/// The directory entry of the socket. Its inode is not the one `fstat` gives
+/// for the descriptor: on Linux that one belongs to sockfs.
+struct Bound {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+
+impl Inner {
+    fn close(&self) {
+        lock_state(&self.state).closed = true;
+        self.closed.send_replace(true);
+    }
+
+    fn is_closed(&self) -> bool {
+        *self.closed.borrow()
+    }
+
+    /// `None` once the socket is closed. The check and the copy are under the
+    /// one lock that closing takes.
+    fn snapshot(&self) -> Option<Snapshot> {
+        let state = lock_state(&self.state);
+        if state.closed {
+            return None;
+        }
+        Some(Snapshot {
+            instance: self.instance.clone(),
+            started: state.started,
+            finished: state.finished,
+            rejected: state.rejected.clone(),
+            prepared: state.prepared.clone(),
+            table: Arc::clone(&state.table),
+        })
+    }
 }
 
 fn lock_state(mutex: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -131,17 +186,26 @@ pub struct Listener {
 }
 
 impl Writer {
-    /// Raise `started`. `false` means a counter is already at its bound: the
-    /// socket is closed for the rest of the process and the caller still
-    /// reloads, without moving the counters.
+    /// Raise `started`. The attempt that reaches the bound closes the socket
+    /// for the rest of the process. `false` means the bound was reached
+    /// before: the caller still reloads, without moving the counters.
     pub fn begin(&self) -> bool {
-        let mut state = lock_state(&self.inner.state);
-        if state.started >= COUNTER_MAX || state.finished >= COUNTER_MAX {
-            self.inner.sealed.store(true, Ordering::SeqCst);
-            self.inner.stop.notify_waiters();
-            return false;
+        let sealed = {
+            let mut state = lock_state(&self.inner.state);
+            if state.started == COUNTER_MAX {
+                return false;
+            }
+            state.started += 1;
+            state.closed |= state.started == COUNTER_MAX;
+            state.started == COUNTER_MAX
+        };
+        if sealed {
+            self.inner.closed.send_replace(true);
+            warn!(
+                event = "serving.sealed",
+                "a reload counter reached its bound; the serving socket is closed"
+            );
         }
-        state.started += 1;
         true
     }
 
@@ -154,7 +218,10 @@ impl Writer {
             build_applied(loaded, &table, generation)
         }))
         .unwrap_or_else(|_| {
-            warn!(event = "serving.build", "applied builder panicked; the table still swaps");
+            warn!(
+                event = "serving.build",
+                "applied builder panicked; the table still swaps"
+            );
             Prepared::TooLarge
         });
         let old = {
@@ -179,44 +246,26 @@ impl Writer {
     }
 }
 
-impl Reader {
-    fn snapshot(&self) -> Snapshot {
-        let state = lock_state(&self.inner.state);
-        Snapshot {
-            instance: self.inner.instance.clone(),
-            started: state.started,
-            finished: state.finished,
-            rejected: state.rejected.clone(),
-            prepared: state.prepared.clone(),
-            table: Arc::clone(&state.table),
-        }
-    }
-}
-
 /// Startup status for the table about to be served. `None` when the random
 /// source fails: the caller serves routes and no socket.
 pub fn start(loaded: &LoadedConfig, table: Arc<RouteTable>) -> Option<(Writer, Reader)> {
     let instance = instance_id()?;
     let at_bound = crate::hooks::var("MJOLNIR_TEST_SERVING_AT_BOUND").is_some();
-    let (started, finished, generation) = if at_bound {
-        (COUNTER_MAX, COUNTER_MAX, COUNTER_MAX)
-    } else {
-        (0, 0, 0)
-    };
-    let prepared = build_applied(loaded, &table, generation);
+    // The next reload is the one that reaches the bound.
+    let count = if at_bound { COUNTER_MAX - 1 } else { 0 };
+    let prepared = build_applied(loaded, &table, count);
     let inner = Arc::new(Inner {
         instance,
         state: Mutex::new(State {
-            started,
-            finished,
-            generation,
+            started: count,
+            finished: count,
+            generation: count,
             rejected: None,
             prepared,
             table,
+            closed: false,
         }),
-        sealed: AtomicBool::new(false),
-        halt: AtomicBool::new(false),
-        stop: Notify::new(),
+        closed: watch::Sender::new(false),
         bound: Mutex::new(None),
         lock_fd: Mutex::new(None),
     });
@@ -233,7 +282,10 @@ fn instance_id() -> Option<String> {
         return None;
     }
     let mut bytes = [0u8; 16];
-    File::open("/dev/urandom").ok()?.read_exact(&mut bytes).ok()?;
+    File::open("/dev/urandom")
+        .ok()?
+        .read_exact(&mut bytes)
+        .ok()?;
     Some(hex::encode(bytes))
 }
 
@@ -252,29 +304,31 @@ pub fn socket_path_from_env() -> Option<PathBuf> {
 }
 
 pub fn log_no_socket(reason: &str) {
-    warn!(event = "serving.down", reason, "serving socket was not created");
+    warn!(
+        event = "serving.down",
+        reason, "serving socket was not created"
+    );
 }
 
 pub fn spawn(reader: Reader) -> Listener {
-    let inner = Arc::clone(&reader.inner);
+    let inner = reader.inner;
+    let task = Arc::clone(&inner);
     let joined = tokio::spawn(async move {
         let Some(path) = socket_path_from_env() else {
             log_no_socket("not configured");
             return;
         };
-        let brought = match bring_up(&reader, &path).await {
-            Ok(value) => value,
+        let listener = match bring_up(&task, &path).await {
+            Ok(listener) => listener,
             Err(reason) => {
                 log_no_socket(&reason);
                 return;
             }
         };
-        if crate::hooks::var("MJOLNIR_TEST_SERVING_LISTENER_FAIL").is_some() {
-            warn!(event = "serving.listener", reason = "test hook", "serving listener ended");
-            return;
-        }
         info!(event = "serving.ready", path = %path.display(), "serving socket is listening");
-        accept_loop(reader, brought, path).await;
+        if let Err(err) = accept_loop(task, listener).await {
+            warn!(event = "serving.listener", error = %err, "serving listener ended");
+        }
     });
     Listener {
         inner,
@@ -283,46 +337,68 @@ pub fn spawn(reader: Reader) -> Listener {
 }
 
 impl Listener {
+    /// Close the socket and remove its name, also when the listener ended
+    /// long before.
     pub async fn shutdown(&self) {
-        self.inner.halt.store(true, Ordering::SeqCst);
-        self.inner.stop.notify_waiters();
+        self.inner.close();
         let handle = self
             .joined
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .take();
         if let Some(handle) = handle {
-            let _ = tokio::time::timeout(Duration::from_secs(3), handle).await;
+            if tokio::time::timeout(Duration::from_secs(3), handle)
+                .await
+                .is_err()
+            {
+                warn!(
+                    event = "serving.shutdown",
+                    "the serving task did not end in time"
+                );
+            }
+        }
+        let inner = Arc::clone(&self.inner);
+        let removed = tokio::task::spawn_blocking(move || {
+            let bound = inner
+                .bound
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .is_some();
+            if bound {
+                crate::hooks::gate("serving:shutdown");
+                remove_bound(&inner);
+            }
+        });
+        if let Err(err) = removed.await {
+            warn!(event = "serving.shutdown", error = %err, "the socket name was not removed");
         }
     }
 }
 
-struct Brought {
-    listener: tokio::net::UnixListener,
-}
-
-async fn bring_up(reader: &Reader, path: &Path) -> Result<Brought, String> {
+async fn bring_up(inner: &Arc<Inner>, path: &Path) -> Result<tokio::net::UnixListener, String> {
     let path = path.to_path_buf();
-    let inner = Arc::clone(&reader.inner);
+    let inner = Arc::clone(inner);
     let started = Instant::now();
     tokio::task::spawn_blocking(move || bring_up_blocking(&inner, &path, started))
         .await
         .map_err(|err| format!("bring-up task: {err}"))?
 }
 
-fn bring_up_blocking(inner: &Inner, path: &Path, started: Instant) -> Result<Brought, String> {
-    let budget = |step: &str| -> Result<(), String> {
-        if started.elapsed() > BRING_UP_LIMIT {
+fn bring_up_blocking(
+    inner: &Inner,
+    path: &Path,
+    started: Instant,
+) -> Result<tokio::net::UnixListener, String> {
+    let go_on = |step: &str| -> Result<(), String> {
+        if inner.is_closed() {
+            Err("shutting down".into())
+        } else if started.elapsed() > BRING_UP_LIMIT {
             Err(format!("{step}: bring-up budget"))
         } else {
             Ok(())
         }
     };
-    let halted = || inner.halt.load(Ordering::SeqCst);
-    budget("directory")?;
-    if halted() {
-        return Err("shutting down".into());
-    }
+    go_on("directory")?;
     let dir = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -330,28 +406,18 @@ fn bring_up_blocking(inner: &Inner, path: &Path, started: Instant) -> Result<Bro
     check_directory(dir)?;
     let lock = open_lock(&dir.join("serving.lock"))?;
     *inner.lock_fd.lock().unwrap_or_else(|err| err.into_inner()) = Some(lock);
-    budget("lock")?;
-    if halted() {
-        return Err("shutting down".into());
-    }
+    go_on("lock")?;
     match examine(path)? {
         Examine::Absent => {}
         Examine::Stale => {
             crate::hooks::gate("serving:unlink");
-            if halted() {
-                return Err("shutting down".into());
-            }
+            go_on("unlink")?;
             unlink_path(path)?;
         }
         Examine::Leave => return Err("path is in use".into()),
     }
-    budget("bind")?;
-    if halted() {
-        return Err("shutting down".into());
-    }
-    let (listener, dev, ino) = bind_socket(path)?;
-    *inner.bound.lock().unwrap_or_else(|err| err.into_inner()) = Some((dev, ino));
-    Ok(Brought { listener })
+    go_on("bind")?;
+    bind_socket(inner, path)
 }
 
 fn check_directory(dir: &Path) -> Result<(), String> {
@@ -381,7 +447,9 @@ fn open_lock(path: &Path) -> Result<OwnedFd, String> {
     {
         return Err("lock file is not a regular file".into());
     }
-    let _ = unsafe { libc::fchmod(fd, 0o600) };
+    if unsafe { libc::fchmod(fd, 0o600) } != 0 {
+        return Err(format!("lock file mode: {}", io_error()));
+    }
     if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err("lock held".into());
     }
@@ -408,7 +476,7 @@ fn examine(path: &Path) -> Result<Examine, String> {
         return Ok(Examine::Leave);
     }
     crate::hooks::gate("serving:probe");
-    Ok(match probe(path) {
+    Ok(match probe(path)? {
         Probe::Refused => Examine::Stale,
         Probe::Live | Probe::Unclear => Examine::Leave,
     })
@@ -420,142 +488,124 @@ enum Probe {
     Unclear,
 }
 
-fn probe(path: &Path) -> Probe {
-    info!(event = "serving.connect", "probing a socket already at the path");
-    let Ok(bytes) = c_path(path) else {
-        return Probe::Unclear;
-    };
-    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
-    if fd < 0 {
-        return Probe::Unclear;
-    }
-    let _ = unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-    let _owned = unsafe { OwnedFd::from_raw_fd(fd) };
-    let _ = unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) };
-    let addr = unix_addr(&bytes);
+fn probe(path: &Path) -> Result<Probe, String> {
+    info!(
+        event = "serving.connect",
+        "probing a socket already at the path"
+    );
+    Ok(match connect_within(path, PROBE_LIMIT)? {
+        Ok(_) => Probe::Live,
+        Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => Probe::Refused,
+        Err(_) => Probe::Unclear,
+    })
+}
+
+/// Connect, waiting at most `limit` for a place in the listener's backlog, and
+/// as long for each later read and write.
+/// The outer error is a socket that could not be set up, which says nothing
+/// about the peer. The connect blocks: a non-blocking one does not wait for a
+/// full backlog on Linux, it fails at once.
+fn connect_within(path: &Path, limit: Duration) -> Result<std::io::Result<StdUnixStream>, String> {
+    let bytes = c_path(path)?;
+    let addr = unix_addr(&bytes)?;
+    let stream = StdUnixStream::from(unix_socket(false)?);
+    stream
+        .set_write_timeout(Some(limit))
+        .and_then(|()| stream.set_read_timeout(Some(limit)))
+        .map_err(|err| format!("socket timeout: {err}"))?;
     let rc = unsafe {
         libc::connect(
-            fd,
-            &addr.storage as *const _ as *const libc::sockaddr,
+            stream.as_raw_fd(),
+            &addr as *const _ as *const libc::sockaddr,
             addr_len(&bytes),
         )
     };
-    if rc == 0 {
-        return Probe::Live;
-    }
-    let err = std::io::Error::last_os_error();
-    if err.kind() == std::io::ErrorKind::ConnectionRefused {
-        return Probe::Refused;
-    }
-    let again = err.raw_os_error() == Some(libc::EINPROGRESS) || err.raw_os_error() == Some(libc::EAGAIN);
-    if !again {
-        return Probe::Unclear;
-    }
-    let mut pollfd = libc::pollfd {
-        fd,
-        events: libc::POLLOUT,
-        revents: 0,
-    };
-    let prc = unsafe { libc::poll(&mut pollfd, 1, PROBE_LIMIT.as_millis() as i32) };
-    if prc <= 0 {
-        return Probe::Unclear;
-    }
-    let mut so: i32 = 0;
-    let mut sol = std::mem::size_of::<i32>() as libc::socklen_t;
-    let grc = unsafe {
-        libc::getsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_ERROR,
-            &mut so as *mut i32 as *mut libc::c_void,
-            &mut sol,
-        )
-    };
-    if grc != 0 {
-        return Probe::Unclear;
-    }
-    if so == libc::ECONNREFUSED {
-        Probe::Refused
-    } else if so == 0 {
-        Probe::Live
-    } else {
-        Probe::Unclear
-    }
+    Ok(if rc == 0 { Ok(stream) } else { Err(io_error()) })
 }
 
-fn bind_socket(path: &Path) -> Result<(tokio::net::UnixListener, u64, u64), String> {
-    let bytes = c_path(path)?;
-    let addr = unix_addr(&bytes);
-    if bytes.to_bytes_with_nul().len() > addr.storage.sun_path.len() {
-        return Err("socket path is too long".into());
+/// A unix stream socket, close-on-exec (U2).
+#[cfg(target_os = "linux")]
+fn unix_socket(nonblocking: bool) -> Result<OwnedFd, String> {
+    let flags = libc::SOCK_CLOEXEC | if nonblocking { libc::SOCK_NONBLOCK } else { 0 };
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | flags, 0) };
+    if fd < 0 {
+        return Err(format!("socket: {}", io_error()));
     }
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn unix_socket(nonblocking: bool) -> Result<OwnedFd, String> {
     let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
     if fd < 0 {
         return Err(format!("socket: {}", io_error()));
     }
-    let _ = unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-    // Production is Linux. The mode is set on the unbound socket, before
-    // bind, and a failure there refuses the socket: the name is never
-    // created and nothing is chmod'd by path. macOS returns ENOTSUP from
-    // fchmod on a socket, so a development build ignores that failure and
-    // the macOS socket mode is not the production promise. The Linux branch
-    // below reads the bound name back and refuses it unless it is 0600.
-    let chmod_rc = unsafe { libc::fchmod(fd, 0o600) };
-    if chmod_rc != 0 && cfg!(target_os = "linux") {
-        unsafe { libc::close(fd) };
-        return Err(format!(
-            "the socket crate cannot set the mode before bind: {}",
-            io_error()
-        ));
+    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+    set_fd(fd, libc::F_SETFD, libc::FD_CLOEXEC)?;
+    if nonblocking {
+        set_fd(fd, libc::F_SETFL, libc::O_NONBLOCK)?;
+    }
+    Ok(owned)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_fd(fd: RawFd, command: i32, value: i32) -> Result<(), String> {
+    if unsafe { libc::fcntl(fd, command, value) } < 0 {
+        return Err(format!("socket flags: {}", io_error()));
+    }
+    Ok(())
+}
+
+fn bind_socket(inner: &Inner, path: &Path) -> Result<tokio::net::UnixListener, String> {
+    let bytes = c_path(path)?;
+    let addr = unix_addr(&bytes)?;
+    let socket = unix_socket(true)?;
+    // Production is Linux. The mode is set on the unbound socket, so the name
+    // has it from the moment it exists and nothing is chmod'd by path. macOS
+    // refuses fchmod on a socket; a development build goes on without it.
+    let mode_set = unsafe { libc::fchmod(socket.as_raw_fd(), 0o600) } == 0;
+    if !mode_set && cfg!(target_os = "linux") {
+        return Err(format!("socket mode before bind: {}", io_error()));
     }
     let rc = unsafe {
         libc::bind(
-            fd,
-            &addr.storage as *const _ as *const libc::sockaddr,
+            socket.as_raw_fd(),
+            &addr as *const _ as *const libc::sockaddr,
             addr_len(&bytes),
         )
     };
     if rc != 0 {
-        let err = io_error();
-        unsafe { libc::close(fd) };
-        return Err(format!("bind: {err}"));
+        return Err(format!("bind: {}", io_error()));
     }
-    #[cfg(target_os = "linux")]
-    {
-        match std::fs::symlink_metadata(path) {
-            Ok(meta) => {
-                use std::os::unix::fs::PermissionsExt;
-                if meta.permissions().mode() & 0o777 != 0o600 {
-                    let _ = unsafe { libc::unlink(bytes.as_ptr()) };
-                    unsafe { libc::close(fd) };
-                    return Err("bound socket mode was not 0600".into());
-                }
-            }
-            Err(err) => {
-                let _ = unsafe { libc::unlink(bytes.as_ptr()) };
-                unsafe { libc::close(fd) };
-                return Err(format!("bound socket: {err}"));
-            }
-        }
+    crate::hooks::gate("serving:bound");
+    let listening = listen_on(inner, path, socket);
+    if listening.is_err() {
+        remove_bound(inner);
     }
-    if unsafe { libc::listen(fd, 128) } != 0 {
-        let err = io_error();
-        let _ = unsafe { libc::unlink(bytes.as_ptr()) };
-        unsafe { libc::close(fd) };
-        return Err(format!("listen: {err}"));
+    listening
+}
+
+/// The steps after `bind`. The name is recorded first, so that a failure
+/// here, or a shutdown later, can remove it.
+fn listen_on(
+    inner: &Inner,
+    path: &Path,
+    socket: OwnedFd,
+) -> Result<tokio::net::UnixListener, String> {
+    let stat = lstat(path).map_err(|err| format!("bound socket: {err}"))?;
+    *inner.bound.lock().unwrap_or_else(|err| err.into_inner()) = Some(Bound {
+        path: path.to_path_buf(),
+        dev: stat.st_dev as u64,
+        ino: stat.st_ino,
+    });
+    if cfg!(target_os = "linux") && stat.st_mode & 0o777 != 0o600 {
+        return Err("bound socket mode was not 0600".into());
     }
-    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstat(fd, &mut stat) } != 0 {
-        let err = io_error();
-        unsafe { libc::close(fd) };
-        return Err(format!("fstat: {err}"));
+    if unsafe { libc::listen(socket.as_raw_fd(), 128) } != 0 {
+        return Err(format!("listen: {}", io_error()));
     }
-    let std_listener = unsafe { std::os::unix::net::UnixListener::from_raw_fd(fd) };
-    std_listener
-        .set_nonblocking(true)
-        .map_err(|err| err.to_string())?;
-    let listener = tokio::net::UnixListener::from_std(std_listener).map_err(|err| err.to_string())?;
-    Ok((listener, stat.st_dev as u64, stat.st_ino as u64))
+    let listener = std::os::unix::net::UnixListener::from(socket);
+    tokio::net::UnixListener::from_std(listener).map_err(|err| format!("listener: {err}"))
 }
 
 fn unlink_path(path: &Path) -> Result<(), String> {
@@ -570,52 +620,74 @@ fn unlink_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn unlink_ours(inner: &Inner, path: &Path) {
-    crate::hooks::gate("serving:shutdown");
-    let Some((dev, ino)) = *inner.bound.lock().unwrap_or_else(|err| err.into_inner()) else {
+/// Remove the name this process bound, if it is still that entry.
+fn remove_bound(inner: &Inner) {
+    let mut bound = inner.bound.lock().unwrap_or_else(|err| err.into_inner());
+    let Some(Bound { path, dev, ino }) = bound.take() else {
         return;
     };
-    let Ok(stat) = lstat(path) else {
+    let Ok(stat) = lstat(&path) else {
         return;
     };
-    if stat.st_dev as u64 != dev || stat.st_ino as u64 != ino {
+    if (stat.st_dev as u64, stat.st_ino) != (dev, ino) {
         return;
     }
-    if let Ok(bytes) = c_path(path) {
-        info!(event = "serving.unlink", "removed the socket this process bound");
-        let _ = unsafe { libc::unlink(bytes.as_ptr()) };
+    let removed = c_path(&path).map(|bytes| unsafe { libc::unlink(bytes.as_ptr()) } == 0);
+    if removed == Ok(true) {
+        info!(
+            event = "serving.unlink",
+            "removed the socket this process bound"
+        );
+    } else {
+        warn!(
+            event = "serving.unlink",
+            "the socket this process bound was not removed"
+        );
     }
 }
 
-async fn accept_loop(reader: Reader, brought: Brought, path: PathBuf) {
-    let listener = brought.listener;
-    let inflight = Arc::new(AtomicUsize::new(0));
-    loop {
-        if reader.inner.halt.load(Ordering::SeqCst) || reader.inner.sealed.load(Ordering::SeqCst) {
-            break;
-        }
-        tokio::select! {
-            _ = reader.inner.stop.notified() => break,
-            accepted = listener.accept() => {
-                let Ok((stream, _)) = accepted else { break };
-                if !reserve(&inflight) {
-                    drop(stream);
-                    continue;
-                }
-                let inner = Arc::clone(&reader.inner);
-                let inflight = Arc::clone(&inflight);
-                tokio::spawn(async move {
-                    let _slot = Slot(inflight);
-                    handle(inner, stream).await;
-                });
-            }
+/// `fail` is a test's request for an error, once a first connection was served.
+/// On Linux the kernel gives it: a listener that is shut down cannot accept.
+async fn accept(
+    listener: &tokio::net::UnixListener,
+    fail: bool,
+) -> std::io::Result<(tokio::net::UnixStream, tokio::net::unix::SocketAddr)> {
+    if fail {
+        let shut = unsafe { libc::shutdown(listener.as_raw_fd(), libc::SHUT_RDWR) };
+        if shut != 0 || !cfg!(target_os = "linux") {
+            return Err(std::io::Error::other("test hook"));
         }
     }
-    let halt = reader.inner.halt.load(Ordering::SeqCst);
-    drop(listener);
-    if halt {
-        let inner = Arc::clone(&reader.inner);
-        let _ = tokio::task::spawn_blocking(move || unlink_ours(&inner, &path)).await;
+    listener.accept().await
+}
+
+/// `Ok` when the socket was closed, an error when the listener failed. The
+/// caller logs it, once.
+async fn accept_loop(inner: Arc<Inner>, listener: tokio::net::UnixListener) -> std::io::Result<()> {
+    let mut closed = inner.closed.subscribe();
+    let inflight = Arc::new(AtomicUsize::new(0));
+    let hook = crate::hooks::var("MJOLNIR_TEST_SERVING_LISTENER_FAIL").is_some();
+    let mut fail = false;
+    loop {
+        let (stream, _) = tokio::select! {
+            biased;
+            _ = async { closed.wait_for(|closed| *closed).await.is_ok() } => return Ok(()),
+            accepted = accept(&listener, fail) => accepted?,
+        };
+        let accepted = Instant::now();
+        fail = hook;
+        if !reserve(&inflight) {
+            continue;
+        }
+        let slot = Slot(Arc::clone(&inflight));
+        let inner = Arc::clone(&inner);
+        tokio::spawn(async move {
+            let _slot = slot;
+            if let Some(ms) = crate::hooks::var("MJOLNIR_TEST_SERVING_HANDLER_DELAY_MS") {
+                tokio::time::sleep(Duration::from_millis(ms.parse().unwrap_or(0))).await;
+            }
+            handle(&inner, stream, accepted).await;
+        });
     }
 }
 
@@ -641,30 +713,45 @@ fn reserve(inflight: &AtomicUsize) -> bool {
     }
 }
 
-async fn handle(inner: Arc<Inner>, mut stream: tokio::net::UnixStream) {
-    let reader = Reader { inner };
-    let accepted = Instant::now();
+/// Both limits run from `accepted`, whenever this first gets to run.
+async fn handle(inner: &Inner, mut stream: tokio::net::UnixStream, accepted: Instant) {
     if !peer_ok(&stream) {
         return;
     }
     if crate::hooks::var("MJOLNIR_TEST_SERVING_PANIC").is_some() {
         static ONCE: AtomicBool = AtomicBool::new(false);
-        if ONCE
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
-        {
+        if !ONCE.swap(true, Ordering::SeqCst) {
             panic!("serving test hook");
         }
     }
-    let Ok(request) = read_request(&mut stream, accepted).await else {
+    let Some(request) = read_request(&mut stream, accepted + READ_LIMIT).await else {
         return;
     };
     let reply = match parse_request(&request) {
-        Ok(request) => answer(&reader, request.host.as_deref()),
-        Err(error) => error.to_vec(),
+        Ok(request) => match inner.snapshot() {
+            Some(snapshot) => encode(&snapshot, request.host.as_deref()),
+            None => return,
+        },
+        Err(error) => Reply::Fixed(error),
     };
-    let left = WRITE_LIMIT.saturating_sub(accepted.elapsed());
-    let _ = tokio::time::timeout(left, stream.write_all(&reply)).await;
+    write_reply(&mut stream, &reply, accepted + WRITE_LIMIT).await;
+}
+
+/// The clock is read before every write. A timeout alone would let a write
+/// that is ready at once go out after the deadline.
+async fn write_reply(stream: &mut tokio::net::UnixStream, reply: &Reply, deadline: Instant) {
+    for part in reply.parts() {
+        let mut rest = part;
+        while !rest.is_empty() {
+            if Instant::now() >= deadline {
+                return;
+            }
+            match tokio::time::timeout_at(deadline.into(), stream.write(rest)).await {
+                Ok(Ok(written)) if written > 0 => rest = &rest[written..],
+                _ => return,
+            }
+        }
+    }
 }
 
 fn peer_ok(stream: &tokio::net::UnixStream) -> bool {
@@ -675,43 +762,19 @@ fn peer_ok(stream: &tokio::net::UnixStream) -> bool {
 }
 
 /// Root, or this process. Anyone else is closed with nothing read or written.
-pub fn peer_allowed(peer_uid: u32, our_uid: u32) -> bool {
+fn peer_allowed(peer_uid: u32, our_uid: u32) -> bool {
     peer_uid == 0 || peer_uid == our_uid
 }
 
 /// The CLI prints the answering pid. `u32::MAX` is the macOS sentinel for
 /// "uid was readable, pid was not" (`LOCAL_PEERPID` failed). That is a
 /// failure, not a pid to print.
-pub fn peer_pid_for_cli(pid: u32) -> Result<u32, String> {
+fn peer_pid_for_cli(pid: u32) -> Result<u32, String> {
     if pid == u32::MAX {
         Err("peer credentials unreadable".into())
     } else {
         Ok(pid)
     }
-}
-
-/// Whether a resting answer (counters at 0, `rejected` null, a fixed
-/// instance) passes 8 MiB once `host` is attached. `host` None is the line
-/// without that member. The length matches [`encode`] for that snapshot.
-pub fn resting_line_too_large(applied: &[u8], host: Option<&str>) -> bool {
-    let prefix = format!(
-        "{{\"v\":1,\"instance\":\"{}\",\"reload\":{{\"started\":0,\"finished\":0,\"rejected\":null}},\"applied\":",
-        "0".repeat(32)
-    );
-    let host_len = host
-        .map(|name| {
-            let body = serde_json::json!({
-                "name": name,
-                "class": "reject",
-                "apex": null,
-                "serving": null,
-            })
-            .to_string();
-            // `replacen` of the first `{` with `,"host":{` adds seven bytes.
-            body.len() + 7
-        })
-        .unwrap_or(0);
-    prefix.len() + applied.len() + host_len + 2 > ANSWER_LIMIT
 }
 
 struct ParsedRequest {
@@ -742,16 +805,37 @@ fn parse_request(bytes: &[u8]) -> Result<ParsedRequest, &'static [u8]> {
     Ok(ParsedRequest { host })
 }
 
-fn answer(reader: &Reader, host: Option<&str>) -> Vec<u8> {
-    let snapshot = reader.snapshot();
-    encode(&snapshot, host)
+/// One answer line. The large part is the prepared one, not a copy.
+enum Reply {
+    Fixed(&'static [u8]),
+    Answer {
+        prefix: String,
+        applied: Arc<Applied>,
+        tail: String,
+    },
 }
 
-fn encode(snapshot: &Snapshot, host: Option<&str>) -> Vec<u8> {
-    let Prepared::Applied(applied) = &snapshot.prepared else {
-        return TOO_LARGE.to_vec();
-    };
-    let rejected = match &snapshot.rejected {
+impl Reply {
+    fn parts(&self) -> [&[u8]; 3] {
+        match self {
+            Self::Fixed(line) => [line, b"", b""],
+            Self::Answer {
+                prefix,
+                applied,
+                tail,
+            } => [prefix.as_bytes(), &applied.body, tail.as_bytes()],
+        }
+    }
+}
+
+/// The line up to the value of `applied`.
+fn line_prefix(
+    instance: &str,
+    started: i64,
+    finished: i64,
+    rejected: Option<&Rejection>,
+) -> String {
+    let rejected = match rejected {
         None => "null".to_owned(),
         Some(rejection) => format!(
             "{{\"attempt\":{},\"kind\":\"{}\"}}",
@@ -759,81 +843,88 @@ fn encode(snapshot: &Snapshot, host: Option<&str>) -> Vec<u8> {
             rejection.kind.as_str()
         ),
     };
-    let prefix = format!(
-        "{{\"v\":1,\"instance\":\"{}\",\"reload\":{{\"started\":{},\"finished\":{},\"rejected\":{}}},\"applied\":",
-        snapshot.instance, snapshot.started, snapshot.finished, rejected
-    );
-    let host_json = host.map(|name| host_member(snapshot, applied, name));
-    let host_len = host_json.as_ref().map(|text| text.len()).unwrap_or(0);
-    if prefix.len() + applied.len() + host_len + 2 > ANSWER_LIMIT {
-        return TOO_LARGE.to_vec();
-    }
-    let mut out = Vec::with_capacity(prefix.len() + applied.len() + host_len + 2);
-    out.extend_from_slice(prefix.as_bytes());
-    out.extend_from_slice(applied);
-    if let Some(host_json) = host_json {
-        out.extend_from_slice(host_json.as_bytes());
-    }
-    out.extend_from_slice(b"}\n");
-    out
+    format!(
+        "{{\"v\":1,\"instance\":\"{instance}\",\"reload\":{{\"started\":{started},\"finished\":{finished},\"rejected\":{rejected}}},\"applied\":"
+    )
 }
 
-fn host_member(snapshot: &Snapshot, applied: &[u8], name: &str) -> String {
-    let class = snapshot.table.class_word(name);
-    let apex = match snapshot.table.classify_host(name) {
-        HostClass::Local(route) => Some(route.apex.clone()),
-        HostClass::Alias(alias) => Some(alias.apex.clone()),
-        HostClass::Iroh { apex, .. } | HostClass::Parked { apex, .. } => Some(apex.suffix.clone()),
-        HostClass::Reject => snapshot
-            .table
-            .match_host(name.split(':').next().unwrap_or(name))
-            .map(|(apex, _)| apex.suffix.clone()),
+fn encode(snapshot: &Snapshot, host: Option<&str>) -> Reply {
+    let Prepared::Applied(applied) = &snapshot.prepared else {
+        return Reply::Fixed(TOO_LARGE);
     };
-    let serving = marked_declaration(applied, &snapshot.table, name);
-    serde_json::json!({
-        "name": name,
-        "class": class,
-        "apex": apex,
-        "serving": serving,
-    })
-    .to_string()
-    .replacen('{', ",\"host\":{", 1)
+    let prefix = line_prefix(
+        &snapshot.instance,
+        snapshot.started,
+        snapshot.finished,
+        snapshot.rejected.as_ref(),
+    );
+    let mut tail = host
+        .map(|name| host_member(&snapshot.table, &applied.marks, name))
+        .unwrap_or_default();
+    tail.push_str("}\n");
+    if prefix.len() + applied.body.len() + tail.len() > ANSWER_LIMIT {
+        return Reply::Fixed(TOO_LARGE);
+    }
+    Reply::Answer {
+        prefix,
+        applied: Arc::clone(applied),
+        tail,
+    }
 }
 
-fn marked_declaration(applied: &[u8], table: &RouteTable, name: &str) -> Option<serde_json::Value> {
-    let (kind, fqdn) = match table.classify_host(name) {
+fn host_member(table: &RouteTable, marks: &HashMap<String, Mark>, name: &str) -> String {
+    let (declared, apex) = match table.classify_host(name) {
         HostClass::Local(route) => (
-            "route",
-            crate::config::declared_fqdn(&route.apex, &route.subdomain),
+            Some(crate::config::declared_fqdn(&route.apex, &route.subdomain)),
+            Some(route.apex.as_str()),
         ),
         HostClass::Alias(alias) => (
-            "alias",
-            crate::config::declared_fqdn(&alias.apex, &alias.subdomain),
+            Some(crate::config::declared_fqdn(&alias.apex, &alias.subdomain)),
+            Some(alias.apex.as_str()),
         ),
-        _ => return None,
+        HostClass::Iroh { apex, .. } | HostClass::Parked { apex, .. } => {
+            (None, Some(apex.suffix.as_str()))
+        }
+        HostClass::Reject => (None, table.host_apex(name).map(|apex| apex.suffix.as_str())),
     };
-    let value: serde_json::Value = serde_json::from_slice(applied).ok()?;
-    let host = value.get("hosts")?.as_array()?.iter().find(|host| {
-        host.get("serving") == Some(&serde_json::Value::Bool(true))
-            && host.get("fqdn").and_then(|v| v.as_str()) == Some(fqdn.as_str())
-            && host.get("kind").and_then(|v| v.as_str()) == Some(kind)
-    })?;
-    Some(serde_json::json!({
-        "fqdn": host.get("fqdn")?.clone(),
-        "kind": host.get("kind")?.clone(),
-        "source": host.get("source")?.clone(),
-    }))
+    let serving = declared.and_then(|fqdn| {
+        let mark = marks.get(&fqdn)?;
+        Some(serde_json::json!({
+            "fqdn": fqdn,
+            "kind": mark.kind,
+            "source": mark.source,
+        }))
+    });
+    let member = serde_json::json!({
+        "name": name,
+        "class": table.class_word(name),
+        "apex": apex,
+        "serving": serving,
+    });
+    format!(",\"host\":{member}")
 }
 
-/// `applied`, counted against the worst-case line around it. Stops before a
-/// declaration that would pass 8 MiB, and then stores `too_large` instead of
-/// a shorter list.
-pub fn build_applied(loaded: &LoadedConfig, table: &RouteTable, generation: i64) -> Prepared {
-    let room = applied_room();
-    let mut marked = std::collections::HashSet::new();
-    let mut body = format!("{{\"generation\":{generation},\"digest\":");
-    body.push_str(&serde_json::to_string(&loaded.digest).unwrap_or_else(|_| "\"\"".into()));
-    body.push_str(",\"apexes\":[");
+fn build_applied(loaded: &LoadedConfig, table: &RouteTable, generation: i64) -> Prepared {
+    build_from(loaded, loaded.hosts.iter(), table, generation)
+}
+
+/// `applied`, bounded by the shortest line this load can be answered with:
+/// at rest at its own generation, nothing refused, no `host`. Every other
+/// line around it is measured in [`encode`]. It stops before the first
+/// declaration that does not fit and stores `too_large`, never a shorter list.
+fn build_from<'a>(
+    loaded: &LoadedConfig,
+    hosts: impl Iterator<Item = &'a CheckedHost>,
+    table: &RouteTable,
+    generation: i64,
+) -> Prepared {
+    let around = line_prefix(&"0".repeat(32), generation, generation, None).len() + "}\n".len();
+    let room = ANSWER_LIMIT - around;
+    let mut marks = HashMap::new();
+    let mut body = format!(
+        "{{\"generation\":{generation},\"digest\":{},\"apexes\":[",
+        serde_json::Value::from(loaded.digest.as_str())
+    );
     for (index, apex) in loaded.apexes.iter().enumerate() {
         let entry = serde_json::json!({
             "suffix": apex.suffix,
@@ -845,8 +936,8 @@ pub fn build_applied(loaded: &LoadedConfig, table: &RouteTable, generation: i64)
         }
     }
     body.push_str("],\"hosts\":[");
-    for (index, host) in loaded.hosts.iter().enumerate() {
-        let serving = mark_serving(host, table, &mut marked);
+    for (index, host) in hosts.enumerate() {
+        let serving = mark_serving(host, table, &mut marks);
         let entry = host_value(host, serving).to_string();
         if !push_entry(&mut body, &entry, index > 0, room) {
             return Prepared::TooLarge;
@@ -856,12 +947,15 @@ pub fn build_applied(loaded: &LoadedConfig, table: &RouteTable, generation: i64)
     if body.len() > room {
         return Prepared::TooLarge;
     }
-    Prepared::Applied(Arc::<[u8]>::from(body.into_bytes().into_boxed_slice()))
+    Prepared::Applied(Arc::new(Applied {
+        body: body.into_bytes(),
+        marks,
+    }))
 }
 
+/// Append `entry` if it and the closing `]}` still fit.
 fn push_entry(body: &mut String, entry: &str, comma: bool, room: usize) -> bool {
-    let extra = entry.len() + usize::from(comma) + 2;
-    if body.len() + extra > room {
+    if body.len() + usize::from(comma) + entry.len() + "]}".len() > room {
         return false;
     }
     if comma {
@@ -871,21 +965,8 @@ fn push_entry(body: &mut String, entry: &str, comma: bool, room: usize) -> bool 
     true
 }
 
-fn applied_room() -> usize {
-    let prefix = format!(
-        "{{\"v\":1,\"instance\":\"{}\",\"reload\":{{\"started\":{max},\"finished\":{max},\"rejected\":{{\"attempt\":{max},\"kind\":\"internal\"}}}},\"applied\":",
-        "0".repeat(32),
-        max = COUNTER_MAX,
-    );
-    ANSWER_LIMIT.saturating_sub(prefix.len() + 2)
-}
-
-fn mark_serving(
-    host: &CheckedHost,
-    table: &RouteTable,
-    marked: &mut std::collections::HashSet<String>,
-) -> bool {
-    if marked.contains(&host.fqdn) {
+fn mark_serving(host: &CheckedHost, table: &RouteTable, marks: &mut HashMap<String, Mark>) -> bool {
+    if marks.contains_key(&host.fqdn) {
         return false;
     }
     let serves = match table.classify_host(&host.fqdn) {
@@ -894,7 +975,13 @@ fn mark_serving(
         _ => false,
     };
     if serves {
-        marked.insert(host.fqdn.clone());
+        marks.insert(
+            host.fqdn.clone(),
+            Mark {
+                kind: host.kind,
+                source: host.source.clone(),
+            },
+        );
     }
     serves
 }
@@ -923,7 +1010,10 @@ fn host_value(host: &CheckedHost, serving: bool) -> serde_json::Value {
     value
 }
 
-pub fn run_cli(host: Option<&str>, socket: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run_cli(
+    host: Option<&str>,
+    socket: Option<&Path>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let path = socket
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("/run/mjolnir-gateway/serving.sock"));
@@ -931,9 +1021,7 @@ pub fn run_cli(host: Option<&str>, socket: Option<&Path>) -> Result<(), Box<dyn 
         Ok((line, pid)) => {
             let mut out = std::io::stdout().lock();
             out.write_all(&line)?;
-            if !line.ends_with(b"\n") {
-                out.write_all(b"\n")?;
-            }
+            out.flush()?;
             eprintln!("{pid}");
             Ok(())
         }
@@ -944,88 +1032,96 @@ pub fn run_cli(host: Option<&str>, socket: Option<&Path>) -> Result<(), Box<dyn 
     }
 }
 
+/// Ask at `path`: the answer line, whole and checked, and the process id of
+/// the listener.
 pub fn exchange(path: &Path, host: Option<&str>) -> Result<(Vec<u8>, u32), String> {
-    let mut stream =
-        std::os::unix::net::UnixStream::connect(path).map_err(|err| one_line(&err.to_string()))?;
-    let (_uid, pid) = peer_cred_raw(stream.as_raw_fd()).map_err(|_| "peer credentials unreadable".to_owned())?;
+    let deadline = Instant::now() + CLI_LIMIT;
+    let mut stream = connect_within(path, CLI_STEP_LIMIT)?.map_err(|err| err.to_string())?;
+    let (_uid, pid) =
+        peer_cred_raw(stream.as_raw_fd()).map_err(|_| "peer credentials unreadable".to_owned())?;
     let pid = peer_pid_for_cli(pid)?;
     let mut request = serde_json::json!({"v": 1, "op": "serving"});
     if let Some(host) = host {
         request["host"] = serde_json::Value::String(host.to_owned());
     }
-    let mut line = request.to_string();
-    line.push('\n');
     stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .map_err(|err| one_line(&err.to_string()))?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(2)))
-        .map_err(|err| one_line(&err.to_string()))?;
-    stream
-        .write_all(line.as_bytes())
-        .map_err(|err| one_line(&err.to_string()))?;
-    let mut buf = Vec::new();
-    let mut byte = [0u8; 1];
+        .write_all(format!("{request}\n").as_bytes())
+        .map_err(|err| format!("request: {err}"))?;
+    let mut line = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
     loop {
-        if buf.len() >= ANSWER_LIMIT {
-            return Err("too_large".into());
+        if Instant::now() >= deadline {
+            return Err("the answer did not end in time".into());
         }
-        match stream.read(&mut byte) {
+        match stream.read(&mut chunk) {
             Ok(0) => break,
-            Ok(_) => {
-                buf.push(byte[0]);
-                if byte[0] == b'\n' {
-                    break;
-                }
-            }
-            Err(err) => return Err(one_line(&err.to_string())),
+            Ok(read) => line.extend_from_slice(&chunk[..read]),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(format!("answer: {err}")),
+        }
+        if line.len() > ANSWER_LIMIT {
+            return Err("the answer is longer than 8 MiB".into());
         }
     }
-    if buf.is_empty() {
+    check_answer(&line, host.is_some())?;
+    Ok((line, pid))
+}
+
+/// One complete line that is a version 1 answer and not an error.
+fn check_answer(line: &[u8], named: bool) -> Result<(), String> {
+    if line.is_empty() {
         return Err("no answer".into());
     }
-    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&buf) {
-        if let Some(error) = value.get("error").and_then(|v| v.as_str()) {
-            return Err(one_line(error));
-        }
+    let Some(text) = line.strip_suffix(b"\n") else {
+        return Err("the answer ended before its newline".into());
+    };
+    let value: serde_json::Value = serde_json::from_slice(text)
+        .map_err(|err| format!("the answer is not one JSON line: {err}"))?;
+    if let Some(error) = value.get("error") {
+        return Err(error.as_str().unwrap_or("unnamed error").to_owned());
     }
-    Ok((buf, pid))
+    let applied = &value["applied"];
+    let whole = value["v"] == 1
+        && value["instance"].is_string()
+        && value["reload"]["started"].is_i64()
+        && value["reload"]["finished"].is_i64()
+        && value["reload"].get("rejected").is_some()
+        && applied["generation"].is_i64()
+        && applied["digest"].is_string()
+        && applied["apexes"].is_array()
+        && applied["hosts"].is_array()
+        && value["host"].is_object() == named;
+    if whole {
+        Ok(())
+    } else {
+        Err("the answer is not a version 1 answer".into())
+    }
 }
 
 fn one_line(text: &str) -> String {
     text.lines().next().unwrap_or(text).to_owned()
 }
 
-async fn read_request(stream: &mut tokio::net::UnixStream, accepted: Instant) -> Result<Vec<u8>, ()> {
-    let mut buf = Vec::new();
-    let mut byte = [0u8; 1];
-    loop {
-        let left = READ_LIMIT.saturating_sub(accepted.elapsed());
-        if left.is_zero() {
-            return Err(());
+/// The request without its newline, or `None` when it is late, too long or
+/// cut off.
+async fn read_request(stream: &mut tokio::net::UnixStream, deadline: Instant) -> Option<Vec<u8>> {
+    let mut line = [0u8; REQUEST_LIMIT];
+    let mut filled = 0;
+    while filled < REQUEST_LIMIT {
+        if Instant::now() >= deadline {
+            return None;
         }
-        let read = tokio::time::timeout(left, stream.read(&mut byte)).await;
-        match read {
-            Ok(Ok(0)) | Err(_) | Ok(Err(_)) => return Err(()),
-            Ok(Ok(_)) => {
-                buf.push(byte[0]);
-                if byte[0] == b'\n' {
-                    if buf.len() > REQUEST_LIMIT {
-                        return Err(());
-                    }
-                    buf.pop();
-                    return Ok(buf);
-                }
-                if buf.len() >= REQUEST_LIMIT {
-                    return Err(());
-                }
-            }
+        let read = tokio::time::timeout_at(deadline.into(), stream.read(&mut line[filled..]));
+        let end = match read.await {
+            Ok(Ok(read)) if read > 0 => filled + read,
+            _ => return None,
+        };
+        if let Some(at) = line[filled..end].iter().position(|byte| *byte == b'\n') {
+            return Some(line[..filled + at].to_vec());
         }
+        filled = end;
     }
-}
-
-struct UnixAddr {
-    storage: libc::sockaddr_un,
+    None
 }
 
 fn c_path(path: &Path) -> Result<std::ffi::CString, String> {
@@ -1040,25 +1136,26 @@ fn addr_len(bytes: &std::ffi::CStr) -> libc::socklen_t {
     (std::mem::size_of::<libc::sa_family_t>() + bytes.to_bytes_with_nul().len()) as libc::socklen_t
 }
 
-fn unix_addr(bytes: &std::ffi::CStr) -> UnixAddr {
-    let mut storage: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    storage.sun_family = libc::AF_UNIX as libc::sa_family_t;
+fn unix_addr(bytes: &std::ffi::CStr) -> Result<libc::sockaddr_un, String> {
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
     let path = bytes.to_bytes_with_nul();
-    if path.len() > storage.sun_path.len() {
-        return UnixAddr { storage };
+    if path.len() > addr.sun_path.len() {
+        return Err("socket path is too long".into());
     }
-    for (index, byte) in path.iter().enumerate() {
-        storage.sun_path[index] = *byte as libc::c_char;
+    for (slot, byte) in addr.sun_path.iter_mut().zip(path) {
+        *slot = *byte as libc::c_char;
     }
     #[cfg(target_os = "macos")]
     {
-        storage.sun_len = addr_len(bytes) as u8;
+        addr.sun_len = addr_len(bytes) as u8;
     }
-    UnixAddr { storage }
+    Ok(addr)
 }
 
 fn lstat(path: &Path) -> std::io::Result<libc::stat> {
-    let bytes = c_path(path).map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?;
+    let bytes =
+        c_path(path).map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?;
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::lstat(bytes.as_ptr(), &mut stat) } != 0 {
         return Err(std::io::Error::last_os_error());
@@ -1127,62 +1224,326 @@ fn peer_cred_raw(fd: RawFd) -> Result<(u32, u32), ()> {
 
 /// Retire an `ArcSwap` slot and hand the previous value back so the caller
 /// can drop it outside the status lock.
+pub fn retire<T>(slot: &arc_swap::ArcSwap<T>, next: Arc<T>) -> Arc<T> {
+    slot.swap(next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_builder_stops_at_the_bound_and_keeps_every_declaration_under_it() {
-        let mut loaded = crate::config::load_from_toml_str(
-            "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n",
-        )
-        .unwrap();
-        let table = RouteTable::from_config(&loaded);
-        let seed = CheckedHost {
-            fqdn: "a.example.com".into(),
-            kind: "route",
-            source: "gateway.toml".into(),
-            backend: "127.0.0.1:1".into(),
-            endpoint: Some(ParsedEndpoint::Tcp {
-                ip: "127.0.0.1".into(),
-                port: 1,
-                scope: None,
-            }),
-        };
-        let mut low = 1usize;
-        let mut high = 120_000usize;
-        while low < high {
-            let mid = (low + high) / 2;
-            loaded.hosts = (0..mid)
-                .map(|n| CheckedHost {
-                    fqdn: format!("h{n}.example.com"),
-                    ..seed.clone()
-                })
-                .collect();
-            if matches!(build_applied(&loaded, &table, 0), Prepared::TooLarge) {
-                high = mid;
-            } else {
-                low = mid + 1;
-            }
-        }
-        loaded.hosts = (0..low - 1)
-            .map(|n| CheckedHost {
-                fqdn: format!("h{n}.example.com"),
-                ..seed.clone()
+    const APEX: &str = "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"none\"\n";
+    const ASK: &[u8] = b"{\"v\":1,\"op\":\"serving\"}\n";
+
+    fn load(text: &str) -> (LoadedConfig, Arc<RouteTable>) {
+        let loaded = crate::config::load_from_toml_str(text).unwrap();
+        let table = Arc::new(RouteTable::from_config(&loaded));
+        (loaded, table)
+    }
+
+    fn one_route() -> (LoadedConfig, Arc<RouteTable>) {
+        load(&format!(
+            "{APEX}[[route]]\napex = \"example.com\"\nsubdomain = \"a\"\nbackend = \"127.0.0.1:1\"\n"
+        ))
+    }
+
+    fn line(reply: &Reply) -> Vec<u8> {
+        reply.parts().concat()
+    }
+
+    /// The line D1 describes for `one_route` with `backend`, written out here
+    /// and not taken from the builder. `host` is a rejected name.
+    fn line_by_hand(instance: &str, digest: &str, backend: &str, host: Option<&str>) -> String {
+        let host = host
+            .map(|name| {
+                format!(
+                    r#","host":{{"name":"{name}","class":"reject","apex":null,"serving":null}}"#
+                )
             })
-            .collect();
-        match build_applied(&loaded, &table, 0) {
-            Prepared::Applied(bytes) => {
-                let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-                assert_eq!(value["hosts"].as_array().unwrap().len(), loaded.hosts.len());
+            .unwrap_or_default();
+        format!(
+            concat!(
+                r#"{{"v":1,"instance":"{}","reload":{{"started":0,"finished":0,"rejected":null}},"#,
+                r#""applied":{{"generation":0,"digest":"{}","#,
+                r#""apexes":[{{"suffix":"example.com","fallthrough":"none"}}],"#,
+                r#""hosts":[{{"fqdn":"a.example.com","kind":"route","source":"{}","backend":"{}","#,
+                r#""serving":true,"tcp":{{"ip":"127.0.0.1","port":1}}}}]}}{}}}"#,
+                "\n"
+            ),
+            instance, digest, "gateway.toml", backend, host
+        )
+    }
+
+    /// Lines of 8 MiB less one byte, 8 MiB, and one byte more. The length is
+    /// counted on the line written by hand.
+    #[test]
+    fn the_limit_is_the_length_of_the_actual_line() {
+        const EIGHT_MIB: usize = 8_388_608;
+        let long_name = "h".repeat(253);
+        for host in [None, Some(long_name.as_str())] {
+            let (mut loaded, table) = one_route();
+            loaded.hosts[0].source = "gateway.toml".into();
+            let empty = line_by_hand(&"0".repeat(32), &loaded.digest, "", host).len();
+            for (length, fits) in [
+                (EIGHT_MIB - 81, true),
+                (EIGHT_MIB - 1, true),
+                (EIGHT_MIB, true),
+                (EIGHT_MIB + 1, false),
+            ] {
+                loaded.hosts[0].backend = "b".repeat(length - empty);
+                let (_writer, reader) = start(&loaded, Arc::clone(&table)).unwrap();
+                let snapshot = reader.inner.snapshot().unwrap();
+                let got = line(&encode(&snapshot, host));
+                if !fits {
+                    assert_eq!(got, TOO_LARGE, "{length} bytes, host {}", host.is_some());
+                    // Without the member the same load is still answered.
+                    if host.is_some() {
+                        assert_ne!(line(&encode(&snapshot, None)), TOO_LARGE);
+                    }
+                    continue;
+                }
+                assert_eq!(got.len(), length, "host {}", host.is_some());
+                let by_hand = line_by_hand(
+                    &snapshot.instance,
+                    &loaded.digest,
+                    &loaded.hosts[0].backend,
+                    host,
+                );
+                let got: serde_json::Value = serde_json::from_slice(&got).unwrap();
+                let by_hand: serde_json::Value = serde_json::from_str(&by_hand).unwrap();
+                assert!(
+                    got == by_hand,
+                    "the line of {length} bytes is another answer"
+                );
             }
-            Prepared::TooLarge => panic!("a size under the bound was stored as too_large"),
         }
-        loaded.hosts.push(seed);
+    }
+
+    #[test]
+    fn a_line_that_only_fits_at_rest_is_too_large_after_a_refusal() {
+        let (mut loaded, table) = one_route();
+        loaded.hosts[0].source = "gateway.toml".into();
+        let empty = line_by_hand(&"0".repeat(32), &loaded.digest, "", None).len();
+        loaded.hosts[0].backend = "b".repeat(8_388_608 - empty);
+        let (writer, reader) = start(&loaded, table).unwrap();
+        assert_ne!(
+            line(&encode(&reader.inner.snapshot().unwrap(), None)),
+            TOO_LARGE
+        );
+        assert!(writer.begin());
+        writer.finish_refused(RejectionKind::Io);
+        assert_eq!(
+            line(&encode(&reader.inner.snapshot().unwrap(), None)),
+            TOO_LARGE
+        );
+    }
+
+    #[test]
+    fn the_builder_stops_at_the_first_declaration_that_does_not_fit() {
+        let (mut loaded, table) = one_route();
+        loaded.hosts[0].backend = "b".repeat(1024 * 1024);
+        let host = loaded.hosts[0].clone();
+        let mut taken = 0;
+        let many = std::iter::repeat_n(&host, 1000).inspect(|_| taken += 1);
         assert!(matches!(
-            build_applied(&loaded, &table, 0),
+            build_from(&loaded, many, &table, 0),
             Prepared::TooLarge
         ));
+        assert_eq!(taken, 8, "seven of these fit, the eighth passes 8 MiB");
+    }
+
+    #[test]
+    fn answers_share_the_prepared_bytes() {
+        let (loaded, table) = one_route();
+        let (_writer, reader) = start(&loaded, table).unwrap();
+        let body = |host| match encode(&reader.inner.snapshot().unwrap(), host) {
+            Reply::Answer { applied, .. } => applied.body.as_ptr(),
+            Reply::Fixed(_) => panic!("no answer"),
+        };
+        let first = body(None);
+        assert_eq!(first, body(None));
+        assert_eq!(first, body(Some("a.example.com")));
+    }
+
+    /// The declaration behind a name is looked up, not searched for in the
+    /// prepared text. Here that text is not even JSON.
+    #[test]
+    fn a_named_host_does_not_decode_the_inventory() {
+        let (loaded, table) = one_route();
+        let Prepared::Applied(built) = build_applied(&loaded, &table, 0) else {
+            panic!("too large");
+        };
+        let built = Arc::into_inner(built).unwrap();
+        let snapshot = Snapshot {
+            instance: String::new(),
+            started: 0,
+            finished: 0,
+            rejected: None,
+            prepared: Prepared::Applied(Arc::new(Applied {
+                body: b"!".to_vec(),
+                marks: built.marks,
+            })),
+            table,
+        };
+        let Reply::Answer { tail, .. } = encode(&snapshot, Some("A.example.com.")) else {
+            panic!("no answer");
+        };
+        let host: serde_json::Value = serde_json::from_str(&format!("{{{}", &tail[1..])).unwrap();
+        assert_eq!(host["host"]["class"], "local");
+        assert_eq!(host["host"]["serving"]["fqdn"], "a.example.com");
+        assert_eq!(host["host"]["serving"]["kind"], "route");
+        assert_eq!(host["host"]["serving"]["source"], loaded.hosts[0].source);
+    }
+
+    #[test]
+    fn a_rejected_name_keeps_its_apex_however_it_is_written() {
+        let (_loaded, table) = one_route();
+        for name in [
+            "x.example.com",
+            "x.example.com.",
+            "X.Example.com.:443",
+            " x.example.com. ",
+        ] {
+            let member = host_member(&table, &HashMap::new(), name);
+            let host: serde_json::Value =
+                serde_json::from_str(&format!("{{{}}}", &member[1..])).unwrap();
+            assert_eq!(host["host"]["class"], "reject", "{name:?}");
+            assert_eq!(host["host"]["apex"], "example.com", "{name:?}");
+        }
+        let member = host_member(&table, &HashMap::new(), "x.other.test.");
+        assert!(member.contains(r#""apex":null"#), "{member}");
+    }
+
+    async fn all_of(mut stream: tokio::net::UnixStream) -> Vec<u8> {
+        let mut got = Vec::new();
+        stream.read_to_end(&mut got).await.unwrap();
+        got
+    }
+
+    #[tokio::test]
+    async fn an_expired_request_is_neither_read_nor_answered() {
+        let (loaded, table) = one_route();
+        let (_writer, reader) = start(&loaded, table).unwrap();
+        for (late, answered) in [(0, true), (1100, false)] {
+            let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+            client.write_all(ASK).await.unwrap();
+            let accepted = Instant::now() - Duration::from_millis(late);
+            handle(&reader.inner, server, accepted).await;
+            let mut got = Vec::new();
+            // A close with the request unread is a reset on Linux.
+            let end = client.read_to_end(&mut got).await;
+            assert_eq!(!got.is_empty(), answered, "{late} ms late: {end:?}");
+        }
+        // The answer was ready, and its time had passed.
+        let (client, mut server) = tokio::net::UnixStream::pair().unwrap();
+        write_reply(&mut server, &Reply::Fixed(BAD_REQUEST), Instant::now()).await;
+        drop(server);
+        assert!(all_of(client).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_connection_accepted_before_the_bound_gets_no_snapshot_after_it() {
+        let (loaded, table) = one_route();
+        let (writer, reader) = start(&loaded, table).unwrap();
+        lock_state(&writer.inner.state).started = COUNTER_MAX - 1;
+        lock_state(&writer.inner.state).finished = COUNTER_MAX - 1;
+        assert!(reader.inner.snapshot().is_some());
+        let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+        let accepted = Instant::now();
+        assert!(
+            writer.begin(),
+            "the attempt that reaches the bound is counted"
+        );
+        client.write_all(ASK).await.unwrap();
+        handle(&reader.inner, server, accepted).await;
+        assert!(accepted.elapsed() < READ_LIMIT, "too slow to show anything");
+        assert!(all_of(client).await.is_empty());
+        writer.finish_refused(RejectionKind::Io);
+        assert!(!writer.begin(), "a counter never passes its bound");
+        assert_eq!(lock_state(&writer.inner.state).started, COUNTER_MAX);
+        assert!(reader.inner.snapshot().is_none());
+    }
+
+    /// The close lands anywhere around the listener's check and its wait.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_close_at_any_moment_ends_the_listener() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        for round in 0..2000 {
+            let (loaded, table) = one_route();
+            let (_writer, reader) = start(&loaded, table).unwrap();
+            let listener =
+                tokio::net::UnixListener::bind(dir.path().join(round.to_string())).unwrap();
+            let task = tokio::spawn(accept_loop(Arc::clone(&reader.inner), listener));
+            for _ in 0..round % 50 {
+                std::hint::spin_loop();
+            }
+            reader.inner.close();
+            tokio::time::timeout(Duration::from_secs(10), task)
+                .await
+                .unwrap_or_else(|_| panic!("round {round}: the close was missed"))
+                .unwrap()
+                .unwrap();
+        }
+    }
+
+    /// U2, on both systems. The live test reads the same two flags of the
+    /// running process from `/proc`.
+    #[tokio::test]
+    async fn the_listener_and_the_lock_are_close_on_exec() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let (loaded, table) = one_route();
+        let (_writer, reader) = start(&loaded, table).unwrap();
+        let path = dir.path().join("s.sock");
+        let listener = bring_up(&reader.inner, &path).await.unwrap();
+        let lock = reader
+            .inner
+            .lock_fd
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .as_raw_fd();
+        for (what, fd) in [("listener", listener.as_raw_fd()), ("lock", lock)] {
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            assert!(flags >= 0);
+            assert_ne!(
+                flags & libc::FD_CLOEXEC,
+                0,
+                "the {what} is not close-on-exec"
+            );
+        }
+        let nonblocking = unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_GETFL) };
+        assert_ne!(nonblocking & libc::O_NONBLOCK, 0);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_socket_flag_that_cannot_be_set_is_an_error() {
+        assert!(set_fd(-1, libc::F_SETFD, libc::FD_CLOEXEC).is_err());
+        assert!(set_fd(-1, libc::F_SETFL, libc::O_NONBLOCK).is_err());
+    }
+
+    #[test]
+    fn only_a_whole_answer_is_an_answer() {
+        let (loaded, table) = one_route();
+        let (_writer, reader) = start(&loaded, table).unwrap();
+        let snapshot = reader.inner.snapshot().unwrap();
+        let plain = line(&encode(&snapshot, None));
+        let named = line(&encode(&snapshot, Some("a.example.com")));
+        assert_eq!(check_answer(&plain, false), Ok(()));
+        assert_eq!(check_answer(&named, true), Ok(()));
+        assert!(
+            check_answer(&plain, true).is_err(),
+            "the host was asked for"
+        );
+        assert_eq!(check_answer(BAD_REQUEST, false), Err("bad_request".into()));
+        for cut in 0..plain.len() {
+            assert!(check_answer(&plain[..cut], false).is_err(), "{cut} bytes");
+        }
+        for bad in ["{}\n", "null\n", "[]\n", "{\"v\":1}\n", "\n", "nonsense\n"] {
+            assert!(check_answer(bad.as_bytes(), false).is_err(), "{bad:?}");
+        }
+        assert!(check_answer(&[plain.clone(), plain].concat(), false).is_err());
     }
 
     #[test]
@@ -1191,8 +1552,11 @@ mod tests {
         assert!(err.contains("peer credentials unreadable"), "{err}");
         assert_eq!(peer_pid_for_cli(1).unwrap(), 1);
     }
-}
 
-pub fn retire<T>(slot: &arc_swap::ArcSwap<T>, next: Arc<T>) -> Arc<T> {
-    slot.swap(next)
+    #[test]
+    fn root_and_the_same_user_are_allowed() {
+        assert!(peer_allowed(0, 55));
+        assert!(peer_allowed(55, 55));
+        assert!(!peer_allowed(56, 55));
+    }
 }

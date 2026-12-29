@@ -446,19 +446,14 @@ impl ParsedEndpoint {
                 scope: None,
             },
             std::net::SocketAddr::V6(v6) => {
-                if let Some(v4) = v6.ip().to_ipv4_mapped() {
-                    Self::Tcp {
-                        ip: v4.to_string(),
-                        port: v6.port(),
-                        scope: None,
-                    }
-                } else {
-                    let scope = v6.scope_id();
-                    Self::Tcp {
-                        ip: v6.ip().to_string(),
-                        port: v6.port(),
-                        scope: (scope != 0).then_some(scope),
-                    }
+                let scope = v6.scope_id();
+                Self::Tcp {
+                    ip: match v6.ip().to_ipv4_mapped() {
+                        Some(v4) => v4.to_string(),
+                        None => v6.ip().to_string(),
+                    },
+                    port: v6.port(),
+                    scope: (scope != 0).then_some(scope),
                 }
             }
         }
@@ -1983,6 +1978,26 @@ mod tests {
         match &cfg.hosts[0].endpoint {
             Some(ParsedEndpoint::Tcp { port, .. }) => assert_eq!(*port, 80),
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_mapped_address_keeps_a_nonzero_scope() {
+        for (backend, expected) in [
+            ("[::ffff:10.0.0.30%3]:80", Some(3)),
+            ("[::ffff:10.0.0.30%0]:80", None),
+            ("[::ffff:10.0.0.30]:80", None),
+        ] {
+            let endpoint = ParsedEndpoint::from_tcp(backend.parse().unwrap());
+            assert_eq!(
+                endpoint,
+                ParsedEndpoint::Tcp {
+                    ip: "10.0.0.30".into(),
+                    port: 80,
+                    scope: expected,
+                },
+                "{backend}"
+            );
         }
     }
 

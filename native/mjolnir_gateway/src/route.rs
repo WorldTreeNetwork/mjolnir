@@ -137,8 +137,7 @@ impl RouteTable {
     /// Strip a `:port` suffix, then match a full hostname route, then an alias,
     /// and only then the longest apex. A literal `-3000` label is preserved.
     pub fn classify_host<'a>(&'a self, host: &str) -> HostClass<'a> {
-        let bare = host.split(':').next().unwrap_or(host);
-        let host_lower = bare.trim().trim_end_matches('.').to_ascii_lowercase();
+        let host_lower = normalize_host(host);
         if let Some(index) = self.route_by_fqdn.get(&host_lower) {
             return HostClass::Local(&self.routes[*index]);
         }
@@ -161,6 +160,12 @@ impl RouteTable {
         }
     }
 
+    /// The longest apex over a hostname, normalized as [`Self::classify_host`]
+    /// normalizes it. A rejected name can still be under one.
+    pub fn host_apex(&self, host: &str) -> Option<&Apex> {
+        self.match_host(&normalize_host(host)).map(|(apex, _)| apex)
+    }
+
     pub fn class_word(&self, host: &str) -> &'static str {
         match self.classify_host(host) {
             HostClass::Local(_) => "local",
@@ -169,6 +174,12 @@ impl RouteTable {
             HostClass::Reject => "reject",
         }
     }
+}
+
+/// Without a `:port`, surrounding space and trailing dots, in lower case.
+fn normalize_host(host: &str) -> String {
+    let bare = host.split(':').next().unwrap_or(host);
+    bare.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
 fn index_hosts(
