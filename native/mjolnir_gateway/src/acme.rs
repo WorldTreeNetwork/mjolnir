@@ -112,6 +112,17 @@ fn challenge_of<'a>(
     if challenge.token.is_empty() {
         return Err(format!("{label} challenge for {name} has an empty token"));
     }
+    // RFC 8555 8.1: a token is base64url. It becomes a file name under the
+    // HTTP-01 webroot, so nothing else may pass (no `/`, no `..`).
+    if !challenge
+        .token
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(format!(
+            "{label} challenge for {name} has a token that is not base64url"
+        ));
+    }
     Ok(challenge)
 }
 
@@ -535,6 +546,19 @@ pub async fn issue_http01(
 
     let authorizations = order.authorizations().await?;
     let mut planted: Vec<std::path::PathBuf> = Vec::new();
+
+    // Every challenge is checked before the first file is written, so a bad
+    // one in a later authorization leaves nothing in the webroot.
+    for authz in &authorizations {
+        if authz.status != AuthorizationStatus::Valid {
+            challenge_of(
+                authz_dns_name(authz),
+                &authz.challenges,
+                ChallengeType::Http01,
+            )
+            .map_err(AcmeError::Acme)?;
+        }
+    }
 
     for authz in &authorizations {
         if authz.status == AuthorizationStatus::Valid {
@@ -1107,6 +1131,33 @@ mod tests {
             http.contains("example.com") && http.contains("empty token"),
             "{http}"
         );
+    }
+
+    #[test]
+    fn a_token_that_is_not_base64url_is_refused() {
+        for token in ["../x", "/etc/x", "a/b", "a.b", "a b", "é"] {
+            let json = format!(
+                r#"{{"status":"pending","identifier":{{"type":"dns","value":"example.com"}},
+                "challenges":[{{"type":"http-01","status":"pending","token":"{token}","url":"https://ca.example/h"}}]}}"#
+            );
+            let authz: instant_acme::Authorization = serde_json::from_str(&json).unwrap();
+            let err = challenge_of(
+                "example.com",
+                &authz.challenges,
+                instant_acme::ChallengeType::Http01,
+            )
+            .expect_err(token);
+            assert!(err.contains("not base64url"), "{err}");
+        }
+        let json = r#"{"status":"pending","identifier":{"type":"dns","value":"example.com"},
+            "challenges":[{"type":"http-01","status":"pending","token":"Ab0-_z","url":"https://ca.example/h"}]}"#;
+        let authz: instant_acme::Authorization = serde_json::from_str(json).unwrap();
+        assert!(challenge_of(
+            "example.com",
+            &authz.challenges,
+            instant_acme::ChallengeType::Http01
+        )
+        .is_ok());
     }
 
     #[test]

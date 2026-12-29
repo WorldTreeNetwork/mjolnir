@@ -154,7 +154,12 @@ impl Order {
             .await?;
 
         self.nonce = nonce_from_response(&rsp);
-        let _ = Problem::check::<Challenge>(rsp).await?;
+        // Vendored change: `token` is optional when parsing (VENDOR.md), so
+        // the answer to a challenge we use is checked here instead.
+        let challenge = Problem::check::<Challenge>(rsp).await?;
+        if challenge.token.is_empty() {
+            return Err("challenge response has no token".into());
+        }
         Ok(())
     }
 
