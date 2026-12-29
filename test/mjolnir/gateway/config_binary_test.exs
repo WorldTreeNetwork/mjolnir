@@ -12,6 +12,57 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     {:ok, dir: dir}
   end
 
+  test "classify/3 gives the gateway's answer for its documents, not for the files on disk", %{
+    dir: dir
+  } do
+    alias Mjolnir.Gateway.Classify
+
+    saved =
+      for key <- [:gateway_routes_enabled, :gateway_bin],
+          do: {key, Application.fetch_env(:mjolnir, key)}
+
+    Application.put_env(:mjolnir, :gateway_routes_enabled, true)
+    Application.put_env(:mjolnir, :gateway_bin, @bin)
+    Process.put(:mjolnir_gateway_toml_path, Path.join(dir, "gateway.toml"))
+
+    on_exit(fn ->
+      for {key, was} <- saved do
+        case was do
+          {:ok, value} -> Application.put_env(:mjolnir, key, value)
+          :error -> Application.delete_env(:mjolnir, key)
+        end
+      end
+    end)
+
+    domain = fn suffix -> "[[domain]]\nsuffix = \"#{suffix}\"\nfallthrough = \"parked\"\n" end
+
+    route = fn sub ->
+      "[[route]]\napex = \"example.com\"\nsubdomain = \"#{sub}\"\nbackend = \"10.0.0.2:3000\"\n"
+    end
+
+    base =
+      "listen = \"127.0.0.1:8080\"\n" <> domain.("example.com") <> domain.("team.example.com")
+
+    File.write!(Path.join(dir, "gateway.toml"), base)
+
+    before =
+      File.ls!(System.tmp_dir!()) |> Enum.filter(&String.starts_with?(&1, "mjolnir-classify-"))
+
+    # On disk the name is parked. The documents route it.
+    assert {:ok, :parked} = Classify.for_host("app.example.com")
+    assert {:ok, :local} = Classify.classify("app.example.com", base, [route.("app")])
+    assert {:ok, :local} = Classify.classify("app.example.com", base <> route.("app"))
+    assert {:ok, :parked} = Classify.classify("other.example.com", base, [route.("app")])
+
+    # A route for the whole host wins over a nested apex, as in the gateway.
+    assert {:ok, :local} = Classify.classify("shop.team.example.com", base, [route.("shop.team")])
+    assert {:error, :gateway_config_unreadable} = Classify.classify("x.example.com", "not toml")
+
+    assert before ==
+             File.ls!(System.tmp_dir!())
+             |> Enum.filter(&String.starts_with?(&1, "mjolnir-classify-"))
+  end
+
   test "the real binary reports apexes, a unix collision, a missing file, and classify", %{
     dir: dir
   } do

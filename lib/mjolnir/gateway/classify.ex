@@ -57,10 +57,17 @@ defmodule Mjolnir.Gateway.Classify do
 
   def classify(host, base_toml, dropins)
       when is_binary(host) and is_binary(base_toml) and is_list(dropins) do
-    # The binary classifies the files on disk. These documents are not there.
-    case Process.get(:mjolnir_gateway_classify) do
-      fun when is_function(fun, 1) -> fun.(host)
-      _ -> parse(host, base_toml, dropins)
+    cond do
+      fun = Process.get(:mjolnir_gateway_classify) ->
+        fun.(host)
+
+      Mjolnir.Gateway.Config.routes_enabled?() ->
+        with_documents(base_toml, dropins, fn base, dir ->
+          Mjolnir.Gateway.Config.classify_host(host, config: base, dropin_dir: dir)
+        end)
+
+      true ->
+        parse(host, base_toml, dropins)
     end
   end
 
@@ -78,6 +85,46 @@ defmodule Mjolnir.Gateway.Classify do
       true ->
         legacy.()
     end
+  end
+
+  # The gateway binary reads files, so the documents go to a private directory
+  # for the one call. Drop-ins keep their order.
+  defp with_documents(base_toml, dropins, fun) do
+    dir =
+      Path.join(
+        System.tmp_dir!(),
+        "mjolnir-classify-" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+      )
+
+    base = Path.join(dir, "gateway.toml")
+    dropin_dir = Path.join(dir, "gateway.d")
+
+    try do
+      with :ok <- File.mkdir(dir),
+           :ok <- File.chmod(dir, 0o700),
+           :ok <- File.mkdir(dropin_dir),
+           :ok <- File.write(base, base_toml),
+           :ok <- write_dropins(dropin_dir, dropins) do
+        fun.(base, dropin_dir)
+      else
+        _ -> {:error, :gateway_config_unreadable}
+      end
+    after
+      File.rm_rf(dir)
+    end
+  end
+
+  defp write_dropins(dir, dropins) do
+    dropins
+    |> Enum.with_index()
+    |> Enum.reduce_while(:ok, fn {text, i}, :ok ->
+      name = String.pad_leading(Integer.to_string(i), 6, "0") <> ".toml"
+
+      case is_binary(text) && File.write(Path.join(dir, name), text) do
+        :ok -> {:cont, :ok}
+        _ -> {:halt, {:error, :gateway_config_unreadable}}
+      end
+    end)
   end
 
   defp parse(host, base_toml, dropins) do

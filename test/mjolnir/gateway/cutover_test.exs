@@ -2274,8 +2274,11 @@ defmodule Mjolnir.Gateway.CutoverTest do
       file_opts(path, check, [row("app", @b58), row("busy", "blocked-1")], budget: 10_000)
       |> Keyword.drop([:running_vm_ids, :ip_resolver])
 
-    assert {:ok, routes, {:confirmed, _}} = Mjolnir.Gateway.Routes.render_and_reload(opts)
-    assert Enum.map(routes, & &1.subdomain) == ["app", "busy"]
+    assert {:ok, routes, {:confirmed, _, ["busy.example.com"]}} =
+             Mjolnir.Gateway.Routes.render_and_reload(opts)
+
+    # The silent one has no record of intent, so it may be exiting: no route.
+    assert Enum.map(routes, & &1.subdomain) == ["app"]
     assert System.monotonic_time(:millisecond) - started < 5_000
 
     for pid <- blocked do

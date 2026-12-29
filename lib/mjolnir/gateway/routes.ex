@@ -626,9 +626,10 @@ defmodule Mjolnir.Gateway.Routes do
   # controller restart keeps its address even when the allocator would now pick
   # another one.
   #
-  # A VM too busy to answer is still there, so it keeps its route.
+  # A VM that does not answer may be busy or may be exiting. Only its record
+  # of intent, read below, keeps its route.
   defp default_running_vms(list \\ &list_vms/0) do
-    vms = Enum.filter(list.(), &(Map.get(&1, :state) in [:running, :booting, :unreachable]))
+    vms = Enum.filter(list.(), &(Map.get(&1, :state) in [:running, :booting]))
     live = Enum.map(vms, & &1.id)
 
     addresses =

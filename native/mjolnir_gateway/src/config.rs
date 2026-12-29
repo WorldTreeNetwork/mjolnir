@@ -667,8 +667,9 @@ fn require_listener(cfg: &LoadedConfig) -> Result<(), ConfigError> {
 /// What a wildcard listener keeps other listeners on its port from binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wildcards {
-    /// Only another wildcard: macOS, where listeners with `SO_REUSEADDR` may
-    /// share a port with a specific address.
+    /// Nothing but the same address: macOS, where a wildcard shares its port
+    /// with a specific address, and two wildcards collide in one bind order
+    /// only. Nothing is refused there that some order can bind.
     Shared,
     /// Every address of its family: Linux with `net.ipv6.bindv6only=1`.
     OwnFamily,
@@ -702,9 +703,7 @@ fn tcp_binds_collide(
         return false;
     }
     let covers = |wild: IpAddr, other: IpAddr| match wild {
-        _ if wildcards == Wildcards::Shared => {
-            wild.is_unspecified() && other.is_unspecified() && wild.is_ipv6()
-        }
+        _ if wildcards == Wildcards::Shared => false,
         IpAddr::V6(v6) => {
             v6.is_unspecified() && (other.is_ipv6() || wildcards == Wildcards::DualStack)
         }
@@ -2154,7 +2153,7 @@ mod tests {
         assert!(!on("[::]:80", "127.0.0.1:80", Wildcards::Shared));
         assert!(!on("0.0.0.0:80", "127.0.0.1:80", Wildcards::Shared));
         assert!(on("0.0.0.0:80", "0.0.0.0:80", Wildcards::Shared));
-        assert!(on("[::]:80", "0.0.0.0:80", Wildcards::Shared));
+        assert!(!on("[::]:80", "0.0.0.0:80", Wildcards::Shared));
         assert!(on("127.0.0.1:80", "127.0.0.1:80", Wildcards::Shared));
 
         let collide = |a: &str, b: &str| on(a, b, Wildcards::DualStack);
@@ -2174,7 +2173,8 @@ mod tests {
         assert!(!collide("0.0.0.0:0", "127.0.0.1:0"));
     }
 
-    /// The check must agree with what this host does when both are bound.
+    /// The check must never refuse what this host binds, in either order. On
+    /// Linux, the production platform, it must also refuse what cannot bind.
     #[test]
     fn the_listener_check_agrees_with_real_binds() {
         let bind = |addr: std::net::SocketAddr| {
@@ -2200,6 +2200,8 @@ mod tests {
             ("127.0.0.1", "0.0.0.0"),
             ("[::]", "127.0.0.1"),
             ("[::]", "0.0.0.0"),
+            ("0.0.0.0", "[::]"),
+            ("[::1]", "[::]"),
             ("[::]", "[::1]"),
             ("0.0.0.0", "[::1]"),
         ] {
@@ -2215,11 +2217,11 @@ mod tests {
                 Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => true,
                 Err(_) => continue,
             };
-            assert_eq!(
-                tcp_binds_collide(a, b, Wildcards::of_this_host()),
-                refused,
-                "{a} and {b}"
-            );
+            let claimed = tcp_binds_collide(a, b, Wildcards::of_this_host());
+            assert!(refused || !claimed, "{a} then {b} binds and is refused");
+            if cfg!(target_os = "linux") {
+                assert_eq!(claimed, refused, "{a} then {b}");
+            }
             compared += 1;
         }
         assert!(compared >= 3);
