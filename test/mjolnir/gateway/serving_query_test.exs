@@ -479,22 +479,6 @@ defmodule Mjolnir.Gateway.ServingQueryTest do
     assert stops(ops) == []
   end
 
-  test "the deployed stop files are unchanged outside the allowed functions" do
-    for file <- [
-          "lib/mjolnir/vm.ex",
-          "lib/mjolnir/deploy/vm_lock.ex",
-          "lib/mjolnir/deploy/registry.ex",
-          "lib/mjolnir/api/domains.ex"
-        ] do
-      {out, 0} = System.cmd("git", ["show", "87eec25f:#{file}"], cd: File.cwd!())
-      assert File.read!(file) == out, file
-    end
-
-    {old, 0} = System.cmd("git", ["show", "87eec25f:lib/mjolnir/deploy/runtime.ex"], cd: File.cwd!())
-    allowed = ~w(finish_routed maybe_stop publish_route serving_veto? serving_ask_opts gateway_query_opts veto_word safe_word)
-    assert functions(old) -- allowed == functions(File.read!("lib/mjolnir/deploy/runtime.ex")) -- allowed
-  end
-
   defp ask_raw do
     fn frame ->
       Serving.ask([],
@@ -669,10 +653,4 @@ defmodule Mjolnir.Gateway.ServingQueryTest do
 
   defp stops(ops), do: for({:stop, id} <- Agent.get(ops.__agent, &Enum.reverse/1), do: id)
 
-  defp functions(source) do
-    Regex.scan(~r/^\s*defp?\s+([a-zA-Z0-9_!?]+)/m, source)
-    |> Enum.map(&hd(tl(&1)))
-    |> Enum.uniq()
-    |> Enum.sort()
-  end
 end

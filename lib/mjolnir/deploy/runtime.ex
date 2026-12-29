@@ -566,7 +566,7 @@ defmodule Mjolnir.Deploy.Runtime do
           maybe_stop(ops, app_name, report, domain, new_vm_id, port, body, evidence)
         end
 
-      {:confirmed, body, omitted} when is_list(omitted) ->
+      {:confirmed, body, omitted} ->
         if domain in omitted do
           source = conflict(ops, app_name, domain, new_vm_id, port, body)
           keep_previous(ops, app_name, report, new_vm_id, source)
