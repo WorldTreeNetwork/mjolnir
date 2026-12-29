@@ -19,3 +19,11 @@ Decisions by the orchestrator of campaign `mjolnir-08hs` (2026-12-29), on the fo
 9. (orchestrator) **The change is split**, as the second review recommends. This change, `add-one-certificate-store`, keeps: the gateway's issuer placing HTTP-01 orders for requested names into the store, authority and provenance, the requests file and its reconciliation, the `certificates` operation, and the API projection. The existing renewal (the nightly timer, `cert issue`, `[[cert]]` editing in `certs.ex`) stays untouched and keeps serving every existing certificate. On production the new path is admitted only for proof names named by the operator, until the second change.
 10. (orchestrator) **Second change: `add-certificate-handover`** (bead `mjolnir-08hs.8`). It holds `cert adopt`, the handoff H1 to H5, the install freeze, procedure RB, retirement of the timer and the removal of the `[[cert]]` editor. It stays a provisional draft until this change has issued and renewed proof names on production. Round-2 items 5 to 9 belong to it.
 11. (orchestrator) **Round-2 items 1 to 4 are fixed in this change.**
+
+## After amend 3 (2026-12-29)
+
+12. (orchestrator) **The allow-list is `MJOLNIR_CERT_STORE_NAMES`** as design D9 has it: exact hostnames, at most 16, read at controller start, empty by default. It gates admission and reads, never renewal.
+13. (orchestrator) **A proof name is taken out by an operator call** to `CertRequests.withdraw/1`; no API route and no automatic deletion of the stored directory. The three rollback rows of D10 are accepted, including that a rollback to the saved gateway binary stops renewal of proof names and bounds them to the life of their certificate.
+14. (orchestrator) **No Let's Encrypt staging leg for HTTP-01.** The production gateway answers every challenge path itself and has one ACME directory. Acceptance is the stand-in CA in the tests, then a proof name issued by Let's Encrypt production on the production gateway.
+15. (orchestrator) **Renewal against the stand-in CA is enough for this change's acceptance.** What production evidence the handover needs before it starts is decided when `add-certificate-handover` is prepared; it will not be "wait sixty days".
+16. (orchestrator) **`mjolnir-nq5x` stays separate here.** Whether it must land before the handover opens the new path to every name is decided with the handover.
