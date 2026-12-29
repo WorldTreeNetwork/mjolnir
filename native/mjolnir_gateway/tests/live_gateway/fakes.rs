@@ -307,6 +307,8 @@ struct Inner {
     records: HashMap<String, (String, bool)>,
     next_record: u32,
     hang_deletes: bool,
+    /// Deleting these records fails with a 500.
+    stuck_deletes: HashSet<String>,
 }
 
 pub struct World {
@@ -426,6 +428,11 @@ impl World {
 
     pub fn set_hang_deletes(&self, hang: bool) {
         self.lock().hang_deletes = hang;
+    }
+
+    /// Deleting exactly these records fails until this is called again.
+    pub fn set_stuck_deletes(&self, ids: &[String]) {
+        self.lock().stuck_deletes = ids.iter().cloned().collect();
     }
 
     /// The zones a Cloudflare token can see.
@@ -915,6 +922,12 @@ impl World {
                 self.record(&mut inner, Ev::TxtDelete { id: id.clone() });
                 if inner.hang_deletes {
                     return Reply::Hang;
+                }
+                if inner.stuck_deletes.contains(&id) {
+                    return Response::json(
+                        500,
+                        serde_json::json!({"success": false, "errors": [{"message": "stuck"}], "result": null}),
+                    );
                 }
                 match inner.records.get_mut(&id) {
                     Some((_, deleted)) if !*deleted => *deleted = true,

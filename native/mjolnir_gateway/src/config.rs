@@ -641,26 +641,43 @@ fn require_listener(cfg: &LoadedConfig) -> Result<(), ConfigError> {
     if cfg.listen.is_none() && cfg.listen_tls.is_none() && cfg.quic.is_none() {
         return Err(ConfigError::Invalid("no listeners configured".into()));
     }
-    let mut seen: Vec<std::net::SocketAddr> = Vec::new();
-    for addr in [
-        cfg.listen,
-        cfg.listen_tls,
-        cfg.quic.as_ref().map(|q| q.listen),
+    // The TCP sockets. The QUIC listener is UDP and may have the address and
+    // port of a TCP listener; its metrics endpoint is TCP.
+    let tcp: Vec<(&str, std::net::SocketAddr)> = [
+        ("listen", cfg.listen),
+        ("listen_tls", cfg.listen_tls),
+        ("[quic] metrics", cfg.quic.as_ref().and_then(|q| q.metrics)),
     ]
     .into_iter()
-    .flatten()
-    {
-        if addr.port() == 0 {
-            continue;
+    .filter_map(|(what, addr)| Some((what, addr?)))
+    .collect();
+    for (i, (what, addr)) in tcp.iter().enumerate() {
+        for (other_what, other) in &tcp[i + 1..] {
+            if tcp_binds_collide(*addr, *other) {
+                return Err(ConfigError::Invalid(format!(
+                    "{what} {addr} and {other_what} {other} share a TCP port; they cannot both bind"
+                )));
+            }
         }
-        if seen.contains(&addr) {
-            return Err(ConfigError::Invalid(format!(
-                "listeners share {addr}; two sockets cannot bind the same address"
-            )));
-        }
-        seen.push(addr);
     }
     Ok(())
+}
+
+/// Whether two TCP listeners cannot both bind, as Linux decides it: the same
+/// port, and the same address or a wildcard that covers the other. `[::]`
+/// takes IPv4 too unless the host sets `bindv6only`. Port 0 is chosen by the
+/// kernel and never collides.
+fn tcp_binds_collide(a: std::net::SocketAddr, b: std::net::SocketAddr) -> bool {
+    use std::net::IpAddr;
+    if a.port() == 0 || a.port() != b.port() {
+        return false;
+    }
+    let covers = |wild: IpAddr, other: IpAddr| match wild {
+        IpAddr::V6(v6) => v6.is_unspecified(),
+        IpAddr::V4(v4) => v4.is_unspecified() && other.is_ipv4(),
+    };
+    let (a, b) = (a.ip().to_canonical(), b.ip().to_canonical());
+    a == b || covers(a, b) || covers(b, a)
 }
 
 // ── Loader entry points ───────────────────────────────────────────────────────
@@ -1810,39 +1827,6 @@ pub fn check_file(cfg: &LoadedConfig) -> CheckFile {
     }
 }
 
-/// Load the Cloudflare API token: prefer `[acme].cloudflare_api_token_file`,
-/// fall back to `CLOUDFLARE_API_TOKEN`. Returns `Err` if neither is set/usable.
-pub fn load_cloudflare_token(cfg: &LoadedConfig) -> Result<String, ConfigError> {
-    if let Some(path) = &cfg.acme.cloudflare_api_token_file {
-        let text = std::fs::read_to_string(path).map_err(|e| {
-            ConfigError::Invalid(format!(
-                "could not read cloudflare_api_token_file {}: {}",
-                path.display(),
-                e
-            ))
-        })?;
-        let token = text.trim().to_owned();
-        if token.is_empty() {
-            return Err(ConfigError::Invalid(format!(
-                "cloudflare_api_token_file {} is empty after trimming",
-                path.display()
-            )));
-        }
-        return Ok(token);
-    }
-    let token = std::env::var("CLOUDFLARE_API_TOKEN").map_err(|_| {
-        ConfigError::Invalid(
-            "no Cloudflare API token — set [acme].cloudflare_api_token_file or CLOUDFLARE_API_TOKEN"
-                .into(),
-        )
-    })?;
-    let token = token.trim().to_owned();
-    if token.is_empty() {
-        return Err(ConfigError::Invalid("CLOUDFLARE_API_TOKEN is empty".into()));
-    }
-    Ok(token)
-}
-
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -2115,6 +2099,29 @@ mod tests {
             "expected ConfigError::Invalid for TLS listener without cert, got: {:?}",
             result
         );
+    }
+
+    #[test]
+    fn tcp_listeners_collide_as_linux_binds_them() {
+        let collide = |a: &str, b: &str| {
+            let (a, b) = (a.parse().unwrap(), b.parse().unwrap());
+            assert_eq!(tcp_binds_collide(a, b), tcp_binds_collide(b, a));
+            tcp_binds_collide(a, b)
+        };
+        assert!(collide("127.0.0.1:80", "127.0.0.1:80"));
+        assert!(!collide("127.0.0.1:80", "127.0.0.1:81"));
+        assert!(!collide("127.0.0.1:80", "127.0.0.2:80"));
+        // A wildcard covers every address of its family.
+        assert!(collide("0.0.0.0:80", "127.0.0.1:80"));
+        assert!(!collide("0.0.0.0:80", "[::1]:80"));
+        // `[::]` is dual-stack unless the host says otherwise.
+        assert!(collide("[::]:80", "127.0.0.1:80"));
+        assert!(collide("[::]:80", "0.0.0.0:80"));
+        assert!(collide("[::]:80", "[::1]:80"));
+        assert!(collide("[::ffff:127.0.0.1]:80", "127.0.0.1:80"));
+        // The kernel chooses port 0, differently each time.
+        assert!(!collide("127.0.0.1:0", "127.0.0.1:0"));
+        assert!(!collide("0.0.0.0:0", "127.0.0.1:0"));
     }
 
     #[test]

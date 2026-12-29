@@ -93,12 +93,22 @@ pub fn read_attempt(root: &Path, name: &str) -> AttemptRead {
 }
 
 /// Durably record the next permitted time. Failure means the caller must not order.
+///
+/// Every directory from the state root down is synced on every call. That a
+/// directory exists does not show its entry was ever synced: the sync may have
+/// failed the last time. The ancestors come first, so one that cannot be
+/// synced leaves no record behind and the name is tried again on the next pass.
 pub fn write_attempt(root: &Path, name: &str, record: &AttemptRecord) -> Result<(), StoreError> {
     let dir = name_dir(root, name);
-    ensure_dir(&dir)?;
     let bytes = serde_json::to_vec(record).map_err(|_| StoreError::Invalid("attempt json"))?;
-    atomic_write(&dir.join("attempt.json"), &bytes, 0o600)?;
-    Ok(())
+    fs::create_dir_all(&dir)?;
+    if let Some(state_root) = root.parent().filter(|p| !p.as_os_str().is_empty()) {
+        sync_dir(state_root)?;
+    }
+    sync_dir(root)?;
+    sync_dir(&root.join("names"))?;
+    replace_file(&dir.join("attempt.json"), &bytes, 0o600)?;
+    sync_dir(&dir)
 }
 
 pub fn read_txt_ids(root: &Path, name: &str) -> Result<Vec<TxtId>, StoreError> {
@@ -112,7 +122,6 @@ pub fn read_txt_ids(root: &Path, name: &str) -> Result<Vec<TxtId>, StoreError> {
 
 pub fn write_txt_ids(root: &Path, name: &str, ids: &[TxtId]) -> Result<(), StoreError> {
     let dir = name_dir(root, name);
-    ensure_dir(&dir)?;
     let path = dir.join("txt.json");
     if ids.is_empty() {
         return match fs::remove_file(&path) {
@@ -122,7 +131,8 @@ pub fn write_txt_ids(root: &Path, name: &str, ids: &[TxtId]) -> Result<(), Store
         };
     }
     let bytes = serde_json::to_vec(ids).map_err(|_| StoreError::Invalid("txt json"))?;
-    atomic_write(&path, &bytes, 0o600)
+    replace_file(&path, &bytes, 0o600)?;
+    sync_dir(&dir)
 }
 
 pub fn list_name_dirs(root: &Path) -> Result<Vec<String>, StoreError> {
@@ -139,6 +149,7 @@ pub fn list_name_dirs(root: &Path) -> Result<Vec<String>, StoreError> {
             names.push(name_from_dir(&entry.file_name().to_string_lossy()));
         }
     }
+    names.sort();
     Ok(names)
 }
 
@@ -156,7 +167,8 @@ pub fn clear_attempt(root: &Path, name: &str) -> Result<(), StoreError> {
 /// treats as missing.
 ///
 /// Returns the parsed certificate and whether the write is durable. `false`
-/// means the new bundle is in place and a crash could still lose it.
+/// means the new bundle is in place and its directory could not be synced, so
+/// a crash could still lose it. An error means the bundle is not in place.
 pub fn store_bundle(
     root: &Path,
     name: &str,
@@ -175,60 +187,45 @@ pub fn store_bundle(
         ));
     };
     let path = bundle_path(root, name);
-    match atomic_write(&path, pem, 0o600) {
-        Ok(()) => Ok((material, true)),
-        // Renamed into place, then the directory sync failed.
-        Err(_) if fs::read(&path).is_ok_and(|on_disk| on_disk == pem) => Ok((material, false)),
-        Err(err) => Err(err),
+    replace_file(&path, pem, 0o600)?;
+    let synced = sync_dir(&name_dir(root, name));
+    if let Err(err) = &synced {
+        tracing::error!(name, error = %err, "stored certificate is in place but its directory was not synced");
+    }
+    Ok((material, synced.is_ok()))
+}
+
+/// The bundle file for `name`. `Ok(None)` is no file, or one that is not a
+/// certificate and key. An error is a file that is there and was not read.
+fn try_read_bundle(root: &Path, name: &str) -> std::io::Result<Option<Vec<u8>>> {
+    match read_regular(&bundle_path(root, name), files::MAX_PEM) {
+        Ok(bytes) => Ok(crate::catalog::material_from_pem(&bytes, None).map(|_| bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
 pub fn read_bundle(root: &Path, name: &str) -> Option<Vec<u8>> {
-    let path = bundle_path(root, name);
-    let bytes = read_regular(&path, files::MAX_PEM).ok()?;
-    if crate::catalog::material_from_pem(&bytes, None).is_some() {
-        Some(bytes)
-    } else {
-        None
-    }
+    try_read_bundle(root, name).ok().flatten()
 }
 
-/// Every stored bundle that parses. A missing directory is empty. Any other
-/// directory error is returned so the caller does not order against an
-/// unknown store.
-pub fn load_bundles(root: &Path) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
-    let names = list_name_dirs(root)?;
-    let mut out = Vec::new();
-    for name in names {
-        if let Some(bytes) = read_bundle(root, &name) {
-            out.push((name, bytes));
-        }
-    }
-    Ok(out)
-}
+/// A name and the bytes of its bundle.
+pub type Bundle = (String, Vec<u8>);
 
-/// Create `dir` and every missing ancestor. Each new directory is followed by
-/// a sync of its parent, so a crash cannot lose the directory entry.
-fn ensure_dir(dir: &Path) -> Result<(), StoreError> {
-    if dir.as_os_str().is_empty() || dir.exists() {
-        return Ok(());
-    }
-    if let Some(parent) = dir.parent() {
-        if !parent.as_os_str().is_empty() {
-            ensure_dir(parent)?;
+/// Every stored bundle that parses, and the names whose bundle is there and
+/// could not be read. A missing directory is empty. Any other directory error
+/// is returned so the caller does not order against an unknown store.
+pub fn load_bundles(root: &Path) -> Result<(Vec<Bundle>, Vec<String>), StoreError> {
+    let mut read = Vec::new();
+    let mut unread = Vec::new();
+    for name in list_name_dirs(root)? {
+        match try_read_bundle(root, &name) {
+            Ok(Some(bytes)) => read.push((name, bytes)),
+            Ok(None) => {}
+            Err(_) => unread.push(name),
         }
     }
-    match fs::create_dir(dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
-        Err(e) => return Err(e.into()),
-    }
-    if let Some(parent) = dir.parent() {
-        if !parent.as_os_str().is_empty() {
-            sync_dir(parent)?;
-        }
-    }
-    Ok(())
+    Ok((read, unread))
 }
 
 fn sync_dir(path: &Path) -> Result<(), StoreError> {
@@ -237,9 +234,11 @@ fn sync_dir(path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<(), StoreError> {
+/// Put `data` at `path` through a synced temporary file and a rename. An
+/// error means `path` is as it was. The caller syncs the directory.
+fn replace_file(path: &Path, data: &[u8], mode: u32) -> Result<(), StoreError> {
     let parent = path.parent().ok_or(StoreError::Invalid("no parent"))?;
-    ensure_dir(parent)?;
+    fs::create_dir_all(parent)?;
     let tmp = parent.join(format!(
         ".{}.{}.{}.tmp",
         path.file_name().and_then(|s| s.to_str()).unwrap_or("blob"),
@@ -270,7 +269,6 @@ fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<(), StoreError> {
         let _ = fs::remove_file(&tmp);
         return Err(err.into());
     }
-    sync_dir(parent)?;
     Ok(())
 }
 
@@ -379,6 +377,61 @@ mod tests {
         assert!(!bundle_path(dir.path(), "a.example.com").exists());
         store_bundle(dir.path(), "a.example.com", &pem()).unwrap();
         assert!(bundle_path(dir.path(), "a.example.com").exists());
+    }
+
+    /// Each directory between the record and the state root, in turn, cannot
+    /// be opened for a sync. The record is refused every time, also once
+    /// every directory exists.
+    #[cfg(unix)]
+    #[test]
+    fn an_attempt_is_refused_while_any_directory_above_it_cannot_be_synced() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let state_root = dir.path().join("state");
+        let root = state_root.join("acme");
+        let record = AttemptRecord {
+            next_permitted_unix: 1,
+            backoff_secs: 3600,
+        };
+        write_attempt(&root, "a.example.com", &record).unwrap();
+        let chain = [
+            state_root.clone(),
+            root.clone(),
+            root.join("names"),
+            name_dir(&root, "a.example.com"),
+        ];
+        for blocked in &chain {
+            // Write and search, no read: everything below still opens.
+            fs::set_permissions(blocked, fs::Permissions::from_mode(0o300)).unwrap();
+            let refused_to_us = fs::read_dir(blocked).is_err();
+            let first = write_attempt(&root, "a.example.com", &record);
+            let second = write_attempt(&root, "a.example.com", &record);
+            fs::set_permissions(blocked, fs::Permissions::from_mode(0o700)).unwrap();
+            if !refused_to_us {
+                eprintln!("SKIPPED as root, a directory mode denies nothing: sync chain");
+                return;
+            }
+            assert!(first.is_err(), "{} was not synced", blocked.display());
+            assert!(second.is_err(), "{} on the retry", blocked.display());
+        }
+        write_attempt(&root, "a.example.com", &record).unwrap();
+    }
+
+    #[test]
+    fn a_bundle_that_is_there_and_cannot_be_read_is_not_a_missing_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        store_bundle(root, "a.example.com", &pem()).unwrap();
+        // No file, a file that is not a certificate, and a directory where
+        // the file belongs.
+        fs::create_dir_all(name_dir(root, "none.example.com")).unwrap();
+        fs::create_dir_all(name_dir(root, "junk.example.com")).unwrap();
+        fs::write(bundle_path(root, "junk.example.com"), b"junk").unwrap();
+        fs::create_dir_all(bundle_path(root, "dir.example.com")).unwrap();
+        let (read, unread) = load_bundles(root).unwrap();
+        let read: Vec<&str> = read.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(read, ["a.example.com"]);
+        assert_eq!(unread, ["dir.example.com"]);
     }
 
     #[test]

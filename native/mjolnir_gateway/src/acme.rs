@@ -134,6 +134,16 @@ fn atomic_write(path: &std::path::Path, data: &[u8]) -> Result<(), AcmeError> {
     Ok(())
 }
 
+/// The saved account, or `None` when there is no file. A file that is there
+/// and cannot be read is an error: registering again would not replace it.
+fn read_saved_account(path: &std::path::Path) -> Result<Option<Vec<u8>>, AcmeError> {
+    match crate::files::read_regular(path, crate::files::MAX_PEM) {
+        Ok(data) => Ok(Some(data)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// `true` when `not_after` is inside `threshold` of `now`, or already past.
 /// The ACME renewal loop does not renew `[[cert]]` entries or one-shot
 /// `cert issue --manual` files; callers log a warning when this is true.
@@ -317,8 +327,7 @@ pub async fn issue_manual(
     fs::create_dir_all(&cfg.state_dir)?;
     let account_path = cfg.state_dir.join("account.json");
 
-    let account = if account_path.exists() {
-        let data = fs::read(&account_path)?;
+    let account = if let Some(data) = read_saved_account(&account_path)? {
         let creds: AccountCredentials = serde_json::from_slice(&data)
             .map_err(|e| AcmeError::Acme(format!("account.json parse: {e}")))?;
         Account::from_credentials(creds).await?
@@ -464,8 +473,7 @@ pub async fn issue_http01(
     let http = Box::new(
         RetryClient::new(Duration::from_secs(30)).map_err(|e| AcmeError::Acme(e.to_string()))?,
     );
-    let account = if account_path.exists() {
-        let data = fs::read(&account_path)?;
+    let account = if let Some(data) = read_saved_account(&account_path)? {
         let creds: AccountCredentials = serde_json::from_slice(&data)
             .map_err(|e| AcmeError::Acme(format!("account.json parse: {e}")))?;
         Account::from_credentials_and_http(creds, http).await?
@@ -885,41 +893,36 @@ async fn load_or_create_account(
     http: Box<dyn instant_acme::HttpClient>,
 ) -> Result<(instant_acme::Account, Option<(std::path::PathBuf, Vec<u8>)>), AcmeError> {
     use instant_acme::{Account, AccountCredentials, NewAccount};
-    let created = !account_dir.exists();
     fs::create_dir_all(account_dir)?;
-    if created {
-        if let Some(parent) = account_dir.parent() {
-            let dir = fs::File::open(parent)?;
-            dir.sync_all()?;
-        }
-    }
     let account_path = account_dir.join("account.json");
-    match crate::files::read_regular(&account_path, crate::files::MAX_PEM) {
-        Ok(data) => {
-            #[derive(serde::Deserialize)]
-            struct SavedDirectory {
-                directory: Option<String>,
-            }
-            let saved: SavedDirectory = serde_json::from_slice(&data)
-                .map_err(|e| AcmeError::Acme(format!("account.json parse: {e}")))?;
-            if saved.directory.as_deref() != Some(directory) {
-                tracing::error!(
-                    saved = ?saved.directory,
-                    configured = directory,
-                    "account file is for a different ACME directory; leaving the file in place"
-                );
-                return Err(AcmeError::Acme(
-                    "saved ACME directory does not match the configured directory".into(),
-                ));
-            }
-            let creds: AccountCredentials = serde_json::from_slice(&data)
-                .map_err(|e| AcmeError::Acme(format!("account.json parse: {e}")))?;
-            return Ok((Account::from_credentials_and_http(creds, http).await?, None));
+    if let Some(data) = read_saved_account(&account_path)? {
+        #[derive(serde::Deserialize)]
+        struct SavedDirectory {
+            directory: Option<String>,
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
+        let saved: SavedDirectory = serde_json::from_slice(&data)
+            .map_err(|e| AcmeError::Acme(format!("account.json parse: {e}")))?;
+        if saved.directory.as_deref() != Some(directory) {
+            tracing::error!(
+                saved = ?saved.directory,
+                configured = directory,
+                "account file is for a different ACME directory; leaving the file in place"
+            );
+            return Err(AcmeError::Acme(
+                "saved ACME directory does not match the configured directory".into(),
+            ));
+        }
+        let creds: AccountCredentials = serde_json::from_slice(&data)
+            .map_err(|e| AcmeError::Acme(format!("account.json parse: {e}")))?;
+        return Ok((Account::from_credentials_and_http(creds, http).await?, None));
     }
-    // Prove the directory can store the key before the CA registers one.
+    // Before the CA registers a key, the directory that will hold it and the
+    // state root above are synced, on every try: that they exist does not
+    // show an earlier sync succeeded. Then prove the directory takes a file.
+    if let Some(state_root) = account_dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::File::open(state_root)?.sync_all()?;
+    }
+    fs::File::open(account_dir)?.sync_all()?;
     let probe = account_dir.join(format!(".account-probe-{}", std::process::id()));
     {
         let mut options = fs::OpenOptions::new();

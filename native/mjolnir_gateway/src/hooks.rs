@@ -1,5 +1,6 @@
 //! Test seams. They exist only in a build with `issuance-test-hooks`, which
-//! `cargo test` turns on and a release build cannot have.
+//! `cargo test` turns on and a release build cannot have: `build.rs` refuses
+//! the release profile, and this file a build without debug assertions.
 
 #[cfg(all(feature = "issuance-test-hooks", not(debug_assertions)))]
 compile_error!(

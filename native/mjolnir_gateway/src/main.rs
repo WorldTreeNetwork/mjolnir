@@ -619,7 +619,8 @@ fn http01_dir() -> std::path::PathBuf {
 fn try_serve_http01(header_bytes: &[u8]) -> Option<Vec<u8>> {
     let token = extract_acme_http01_token(header_bytes)?;
     let path = http01_dir().join(&token);
-    let (status, body) = match std::fs::read(&path) {
+    // A key authorization is under a hundred bytes.
+    let (status, body) = match mjolnir_gateway::files::read_regular(&path, 4096) {
         Ok(b) => ("200 OK", b),
         Err(_) => ("404 Not Found", Vec::new()),
     };
@@ -1682,20 +1683,35 @@ fn store_catalog_from(
     use mjolnir_gateway::catalog::{material_from_pem, rebuild, StaticLoad};
     let empty = mjolnir_gateway::catalog::Catalog::default();
     let previous = previous.unwrap_or(&empty);
-    let (stored, keep_stored, combined) = if loaded.acme.enabled {
-        match mjolnir_gateway::store::load_bundles(acme_dir) {
-            Ok(stored) => (stored, false, read_combined(acme_dir, previous)),
+    // `unread` are the stored names whose live certificate stays: the store
+    // or the one file was there and could not be read. A file that is gone is
+    // not among them, and with ACME off nothing stored is served at all.
+    let (stored, unread, combined) = if loaded.acme.enabled {
+        let (stored, unread) = match mjolnir_gateway::store::load_bundles(acme_dir) {
+            Ok((stored, unread)) => {
+                for name in unread
+                    .iter()
+                    .filter(|name| previous.stored.contains_key(*name))
+                {
+                    warn!(
+                        name = %name,
+                        "stored certificate was not read; keeping the one already served"
+                    );
+                }
+                (stored, unread)
+            }
             Err(err) => {
                 warn!(
                     error = %err,
                     path = %acme_dir.display(),
                     "stored certificates were not read; keeping the certificates already served"
                 );
-                (Vec::new(), true, read_combined(acme_dir, previous))
+                (Vec::new(), previous.stored.keys().cloned().collect())
             }
-        }
+        };
+        (stored, unread, read_combined(acme_dir, previous))
     } else {
-        (Vec::new(), false, None)
+        (Vec::new(), Vec::new(), None)
     };
     let static_owned = match (&loaded.tls_cert_path, &loaded.tls_key_path) {
         (Some(cert), Some(key)) => {
@@ -1727,8 +1743,10 @@ fn store_catalog_from(
         loaded.tls_expiry_fail(),
         loaded.acme.enabled,
     );
-    if keep_stored {
-        next.stored = previous.stored.clone();
+    for name in unread {
+        if let Some(live) = previous.stored.get(&name) {
+            next.stored.insert(name, live.clone());
+        }
     }
     next
 }
@@ -2222,9 +2240,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // A marker left by an earlier process says nothing about this one.
     let state_root = state_root();
-    if let Err(e) = mjolnir_gateway::publish::clear_applied(&state_root) {
-        error!("could not clear applied-config: {e}; continuing");
-    }
+    let uncleared = mjolnir_gateway::publish::clear_applied(&state_root).err();
     gate("startup:cleared");
 
     // ── Load config ───────────────────────────────────────────────────────────
@@ -2236,6 +2252,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(1);
         }
     };
+
+    // The earlier marker is still there. It may stay only when it names the
+    // configuration this process is about to serve. Any other would vouch for
+    // a table that is not live, so nothing is bound and nothing is served.
+    if let Some(err) = uncleared {
+        if !mjolnir_gateway::publish::applied_is(&state_root, &loaded.digest) {
+            error!(
+                "{} is left from an earlier process and could be neither removed nor \
+                 emptied ({err}). It does not name the configuration being started, so the \
+                 gateway is not starting. Remove the file or make {} writable.",
+                mjolnir_gateway::publish::applied_path(&state_root).display(),
+                state_root.display()
+            );
+            std::process::exit(1);
+        }
+        warn!("applied-config from an earlier process could not be cleared ({err}); it names the configuration being started and stays");
+    }
 
     info!(
         event = "gateway.startup",

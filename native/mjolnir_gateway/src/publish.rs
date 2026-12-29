@@ -15,7 +15,9 @@ pub fn applied_path(state_dir: &Path) -> PathBuf {
 }
 
 /// Remove the marker. One that cannot be removed is emptied instead, so a
-/// digest left by an earlier process confirms nothing.
+/// digest left by an earlier process confirms nothing. An error means the
+/// earlier contents are still there. Replacing the file is not tried: a
+/// rename onto it needs what the unlink was refused.
 pub fn clear_applied(state_dir: &Path) -> io::Result<()> {
     let path = applied_path(state_dir);
     match fs::remove_file(&path) {
@@ -36,6 +38,11 @@ pub fn clear_applied(state_dir: &Path) -> io::Result<()> {
             }
         }
     }
+}
+
+/// Whether the marker holds exactly `digest`.
+pub fn applied_is(state_dir: &Path, digest: &str) -> bool {
+    digest_line(digest).is_ok_and(|line| marker_is(state_dir, &line))
 }
 
 /// `digest` is 64 lowercase hex characters. The file is that and a newline.

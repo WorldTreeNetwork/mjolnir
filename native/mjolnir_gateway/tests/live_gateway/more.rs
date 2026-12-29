@@ -12,7 +12,7 @@ fn node_id() -> String {
     z32::encode(iroh::SecretKey::from_bytes(&[7u8; 32]).public().as_bytes())
 }
 
-fn now_unix() -> u64 {
+pub(super) fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -24,7 +24,7 @@ fn attempt_path(env: &Env, name: &str) -> PathBuf {
 }
 
 /// `(next_permitted_unix, backoff_secs)` of the attempt record for `name`.
-fn attempt(env: &Env, name: &str) -> Option<(u64, u64)> {
+pub(super) fn attempt(env: &Env, name: &str) -> Option<(u64, u64)> {
     let bytes = std::fs::read(attempt_path(env, name)).ok()?;
     let doc: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     Some((
@@ -59,12 +59,12 @@ fn cert_entry(env: &Env, host: &str, cert_pem: &str, key_pem: &str) -> String {
     )
 }
 
-fn reloads(gw: &Gw) -> usize {
+pub(super) fn reloads(gw: &Gw) -> usize {
     gw.log().matches("route table swapped").count()
 }
 
 /// Send SIGHUP and wait until that reload has been applied.
-fn reload(gw: &Gw) {
+pub(super) fn reload(gw: &Gw) {
     let before = reloads(gw);
     gw.hup();
     assert!(
@@ -323,7 +323,7 @@ fn t07_unusable_exact_certificate_falls_back_to_the_stored_wildcard() {
 /// The CA refuses the registration with `status` and `retry_after`. Six
 /// reloads later it has still been asked once. `change` then alters the
 /// directory, email or token, and the next reload registers at once.
-fn account_failure_is_tried_once(
+pub(super) fn account_failure_is_tried_once(
     status: u16,
     retry_after: Option<&str>,
     hold_secs: u64,
@@ -1445,18 +1445,22 @@ fn t13_a_static_certificate_with_only_an_ip_name_is_still_the_default() {
 }
 
 /// Records an earlier process left in Cloudflare and in the journals.
-fn seed_journal(env: &Env, name: &str, count: usize) {
-    let ids: Vec<serde_json::Value> = (0..count)
+/// Returns their ids.
+pub(super) fn seed_journal(env: &Env, name: &str, count: usize) -> Vec<String> {
+    let mut ids = Vec::new();
+    let journal: Vec<serde_json::Value> = (0..count)
         .map(|_| {
             let (zone, id) = env
                 .world
                 .seed_record("example.com", &format!("_acme-challenge.{name}"));
+            ids.push(id.clone());
             serde_json::json!({"zone": zone, "id": id})
         })
         .collect();
     let dir = name_dir(&env.state(), name);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("txt.json"), serde_json::json!(ids).to_string()).unwrap();
+    std::fs::write(dir.join("txt.json"), serde_json::json!(journal).to_string()).unwrap();
+    ids
 }
 
 #[test]

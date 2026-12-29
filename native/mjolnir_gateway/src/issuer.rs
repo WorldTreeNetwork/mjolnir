@@ -148,6 +148,9 @@ struct Memory {
     account: Option<(AccountKey, CaSession)>,
     /// No name is ordered for this account request before this time.
     hold: Option<(AccountKey, Instant)>,
+    /// The last name whose TXT journal a pass replayed. The next pass starts
+    /// after it.
+    replayed: Option<String>,
     states: HashMap<String, &'static str>,
 }
 
@@ -251,7 +254,14 @@ async fn one_pass(
         }
     };
     let replay_until = Instant::now() + CLEANUP_RESERVE.min(snapshot.attempt_budget / 5);
-    replay_txt(&client, &snapshot.directory, &journals, replay_until).await;
+    replay_txt(
+        &client,
+        &snapshot.directory,
+        &journals,
+        &mut memory.replayed,
+        replay_until,
+    )
+    .await;
 
     let now = SystemTime::now();
     let mut due = Vec::new();
@@ -262,12 +272,10 @@ async fn one_pass(
             continue;
         }
         // The next state of this name is logged again, whatever the last was.
+        // Its attempt record stays: a certificate that looks fresh in this
+        // pass does not show that the last order ended well. Only `keep`
+        // removes a record, and a leftover one runs out by itself.
         memory.states.remove(name);
-        if let Err(err) = store::clear_attempt(&snapshot.directory, name) {
-            // Left by an issue that stored its certificate and then could not
-            // remove the record.
-            tracing::error!(name = %name, error = %err, "attempt file was not removed");
-        }
     }
     if due.is_empty() {
         note(memory, "-", "idle", "no certificate is due");
@@ -389,7 +397,7 @@ async fn attempt_name(
                 hold_secs = hold.as_secs(),
                 "account setup failed; no name is ordered until the wait is over"
             );
-            memory.hold = Some((key.clone(), Instant::now() + hold));
+            memory.hold = Some((key.clone(), wait_end(Instant::now(), hold)));
             return Ok("waiting for the account");
         }
     }
@@ -403,7 +411,7 @@ async fn attempt_name(
     // The record is on disk before the order exists, so a crash cannot order
     // again at once.
     let backoff = next_backoff(previous.as_ref(), None);
-    let record = attempt_record(backoff)?;
+    let record = attempt_record(SystemTime::now(), backoff);
     store::write_attempt(directory, name, &record).map_err(|e| e.to_string())?;
     let order = match tokio::time::timeout_at(work_deadline, session.begin(name)).await {
         Ok(Ok(order)) => order,
@@ -487,14 +495,23 @@ fn keep(
     Ok("certificate stored")
 }
 
-fn attempt_record(backoff: Duration) -> Result<AttemptRecord, String> {
-    let next = SystemTime::now()
-        .checked_add(backoff)
-        .ok_or_else(|| "attempt time overflowed".to_owned())?;
-    Ok(AttemptRecord {
+/// When a wait that starts at `now` ends. A wait too long to add to the clock
+/// ends after [`BACKOFF_MAX`], the longest ordinary wait, instead of not
+/// being kept at all.
+fn wait_end(now: Instant, wait: Duration) -> Instant {
+    now.checked_add(wait).unwrap_or(now + BACKOFF_MAX)
+}
+
+/// The record of a wait that starts at `now`, with the same fallback.
+fn attempt_record(now: SystemTime, backoff: Duration) -> AttemptRecord {
+    let (next, backoff) = match now.checked_add(backoff) {
+        Some(next) => (next, backoff),
+        None => (now + BACKOFF_MAX, BACKOFF_MAX),
+    };
+    AttemptRecord {
         next_permitted_unix: store::unix_secs(next),
         backoff_secs: backoff.as_secs(),
-    })
+    }
 }
 
 /// Lengthen the recorded wait to a `Retry-After` that asks for more.
@@ -506,14 +523,15 @@ fn extend_attempt(
 ) {
     let Some(hint) = retry_after else { return };
     // Round a fraction of a second up.
-    let hint = Duration::from_secs(hint.as_secs() + u64::from(hint.subsec_nanos() > 0));
+    let hint = Duration::from_secs(
+        hint.as_secs()
+            .saturating_add(u64::from(hint.subsec_nanos() > 0)),
+    );
     if hint.as_secs() <= record.backoff_secs {
         return;
     }
-    let written = attempt_record(hint).and_then(|longer| {
-        store::write_attempt(directory, name, &longer).map_err(|e| e.to_string())
-    });
-    if let Err(err) = written {
+    let longer = attempt_record(SystemTime::now(), hint);
+    if let Err(err) = store::write_attempt(directory, name, &longer) {
         tracing::error!(name, error = %err, "retry time was not stored");
     }
 }
@@ -578,14 +596,22 @@ async fn delete_one(
 
 /// Delete TXT records an earlier attempt left behind. One cap and one
 /// deadline cover the whole pass, however many names have a journal.
+///
+/// `names` is sorted. A pass starts after the name the last one ended on, so
+/// records that cannot be deleted do not keep the journals behind them waiting.
 async fn replay_txt(
     client: &CloudflareClient,
     directory: &Path,
     names: &[String],
+    replayed: &mut Option<String>,
     deadline: Instant,
 ) {
+    let first = match replayed.as_ref() {
+        Some(last) => names.partition_point(|name| name <= last),
+        None => 0,
+    };
     let mut left = REPLAY_CAP;
-    for name in names {
+    for name in names[first..].iter().chain(&names[..first]) {
         let Ok(ids) = store::read_txt_ids(directory, name) else {
             continue;
         };
@@ -594,6 +620,7 @@ async fn replay_txt(
                 return;
             }
             left -= 1;
+            *replayed = Some(name.clone());
             delete_one(client, directory, name, &txt, deadline).await;
         }
     }
@@ -664,6 +691,21 @@ mod tests {
             BACKOFF_MIN
         );
         assert_eq!(next_backoff(Some(&record(3600)), Some(2 * DAY)), 2 * DAY);
+    }
+
+    #[test]
+    fn a_wait_too_long_for_the_clock_becomes_a_day() {
+        let forever = Duration::from_secs(u64::MAX);
+        let now = Instant::now();
+        assert_eq!(wait_end(now, forever), now + BACKOFF_MAX);
+        assert_eq!(wait_end(now, 2 * DAY), now + 2 * DAY);
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let record = attempt_record(start, forever);
+        assert_eq!(record.backoff_secs, BACKOFF_MAX.as_secs());
+        assert_eq!(record.next_permitted_unix, 1_000_000 + 86_400);
+        let record = attempt_record(start, 2 * DAY);
+        assert_eq!(record.backoff_secs, 2 * 86_400);
+        assert_eq!(record.next_permitted_unix, 1_000_000 + 2 * 86_400);
     }
 
     #[test]
