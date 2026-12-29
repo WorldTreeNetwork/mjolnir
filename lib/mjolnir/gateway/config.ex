@@ -265,6 +265,12 @@ defmodule Mjolnir.Gateway.Config do
 
   def serves_unambiguous?(_, _, _, _), do: false
 
+  @doc "Some route for `fqdn` is not `ip`:`port`."
+  @spec contested?(map(), String.t(), String.t(), integer()) :: boolean()
+  def contested?(body, fqdn, ip, port) do
+    route_declarations(body, fqdn) != [] and not serves_unambiguous?(body, fqdn, ip, port)
+  end
+
   @doc "Source of a route for `fqdn` that is not `ip`:`port`, when the body names one."
   @spec conflicting_source(map(), String.t(), String.t(), integer()) :: String.t() | nil
   def conflicting_source(body, fqdn, ip, port)
@@ -300,7 +306,9 @@ defmodule Mjolnir.Gateway.Config do
   defp normal_fqdn(_), do: nil
 
   defp parse_tcp(backend) do
+    # `:inet` drops an IPv6 scope, which would make two interfaces compare equal.
     with {:ok, {host, port}} <- split_host_port(backend),
+         false <- String.contains?(host, "%"),
          {:ok, tuple} <- :inet.parse_address(String.to_charlist(host)) do
       {:ok, {format_addr(tuple), port}}
     else

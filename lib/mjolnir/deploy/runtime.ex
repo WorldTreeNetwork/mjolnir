@@ -560,7 +560,8 @@ defmodule Mjolnir.Deploy.Runtime do
     case publish_route(ops) do
       {:confirmed, body, omitted} ->
         if domain in omitted do
-          keep_previous(ops, app_name, report, new_vm_id)
+          source = conflict(ops, app_name, domain, new_vm_id, port, body)
+          keep_previous(ops, app_name, report, new_vm_id, source)
         else
           maybe_stop(ops, app_name, report, domain, new_vm_id, port, body)
         end
@@ -576,51 +577,53 @@ defmodule Mjolnir.Deploy.Runtime do
 
   defp maybe_stop(ops, app_name, report, domain, new_vm_id, port, body) do
     prev = previous_id(report)
+    new_ip = live_ip(ops, new_vm_id)
 
     cond do
+      not is_binary(new_ip) ->
+        keep_previous(ops, app_name, report, new_vm_id)
+
+      not Mjolnir.Gateway.Config.serves_unambiguous?(body, domain, new_ip, port) ->
+        source = conflict(ops, app_name, domain, new_vm_id, port, body)
+        keep_previous(ops, app_name, report, new_vm_id, source)
+
+      # Nothing was displaced. On a redeploy of the same VM the new row itself
+      # names the VM, so this comes before `named`.
+      not is_binary(prev) or same_vm?(prev, new_vm_id) ->
+        :confirmed
+
       report.named ->
         keep_previous(ops, app_name, report, new_vm_id)
 
       true ->
-        new_ip = live_ip(ops, new_vm_id)
-        ip = if is_binary(new_ip), do: new_ip, else: ""
+        Mjolnir.Deploy.VmLock.transact(prev, fn ->
+          # The count is read last: reading the state can block, and an app
+          # may be given this VM in the meantime.
+          decide = fn state ->
+            prev_ip = state_ip(state)
 
-        cond do
-          not Mjolnir.Gateway.Config.serves_unambiguous?(body, domain, ip, port) ->
-            source = Mjolnir.Gateway.Config.conflicting_source(body, domain, ip, port)
+            is_binary(prev_ip) and
+              serves_new_only?(body, domain, new_ip, prev_ip, port) and
+              generation_holds?(ops, prev, report)
+          end
 
-            if is_binary(source) do
-              Logger.warning(
-                "Deploy.Runtime: #{app_name} #{domain} is also declared in #{source}"
-              )
-            end
+          case stop_bound(ops, prev, decide) do
+            :ok -> :confirmed
+            _ -> keep_previous(ops, app_name, report, new_vm_id)
+          end
+        end)
+    end
+  end
 
-            keep_previous(ops, app_name, report, new_vm_id, source)
-
-          not is_binary(prev) or same_vm?(prev, new_vm_id) ->
-            :confirmed
-
-          not is_binary(new_ip) ->
-            keep_previous(ops, app_name, report, new_vm_id)
-
-          true ->
-            Mjolnir.Deploy.VmLock.transact(prev, fn ->
-              # The count is read last: reading the state can block, and an app
-              # may be given this VM in the meantime.
-              decide = fn state ->
-                prev_ip = state_ip(state)
-
-                is_binary(prev_ip) and
-                  serves_new_only?(body, domain, new_ip, prev_ip, port) and
-                  generation_holds?(ops, prev, report)
-              end
-
-              case stop_bound(ops, prev, decide) do
-                :ok -> :confirmed
-                _ -> keep_previous(ops, app_name, report, new_vm_id)
-              end
-            end)
-        end
+  # The file that also declares the name, when the confirmed body shows one.
+  defp conflict(ops, app_name, domain, new_vm_id, port, body) do
+    with ip when is_binary(ip) <- live_ip(ops, new_vm_id),
+         source when is_binary(source) <-
+           Mjolnir.Gateway.Config.conflicting_source(body, domain, ip, port) do
+      Logger.warning("Deploy.Runtime: #{app_name} #{domain} is also declared in #{source}")
+      source
+    else
+      _ -> nil
     end
   end
 

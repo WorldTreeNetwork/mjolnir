@@ -55,9 +55,7 @@ defmodule Mjolnir.Gateway.Publisher do
          toml <- Routes.render_toml(routes, id),
          :ok <- write_candidate(path, id, toml),
          candidate = candidate_path(path, id),
-         {:ok, routes, replaced} <- settle(path, id, routes, opts),
-         omitted = omitted_names(entries, routes),
-         :ok <- intended(routes, replaced),
+         {:ok, routes, contested} <- settle(path, id, routes, opts, []),
          :ok <- time_left(opts),
          :ok <- File.rename(candidate, path),
          :ok <- reload(opts) do
@@ -70,7 +68,14 @@ defmodule Mjolnir.Gateway.Publisher do
 
             {:ok, routes, :pending}
           else
-            confirmed(routes, fresh, omitted)
+            late =
+              for route <- routes, route_contested?(fresh, route), do: Routes.route_fqdn(route)
+
+            confirmed(
+              routes,
+              fresh,
+              Enum.uniq(omitted_names(entries, routes) ++ contested ++ late)
+            )
           end
 
         {:error, :unconfirmed} ->
@@ -106,47 +111,38 @@ defmodule Mjolnir.Gateway.Publisher do
     Routes.build_routes(entries, extra, running, apexes, ip, reserved: reserved)
   end
 
-  # A conflict seen on the candidate check is left out of this publication.
-  # One more check covers a declaration that appears in that window. The
-  # other routes still activate.
-  defp settle(path, id, routes, opts) do
-    candidate = candidate_path(path, id)
+  # Checks the candidate until it holds no contested route. A route whose name
+  # another file also declares is written out and the file is checked again, so
+  # the file that goes live is always one that passed. Each pass drops at least
+  # one route. The dropped names are returned so the caller retries them.
+  #
+  # A route the check does not list at all is not a conflict. That refuses the
+  # publication: a check that lost our routes must not empty the file.
+  defp settle(path, id, routes, opts, contested) do
+    replace = {Path.basename(path), candidate_path(path, id)}
 
-    with {:ok, checked} <- gateway(opts, %{replace: {Path.basename(path), candidate}}) do
-      separate(path, id, routes, checked, opts, 0)
+    with :ok <- time_left(opts),
+         {:ok, checked} <- gateway(opts, %{replace: replace}) do
+      case Enum.split_with(routes, &route_contested?(checked, &1)) do
+        {[], routes} ->
+          with :ok <- intended(routes, checked), do: {:ok, routes, contested}
+
+        {dropped, keep} ->
+          Enum.each(dropped, &warn_contested(checked, &1))
+
+          with :ok <- rewrite(path, id, keep) do
+            settle(path, id, keep, opts, contested ++ Enum.map(dropped, &Routes.route_fqdn/1))
+          end
+      end
     end
   end
 
-  defp separate(path, id, routes, checked, opts, pass) do
-    {keep, dropped} = Enum.split_with(routes, &route_clear?(checked, &1))
-
-    Enum.each(dropped, fn route ->
-      fqdn = Routes.route_fqdn(route)
-
-      source =
-        case Config.parse_backend(route.backend) do
-          {:ok, {ip, port}} -> Config.conflicting_source(checked, fqdn, ip, port)
-          _ -> nil
-        end
-
-      where = if is_binary(source), do: " in #{source}", else: ""
-      Logger.warning("Gateway.Routes: leaving out #{fqdn}; another declaration#{where}")
-    end)
-
-    cond do
-      dropped == [] ->
-        {:ok, routes, checked}
-
-      pass >= 1 ->
-        with :ok <- rewrite(path, id, keep), do: {:ok, keep, checked}
-
-      true ->
-        with :ok <- rewrite(path, id, keep),
-             {:ok, again} <-
-               gateway(opts, %{replace: {Path.basename(path), candidate_path(path, id)}}) do
-          separate(path, id, keep, again, opts, pass + 1)
-        end
-    end
+  defp warn_contested(checked, route) do
+    fqdn = Routes.route_fqdn(route)
+    {:ok, {ip, port}} = Config.parse_backend(route.backend)
+    source = Config.conflicting_source(checked, fqdn, ip, port)
+    where = if is_binary(source), do: " in #{source}", else: ""
+    Logger.warning("Gateway.Routes: leaving out #{fqdn}; another declaration#{where}")
   end
 
   defp rewrite(path, id, routes) do
@@ -160,6 +156,13 @@ defmodule Mjolnir.Gateway.Publisher do
 
       _ ->
         false
+    end
+  end
+
+  defp route_contested?(checked, route) do
+    case Config.parse_backend(route.backend) do
+      {:ok, {ip, port}} -> Config.contested?(checked, Routes.route_fqdn(route), ip, port)
+      _ -> false
     end
   end
 

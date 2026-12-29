@@ -1923,6 +1923,212 @@ defmodule Mjolnir.Gateway.CutoverTest do
              )
   end
 
+  # Renders against a check whose hosts are the routes in the file it is asked
+  # about plus whatever `extra.(n)` declares elsewhere at the n-th call.
+  defp file_check(path, extra) do
+    {:ok, calls} = Agent.start_link(fn -> {0, []} end)
+
+    check = fn call ->
+      text =
+        case call[:replace] do
+          {_, candidate} -> File.read!(candidate)
+          nil -> if File.exists?(path), do: File.read!(path), else: ""
+        end
+
+      n = Agent.get_and_update(calls, fn {n, seen} -> {n, {n + 1, [{call, text} | seen]}} end)
+
+      own =
+        for [_, apex, sub, backend] <-
+              Regex.scan(
+                ~r/apex\s*= "([^"]+)"\nsubdomain\s*= "([^"]+)"\nbackend\s*= "([^"]+)"/,
+                text
+              ),
+            do: %{
+              "fqdn" => sub <> "." <> apex,
+              "backend" => backend,
+              "source" => "gateway.d/apps.toml"
+            }
+
+      {:ok, hosts_body(extra.(n) ++ own)}
+    end
+
+    {check, fn -> calls |> Agent.get(&elem(&1, 1)) |> Enum.reverse() end}
+  end
+
+  defp elsewhere(fqdn),
+    do: %{"fqdn" => fqdn, "backend" => "10.9.9.9:3000", "source" => "gateway.d/00-early.toml"}
+
+  defp row(app, vm),
+    do: %{app_name: app, service_vm_id: vm, custom_domain: app <> ".example.com", port: 3000}
+
+  defp file_opts(path, check, entries, more \\ []) do
+    Keyword.merge(
+      [
+        path: path,
+        check: check,
+        registry_entries: entries,
+        running_vm_ids: ["vm-b", "vm-c", "vm-d"],
+        extra_domains: [],
+        ip_resolver: fn
+          "vm-b" -> "10.0.0.2"
+          "vm-c" -> "10.0.0.3"
+          "vm-d" -> "10.0.0.4"
+        end,
+        reload: fn -> :ok end,
+        read_applied: fn -> {:ok, digest()} end,
+        confirm_poll: 5,
+        budget: 2_000
+      ],
+      more
+    )
+  end
+
+  test "every file that goes live passed a check with no conflict in it", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+
+    # Call 0 is the base read. A new conflict appears at each of the next two.
+    {check, calls} =
+      file_check(path, fn
+        1 -> [elsewhere("app.example.com")]
+        n when n > 1 -> [elsewhere("app.example.com"), elsewhere("other.example.com")]
+        _ -> []
+      end)
+
+    entries = [row("app", "vm-b"), row("other", "vm-c"), row("stable", "vm-d")]
+
+    assert {:ok, [_], {:confirmed, _, omitted}} =
+             Publisher.render(file_opts(path, check, entries))
+
+    assert Enum.sort(omitted) == ["app.example.com", "other.example.com"]
+
+    checked = for {%{replace: _}, text} <- calls.(), do: text
+    assert length(checked) == 3
+    assert File.read!(path) == List.last(checked)
+    assert File.read!(path) =~ "stable"
+  end
+
+  test "a check that lists none of our routes leaves the file alone", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    File.write!(path, "before\n")
+
+    assert {:error, :route_not_in_check} =
+             Publisher.render(
+               file_opts(path, fn _ -> {:ok, hosts_body([])} end, [row("app", "vm-b")],
+                 reload: fn -> flunk("reloaded") end
+               )
+             )
+
+    assert File.read!(path) == "before\n"
+  end
+
+  test "a passing conflict is retried without another event", %{dir: dir} do
+    # At 1 the conflict is in the candidate check; at 2 it appears after it.
+    for conflict_at <- [1, 2], kind <- [:registry, :extra] do
+      # Another file name would make the publisher reserve its own routes.
+      path = Path.join([dir, "#{conflict_at}-#{kind}", "apps.toml"])
+      File.mkdir_p!(Path.dirname(path))
+
+      {check, _calls} =
+        file_check(path, fn n ->
+          if n == conflict_at, do: [elsewhere("app.example.com")], else: []
+        end)
+
+      {:ok, reloads} = Agent.start_link(fn -> 0 end)
+
+      {entries, extra} =
+        case kind do
+          :registry -> {[row("app", "vm-b")], []}
+          :extra -> {[], [%{fqdn: "app.example.com", vm_id: "vm-b", port: 3000}]}
+        end
+
+      server = :"conflict_retry_#{conflict_at}_#{kind}"
+
+      start_supervised!(%{
+        id: server,
+        start:
+          {RouteReconciler, :start_link,
+           [
+             [
+               name: server,
+               debounce_ms: 5,
+               retry_ms: 30,
+               settle_delays_ms: [],
+               render_opts:
+                 file_opts(path, check, entries,
+                   extra_domains: extra,
+                   reload: fn -> Agent.update(reloads, &(&1 + 1)) end
+                 )
+             ]
+           ]}
+      })
+
+      assert_eventually(fn -> Agent.get(reloads, & &1) == 2 end)
+      assert File.read!(path) =~ "subdomain = \"app\""
+
+      # Recovered, so it stops retrying.
+      Process.sleep(120)
+      assert Agent.get(reloads, & &1) == 2
+      stop_supervised!(server)
+    end
+  end
+
+  test "a first deploy and a redeploy of the same VM confirm on their own route", %{
+    registry: name
+  } do
+    first = ops(name, publish: confirm_body("10.0.0.2", 3000))
+
+    assert {:ok, result} =
+             Runtime.start("app", "snap", @plan,
+               ops: first,
+               routes_enabled: true,
+               custom_domain: @domain,
+               ticket_timeout: 1_000,
+               gateway_domain: "vm.example"
+             )
+
+    refute Map.has_key?(result, :route)
+
+    again = ops(name, publish: confirm_body("10.0.0.2", 3000))
+    assert {:ok, result} = start_linux(again)
+    refute Map.has_key?(result, :route)
+    assert stops(first) ++ stops(again) == []
+  end
+
+  test "an unknown address for the new VM is not reported as a conflict", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+
+    ops =
+      ops(name,
+        publish: fn ->
+          {:ok, :confirmed,
+           hosts_body([Map.put(exact("10.0.0.2", 3000), "source", "gateway.d/apps.toml")])}
+        end,
+        vm_state: fn _ -> {:error, :not_found} end
+      )
+
+    assert {:ok, %{route: "pending", route_detail: detail}} = start_linux(ops)
+    assert detail =~ "vm-a"
+    refute detail =~ "conflicting"
+    assert stops(ops) == []
+  end
+
+  test "an omitted name still reports the file that declares it", %{registry: name} do
+    seed(name, "app", "vm-a", @domain)
+
+    ops =
+      ops(name,
+        publish: fn -> {:ok, :confirmed, hosts_body([elsewhere(@domain)]), [@domain]} end
+      )
+
+    assert {:ok, %{route: "pending", route_detail: detail}} = start_linux(ops)
+    assert detail =~ "gateway.d/00-early.toml"
+    assert stops(ops) == []
+  end
+
+  test "a scoped IPv6 backend is not an address we compare" do
+    assert Mjolnir.Gateway.Config.parse_backend("[fe80::1%2]:3000") == :error
+  end
+
   defp start_linux(ops) do
     Runtime.start("app", "snap", @plan,
       ops: ops,
