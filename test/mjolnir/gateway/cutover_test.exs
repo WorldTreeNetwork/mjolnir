@@ -1228,6 +1228,51 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert retried =~ "subdomain = \"other\""
   end
 
+  test "a conflicting route that cannot be rewritten out refuses the publication", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    File.write!(path, "before\n")
+    on_exit(fn -> File.chmod(dir, 0o755) end)
+    {:ok, checks} = Agent.start_link(fn -> 0 end)
+
+    hosts = [
+      %{"fqdn" => "app.example.com", "kind" => "route", "backend" => "10.9.9.9:3000"},
+      %{"fqdn" => "app.example.com", "kind" => "route", "backend" => "10.0.0.2:3000"}
+    ]
+
+    check = fn call ->
+      if call[:replace] do
+        n = Agent.get_and_update(checks, &{&1, &1 + 1})
+        # The rewrite after the first candidate check cannot write here.
+        File.chmod!(dir, if(n == 0, do: 0o555, else: 0o755))
+        {:ok, hosts_body(hosts)}
+      else
+        {:ok, hosts_body([])}
+      end
+    end
+
+    assert {:error, _} =
+             Publisher.render(
+               path: path,
+               check: check,
+               registry_entries: [
+                 %{
+                   app_name: "app",
+                   service_vm_id: "vm-b",
+                   custom_domain: "app.example.com",
+                   port: 3000
+                 }
+               ],
+               running_vm_ids: ["vm-b"],
+               ip_resolver: fn _ -> "10.0.0.2" end,
+               reload: fn -> flunk("reloaded after a failed rewrite") end,
+               read_applied: fn -> {:ok, digest()} end,
+               budget: 2_000
+             )
+
+    assert Agent.get(checks, & &1) == 1
+    assert File.read!(path) == "before\n"
+  end
+
   test "the microkernel URL is the domain the write stored", %{registry: name} do
     seed(name, "app", "vm-a", "old.example.com")
 

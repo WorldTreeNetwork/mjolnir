@@ -138,15 +138,13 @@ defmodule Mjolnir.Gateway.Publisher do
         {:ok, routes, checked}
 
       pass >= 1 ->
-        rewrite(path, id, keep)
-        {:ok, keep, checked}
+        with :ok <- rewrite(path, id, keep), do: {:ok, keep, checked}
 
       true ->
-        rewrite(path, id, keep)
-
-        case gateway(opts, %{replace: {Path.basename(path), candidate_path(path, id)}}) do
-          {:ok, again} -> separate(path, id, keep, again, opts, pass + 1)
-          {:error, _} = err -> err
+        with :ok <- rewrite(path, id, keep),
+             {:ok, again} <-
+               gateway(opts, %{replace: {Path.basename(path), candidate_path(path, id)}}) do
+          separate(path, id, keep, again, opts, pass + 1)
         end
     end
   end
