@@ -6,3 +6,10 @@ Decisions by the orchestrator of campaign `mjolnir-08hs` (2026-12-29), on the fo
 2. (orchestrator) **Eleven names, not six, is right.** ADR 0024 D1 orders an exact base name even under a wildcard, and this change does not reopen it. With the pin removed, production orders five more certificates, all in a zone the Cloudflare token can write. Removing the pin is a named rollout step with its own undo, not a side effect.
 3. (orchestrator) **The `certificates` operation is added to the serving socket by this change**, as an ADDED requirement on capability `gateway-serving-query`. Change `add-gateway-serving-query` keeps its one operation and states that later changes may add read-only operations; it never gains one that changes anything. This change is built and folded after that one.
 4. (orchestrator) **ADR number:** `docs/decisions/0026`.
+
+## After review round 1 (2026-12-29)
+
+5. (orchestrator) **Limits, renewal during rollout, rollback** (DECISION 7 on the root bead): the first-issue limit is ten orders in any sixty minutes, counted in memory and promised within one process lifetime; the old nightly renewal runs until the handoff; new certificate installs are frozen for a bounded window instead of a per-host rollback manifest.
+6. (orchestrator) **`MJOLNIR_CERT_INSTALLS` unset means `open`.** A default of `frozen` would make every new host refuse installs until someone finds the setting. The rollout sets `frozen` explicitly before the handoff, and the handoff does not proceed until the running controller reports that it is frozen.
+7. (orchestrator) **The new controller is activated at the handoff itself.** One code path per release; a rollback of certificate behaviour restores the saved controller release and the handoff base file together.
+8. (orchestrator) **A failed name is retried when its recorded wait ends** (one hour doubling to a day), for DNS-01 names too, in place of the twelve-hour tick.
