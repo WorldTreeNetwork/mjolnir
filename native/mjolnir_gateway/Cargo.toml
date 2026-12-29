@@ -8,7 +8,9 @@ description = "Mjolnir edge gateway for HTTP, HTTPS and QUIC"
 repository = "https://github.com/Identikey/mjolnir"
 
 [features]
-# Loopback issuance timings for tests. Production builds leave this off.
+# Test seams: loopback CA and Cloudflare addresses, short timings, a disabled
+# relay and a barrier in the publisher. `cargo test` turns this on through the
+# dev-dependency on this crate below. A release build with it does not compile.
 issuance-test-hooks = []
 
 [dependencies]
@@ -44,10 +46,18 @@ tower-http = { version = "0.6", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
-rcgen = { version = "0.13", features = ["x509-parser"] }
+rcgen = "0.13"
 
 [dev-dependencies]
+# Builds the library and the binary with the test seams whenever tests are built.
+mjolnir-gateway = { path = ".", features = ["issuance-test-hooks"] }
+# The stand-in CA signs the CSR the gateway submits.
+rcgen = { version = "0.13", features = ["x509-parser"] }
+# QUIC client for the handshake against the gateway's QUIC listener.
+noq = { version = "1.0", default-features = false, features = ["rustls", "runtime-tokio"] }
 rand = "0.9"
+# Validity dates of the certificates the tests make.
+time = "0.3"
 tempfile = "3"
 tracing-test = "0.2"
 mockito = "1"

@@ -38,11 +38,7 @@ use mjolnir_gateway::parked;
 use mjolnir_gateway::route::{HostClass, RouteTable};
 use mjolnir_gateway::sites::{self as sites_mod, LookupResult};
 use mjolnir_gateway::sites_serve;
-use mjolnir_gateway::tls::{
-    build_certified_key, load_server_config_with_sni, SniCertResolver, TlsError,
-};
 use mjolnir_protocol::TCP_FWD_ALPN;
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,161 +47,52 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tracing::{debug, error, info, warn};
 
-// ── TlsState (unchanged) ─────────────────────────────────────────────────────
+// ── TlsState ─────────────────────────────────────────────────────────────────
 
-/// Hot-reloadable TLS server configuration. The `ServerConfig` (built once with
-/// an [`SniCertResolver`] as its cert resolver) is stored in an `ArcSwap` so the
-/// acceptor always sees a live handle; cert selection — primary (ACME/static)
-/// plus per-host bring-your-own certs — is owned by the persistent `sni`
-/// resolver, which supports atomic hot-swap without pausing in-flight
-/// connections.
-#[allow(dead_code)]
+/// The TLS server configuration. TLS and QUIC share one catalog resolver, and
+/// the catalog may be empty.
 struct TlsState {
     config: ArcSwap<rustls::ServerConfig>,
-    sni: Option<Arc<SniCertResolver>>,
-    cert_path: PathBuf,
-    key_path: PathBuf,
-    not_after: std::sync::RwLock<SystemTime>,
 }
 
 impl TlsState {
-    /// Static-cert path: read PEM files, build the SNI-backed ServerConfig.
-    #[allow(dead_code)]
+    fn acceptor(&self) -> tokio_rustls::TlsAcceptor {
+        tokio_rustls::TlsAcceptor::from(self.config.load_full())
+    }
+
+    /// A static certificate read from files, for tests of the TLS path.
+    #[cfg(test)]
     fn load(
         cert_path: PathBuf,
         key_path: PathBuf,
         session_cache: usize,
         fail_within: Duration,
-    ) -> Result<Arc<Self>, TlsError> {
-        let chain_pem = std::fs::read(&cert_path)?;
-        let key_pem = std::fs::read(&key_path)?;
-        let (_key, not_after) = build_certified_key(&chain_pem, &key_pem)?;
-        let (server_config, sni) = load_server_config_with_sni(
-            &chain_pem,
-            &key_pem,
-            HashMap::new(),
-            session_cache,
+    ) -> Result<Arc<Self>, mjolnir_gateway::tls::TlsError> {
+        let chain = std::fs::read(cert_path)?;
+        let key = std::fs::read(key_path)?;
+        let catalog = mjolnir_gateway::catalog::Catalog {
+            static_cert: Some(
+                mjolnir_gateway::catalog::material_from_pem(&chain, Some(&key))
+                    .ok_or(mjolnir_gateway::tls::TlsError::NoValidCerts)?,
+            ),
             fail_within,
-        )?;
-        Ok(Arc::new(Self {
-            config: ArcSwap::from(server_config),
-            sni: Some(sni),
-            cert_path,
-            key_path,
-            not_after: std::sync::RwLock::new(not_after),
-        }))
-    }
-
-    /// ACME / in-memory path: build the SNI-backed ServerConfig from PEM bytes.
-    #[allow(dead_code)]
-    fn from_pem_bytes(
-        chain_pem: &[u8],
-        key_pem: &[u8],
-        session_cache: usize,
-        fail_within: Duration,
-        not_after: SystemTime,
-    ) -> Result<Arc<Self>, TlsError> {
-        let (server_config, sni) = load_server_config_with_sni(
-            chain_pem,
-            key_pem,
-            HashMap::new(),
+            ..Default::default()
+        };
+        Ok(Self::from_catalog(
+            Arc::new(ArcSwap::from_pointee(catalog)),
             session_cache,
-            fail_within,
-        )?;
-        Ok(Arc::new(Self {
-            config: ArcSwap::from(server_config),
-            sni: Some(sni),
-            cert_path: PathBuf::new(),
-            key_path: PathBuf::new(),
-            not_after: std::sync::RwLock::new(not_after),
-        }))
+        ))
     }
 
-    /// Re-read the static cert from disk and swap the PRIMARY cert in the
-    /// persistent SNI resolver. Extra (BYO) certs are untouched.
-    #[allow(dead_code)]
-    fn reload(&self) -> Result<(), TlsError> {
-        let chain_pem = match std::fs::read(&self.cert_path) {
-            Ok(b) => b,
-            Err(e) => {
-                let e = TlsError::Io(e);
-                warn!(event = "cert.reload_failed", error = %e, "TLS reload failed — keeping previous certificate");
-                return Err(e);
-            }
-        };
-        let key_pem = match std::fs::read(&self.key_path) {
-            Ok(b) => b,
-            Err(e) => {
-                let e = TlsError::Io(e);
-                warn!(event = "cert.reload_failed", error = %e, "TLS reload failed — keeping previous certificate");
-                return Err(e);
-            }
-        };
-        match build_certified_key(&chain_pem, &key_pem) {
-            Ok((key, new_not_after)) => {
-                if let Some(sni) = &self.sni {
-                    sni.swap_primary(key, new_not_after);
-                }
-                if let Ok(mut guard) = self.not_after.write() {
-                    *guard = new_not_after;
-                }
-                info!(event = "cert.reloaded", "TLS certificate hot-reloaded");
-                Ok(())
-            }
-            Err(e) => {
-                warn!(event = "cert.reload_failed", error = %e, "TLS reload failed — keeping previous certificate");
-                Err(e)
-            }
-        }
-    }
-
-    /// Swap the PRIMARY cert from in-memory PEM (ACME renewal). The persistent
-    /// SNI resolver instance is kept, so extra certs survive the renewal.
-    #[allow(dead_code)]
-    fn swap_from_pem(
-        &self,
-        chain_pem: &[u8],
-        key_pem: &[u8],
-        new_not_after: SystemTime,
-    ) -> Result<(), TlsError> {
-        let (key, _not_after) = build_certified_key(chain_pem, key_pem)?;
-        if let Some(sni) = &self.sni {
-            sni.swap_primary(key, new_not_after);
-        }
-        if let Ok(mut guard) = self.not_after.write() {
-            *guard = new_not_after;
-        }
-        Ok(())
-    }
-
-    #[allow(dead_code)]
-    fn current_not_after(&self) -> SystemTime {
-        self.not_after
-            .read()
-            .map(|g| *g)
-            .unwrap_or(SystemTime::UNIX_EPOCH)
-    }
-
-    fn acceptor(&self) -> tokio_rustls::TlsAcceptor {
-        tokio_rustls::TlsAcceptor::from(self.config.load_full())
-    }
-
-    /// TLS and QUIC share one catalog resolver. The catalog may be empty.
     fn from_catalog(
         catalog: Arc<arc_swap::ArcSwap<mjolnir_gateway::catalog::Catalog>>,
         session_cache: usize,
-    ) -> Result<Arc<Self>, TlsError> {
-        let resolver = Arc::new(mjolnir_gateway::catalog::CatalogResolver::new(Arc::clone(
-            &catalog,
-        )));
+    ) -> Arc<Self> {
+        let resolver = Arc::new(mjolnir_gateway::catalog::CatalogResolver::new(catalog));
         let server = mjolnir_gateway::catalog::server_config(resolver, session_cache);
-        Ok(Arc::new(Self {
+        Arc::new(Self {
             config: ArcSwap::from(server),
-            sni: None,
-            cert_path: PathBuf::new(),
-            key_path: PathBuf::new(),
-            not_after: std::sync::RwLock::new(SystemTime::UNIX_EPOCH),
-        }))
+        })
     }
 }
 
@@ -1718,7 +1605,8 @@ fn issuance_snapshot(
     acme_dir: &Path,
 ) -> mjolnir_gateway::issuer::Snapshot {
     let acme = &loaded.acme;
-    mjolnir_gateway::issuer::Snapshot {
+    #[allow(unused_mut)]
+    let mut snapshot = mjolnir_gateway::issuer::Snapshot {
         enabled: acme.enabled,
         directory: acme_dir.to_path_buf(),
         email: acme.email.clone(),
@@ -1726,44 +1614,57 @@ fn issuance_snapshot(
         token_file: acme.cloudflare_api_token_file.clone(),
         wanted: loaded.names.clone(),
         renew_before: loaded.acme_renew_before(),
-        cloudflare_base: test_hook_string(
-            "MJOLNIR_TEST_CLOUDFLARE_API",
-            "https://api.cloudflare.com/client/v4",
-        ),
-        attempt_budget: Duration::from_secs(test_hook_u64(
-            "MJOLNIR_TEST_ATTEMPT_BUDGET_SECS",
-            5 * 60,
-        )),
-        propagation: Duration::from_secs(test_hook_u64("MJOLNIR_TEST_PROPAGATION_SECS", 60)),
-        http_timeout: Duration::from_millis(test_hook_u64("MJOLNIR_TEST_HTTP_TIMEOUT_MS", 30_000)),
-        poll_every: Duration::from_millis(test_hook_u64("MJOLNIR_TEST_ORDER_POLL_MS", 2_000)),
-        pass_interval: Duration::from_secs(test_hook_u64(
-            "MJOLNIR_TEST_PASS_INTERVAL_SECS",
-            12 * 60 * 60,
-        )),
+        cloudflare_base: mjolnir_gateway::cloudflare::BASE_URL.to_owned(),
+        attempt_budget: mjolnir_gateway::issuer::ATTEMPT_BUDGET,
+        propagation: mjolnir_gateway::issuer::PROPAGATION,
+        http_timeout: Duration::from_secs(30),
+        poll_every: Duration::from_secs(2),
+        pass_interval: mjolnir_gateway::issuer::TICK,
+        account_retry: mjolnir_gateway::issuer::ACCOUNT_RETRY,
+    };
+    #[cfg(feature = "issuance-test-hooks")]
+    test_snapshot(&mut snapshot);
+    snapshot
+}
+
+/// Loopback addresses and short timings for the tests.
+#[cfg(feature = "issuance-test-hooks")]
+fn test_snapshot(snapshot: &mut mjolnir_gateway::issuer::Snapshot) {
+    use mjolnir_gateway::hooks::var;
+    let millis = |key: &str| {
+        var(key)
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(Duration::from_millis)
+    };
+    if let Some(base) = var("MJOLNIR_TEST_CLOUDFLARE_API") {
+        snapshot.cloudflare_base = base;
+    }
+    if let Some(value) = millis("MJOLNIR_TEST_ATTEMPT_BUDGET_MS") {
+        snapshot.attempt_budget = value;
+    }
+    if let Some(value) = millis("MJOLNIR_TEST_PROPAGATION_MS") {
+        snapshot.propagation = value;
+    }
+    if let Some(value) = millis("MJOLNIR_TEST_HTTP_TIMEOUT_MS") {
+        snapshot.http_timeout = value;
+    }
+    if let Some(value) = millis("MJOLNIR_TEST_ORDER_POLL_MS") {
+        snapshot.poll_every = value;
+    }
+    if let Some(value) = millis("MJOLNIR_TEST_PASS_INTERVAL_MS") {
+        snapshot.pass_interval = value;
+    }
+    if let Some(value) = millis("MJOLNIR_TEST_ACCOUNT_RETRY_MS") {
+        snapshot.account_retry = value;
     }
 }
 
-fn test_hook_string(key: &str, default: &str) -> String {
+/// Hold the publisher at a named step in a test build. A no-op otherwise.
+fn gate(step: &'static str) {
     #[cfg(feature = "issuance-test-hooks")]
-    if let Ok(value) = std::env::var(key) {
-        if !value.is_empty() {
-            return value;
-        }
-    }
-    let _ = key;
-    default.to_owned()
-}
-
-fn test_hook_u64(key: &str, default: u64) -> u64 {
-    #[cfg(feature = "issuance-test-hooks")]
-    if let Ok(value) = std::env::var(key) {
-        if let Ok(parsed) = value.parse::<u64>() {
-            return parsed;
-        }
-    }
-    let _ = key;
-    default
+    tokio::task::block_in_place(|| mjolnir_gateway::hooks::gate(step));
+    #[cfg(not(feature = "issuance-test-hooks"))]
+    let _ = step;
 }
 
 fn assemble_catalog(
@@ -1853,7 +1754,7 @@ struct PublishState {
     state_dir: PathBuf,
     routes: Arc<ArcSwap<mjolnir_gateway::route::RouteTable>>,
     catalog: Arc<ArcSwap<mjolnir_gateway::catalog::Catalog>>,
-    issuer: Arc<mjolnir_gateway::issuer::Handle>,
+    issuer: mjolnir_gateway::issuer::Handle,
     renewal: Arc<std::sync::Mutex<(RenewalGaps, Duration)>>,
     initial_listen: Option<SocketAddr>,
     initial_listen_tls: Option<SocketAddr>,
@@ -1861,88 +1762,79 @@ struct PublishState {
     ep: Arc<Endpoint>,
     pool: Arc<ConnectionPool>,
     iroh_cfg: Arc<IrohConfig>,
+    /// Digest of the configuration whose table is live.
     digest: String,
+    /// `applied-config` holds `digest`. False after a write that failed.
+    marker_written: bool,
 }
 
+/// How often a marker that could not be written is tried again.
+const MARKER_RETRY: Duration = Duration::from_secs(2);
+
+/// The one writer of the route table, the certificate catalog and the marker.
+/// It takes one reload or one issued certificate at a time, so neither can
+/// undo the other, and a signal that arrives during a reload starts the next.
 async fn run_publisher(
     mut stored: tokio::sync::mpsc::UnboundedReceiver<mjolnir_gateway::issuer::StoredCert>,
     reload: Arc<tokio::sync::Notify>,
     mut live: PublishState,
 ) {
-    loop {
-        let root = live.state_root.clone();
-        let digest = live.digest.clone();
-        let installed = tokio::task::spawn_blocking(move || {
-            mjolnir_gateway::publish::install_applied(&root, &digest)
-        })
-        .await;
-        match installed {
-            Ok(Ok(())) => break,
-            Ok(Err(err)) => {
-                error!(error = %err, "applied-config was not installed");
-                let root = live.state_root.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    mjolnir_gateway::publish::clear_applied(&root)
-                })
-                .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            }
-            Err(err) => {
-                error!(error = %err, "applied-config install task failed");
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            }
-        }
-    }
+    install_marker(&mut live).await;
+    let mut issuing = true;
     loop {
         tokio::select! {
             biased;
-            incoming = stored.recv() => {
-                let Some(cert) = incoming else { break };
-                publish_stored(&live, cert).await;
-            }
-            _ = reload.notified() => {
-                if let Some(digest) = reload_from_disk(&mut live).await {
-                    live.digest = digest;
+            incoming = stored.recv(), if issuing => match incoming {
+                Some(cert) => publish_stored(&live, cert),
+                None => {
+                    error!("the issuer is gone; certificates are no longer renewed");
+                    issuing = false;
                 }
+            },
+            _ = reload.notified() => {
+                reload_from_disk(&mut live).await;
+                gate("reload:done");
+            }
+            _ = tokio::time::sleep(MARKER_RETRY), if !live.marker_written => {
+                install_marker(&mut live).await;
             }
         }
     }
 }
 
-async fn publish_stored(live: &PublishState, cert: mjolnir_gateway::issuer::StoredCert) {
-    let name = cert.name.clone();
-    let current = live.catalog.load_full();
-    let next =
-        mjolnir_gateway::catalog::insert_material(current.as_ref(), &cert.name, cert.material);
-    let routes = live.routes.load_full();
-    let route_slot = Arc::clone(&live.routes);
-    let catalog = Arc::clone(&live.catalog);
+/// Write the marker for the table that is live.
+async fn install_marker(live: &mut PublishState) {
     let root = live.state_root.clone();
     let digest = live.digest.clone();
-    let published = tokio::task::spawn_blocking(move || {
-        mjolnir_gateway::publish::publish_pair(
-            &route_slot,
-            &catalog,
-            &root,
-            routes,
-            Arc::new(next),
-            &digest,
-        )
+    let installed = tokio::task::spawn_blocking(move || {
+        mjolnir_gateway::publish::install_applied(&root, &digest)
     })
-    .await;
-    match published {
-        Ok(Ok(())) => {
-            if let Ok(mut guard) = live.renewal.lock() {
-                guard.0 = reminders_from_catalog(&live.catalog.load_full());
-            }
-            info!(name = %name, "stored certificate is now served");
+    .await
+    .unwrap_or_else(|err| Err(std::io::Error::other(err)));
+    if let Err(err) = &installed {
+        if live.marker_written {
+            error!(error = %err, "applied-config was not written; retrying");
         }
-        Ok(Err(err)) => error!(name = %name, error = %err, "stored certificate was not published"),
-        Err(err) => error!(name = %name, error = %err, "stored certificate publish task failed"),
     }
+    live.marker_written = installed.is_ok();
 }
 
-async fn reload_from_disk(live: &mut PublishState) -> Option<String> {
+/// Serve a certificate the issuer stored. It changes no route, so the marker
+/// is not involved and nothing here can fail or wait on a disk.
+fn publish_stored(live: &PublishState, cert: mjolnir_gateway::issuer::StoredCert) {
+    gate("cert:start");
+    let next =
+        mjolnir_gateway::catalog::insert_material(&live.catalog.load(), &cert.name, cert.material);
+    live.catalog.store(Arc::new(next));
+    if let Ok(mut guard) = live.renewal.lock() {
+        guard.0 = reminders_from_catalog(&live.catalog.load());
+    }
+    info!(name = %cert.name, "stored certificate is now served");
+    gate("cert:served");
+}
+
+async fn reload_from_disk(live: &mut PublishState) {
+    gate("reload:start");
     let source = live.source;
     let config_path = live.config_path.clone();
     let state_dir = live.state_dir.clone();
@@ -1965,7 +1857,7 @@ async fn reload_from_disk(live: &mut PublishState) -> Option<String> {
     })
     .await;
     let Ok(Some((new_loaded, next_catalog))) = built else {
-        return None;
+        return;
     };
     if new_loaded.listen != live.initial_listen
         || new_loaded.listen_tls != live.initial_listen_tls
@@ -1973,37 +1865,43 @@ async fn reload_from_disk(live: &mut PublishState) -> Option<String> {
     {
         warn!("SIGHUP: listener settings changed — ignored (listener change requires restart)");
     }
+    gate("reload:built");
     let new_table = RouteTable::from_config(&new_loaded);
     let route_count = new_table.route_count();
     let apex_count = new_table.apex_count();
     let digest = new_loaded.digest.clone();
-    let digest_for_marker = digest.clone();
-    let route_slot = Arc::clone(&live.routes);
-    let catalog = Arc::clone(&live.catalog);
-    let root = live.state_root.clone();
-    let table = Arc::new(new_table);
-    let next = Arc::new(next_catalog);
-    let published = tokio::task::spawn_blocking(move || {
-        mjolnir_gateway::publish::publish_pair(
-            &route_slot,
-            &catalog,
-            &root,
-            table,
-            next,
-            &digest_for_marker,
-        )
-    })
-    .await;
-    if let Err(err) = published.unwrap_or_else(|err| Err(std::io::Error::other(err.to_string()))) {
-        error!(error = %err, "reload was not published");
-        return None;
+    let published = {
+        let routes = Arc::clone(&live.routes);
+        let catalog = Arc::clone(&live.catalog);
+        let root = live.state_root.clone();
+        let digest = digest.clone();
+        tokio::task::spawn_blocking(move || {
+            mjolnir_gateway::publish::publish(&root, &digest, || {
+                routes.store(Arc::new(new_table));
+                catalog.store(Arc::new(next_catalog));
+            })
+        })
+        .await
+        .unwrap_or_else(|err| Err(std::io::Error::other(err)))
+    };
+    match published {
+        Ok(mjolnir_gateway::publish::Published::Confirmed) => live.marker_written = true,
+        Ok(mjolnir_gateway::publish::Published::Unconfirmed(err)) => {
+            error!(error = %err, "applied-config was not written; the new table is live, retrying");
+            live.marker_written = false;
+        }
+        Err(err) => {
+            error!(error = %err, "reload was not published; the previous table stays live");
+            return;
+        }
     }
+    live.digest = digest;
     info!(
         event = "config.reloaded",
         apex_count, route_count, "route table swapped"
     );
     if let Ok(mut guard) = live.renewal.lock() {
-        guard.0 = reminders_from_catalog(&live.catalog.load_full());
+        guard.0 = reminders_from_catalog(&live.catalog.load());
         guard.1 = new_loaded.acme_renew_before();
         warn_renewal_gaps(&guard.0, guard.1);
     }
@@ -2015,7 +1913,6 @@ async fn reload_from_disk(live: &mut PublishState) -> Option<String> {
     );
     live.issuer
         .publish(issuance_snapshot(&new_loaded, &live.state_dir));
-    Some(digest)
 }
 
 enum CombinedRead {
@@ -2156,16 +2053,18 @@ fn resolve_prefix(path: &Path) -> PathBuf {
     }
 }
 
+/// The daemon's state directory. systemd sets `STATE_DIRECTORY`.
+fn state_root() -> PathBuf {
+    std::env::var_os("STATE_DIRECTORY")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/var/lib/mjolnir-gateway"))
+}
+
 /// Refuse the daemon store and anything inside it, including through a symlink.
 /// An ordinary directory that already holds certificate files is allowed.
-fn refuse_daemon_store(out: &Path) -> Result<(), String> {
-    let Ok(state) = std::env::var("STATE_DIRECTORY") else {
-        return Ok(());
-    };
-    if state.is_empty() {
-        return Ok(());
-    }
-    let daemon = resolve_prefix(&PathBuf::from(state).join("acme"));
+fn refuse_daemon_store(out: &Path, state_root: &Path) -> Result<(), String> {
+    let daemon = resolve_prefix(&state_root.join("acme"));
     let target = resolve_prefix(out);
     if target == daemon || target.starts_with(&daemon) {
         return Err(
@@ -2198,9 +2097,7 @@ async fn run_cert_issue(
     if domains.is_empty() {
         return Err("at least one --domain is required".into());
     }
-    if let Err(reason) = refuse_daemon_store(&out) {
-        return Err(reason.into());
-    }
+    refuse_daemon_store(&out, &state_root())?;
     if !manual {
         reject_http01_wildcards(&domains)?;
     }
@@ -2210,6 +2107,9 @@ async fn run_cert_issue(
     } else {
         "https://acme-v02.api.letsencrypt.org/directory".to_owned()
     };
+    #[cfg(feature = "issuance-test-hooks")]
+    let directory_url =
+        mjolnir_gateway::hooks::var("MJOLNIR_TEST_ACME_DIRECTORY").unwrap_or(directory_url);
 
     let cfg = mjolnir_gateway::acme::AcmeConfig {
         directory_url,
@@ -2263,6 +2163,23 @@ async fn run_cert_issue(
     Ok(())
 }
 
+/// The Iroh endpoint, and a guard that must live as long as it does.
+async fn bind_endpoint(
+) -> Result<(Endpoint, Box<dyn std::any::Any + Send>), Box<dyn std::error::Error>> {
+    // A test runs with no relay and no address lookup, so it stays on loopback.
+    #[cfg(feature = "issuance-test-hooks")]
+    if mjolnir_gateway::hooks::var("MJOLNIR_TEST_RELAY").as_deref() == Some("off") {
+        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::endpoint::RelayMode::Disabled)
+            .bind()
+            .await?;
+        return Ok((endpoint, Box::new(())));
+    }
+    let (endpoint, monitor) =
+        mjolnir_protocol::relay::bind(Endpoint::builder(iroh::endpoint::presets::N0)).await?;
+    Ok((endpoint, Box::new(monitor)))
+}
+
 // ── Main ─────────────────────────────────────────────────────────────────────
 
 #[tokio::main]
@@ -2298,15 +2215,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return run_cert_issue(manual, domains, email, out, staging, http01_dir, owner).await;
     }
 
+    #[cfg(feature = "issuance-test-hooks")]
+    mjolnir_gateway::hooks::exit_with_stdin();
+
     // SIGHUP is registered before the first load so a signal during startup
     // stays queued and is applied once the accept loop is running.
     #[cfg(unix)]
     let mut sighup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
         .expect("failed to register SIGHUP handler");
 
-    let state_root = std::path::PathBuf::from(
-        std::env::var("STATE_DIRECTORY").unwrap_or_else(|_| "/var/lib/mjolnir-gateway".to_owned()),
-    );
+    // A marker left by an earlier process says nothing about this one.
+    let state_root = state_root();
     if let Err(e) = mjolnir_gateway::publish::clear_applied(&state_root) {
         error!("could not clear applied-config: {e}; continuing");
     }
@@ -2357,7 +2276,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── Bind listeners ────────────────────────────────────────────────────────
     let plain_listener: Option<TcpListener> = if let Some(addr) = loaded.listen {
         let l = TcpListener::bind(addr).await?;
-        info!("Plaintext listener on {}", addr);
+        info!("Plaintext listener on {}", l.local_addr()?);
         Some(l)
     } else {
         info!("Plaintext listener disabled");
@@ -2375,7 +2294,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(TlsState::from_catalog(
             Arc::clone(&catalog),
             loaded.tls_session_cache,
-        )?)
+        ))
     };
 
     let renew_before = loaded.acme_renew_before();
@@ -2408,7 +2327,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         server.metrics_addr = listener.metrics;
         let server = iroh_relay::server::Server::spawn(server).await?;
-        info!(addr = %listener.listen, protocol = ?listener.protocol, "QUIC listener ready");
+        let addr = server.quic_addr().unwrap_or(listener.listen);
+        info!(%addr, protocol = ?listener.protocol, "QUIC listener ready");
         Some(server)
     } else {
         None
@@ -2416,7 +2336,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let tls_listener: Option<TcpListener> = if let Some(addr) = loaded.listen_tls {
         let l = TcpListener::bind(addr).await?;
-        info!("TLS listener on {}", addr);
+        info!("TLS listener on {}", l.local_addr()?);
         Some(l)
     } else {
         None
@@ -2424,23 +2344,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ── Iroh endpoint + pool ──────────────────────────────────────────────────
     info!("Starting Iroh endpoint...");
-    let (endpoint, _relay_monitor) = if std::env::var("MJOLNIR_GATEWAY_RELAY").ok().as_deref()
-        == Some("off")
-    {
-        let endpoint = Endpoint::builder(iroh::endpoint::presets::N0)
-            .relay_mode(iroh::endpoint::RelayMode::Disabled)
-            .bind()
-            .await?;
-        let parked = endpoint.clone();
-        let monitor = tokio::spawn(async move {
-            parked.closed().await;
-        });
-        (endpoint, futures_util::future::Either::Left(monitor))
-    } else {
-        let (endpoint, monitor) =
-            mjolnir_protocol::relay::bind(Endpoint::builder(iroh::endpoint::presets::N0)).await?;
-        (endpoint, futures_util::future::Either::Right(monitor))
-    };
+    let (endpoint, _relay_monitor) = bind_endpoint().await?;
     // The preferred relay is served by this gateway. Accept HTTPS before rendezvous.
     info!("Iroh endpoint bound");
 
@@ -2486,9 +2390,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Issuance starts only after the listeners are bound and the routes are
     // published. The thread keeps running when ACME is off so a reload can
     // enable it. It never writes the catalog.
-    let (issuer, stored_rx, _issuer_thread) =
+    let (issuer, stored_rx) =
         mjolnir_gateway::issuer::start(issuance_snapshot(&loaded, &state_dir));
-    let issuer = Arc::new(issuer);
     let reload = Arc::new(tokio::sync::Notify::new());
     tokio::spawn(run_publisher(
         stored_rx,
@@ -2500,7 +2403,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             state_dir: state_dir.clone(),
             routes: Arc::clone(&route_table),
             catalog: Arc::clone(&catalog),
-            issuer: Arc::clone(&issuer),
+            issuer,
             renewal: Arc::clone(&renewal),
             initial_listen,
             initial_listen_tls,
@@ -2509,6 +2412,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             pool: Arc::clone(&ctx.pool),
             iroh_cfg: Arc::clone(&ctx.iroh_cfg),
             digest: loaded.digest.clone(),
+            marker_written: true,
         },
     ));
 
@@ -2635,7 +2539,6 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let state = dir.path().join("state");
         std::fs::create_dir_all(state.join("acme")).unwrap();
-        std::env::set_var("STATE_DIRECTORY", &state);
         let out = dir.path().join("issued");
         std::fs::create_dir(&out).unwrap();
         for name in [
@@ -2647,17 +2550,27 @@ mod tests {
         ] {
             std::fs::write(out.join(name), b"previous").unwrap();
         }
-        assert!(refuse_daemon_store(&out).is_ok());
+        assert!(refuse_daemon_store(&out, &state).is_ok());
         let relay = dir.path().join("relay-acme").join("media-relay.example");
         std::fs::create_dir_all(&relay).unwrap();
         std::fs::write(relay.join("fullchain.pem"), b"previous").unwrap();
         std::fs::write(relay.join("privkey.pem"), b"previous").unwrap();
-        assert!(refuse_daemon_store(&relay).is_ok());
-        assert!(refuse_daemon_store(&state.join("acme")).is_err());
+        assert!(refuse_daemon_store(&relay, &state).is_ok());
+        assert!(refuse_daemon_store(&state.join("acme"), &state).is_err());
+        assert!(refuse_daemon_store(&state.join("acme").join("names"), &state).is_err());
         let link = dir.path().join("via-link");
         std::os::unix::fs::symlink(state.join("acme"), &link).unwrap();
-        assert!(refuse_daemon_store(&link).is_err());
-        std::env::remove_var("STATE_DIRECTORY");
+        assert!(refuse_daemon_store(&link, &state).is_err());
+    }
+
+    #[test]
+    fn the_default_daemon_store_is_refused_without_a_state_directory_variable() {
+        // Nothing is created here: the path is only compared.
+        let root = std::path::Path::new("/var/lib/mjolnir-gateway");
+        assert!(refuse_daemon_store(&root.join("acme"), root).is_err());
+        assert!(
+            refuse_daemon_store(&root.join("acme").join("names").join("a.example"), root).is_err()
+        );
     }
 
     #[test]
@@ -2820,25 +2733,6 @@ cloudflare_api_base = "http://127.0.0.1:1"
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
-
-    fn generate_self_signed_pem(cn: &str) -> (Vec<u8>, Vec<u8>) {
-        use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair};
-
-        let mut params = CertificateParams::default();
-        let mut dn = DistinguishedName::new();
-        dn.push(DnType::CommonName, cn);
-        params.distinguished_name = dn;
-        params.not_before = rcgen::date_time_ymd(2024, 1, 1);
-        params.not_after = rcgen::date_time_ymd(2099, 1, 1);
-
-        let kp = KeyPair::generate().expect("keygen");
-        let cert = params.self_signed(&kp).expect("self-sign");
-        (cert.pem().into_bytes(), kp.serialize_pem().into_bytes())
-    }
-
-    fn install_provider() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    }
 
     /// Build a minimal LoadedConfig suitable for RouteTable construction.
     fn loaded_with(apexes: Vec<Apex>, routes: Vec<Route>) -> LoadedConfig {
@@ -3053,67 +2947,6 @@ cloudflare_api_base = "http://127.0.0.1:1"
         let response_str = String::from_utf8(received).expect("valid utf-8");
         assert!(response_str.starts_with("HTTP/1.1 504 Gateway Timeout"));
         assert!(response_str.contains("VM did not respond in time"));
-    }
-
-    // ── TlsState tests (unchanged) ───────────────────────────────────────────
-
-    #[test]
-    fn tls_state_reload_keeps_previous_cert_on_failure() {
-        install_provider();
-
-        let (cert_pem, key_pem) = generate_self_signed_pem("reload-test");
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        let cert_path = dir.path().join("cert.pem");
-        let key_path = dir.path().join("key.pem");
-        std::fs::write(&cert_path, &cert_pem).unwrap();
-        std::fs::write(&key_path, &key_pem).unwrap();
-
-        let tls_state = TlsState::load(
-            cert_path.clone(),
-            key_path.clone(),
-            128,
-            Duration::from_secs(86400),
-        )
-        .expect("initial TlsState::load must succeed");
-
-        let config_before = Arc::as_ptr(&tls_state.config.load_full());
-
-        std::fs::write(&cert_path, b"this is not a valid PEM cert").unwrap();
-
-        let reload_result = tls_state.reload();
-        assert!(reload_result.is_err());
-
-        let config_after = Arc::as_ptr(&tls_state.config.load_full());
-        assert_eq!(config_before, config_after);
-
-        let _acceptor = tls_state.acceptor();
-    }
-
-    #[test]
-    fn should_renew_returns_true_when_expiring_soon() {
-        let now = SystemTime::now();
-        let expiring_soon = now + Duration::from_secs(3600);
-        let renew_before = Duration::from_secs(30 * 24 * 3600);
-        assert!(mjolnir_gateway::issuer::is_due(
-            None,
-            Some(expiring_soon),
-            renew_before,
-            now
-        ));
-    }
-
-    #[test]
-    fn should_renew_returns_false_when_fresh() {
-        let now = SystemTime::now();
-        let fresh = now + Duration::from_secs(365 * 24 * 3600);
-        let renew_before = Duration::from_secs(30 * 24 * 3600);
-        assert!(!mjolnir_gateway::issuer::is_due(
-            None,
-            Some(fresh),
-            renew_before,
-            now
-        ));
     }
 
     // ── New classification tests (multi-apex + route precedence) ─────────────

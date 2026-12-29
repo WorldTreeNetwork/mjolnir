@@ -1,6 +1,11 @@
 //! Issuance runs on its own thread and its own Tokio runtime. It never writes
-//! the serving catalog. A pass reads one immutable snapshot and cannot block
-//! an accept worker.
+//! the serving catalog: it stores a certificate and hands the parsed material
+//! to the publisher. A pass reads one immutable snapshot.
+//!
+//! A pass contacts the CA only when it has something to order. In order: the
+//! Cloudflare token, the TXT records an earlier attempt left behind, the names
+//! that are due, the shared account wait, and then for each name its recorded
+//! wait, its DNS zone, the account, the attempt record and the order.
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
@@ -9,30 +14,33 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::FutureExt;
 use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
 
-use crate::acme::{self, CaSession, DnsOrder};
+use crate::acme::{self, CaSession};
+use crate::catalog::{self, Material};
 use crate::cloudflare::{CloudflareClient, CloudflareError, RecordId, ZoneId};
-use crate::store::{self, AttemptRead, AttemptRecord, StoreOutcome, TxtId};
+use crate::store::{self, AttemptRead, AttemptRecord, TxtId};
 
 pub const ATTEMPT_BUDGET: Duration = Duration::from_secs(5 * 60);
 pub const PROPAGATION: Duration = Duration::from_secs(60);
 pub const BACKOFF_MIN: Duration = Duration::from_secs(60 * 60);
 pub const BACKOFF_MAX: Duration = Duration::from_secs(24 * 60 * 60);
 pub const TICK: Duration = Duration::from_secs(12 * 60 * 60);
+/// Wait after an account failure that did not reach the CA's registration.
+pub const ACCOUNT_RETRY: Duration = Duration::from_secs(5 * 60);
+/// Time kept back from an attempt for deleting its TXT record, and the time
+/// one pass may spend on records left by earlier attempts.
 const CLEANUP_RESERVE: Duration = Duration::from_secs(10);
+/// TXT records left by earlier attempts that one pass tries to delete.
+const REPLAY_CAP: usize = 4;
 const RESTART_DELAY: Duration = Duration::from_secs(2);
-
-#[derive(Debug)]
-pub struct OrderError {
-    pub message: String,
-    pub retry_after: Option<Duration>,
-}
 
 pub fn challenge_fqdn(name: &str) -> String {
     let base = name.strip_prefix("*.").unwrap_or(name);
     format!("_acme-challenge.{base}")
 }
 
+/// One hour, doubling to a day. A longer `Retry-After` wins.
 pub fn next_backoff(previous: Option<&AttemptRecord>, retry_after: Option<Duration>) -> Duration {
     let doubled = match previous {
         None => BACKOFF_MIN,
@@ -43,10 +51,20 @@ pub fn next_backoff(previous: Option<&AttemptRecord>, retry_after: Option<Durati
             .unwrap_or(BACKOFF_MAX),
     };
     let base = BACKOFF_MAX.min(doubled.max(BACKOFF_MIN));
-    match retry_after {
-        Some(extra) if extra > base => extra,
-        _ => base,
-    }
+    base.max(retry_after.unwrap_or_default())
+}
+
+/// How long every name waits after the account could not be opened. A request
+/// that may have reached the CA's registration waits an hour, or `Retry-After`
+/// if that is longer. Anything earlier, such as a CA that does not answer or
+/// an account file that does not parse, waits `before_ca`.
+pub fn account_hold(
+    reached_ca: bool,
+    retry_after: Option<Duration>,
+    before_ca: Duration,
+) -> Duration {
+    let floor = if reached_ca { BACKOFF_MIN } else { before_ca };
+    floor.max(retry_after.unwrap_or_default())
 }
 
 /// One configuration. A disabled snapshot orders nothing.
@@ -65,171 +83,123 @@ pub struct Snapshot {
     pub http_timeout: Duration,
     pub poll_every: Duration,
     pub pass_interval: Duration,
+    pub account_retry: Duration,
 }
 
-#[derive(Clone)]
+/// A certificate that is on disk and ready to serve.
 pub struct StoredCert {
     pub name: String,
-    pub material: crate::catalog::Material,
+    pub material: Material,
 }
-
-const REPLAY_CAP: usize = 4;
 
 pub struct Handle {
     snapshots: watch::Sender<Snapshot>,
-    shutdown: watch::Sender<bool>,
 }
 
 impl Handle {
     pub fn publish(&self, snapshot: Snapshot) {
         let _ = self.snapshots.send(snapshot);
     }
-
-    pub fn shutdown(&self) {
-        let _ = self.shutdown.send(true);
-    }
 }
 
-/// The thread exists even when ACME is disabled, so a later snapshot can enable it.
-pub fn start(
-    initial: Snapshot,
-) -> (
-    Handle,
-    mpsc::UnboundedReceiver<StoredCert>,
-    std::thread::JoinHandle<()>,
-) {
+/// Start the issuer. The thread exists even when ACME is off, so a later
+/// snapshot can turn it on. A thread the OS refuses is retried from a task, so
+/// the caller goes on serving.
+pub fn start(initial: Snapshot) -> (Handle, mpsc::UnboundedReceiver<StoredCert>) {
     let (snapshots_tx, snapshots_rx) = watch::channel(initial);
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (stored_tx, stored_rx) = mpsc::unbounded_channel();
-    let worker_snapshots = snapshots_rx;
-    let worker_shutdown = shutdown_rx;
-    let worker_stored = stored_tx;
-    let join = loop {
-        let snapshots_rx = worker_snapshots.clone();
-        let shutdown_rx = worker_shutdown.clone();
-        let stored_tx = worker_stored.clone();
-        match std::thread::Builder::new()
-            .name("mjolnir-issuer".into())
-            .spawn(move || supervise(snapshots_rx, shutdown_rx, stored_tx))
-        {
-            Ok(join) => {
-                drop(worker_snapshots);
-                drop(worker_shutdown);
-                drop(worker_stored);
-                break join;
-            }
-            Err(err) => {
-                tracing::error!(error = %err, "issuer thread did not start; retrying");
-                std::thread::sleep(RESTART_DELAY);
+    tokio::spawn(async move {
+        loop {
+            let snapshots = snapshots_rx.clone();
+            let stored = stored_tx.clone();
+            match std::thread::Builder::new()
+                .name("mjolnir-issuer".into())
+                .spawn(move || supervise(snapshots, stored))
+            {
+                Ok(_) => return,
+                Err(err) => {
+                    tracing::error!(error = %err, "issuer thread did not start; retrying");
+                    tokio::time::sleep(RESTART_DELAY).await;
+                }
             }
         }
-    };
+    });
     (
         Handle {
             snapshots: snapshots_tx,
-            shutdown: shutdown_tx,
         },
         stored_rx,
-        join,
     )
 }
 
-fn supervise(
-    snapshots: watch::Receiver<Snapshot>,
-    shutdown: watch::Receiver<bool>,
-    stored: mpsc::UnboundedSender<StoredCert>,
-) {
+/// The account request a pass would make. A different one may be tried at
+/// once; the same one waits out its hold.
+#[derive(Clone, PartialEq, Eq)]
+struct AccountKey {
+    directory_url: String,
+    email: String,
+    token: String,
+}
+
+/// What the issuer remembers between passes. It outlives a reload and a
+/// restart of the issuer's runtime.
+#[derive(Default)]
+struct Memory {
+    account: Option<(AccountKey, CaSession)>,
+    /// No name is ordered for this account request before this time.
+    hold: Option<(AccountKey, Instant)>,
+    states: HashMap<String, &'static str>,
+}
+
+fn supervise(mut snapshots: watch::Receiver<Snapshot>, stored: mpsc::UnboundedSender<StoredCert>) {
+    let mut memory = Memory::default();
     loop {
-        if *shutdown.borrow() {
-            break;
-        }
-        let snapshots = snapshots.clone();
-        let mut shutdown_watch = shutdown.clone();
-        let stored = stored.clone();
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
+            let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
-                .build()
-            {
-                Ok(runtime) => runtime,
-                Err(err) => {
-                    tracing::error!(error = %err, "issuer runtime did not start");
-                    return;
-                }
-            };
-            let local = tokio::task::LocalSet::new();
-            runtime.block_on(local.run_until(async move {
-                tokio::select! {
-                    _ = run(snapshots, stored) => {}
-                    _ = shutdown_watch.changed() => {}
-                }
-            }));
+                .build()?;
+            runtime.block_on(run(&mut snapshots, &stored, &mut memory));
+            Ok::<(), std::io::Error>(())
         }));
-        if *shutdown.borrow() {
-            break;
+        match result {
+            // The gateway dropped its handle: it is shutting down.
+            Ok(Ok(())) => return,
+            Ok(Err(err)) => tracing::error!(error = %err, "issuer runtime did not start; retrying"),
+            Err(_) => tracing::error!("issuer stopped; restarting"),
         }
-        if let Err(panic) = result {
-            tracing::error!(?panic, "issuer thread stopped; restarting");
-            std::thread::sleep(RESTART_DELAY);
-            continue;
-        }
-        break;
+        std::thread::sleep(RESTART_DELAY);
     }
 }
 
-async fn run(mut snapshots: watch::Receiver<Snapshot>, stored: mpsc::UnboundedSender<StoredCert>) {
-    let mut account: Option<CaSession> = None;
-    let mut account_key: Option<(String, String)> = None;
-    let mut states: HashMap<String, &'static str> = HashMap::new();
-    let mut hold_until: Option<tokio::time::Instant> = None;
+async fn run(
+    snapshots: &mut watch::Receiver<Snapshot>,
+    stored: &mpsc::UnboundedSender<StoredCert>,
+    memory: &mut Memory,
+) {
     loop {
-        if let Some(until) = hold_until {
-            if tokio::time::Instant::now() < until {
-                tokio::select! {
-                    changed = snapshots.changed() => {
-                        if changed.is_err() {
-                            break;
-                        }
-                        hold_until = None;
-                        continue;
-                    }
-                    _ = tokio::time::sleep_until(until) => {
-                        hold_until = None;
-                    }
-                }
-            }
-        }
-        let snapshot = snapshots.borrow().clone();
+        // Marks the snapshot seen. A reload during the pass wakes the wait
+        // below once, however many there were.
+        let snapshot = snapshots.borrow_and_update().clone();
+        let now = Instant::now();
+        memory.hold = memory.hold.take().filter(|(_, until)| *until > now);
         if snapshot.enabled {
-            match one_pass(
-                &snapshot,
-                &mut account,
-                &mut account_key,
-                &stored,
-                &mut states,
-            )
-            .await
-            {
-                Ok(Some(delay)) => {
-                    hold_until = Some(tokio::time::Instant::now() + delay);
-                    note(
-                        &mut states,
-                        "-",
-                        "waiting",
-                        "account setup failed; holding every name",
-                    );
-                }
-                Ok(None) => {}
-                Err(err) => tracing::error!(error = %err, "issuance pass failed"),
+            if let Err(err) = one_pass(&snapshot, memory, stored).await {
+                tracing::error!(error = %err, "issuance pass failed");
             }
         } else {
-            note(&mut states, "-", "disabled", "ACME is off; not ordering");
+            note(memory, "-", "disabled", "ACME is off; not ordering");
         }
-        let wait = snapshot.pass_interval;
+        // Wake for the end of the account wait, not only for the next tick.
+        let wait = match &memory.hold {
+            Some((_, until)) => snapshot
+                .pass_interval
+                .min(until.saturating_duration_since(Instant::now())),
+            None => snapshot.pass_interval,
+        };
         tokio::select! {
             changed = snapshots.changed() => {
                 if changed.is_err() {
-                    break;
+                    return;
                 }
             }
             _ = tokio::time::sleep(wait) => {}
@@ -237,222 +207,208 @@ async fn run(mut snapshots: watch::Receiver<Snapshot>, stored: mpsc::UnboundedSe
     }
 }
 
-fn note(states: &mut HashMap<String, &'static str>, name: &str, state: &'static str, detail: &str) {
-    if states.get(name).copied() == Some(state) {
+/// Log a name's state when it changes, not on every pass.
+fn note(memory: &mut Memory, name: &str, state: &'static str, detail: &str) {
+    if memory.states.insert(name.to_owned(), state) == Some(state) {
         return;
     }
-    states.insert(name.to_owned(), state);
     match state {
         "failed" | "unreadable" => tracing::error!(name, state, detail, "issuance"),
-        "skipped" | "waiting" | "disabled" => tracing::info!(name, state, detail, "issuance"),
         _ => tracing::info!(name, state, detail, "issuance"),
     }
 }
 
 async fn one_pass(
     snapshot: &Snapshot,
-    account: &mut Option<CaSession>,
-    account_key: &mut Option<(String, String)>,
+    memory: &mut Memory,
     stored: &mpsc::UnboundedSender<StoredCert>,
-    states: &mut HashMap<String, &'static str>,
-) -> Result<Option<Duration>, String> {
+) -> Result<(), String> {
     let token = match read_token(snapshot) {
         Ok(token) => token,
         Err(err) => {
-            note(states, "-", "skipped", &err);
-            return Ok(None);
+            note(memory, "-", "skipped", &err);
+            return Ok(());
         }
     };
     let client = CloudflareClient::with_options(
-        token,
+        token.clone(),
         snapshot.cloudflare_base.clone(),
         snapshot.http_timeout,
     )
     .map_err(|e| e.to_string())?;
-    if let Ok(names) = store::list_name_dirs(&snapshot.directory) {
-        for name in names {
-            retry_txt(
-                &client,
-                &snapshot.directory,
-                &name,
-                tokio::time::Instant::now() + snapshot.attempt_budget,
-            )
-            .await;
+    // A store that cannot be listed is not an empty store. Nothing is ordered
+    // against it.
+    let journals = match store::list_name_dirs(&snapshot.directory) {
+        Ok(names) => names,
+        Err(err) => {
+            note(
+                memory,
+                "-",
+                "unreadable",
+                &format!("certificate store: {err}"),
+            );
+            return Ok(());
         }
-    }
-    let key = (snapshot.directory_url.clone(), snapshot.email.clone());
-    if account_key.as_ref() != Some(&key) {
-        *account = None;
-        *account_key = Some(key);
-    }
-    if account.is_none() {
-        match tokio::time::timeout(
-            snapshot.attempt_budget,
-            acme::open_account(
-                &snapshot.directory_url,
-                &snapshot.email,
-                &snapshot.directory,
-                snapshot.http_timeout,
-            ),
-        )
-        .await
-        {
-            Ok(Ok(session)) => *account = Some(session),
-            Ok(Err(err)) => {
-                tracing::error!(error = %err.message, "account setup failed; no names will be ordered");
-                return Ok(err.retry_after);
-            }
-            Err(_) => {
-                tracing::error!(
-                    "account setup exceeded the attempt budget; no names will be ordered"
-                );
-                return Ok(None);
-            }
-        }
-    }
-    if let Some(session) = account.as_mut() {
-        if let Err(err) = session.flush_pending() {
-            tracing::error!(error = %err, "account file was not written; keeping the registered key");
-        }
-    }
+    };
+    let replay_until = Instant::now() + CLEANUP_RESERVE.min(snapshot.attempt_budget / 5);
+    replay_txt(&client, &snapshot.directory, &journals, replay_until).await;
+
+    let now = SystemTime::now();
     let mut due = Vec::new();
     for name in &snapshot.wanted {
-        let window = store::read_bundle(&snapshot.directory, name).and_then(|pem| {
-            let material = crate::catalog::material_from_pem(&pem, None)?;
-            if !crate::catalog::sole_san(&material, name) {
-                return None;
-            }
-            Some((material.not_before, material.not_after))
-        });
-        due.push((name.clone(), window));
-    }
-    due.sort_by_key(|(_, window)| window.map(|(_, exp)| exp).unwrap_or(SystemTime::UNIX_EPOCH));
-    for (name, window) in due {
-        let (not_before, not_after) = match window {
-            Some((start, exp)) => (Some(start), Some(exp)),
-            None => (None, None),
-        };
-        if !is_due(
-            not_before,
-            not_after,
-            snapshot.renew_before,
-            SystemTime::now(),
-        ) {
+        let window = stored_window(&snapshot.directory, name, now);
+        if is_due(window, snapshot.renew_before, now) {
+            due.push((name.clone(), window.map(|(_, not_after)| not_after)));
             continue;
         }
-        let directory = snapshot.directory.clone();
-        let email = snapshot.email.clone();
-        let directory_url = snapshot.directory_url.clone();
-        let budget = snapshot.attempt_budget;
-        let propagation = snapshot.propagation;
-        let poll = snapshot.poll_every;
-        let client = client.clone();
-        let outcome = AssertUnwindSafe(attempt_name(
-            snapshot,
-            &name,
-            account,
-            &email,
-            &directory_url,
-            &directory,
-            &client,
-            budget,
-            propagation,
-            poll,
-        ))
-        .catch_unwind()
-        .await;
-        match outcome {
-            Ok(Ok(Some(material))) => {
-                let _ = stored.send(StoredCert {
-                    name: name.clone(),
-                    material,
-                });
-                note(states, &name, "stored", "certificate stored");
-            }
-            Ok(Ok(None)) => {}
-            Ok(Err(err)) => {
-                note(states, &name, "failed", &err);
-            }
-            Err(_) => {
-                tracing::error!(name = %name, "issuance attempt panicked");
-                let _ = record_failure(&directory, &name, None);
-                note(states, &name, "failed", "attempt panicked");
-            }
+        // The next state of this name is logged again, whatever the last was.
+        memory.states.remove(name);
+        if let Err(err) = store::clear_attempt(&snapshot.directory, name) {
+            // Left by an issue that stored its certificate and then could not
+            // remove the record.
+            tracing::error!(name = %name, error = %err, "attempt file was not removed");
         }
     }
-    Ok(None)
+    if due.is_empty() {
+        note(memory, "-", "idle", "no certificate is due");
+        return Ok(());
+    }
+    // A name with no certificate comes before one that is only due.
+    due.sort_by_key(|(_, not_after)| *not_after);
+
+    let key = AccountKey {
+        directory_url: snapshot.directory_url.clone(),
+        email: snapshot.email.clone(),
+        token,
+    };
+    if memory.hold.as_ref().is_some_and(|(held, _)| *held != key) {
+        // A new directory, email or token is a new request.
+        memory.hold = None;
+    }
+    for (name, _) in due {
+        if memory.hold.is_some() {
+            note(memory, "-", "waiting", "every name waits for the account");
+            return Ok(());
+        }
+        let attempt =
+            AssertUnwindSafe(attempt_name(snapshot, &name, &key, &client, memory, stored))
+                .catch_unwind()
+                .await;
+        match attempt {
+            Ok(Ok(state)) => note(memory, &name, state, ""),
+            Ok(Err(err)) => note(memory, &name, "failed", &err),
+            // Its attempt record, if it got that far, already holds the wait.
+            Err(_) => tracing::error!(name = %name, "issuance attempt panicked"),
+        }
+    }
+    Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Validity of the stored certificate for `name`. A bundle that is missing,
+/// unreadable, for other names or not valid yet counts as no certificate.
+fn stored_window(
+    directory: &Path,
+    name: &str,
+    now: SystemTime,
+) -> Option<(SystemTime, SystemTime)> {
+    catalog::schedule_window(&store::read_bundle(directory, name)?, name, now)
+}
+
+/// Order one name. `Ok` is the state to log; an error is a failed attempt.
 async fn attempt_name(
     snapshot: &Snapshot,
     name: &str,
-    account: &mut Option<CaSession>,
-    email: &str,
-    directory_url: &str,
-    directory: &Path,
+    key: &AccountKey,
     client: &CloudflareClient,
-    budget: Duration,
-    propagation: Duration,
-    poll: Duration,
-) -> Result<Option<crate::catalog::Material>, String> {
-    let now = SystemTime::now();
-    match store::read_attempt(directory, name) {
-        AttemptRead::Present(record) => {
-            let Some(permitted) = store::from_unix(record.next_permitted_unix) else {
-                return Err("attempt record time is out of range".into());
-            };
-            if now < permitted {
-                tracing::info!(name, "waiting for the recorded attempt");
-                return Ok(None);
-            }
-        }
-        AttemptRead::Unreadable(err) => {
-            return Err(format!("attempt record is unreadable: {err}"));
-        }
-        AttemptRead::Absent => {}
-    }
+    memory: &mut Memory,
+    stored: &mpsc::UnboundedSender<StoredCert>,
+) -> Result<&'static str, String> {
+    let directory = snapshot.directory.as_path();
+    // Read once. A record that cannot be used is never replaced by a shorter one.
     let previous = match store::read_attempt(directory, name) {
-        AttemptRead::Present(record) => Some(record),
         AttemptRead::Absent => None,
         AttemptRead::Unreadable(err) => {
             return Err(format!("attempt record is unreadable: {err}"));
         }
+        AttemptRead::Present(record) => match store::from_unix(record.next_permitted_unix) {
+            Some(permitted) if SystemTime::now() >= permitted => Some(record),
+            _ => return Ok("waiting"),
+        },
     };
-    let started = tokio::time::Instant::now();
-    let deadline = started + budget;
-    let work_deadline = deadline
-        .checked_sub(CLEANUP_RESERVE.min(budget / 5))
-        .unwrap_or(started);
+    let started = Instant::now();
+    let deadline = started + snapshot.attempt_budget;
+    let work_deadline = deadline - CLEANUP_RESERVE.min(snapshot.attempt_budget / 5);
+
+    // No order, and no account, for a zone the token cannot see.
     let fqdn = challenge_fqdn(name);
     let zone = match tokio::time::timeout_at(work_deadline, client.find_zone(&fqdn)).await {
         Ok(Ok((id, _))) => id,
-        Ok(Err(CloudflareError::NoMatchingZone(_))) => {
-            tracing::info!(name, "zone is not visible; not ordering");
-            return Ok(None);
-        }
+        Ok(Err(CloudflareError::NoMatchingZone(_))) => return Ok("zone not visible"),
         Ok(Err(err)) => return Err(err.to_string()),
         Err(_) => return Err("zone lookup exceeded the attempt budget".into()),
     };
-    let session = account
-        .as_mut()
-        .ok_or_else(|| "account is not open".to_owned())?;
-    let _ = (email, directory_url, snapshot);
-    let backoff = next_backoff(previous.as_ref(), None);
-    let next = SystemTime::now()
-        .checked_add(backoff)
-        .ok_or_else(|| "attempt time overflowed".to_owned())?;
-    let record = AttemptRecord {
-        next_permitted_unix: store::unix_secs(next),
-        backoff_secs: backoff.as_secs(),
+
+    if !memory
+        .account
+        .as_ref()
+        .is_some_and(|(opened, _)| opened == key)
+    {
+        memory.account = None;
+        let opened = tokio::time::timeout_at(
+            work_deadline,
+            acme::open_account(
+                &snapshot.directory_url,
+                &snapshot.email,
+                directory,
+                snapshot.http_timeout,
+            ),
+        )
+        .await;
+        let (message, hold) = match opened {
+            Ok(Ok(session)) => {
+                memory.account = Some((key.clone(), session));
+                (String::new(), None)
+            }
+            Ok(Err(fail)) => (
+                fail.message,
+                Some(account_hold(
+                    fail.reached_ca,
+                    fail.retry_after,
+                    snapshot.account_retry,
+                )),
+            ),
+            // Cut off mid-request: the registration may have arrived.
+            Err(_) => (
+                "account setup exceeded the attempt budget".to_owned(),
+                Some(account_hold(true, None, snapshot.account_retry)),
+            ),
+        };
+        if let Some(hold) = hold {
+            tracing::error!(
+                error = %message,
+                hold_secs = hold.as_secs(),
+                "account setup failed; no name is ordered until the wait is over"
+            );
+            memory.hold = Some((key.clone(), Instant::now() + hold));
+            return Ok("waiting for the account");
+        }
+    }
+    let Some((_, session)) = memory.account.as_mut() else {
+        return Err("account is not open".into());
     };
-    // The record exists before the order, so a crash cannot immediately order
-    // again. Account and zone failures happen above and are retried next pass.
+    if let Err(err) = session.flush_pending() {
+        tracing::error!(error = %err, "account file was not written; keeping the registered key");
+    }
+
+    // The record is on disk before the order exists, so a crash cannot order
+    // again at once.
+    let backoff = next_backoff(previous.as_ref(), None);
+    let record = attempt_record(backoff)?;
     store::write_attempt(directory, name, &record).map_err(|e| e.to_string())?;
     let order = match tokio::time::timeout_at(work_deadline, session.begin(name)).await {
         Ok(Ok(order)) => order,
         Ok(Err(err)) => {
-            extend_attempt(directory, name, &record, err.retry_after)?;
+            extend_attempt(directory, name, &record, err.retry_after);
             return Err(err.message);
         }
         Err(_) => return Err("order open exceeded the attempt budget".into()),
@@ -465,7 +421,7 @@ async fn attempt_name(
             Ok(Ok(id)) => {
                 let txt = TxtId {
                     zone: zone.0.clone(),
-                    id: id.0.clone(),
+                    id: id.0,
                 };
                 if let Err(err) = remember_txt(directory, name, &txt) {
                     tracing::error!(
@@ -479,98 +435,87 @@ async fn attempt_name(
             Ok(Err(err)) => return Err(err.to_string()),
             Err(_) => return Err("TXT create exceeded the attempt budget".into()),
         }
-        let pause =
-            propagation.min(work_deadline.saturating_duration_since(tokio::time::Instant::now()));
-        tokio::time::sleep(pause).await;
+        tokio::time::sleep_until(work_deadline.min(Instant::now() + snapshot.propagation)).await;
     }
-    let finish = finish_order(order, work_deadline, poll).await;
-    if let Err(err) = &finish {
-        if let Err(write) = extend_attempt(directory, name, &record, err.retry_after) {
-            tracing::error!(name, error = %write, "retry time was not stored");
+    let finished =
+        match tokio::time::timeout_at(work_deadline, order.finish(snapshot.poll_every)).await {
+            Ok(result) => result,
+            Err(_) => Err(acme::OrderFail {
+                message: "order exceeded the attempt budget".into(),
+                retry_after: None,
+            }),
+        };
+    // The certificate is stored and handed over, or the longer wait written
+    // down, before the TXT record is deleted. A slow Cloudflare then delays
+    // neither.
+    let outcome = match finished {
+        Ok(pem) => keep(snapshot, name, &pem, stored),
+        Err(err) => {
+            extend_attempt(directory, name, &record, err.retry_after);
+            Err(err.message)
         }
-    }
+    };
     if let Some(txt) = &created {
         delete_one(client, directory, name, txt, deadline).await;
     }
-    match finish {
-        Ok(pem) => match store::store_bundle(directory, name, &pem) {
-            Ok(StoreOutcome::Stored) => {
-                if let Err(err) = store::clear_attempt(directory, name) {
-                    tracing::error!(name, error = %err, "attempt file was not removed");
-                }
-                crate::catalog::material_from_pem(&pem, None)
-                    .filter(|material| crate::catalog::sole_san(material, name))
-                    .ok_or_else(|| "stored certificate did not parse".to_owned())
-                    .map(Some)
-            }
-            Ok(StoreOutcome::KeptCurrent) => Err("incumbent is still newer".into()),
-            Err(err) => Err(err.to_string()),
-        },
-        Err(err) => Err(err.message),
-    }
+    outcome
 }
 
-async fn finish_order(
-    order: DnsOrder,
-    deadline: tokio::time::Instant,
-    poll: Duration,
-) -> Result<Vec<u8>, acme::OrderFail> {
-    match tokio::time::timeout_at(deadline, order.finish(poll)).await {
-        Ok(result) => result,
-        Err(_) => Err(acme::OrderFail {
-            message: "order exceeded the attempt budget".into(),
-            retry_after: None,
-        }),
+/// Store an issued certificate and hand it to the publisher.
+fn keep(
+    snapshot: &Snapshot,
+    name: &str,
+    pem: &[u8],
+    stored: &mpsc::UnboundedSender<StoredCert>,
+) -> Result<&'static str, String> {
+    let directory = snapshot.directory.as_path();
+    let (material, durable) =
+        store::store_bundle(directory, name, pem).map_err(|e| e.to_string())?;
+    let window = Some((material.not_before, material.not_after));
+    let _ = stored.send(StoredCert {
+        name: name.to_owned(),
+        material,
+    });
+    // A certificate that is due the moment it arrives keeps its wait, so it is
+    // not ordered again on every pass. So does one a crash could still lose.
+    if !durable || is_due(window, snapshot.renew_before, SystemTime::now()) {
+        return Ok("certificate stored; the next order waits");
     }
+    if let Err(err) = store::clear_attempt(directory, name) {
+        tracing::error!(name, error = %err, "attempt file was not removed");
+    }
+    Ok("certificate stored")
 }
 
+fn attempt_record(backoff: Duration) -> Result<AttemptRecord, String> {
+    let next = SystemTime::now()
+        .checked_add(backoff)
+        .ok_or_else(|| "attempt time overflowed".to_owned())?;
+    Ok(AttemptRecord {
+        next_permitted_unix: store::unix_secs(next),
+        backoff_secs: backoff.as_secs(),
+    })
+}
+
+/// Lengthen the recorded wait to a `Retry-After` that asks for more.
 fn extend_attempt(
     directory: &Path,
     name: &str,
     record: &AttemptRecord,
     retry_after: Option<Duration>,
-) -> Result<(), String> {
-    let Some(retry_after) = retry_after else {
-        return Ok(());
-    };
-    let now = SystemTime::now();
-    let hint =
-        Duration::from_secs(retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0));
-    let backoff = Duration::from_secs(record.backoff_secs).max(hint);
-    let Some(next) = now.checked_add(backoff) else {
-        tracing::error!(name, "retry-after could not be added to the clock");
-        return Err("retry-after overflowed".into());
-    };
-    let updated = AttemptRecord {
-        next_permitted_unix: store::unix_secs(next),
-        backoff_secs: backoff.as_secs(),
-    };
-    store::write_attempt(directory, name, &updated).map_err(|e| e.to_string())
-}
-
-fn record_failure(
-    directory: &Path,
-    name: &str,
-    retry_after: Option<Duration>,
-) -> Result<(), String> {
-    let now = SystemTime::now();
-    let previous = match store::read_attempt(directory, name) {
-        AttemptRead::Present(record) => Some(record),
-        _ => None,
-    };
-    let backoff = next_backoff(previous.as_ref(), retry_after);
-    let Some(next) = now.checked_add(backoff) else {
-        return Err("backoff overflowed".into());
-    };
-    store::write_attempt(
-        directory,
-        name,
-        &AttemptRecord {
-            next_permitted_unix: store::unix_secs(next),
-            backoff_secs: backoff.as_secs(),
-        },
-    )
-    .map_err(|e| e.to_string())
+) {
+    let Some(hint) = retry_after else { return };
+    // Round a fraction of a second up.
+    let hint = Duration::from_secs(hint.as_secs() + u64::from(hint.subsec_nanos() > 0));
+    if hint.as_secs() <= record.backoff_secs {
+        return;
+    }
+    let written = attempt_record(hint).and_then(|longer| {
+        store::write_attempt(directory, name, &longer).map_err(|e| e.to_string())
+    });
+    if let Err(err) = written {
+        tracing::error!(name, error = %err, "retry time was not stored");
+    }
 }
 
 fn read_token(snapshot: &Snapshot) -> Result<String, String> {
@@ -602,7 +547,7 @@ async fn delete_one(
     directory: &Path,
     name: &str,
     txt: &TxtId,
-    deadline: tokio::time::Instant,
+    deadline: Instant,
 ) {
     let deleted = tokio::time::timeout_at(
         deadline,
@@ -611,7 +556,7 @@ async fn delete_one(
     .await;
     match deleted {
         Err(_) => {
-            tracing::error!(name, record = %txt.id, "TXT delete exceeded the attempt budget");
+            tracing::error!(name, record = %txt.id, "TXT delete ran out of time; the record stays outstanding");
         }
         Ok(Ok(())) => {
             if let Ok(mut ids) = store::read_txt_ids(directory, name) {
@@ -631,23 +576,31 @@ async fn delete_one(
     }
 }
 
-async fn retry_txt(
+/// Delete TXT records an earlier attempt left behind. One cap and one
+/// deadline cover the whole pass, however many names have a journal.
+async fn replay_txt(
     client: &CloudflareClient,
     directory: &Path,
-    name: &str,
-    deadline: tokio::time::Instant,
+    names: &[String],
+    deadline: Instant,
 ) {
-    let Ok(ids) = store::read_txt_ids(directory, name) else {
-        return;
-    };
-    for txt in ids.into_iter().take(REPLAY_CAP) {
-        if tokio::time::Instant::now() >= deadline {
-            break;
+    let mut left = REPLAY_CAP;
+    for name in names {
+        let Ok(ids) = store::read_txt_ids(directory, name) else {
+            continue;
+        };
+        for txt in ids {
+            if left == 0 || Instant::now() >= deadline {
+                return;
+            }
+            left -= 1;
+            delete_one(client, directory, name, &txt, deadline).await;
         }
-        delete_one(client, directory, name, &txt, deadline).await;
     }
 }
 
+/// The renewal lead, at most a third of the certificate's life. A short-lived
+/// certificate is then not due the moment it is issued.
 pub fn capped_lead(
     not_before: SystemTime,
     not_after: SystemTime,
@@ -657,71 +610,24 @@ pub fn capped_lead(
     configured.min(life / 3)
 }
 
+/// `window` is `(not_before, not_after)` of the usable stored certificate.
 pub fn is_due(
-    not_before: Option<SystemTime>,
-    not_after: Option<SystemTime>,
+    window: Option<(SystemTime, SystemTime)>,
     renew_before: Duration,
     now: SystemTime,
 ) -> bool {
-    match not_after {
-        None => true,
-        Some(exp) => {
-            let lead = match not_before {
-                Some(start) => capped_lead(start, exp, renew_before),
-                None => renew_before,
-            };
-            exp.duration_since(now).unwrap_or_default() <= lead
-        }
-    }
-}
-
-/// Signals before the server is ready become one reload. The process stays up.
-#[derive(Debug)]
-pub struct StartupGate {
-    pub alive: bool,
-    ready: bool,
-    pending: u32,
-}
-
-impl StartupGate {
-    pub fn new() -> Self {
-        Self {
-            alive: true,
-            ready: false,
-            pending: 0,
-        }
-    }
-
-    pub fn sighup(&mut self) {
-        self.pending = self.pending.saturating_add(1);
-    }
-
-    pub fn ready(&mut self) {
-        self.ready = true;
-    }
-
-    pub fn is_ready(&self) -> bool {
-        self.ready
-    }
-
-    pub fn take_reload(&mut self) -> bool {
-        if self.pending == 0 {
-            return false;
-        }
-        self.pending = 0;
-        true
-    }
-}
-
-impl Default for StartupGate {
-    fn default() -> Self {
-        Self::new()
-    }
+    let Some((not_before, not_after)) = window else {
+        return true;
+    };
+    let left = not_after.duration_since(now).unwrap_or_default();
+    left <= capped_lead(not_before, not_after, renew_before)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DAY: Duration = Duration::from_secs(24 * 3600);
 
     #[test]
     fn defaults_match_the_design() {
@@ -734,43 +640,43 @@ mod tests {
     #[test]
     fn a_short_lifetime_caps_the_renewal_lead() {
         let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
-        let end = start + Duration::from_secs(15 * 24 * 3600);
-        let lead = capped_lead(start, end, Duration::from_secs(30 * 24 * 3600));
-        assert_eq!(lead, Duration::from_secs(5 * 24 * 3600));
-        assert!(!is_due(
-            Some(start),
-            Some(end),
-            Duration::from_secs(30 * 24 * 3600),
-            start
-        ));
+        let end = start + 15 * DAY;
+        assert_eq!(capped_lead(start, end, 30 * DAY), 5 * DAY);
+        assert!(!is_due(Some((start, end)), 30 * DAY, start));
+        assert!(is_due(Some((start, end)), 30 * DAY, start + 10 * DAY));
+        assert!(is_due(Some((start, end)), 30 * DAY, end + DAY));
+        assert!(is_due(None, 30 * DAY, start));
     }
 
     #[test]
-    fn retry_after_uses_the_longer_delay() {
-        let previous = AttemptRecord {
+    fn backoff_doubles_to_a_day_and_a_longer_retry_after_wins() {
+        let record = |backoff_secs| AttemptRecord {
             next_permitted_unix: 0,
-            backoff_secs: 3600,
+            backoff_secs,
         };
-        let backoff = next_backoff(Some(&previous), Some(Duration::from_secs(48 * 3600)));
-        assert_eq!(backoff, Duration::from_secs(48 * 3600));
+        assert_eq!(next_backoff(None, None), BACKOFF_MIN);
+        assert_eq!(next_backoff(Some(&record(3600)), None), 2 * BACKOFF_MIN);
+        assert_eq!(next_backoff(Some(&record(80_000)), None), BACKOFF_MAX);
+        assert_eq!(next_backoff(Some(&record(u64::MAX)), None), BACKOFF_MAX);
+        assert_eq!(next_backoff(Some(&record(0)), None), BACKOFF_MIN);
+        assert_eq!(
+            next_backoff(None, Some(Duration::from_secs(5))),
+            BACKOFF_MIN
+        );
+        assert_eq!(next_backoff(Some(&record(3600)), Some(2 * DAY)), 2 * DAY);
     }
 
     #[test]
-    fn sighup_during_slow_startup_stays_up_and_applies_once() {
-        let mut gate = StartupGate::new();
-        assert!(!gate.is_ready());
-        gate.sighup();
-        gate.sighup();
-        assert!(gate.alive);
-        gate.ready();
-        assert!(gate.take_reload());
-        assert!(!gate.take_reload());
-        assert!(gate.alive);
-    }
-
-    #[test]
-    fn checked_add_refuses_an_overflow() {
-        let now = SystemTime::now();
-        assert!(now.checked_add(Duration::from_secs(u64::MAX)).is_none());
+    fn account_hold_is_an_hour_once_the_ca_may_have_been_asked() {
+        let before_ca = Duration::from_secs(300);
+        assert_eq!(account_hold(true, None, before_ca), BACKOFF_MIN);
+        assert_eq!(
+            account_hold(true, Some(Duration::from_secs(60)), before_ca),
+            BACKOFF_MIN
+        );
+        assert_eq!(account_hold(true, Some(2 * DAY), before_ca), 2 * DAY);
+        // The CA never saw a registration: the short wait, or what it asked for.
+        assert_eq!(account_hold(false, None, before_ca), before_ca);
+        assert_eq!(account_hold(false, Some(DAY), before_ca), DAY);
     }
 }

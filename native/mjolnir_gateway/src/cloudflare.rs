@@ -1,13 +1,11 @@
 //! Minimal Cloudflare API client for ACME DNS-01 challenge provisioning.
 
-#![allow(dead_code)]
-
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-const BASE_URL: &str = "https://api.cloudflare.com/client/v4";
+pub const BASE_URL: &str = "https://api.cloudflare.com/client/v4";
 
 // ── Error type ────────────────────────────────────────────────────────────────
 
@@ -76,10 +74,6 @@ pub struct CloudflareClient {
 }
 
 impl CloudflareClient {
-    pub fn new(token: impl Into<String>) -> Result<Self, CloudflareError> {
-        Self::with_options(token, BASE_URL, Duration::from_secs(30))
-    }
-
     pub fn with_options(
         token: impl Into<String>,
         base_url: impl Into<String>,

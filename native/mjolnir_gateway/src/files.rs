@@ -10,11 +10,11 @@ pub const MAX_PEM: u64 = 1024 * 1024;
 pub const MAX_CONFIG: u64 = 4 * 1024 * 1024;
 
 #[cfg(target_os = "linux")]
-const O_NONBLOCK: i32 = 0o4000;
+pub(crate) const O_NONBLOCK: i32 = 0o4000;
 #[cfg(target_os = "macos")]
-const O_NONBLOCK: i32 = 0x4;
+pub(crate) const O_NONBLOCK: i32 = 0x4;
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-const O_NONBLOCK: i32 = 0o4000;
+pub(crate) const O_NONBLOCK: i32 = 0o4000;
 
 /// Read a regular file up to `max` bytes. Anything else is an error.
 pub fn read_regular(path: &Path, max: u64) -> io::Result<Vec<u8>> {

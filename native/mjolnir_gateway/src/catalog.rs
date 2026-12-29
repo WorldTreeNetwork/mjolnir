@@ -239,17 +239,19 @@ pub fn sole_san(material: &Material, name: &str) -> bool {
             .any(|san| san.eq_ignore_ascii_case(name))
 }
 
-/// Expiry used for scheduling. An unusable bundle has no expiry.
-pub fn schedule_expiry(pem: &[u8], name: &str, now: SystemTime) -> Option<SystemTime> {
+/// `(not_before, not_after)` of a stored bundle, for scheduling and for
+/// comparing with a replacement. A bundle for other names, or one that is not
+/// valid yet, has none: it is treated as no certificate.
+pub fn schedule_window(
+    pem: &[u8],
+    name: &str,
+    now: SystemTime,
+) -> Option<(SystemTime, SystemTime)> {
     let material = material_from_pem(pem, None)?;
     if !sole_san(&material, name) || now < material.not_before {
         return None;
     }
-    Some(material.not_after)
-}
-
-pub fn not_after_of_pem(pem: &[u8]) -> Option<SystemTime> {
-    material_from_pem(pem, None).map(|m| m.not_after)
+    Some((material.not_before, material.not_after))
 }
 
 fn split_pem(bytes: &[u8], key_pem: Option<&[u8]>) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -367,14 +369,6 @@ pub fn insert_material(catalog: &Catalog, name: &str, material: Material) -> Cat
         next.stored.insert(name.to_owned(), material);
     }
     next
-}
-
-pub fn insert_stored(catalog: &Catalog, name: &str, pem: &[u8]) -> Catalog {
-    let Some(material) = material_from_pem(pem, None).filter(|material| sole_san(material, name))
-    else {
-        return catalog.clone();
-    };
-    insert_material(catalog, name, material)
 }
 
 fn load_extra(entry: &CertEntry) -> Option<Material> {

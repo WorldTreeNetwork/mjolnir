@@ -11,8 +11,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::{self, read_regular};
 
-const LEGACY: &[&str] = &["fullchain.pem", "privkey.pem", "metadata.json"];
-
 #[derive(Debug)]
 pub enum StoreError {
     Io(std::io::Error),
@@ -152,31 +150,37 @@ pub fn clear_attempt(root: &Path, name: &str) -> Result<(), StoreError> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StoreOutcome {
-    Stored,
-    /// A valid bundle for this name is already at least as new.
-    KeptCurrent,
-}
-
 /// Replace the bundle only when the leaf is a newer valid certificate for
-/// this exact name. Expiry comes from the leaf. An unreadable bundle is missing.
-pub fn store_bundle(root: &Path, name: &str, pem: &[u8]) -> Result<StoreOutcome, StoreError> {
+/// this exact name. An incumbent that is unreadable, for other names or not
+/// valid yet does not stand in the way: it is the same bundle the scheduler
+/// treats as missing.
+///
+/// Returns the parsed certificate and whether the write is durable. `false`
+/// means the new bundle is in place and a crash could still lose it.
+pub fn store_bundle(
+    root: &Path,
+    name: &str,
+    pem: &[u8],
+) -> Result<(crate::catalog::Material, bool), StoreError> {
     if pem.len() as u64 > files::MAX_PEM {
         return Err(StoreError::Invalid("certificate exceeds the read limit"));
     }
     let now = SystemTime::now();
     let incumbent = read_bundle(root, name)
-        .and_then(|bytes| crate::catalog::schedule_expiry(&bytes, name, now));
-    if crate::catalog::acceptable_replacement(pem, name, incumbent, now).is_none() {
+        .and_then(|bytes| crate::catalog::schedule_window(&bytes, name, now))
+        .map(|(_, not_after)| not_after);
+    let Some(material) = crate::catalog::acceptable_replacement(pem, name, incumbent, now) else {
         return Err(StoreError::Invalid(
             "certificate is not a newer valid certificate for this name",
         ));
+    };
+    let path = bundle_path(root, name);
+    match atomic_write(&path, pem, 0o600) {
+        Ok(()) => Ok((material, true)),
+        // Renamed into place, then the directory sync failed.
+        Err(_) if fs::read(&path).is_ok_and(|on_disk| on_disk == pem) => Ok((material, false)),
+        Err(err) => Err(err),
     }
-    let dir = name_dir(root, name);
-    ensure_dir(&dir)?;
-    atomic_write(&dir.join("bundle.pem"), pem, 0o600)?;
-    Ok(StoreOutcome::Stored)
 }
 
 pub fn read_bundle(root: &Path, name: &str) -> Option<Vec<u8>> {
@@ -201,27 +205,6 @@ pub fn load_bundles(root: &Path) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
         }
     }
     Ok(out)
-}
-
-pub fn legacy_files_unchanged(root: &Path, before: &[(String, Option<Vec<u8>>)]) -> bool {
-    before.iter().all(|(name, previous)| {
-        let path = root.join(name);
-        match (previous, fs::read(&path).ok()) {
-            (None, None) => !path.exists(),
-            (Some(a), Some(b)) => a == &b,
-            _ => false,
-        }
-    })
-}
-
-pub fn snapshot_legacy(root: &Path) -> Vec<(String, Option<Vec<u8>>)> {
-    LEGACY
-        .iter()
-        .map(|name| {
-            let path = root.join(name);
-            (name.to_string(), fs::read(&path).ok())
-        })
-        .collect()
 }
 
 /// Create `dir` and every missing ancestor. Each new directory is followed by
@@ -328,16 +311,18 @@ mod tests {
     fn corrupt_bundle_is_missing_and_legacy_files_stay() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        fs::write(root.join("fullchain.pem"), b"chain").unwrap();
-        fs::write(root.join("privkey.pem"), b"key").unwrap();
-        fs::write(root.join("metadata.json"), b"{}").unwrap();
-        let before = snapshot_legacy(root);
+        let legacy = ["fullchain.pem", "privkey.pem", "metadata.json"];
+        for file in legacy {
+            fs::write(root.join(file), file).unwrap();
+        }
         let bad = name_dir(root, "a.example.com").join("bundle.pem");
         fs::create_dir_all(bad.parent().unwrap()).unwrap();
         fs::write(&bad, b"not a certificate").unwrap();
         assert!(read_bundle(root, "a.example.com").is_none());
         store_bundle(root, "a.example.com", &pem()).unwrap();
-        assert!(legacy_files_unchanged(root, &before));
+        for file in legacy {
+            assert_eq!(fs::read(root.join(file)).unwrap(), file.as_bytes());
+        }
         assert!(read_bundle(root, "a.example.com").is_some());
     }
 
@@ -356,16 +341,18 @@ mod tests {
     fn rotation_keeps_the_newer_bundle() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        assert_eq!(
-            store_bundle(root, "a.example.com", &pem_dated(2030)).unwrap(),
-            StoreOutcome::Stored
+        assert!(
+            store_bundle(root, "a.example.com", &pem_dated(2030))
+                .unwrap()
+                .1
         );
         let first = fs::read(bundle_path(root, "a.example.com")).unwrap();
         assert!(store_bundle(root, "a.example.com", &pem_dated(2028)).is_err());
         assert_eq!(fs::read(bundle_path(root, "a.example.com")).unwrap(), first);
-        assert_eq!(
-            store_bundle(root, "a.example.com", &pem_dated(2036)).unwrap(),
-            StoreOutcome::Stored
+        assert!(
+            store_bundle(root, "a.example.com", &pem_dated(2036))
+                .unwrap()
+                .1
         );
         assert_ne!(fs::read(bundle_path(root, "a.example.com")).unwrap(), first);
     }
