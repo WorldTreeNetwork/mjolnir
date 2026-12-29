@@ -392,12 +392,14 @@ async fn attempt_name(
             ),
         };
         if let Some(hold) = hold {
+            let now = Instant::now();
+            let until = wait_end(now, hold);
             tracing::error!(
                 error = %message,
-                hold_secs = hold.as_secs(),
+                hold_secs = until.duration_since(now).as_secs(),
                 "account setup failed; no name is ordered until the wait is over"
             );
-            memory.hold = Some((key.clone(), wait_end(Instant::now(), hold)));
+            memory.hold = Some((key.clone(), until));
             return Ok("waiting for the account");
         }
     }

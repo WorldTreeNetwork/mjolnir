@@ -651,9 +651,10 @@ fn require_listener(cfg: &LoadedConfig) -> Result<(), ConfigError> {
     .into_iter()
     .filter_map(|(what, addr)| Some((what, addr?)))
     .collect();
+    let wildcards = Wildcards::of_this_host();
     for (i, (what, addr)) in tcp.iter().enumerate() {
         for (other_what, other) in &tcp[i + 1..] {
-            if tcp_binds_collide(*addr, *other) {
+            if tcp_binds_collide(*addr, *other, wildcards) {
                 return Err(ConfigError::Invalid(format!(
                     "{what} {addr} and {other_what} {other} share a TCP port; they cannot both bind"
                 )));
@@ -663,17 +664,50 @@ fn require_listener(cfg: &LoadedConfig) -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// Whether two TCP listeners cannot both bind, as Linux decides it: the same
-/// port, and the same address or a wildcard that covers the other. `[::]`
-/// takes IPv4 too unless the host sets `bindv6only`. Port 0 is chosen by the
-/// kernel and never collides.
-fn tcp_binds_collide(a: std::net::SocketAddr, b: std::net::SocketAddr) -> bool {
+/// What a wildcard listener keeps other listeners on its port from binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wildcards {
+    /// Only another wildcard: macOS, where listeners with `SO_REUSEADDR` may
+    /// share a port with a specific address.
+    Shared,
+    /// Every address of its family: Linux with `net.ipv6.bindv6only=1`.
+    OwnFamily,
+    /// The same, and `[::]` takes IPv4 too: Linux by default.
+    DualStack,
+}
+
+impl Wildcards {
+    fn of_this_host() -> Self {
+        if !cfg!(target_os = "linux") {
+            return Self::Shared;
+        }
+        match std::fs::read_to_string("/proc/sys/net/ipv6/bindv6only") {
+            Ok(value) if value.trim() == "0" => Self::DualStack,
+            // Only claim a collision that is certain.
+            _ => Self::OwnFamily,
+        }
+    }
+}
+
+/// Whether two TCP listeners cannot both bind: the same port, and the same
+/// address or a wildcard that covers the other. Port 0 is chosen by the kernel
+/// and never collides.
+fn tcp_binds_collide(
+    a: std::net::SocketAddr,
+    b: std::net::SocketAddr,
+    wildcards: Wildcards,
+) -> bool {
     use std::net::IpAddr;
     if a.port() == 0 || a.port() != b.port() {
         return false;
     }
     let covers = |wild: IpAddr, other: IpAddr| match wild {
-        IpAddr::V6(v6) => v6.is_unspecified(),
+        _ if wildcards == Wildcards::Shared => {
+            wild.is_unspecified() && other.is_unspecified() && wild.is_ipv6()
+        }
+        IpAddr::V6(v6) => {
+            v6.is_unspecified() && (other.is_ipv6() || wildcards == Wildcards::DualStack)
+        }
         IpAddr::V4(v4) => v4.is_unspecified() && other.is_ipv4(),
     };
     let (a, b) = (a.ip().to_canonical(), b.ip().to_canonical());
@@ -2102,19 +2136,35 @@ mod tests {
     }
 
     #[test]
-    fn tcp_listeners_collide_as_linux_binds_them() {
-        let collide = |a: &str, b: &str| {
+    fn tcp_listeners_collide_as_the_host_binds_them() {
+        let on = |a: &str, b: &str, wildcards| {
             let (a, b) = (a.parse().unwrap(), b.parse().unwrap());
-            assert_eq!(tcp_binds_collide(a, b), tcp_binds_collide(b, a));
-            tcp_binds_collide(a, b)
+            assert_eq!(
+                tcp_binds_collide(a, b, wildcards),
+                tcp_binds_collide(b, a, wildcards)
+            );
+            tcp_binds_collide(a, b, wildcards)
         };
+        // Without dual-stack sockets, each family is on its own.
+        assert!(!on("[::]:80", "127.0.0.1:80", Wildcards::OwnFamily));
+        assert!(!on("[::]:80", "0.0.0.0:80", Wildcards::OwnFamily));
+        assert!(on("[::]:80", "[::1]:80", Wildcards::OwnFamily));
+        assert!(on("0.0.0.0:80", "127.0.0.1:80", Wildcards::OwnFamily));
+        // Where a wildcard shares its port, only the same address collides.
+        assert!(!on("[::]:80", "127.0.0.1:80", Wildcards::Shared));
+        assert!(!on("0.0.0.0:80", "127.0.0.1:80", Wildcards::Shared));
+        assert!(on("0.0.0.0:80", "0.0.0.0:80", Wildcards::Shared));
+        assert!(on("[::]:80", "0.0.0.0:80", Wildcards::Shared));
+        assert!(on("127.0.0.1:80", "127.0.0.1:80", Wildcards::Shared));
+
+        let collide = |a: &str, b: &str| on(a, b, Wildcards::DualStack);
         assert!(collide("127.0.0.1:80", "127.0.0.1:80"));
         assert!(!collide("127.0.0.1:80", "127.0.0.1:81"));
         assert!(!collide("127.0.0.1:80", "127.0.0.2:80"));
         // A wildcard covers every address of its family.
         assert!(collide("0.0.0.0:80", "127.0.0.1:80"));
         assert!(!collide("0.0.0.0:80", "[::1]:80"));
-        // `[::]` is dual-stack unless the host says otherwise.
+        // A dual-stack `[::]` covers both families.
         assert!(collide("[::]:80", "127.0.0.1:80"));
         assert!(collide("[::]:80", "0.0.0.0:80"));
         assert!(collide("[::]:80", "[::1]:80"));
@@ -2122,6 +2172,57 @@ mod tests {
         // The kernel chooses port 0, differently each time.
         assert!(!collide("127.0.0.1:0", "127.0.0.1:0"));
         assert!(!collide("0.0.0.0:0", "127.0.0.1:0"));
+    }
+
+    /// The check must agree with what this host does when both are bound.
+    #[test]
+    fn the_listener_check_agrees_with_real_binds() {
+        let bind = |addr: std::net::SocketAddr| {
+            let socket = if addr.is_ipv4() {
+                tokio::net::TcpSocket::new_v4()
+            } else {
+                tokio::net::TcpSocket::new_v6()
+            }?;
+            // As `TcpListener::bind` does.
+            socket.set_reuseaddr(true)?;
+            socket.bind(addr)?;
+            socket.listen(16)
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let mut compared = 0;
+        for (first, second) in [
+            ("127.0.0.1", "127.0.0.1"),
+            ("0.0.0.0", "127.0.0.1"),
+            ("127.0.0.1", "0.0.0.0"),
+            ("[::]", "127.0.0.1"),
+            ("[::]", "0.0.0.0"),
+            ("[::]", "[::1]"),
+            ("0.0.0.0", "[::1]"),
+        ] {
+            // A host without IPv6 cannot bind the first one; nothing to compare.
+            let Ok(held) = bind(format!("{first}:0").parse().unwrap()) else {
+                continue;
+            };
+            let port = held.local_addr().unwrap().port();
+            let a = format!("{first}:{port}").parse().unwrap();
+            let b: std::net::SocketAddr = format!("{second}:{port}").parse().unwrap();
+            let refused = match bind(b) {
+                Ok(_) => false,
+                Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => true,
+                Err(_) => continue,
+            };
+            assert_eq!(
+                tcp_binds_collide(a, b, Wildcards::of_this_host()),
+                refused,
+                "{a} and {b}"
+            );
+            compared += 1;
+        }
+        assert!(compared >= 3);
     }
 
     #[test]

@@ -364,12 +364,18 @@ fn t14_a4_the_offline_check_compares_tcp_listeners_and_lets_udp_share_a_port() {
     ]);
     assert!(!classified.status.success() && classified.stdout.is_empty());
 
-    // A wildcard address covers the specific one on the same port.
+    // On Linux a wildcard address covers the specific one on the same port.
+    // Elsewhere both bind, and the check must not refuse them.
     write(&format!(
         "listen = \"0.0.0.0:{port}\"\nlisten_tls = \"127.0.0.1:{port}\"\n"
     ));
-    let refused = config_check(&path).expect_err("a wildcard over a specific address");
-    assert!(refused.contains("share"), "{refused}");
+    if cfg!(target_os = "linux") {
+        let refused = config_check(&path).expect_err("a wildcard over a specific address");
+        assert!(refused.contains("share"), "{refused}");
+    } else {
+        config_check(&path).expect("a wildcard beside a specific address");
+        drop(env.start());
+    }
 
     // TCP and UDP on one address and port are two sockets that do not meet.
     write(&format!(
@@ -527,7 +533,7 @@ const FOREVER: &str = "18446744073709551615";
 
 #[test]
 fn t14_account_retry_after_too_long_for_the_clock_is_still_one_registration() {
-    account_failure_is_tried_once(429, Some(FOREVER), u64::MAX, |env| {
+    account_failure_is_tried_once(429, Some(FOREVER), 24 * 3600, |env| {
         env.acme_as(
             "other@example.com",
             &pinned(&["a.example.com", "b.example.com"]),
