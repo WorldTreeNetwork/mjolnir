@@ -29,3 +29,11 @@ Decisions by the orchestrator of campaign `mjolnir-08hs` (2026-12-29), on the fo
 16. (orchestrator) **`mjolnir-nq5x` stays separate here.** Whether it must land before the handover opens the new path to every name is decided with the handover.
 
 17. (orchestrator) **The sibling's client entry point is `Serving.ask/2`**, not `Serving.fetch` (sibling amend 3, commit 4fd53cad): it answers questions inside a bounded process and returns a bounded result. Where this contract says `Serving.fetch`, read `Serving.ask/2`; a `certificates` reader runs inside that bounded process. The sibling no longer has a stop step in the reconciler. The builder aligns the wording when it builds on the sibling as landed (task P2).
+
+## After review round 3 (2026-12-29)
+
+Round 3 (`reviews/2026-12-29-advise-3.md`) found claim (a) true with qualifications, (c) true for serving, and three must-fix items.
+
+18. (orchestrator) **One issuer per name, also across the switch back** (item 1). With this change's controller, the existing path (`Certs.issue`, `renew_due`) refuses a name that has a row in the requests file, with a clear error, until the request is withdrawn and the withdrawal is complete. Taking a name off the allow-list does not move it to the old path by itself. For a rollback to the saved controller release, which cannot know the requests file, the rollback procedure withdraws every proof name first; if that is not possible, duplicate orders for at most 16 names are accepted and stated as such: both certificates are valid, an exact `[[cert]]` block wins selection, and the stored one keeps renewing until withdrawn.
+19. (orchestrator) **Items 2 and 3 are fixed as the review specifies**: a defined retry state for a transient DNS preparation failure that cannot starve later names, timing promises that account for preparation cost, serial execution and the sliding allowance; and completion evidence for a withdrawal that a delayed reload cannot undo, before another writer takes the name or stored files are deleted.
+20. (orchestrator) **For the owner, recorded:** the first-issue count is persisted before admission is widened beyond proof names (owed by `add-certificate-handover`); each proof name gets an owner and a review date in the rollout record.
