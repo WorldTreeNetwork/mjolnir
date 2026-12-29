@@ -7,7 +7,7 @@ Contract only. Node `mjolnir-08hs.2` of the campaign `mjolnir-08hs` (restructure
 **Rigor:** architecture (public TLS, certificate ownership)
 **Capabilities:** `gateway-certs`, `site-certs`, `gateway-serving-query`
 **Depends on:** `add-gateway-serving-query` (node `mjolnir-08hs.1`). That change builds the query socket and lands first. It answers routes only and says later changes may add operations that only read, so this change adds one, `certificates`, to the same socket.
-**Revision:** 2, after review round 1 (`reviews/2026-12-29-advise-1.md`) and the orchestrator's decisions (`steer.md`). `design.md` ends with an answer to each review item.
+**Revision:** 3. Revision 2 answered review round 1 (`reviews/2026-12-29-advise-1.md`) under the orchestrator's decisions (`steer.md`). Revision 3 applies `steer.md` points 5 to 8 and brings the contract in line with the amended `add-gateway-serving-query` (commit `3e226057`). `design.md` ends with an answer to each review item and a list of what the sibling's amend changed here.
 
 ## Why
 
@@ -27,7 +27,7 @@ Certificates for the gateway are issued by two programs and stored in two places
 
 - Capabilities: MODIFIED `gateway-certs` (names, per-name certificates, the serialized-edits requirement is replaced), MODIFIED `site-certs` (issuing is a request, renewal leaves the controller), ADDED one requirement to `gateway-serving-query`, the capability that `add-gateway-serving-query` creates; this change is folded after that one.
 - ADRs: one new ADR, `docs/decisions/0026`, "one certificate store". ADR 0024 stays as written; the new one changes its rule that a `[[cert]]` host does not remove a name.
-- Configuration: one new key on `[[domain]]` (`certificates`), and two controller settings, `MJOLNIR_CERT_INSTALLS` (`open` or `frozen`; unset means `frozen`) and `MJOLNIR_CERT_INSTALLS_FROZEN_UNTIL`.
+- Configuration: one new key on `[[domain]]` (`certificates`), and two controller settings, `MJOLNIR_CERT_INSTALLS` (`open` or `frozen`; unset means `open`) and `MJOLNIR_CERT_INSTALLS_FROZEN_UNTIL`. The rollout sets `frozen` at the handoff and goes on only when the running controller reports it.
 - Commands: `mjolnir-gateway cert adopt plan | apply | verify`, `mjolnir-gateway cert authority show | set`, `mjolnir-gateway config classify --json`, and two keys more in `config check --json`.
 - API: `POST /api/certs/issue` can answer 202 `pending`, 409 `name_managed_by_gateway` and several 503 refusals; `cert_present` stays a boolean and a new field `cert_state` says `served`, `absent` or `unknown`. The `mj` client that is deployed today keeps working against all of it.
 - Code removed: `lib/mjolnir/gateway/certs.ex` (all of the TOML editing), `renew_due` and the one-shot issue in `lib/mjolnir/api/certs.ex`, `Mjolnir.Gateway.BaseFile.transact/1`, `systemd/mjolnir-cert-renew.{service,timer}`.
@@ -39,7 +39,7 @@ No new UI because the outcome already reaches `mj cert issue`, `mj cert ls`, `mj
 
 - **Working**: an app owner runs `mj cert issue shop.example.com`. The command returns `installed` with the expiry once the gateway serves the certificate, usually within half a minute. `gateway.toml` is byte for byte what it was.
 - **Empty**: a name nobody asked for has no certificate of its own and is served by a covering wildcard or the default certificate, as today.
-- **Failed**: the CA refuses the name, for example because its DNS does not point at this host. The command reports the failure, the name stays requested, and the gateway tries again after its recorded wait. A certificate that was already served stays served.
+- **Failed**: the CA refuses the name, for example because its DNS does not point at this host. The command reports the failure with one word for its kind (`validation` in that example; the CA's own text stays in the gateway's journal), the name stays requested, and the gateway tries again after its recorded wait. A certificate that was already served stays served.
 - **Pending**: the gateway has not finished within two minutes. The command returns `pending`; `mj cert ls` and the domain status show the certificate when it is served.
 - **Off**: with `[acme].enabled = false`, or a gateway binary older than this change, the controller returns `503 certificate_requests_unsupported` and writes nothing. When the query socket gives no answer, a request is still added and the command returns `pending`; a domain status then shows `cert_present` false with `cert_state` `unknown`, never a false "present".
 - **Frozen**: during the rollback window of the rollout, a certificate for a name that has none yet is refused with `503 certificate_installs_frozen` and a message that says why and until when. Names that already have a certificate are served and renewed as usual.

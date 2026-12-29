@@ -1,6 +1,6 @@
 # Design
 
-Revision 2, after review round 1 (`reviews/2026-12-29-advise-1.md`) and the orchestrator's decisions (`steer.md`, and DECISION 7 on bead `mjolnir-08hs`). Written for a reader who has not seen the campaign. Earlier decisions it builds on are in ADR `0024` and the archived design of `add-gateway-apex-certs`; where this design changes one of them it says so. The last section, "Answers to review round 1", lists what changed for each review item and where. This change's own ADR is `docs/decisions/0026`.
+Revision 3. Revision 2 answered review round 1 (`reviews/2026-12-29-advise-1.md`) under the orchestrator's decisions (`steer.md`, and DECISION 7 on bead `mjolnir-08hs`). Revision 3 applies `steer.md` points 5 to 8 and brings this contract in line with the amended contract of `add-gateway-serving-query` (commit `3e226057`). Written for a reader who has not seen the campaign. Earlier decisions it builds on are in ADR `0024` and the archived design of `add-gateway-apex-certs`; where this design changes one of them it says so. The last section, "Answers to review round 1", lists what changed for each review item and where. This change's own ADR is `docs/decisions/0026`.
 
 ## Terms
 
@@ -26,6 +26,8 @@ Two operator commands also touch the store, both run by hand as the gateway's us
 
 - `mjolnir-gateway cert adopt apply` (D9) creates a name directory that does not exist yet, complete, in one step that fails if the directory exists.
 - `mjolnir-gateway cert authority set` (D3) replaces the one-word authority record of a name and nothing else.
+
+The serving gateway still starts no child process and its unit file is not edited by this change: no command is added to it, `KillMode` stays at its default and there is no `Delegate=`. The check of `add-gateway-serving-query` D16, which believes an answer only from a process in the unit's control group, rests on exactly that. The two commands above are run by hand outside the unit and never listen on anything.
 
 *Rejected: the controller keeps running `cert issue`, and a new `cert install` subcommand writes the result into the store.* Two processes would write bundles and would need a lock between a one-shot and the daemon. Renewal scheduling would stay in the controller, where `mjolnir-l2g1` lives, together with the timer, the rpc and the `systemd-run` chain. Each name would keep its own ACME account.
 
@@ -177,14 +179,14 @@ Both files are unknown to the previous gateway binary, which enumerates bundles 
 
 **What the gateway does with it.** It reads the file at startup, on reload, and through `config check` and `config classify`, with the bounded regular-file reader the configuration uses. It accepts a file of at most 1 MiB (1,048,576 bytes; one byte more is refused) and at most 1,000 names, in file order; names after the thousandth are ignored and counted. A name must be a canonical lowercase ASCII hostname of at most 253 bytes with no wildcard, no trailing dot and no empty label; anything else is skipped, counted, and logged once, and the valid rows around it count. A `version` other than 1 makes the whole file unreadable. A missing file is an empty list. A file that cannot be read or parsed never stops a start or a reload: at startup the list is empty, on reload the previous list stays in force, and routes and certificates are published as usual. The file is not part of the configuration digest, so a request never disturbs the confirmation of a route publication.
 
-**The gateway says which list it holds.** The answer of D7 carries the SHA-256 of the bytes of the requests file the gateway last accepted, the number of names it took and skipped, and, when the last read was refused, the reason and the digest of the refused bytes. This is the acknowledgement the controller waits for.
+**The gateway says which list it holds.** The answer of D7 carries the SHA-256 of the bytes of the requests file the gateway last accepted, the number of names it took and skipped, and, when the last read was refused, one word for the kind of refusal and the digest of the refused bytes. This is the acknowledgement the controller waits for.
 
 **One controller process owns the file.** `Mjolnir.Gateway.CertRequests` replaces it whole. Nothing else in the controller writes it, so there is no read-modify-write between processes and no lock on any gateway file.
 
 - *Durable replacement.* It writes a unique temporary file in the same directory, syncs it, renames it over the file, and syncs the directory. It does not use `BaseFile`, whose rename helper syncs neither. If any step fails, the caller gets an error and the request is not reported as accepted; the process then reads the file again and takes what is on disk as its list.
 - *It never overwrites what it could not read.* At start it reads the file. A missing file is an empty list. A file that cannot be read, is not JSON, has a `version` other than 1, or has a row it cannot fully understand (no `name`, a wrong type) puts the process in a fault state: it writes nothing, `request` and `withdraw` return an error (`503 certificate_requests_unreadable` at the API), and it logs the reason. The operator repairs or moves the file. Fields it does not know in a row it understands are kept when the file is rewritten.
 - *It retries until the running gateway has the list.* After every write, at start, and then every 60 seconds while they differ (every five minutes after ten tries), it compares the digest of its file with the digest the gateway reports. While they differ it reloads the gateway (`systemctl reload mjolnir-gateway`), at most once in ten seconds. A withdrawal is a change of bytes like any other and is retried the same way. So a controller that died after the rename and before the signal, or a reload the gateway refused, is repaired without another API call. A request for a name that is already in the file changes no byte, and still starts this comparison. While the base configuration itself is broken the gateway refuses every reload; the controller keeps trying and reports the list as not acknowledged.
-- *When the gateway cannot be asked* (no socket, the serving-query setting `off`, a gateway without the operation, or a peer the controller could not verify), the process cannot see an acknowledgement. It reloads once per change and once at start, and reports the list as not acknowledged.
+- *When the gateway gives no usable answer* (no socket, a gateway that does not have the operation, a peer that is not the gateway service, a reply that fails its checks), the process cannot see an acknowledgement. It reloads once per change and once at start, and reports the list as not acknowledged.
 
 *Rejected: a write command on a socket of the running gateway.* The socket of `add-gateway-serving-query` is read-only by design, and the campaign keeps files plus reload for what the controller tells the gateway.
 
@@ -261,7 +263,7 @@ A name is eligible when its declared issuer may act on it (D3), it is due (no us
 5. **Wait.** One deadline of 120 seconds, measured on a monotonic clock from the moment admission is settled, covers steps 4 and 5. Once a second it asks the gateway about the host.
    - `200` with `status` `unchanged` when step 2 saw the name served exactly.
    - `200` with `status` `installed` and `not_after` when an answer shows the name covered, selected as an exact entry, and the TLS listener bound.
-   - `500 cert_issue_failed` when the name's last attempt failed and that attempt is newer than step 2: same instance and a higher attempt number, or a different instance. Without the observation of step 2 no failure is attributed, and this answer is not given.
+   - `500 cert_issue_failed` when the name's last attempt failed and that attempt is newer than step 2: same instance and a higher attempt number, or a different instance. The body carries `reason`, the one word the gateway gave for the kind of failure. Without the observation of step 2 no failure is attributed, and this answer is not given.
    - `202` with `status` `pending` and `not_after` null when the time runs out.
    The request stays in the file in every case, and the gateway retries after its recorded wait.
 
@@ -275,7 +277,15 @@ The living requirement changes in one place, and the delta amends it explicitly:
 
 ### The `certificates` operation on the serving socket
 
-This design invents no second channel. It uses the socket of `add-gateway-serving-query`: its path, its framing of one JSON line each way, its check of the caller's user id, its limits, and, after that contract's amendment, the controller's check that the answering peer is the supervised gateway process. An answer from a peer the controller could not verify counts as no answer here too. That contract keeps its one operation and says later changes may add operations that only read, and that an unknown operation is answered `bad_request` (`steer.md`, point 3). This change adds one, and it reads.
+This design invents no second channel and no second client. It uses the socket of `add-gateway-serving-query` as that contract defines it after its amendment (its D2, D4, D7 and D16), and it obeys the three rules that contract sets for every operation.
+
+- **It only reads.** It changes no route, certificate, configuration, counter or file.
+- **An unknown operation is `bad_request`, and that means "this gateway does not have the operation".** A gateway built before this change answers `certificates` that way. The controller reads it as exactly that and never as a missing socket; the fallback of that contract's D11 is about confirming a publication and is not involved. For certificates there is no fallback at all.
+- **It states its instant.** A certificate answer does not come from the prepared `applied` bytes, because the catalog changes when a certificate is stored, without a load. The operation takes one snapshot of the certificate catalog, the same value the TLS listener reads, and `certificates` and `host.served` both come from that one snapshot. It then reads the issuer's published state, a value only the issuer writes, for `issuer`, `requests` and `wanted`. Those are two instants, a few instructions apart, and no decision of the controller combines them: "served" is read from the catalog part alone and "failed" from the issuer part alone. The operation does not take the status lock of that contract's D3 and moves none of `started`, `finished` and `generation`; storing a certificate moves none of them either.
+
+**On the controller's side every read goes through `Mjolnir.Gateway.Serving.fetch`.** This change gives that function a second request line and a second list of checked fields. Everything else is the code that contract builds and is used as it is, not copied and not relaxed: the check that the answering peer is a process of the gateway's unit, before the connection and after the answer; the one deadline of one second; the separate process with a capped heap; reading to the first newline within 8 MiB; decoding with string keys; and handing the caller a new term that holds only the checked fields. The request line is one of two fixed shapes. The host in it is a name the controller has already made canonical, from the API call or the registry; nothing the controller sends is taken from a reply.
+
+The setting `MJOLNIR_GATEWAY_SERVING_QUERY` chooses how a publication is confirmed. It does not govern certificate reads: with `off` the controller still asks the socket about certificates, because nothing else can answer. (That contract's D11 says of `off` that "the socket is never asked". This is the one sentence of the sibling that this design reads more narrowly; it is listed at the end under "After the sibling's amend".)
 
 Request: `{"v":1,"op":"certificates"}`, or `{"v":1,"op":"certificates","host":"shop.example.com"}`. Answer:
 
@@ -285,17 +295,17 @@ Request: `{"v":1,"op":"certificates"}`, or `{"v":1,"op":"certificates","host":"s
  "listeners": {"tls": true, "quic": false},
  "requests": {"sha256": "<64 hex, or null>", "count": 14, "skipped": 0, "refused": null},
  "issuer": {"attempt_seq": 41,
-            "account": {"state": "ok", "until_unix": null, "error": ""},
+            "account": {"state": "ok", "until_unix": null, "kind": null},
             "first_issue": {"used": 3, "limit": 10, "next_place_unix": null}},
  "certificates": [
-   {"host": "shop.example.com", "names": ["shop.example.com"], "source": "stored",
+   {"host": "shop.example.com", "names": ["shop.example.com"], "more_names": false, "source": "stored",
     "authority": "request", "produced_by": "request",
     "not_before": 1798000000, "not_after": 1805776000,
     "sha256": "<64 lowercase hex of the leaf>", "issuer_dn": "C=US, O=Let's Encrypt, CN=R11"}],
  "wanted": [
    {"name": "shop.example.com", "issuer": "http-01", "declared_by": "request", "authority": "request",
     "state": "ok", "next_permitted_unix": null,
-    "last_attempt": {"seq": 40, "state": "stored", "error": "", "ended_unix": 1798000100}}],
+    "last_attempt": {"seq": 40, "state": "stored", "kind": null, "ended_unix": 1798000100}}],
  "host": {"name": "shop.example.com",
           "declared": {"issuer": "http-01", "declared_by": "request"},
           "covered": true, "exact": true,
@@ -303,16 +313,34 @@ Request: `{"v":1,"op":"certificates"}`, or `{"v":1,"op":"certificates","host":"s
 ```
 
 - `listeners.tls` is true when the gateway has a TCP TLS listener bound. A catalog exists even when the configuration has no TLS listener at all, so a certificate in the catalog is not yet a certificate anyone can be handed.
-- `requests` is the acknowledgement of D4: the digest of the requests file last accepted (`null` when none was ever read), and `refused` with a reason and the digest of the refused bytes when the last read was refused.
+- `requests` is the acknowledgement of D4: the digest of the requests file last accepted (`null` when none was ever read), and `refused`, which is `null` or `{"kind": "io" | "parse" | "version" | "too_large", "sha256": "<digest of the refused bytes>"}`.
 - `issuer.attempt_seq` counts every attempt the issuer has started in this process, for any name. `account` and `first_issue` are the two shared states of D6.
-- `certificates` is the catalog at the instant of the answer: every `[[cert]]` entry (`source: "cert"`), every stored bundle (`stored`), the previous combined certificate (`combined`) and the static one (`static`). `host` is the name the catalog looks the entry up by: the configured host of a `[[cert]]` block, or the stored name; it is `null` for the last two. It is separate from `names`, the names in the certificate, because a block's host can be covered by a wildcard name and equal none of them. `authority` and `produced_by` are the two records of D3 and are `null` for entries that are not stored. No key material and no file path is in the answer.
-- `wanted` has one entry for each name the configuration declares or reserves and each requested name, with the issuer's word on it: `ok`, `due`, `running`, `waiting`, `deferred` (the first-issue allowance is used up), `held`, `blocked`, `zone_not_visible`, `reserved`, `manual`. `last_attempt` is in memory and is `null` after a restart; `seq` is the value `attempt_seq` had when that attempt started, so two attempts in the same second, or a retry, are never confused. `error` is the CA's or the issuer's message, at most 512 bytes. `next_permitted_unix` comes from the attempt record on disk.
-- `host` is present when the request named one. `served` is what the TLS listener would select for that server name at this instant, computed by the same selection function, not by a copy of its rule. It is `null` when the selection yields no certificate at all, or when `listeners.tls` is false; `covered` and `exact` are then false. `covered` is also false when the selection yields only the default certificate. `exact` is true when the certificate was selected as an exact `[[cert]]` or an exact stored name.
-- When the request names a host, `certificates` and `wanted` hold only the entries for that host, so the once-a-second question of step 5 has a small answer. Without a host the answer is the whole catalog; at the file's limit of 1,000 names that is under 2 MiB, inside the socket's limit of 8 MiB.
+- `certificates` is the catalog: every `[[cert]]` entry (`source: "cert"`), every stored bundle (`stored`), the previous combined certificate (`combined`) and the static one (`static`). `host` is the name the catalog looks the entry up by: the configured host of a `[[cert]]` block, or the stored name; it is `null` for the last two. It is separate from `names`, the names in the certificate, because a block's host can be covered by a wildcard name and equal none of them. `names` holds at most 100 names, and `more_names` says that the certificate has more. `authority` and `produced_by` are the two records of D3 and are `null` for entries that are not stored. No key material and no file path is in the answer.
+- `wanted` has one entry for each name the configuration declares or reserves and each requested name, with the issuer's word on it: `ok`, `due`, `running`, `waiting`, `deferred` (the first-issue allowance is used up), `held`, `blocked`, `zone_not_visible`, `reserved`, `manual`. `last_attempt` is in memory and is `null` after a restart; `seq` is the value `attempt_seq` had when that attempt started, so two attempts in the same second, or a retry, are never confused. Its `state` is `running`, `stored`, `failed` or `superseded`. `next_permitted_unix` comes from the attempt record on disk.
+- `host` is present when the request named one. `served` is what the TLS listener would select for that server name, computed by the same selection function on the same snapshot, not by a copy of its rule. It is `null` when the selection yields no certificate at all, or when `listeners.tls` is false; `covered` and `exact` are then false. `covered` is also false when the selection yields only the default certificate. `exact` is true when the certificate was selected as an exact `[[cert]]` or an exact stored name.
+- When the request names a host, `certificates` and `wanted` hold only the entries for that host, so the once-a-second question of step 5 has a small answer. Without a host the answer is the whole catalog; at the file's limit of 1,000 names that is under 2 MiB, inside the socket's limit of 8 MiB, and an answer that would be larger is the socket's `too_large`.
 
-A certificate the issuer stores appears in the next answer without a reload; the generation of the serving answer does not change, as that contract says. The answer reads the catalog the way the TLS listener does and takes no lock the proxy path takes. The issuer publishes its per-name state as a value that only it writes.
+**No message text crosses the socket.** That contract reports a refused reload as a `kind` word from a closed list, because the loader's message can quote configuration. This design follows the same rule, and has a stronger reason: the CA's text for a failed HTTP-01 validation quotes what the tenant's own server answered. So a failure is one word, and the full message stays in the gateway's journal, where it is logged today.
 
-There is no inference fallback for certificates. When the controller gets no answer (no socket, the setting `off`, a gateway that answers `bad_request`, an unverified peer, a timeout): a request that was admitted returns `pending`, and no positive statement is made.
+- A failed attempt has `kind`: `validation` (the CA could not validate the challenge), `rate_limited`, `rejected_name` (the CA refuses the name, a CAA refusal included), `ca_error` (any other answer of the CA), `ca_unreachable`, `timeout` (the five-minute limit), `dns` (Cloudflare or the zone; DNS-01 only), `store` (the certificate was not acceptable or could not be written), `internal`.
+- A waiting account has `kind`: `rate_limited`, `ca_error`, `ca_unreachable`, `timeout`, `internal`.
+- The only free text in the answer is `issuer_dn`, the name of the CA taken from the certificate. The API returns that text today. The gateway cuts it to 255 bytes and replaces every byte outside printable ASCII.
+
+**The answer is used whole or not at all.** In the manner of that contract's D7, `Serving.fetch` returns the checked answer only when all of this holds, and `:unavailable` otherwise, logging a word for the failed check and never bytes of the reply:
+
+- `v` is 1, there is no `error` member, and `instance` is 32 lowercase hex characters.
+- `listeners.tls` and `listeners.quic` are booleans.
+- Every count, attempt number and time is an integer from 0 to 2^63 − 1, or `null` where the list above allows it.
+- Every digest and fingerprint is 64 lowercase hex characters, or `null` where allowed.
+- Every word (`source`, `authority`, `produced_by`, `issuer`, `declared_by`, each `state`, each `kind`) is one of the words listed in this section.
+- Every `host`, `name` and entry of `names` is at most 253 bytes of lowercase letters, digits, hyphens and dots, with an optional leading `*.`.
+- `names` has at most 100 entries; `certificates` at most 4,096; `wanted` at most 2,048.
+- `issuer_dn` is at most 255 bytes of printable ASCII.
+- When the request named a host, `host.name` equals it, and `covered` and `exact` are false whenever `served` is `null` or `listeners.tls` is false.
+
+A certificate the issuer stores appears in the next answer without a reload.
+
+**What "no answer" means here.** `Serving.fetch` gives a checked answer, or says the entry is absent, or that the answer is unavailable, or, new with this change, that the gateway does not have the operation (`bad_request`). The last three are told apart in the log and in `CertRequests`' status. For what the controller says about a certificate they have the same effect, because there is nothing to fall back to: a request that was admitted returns `pending`, and no positive statement is made.
 
 ### What existing callers see
 
@@ -388,7 +416,9 @@ The rollout has one order and one rule: the old nightly renewal keeps running un
 
 ### The freeze
 
-The controller has one new setting, `MJOLNIR_CERT_INSTALLS`, with two values. `open` is normal operation. `frozen` refuses a certificate request for a name that has none yet: `POST /api/certs/issue` answers `503 certificate_installs_frozen`, with a `detail` that says new certificate installs are paused while a certificate migration can still be rolled back, that certificates already installed keep being served and renewed, and when the pause is due to end. An unset value means `frozen`, so a release activated without the setting cannot admit a name by accident; development and test configurations, and the bootstrap of a new host, set `open`. Names that already have a request, and names the base configuration declares, are answered as usual, because they add nothing. Requests are not withdrawn while frozen. Setting an app's domain is not frozen: it creates a route, which the previous release understands. `MJOLNIR_CERT_INSTALLS_FROZEN_UNTIL` holds the planned end as text for the message; once it has passed and the setting is still `frozen`, the controller logs an error every hour.
+The controller has one new setting, `MJOLNIR_CERT_INSTALLS`, with two values. `open` is normal operation and is what an unset value means, so a new host issues certificates without anyone having to find the setting (`steer.md`, point 6). `frozen` refuses a certificate request for a name that has none yet: `POST /api/certs/issue` answers `503 certificate_installs_frozen`, with a `detail` that says new certificate installs are paused while a certificate migration can still be rolled back, that certificates already installed keep being served and renewed, and when the pause is due to end. A value that is set and is neither word is treated as `frozen` and logged as an error at start, so a misspelt `frozen` cannot open the door. Names that already have a request, and names the base configuration declares, are answered as usual, because they add nothing. Requests are not withdrawn while frozen. Setting an app's domain is not frozen: it creates a route, which the previous release understands. `MJOLNIR_CERT_INSTALLS_FROZEN_UNTIL` holds the planned end as text for the message; once it has passed and the setting is still `frozen`, the controller logs an error every hour.
+
+**The running controller says which mode it is in.** Because the default is `open`, the handoff cannot rely on the file `/etc/mjolnir/env`; it has to hear it from the process. `Mjolnir.Gateway.CertRequests.status/0`, called through the release's `rpc`, returns the mode in force in the running process (`open` or `frozen`), the stated end, the number of requests, and whether the gateway has acknowledged the list. The controller also logs one line with the mode when it starts. Step H1 calls `status/0` after the new release is active and does not go on to H2 unless the answer is `frozen`. If it is `open`, the handoff stops there: nothing has been seeded or copied yet, the operator sets the value, restarts the controller and asks again.
 
 The freeze is what makes a plain restore sufficient. Every name that has a certificate at the freeze is an inventory row, no row is added afterwards, and so the base file saved at the handoff contains a block for every one of them.
 
@@ -400,7 +430,7 @@ The freeze is what makes a plain restore sufficient. Every name that has a certi
 | R1 | New gateway, configuration unchanged | block | nightly timer (the old controller runs the one-shot of the new binary) | old path | restore binary and unit |
 | R2 | Proof: the operator declares one name that has no certificate today under a `[[domain]]` with `certificates = "http-01"` and reloads. The gateway issues it into the store | block | nightly timer | old path | remove that block, reload |
 | R3 | Gate, no change: every inventory row is at least seven days from refusal (a row that is not is renewed through the old controller's rpc first); `plan` gives every row a renewal owner; the new controller release is built and staged | block | nightly timer | old path | |
-| H1 | **Handoff begins.** Stop and disable the timer; confirm its service is not running and no `cert issue` process is running; activate the new controller with installs frozen | block | nobody, for at most two hours | refused, 503 | activate the saved release, restore the timer units and their state |
+| H1 | **Handoff begins.** Set `MJOLNIR_CERT_INSTALLS=frozen` and the end time in `/etc/mjolnir/env` (the old release ignores both). Stop and disable the timer; confirm its service is not running and no `cert issue` process is running; activate the new controller. **Check: `CertRequests.status/0` on the running controller answers `frozen`. If it does not, stop here** | block | nobody, for at most two hours | refused, 503 | activate the saved release, restore the timer units and their state |
 | H2 | Baseline: save `gateway.toml` again. For every row, handshake with the origin address directly, with the row's host as server name, and record fingerprint and `not_after`. Where an edge fronts the name, record the public result separately; it is not evidence about the origin | block | nobody | refused | as H1 |
 | H3 | Seed: `CertRequests.seed/0` and the operator requests decided in R3. Set `certificates` on the apexes of D2. Reload, and wait for the gateway to acknowledge the list. `plan` again: no row is `none` | block | nobody. A base name set to `http-01` with no block and no certificate is ordered now | refused | remove the keys, reload, then as H1. Seeded rows are inert while blocks exist; the seed is recorded apart from ordinary requests |
 | H4 | `apply` | block (the copy in the store is shadowed) | nobody | refused | as H3; the copies are inert under their blocks |
@@ -416,7 +446,7 @@ The freeze is what makes a plain restore sufficient. Every name that has a certi
 
 - H5 must pass within two hours of H1. If it has not, or any check from H1 to H5 fails, the handoff is undone in reverse order and the timer runs again. Two hours without a renewer is safe because R3 required seven days on every row.
 - Let E be the earliest refusal instant of any inventory row at H2, counted on the certificates in the blocks' files, because those are what a rollback puts back. The window is planned at 48 hours. It ends, by R6 or by RB, no later than the earlier of seven days after H1 and E minus 48 hours. The 48 hours are the recovery time: restoring the files and the release, then renewing the rows nearest their end through the old rpc one at a time, with room for a refused order's one-hour wait. R3's seven days make this at least five days after H1.
-- The abort instant is printed by `plan`, written into the rollout bead as the due date of R6, and put into `MJOLNIR_CERT_INSTALLS_FROZEN_UNTIL`, after which the controller's hourly error is the monitor.
+- The abort instant is printed by `plan`, written into the rollout bead as the due date of R6, and put into `MJOLNIR_CERT_INSTALLS_FROZEN_UNTIL` at H1, after which the controller's hourly error is the monitor.
 
 ### Procedure RB: what restores renewal for every name present at the freeze
 
@@ -440,14 +470,14 @@ A block restored by RB can hold an older certificate than the store, because the
 
 After R6, a new name has only a request, and no restore of old files gives it a block. Rolling back either program is then a forward repair, not this procedure.
 
-**Mixed versions outside the window.** A new controller beside a gateway binary that does not know `config classify --json` writes nothing and answers 503. A new controller beside a running gateway without the socket, or without the `certificates` operation, admits a request and answers `pending`, never anything positive. The review found this distinction sound and it is unchanged. The rollback of route confirmation itself belongs to `add-gateway-serving-query`.
+**Mixed versions outside the window.** A new controller beside a gateway binary that does not know `config classify --json` writes nothing and answers 503. A new controller beside a running gateway without the socket, or one that answers `certificates` with `bad_request` because it does not have the operation, admits a request and answers `pending`, never anything positive. The review found this distinction sound and it is unchanged. The rollback of route confirmation itself belongs to `add-gateway-serving-query`.
 
 ### Rehearsal R0a
 
 In a Mjolnir VM, with a copy of the shape of the production configuration, the stand-in CA issuing short-lived certificates, and the real previous binaries of gateway and controller:
 
 1. R1 to H5 forward, with one row already inside its renewal lead at H5: the issuer renews it and the probe accepts the successor, and refuses an unrelated certificate.
-2. An install attempted in the window is refused with `certificate_installs_frozen`.
+2. An install attempted in the window is refused with `certificate_installs_frozen`. With the setting left out at H1, `status/0` answers `open` and the handoff stops before H2.
 3. RB with the gateway kept: the old timer renews a row through its next due date, and the old list shows every row.
 4. RB with both programs: the previous gateway starts on the result (authority and provenance files, requests file and staging place present), serves every row, and the old timer renews a row through its next due date.
 5. A paused handoff: H1 done and H5 not reached in time. The undo runs and the old timer renews a row that is due.
@@ -474,6 +504,7 @@ Carried through admission, so the entitlement check has what it needs:
 - *Seeding* (H3) records binding and reference as the lookup resolves them and `seed` as the caller. A block host that resolves to neither an app domain nor a live alias is not seeded; the operator decides it by hand.
 - *Reassignment.* When a name that is already requested is requested again through another binding or by another caller, the row's binding fields are updated to the newer one. The name stays, and nothing is ordered because of it.
 - *Withdrawal.* Nothing withdraws a request automatically in this change. `withdraw/1` is an operator rpc. A request outlives its binding, as an installed block does today.
+- *The registry.* Admission reads the registry to find the app that has the domain and never writes it. A row of the requests file names the app, never a VM, so it holds nothing that a deploy or a domain edit could make stale. `add-gateway-serving-query` D15 changes a domain edit into `Registry.set_domain`, which edits the domain of the row as it is at that moment; this design fits it unchanged: setting or removing a domain adds and withdraws no request, and the `cert_present` it returns is the read of D7.
 
 Left to `mjolnir-nq5x`: the entitlement check itself, uniqueness of a hostname at the moment a registry row is written, automatic withdrawal when a binding ends, and an allocation per owner.
 
@@ -490,8 +521,8 @@ Left to `mjolnir-nq5x`: the entitlement check itself, uniqueness of a hostname a
 3. From H1 to H5 nobody renews an inventory row (D10). Two hours is the limit, and seven days is the margin behind it.
 4. `apply` copies private keys. Source and destination are both mode 0600 files of the gateway's user on the same host; no key leaves the host or enters the controller.
 5. The challenge table answers any token for any Host. So does the webroot today; tokens come from the CA and are not guessable.
-6. The query socket gains a second operation (D7). It reads memory only, returns no key and no path, and is behind the same caller check and limits; what an allowed caller learns is which names have certificates, their expiry, and the CA's last error text.
-7. New installs are refused for up to seven days (D10). That is the price of a rollback that needs no per-host bookkeeping; the refusal says why and until when.
+6. The query socket gains a second operation (D7). It reads memory only, returns no key and no path, and is behind the same caller check and limits; what an allowed caller learns is which names have certificates, their expiry, and one word for the kind of the last failure. No message of the CA or of the loader crosses the socket.
+7. New installs are refused for up to seven days (D10). That is the price of a rollback that needs no per-host bookkeeping; the refusal says why and until when. The freeze is off unless set, so the handoff asks the running controller for its mode and stops if the answer is not `frozen`.
 
 ## Answers to review round 1
 
@@ -511,7 +542,7 @@ Nothing in the review is disputed. Each code citation I relied on was read again
 
 **7. Renewal deadline and baseline.** D10 under DECISION 7: the old timer runs until H1; `plan` inventories every block from the raw file, marks the rows the old timer serves, and gives each a renewal owner, refusing `none`; H1 drains the old work; H2 takes the baseline again; the abort times are defined from the earliest refusal minus 48 hours of recovery and are monitored through the freeze setting; the origin is probed with the server name, apart from any edge; equality is required of the copy and a verified successor accepted for live serving. Requirements "Every certificate the old renewal served has a renewal owner", "Existing certificates are adopted by copy". Tasks G8, R0 to H5; rehearsal TR1 (a due leaf at H5) and TR5 (a paused handoff).
 
-**8. Rollback restores bytes, not renewal.** D10 under DECISION 7: installs are frozen from H1 to R6 (`MJOLNIR_CERT_INSTALLS`, unset means frozen, a 503 with a reason), the window is 48 hours as planned and seven days at most, and procedure RB restores renewal for every name present at the freeze, for either program; the two partial states that would leave a row without a renewer are named as not allowed. Requirement "New certificate installs can be frozen". Task C4; tests TC16, TC17; rehearsal TR2 to TR4 (an intervening install refused, and both programs and the timer through a renewal at the next due date).
+**8. Rollback restores bytes, not renewal.** D10 under DECISION 7: installs are frozen from H1 to R6 (`MJOLNIR_CERT_INSTALLS=frozen`, set at H1 and confirmed by the running controller before H2, a 503 with a reason; unset means `open`, by `steer.md` point 6), the window is 48 hours as planned and seven days at most, and procedure RB restores renewal for every name present at the freeze, for either program; the two partial states that would leave a row without a renewer are named as not allowed. Requirement "New certificate installs can be frozen". Task C4; tests TC16, TC17; rehearsal TR2 to TR4 (an intervening install refused, and both programs and the timer through a renewal at the next due date).
 
 **9. Information lost in D7.** D7: the catalog's lookup host is carried apart from the names in the certificate; the API projection is defined, with today's filter, string dates and the CA's name; `cert_present` stays a boolean and unknown has its own field `cert_state`; a positive answer needs the TLS listener bound, and "no selection" is defined; step 2 is the observation before the write, and attempts are identified by instance and a counter, not by time. Confirmed in the clients: `DomainSetResponse.cert_present` is `bool`, `CertSummary` and `CertIssueResponse` hold strings, and `send_text` accepts any 2xx. Requirements "The controller reports a certificate when the gateway serves it", "Certificate list shows live site aliases to any lister" (MODIFIED, `site-certs`), and the `gateway-serving-query` delta. Tasks C2, C3, C6, G10; tests TC12 to TC15, TC18, TC19 and TG34 to TG37, through the router and the CLI, with 200, 202, 409, 500 and 503.
 
@@ -522,3 +553,21 @@ Nothing in the review is disputed. Each code citation I relied on was read again
 **Can follow 2 (boundary tests).** Taken as test lines: TG6 to TG8 (byte boundary, version, mixed rows, digest unchanged), TG38 (challenge cleanup on cancellation), TG39 (webroot still answers during issuance), TG40 (`--requests`, bad `certificates` value), TG41 (alias deleted during renewal), TG36 (socket size and deadline), TC22 (the controller's own write limits), and the raw block inventory in TG27.
 
 **Can follow 3 (the next two nodes).** D12 now says where account persistence lives and recommends that `mjolnir-08hs.3` take it into its commit point, and lists the four things a separate issuer process needs beyond the webroot. Both are notes for those nodes; nothing is added to this change and no bead is needed.
+
+### After the sibling's amend
+
+Revision 3 reconciles this contract with `add-gateway-serving-query` as amended (commit `3e226057`; its design D1, D2, D4, D7, D14, D15, D16 and its spec were read) and applies `steer.md` points 5 to 8. This is task P2 done on the contract; P2 stays in `tasks.md` for the same reading of the code as built.
+
+1. **`bad_request` means "this gateway does not have the operation".** D7 and the `gateway-serving-query` delta now say so, keep it apart from a missing socket in the log and in `CertRequests`' status, and say that the inference fallback of the sibling's D11 is never involved in a certificate read. Test TC28.
+2. **The instant of a certificate answer.** D7 states it, as the sibling's rule 3 asks: one snapshot of the catalog for `certificates` and `host.served`, the issuer's published state for the rest, no use of the prepared `applied` bytes, no status lock, and `started`, `finished` and `generation` untouched. The delta's requirement names all three counters. Test TG37, beside the sibling's own G6.
+3. **Every read goes through `Serving.fetch`.** D7 no longer describes a client of its own. This change adds a second request line and a second list of checked fields to that function and uses its peer check, deadline, process and bounds as they are. D7 gains the list of checks for a certificate answer ("used whole or not at all"). Requirement "The controller reports a certificate when the gateway serves it"; task C2; tests TC28, TC29.
+4. **No message text in an answer.** `last_error` (512 bytes of the CA's text), the account's error text and the refusal reason are replaced by `kind` words from closed lists, and `issuer_dn` is bounded and made printable. The API's `cert_issue_failed` carries the word as `reason`. Tests TG37, TG45, TC15.
+5. **The unit.** D1 says this change adds no child process to the serving gateway and does not edit its unit: default `KillMode`, no `Delegate=`. Task G12 asserts it.
+6. **`Registry.set_domain`.** D11 says how admission fits the sibling's D15: it reads the registry and never writes it, and a request row names an app and never a VM.
+7. **Freeze default** (`steer.md`, point 6). Unset means `open`; a set value that is neither word is `frozen`; the running controller reports its mode through `CertRequests.status/0` and a line in the log; H1 checks it and stops if it is not `frozen`. Requirement "New certificate installs can be frozen"; task C4; tests TC16, TC30; rehearsal TR2.
+8. **Confirmed without change** (`steer.md`, points 5, 7, 8): the first-issue limit within one process lifetime, the new controller activated at the handoff, and a failed name retried when its wait ends.
+
+**One point where the sibling's text should change, not this one.** Its D11 says of the setting value `off`: "The socket is never asked, also not in step 2." Its spec requirement about that setting speaks only of how a publication is confirmed. This design reads the setting that way: it does not turn off certificate reads, because certificates have no other source and `off` is the sibling's fastest rollback, which should not also blank the certificate list and every `cert_present`. The sentence in the sibling's D11 should be scoped to confirming a publication. If the orchestrator decides the other way, this contract changes in one place: with `off`, every certificate read is "no answer".
+
+Two smaller notes, neither a disagreement. The sibling's D4 and D7 say the controller "sends the fixed request line" and that its request "names no host"; that describes the `serving` request, and the `certificates` request with a host is a second fixed shape whose host never comes from a reply. And the sibling's one-second deadline bounds each read here, so the wait of step 5 is at most 120 reads.
+

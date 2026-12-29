@@ -447,7 +447,7 @@ One controller process SHALL own the requests file and SHALL replace it whole an
 - AND the controller's list is what the file on disk holds
 
 ### Requirement: The controller reports a certificate when the gateway serves it
-The controller SHALL take "a certificate is served for this host" from the running gateway, through the `certificates` operation of its query socket (capability `gateway-serving-query`), and from nowhere else, and SHALL treat an answer from a peer it could not verify as no answer. It SHALL count a host as served only when the gateway's TLS listener is bound and the listener would select a usable certificate that covers the host. Before it adds a request it SHALL ask the gateway once and keep whether the name is already served exactly, the gateway's instance and the issuer's attempt number. After admission it SHALL wait at most 120 seconds and return: 200 with `status` `unchanged` when the name was served exactly before; 200 with `status` `installed` and `not_after` when the gateway comes to serve a certificate selected for exactly that name; `500 cert_issue_failed` when the gateway reports a failed attempt for the name that is newer than the one it noted, by instance and attempt number; otherwise 202 with `status` `pending` and a null `not_after`. Without the earlier answer it SHALL NOT return `cert_issue_failed`. The request SHALL stay in the file in every case. `not_after` SHALL be a string in the form the API returned before this change. `cert_present` SHALL stay a boolean wherever it was one: true only when the host is served, false otherwise, including when the gateway cannot be asked; a new field `cert_state` SHALL be `served`, `absent` or `unknown`.
+The controller SHALL take "a certificate is served for this host" from the running gateway, through the `certificates` operation of its query socket, and from nowhere else. It SHALL read that operation only through the one socket reader capability `gateway-serving-query` defines, with that reader's check of the answering peer, its deadline and its bounds unchanged, and SHALL treat an answer from a peer that is not the gateway service, a reply that fails its checks, a missing socket, and a gateway that answers `bad_request` because it lacks the operation, alike as no answer. The setting that selects how a publication is confirmed SHALL NOT turn certificate reads off. It SHALL count a host as served only when the gateway's TLS listener is bound and the listener would select a usable certificate that covers the host. Before it adds a request it SHALL ask the gateway once and keep whether the name is already served exactly, the gateway's instance and the issuer's attempt number. After admission it SHALL wait at most 120 seconds and return: 200 with `status` `unchanged` when the name was served exactly before; 200 with `status` `installed` and `not_after` when the gateway comes to serve a certificate selected for exactly that name; `500 cert_issue_failed`, with the gateway's one word for the kind of failure as `reason` and no text of the CA, when the gateway reports a failed attempt for the name that is newer than the one it noted, by instance and attempt number; otherwise 202 with `status` `pending` and a null `not_after`. Without the earlier answer it SHALL NOT return `cert_issue_failed`. The request SHALL stay in the file in every case. `not_after` SHALL be a string in the form the API returned before this change. `cert_present` SHALL stay a boolean wherever it was one: true only when the host is served, false otherwise, including when the gateway cannot be asked; a new field `cert_state` SHALL be `served`, `absent` or `unknown`.
 
 #### Scenario: Served
 - GIVEN the gateway stores and serves the certificate twenty seconds after the reload
@@ -466,9 +466,10 @@ The controller SHALL take "a certificate is served for this host" from the runni
 - AND the name is still in the requests file
 
 #### Scenario: Refused by the CA
-- GIVEN the gateway reports a failed attempt for the name with a higher attempt number than the one noted before the request
+- GIVEN the gateway reports a failed attempt of kind `validation` for the name, with a higher attempt number than the one noted before the request
 - WHEN the issue request is waiting
-- THEN it returns 500 with error `cert_issue_failed`
+- THEN it returns 500 with error `cert_issue_failed` and `reason` `validation`
+- AND neither the response nor the controller's log holds any text of the CA's answer
 - AND the name is still in the requests file
 
 #### Scenario: An old failure is not this request's failure
@@ -487,8 +488,19 @@ The controller SHALL take "a certificate is served for this host" from the runni
 - THEN both answers have status 200, `cert_present` false and `cert_state` `unknown`
 - AND the `mj` client built before this change prints the answer without an error
 
+#### Scenario: A gateway that lacks the operation
+- GIVEN a running gateway that answers the `certificates` request with `bad_request`
+- WHEN a certificate is issued for a new name and a route is published
+- THEN the issue returns 202 with `status` `pending`, with the name in the requests file
+- AND the publication is confirmed through the socket, not by inference
+
+#### Scenario: The publication setting is off
+- GIVEN the setting that selects how a publication is confirmed is `off`, and the gateway serves a certificate for a host
+- WHEN the status of that host's domain is read
+- THEN `cert_present` is true and `cert_state` is `served`
+
 ### Requirement: New certificate installs can be frozen
-The controller SHALL have a setting with the values `open` and `frozen`, and SHALL treat an unset value as `frozen`. While frozen it SHALL refuse a certificate request for a name that is not in the requests file and that the base configuration does not declare, with `503 certificate_installs_frozen` and a message that says existing certificates keep being served and renewed; it SHALL write nothing for that name; it SHALL NOT withdraw a request; and it SHALL answer for every other name as when open.
+The controller SHALL have a setting with the values `open` and `frozen`. It SHALL treat an unset value as `open`, and a value that is set and is neither word as `frozen`. The running controller SHALL report the value in force in its own process to the operator. While frozen it SHALL refuse a certificate request for a name that is not in the requests file and that the base configuration does not declare, with `503 certificate_installs_frozen` and a message that says existing certificates keep being served and renewed; it SHALL write nothing for that name; it SHALL NOT withdraw a request; and it SHALL answer for every other name as when open.
 
 #### Scenario: A new name during the freeze
 - GIVEN installs are frozen and `new.example.com` is an app's custom domain with no request
@@ -504,7 +516,19 @@ The controller SHALL have a setting with the values `open` and `frozen`, and SHA
 #### Scenario: The setting is missing
 - GIVEN the setting is not set
 - WHEN a certificate is issued for a new name
+- THEN the name is added to the requests file
+- AND the running controller reports `open`
+
+#### Scenario: The setting is misspelt
+- GIVEN the setting holds `frozzen`
+- WHEN the controller starts and a certificate is issued for a new name
 - THEN the status is 503 and the error is `certificate_installs_frozen`
+- AND the running controller reports `frozen` and has logged the value as an error
+
+#### Scenario: The handoff asks the running controller
+- GIVEN the environment file holds `frozen` and the controller was started before that line was added
+- WHEN the operator asks the running controller for its mode
+- THEN it reports `open`
 
 ### Requirement: The configuration check reports issuers
 `mjolnir-gateway config check --json` SHALL report `http01`, true when the gateway will order requested names, and `certificates`, one row for every name the base configuration declares or reserves and for every requested name, giving the name, the issuer or null, whether the pin, a `[[cert]]`, a `[[domain]]` or a request declared it, the apex that decided, the reason a reserved name has no issuer, and whether it is also requested. `names` SHALL be the DNS-01 names. The object's `version` SHALL stay 1. `--requests FILE` SHALL substitute a candidate requests file. `mjolnir-gateway config classify --json <host>` SHALL load as `config classify` does and SHALL report the host's class, `http01`, and that same declaration for the host, or null for an undeclared name.

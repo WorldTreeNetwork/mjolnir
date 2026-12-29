@@ -5,7 +5,7 @@ Design decisions are cited as D1 to D12. A test is done when it fails without th
 ## Before the build
 
 - [ ] P1 Review of this contract accepted (advise, other family)
-- [ ] P2 `add-gateway-serving-query` has landed. Read its contract again as built, in particular the three things this change leans on: the controller's check that the answering peer is the supervised gateway, the statement that later changes may add operations that only read, and `bad_request` for an unknown operation. If its framing, limits, peer check or module names differ from what D7 assumes, bring D7 and the `gateway-serving-query` delta in line before starting
+- [ ] P2 `add-gateway-serving-query` has landed. Its contract as amended (`3e226057`) was read and this contract brought in line with it in revision 3 (`design.md`, "After the sibling's amend"). Read it once more as built: `Mjolnir.Gateway.Serving.fetch` and its seams (`:serving`, `:unit_pids`), the operation table of the gateway's `serving` module, the meaning of `bad_request`, and the limits. If any differs from what D7 assumes, bring D7 and the `gateway-serving-query` delta in line before starting
 
 ## Gateway (`native/mjolnir_gateway/`, `systemd/gateway.toml.example`)
 
@@ -18,15 +18,16 @@ Design decisions are cited as D1 to D12. A test is done when it fails without th
 - [ ] G7 `config check --json`: `http01`, a row for every declared, reserved and requested name, `--requests`. `config classify --json <host>` on the tolerant loader (D8)
 - [ ] G8 `cert adopt plan | apply | verify`: raw block inventory, renewal owner, staging and publication that cannot replace, read-back through the store's reader, sync of the ancestors (D9)
 - [ ] G9 `cert authority show | set` (D3)
-- [ ] G10 The `certificates` operation on the query socket, and the issuer's per-name, account and allowance state as values only the issuer writes (D7)
+- [ ] G10 The `certificates` operation in the operation table of the gateway's `serving` module: one snapshot of the catalog, the issuer's per-name, account and allowance state as values only the issuer writes, `kind` words in place of messages, no use of the prepared `applied` bytes and no touch of the status counters (D7)
 - [ ] G11 Example configuration shows `certificates` and a manual `[[cert]]`
+- [ ] G12 `systemd/mjolnir-gateway.service` is not edited by this change: no command added, no `KillMode=`, no `Delegate=`; the serving gateway starts no child process (the peer check of `add-gateway-serving-query` D16 rests on it)
 
 ## Controller and client (`lib/`, `config/`, `test/`, `scripts/`, `systemd/`, `native/mjolnir_client/`)
 
 - [ ] C1 `Mjolnir.Gateway.CertRequests`: one process owns the file; durable replacement with its own writer; the fault state; reconciliation against the gateway's digest at start, after a change and on a timer; `request/2` with binding and caller, `withdraw/1`, `list/0`, `seed/0` (D4, D10 H3, D11)
-- [ ] C2 `Mjolnir.API.Certs.issue/2` as D7 steps 1 to 5, with the one loader call of D8
+- [ ] C2 `Mjolnir.API.Certs.issue/2` as D7 steps 1 to 5, with the one loader call of D8. Every read of the socket is `Mjolnir.Gateway.Serving.fetch` with the second request line and the checked fields of D7; no other code opens the socket, and the peer check, deadline and bounds of that function are not changed
 - [ ] C3 The projections of D7: `cert_present` as a boolean with `cert_state` beside it, `GET /api/certs` from the `certificates` operation with today's filter and string forms, and the router's mapping of 200, 202, 409, 500 and 503
-- [ ] C4 `MJOLNIR_CERT_INSTALLS` (`open`, `frozen`, unset means `frozen`) and `MJOLNIR_CERT_INSTALLS_FROZEN_UNTIL`, the refusal and its message, the hourly error once the time has passed; `open` in `config/dev.exs`, `config/test.exs` and the host bootstrap (D10)
+- [ ] C4 `MJOLNIR_CERT_INSTALLS` (`open`, `frozen`; unset means `open`; any other set value means `frozen` and is logged as an error) and `MJOLNIR_CERT_INSTALLS_FROZEN_UNTIL`, the refusal and its message, the hourly error once the time has passed; `CertRequests.status/0` and the line at start that report the mode in force in the running process (D10)
 - [ ] C5 Remove `lib/mjolnir/gateway/certs.ex`, `renew_due` and the one-shot issue, `BaseFile.transact/1`, `systemd/mjolnir-cert-renew.{service,timer}`; `scripts/deploy.sh` no longer installs the timer and disables it on the host
 - [ ] C6 `mj`: `cert issue` prints a hint with a `pending` result; `domain` and `apps` print `cert_state` when present. `scripts/smoke-custom-domain.sh` asserts that the hash of `gateway.toml` is the same before and after an issue, and probes the origin with the server name apart from the public probe
 
@@ -69,14 +70,15 @@ Gateway:
 - [ ] TG33 `verify --candidate` exits non-zero and names the host when a block is removed for a name that was not adopted, when ACME is disabled in the candidate, when the adopted name's authority would be held, when the selection for the host is not the stored exact entry, and when the chain in the store differs from the block's; it exits zero when every removed block passes
 - [ ] TG34 The `certificates` operation: entries carry the lookup host apart from the names (a `[[cert]]` whose certificate names only a wildcard), source, dates, fingerprint, the CA's name, authority and provenance, and no key or path
 - [ ] TG35 With a host, `served` equals the certificate a TLS handshake for that name receives, for an exact `[[cert]]`, an exact stored name, a wildcard and the default. With no TLS listener configured, and with no usable certificate at all, `served` is null and the host is neither covered nor exact
-- [ ] TG36 The operation keeps the socket's rules: a caller that is neither root nor the gateway's user receives nothing; a client that never reads is dropped at the deadline while proxied requests and a reload go on; the whole answer with 1,000 requested names and 512-byte errors is within the answer limit; an answer for one host holds that host's entries only; a request over the request limit gets the socket's size error
-- [ ] TG37 A certificate the issuer stores appears in the next answer with no reload and the same generation. Two names refused in the same second have different attempt numbers; after a restart the instance differs and no last attempt is reported. The requests digest follows an accepted file and stays, with `refused`, after a bad one. The account wait and the used-up allowance are reported
+- [ ] TG36 The operation keeps the socket's rules: a caller that is neither root nor the gateway's user receives nothing; a client that never reads is dropped at the deadline while proxied requests and a reload go on; the whole answer with 1,000 requested names, each with a failed last attempt, is within the answer limit; an answer for one host holds that host's entries only; a request over the request limit gets the socket's size error
+- [ ] TG37 A certificate the issuer stores appears in the next answer with no reload, and `started`, `finished` and `generation` of the serving answer are what they were before the store and before the `certificates` request. Two names refused in the same second have different attempt numbers; after a restart the instance differs and no last attempt is reported. The requests digest follows an accepted file and stays, with `refused` and its kind, after a bad one. The account wait with its kind and the used-up allowance are reported
 - [ ] TG38 The challenge answer is served with status 200 while its attempt runs and 404 after it ends by success, refusal, timeout, a dropped certificate and a panic; an unknown token is 404; the webroot directory stays empty
 - [ ] TG39 While an HTTP-01 order is open, a file in the webroot is still served at its token path, so `cert issue` and the relay's script work during issuance
 - [ ] TG40 `config check --json --requests FILE` reports the candidate's names; `certificates = "tls-alpn"` fails the check; `config classify --json` with a drop-in that does not parse exits zero, and with a missing base file prints class `reject`, `http01` false and a null declaration; without `--json` it prints the one word it prints today
 - [ ] TG41 The site alias of a requested name is deleted while its order is open: the order completes and the certificate is stored
 - [ ] TG42 Two distinct canonical names never share a directory, including `a--b.example.com` and `a-b.example.com`, and the directory name maps back to the name (`mjolnir-v8g6`)
 - [ ] TG43 With the pin set, the DNS-01 list equals the pin whatever `certificates` and `[[cert]]` say
+- [ ] TG45 No message text: the CA refuses a validation with a message that quotes a marker string served by the name's own server, the loader refuses a requests file, and the account registration is refused with a message; the answer holds `validation`, the refusal kind and the account kind, and the marker and the messages appear nowhere in it. An `issuer_dn` with a control byte and 400 bytes is cut and made printable
 - [ ] TG44 Cutover and its undo: with adopted bundles, a reload without the blocks serves the same leaf and chain for every host as before, and a reload with the blocks restored does too
 
 Controller and client:
@@ -95,8 +97,8 @@ Controller and client:
 - [ ] TC12 `unchanged` when the look before the write saw the name served exactly; `installed` when it did not and a later answer does; 202 `pending` when the time runs out, with the name still in the file
 - [ ] TC13 500 `cert_issue_failed` only for a failed attempt that is newer than the look before the write: a higher attempt number in the same instance, or another instance. A failure already reported before the call, in the same second or earlier, gives `pending`. Without the earlier answer a failure is never attributed
 - [ ] TC14 A host is not counted as served when the answer says the TLS listener is not bound, when `served` is null, or when only the default certificate would be selected
-- [ ] TC15 Through the router: 200, 202, 409, 500 and each 503 with its error word; `not_after` is a string in today's form or null; the body has `fqdn`, `status`, `not_after` and no PEM
-- [ ] TC16 Frozen: a new name is 503 `certificate_installs_frozen` with the message and nothing written; a name already requested and a base-declared name are answered as when open; an unset setting behaves as `frozen`; after the stated end the error is logged
+- [ ] TC15 Through the router: 200, 202, 409, 500 and each 503 with its error word; `not_after` is a string in today's form or null; the body has `fqdn`, `status`, `not_after` and no PEM. A 500 has `reason` equal to the gateway's kind word, and neither the body nor the log holds text of the CA
+- [ ] TC16 With the setting unset, and with `open`, a new name is admitted and written. With `frozen` a new name is 503 `certificate_installs_frozen` with the message and nothing written, while a name already requested and a base-declared name are answered as when open. With `frozzen` the controller behaves as frozen and logs the value as an error at start. After the stated end the hourly error is logged
 - [ ] TC17 Frozen: `withdraw/1` is refused; setting an app's domain still works
 - [ ] TC18 `cert_present` is true, or false, never null, for an app with a custom domain and in the answer to setting a domain, in every state of the gateway; `cert_state` is `served`, `absent` or `unknown`. The answers parse with the response types of the `mj` client as deployed today (a test that pins those types)
 - [ ] TC19 `GET /api/certs`: `host` is the lookup host (a block whose certificate names only a wildcard), today's filter holds for the operator, an owner, an alias and an unreadable alias index, the fields are strings, and no answer from the gateway gives 503 `gateway_unavailable`
@@ -108,12 +110,14 @@ Controller and client:
 - [ ] TC25 No code path starts `mjolnir-gateway cert issue`, and `BaseFile.transact/1` no longer exists
 - [ ] TC26 `mj cert issue` against a 202 prints `pending` and exits zero; against 409 and 503 it exits non-zero with the body. `mj domain` prints `unknown` for `cert_state` `unknown`
 - [ ] TC27 A second request for a name through another binding or caller updates the row's binding fields, keeps the name, and causes no order
-- [ ] TC28 An answer from a peer the query client could not verify is no answer: `cert_state` is `unknown`, an issue returns `pending`, the list is 503
+- [ ] TC28 No answer, four ways, through the `:serving` and `:unit_pids` seams: a peer outside the gateway's unit, no entry at the path, a reply that fails a check, and `bad_request`. In each, `cert_state` is `unknown`, an issue returns `pending`, the list is 503, and the log names which of the four it was. With `bad_request`, a publication in the same test is still confirmed through the socket and not by inference. With the publication setting `off`, certificate reads are still made and answered
+- [ ] TC29 The checks on a certificate answer: a field of the wrong type, a word outside its list, a name with a slash, 101 names, an `issuer_dn` of 256 bytes, and `covered` true beside a null `served`, each make the reply unusable; an unknown extra key is dropped and the reply used; no atom is made and the log holds no bytes of a reply. A test that fails when any module but `Mjolnir.Gateway.Serving` opens the socket
+- [ ] TC30 `CertRequests.status/0` reports the mode in force in the running process, the stated end, the number of requests and the acknowledgement: a controller started without the setting reports `open` although the environment file has since gained `frozen`, and reports `frozen` after a restart. The line at start names the mode
 
 Rehearsal (D10, R0a), in a Mjolnir VM with the previous binaries of gateway and controller and short-lived certificates from the stand-in CA:
 
 - [ ] TR1 R1 to H5 forward, with one row inside its renewal lead at H5: the issuer renews it, the probe accepts that successor and refuses an unrelated certificate; every other row serves the fingerprint of H2
-- [ ] TR2 An install attempted between H1 and R6 is refused with `certificate_installs_frozen`
+- [ ] TR2 An install attempted between H1 and R6 is refused with `certificate_installs_frozen`. With the setting left out at H1, `status/0` answers `open` and the handoff stops before H2 with nothing seeded or copied
 - [ ] TR3 Procedure RB with the gateway kept: the old timer renews a row through its next due date, the old list shows every inventory row, and the new gateway creates no order for a row
 - [ ] TR4 Procedure RB with both programs: the previous gateway starts on the result, with authority and provenance files, the requests file and the staging place present, serves every row, and the old timer renews a row through its next due date
 - [ ] TR5 A paused handoff: H1 done and H5 not reached within the limit; the undo runs and the old timer renews a row that is due
@@ -126,7 +130,7 @@ Rehearsal (D10, R0a), in a Mjolnir VM with the previous binaries of gateway and 
 - [ ] R1 Gateway deployed, configuration unchanged; `config check --json` gives the same `names` as before; every row serves at the origin
 - [ ] R2 Proof: one operator name with no certificate today is issued over HTTP-01 into the store on production
 - [ ] R3 Gate: every row at least seven days from refusal; every row has a renewal owner; the new controller release is staged
-- [ ] H1 Timer stopped and disabled, nothing in flight, new controller active with installs frozen
+- [ ] H1 `MJOLNIR_CERT_INSTALLS=frozen` and the end time set; timer stopped and disabled, nothing in flight; new controller active. `CertRequests.status/0` on the running controller answers `frozen`, or the handoff stops here
 - [ ] H2 Baseline: base file saved; fingerprint and `not_after` of every row from the origin with the server name; the public result recorded apart
 - [ ] H3 Requests seeded and acknowledged; `certificates` set on the apexes; `plan` has no row `none`
 - [ ] H4 `apply`
