@@ -140,7 +140,7 @@ defmodule Mjolnir.Gateway.Publisher do
             answers[:generated_equals] != true or answers[:served_alone] != true ->
               :continue
 
-            not file_is_r?(path, routes) ->
+            not file_is_r?(path, routes, opts) ->
               :continue
 
             true ->
@@ -172,8 +172,10 @@ defmodule Mjolnir.Gateway.Publisher do
     end
   end
 
-  defp file_is_r?(path, routes) do
-    case File.read(path) do
+  defp file_is_r?(path, routes, opts) do
+    reader = Keyword.get(opts, :read_generated, &File.read/1)
+
+    case reader.(path) do
       {:ok, body} ->
         case Regex.run(~r/^# mjolnir-publication: (\d+)\s*$/m, body) do
           [_, file_id] -> body == Routes.render_toml(routes, file_id)
