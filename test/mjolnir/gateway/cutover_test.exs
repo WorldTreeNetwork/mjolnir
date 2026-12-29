@@ -2250,6 +2250,40 @@ defmodule Mjolnir.Gateway.CutoverTest do
     assert Enum.map(routes, & &1.backend) == [real <> ":3000", booting <> ":3000"]
   end
 
+  test "many blocked VMs do not use up the publication", %{dir: dir} do
+    path = Path.join(dir, "apps.toml")
+    {check, _} = file_check(path, fn _ -> [] end)
+    parent = self()
+
+    # Registered under a VM id, and silent when asked for their state.
+    blocked =
+      for i <- 1..40 do
+        spawn_link(fn ->
+          {:ok, _} = Elixir.Registry.register(Mjolnir.VMRegistry, "blocked-#{i}", nil)
+          send(parent, :registered)
+          Process.sleep(:infinity)
+        end)
+      end
+
+    for _ <- blocked, do: assert_receive(:registered, 1_000)
+    entry = {:ok, %{id: @b58, state: :running, net_config: %{guest_ip: "10.0.0.2"}}}
+    start_supervised!({Mjolnir.Gateway.CutoverStandIn, register: @b58, snap: elem(entry, 1)})
+    started = System.monotonic_time(:millisecond)
+
+    opts =
+      file_opts(path, check, [row("app", @b58), row("busy", "blocked-1")], budget: 10_000)
+      |> Keyword.drop([:running_vm_ids, :ip_resolver])
+
+    assert {:ok, routes, {:confirmed, _}} = Mjolnir.Gateway.Routes.render_and_reload(opts)
+    assert Enum.map(routes, & &1.subdomain) == ["app", "busy"]
+    assert System.monotonic_time(:millisecond) - started < 5_000
+
+    for pid <- blocked do
+      Process.unlink(pid)
+      Process.exit(pid, :kill)
+    end
+  end
+
   test "a malformed label or port of one extra does not stop the others", %{dir: dir} do
     path = Path.join(dir, "apps.toml")
     {check, _} = file_check(path, fn _ -> [] end)

@@ -687,12 +687,31 @@ defmodule Mjolnir.VM do
 
   @doc """
   List all running VMs.
+
+  Options:
+
+    * `:probe_timeout` — milliseconds to wait for one VM (default 5000)
+    * `:max_concurrency` — probes at once (default 16), or `:all`, which bounds
+      the whole call by one `:probe_timeout` however many VMs are blocked
   """
-  @spec list() :: [t()]
-  def list do
+  @spec list(keyword()) :: [t()]
+  def list(opts \\ []) do
+    probe_timeout =
+      Keyword.get_lazy(opts, :probe_timeout, fn ->
+        Application.get_env(:mjolnir, :vm_list_probe_timeout_ms, 5000)
+      end)
+
+    vms = registry_vms()
+
+    max_concurrency =
+      case Keyword.get(opts, :max_concurrency, 16) do
+        :all -> max(length(vms), 1)
+        n -> n
+      end
+
     # The {:resume, uuid} key is a reconcile claim, not a VM. Probing it calls
     # StateStore.get/1 with a tuple (mjolnir-l5a8).
-    registry_vms()
+    vms
     # Probe every VM concurrently. Serially this was N × up-to-5s, so a single
     # VM whose GenServer mailbox was briefly blocked (e.g. mid-heal on a wedged
     # guest) stalled the whole `GET /api/vms` response (mjolnir-l4i). Bounded
@@ -700,11 +719,7 @@ defmodule Mjolnir.VM do
     |> Task.async_stream(
       fn {vm_id, pid} ->
         try do
-          GenServer.call(
-            pid,
-            :get_state,
-            Application.get_env(:mjolnir, :vm_list_probe_timeout_ms, 5000)
-          )
+          GenServer.call(pid, :get_state, probe_timeout)
         catch
           # A registered-but-unresponsive VM must NOT vanish from the list —
           # omitting it made a live VM look destroyed (mjolnir-l4i). Surface a
@@ -712,7 +727,7 @@ defmodule Mjolnir.VM do
           :exit, _ -> unreachable_placeholder(vm_id)
         end
       end,
-      max_concurrency: 16,
+      max_concurrency: max_concurrency,
       timeout: :infinity,
       ordered: false
     )

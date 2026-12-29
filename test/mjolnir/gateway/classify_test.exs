@@ -25,6 +25,28 @@ defmodule Mjolnir.Gateway.ClassifyTest do
              Classify.classify("git.apps.example.com", "this is not toml", ["also not"])
   end
 
+  test "classify/3 answers for its documents, not for the files on disk, with routes enabled" do
+    was = Application.fetch_env(:mjolnir, :gateway_routes_enabled)
+    Application.put_env(:mjolnir, :gateway_routes_enabled, true)
+
+    on_exit(fn ->
+      case was do
+        {:ok, value} -> Application.put_env(:mjolnir, :gateway_routes_enabled, value)
+        :error -> Application.delete_env(:mjolnir, :gateway_routes_enabled)
+      end
+    end)
+
+    assert Mjolnir.Gateway.Config.routes_enabled?()
+    base = "[[domain]]\nsuffix = \"example.com\"\nfallthrough = \"parked\"\n"
+
+    route =
+      "[[route]]\napex = \"example.com\"\nsubdomain = \"app\"\nbackend = \"10.0.0.2:3000\"\n"
+
+    assert {:ok, :local} = Classify.classify("app.example.com", base, [route])
+    assert {:ok, :local} = Classify.classify("app.example.com", base <> route)
+    assert {:ok, :parked} = Classify.classify("example.com", base, [route])
+  end
+
   test "a missing base file is the classifier's reject, not an elixir parse" do
     Process.put(:mjolnir_gateway_classify, fn _host -> {:ok, :reject} end)
     assert {:ok, :reject} = Classify.for_host("blog.example.com")

@@ -57,7 +57,11 @@ defmodule Mjolnir.Gateway.Classify do
 
   def classify(host, base_toml, dropins)
       when is_binary(host) and is_binary(base_toml) and is_list(dropins) do
-    delegate(host, fn -> parse(host, base_toml, dropins) end)
+    # The binary classifies the files on disk. These documents are not there.
+    case Process.get(:mjolnir_gateway_classify) do
+      fun when is_function(fun, 1) -> fun.(host)
+      _ -> parse(host, base_toml, dropins)
+    end
   end
 
   # Routes on: the gateway binary classifies. Routes off: the local parser,

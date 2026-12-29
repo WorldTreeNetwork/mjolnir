@@ -256,7 +256,7 @@ defmodule Mjolnir.Gateway.Routes do
 
       {running, addresses} =
         case Keyword.get(opts, :running_vm_ids, :default) do
-          :default -> default_running_vms(Keyword.get(opts, :vm_list, &Mjolnir.VM.list/0))
+          :default -> default_running_vms(Keyword.get(opts, :vm_list, &list_vms/0))
           fun when is_function(fun, 0) -> {fun.(), %{}}
           other -> {other, %{}}
         end
@@ -625,8 +625,10 @@ defmodule Mjolnir.Gateway.Routes do
   # Also returns the addresses the live VMs really have. A VM that survived a
   # controller restart keeps its address even when the allocator would now pick
   # another one.
-  defp default_running_vms(list \\ &Mjolnir.VM.list/0) do
-    vms = Enum.filter(list.(), &(Map.get(&1, :state) in [:running, :booting]))
+  #
+  # A VM too busy to answer is still there, so it keeps its route.
+  defp default_running_vms(list \\ &list_vms/0) do
+    vms = Enum.filter(list.(), &(Map.get(&1, :state) in [:running, :booting, :unreachable]))
     live = Enum.map(vms, & &1.id)
 
     addresses =
@@ -661,6 +663,11 @@ defmodule Mjolnir.Gateway.Routes do
       Logger.warning("Gateway.Routes: VM.list exited (#{inspect(reason)})")
       {:unknown, %{}}
   end
+
+  # The publication has ten seconds for everything. Blocked VMs may use two of
+  # them, together.
+  @vm_probe_timeout_ms 2_000
+  defp list_vms, do: Mjolnir.VM.list(probe_timeout: @vm_probe_timeout_ms, max_concurrency: :all)
 
   defp configured_apexes,
     do: Application.get_env(:mjolnir, :gateway_apexes, @default_apexes)
