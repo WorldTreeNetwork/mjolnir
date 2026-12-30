@@ -716,7 +716,10 @@ fn bounded(mut command: Command, what: &str) -> std::process::Output {
 
 pub fn config_check(config: &Path) -> Result<serde_json::Value, String> {
     let mut command = Command::new(bin());
+    // Whose requests file counts depends on who owns the state directory, and
+    // the machine may have a gateway of its own.
     command
+        .env("STATE_DIRECTORY", config.parent().expect("a directory"))
         .args(["config", "check", "--json", "--config"])
         .arg(config);
     let out = bounded(command, "config check");
