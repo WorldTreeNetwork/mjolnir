@@ -192,7 +192,24 @@ defmodule Mjolnir.API.Certs do
   Returns `{:ok, :none}` when no block is due, or the same map as `issue/2`.
   """
   @spec renew_due(keyword()) :: {:ok, :none | map()} | {:error, term()}
-  def renew_due(opts \\ []) do
+  def renew_due(opts \\ []), do: logged_here(fn -> renew_soonest(opts) end)
+
+  # The timer calls by `rpc`. A log event then goes to the node of the caller's group
+  # leader, which can halt before it writes it. With a `gl` of this node, every line
+  # that this process logs in `fun` is logged here.
+  defp logged_here(fun) do
+    before = Logger.metadata()[:gl]
+    Logger.metadata(gl: self())
+
+    try do
+      fun.()
+    after
+      # Without one before, this takes the key out.
+      Logger.metadata(gl: before)
+    end
+  end
+
+  defp renew_soonest(opts) do
     now = Keyword.get(opts, :now, DateTime.utc_now())
     within = Keyword.get(opts, :within_seconds, @renew_before_seconds)
     ops = merged_ops(opts)
@@ -211,12 +228,9 @@ defmodule Mjolnir.API.Certs do
     end
   end
 
-  # The timer calls by `rpc`. An event then goes to the calling node, which can halt
-  # before it writes it. With a `gl` of this node it is logged here.
   defp none_renewed(reason) do
     Logger.error(
-      "cert renew: nothing is renewed, the certificate requests are unresolved: #{reason}",
-      gl: self()
+      "cert renew: nothing is renewed, the certificate requests are unresolved: #{reason}"
     )
 
     {:error, {:unresolved, reason}}

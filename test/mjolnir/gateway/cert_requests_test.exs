@@ -8,6 +8,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
+  require Logger
 
   alias Mjolnir.API.Certs
   alias Mjolnir.Gateway.{CertRequests, CertSupervisor}
@@ -997,31 +998,115 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
     # The timer calls by `rpc`: the caller's group leader is on a node that halts
     # after the answer, and the handler of a release drops what belongs to one.
-    test "logs on this node what a caller on another one would lose" do
+    # What `fun` returns, and the lines that were logged on this node.
+    defp called_from_afar(fun) do
       # NEW_PID_EXT: the node as an atom, then the id, the serial and the creation.
       remote = :erlang.binary_to_term(<<131, 88, 119, 9, "gone@gone", 1::32, 0::32, 1::32>>)
       assert node(remote) == :gone@gone
 
       filters = [remote_gl: {&:logger_filters.remote_gl/2, :stop}]
       config = %{config: %{test: self()}, filters: filters, filter_default: :log}
-      on_exit(fn -> :logger.remove_handler(:of_this_node) end)
-      :ok = :logger.add_handler(:of_this_node, OfThisNode, config)
-      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), first_wait: 0]
 
-      capture_log(fn ->
-        run =
-          Task.async(fn ->
-            Process.group_leader(self(), remote)
-            require Logger
-            Logger.error("the control")
-            Certs.renew_due(opts)
-          end)
-
-        assert Task.await(run) == {:error, {:unresolved, :not_read}}
+      on_exit(fn ->
+        :logger.remove_handler(:of_this_node)
+        Logger.delete_module_level(Certs)
       end)
 
-      assert_received {:logged, "cert renew: nothing is renewed" <> _}
-      refute_received {:logged, "the control"}
+      # The tests run at `:warning`.
+      :ok = Logger.put_module_level(Certs, :all)
+      :ok = :logger.add_handler(:of_this_node, OfThisNode, config)
+
+      {result, _} =
+        with_log(fn ->
+          Task.async(fn ->
+            Process.group_leader(self(), remote)
+            Logger.error("lost before")
+            result = fun.()
+            # The run leaves the caller as it was.
+            Logger.error("lost after")
+            result
+          end)
+          |> Task.await()
+        end)
+
+      :ok = :logger.remove_handler(:of_this_node)
+      {result, logged()}
+    end
+
+    defp logged do
+      receive do
+        {:logged, line} -> [line | logged()]
+      after
+        0 -> []
+      end
+    end
+
+    test "logs on this node what a caller on another one would lose" do
+      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), first_wait: 0]
+
+      assert {{:error, {:unresolved, :not_read}}, ["cert renew: nothing is renewed" <> _]} =
+               called_from_afar(fn -> Certs.renew_due(opts) end)
+    end
+
+    test "logs on this node that a claimed block is left out", %{sim: sim} do
+      File.write!(sim.path, file([@b, @c]))
+      capture_log(fn -> Sim.start_requests!(sim, "") && CertRequests.status() end)
+      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
+
+      assert called_from_afar(fn -> Certs.renew_due(opts) end) ==
+               {{:ok, :none},
+                [
+                  "cert renew: #{@b} has a certificate request, its [[cert]] is not renewed",
+                  "cert renew: #{@c} has a certificate request, its [[cert]] is not renewed",
+                  "cert renew: none due"
+                ]}
+    end
+
+    test "logs on this node that none is due", %{sim: sim} do
+      Sim.start_requests!(sim, "")
+      opts = [now: ~U[2020-03-01 00:00:00Z], ops: renewal()]
+
+      assert called_from_afar(fn -> Certs.renew_due!(opts) end) ==
+               {:none, ["cert renew: none due"]}
+    end
+
+    test "logs on this node what the issue and the install log, and how it ends", %{sim: sim} do
+      Sim.start_requests!(sim, "")
+      ops = renewal()
+
+      says = fn line, result ->
+        Logger.error(line)
+        result
+      end
+
+      ops = %{
+        ops
+        | issue_cmd: &says.("the one-shot", ops.issue_cmd.(&1)),
+          ensure: fn _, _, _, _ -> says.("the install", {:error, :eacces}) end
+      }
+
+      opts = [now: ~U[2027-03-01 00:00:00Z], ops: ops]
+
+      assert called_from_afar(fn -> Certs.renew_due(opts) end) ==
+               {{:error, {:ensure_failed, :eacces}},
+                ["cert renew: issuing #{@b}", "the one-shot", "the install"]}
+
+      unreadable = %{app_for_domain: fn _ -> nil end, read_alias: fn _ -> {:error, :eio} end}
+      opts = [now: ~U[2027-03-01 00:00:00Z], ops: Map.merge(ops, unreadable)]
+
+      assert called_from_afar(fn -> Certs.renew_due(opts) end) ==
+               {{:error, :alias_index_unreadable},
+                ["cert renew: alias index unreadable for #{@b}"]}
+    end
+
+    test "leaves the logger's metadata of its caller as it was, also when it raises" do
+      fails = %{renewal() | list_certs: fn -> raise "no list" end}
+
+      for metadata <- [%{}, %{request_id: "r"}, %{gl: Process.group_leader()}] do
+        :logger.set_process_metadata(metadata)
+        assert_raise RuntimeError, "no list", fn -> Certs.renew_due(ops: fails) end
+        assert :logger.get_process_metadata() == metadata
+      end
     end
 
     # A clock on which time passes only when the run waits, or when a test calls
