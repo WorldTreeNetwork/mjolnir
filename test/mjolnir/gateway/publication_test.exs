@@ -1133,7 +1133,7 @@ defmodule Mjolnir.Gateway.PublicationTest do
 
     test "the term reaches the caller, and only a name left out is retried", %{ctx: ctx} do
       Cutover.seed!(ctx, "app", ctx.b, @domain)
-      name = Cutover.reconciler!(ctx, retry_ms: 40)
+      name = Cutover.reconciler!(ctx, retry_ms: 400)
       digest = fn -> Sim.head(ctx.sim).digest end
 
       assert {:ok, :confirmed, %{"hosts" => [_]}, [], {:socket, _, 2, socket}} =
@@ -1142,7 +1142,7 @@ defmodule Mjolnir.Gateway.PublicationTest do
       assert socket == digest.()
       assert {:ok, :confirmed, _, [], {:unchanged, _, 2, ^socket}} = RouteReconciler.publish(name)
       Sim.clear(ctx.sim)
-      Process.sleep(150)
+      Process.sleep(900)
       assert Sim.events(ctx.sim) == []
 
       # With a name left out: retried, and each retry is unchanged.
@@ -1151,8 +1151,11 @@ defmodule Mjolnir.Gateway.PublicationTest do
       assert {:ok, :confirmed, _, ["out.elsewhere.org"], {:unchanged, _, 2, ^socket}} =
                RouteReconciler.publish(name)
 
+      # The second retry is over, and the next one is a whole period away. It must
+      # not come between the row below and the publication that writes it.
       Sim.clear(ctx.sim)
-      Process.sleep(200)
+      assert retried?(ctx.sim, 2)
+      Process.sleep(50)
       assert Sim.count(ctx.sim, :ask) >= 2
       assert Sim.count(ctx.sim, :check) >= 2 * (Sim.count(ctx.sim, :ask) - 1)
       assert Sim.count(ctx.sim, :reload) == 0
@@ -1162,6 +1165,14 @@ defmodule Mjolnir.Gateway.PublicationTest do
 
       assert {:ok, :confirmed, _, ["out.elsewhere.org"], {:socket, _, 3, _}} =
                RouteReconciler.publish(name)
+    end
+
+    defp retried?(sim, times, left \\ 1_000) do
+      cond do
+        Sim.count(sim, :ask) >= times -> true
+        left == 0 -> false
+        true -> Process.sleep(5) && retried?(sim, times, left - 1)
+      end
     end
 
     test "an unconfirmed publication is retried", %{ctx: ctx} do
