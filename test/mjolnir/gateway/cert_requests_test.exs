@@ -1,0 +1,1085 @@
+defmodule Mjolnir.Gateway.CertRequestsTest do
+  @moduledoc """
+  The process that owns `cert-requests.json` (`add-one-certificate-store`, D1, D4,
+  D7, D9), against the simulated gateway. The names in brackets are the TC lines
+  of the change.
+  """
+
+  use ExUnit.Case, async: false
+
+  import ExUnit.CaptureLog
+
+  alias Mjolnir.Gateway.CertRequests
+  alias Mjolnir.Test.CertSim, as: Sim
+
+  @a "a.example.com"
+  @b "b.example.com"
+  @c "c.example.com"
+  @info %{binding: "app", binding_ref: "shop", requested_by: "localhost"}
+
+  setup do
+    before =
+      for key <- [:gateway_certs_dir, :cert_issue_out_dir],
+          do: {key, Application.fetch_env(:mjolnir, key)}
+
+    Sim.take_over!()
+    sim = Sim.start!()
+    Application.put_env(:mjolnir, :gateway_certs_dir, Path.join(sim.dir, "installed"))
+    Application.put_env(:mjolnir, :cert_issue_out_dir, Path.join(sim.dir, "issued"))
+
+    on_exit(fn ->
+      for {key, value} <- before do
+        case value do
+          {:ok, value} -> Application.put_env(:mjolnir, key, value)
+          :error -> Application.delete_env(:mjolnir, key)
+        end
+      end
+    end)
+
+    {:ok, sim: sim}
+  end
+
+  defp request(name, info \\ @info), do: CertRequests.request(name, info)
+  defp names(n), do: for(i <- 1..n, do: "n#{i}.example.com")
+  defp bytes(sim), do: File.read!(sim.path)
+  defp doc(sim), do: sim |> bytes() |> Jason.decode!()
+
+  # A file as this process writes it.
+  defp file(names, withdrawing \\ []) do
+    Jason.encode!(%{
+      "version" => 1,
+      "write" => Sim.hex(32),
+      "names" => Enum.map(names, &row/1),
+      "withdrawing" => withdrawing
+    }) <> "\n"
+  end
+
+  defp row(name) do
+    %{
+      "name" => name,
+      "binding" => "app",
+      "binding_ref" => "shop",
+      "requested_by" => "localhost",
+      "requested_unix" => 1_798_000_000
+    }
+  end
+
+  defp put_file!(sim, bytes) do
+    File.write!(sim.path, bytes)
+    Sim.load(sim)
+  end
+
+  # The first look and the reload that a start owes are behind us.
+  defp settled!(sim, allow, opts \\ []) do
+    Sim.start_requests!(sim, allow, opts)
+    CertRequests.observe()
+    Sim.clear(sim)
+  end
+
+  defp log_info! do
+    level = Logger.level()
+    on_exit(fn -> Logger.configure(level: level) end)
+    Logger.configure(level: :info)
+  end
+
+  # A reload that is owed is made at once.
+  defp reload_now, do: [intervals: [reload_gap: 0]]
+
+  defp clocked do
+    {read, advance} = Sim.clock()
+    {[clock: read], advance}
+  end
+
+  describe "the allow-list [TC31]" do
+    test "unset and empty give the empty list" do
+      for raw <- [nil, "", "  ", ",", []],
+          do: assert(CertRequests.parse_allow_list(raw) == {[], []})
+    end
+
+    test "commas and whitespace separate, and names are normalized" do
+      raw = " Shop.Example.com, blog.example.com.\n\tc.example.com,,shop.example.com"
+
+      assert CertRequests.parse_allow_list(raw) ==
+               {["shop.example.com", "blog.example.com", "c.example.com"], []}
+    end
+
+    test "a wildcard, a pattern and a slash do not count, and the names beside them do" do
+      bad = ["*.example.com", "a*.example.com", "a.example.com/x", "~a", "a..com"]
+      assert CertRequests.parse_allow_list([@a | bad] ++ [@b]) == {[@a, @b], bad}
+    end
+
+    test "entry 17 is ignored" do
+      all = names(17)
+      assert CertRequests.parse_allow_list(all) == {Enum.take(all, 16), ["n17.example.com"]}
+    end
+
+    test "ignored entries are logged as errors and the start names the list", %{sim: sim} do
+      log_info!()
+      log = capture_log(fn -> Sim.start_requests!(sim, "*.example.com, #{@a}") end)
+      assert log =~ ~r/\[error\].*"\*\.example\.com" is ignored/
+      assert log =~ "active, MJOLNIR_CERT_STORE_NAMES holds [#{@a}]"
+      assert CertRequests.status().allow_list == [@a]
+    end
+
+    test "status reports the list of the running process and not the setting", %{sim: sim} do
+      before = Application.get_env(:mjolnir, :cert_store_names)
+      on_exit(fn -> Application.put_env(:mjolnir, :cert_store_names, before) end)
+      Application.put_env(:mjolnir, :cert_store_names, @a)
+      options = sim |> Sim.options([]) |> Keyword.delete(:allow)
+      start_supervised!({CertRequests, options})
+      Application.put_env(:mjolnir, :cert_store_names, @b)
+      assert CertRequests.status().allow_list == [@a]
+      assert CertRequests.listed?(@a)
+      refute CertRequests.listed?(@b)
+
+      stop_supervised!(CertRequests)
+      start_supervised!({CertRequests, options})
+      assert CertRequests.allow_list() == [@b]
+    end
+  end
+
+  describe "the setting" do
+    test "reaches the process as it was written in the environment" do
+      key = "MJOLNIR_CERT_STORE_NAMES"
+      saved = System.get_env(key)
+      on_exit(fn -> System.put_env(%{key => saved}) end)
+
+      read = fn value ->
+        System.put_env(%{key => value})
+        Config.Reader.read!("config/runtime.exs", env: :test)[:mjolnir] || []
+      end
+
+      assert read.("a.example.com, b.example.com")[:cert_store_names] ==
+               "a.example.com, b.example.com"
+
+      refute Keyword.has_key?(read.(nil), :cert_store_names)
+      assert Application.fetch_env!(:mjolnir, :cert_store_names) == ""
+    end
+
+    test "a name is normalized as the old path does it" do
+      Sim.start_requests!(Sim.start!(), "")
+      ops = %{issue_cmd: fn name -> {:ok, %{cert: "", key: "", not_after: name}} end}
+      ops = Map.put(ops, :ensure, fn _, _, _, _ -> {:ok, :installed} end)
+
+      for name <- [" Shop.Example.COM ", "shop.example.com..", "shop.example.com. "] do
+        {:ok, %{fqdn: fqdn}} = Mjolnir.API.Certs.issue(name, ops: ops)
+        assert CertRequests.normalize(name) == fqdn
+      end
+    end
+
+    test "the claims are published before the API serves" do
+      {:ok, _} = Supervisor.restart_child(Mjolnir.Supervisor, CertRequests)
+      # In the order of the start, last first.
+      ids = for {id, _, _, _} <- Supervisor.which_children(Mjolnir.Supervisor), do: id
+      {later, [CertRequests | earlier]} = Enum.split_while(ids, &(&1 != CertRequests))
+      assert Enum.any?(later, &match?({Bandit, _}, &1))
+      refute Enum.any?(earlier, &match?({Bandit, _}, &1))
+      :ok = Supervisor.terminate_child(Mjolnir.Supervisor, CertRequests)
+    end
+  end
+
+  describe "dormancy" do
+    test "without a list and a file nothing is asked, written or reloaded [TC33]", %{sim: sim} do
+      Sim.start_requests!(sim, "")
+      assert CertRequests.observe().state == :dormant
+      assert request(@a) == {:error, :not_listed}
+      assert CertRequests.withdraw(@a) == {:error, :not_requested}
+      assert Sim.events(sim) == []
+      refute File.exists?(sim.path)
+    end
+
+    test "a list and no file is an agreement with a gateway that found none", %{sim: sim} do
+      Sim.start_requests!(sim, [@a])
+      assert %{state: :active, acknowledged: {:yes, _}} = CertRequests.observe()
+      assert Sim.count(sim, :reload) == 0
+      refute File.exists?(sim.path)
+    end
+
+    test "an empty list with a file is not dormant", %{sim: sim} do
+      put_file!(sim, file([@a]))
+      Sim.start_requests!(sim, "")
+      assert %{state: :active, acknowledged: {:yes, _}, requested: [@a]} = CertRequests.observe()
+    end
+  end
+
+  describe "a request" do
+    test "writes one row and the next answer acknowledges it [TC1]", %{sim: sim} do
+      settled!(sim, [@a])
+      assert request(@a) == {:ok, :added}
+
+      assert %{"version" => 1, "write" => write, "withdrawing" => [], "names" => [row]} = doc(sim)
+      assert write =~ ~r/\A[0-9a-f]{32}\z/
+
+      assert %{"name" => @a, "binding" => "app", "binding_ref" => "shop"} = row
+      assert row["requested_by"] == "localhost"
+      assert is_integer(row["requested_unix"])
+      assert File.stat!(sim.path).mode |> Bitwise.band(0o777) == 0o640
+      assert Path.wildcard(sim.path <> ".*") == []
+
+      assert %{acknowledged: {:yes, _}, durability: :ok} = CertRequests.observe()
+      assert Sim.count(sim, :reload) == 1
+      assert CertRequests.claim(@a) == :requested
+    end
+
+    test "fifty at once are fifty rows, in the order of admission [TC3]", %{sim: sim} do
+      all = names(50)
+      settled!(sim, all, allow_max: 50, rows_max: 50)
+
+      order =
+        all
+        |> Enum.map(&Task.async(fn -> request(&1) end))
+        |> Enum.map(&Task.await/1)
+
+      assert Enum.uniq(order) == [{:ok, :added}]
+      assert Enum.sort(Sim.on_disk(sim)) == Enum.sort(all)
+      assert Enum.map(CertRequests.list(), & &1["name"]) == Sim.on_disk(sim)
+
+      # Order of admission, seen without a race.
+      asked = for {:ask, name} when is_binary(name) <- Sim.events(sim), do: name
+      assert asked == Sim.on_disk(sim)
+    end
+
+    test "the same again changes no byte and observes [TC8]", %{sim: sim} do
+      all = names(16)
+      settled!(sim, all)
+      for name <- all, do: {:ok, :added} = request(name)
+      CertRequests.observe()
+      before = bytes(sim)
+      Sim.clear(sim)
+      assert request("n3.example.com") == {:ok, :present}
+      CertRequests.status()
+      assert bytes(sim) == before
+      assert Sim.events(sim) == [{:ask, nil}]
+    end
+
+    test "another binding or caller updates the row and orders nothing [TC27]", %{sim: sim} do
+      settled!(sim, [@a, @b], reload_now())
+      request(@a)
+      request(@b)
+      [first, _] = CertRequests.list()
+      other = %{binding: "site", binding_ref: "blog", requested_by: "someone"}
+      assert request(@a, other) == {:ok, :updated}
+      assert Sim.on_disk(sim) == [@a, @b]
+      [row, _] = CertRequests.list()
+
+      assert row ==
+               Map.merge(first, %{
+                 "binding" => "site",
+                 "binding_ref" => "blog",
+                 "requested_by" => "someone"
+               })
+
+      assert %{acknowledged: {:yes, _}, withdrawing: []} = CertRequests.observe()
+    end
+
+    test "only the names of the list are taken", %{sim: sim} do
+      settled!(sim, [@a])
+      assert request(@b) == {:error, :not_listed}
+      refute File.exists?(sim.path)
+    end
+  end
+
+  describe "a full file [TC4, TC22, TC52]" do
+    test "row 17 is refused and the bytes stay", %{sim: sim} do
+      settled!(sim, names(16))
+      for name <- names(16), do: {:ok, :added} = request(name)
+      before = bytes(sim)
+      Sim.restart_requests!(sim, [@a | names(15)])
+      assert request(@a) == {:error, :full}
+      assert request("n1.example.com") == {:ok, :present}
+      assert bytes(sim) == before
+    end
+
+    test "names being withdrawn count", %{sim: sim} do
+      put_file!(sim, file(names(14), [@b, @c]))
+      # The turns of both go on, so neither withdrawal ends.
+      Sim.set(sim, running: [@b, @c])
+      Sim.start_requests!(sim, [@a])
+      CertRequests.observe()
+      before = bytes(sim)
+      assert request(@a) == {:error, :full}
+      assert bytes(sim) == before
+
+      Sim.set(sim, running: [@c])
+      CertRequests.observe()
+      assert [{@c, _}] = CertRequests.status().withdrawing
+      assert request(@a) == {:ok, :added}
+    end
+
+    test "a write over one MiB is refused, whatever the gateway would say", %{sim: sim} do
+      settled!(sim, [@a])
+      request(@a)
+      before = bytes(sim)
+      big = String.duplicate("x", 1024 * 1024)
+      assert request(@a, %{@info | binding_ref: big}) == {:error, :full}
+      assert bytes(sim) == before
+      assert [%{"binding_ref" => "shop"}] = CertRequests.list()
+    end
+  end
+
+  describe "admission of a new name" do
+    test "files of the old path refuse it before anything is asked [TC53]", %{sim: sim} do
+      settled!(sim, ["a-b.example.com", @a, @b])
+
+      for {parent, make} <- [
+            {"installed", &File.mkdir_p!/1},
+            {"issued", &File.mkdir_p!/1},
+            {"installed", &File.write!(&1, "a file")},
+            {"issued", &File.ln_s!("/nowhere", &1)}
+          ] do
+        dir = Path.join([sim.dir, parent, @a])
+        File.mkdir_p!(Path.dirname(dir))
+        make.(dir)
+        assert request(@a) == {:error, {:old_path_files, dir}}
+        File.rm_rf!(dir)
+      end
+
+      # Two names with one slug are both refused.
+      shared = Path.join([sim.dir, "installed", "a-b.example.com"])
+      assert Mjolnir.Gateway.Certs.slugify("a--b.example.com") == Path.basename(shared)
+      File.mkdir_p!(shared)
+      assert request("a-b.example.com") == {:error, {:old_path_files, shared}}
+
+      assert Sim.events(sim) == []
+      refute File.exists?(sim.path)
+
+      # A name that is in the file is not looked at again.
+      {:ok, :added} = request(@b)
+      File.mkdir_p!(Path.join([sim.dir, "installed", @b]))
+      assert request(@b) == {:ok, :present}
+    end
+
+    test "a place that cannot be examined refuses it [TC53]", %{sim: sim} do
+      settled!(sim, [@a])
+      File.write!(Path.join(sim.dir, "issued"), "not a directory")
+      assert {:error, {:old_path_files, _}} = request(@a)
+    end
+
+    test "a directory in the store refuses it, with a certificate and without [TC55]", %{sim: sim} do
+      settled!(sim, [@a, @b])
+      Sim.set(sim, directories: [@a])
+      Sim.store(sim, @b)
+      assert request(@a) == {:error, :stored_directory}
+      assert request(@b) == {:error, :stored_directory}
+      refute File.exists?(sim.path)
+      Sim.set(sim, directories: [])
+      assert request(@a) == {:ok, :added}
+    end
+
+    test "no answer refuses a new name and not one that is in the file [TC55]", %{sim: sim} do
+      settled!(sim, [@a, @b])
+      {:ok, :added} = request(@b)
+      before = bytes(sim)
+
+      for answer <- [:absent, :foreign, :broken, :bad_request] do
+        Sim.set(sim, answer: answer)
+
+        capture_log(fn ->
+          assert request(@a) == {:error, :store_unobserved}
+          assert request(@b) == {:ok, :present}
+        end)
+
+        assert bytes(sim) == before
+      end
+    end
+  end
+
+  describe "the reload" do
+    test "a process that died before it reloads at its next start [TC5]", %{sim: sim} do
+      File.write!(sim.path, file([@a]))
+      Sim.start_requests!(sim, [@a])
+      CertRequests.observe()
+      assert %{acknowledged: {:yes, _}, durability: :ok} = CertRequests.observe()
+      assert Sim.count(sim, :reload) == 1
+      assert Sim.get(sim, :names) == [@a]
+    end
+
+    test "it does so without being asked [TC5]", %{sim: sim} do
+      File.write!(sim.path, file([@a]))
+      Sim.start_requests!(sim, [@a], timers: true, intervals: [poll: 10])
+      wait_until(fn -> Sim.get(sim, :names) == [@a] end)
+      wait_until(fn -> match?({:yes, _}, CertRequests.status().acknowledged) end)
+    end
+
+    test "a refused one is tried again, ten times at ten seconds, then at five minutes [TC6]",
+         %{sim: sim} do
+      {clock, advance} = clocked()
+      settled!(sim, [@a], clock)
+      Sim.set(sim, reloads: :refused)
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      assert Sim.count(sim, :reload) == 1
+
+      for n <- 2..10 do
+        advance.(9_999)
+        CertRequests.observe()
+        assert Sim.count(sim, :reload) == n - 1
+        advance.(1)
+        CertRequests.observe()
+        assert Sim.count(sim, :reload) == n
+
+        assert {:no, %{last_read: "refused", last_kind: "io"}} =
+                 CertRequests.status().acknowledged
+      end
+
+      advance.(299_999)
+      CertRequests.observe()
+      assert Sim.count(sim, :reload) == 10
+      advance.(1)
+      Sim.set(sim, reloads: :auto)
+      CertRequests.observe()
+      assert Sim.count(sim, :reload) == 11
+      assert {:yes, _} = CertRequests.observe().acknowledged
+    end
+
+    test "without an answer there is one per change and one at the start [TC11]", %{sim: sim} do
+      {clock, advance} = clocked()
+      Sim.set(sim, answer: :foreign)
+      put_file!(sim, file([@a, @b]))
+      Sim.start_requests!(sim, [@a], clock)
+
+      hour = fn ->
+        for _ <- 1..60 do
+          advance.(60_000)
+          CertRequests.observe()
+        end
+      end
+
+      log = capture_log(hour)
+      assert Sim.count(sim, :reload) == 1
+      assert Sim.count(sim, :ask) >= 60
+      assert CertRequests.status().acknowledged == {:unknown, "peer"}
+      # Said once and not sixty times.
+      assert length(String.split(log, "in force is unknown")) <= 2
+
+      request(@a, %{@info | binding_ref: "other"})
+      hour.()
+      assert Sim.count(sim, :reload) == 2
+    end
+
+    test "two changes inside ten seconds owe one when they end [TC35]", %{sim: sim} do
+      {clock, advance} = clocked()
+      settled!(sim, [@a, @b, @c], clock)
+      # One that is lost, so that every later one is this process's own doing.
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      assert Sim.count(sim, :reload) == 1
+
+      {:ok, :added} = request(@b)
+      {:ok, :added} = request(@c)
+      CertRequests.observe()
+      assert {:no, _} = CertRequests.status().acknowledged
+      assert Sim.count(sim, :reload) == 1
+
+      advance.(10_000)
+      CertRequests.observe()
+      assert Sim.count(sim, :reload) == 2
+      assert {:yes, _} = CertRequests.observe().acknowledged
+      assert Sim.get(sim, :sha256) == Sim.digest(bytes(sim))
+    end
+
+    test "an agreement that is lost later is won again [TC35]", %{sim: sim} do
+      {clock, advance} = clocked()
+      settled!(sim, [@a], clock)
+      old = file([])
+      {:ok, :added} = request(@a)
+      assert {:yes, _} = CertRequests.observe().acknowledged
+
+      for lose <- [
+            fn -> Sim.hold(sim, old) end,
+            fn ->
+              Sim.set(sim, source: "none", sha256: nil, names: [], last: {"refused", "io"})
+            end
+          ] do
+        advance.(60_000)
+        lose.()
+        Sim.clear(sim)
+        assert {:no, _} = CertRequests.observe().acknowledged
+        assert Sim.count(sim, :reload) == 1
+        assert {:yes, _} = CertRequests.observe().acknowledged
+      end
+    end
+
+    test "the socket goes and comes back with the old list during a withdrawal [TC35]", %{
+      sim: sim
+    } do
+      {clock, advance} = clocked()
+      settled!(sim, [@a], clock)
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      advance.(60_000)
+      Sim.set(sim, reloads: :dropped)
+      assert CertRequests.withdraw(@a, 1) == :pending
+      Sim.set(sim, answer: :foreign)
+      advance.(60_000)
+      CertRequests.observe()
+      Sim.set(sim, answer: nil, reloads: :auto)
+      Sim.clear(sim)
+      advance.(60_000)
+      CertRequests.observe()
+      assert Sim.count(sim, :reload) == 1
+      CertRequests.observe()
+      assert CertRequests.claim(@a) == nil
+    end
+
+    test "the process observes by itself", %{sim: sim} do
+      Sim.start_requests!(sim, [@a],
+        timers: true,
+        intervals: [again: 20, period: 20, poll: 10, reload_gap: 1]
+      )
+
+      {:ok, :added} = request(@a)
+      wait_until(fn -> match?({:yes, _}, CertRequests.status().acknowledged) end)
+      Sim.hold(sim, file([]))
+      wait_until(fn -> Sim.get(sim, :names) == [@a] end)
+    end
+
+    test "the periods are those of the contract", %{sim: sim} do
+      {clock, advance} = clocked()
+      Sim.start_requests!(sim, [@a], clock ++ [timers: false])
+      next = fn -> :sys.get_state(CertRequests).next end
+
+      # An agreement that is new, and one that has lasted.
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      CertRequests.observe()
+      now = 5_000_000
+      advance.(now)
+      Sim.set(sim, reloads: :dropped)
+      Sim.hold(sim, file([]))
+      CertRequests.observe()
+      assert next.() - now == 1_000
+      Sim.load(sim)
+      CertRequests.observe()
+      assert next.() - now == 5_000
+      CertRequests.observe()
+      assert next.() - now == 60_000
+    end
+  end
+
+  defp wait_until(fun, left \\ 300)
+  defp wait_until(_, 0), do: flunk("it did not happen")
+
+  defp wait_until(fun, left) do
+    unless fun.() do
+      Process.sleep(10)
+      wait_until(fun, left - 1)
+    end
+  end
+
+  describe "a write that fails" do
+    # Each of these files says `:ok` until `broken` holds its name.
+    defp breaking(broken, sim) do
+      check = fn what, real ->
+        fn path ->
+          Agent.update(broken, &%{&1 | calls: [{what, path == sim.path} | &1.calls]})
+          if what in Agent.get(broken, & &1.now), do: {:error, :eio}, else: real.(path)
+        end
+      end
+
+      sync = fn _ -> :ok end
+
+      [
+        fs: [
+          chown: fn _ -> :ok end,
+          sync_file: check.(:sync_file, sync),
+          sync_dir: check.(:sync_dir, sync)
+        ]
+      ]
+    end
+
+    defp broken do
+      {:ok, pid} = Agent.start_link(fn -> %{now: [], calls: []} end)
+      pid
+    end
+
+    defp break(pid, what), do: Agent.update(pid, &%{&1 | now: List.wrap(what), calls: []})
+
+    test "before the rename leaves the file and the list as they were [TC10]", %{sim: sim} do
+      broken = broken()
+      settled!(sim, [@a, @b], breaking(broken, sim))
+      {:ok, :added} = request(@a)
+      before = bytes(sim)
+      break(broken, :sync_file)
+
+      log = capture_log(fn -> assert request(@b) == {:error, :unwritable} end)
+      assert log =~ "cannot be written"
+      assert bytes(sim) == before
+      assert Enum.map(CertRequests.list(), & &1["name"]) == [@a]
+      assert CertRequests.claim(@b) == nil
+      assert Path.wildcard(sim.path <> ".*") == []
+
+      # A withdrawal that was not written is none.
+      capture_log(fn -> assert CertRequests.withdraw(@a, 1) == {:error, :unwritable} end)
+      assert bytes(sim) == before
+      assert %{withdrawing: [], claimed: [{@a, :requested}]} = CertRequests.status()
+    end
+
+    test "after the rename is uncertain, and the same request repairs it [TC36]", %{sim: sim} do
+      broken = broken()
+      settled!(sim, [@a], breaking(broken, sim))
+      break(broken, :sync_dir)
+
+      capture_log(fn -> assert request(@a) == {:error, :uncertain} end)
+      assert Sim.on_disk(sim) == [@a]
+      assert %{durability: :owed, requested: [@a]} = CertRequests.status()
+      # Reconciliation went on: the gateway has the list.
+      assert Sim.get(sim, :names) == [@a]
+
+      written = bytes(sim)
+      # Retries that fail again change no byte.
+      for _ <- 1..3, do: assert(request(@a) == {:error, :uncertain})
+      assert bytes(sim) == written
+      # The observation that each of them owed is behind us.
+      CertRequests.status()
+      break(broken, [])
+      assert request(@a) == {:ok, :present}
+      assert CertRequests.status().durability == :ok
+      assert bytes(sim) == written
+    end
+
+    test "after the rename is repaired by the next observation too [TC36]", %{sim: sim} do
+      broken = broken()
+      settled!(sim, [@a], breaking(broken, sim))
+      break(broken, :sync_dir)
+      capture_log(fn -> request(@a) end)
+      break(broken, [])
+      assert CertRequests.observe().durability == :ok
+      assert {:sync_dir, false} in Agent.get(broken, & &1.calls)
+      assert {:sync_file, true} in Agent.get(broken, & &1.calls)
+    end
+
+    test "a file found at the start is synced before it counts as durable", %{sim: sim} do
+      broken = broken()
+      put_file!(sim, file([], [@a]))
+      break(broken, :sync_dir)
+      Sim.start_requests!(sim, "", breaking(broken, sim))
+      assert %{durability: :owed, withdrawing: [{@a, :durability}]} = CertRequests.observe()
+      break(broken, [])
+      CertRequests.observe()
+      assert %{claimed: [], durability: :ok} = CertRequests.status()
+    end
+
+    test "the last rewrite of a withdrawal fails, and the claim stays [TC48]", %{sim: sim} do
+      broken = broken()
+      put_file!(sim, file([], [@a]))
+      Sim.set(sim, running: [@a])
+      Sim.start_requests!(sim, "", breaking(broken, sim))
+      CertRequests.observe()
+      before = bytes(sim)
+
+      Sim.set(sim, running: [])
+      break(broken, :sync_file)
+      for _ <- 1..3, do: capture_log(fn -> CertRequests.observe() end)
+      assert CertRequests.claim(@a) == :withdrawing
+      assert bytes(sim) == before
+
+      break(broken, [])
+      CertRequests.observe()
+      assert CertRequests.claim(@a) == nil
+    end
+
+    test "a last rewrite without its directory sync is not the end either", %{sim: sim} do
+      broken = broken()
+      # Durable up to the final rewrite: its sync is the second one of the run.
+      calls = :counters.new(1, [])
+      put_file!(sim, file([], [@a]))
+
+      sync_dir = fn _ ->
+        :counters.add(calls, 1, 1)
+        if :counters.get(calls, 1) == 1, do: :ok, else: Agent.get(broken, &reply(&1.now))
+      end
+
+      break(broken, :sync_dir)
+      Sim.start_requests!(sim, "", fs: [sync_dir: sync_dir])
+      capture_log(fn -> CertRequests.observe() end)
+      assert doc(sim)["withdrawing"] == []
+
+      assert %{claimed: [{@a, :withdrawing}], withdrawing: [{@a, :durability}]} =
+               CertRequests.status()
+
+      Agent.update(broken, &%{&1 | now: []})
+      CertRequests.observe()
+      assert CertRequests.claim(@a) == nil
+    end
+
+    defp reply([]), do: :ok
+    defp reply(_), do: {:error, :eio}
+  end
+
+  describe "a file that cannot be used" do
+    @unusable [
+      {"not JSON", "names: []"},
+      {"another version", ~s({"version":2,"names":[]})},
+      {"a row without a name", ~s({"version":1,"names":[{"binding":"app"}]})},
+      {"a name that is none", ~s({"version":1,"names":[{"name":"a/b"}]})},
+      {"a key twice", ~s({"version":1,"names":[],"names":[]})},
+      {"a name twice",
+       ~s({"version":1,"names":[{"name":"a.example.com"},{"name":"a.example.com"}]})},
+      {"a name in both lists",
+       ~s({"version":1,"names":[{"name":"a.example.com"}],"withdrawing":["a.example.com"]})}
+    ]
+
+    test "refuses every call and keeps its bytes [TC9, TC51]", %{sim: sim} do
+      for {label, text} <- @unusable do
+        File.write!(sim.path, text)
+        log = capture_log(fn -> Sim.start_requests!(sim, [@a]) end)
+        assert log =~ "cannot be used", label
+        assert request(@a) == {:error, :unreadable}, label
+        assert CertRequests.withdraw(@a) == {:error, :unreadable}, label
+        assert {:fault, _} = CertRequests.observe().state
+        assert bytes(sim) == text, label
+        assert Sim.events(sim) == [], label
+        stop_supervised!(CertRequests)
+        CertRequests.forget()
+      end
+    end
+
+    test "that is over one MiB, or no file at all, is not read", %{sim: sim} do
+      File.write!(sim.path, file([@a]) <> String.duplicate(" ", 1024 * 1024))
+      capture_log(fn -> Sim.start_requests!(sim, [@a]) end)
+      assert CertRequests.status().state == {:fault, "too large"}
+      File.rm!(sim.path)
+      File.mkdir!(sim.path)
+      capture_log(fn -> Sim.restart_requests!(sim, [@a]) end)
+      assert CertRequests.status().state == {:fault, "not a regular file"}
+    end
+
+    test "publishes the allow-list at the start, and joins it to the last set later [TC49]",
+         %{sim: sim} do
+      File.write!(sim.path, "broken")
+      capture_log(fn -> Sim.start_requests!(sim, [@a]) end)
+      assert CertRequests.status().claimed == [{@a, :requested}]
+
+      File.write!(sim.path, file([@b], [@c]))
+      Sim.set(sim, reloads: :dropped)
+      capture_log(fn -> Sim.restart_requests!(sim, [@a]) end)
+      File.write!(sim.path, "broken")
+      capture_log(fn -> CertRequests.observe() end)
+
+      assert CertRequests.status().claimed ==
+               [{@a, :requested}, {@b, :requested}, {@c, :withdrawing}]
+
+      assert CertRequests.claim("other.example.com") == nil
+
+      # Repaired by hand: the claims are those of the file again.
+      capture_log(fn ->
+        File.write!(sim.path, file([@b]))
+        CertRequests.observe()
+      end)
+
+      assert CertRequests.status().claimed == [{@b, :requested}]
+    end
+
+    test "a field this controller does not know lives through a rewrite [TC9]", %{sim: sim} do
+      later =
+        Jason.encode!(%{
+          "version" => 1,
+          "names" => [Map.put(row(@b), "later", %{"x" => 1})],
+          "of_the_file" => [1, 2]
+        })
+
+      put_file!(sim, later)
+      Sim.start_requests!(sim, [@a])
+      {:ok, :added} = request(@a)
+      assert %{"of_the_file" => [1, 2], "names" => [old, _]} = doc(sim)
+      assert old == Map.put(row(@b), "later", %{"x" => 1})
+    end
+  end
+
+  describe "the file under the running process [TC37, TC51]" do
+    test "gone, it is written again with other bytes", %{sim: sim} do
+      settled!(sim, [@a])
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      before = bytes(sim)
+      File.rm!(sim.path)
+      log = capture_log(fn -> CertRequests.observe() end)
+      assert log =~ ~r/\[error\].*is gone/
+      assert Sim.on_disk(sim) == [@a]
+      refute bytes(sim) == before
+    end
+
+    test "replaced by a copy of an earlier write, it is taken over and written again", %{sim: sim} do
+      {clock, advance} = clocked()
+      settled!(sim, [@a, @b], clock)
+      {:ok, :added} = request(@a)
+      earlier = bytes(sim)
+      {:ok, :added} = request(@b)
+      advance.(60_000)
+      CertRequests.observe()
+      advance.(60_000)
+
+      # The gateway holds exactly the bytes put in place.
+      put_file!(sim, earlier)
+      Sim.set(sim, reloads: :dropped)
+      log = capture_log(fn -> assert {:no, _} = CertRequests.observe().acknowledged end)
+      assert log =~ ~r/\[warning\].*taken over/
+      refute bytes(sim) == earlier
+      assert Sim.on_disk(sim) == [@a]
+      assert Enum.map(CertRequests.list(), & &1["name"]) == [@a]
+      # That is what it does with an edit, and no end of a withdrawal.
+      refute log =~ "withdrawal"
+      assert CertRequests.status().withdrawing == []
+    end
+
+    test "taken over with a write that fails, nothing is judged on it", %{sim: sim} do
+      fail = :atomics.new(1, [])
+
+      settled!(sim, [@a],
+        fs: [
+          rename: fn from, to ->
+            if :atomics.exchange(fail, 1, 0) == 1,
+              do: {:error, :eio},
+              else: File.rename(from, to)
+          end
+        ],
+        intervals: [reload_gap: 0]
+      )
+
+      by_hand = file([], [@a])
+      put_file!(sim, by_hand)
+      :atomics.put(fail, 1, 1)
+      capture_log(fn -> CertRequests.observe() end)
+      # The gateway reports these very bytes, and that proves nothing yet.
+      assert Sim.get(sim, :sha256) == Sim.digest(by_hand)
+      assert CertRequests.claim(@a) == :withdrawing
+      # The write failed once and would work now.
+      CertRequests.observe()
+      CertRequests.observe()
+      assert CertRequests.claim(@a) == nil
+    end
+
+    test "turned into something else, nothing is written", %{sim: sim} do
+      settled!(sim, [@a, @b])
+      {:ok, :added} = request(@a)
+      File.write!(sim.path, "{")
+      capture_log(fn -> assert request(@b) == {:error, :unreadable} end)
+      assert {:fault, _} = CertRequests.observe().state
+      assert bytes(sim) == "{"
+    end
+  end
+
+  describe "a withdrawal" do
+    test "is one durable move, and complete on the evidence [TC41]", %{sim: sim} do
+      settled!(sim, [@a, @b], reload_now())
+      {:ok, :added} = request(@a)
+      {:ok, :added} = request(@b)
+      CertRequests.observe()
+      Sim.store(sim, @a)
+      log_info!()
+
+      # The move is on disk before the gateway is told.
+      parent = self()
+
+      Sim.set(sim,
+        before_answer: fn _ -> send(parent, {:file, doc(sim)}) end
+      )
+
+      log = capture_log(fn -> assert withdraw_and_observe(@a) == :complete end)
+      assert_received {:file, %{"names" => [%{"name" => @b}], "withdrawing" => [@a]}}
+      assert log =~ "withdrawal of #{@a} is complete"
+      assert %{"names" => [%{"name" => @b}], "withdrawing" => []} = doc(sim)
+      assert CertRequests.claim(@a) == nil
+
+      # It is undeclared and its certificate goes on being served.
+      reply = Sim.reply(sim, @a)
+      assert %{"declared" => nil, "covered" => true} = reply["host"]
+      assert request(@a) == {:error, :stored_directory}
+    end
+
+    # The caller waits while the test observes.
+    defp withdraw_and_observe(name, wait \\ 5_000) do
+      task = Task.async(fn -> CertRequests.withdraw(name, wait) end)
+      wait_until(fn -> CertRequests.claim(name) != :requested end)
+      for _ <- 1..3, do: CertRequests.observe()
+      Task.await(task)
+    end
+
+    test "refuses a request until it is complete [TC46]", %{sim: sim} do
+      settled!(sim, [@a], reload_now())
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      Sim.set(sim, running: [@a])
+      assert withdraw_and_observe(@a, 1) == :pending
+      before = bytes(sim)
+      assert request(@a) == {:error, :withdrawal_in_progress}
+      assert bytes(sim) == before
+      Sim.set(sim, running: [])
+      CertRequests.observe()
+      assert request(@a) == {:ok, :added}
+    end
+
+    test "of a name that is not requested is none", %{sim: sim} do
+      settled!(sim, [@a])
+      assert CertRequests.withdraw(@a) == {:error, :not_requested}
+    end
+
+    test "a lost reload is made again [TC7]", %{sim: sim} do
+      {clock, advance} = clocked()
+      settled!(sim, [@a], clock)
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      advance.(60_000)
+      Sim.set(sim, reloads: :dropped)
+      Sim.clear(sim)
+      assert CertRequests.withdraw(@a, 1) == :pending
+      assert Sim.count(sim, :reload) == 1
+      assert [{@a, :agreement}] = CertRequests.status().withdrawing
+      Sim.set(sim, reloads: :auto)
+      advance.(10_000)
+      CertRequests.observe()
+      assert Sim.count(sim, :reload) == 2
+      CertRequests.observe()
+      assert CertRequests.status().withdrawing == []
+    end
+
+    test "is not completed by a delayed reload of other bytes [TC47]", %{sim: sim} do
+      without = file([@b])
+      with_it = file([@b, @a])
+      put_file!(sim, with_it)
+      Sim.set(sim, reloads: :dropped)
+      Sim.start_requests!(sim, [@a])
+      CertRequests.observe()
+
+      Sim.hold(sim, without)
+      assert CertRequests.withdraw(@a, 1) == :pending
+      written = bytes(sim)
+      assert Enum.map(doc(sim)["names"], & &1["name"]) == [@b]
+      refute Sim.digest(written) == Sim.digest(without)
+
+      for held <- [without, with_it, without] do
+        Sim.hold(sim, held)
+        status = CertRequests.observe()
+        assert {:no, _} = status.acknowledged
+        assert status.withdrawing == [{@a, :agreement}]
+        assert request(@a) == {:error, :withdrawal_in_progress}
+      end
+
+      # A restart between the write and the evidence.
+      Sim.restart_requests!(sim, [@a])
+      assert CertRequests.claim(@a) == :withdrawing
+      CertRequests.observe()
+      assert request(@a) == {:error, :withdrawal_in_progress}
+      Sim.hold(sim, written)
+      CertRequests.observe()
+      assert CertRequests.claim(@a) == nil
+    end
+
+    test "what does not complete it, for an hour, and what is missing [TC48]", %{sim: sim} do
+      {clock, advance} = clocked()
+      put_file!(sim, file([], [@a]))
+      Sim.start_requests!(sim, "", clock)
+
+      for {state, lack} <- [
+            {[running: [@a]], :turn_running},
+            {[running: [], answer: :absent], {:answer, "absent"}},
+            {[answer: :foreign], {:answer, "peer"}},
+            {[answer: :broken], {:answer, "type"}}
+          ] do
+        Sim.set(sim, state)
+
+        capture_log(fn ->
+          for _ <- 1..60 do
+            advance.(60_000)
+            CertRequests.observe()
+          end
+        end)
+
+        assert CertRequests.status().withdrawing == [{@a, lack}]
+        assert CertRequests.claim(@a) == :withdrawing
+      end
+
+      # A gateway of the unit without the operation orders no requested name.
+      Sim.set(sim, answer: :bad_request)
+      capture_log(fn -> CertRequests.observe() end)
+      assert CertRequests.claim(@a) == nil
+      assert doc(sim)["withdrawing"] == []
+    end
+
+    test "`bad_request` waits for durability as well [TC48]", %{sim: sim} do
+      broken = broken()
+      break(broken, :sync_dir)
+      put_file!(sim, file([], [@a]))
+      Sim.set(sim, answer: :bad_request)
+
+      capture_log(fn ->
+        Sim.start_requests!(sim, "", breaking(broken, sim))
+        assert CertRequests.observe().withdrawing == [{@a, :durability}]
+        # The move itself is not known to last, so the last rewrite waits.
+        assert doc(sim)["withdrawing"] == [@a]
+      end)
+
+      break(broken, [])
+      capture_log(fn -> CertRequests.observe() end)
+      assert CertRequests.claim(@a) == nil
+    end
+
+    test "every write has bytes of its own [TC51]", %{sim: sim} do
+      put_file!(sim, file([@b]))
+      settled!(sim, [@a], reload_now())
+      first = bytes(sim)
+      {:ok, :added} = request(@a)
+      second = bytes(sim)
+      CertRequests.observe()
+      Sim.set(sim, running: [@a])
+      withdraw_and_observe(@a, 1)
+      third = bytes(sim)
+      Sim.set(sim, running: [])
+      CertRequests.observe()
+      fourth = bytes(sim)
+
+      all = Enum.map([first, second, third, fourth], &Sim.digest/1)
+      assert Enum.uniq(all) == all
+      assert Sim.on_disk(sim) == [@b]
+      assert Jason.decode!(first)["names"] == Jason.decode!(fourth)["names"]
+    end
+
+    test "that is outranked completes over the other declaration [TC50, TC57]", %{sim: sim} do
+      settled!(sim, [@a], reload_now())
+      {:ok, :added} = request(@a)
+      Sim.set(sim, base: %{@a => {"manual", "cert"}}, directories: [@a])
+      CertRequests.observe()
+      assert CertRequests.status().outranked == [@a]
+      Sim.set(sim, base: %{@a => {"dns-01", "domain"}})
+      assert withdraw_and_observe(@a) == :complete
+      assert [%{"name" => @a, "declared_by" => "domain"}] = Sim.reply(sim, @a)["wanted"]
+      assert %{outranked: [], claimed: []} = CertRequests.status()
+      assert request(@a) == {:error, :stored_directory}
+    end
+
+    test "a rotation of the list keeps sixteen claims until one ends [TC56]", %{sim: sim} do
+      settled!(sim, names(16), reload_now())
+      for name <- names(16), do: {:ok, :added} = request(name)
+      Sim.restart_requests!(sim, [@a], reload_now())
+      CertRequests.observe()
+      assert request(@a) == {:error, :full}
+
+      status = CertRequests.status()
+      assert status.allow_list == [@a]
+      assert Enum.sort(names(16)) == Enum.map(status.claimed, &elem(&1, 0))
+      assert status.requested_count == 16
+
+      Sim.set(sim, running: ["n1.example.com"])
+      withdraw_and_observe("n1.example.com", 1)
+      assert request(@a) == {:error, :full}
+      Sim.set(sim, running: [])
+      CertRequests.observe()
+      assert length(Sim.on_disk(sim)) == 15
+      assert request(@a) == {:ok, :added}
+    end
+  end
+
+  test "a defect in an observation does not stop the process", %{sim: sim} do
+    pid = Sim.start_requests!(sim, [@a], reload: fn -> raise "no systemctl here" end)
+    log = capture_log(fn -> request(@a) && CertRequests.status() end)
+    assert log =~ "observation failed"
+    assert Process.alive?(pid)
+  end
+
+  test "the default sync works on a file and a directory of this system", %{sim: sim} do
+    settled!(sim, [@a])
+    assert request(@a) == {:ok, :added}
+    assert CertRequests.status().durability == :ok
+  end
+end

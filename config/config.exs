@@ -126,6 +126,9 @@ config :mjolnir,
   gateway_serving_socket: "/run/mjolnir-gateway/serving.sock",
   gateway_serving_unit_procs:
     "/sys/fs/cgroup/system.slice/mjolnir-gateway.service/cgroup.procs",
+  # Exact hostnames, at most 16, whose certificates the gateway's own issuer
+  # obtains (Mjolnir.Gateway.CertRequests). Read when the controller starts.
+  cert_store_names: "",
   # Drop-in file the gateway SIGHUP-merges (must contain only [[route]] blocks).
   gateway_routes_path: "/etc/mjolnir/gateway.d/apps.toml",
   # Apexes the gateway declares as [[domain]] entries. A custom-domain fqdn is

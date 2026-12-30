@@ -1,0 +1,869 @@
+defmodule Mjolnir.Gateway.CertRequests do
+  @moduledoc """
+  The names for which the gateway is asked to obtain certificates.
+
+  This process is the only writer of `cert-requests.json`, which sits beside the
+  gateway's base configuration. It replaces the file whole and durably, and keeps
+  comparing the bytes it holds with the list the running gateway reports to be in
+  force, reloading the gateway while they differ.
+
+  Every write carries a new random `write` value, so the digest of the file names
+  one write. The gateway runs one load at a time. An answer with that digest is
+  therefore about the newest hand-over, and no earlier reload can undo it. A
+  request is acknowledged, and a withdrawal is complete, on that evidence alone.
+
+  Names come from the operator's allow-list, `MJOLNIR_CERT_STORE_NAMES`, read when
+  the controller starts. While it is empty and no file exists the process is
+  dormant: it reads no socket, writes nothing and reloads nothing.
+
+  `allow_list/0`, `listed?/1` and `claim/1` read a published value and call no
+  process. A *claimed* name is requested or being withdrawn, and the one-shot
+  issue in `Mjolnir.API.Certs` refuses it.
+
+  Editing the file by hand is not supported. What happens then is defined so that
+  the process keeps running, and it is no evidence of a withdrawal.
+  """
+
+  use GenServer
+
+  require Logger
+
+  alias Mjolnir.Gateway.{Certs, Config, Serving}
+
+  @file_name "cert-requests.json"
+  @published {__MODULE__, :published}
+  @bytes_max 1024 * 1024
+  @read_names_max 1_000
+  @rows_max 16
+  @allow_max 16
+  # The group of the gateway's service user, as in `Mjolnir.Gateway.Certs`.
+  @owner {0, 988}
+  @withdraw_wait 30_000
+
+  @intervals %{
+    # After an agreement is first seen, and from then on.
+    again: 5_000,
+    period: 60_000,
+    # After a reload, until the gateway holds the file.
+    poll: 1_000,
+    reload_gap: 10_000,
+    slow_gap: 300_000,
+    tries: 10
+  }
+
+  @type refusal ::
+          :not_listed
+          | :unreadable
+          | :unwritable
+          | :uncertain
+          | :full
+          | :withdrawal_in_progress
+          | :store_unobserved
+          | :stored_directory
+          | {:old_path_files, String.t()}
+
+  # ── What others read as a value ────────────────────────────────────────────
+
+  @doc "The allow-list of the running controller."
+  @spec allow_list() :: [String.t()]
+  def allow_list, do: published().allow
+
+  @doc "Whether this controller uses the gateway's store for `fqdn`."
+  @spec listed?(term()) :: boolean()
+  def listed?(fqdn) do
+    case allow_list() do
+      [] -> false
+      names -> is_binary(fqdn) and normalize(fqdn) in names
+    end
+  end
+
+  @doc "`:requested` or `:withdrawing` for a claimed name, otherwise nil."
+  @spec claim(String.t()) :: nil | :requested | :withdrawing
+  def claim(fqdn) when is_binary(fqdn) do
+    case published().claims do
+      claims when claims == %{} -> nil
+      claims -> claims[normalize(fqdn)]
+    end
+  end
+
+  defp published, do: :persistent_term.get(@published, %{allow: [], claims: %{}})
+
+  @doc false
+  def forget, do: :persistent_term.erase(@published)
+
+  @doc "As `Mjolnir.API.Certs` normalizes a name."
+  @spec normalize(String.t()) :: String.t()
+  def normalize(fqdn), do: fqdn |> String.trim() |> String.trim_trailing(".") |> String.downcase()
+
+  # ── Calls ──────────────────────────────────────────────────────────────────
+
+  def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+
+  @doc """
+  Ask the gateway for a certificate for `fqdn`. `info` has `:binding` (`"app"`
+  or `"site"`), `:binding_ref` and `:requested_by`.
+
+  `{:ok, :added | :updated | :present}` when the name is durably in the file.
+  After `{:error, :uncertain}` it is in the file and a crash of the host may
+  still lose it. After any other error nothing was written.
+  """
+  @spec request(String.t(), map()) ::
+          {:ok, :added | :updated | :present} | {:error, refusal()}
+  def request(fqdn, info), do: call({:request, normalize(fqdn), info})
+
+  @doc """
+  End the request for `fqdn`. Returns `:complete` when the gateway has shown that
+  it holds the list without the name and that no order for it is open, and
+  `:pending` when that took longer than `wait` milliseconds. A pending withdrawal
+  goes on by itself, across restarts of the controller.
+  """
+  @spec withdraw(String.t(), pos_integer()) ::
+          :complete | :pending | {:error, :not_requested | refusal()}
+  def withdraw(fqdn, wait \\ @withdraw_wait), do: call({:withdraw, normalize(fqdn), wait})
+
+  # A call that died may have written.
+  defp call(message) do
+    GenServer.call(__MODULE__, message, :infinity)
+  catch
+    :exit, {:noproc, _} -> {:error, :unreadable}
+    :exit, _ -> {:error, :uncertain}
+  end
+
+  @doc "The rows of the file as this process holds them, in the order of admission."
+  @spec list() :: [map()]
+  def list, do: GenServer.call(__MODULE__, :list, :infinity)
+
+  @doc """
+  What this process holds and what the gateway last said about it: `:allow_list`,
+  `:state`, `:claimed` (each name with its state), `:requested`,
+  `:requested_count`, `:withdrawing` (each with what it still lacks),
+  `:outranked`, `:acknowledged` and `:durability`.
+  """
+  @spec status() :: map()
+  def status, do: GenServer.call(__MODULE__, :status, :infinity)
+
+  @doc false
+  # Observe now, and return when that is done.
+  def observe, do: GenServer.call(__MODULE__, :observe, :infinity)
+
+  # ── The allow-list ─────────────────────────────────────────────────────────
+
+  @doc """
+  Parse the setting: names separated by commas or whitespace. Returns the names
+  that count and the entries that do not.
+  """
+  @spec parse_allow_list(String.t() | [String.t()] | nil, pos_integer()) ::
+          {[String.t()], [String.t()]}
+  def parse_allow_list(raw, max \\ @allow_max) do
+    entries =
+      case raw do
+        raw when is_binary(raw) -> String.split(raw, ~r/[\s,]+/, trim: true)
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    {names, invalid} =
+      Enum.split_with(entries, &(is_binary(&1) and Serving.hostname?(normalize(&1), 253)))
+
+    {names, over} = names |> Enum.map(&normalize/1) |> Enum.uniq() |> Enum.split(max)
+    {names, invalid ++ over}
+  end
+
+  # ── The process ────────────────────────────────────────────────────────────
+
+  @impl true
+  def init(opts) do
+    raw = Keyword.get_lazy(opts, :allow, fn -> env(:cert_store_names, nil) end)
+    {allow, ignored} = parse_allow_list(raw, Keyword.get(opts, :allow_max, @allow_max))
+
+    for entry <- ignored do
+      Logger.error(
+        "Gateway.CertRequests: MJOLNIR_CERT_STORE_NAMES entry #{inspect(entry)} is ignored: " <>
+          "not an exact hostname, or more than #{@allow_max} names"
+      )
+    end
+
+    state = %{
+      allow: allow,
+      path: Keyword.get_lazy(opts, :path, &default_path/0),
+      rows_max: Keyword.get(opts, :rows_max, @rows_max),
+      serving: Keyword.get(opts, :serving, []),
+      reload: Keyword.get(opts, :reload, &reload_gateway/0),
+      fs: Map.merge(default_fs(), Map.new(Keyword.get(opts, :fs, []))),
+      intervals: Map.merge(@intervals, Map.new(Keyword.get(opts, :intervals, []))),
+      clock: Keyword.get(opts, :clock, fn -> System.monotonic_time(:millisecond) end),
+      # Tests that own the clock observe by hand.
+      timers: Keyword.get(opts, :timers, true),
+      mode: :active,
+      fault: nil,
+      # What this process last wrote or read. Nil while there is no file.
+      bytes: nil,
+      sha256: nil,
+      doc: empty(),
+      # The file has to be written again before anything is judged on it.
+      rewrite: false,
+      durability: :ok,
+      # Out of the file, and the write that took them out is not durable yet.
+      releasing: [],
+      outranked: [],
+      lacks: %{},
+      acknowledged: {:unknown, "not asked yet"},
+      agreed: nil,
+      change_pending: true,
+      reloaded_at: nil,
+      tries: 0,
+      waiters: [],
+      timer: nil,
+      next: nil
+    }
+
+    state = state |> load() |> publish()
+
+    Logger.info(
+      "Gateway.CertRequests: #{state.mode}, MJOLNIR_CERT_STORE_NAMES holds " <>
+        "[#{Enum.join(allow, ", ")}]"
+    )
+
+    {:ok, state, {:continue, :observe}}
+  end
+
+  defp default_path do
+    env(:cert_requests_path, nil) || Path.join(Path.dirname(Config.base_path()), @file_name)
+  end
+
+  defp env(key, default), do: Application.get_env(:mjolnir, key, default)
+
+  # A file that is here may be one whose directory was not synced.
+  defp load(state) do
+    case read(state.path) do
+      :missing when state.allow == [] -> %{state | mode: :dormant}
+      :missing -> state
+      {:ok, bytes, doc} -> %{hold(state, bytes, doc) | durability: :owed}
+      {:fault, reason} -> fault(state, reason)
+    end
+  end
+
+  @impl true
+  def handle_continue(:observe, state), do: {:noreply, run(state)}
+
+  @impl true
+  def handle_info({:observe, ref}, %{timer: {_, ref}} = state), do: {:noreply, run(state)}
+
+  def handle_info({:waited, from}, state) do
+    {over, waiters} = Enum.split_with(state.waiters, &(elem(&1, 0) == from))
+    for {from, _} <- over, do: GenServer.reply(from, :pending)
+    {:noreply, %{state | waiters: waiters}}
+  end
+
+  def handle_info(_, state), do: {:noreply, state}
+
+  @impl true
+  def handle_call(:list, _from, state), do: {:reply, state.doc.names, state}
+  def handle_call(:status, _from, state), do: {:reply, report(state), state}
+
+  def handle_call(:observe, _from, state) do
+    state = run(state)
+    {:reply, report(state), state}
+  end
+
+  def handle_call({:request, name, info}, _from, state) do
+    state = if name in state.allow, do: look_at_file(state), else: state
+    {reply, state} = admit(state, name, info)
+
+    if match?({:error, reason} when reason != :uncertain, reply),
+      do: {:reply, reply, state},
+      else: {:reply, reply, state, {:continue, :observe}}
+  end
+
+  def handle_call({:withdraw, name, wait}, from, state) do
+    state = if state.mode == :dormant, do: state, else: look_at_file(state)
+
+    cond do
+      state.mode == :fault ->
+        {:reply, {:error, :unreadable}, state}
+
+      name in state.doc.withdrawing or name in state.releasing ->
+        {:noreply, wait_for(state, name, from, wait), {:continue, :observe}}
+
+      row(state, name) == nil ->
+        {:reply, {:error, :not_requested}, state}
+
+      true ->
+        doc = %{
+          state.doc
+          | names: Enum.reject(state.doc.names, &(&1["name"] == name)),
+            withdrawing: state.doc.withdrawing ++ [name]
+        }
+
+        case write(state, doc) do
+          {:ok, state} ->
+            Logger.info("Gateway.CertRequests: withdrawing #{name}")
+            {:noreply, wait_for(state, name, from, wait), {:continue, :observe}}
+
+          {:uncertain, state} ->
+            {:reply, {:error, :uncertain}, state, {:continue, :observe}}
+
+          {:error, reason} ->
+            {:reply, {:error, reason}, state}
+        end
+    end
+  end
+
+  defp wait_for(state, name, from, wait) do
+    Process.send_after(self(), {:waited, from}, wait)
+    %{state | waiters: [{from, name} | state.waiters]}
+  end
+
+  # ── Admission ──────────────────────────────────────────────────────────────
+
+  defp admit(state, name, info) do
+    cond do
+      name not in state.allow ->
+        {{:error, :not_listed}, state}
+
+      state.mode == :fault ->
+        {{:error, :unreadable}, state}
+
+      name in state.doc.withdrawing or name in state.releasing ->
+        {{:error, :withdrawal_in_progress}, state}
+
+      row = row(state, name) ->
+        admit_again(state, row, bound(info))
+
+      true ->
+        with :ok <- room(state),
+             :ok <- no_old_files(name),
+             :ok <- no_directory(state, name) do
+          row = Map.merge(bound(info), %{"name" => name, "requested_unix" => unix()})
+          commit(state, %{state.doc | names: state.doc.names ++ [row]}, :added)
+        else
+          {:error, _} = refused -> {refused, state}
+        end
+    end
+  end
+
+  # No byte changes for the same binding. What may be owed is a sync.
+  defp admit_again(state, row, bound) do
+    if Map.merge(row, bound) == row do
+      state = repair(state)
+      {if(durable?(state), do: {:ok, :present}, else: {:error, :uncertain}), state}
+    else
+      names =
+        Enum.map(
+          state.doc.names,
+          &if(&1["name"] == row["name"], do: Map.merge(&1, bound), else: &1)
+        )
+
+      commit(state, %{state.doc | names: names}, :updated)
+    end
+  end
+
+  defp bound(info) do
+    %{
+      "binding" => info.binding,
+      "binding_ref" => info.binding_ref,
+      "requested_by" => info.requested_by
+    }
+  end
+
+  defp commit(state, doc, word) do
+    case write(state, doc) do
+      {:ok, state} -> {{:ok, word}, state}
+      {:uncertain, state} -> {{:error, :uncertain}, state}
+      {:error, reason} -> {{:error, reason}, state}
+    end
+  end
+
+  defp room(state) do
+    used = length(state.doc.names) + length(state.doc.withdrawing) + length(state.releasing)
+    if used < state.rows_max, do: :ok, else: {:error, :full}
+  end
+
+  # The one-shot of the old path makes its output directory before it speaks to
+  # the CA and nothing removes it. Two names can share a slug, and then both are
+  # refused.
+  defp no_old_files(name) do
+    slug = Certs.slugify(name)
+
+    [
+      env(:gateway_certs_dir, "/etc/mjolnir/certs"),
+      env(:cert_issue_out_dir, "/var/lib/mjolnir-gateway/issued")
+    ]
+    |> Enum.map(&Path.join(&1, slug))
+    |> Enum.find(&(File.lstat(&1) != {:error, :enoent}))
+    |> case do
+      nil -> :ok
+      dir -> {:error, {:old_path_files, dir}}
+    end
+  end
+
+  defp no_directory(state, name) do
+    case ask(state, [host: name], host: name) do
+      {:ok, %{answers: %{host: %{directory: false}}}} ->
+        :ok
+
+      {:ok, _} ->
+        {:error, :stored_directory}
+
+      no_answer ->
+        Logger.warning(
+          "Gateway.CertRequests: #{name} is not admitted, the store was not observed: " <>
+            word(no_answer)
+        )
+
+        {:error, :store_unobserved}
+    end
+  end
+
+  defp row(state, name), do: Enum.find(state.doc.names, &(&1["name"] == name))
+  defp unix, do: System.system_time(:second)
+
+  # ── Observation ────────────────────────────────────────────────────────────
+
+  # This process is a child of the controller's top supervisor. A defect here
+  # must not count towards the restarts that stop the controller.
+  defp run(state) do
+    turn(state)
+  rescue
+    error ->
+      Logger.error("Gateway.CertRequests: observation failed: #{inspect(error.__struct__)}")
+      schedule(state, state.intervals.period)
+  end
+
+  defp turn(%{mode: :dormant} = state), do: state
+
+  defp turn(state) do
+    case look_at_file(state) do
+      %{mode: :fault} = state ->
+        schedule(%{state | acknowledged: {:unknown, "fault"}}, state.intervals.period)
+
+      state ->
+        state = repair(state)
+        judge(state, ask(state, questions(state), []))
+    end
+  end
+
+  # The process owns the file. It reads it before every decision, so that it
+  # never writes over bytes it has not understood.
+  defp look_at_file(%{mode: :dormant} = state), do: state
+
+  defp look_at_file(state) do
+    case read(state.path) do
+      {:ok, bytes, _doc} when bytes == state.bytes and state.mode == :active ->
+        if state.rewrite, do: write_again(state, state.doc), else: state
+
+      :missing when state.bytes == nil ->
+        publish(%{state | mode: :active, fault: nil})
+
+      :missing ->
+        Logger.error("Gateway.CertRequests: #{state.path} is gone; it is written again")
+        write_again(%{state | mode: :active, fault: nil}, state.doc)
+
+      {:ok, bytes, doc} ->
+        Logger.warning(
+          "Gateway.CertRequests: #{state.path} was replaced by something else; its rows are taken over"
+        )
+
+        %{state | mode: :active, fault: nil} |> hold(bytes, doc) |> write_again(doc)
+
+      {:fault, reason} ->
+        if state.fault == reason, do: state, else: publish(fault(state, reason))
+    end
+  end
+
+  # Until this write is done the held bytes may be ones an earlier load has read.
+  defp write_again(state, doc) do
+    case write(state, doc) do
+      {done, state} when done in [:ok, :uncertain] -> state
+      {:error, _} -> publish(%{state | rewrite: true, durability: :owed})
+    end
+  end
+
+  defp fault(state, reason) do
+    Logger.error(
+      "Gateway.CertRequests: #{state.path} cannot be used (#{reason}); " <>
+        "nothing is written until it is repaired or moved"
+    )
+
+    %{state | mode: :fault, fault: reason, acknowledged: {:unknown, "fault"}}
+  end
+
+  defp repair(%{durability: :ok} = state), do: state
+  defp repair(%{rewrite: true} = state), do: state
+  defp repair(%{bytes: nil} = state), do: %{state | durability: :ok}
+
+  defp repair(state) do
+    with :ok <- state.fs.sync_file.(state.path),
+         :ok <- state.fs.sync_dir.(Path.dirname(state.path)) do
+      release(%{state | durability: :ok})
+    else
+      _ -> state
+    end
+  end
+
+  defp durable?(state), do: state.durability == :ok and not state.rewrite
+
+  defp questions(state) do
+    [
+      requests: true,
+      names: state.doc.withdrawing,
+      outranked: Enum.map(state.doc.names, & &1["name"])
+    ]
+  end
+
+  defp ask(state, questions, opts) do
+    Serving.ask(questions, [op: :certificates] ++ opts ++ state.serving)
+  end
+
+  defp word(:absent), do: "absent"
+  defp word(:bad_request), do: "bad_request"
+  defp word({:unavailable, word}), do: word
+
+  defp judge(state, {:ok, %{answers: answers}}) do
+    agree? = agree?(state, answers.requests)
+    state = %{state | outranked: answers.outranked}
+
+    lacks =
+      Map.new(state.doc.withdrawing, fn name ->
+        {name,
+         cond do
+           not agree? -> :agreement
+           answers.names[name].requested != nil -> :turn_running
+           true -> :durability
+         end}
+      end)
+
+    done = for {name, :durability} <- lacks, do: name
+
+    if agree? do
+      first? = state.agreed != state.sha256 or not match?({:yes, _}, state.acknowledged)
+
+      state =
+        %{
+          state
+          | acknowledged: {:yes, DateTime.utc_now()},
+            agreed: state.sha256,
+            change_pending: false,
+            tries: 0,
+            lacks: lacks
+        }
+
+      before = state.sha256
+      state = finish(state, done)
+
+      cond do
+        state.sha256 != before -> reload(state, state.intervals.poll)
+        first? -> schedule(state, state.intervals.again)
+        true -> schedule(state, state.intervals.period)
+      end
+    else
+      reported = Map.take(answers.requests, [:source, :sha256, :last_read, :last_kind])
+      state = %{state | acknowledged: {:no, reported}, agreed: nil, lacks: lacks}
+      slow? = state.tries >= state.intervals.tries
+
+      reload(
+        %{state | change_pending: true},
+        if(slow?, do: state.intervals.period, else: state.intervals.poll)
+      )
+    end
+  end
+
+  # Nothing can be compared. A checked peer that lacks the operation reads no
+  # requests file, so it orders no requested name.
+  defp judge(state, no_answer) do
+    reason = word(no_answer)
+
+    if state.acknowledged != {:unknown, reason},
+      do: Logger.warning("Gateway.CertRequests: the list in force is unknown: #{reason}")
+
+    lack = if no_answer == :bad_request, do: :durability, else: {:answer, reason}
+
+    state = %{
+      state
+      | acknowledged: {:unknown, reason},
+        agreed: nil,
+        lacks: Map.new(state.doc.withdrawing, &{&1, lack})
+    }
+
+    state = if no_answer == :bad_request, do: finish(state, state.doc.withdrawing), else: state
+
+    if state.change_pending,
+      do: reload(state, state.intervals.period),
+      else: schedule(state, state.intervals.period)
+  end
+
+  defp agree?(%{rewrite: true}, _), do: false
+
+  defp agree?(%{bytes: nil}, report),
+    do: report.source == "missing" and report.last_read == "missing"
+
+  defp agree?(state, report) do
+    report.source == "file" and report.sha256 == state.sha256 and report.last_read == "accepted"
+  end
+
+  # ── The end of a withdrawal ────────────────────────────────────────────────
+
+  defp finish(state, []), do: state
+
+  defp finish(state, names) do
+    if durable?(state) do
+      doc = %{state.doc | withdrawing: state.doc.withdrawing -- names}
+
+      case write(%{state | releasing: state.releasing ++ names}, doc) do
+        {:ok, state} -> release(state)
+        {:uncertain, state} -> state
+        # The names stay in the list and the next observation tries again.
+        {:error, _} -> state
+      end
+    else
+      state
+    end
+  end
+
+  defp release(%{releasing: []} = state), do: state
+
+  defp release(state) do
+    for name <- state.releasing,
+        do: Logger.info("Gateway.CertRequests: the withdrawal of #{name} is complete")
+
+    {done, waiters} = Enum.split_with(state.waiters, &(elem(&1, 1) in state.releasing))
+    for {from, _} <- done, do: GenServer.reply(from, :complete)
+    publish(%{state | releasing: [], waiters: waiters})
+  end
+
+  # ── Reloads ────────────────────────────────────────────────────────────────
+
+  defp reload(state, next) do
+    slow? = state.tries >= state.intervals.tries
+    gap = if slow?, do: state.intervals.slow_gap, else: state.intervals.reload_gap
+    now = state.clock.()
+    due = if state.reloaded_at, do: state.reloaded_at + gap - now, else: 0
+
+    if due <= 0 do
+      state.reload.()
+
+      schedule(
+        %{state | reloaded_at: state.clock.(), tries: state.tries + 1, change_pending: false},
+        next
+      )
+    else
+      schedule(state, min(next, due))
+    end
+  end
+
+  defp schedule(state, after_ms) do
+    after_ms = if state.waiters == [], do: after_ms, else: min(after_ms, state.intervals.poll)
+    with {timer, _} <- state.timer, do: Process.cancel_timer(timer)
+
+    timer =
+      if state.timers do
+        ref = make_ref()
+        {Process.send_after(self(), {:observe, ref}, after_ms), ref}
+      end
+
+    %{state | timer: timer, next: state.clock.() + after_ms}
+  end
+
+  defp reload_gateway do
+    case Config.exec_group(["systemctl", "reload", "mjolnir-gateway"], []) do
+      {:ok, _, _, 0} -> :ok
+      {:ok, _, _, code} -> Logger.warning("Gateway.CertRequests: the reload exited #{code}")
+      _ -> Logger.warning("Gateway.CertRequests: the reload could not be run")
+    end
+  end
+
+  # ── What is published and reported ─────────────────────────────────────────
+
+  # In the fault state the last set still holds, and the operator's names join it.
+  defp publish(%{mode: :fault} = state) do
+    claims = Map.merge(Map.new(state.allow, &{&1, :requested}), published().claims)
+    put(state, claims)
+  end
+
+  defp publish(state) do
+    requested = Map.new(state.doc.names, &{&1["name"], :requested})
+    leaving = Map.new(state.doc.withdrawing ++ state.releasing, &{&1, :withdrawing})
+    put(state, Map.merge(requested, leaving))
+  end
+
+  defp put(state, claims) do
+    :persistent_term.put(@published, %{allow: state.allow, claims: claims})
+    state
+  end
+
+  defp report(state) do
+    requested = Enum.map(state.doc.names, & &1["name"])
+
+    %{
+      allow_list: state.allow,
+      state: if(state.mode == :fault, do: {:fault, state.fault}, else: state.mode),
+      claimed: Enum.sort(published().claims),
+      requested: requested,
+      requested_count: length(requested),
+      withdrawing:
+        Enum.map(state.doc.withdrawing, &{&1, lack(state, &1)}) ++
+          Enum.map(state.releasing -- state.doc.withdrawing, &{&1, :durability}),
+      outranked: Enum.filter(requested, &(&1 in state.outranked)),
+      acknowledged: state.acknowledged,
+      durability: state.durability
+    }
+  end
+
+  defp lack(state, name), do: Map.get(state.lacks, name, :agreement)
+
+  # ── The file ───────────────────────────────────────────────────────────────
+
+  defp empty, do: %{rest: %{}, names: [], withdrawing: []}
+
+  defp hold(state, bytes, doc) do
+    %{state | bytes: bytes, sha256: sha256(bytes), doc: doc}
+  end
+
+  defp sha256(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+
+  defp read(path) do
+    case File.stat(path) do
+      {:error, :enoent} -> :missing
+      {:error, _} -> {:fault, "io"}
+      {:ok, %{type: :regular}} -> read_bounded(path)
+      {:ok, _} -> {:fault, "not a regular file"}
+    end
+  end
+
+  defp read_bounded(path) do
+    case File.open(path, [:read, :raw, :binary], &:file.read(&1, @bytes_max + 1)) do
+      {:ok, {:ok, bytes}} when byte_size(bytes) > @bytes_max -> {:fault, "too large"}
+      {:ok, {:ok, bytes}} -> parse(bytes)
+      {:ok, :eof} -> {:fault, "not JSON"}
+      {:error, :enoent} -> :missing
+      _ -> {:fault, "io"}
+    end
+  end
+
+  # A row that the gateway would skip is one this process does not understand:
+  # the two must agree on what a digest stands for.
+  defp parse(bytes) do
+    with {:ok, decoded} <- Serving.decode(bytes),
+         :ok <- Serving.unique_keys(decoded),
+         {:ok, %{"version" => 1, "names" => names} = file} when is_list(names) <- plain(decoded),
+         withdrawing when is_list(withdrawing) <- Map.get(file, "withdrawing", []),
+         true <- length(names) <= @read_names_max,
+         true <- Enum.all?(names, &row?/1),
+         true <- Enum.all?(withdrawing, &Serving.hostname?(&1, 253)),
+         all = Enum.map(names, & &1["name"]) ++ withdrawing,
+         true <- Enum.uniq(all) == all do
+      rest = Map.drop(file, ~w(version write names withdrawing))
+      {:ok, bytes, %{rest: rest, names: names, withdrawing: withdrawing}}
+    else
+      {:unavailable, "json"} -> {:fault, "not JSON"}
+      {:ok, %{"version" => version}} when version != 1 -> {:fault, "unsupported version"}
+      _ -> {:fault, "not understood"}
+    end
+  end
+
+  defp row?(%{"name" => name} = row) do
+    Serving.hostname?(name, 253) and Map.get(row, "binding", "app") in ["app", "site"] and
+      Enum.all?(~w(binding_ref requested_by), &(is_binary(row[&1]) or row[&1] == nil)) and
+      (is_integer(row["requested_unix"]) or row["requested_unix"] == nil)
+  end
+
+  defp row?(_), do: false
+
+  defp plain(decoded), do: {:ok, unwrap(decoded)}
+
+  defp unwrap(%Jason.OrderedObject{values: pairs}),
+    do: Map.new(pairs, fn {k, v} -> {k, unwrap(v)} end)
+
+  defp unwrap(list) when is_list(list), do: Enum.map(list, &unwrap/1)
+  defp unwrap(value), do: value
+
+  defp write(state, doc) do
+    bytes =
+      Jason.encode!(
+        Map.merge(doc.rest, %{
+          "version" => 1,
+          "write" => Base.encode16(:crypto.strong_rand_bytes(16), case: :lower),
+          "names" => doc.names,
+          "withdrawing" => doc.withdrawing
+        })
+      ) <> "\n"
+
+    cond do
+      byte_size(bytes) > @bytes_max -> {:error, :full}
+      replace(state, bytes) != :ok -> {:error, :unwritable}
+      true -> written(state, bytes, doc)
+    end
+  end
+
+  defp written(state, bytes, doc) do
+    synced = state.fs.sync_dir.(Path.dirname(state.path))
+
+    state =
+      publish(%{
+        hold(state, bytes, doc)
+        | durability: if(synced == :ok, do: :ok, else: :owed),
+          rewrite: false,
+          acknowledged: {:unknown, "not asked since the last write"},
+          agreed: nil,
+          change_pending: true,
+          tries: 0
+      })
+
+    if synced == :ok do
+      {:ok, state}
+    else
+      Logger.error("Gateway.CertRequests: #{state.path} is written and its directory not synced")
+      {:uncertain, state}
+    end
+  end
+
+  # Up to and with the rename. Any failure leaves the file as it was.
+  defp replace(%{path: path, fs: fs}, bytes) do
+    tmp = "#{path}.#{Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)}.tmp"
+
+    with :ok <- create(tmp, bytes),
+         :ok <- fs.chown.(tmp),
+         :ok <- File.chmod(tmp, 0o640),
+         :ok <- fs.sync_file.(tmp),
+         :ok <- fs.rename.(tmp, path) do
+      :ok
+    else
+      error ->
+        _ = File.rm(tmp)
+        Logger.error("Gateway.CertRequests: #{path} cannot be written: #{inspect(error)}")
+        error
+    end
+  end
+
+  # Closed to others before the user ids are in it.
+  defp create(tmp, bytes) do
+    with {:ok, io} <- :file.open(tmp, [:raw, :binary, :write, :exclusive]) do
+      result = with :ok <- File.chmod(tmp, 0o600), do: :file.write(io, bytes)
+      _ = :file.close(io)
+      result
+    end
+  end
+
+  defp default_fs do
+    %{
+      sync_file: &sync(&1, [:raw, :read, :write]),
+      sync_dir: &sync(&1, [:raw, :read, :directory]),
+      rename: &File.rename/2,
+      chown: &chown/1
+    }
+  end
+
+  defp sync(path, modes) do
+    with {:ok, io} <- :file.open(path, modes) do
+      result = :file.sync(io)
+      _ = :file.close(io)
+      result
+    end
+  end
+
+  # The gateway's user has to read it.
+  defp chown(tmp) do
+    {uid, gid} = @owner
+    with :ok <- File.chown(tmp, uid), do: File.chgrp(tmp, gid)
+  end
+end

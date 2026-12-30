@@ -38,6 +38,8 @@ config :mjolnir,
   # Nothing is there, so a publication in a test that names no socket is
   # confirmed by inference, on a host with a running gateway as well.
   gateway_serving_socket: "/tmp/mjolnir-test/no-gateway/serving.sock",
+  # Not beside the base configuration of the host the suite runs on.
+  cert_requests_path: "/tmp/mjolnir-test/no-gateway/cert-requests.json",
   # Post-snapshot guest health-verify + in-place reboot recovery (mjolnir-l4i)
   # probes a real guest agent over vsock; disable it under test so snapshot
   # paths don't depend on (or block on) a live guest.

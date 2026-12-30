@@ -203,6 +203,10 @@ if procs = System.get_env("MJOLNIR_GATEWAY_SERVING_UNIT_PROCS") do
   if procs != "", do: config(:mjolnir, gateway_serving_unit_procs: procs)
 end
 
+if names = System.get_env("MJOLNIR_CERT_STORE_NAMES") do
+  config :mjolnir, cert_store_names: names
+end
+
 # :gateway_apexes is runtime-configurable so an operator can add a custom-domain
 # apex DURABLY (e.g. in /etc/mjolnir/env) WITHOUT recompiling/redeploying the
 # orchestrator — the value is re-read on every boot, so it survives restarts.

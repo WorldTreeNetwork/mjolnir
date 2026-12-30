@@ -17,13 +17,13 @@ defmodule Mjolnir.Gateway.Serving do
   import Bitwise, only: [&&&: 2]
 
   alias Mjolnir.Gateway.Config
+  alias Mjolnir.Gateway.Serving.Certificates
 
   @frame_max 8 * 1024 * 1024
   @heap_bytes 64 * 1024 * 1024
   @recv_bytes 64 * 1024
   @connect_ms 250
   @default_deadline_ms 1_000
-  @request "{\"v\":1,\"op\":\"serving\"}\n"
   @kinds ~w(io parse invalid marker internal)
   @fallthroughs ~w(iroh none parked sites)
   @count_max 0x7FFFFFFFFFFFFFFF
@@ -35,7 +35,7 @@ defmodule Mjolnir.Gateway.Serving do
   @log_words ~w(v json field type counters generation rejected kind digest apex host
                 endpoint serving duplicate contradiction trailing truncated frame deadline
                 heap too_large peer credentials procs connect permission link not_socket
-                error internal path)
+                error internal path word count name selected date)
 
   @type head :: %{
           instance: String.t(),
@@ -62,9 +62,18 @@ defmodule Mjolnir.Gateway.Serving do
   one must not contradict; `:socket`; `:unit_procs`. Tests replace the gateway
   with `:serving`, the process list with `:unit_pids`, the kernel's answer
   about the peer with `:peer_pid` and `lstat` with `:stat`.
+
+  With `op: :certificates` the running gateway is asked about its certificates
+  instead, about one name when `:host` gives a canonical one. The questions are
+  those of `Mjolnir.Gateway.Serving.Certificates`, the head holds the instance
+  alone, and `:bad_request` means that the checked peer is a gateway without the
+  operation. The answer describes the instant it was made, not a reload.
   """
   @spec ask(keyword() | map(), keyword()) ::
-          {:ok, %{head: head(), answers: map()}} | :absent | {:unavailable, String.t()}
+          {:ok, %{head: head() | %{instance: String.t()}, answers: map()}}
+          | :absent
+          | :bad_request
+          | {:unavailable, String.t()}
   def ask(questions, opts \\ []) do
     questions = Map.new(questions)
     deadline = now() + Keyword.get(opts, :deadline_ms, @default_deadline_ms)
@@ -176,11 +185,26 @@ defmodule Mjolnir.Gateway.Serving do
          {:ok, line, peer} <- converse(path, opts, before, deadline),
          {:ok, later} <- unit_pids(opts),
          :ok <- member(peer, before, later),
-         :ok <- in_time(deadline),
-         {:ok, head, hosts} <- check(line),
+         :ok <- in_time(deadline) do
+      judge(Keyword.get(opts, :op, :serving), line, questions, opts)
+    end
+  end
+
+  defp judge(:serving, line, questions, opts) do
+    with {:ok, head, hosts} <- check(line),
          :ok <- consistent(head, Keyword.get(opts, :previous)) do
       {:ok, %{head: own(head), answers: answer(hosts, questions)}}
     end
+  end
+
+  defp judge(:certificates, line, questions, opts) do
+    with {:ok, view} <- Certificates.check(line, Keyword.get(opts, :host)) do
+      {:ok, %{head: %{instance: :binary.copy(view.instance)}, answers: answers(view, questions)}}
+    end
+  end
+
+  defp answers(view, questions) do
+    Map.new(questions, fn {key, subject} -> {key, Certificates.answer(view, key, subject)} end)
   end
 
   defp in_time(deadline) do
@@ -315,7 +339,7 @@ defmodule Mjolnir.Gateway.Serving do
         converse_os(path, opts, deadline)
 
       fun ->
-        case fun.({:request, before}) do
+        case fun.(seam_call(opts, before)) do
           {:ok, frame, peer} when is_binary(frame) and is_integer(peer) ->
             with {:ok, line} <- line_of(frame), do: {:ok, line, peer}
 
@@ -326,6 +350,25 @@ defmodule Mjolnir.Gateway.Serving do
             {:unavailable, "connect"}
         end
     end
+  end
+
+  # Each operation has a message of its own, so a stub of one answers no other.
+  defp seam_call(opts, before) do
+    case Keyword.get(opts, :op, :serving) do
+      :serving -> {:request, before}
+      :certificates -> {:certificates, Keyword.get(opts, :host), before}
+    end
+  end
+
+  defp request(opts) do
+    fields =
+      case {Keyword.get(opts, :op, :serving), Keyword.get(opts, :host)} do
+        {:serving, _} -> [v: 1, op: "serving"]
+        {:certificates, nil} -> [v: 1, op: "certificates"]
+        {:certificates, host} -> [v: 1, op: "certificates", host: host]
+      end
+
+    Jason.encode!(Jason.OrderedObject.new(fields)) <> "\n"
   end
 
   defp line_of(frame) when byte_size(frame) > @frame_max, do: {:unavailable, "frame"}
@@ -354,7 +397,7 @@ defmodule Mjolnir.Gateway.Serving do
       {:ok, socket} ->
         try do
           with {:ok, peer} <- peer_pid(socket, opts),
-               :ok <- send_request(socket),
+               :ok <- send_request(socket, request(opts)),
                {:ok, line} <- recv_line(socket, deadline, <<>>) do
             {:ok, line, peer}
           end
@@ -367,8 +410,8 @@ defmodule Mjolnir.Gateway.Serving do
     end
   end
 
-  defp send_request(socket) do
-    case :gen_tcp.send(socket, @request) do
+  defp send_request(socket, request) do
+    case :gen_tcp.send(socket, request) do
       :ok -> :ok
       _ -> {:unavailable, "connect"}
     end
@@ -462,14 +505,16 @@ defmodule Mjolnir.Gateway.Serving do
     end
   end
 
-  defp decode(line) do
+  @doc false
+  def decode(line) do
     case Jason.decode(line, objects: :ordered_objects) do
       {:ok, decoded} -> {:ok, decoded}
       {:error, _} -> {:unavailable, "json"}
     end
   end
 
-  defp unique_keys(%Jason.OrderedObject{values: pairs}) do
+  @doc false
+  def unique_keys(%Jason.OrderedObject{values: pairs}) do
     if length(pairs) == pairs |> MapSet.new(&elem(&1, 0)) |> MapSet.size() do
       all_unique(pairs, &elem(&1, 1))
     else
@@ -477,8 +522,8 @@ defmodule Mjolnir.Gateway.Serving do
     end
   end
 
-  defp unique_keys(list) when is_list(list), do: all_unique(list, & &1)
-  defp unique_keys(_), do: :ok
+  def unique_keys(list) when is_list(list), do: all_unique(list, & &1)
+  def unique_keys(_), do: :ok
 
   defp all_unique(list, value) do
     Enum.find_value(list, :ok, fn item ->
@@ -486,14 +531,17 @@ defmodule Mjolnir.Gateway.Serving do
     end)
   end
 
-  defp object(%Jason.OrderedObject{values: pairs}, _word), do: {:ok, Map.new(pairs)}
-  defp object(_, word), do: {:unavailable, word}
+  @doc false
+  def object(%Jason.OrderedObject{values: pairs}, _word), do: {:ok, Map.new(pairs)}
+  def object(_, word), do: {:unavailable, word}
 
-  defp fetch(map, key) do
+  @doc false
+  def fetch(map, key) do
     with :error <- Map.fetch(map, key), do: {:unavailable, "field"}
   end
 
-  defp fetch_object(map, key) do
+  @doc false
+  def fetch_object(map, key) do
     with {:ok, value} <- fetch(map, key), do: object(value, "type")
   end
 
@@ -501,7 +549,8 @@ defmodule Mjolnir.Gateway.Serving do
   defp no_error(%{"error" => _}), do: {:unavailable, "error"}
   defp no_error(_), do: :ok
 
-  defp version(reply) do
+  @doc false
+  def version(reply) do
     case fetch(reply, "v") do
       {:ok, 1} -> :ok
       {:ok, _} -> {:unavailable, "v"}
@@ -509,7 +558,8 @@ defmodule Mjolnir.Gateway.Serving do
     end
   end
 
-  defp hex(map, key, size, word) do
+  @doc false
+  def hex(map, key, size, word) do
     with {:ok, value} <- fetch(map, key) do
       if is_binary(value) and byte_size(value) == size and value =~ ~r/\A[0-9a-f]+\z/,
         do: {:ok, value},
@@ -517,7 +567,8 @@ defmodule Mjolnir.Gateway.Serving do
     end
   end
 
-  defp count(map, key) do
+  @doc false
+  def count(map, key) do
     case fetch(map, key) do
       {:ok, n} when is_integer(n) and n in 0..@count_max -> {:ok, n}
       {:ok, n} when is_integer(n) -> {:unavailable, "counters"}
@@ -596,7 +647,8 @@ defmodule Mjolnir.Gateway.Serving do
     end
   end
 
-  defp collect(list, fun) do
+  @doc false
+  def collect(list, fun) do
     result =
       Enum.reduce_while(list, [], fn item, acc ->
         case fun.(item) do
@@ -634,7 +686,8 @@ defmodule Mjolnir.Gateway.Serving do
 
   # The labels that the gateway's loader accepts, for a suffix and for the names
   # under it. No label starts with `*`: a wildcard is not a name it serves.
-  defp hostname?(name, max) do
+  @doc false
+  def hostname?(name, max) do
     is_binary(name) and byte_size(name) <= max and
       name =~ ~r/\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.(?!\z)|\z))+\z/
   end

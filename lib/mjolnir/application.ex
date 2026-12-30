@@ -114,6 +114,11 @@ defmodule Mjolnir.Application do
           Mjolnir.Deploy.Supervisor
         ] ++
         maybe_gateway_routes_children() ++
+        [
+          # Before the HTTP API: it publishes the names that the old certificate
+          # path refuses. Dormant without an allow-list and a requests file.
+          Mjolnir.Gateway.CertRequests
+        ] ++
         maybe_syslog_children() ++
         maybe_runner_children() ++
         maybe_jwks_strategy() ++
