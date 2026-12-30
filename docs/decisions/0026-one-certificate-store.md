@@ -68,8 +68,17 @@ withdrawal.
 - A request persists. Nothing withdraws it when its app or alias goes away. Each
   proof name therefore has an owner and a review date.
 - A requests file that cannot be read or synced at a start stops every one-shot
-  issue and the nightly renewal of every block until it is repaired. The renewal
-  unit then fails. With an empty list and no file this cannot happen.
+  issue and the nightly renewal of every block. The renewal unit then fails. A
+  failed read or sync clears by itself when the disk answers again. With an empty
+  list and no file this cannot happen.
+- A requests file that goes away releases no name in the life of a controller
+  (amendment 8, live since 2026-12-30 21:31 UTC). When a controller finds a
+  damaged file before it has resolved its value, or finds the file gone while
+  names from it are claimed, the value stays unresolved (`unreadable` or `lost`)
+  until the controller is started anew. The way out is the by-hand procedure,
+  which ends on the gateway's hand-over line. The price is that no block renews
+  meanwhile. A restart or a deploy outside that procedure drops the protection,
+  and nothing prevents one yet (`mjolnir-08hs.24`).
 - The saved controller release and the saved gateway know nothing of a claim.
   Zero claims come before either is installed. A switch under a live claim is an
   incident, and nothing bounds the orders in it.

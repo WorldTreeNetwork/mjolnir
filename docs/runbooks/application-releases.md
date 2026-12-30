@@ -14,6 +14,22 @@ verified restore is sufficient; an off-host destination is optional and must not
 block an upgrade. Include durable signing keys in the protected backup and retain
 the previous release for rollback in either environment.
 
+Before every controller deploy, and before every other restart of the controller,
+read the state of the certificate requests on the host. `mjrpc` is defined under
+"[Call the running controller](#call-the-running-controller)":
+
+```sh
+mjrpc 'IO.inspect(Mjolnir.Gateway.CertRequests.status(), limit: :infinity)'
+```
+
+**Do not deploy when `value` is `{:unresolved, :unreadable}` or
+`{:unresolved, :lost}`.** A new controller would forget which names the gateway
+still orders. Go to "[Under `unreadable` or `lost`](#under-unreadable-or-lost)".
+The deploy does not check this itself (`mjolnir-08hs.24`). It applies to every
+form of `deploy.sh` that builds the controller, which is all but `--gateway` and
+`--relay` without `--full`, and to `scripts/cutover-release.sh`. When `status/0`
+does not answer, read `CertRequests.unresolved()` in the same way.
+
 A controller restart briefly interrupts its API and tenant PostgreSQL connections; guest
 hypervisors stay in independent systemd scopes. Active database transactions
 must quiesce before activation, and clients must tolerate reconnecting.
@@ -435,12 +451,15 @@ for, and keep it in its own store. Decision record:
 so today every certificate takes the old path: a one-shot, a `[[cert]]` block,
 the nightly timer.
 
-Two rules before anything else:
+Three rules before anything else:
 
-- **Only the controller writes the requests file.** The one exception is
-  "Withdraw by hand", with the controller stopped.
+- **Only the controller writes the requests file.** Never move, rename, edit or
+  delete it while a controller runs. The one exception is "Withdraw by hand",
+  with the controller stopped.
 - **Zero claims before the saved gateway or the saved controller release is
   installed.** See "Roll back the certificate store".
+- **No restart and no deploy of the controller while the value is `unresolved`
+  with `unreadable` or `lost`.** See "Under `unreadable` or `lost`".
 
 | Path or setting | What it is |
 |---|---|
@@ -487,7 +506,7 @@ This is `CertRequests.status/0`:
 | Key | Meaning |
 |---|---|
 | `allow_list` | The list in force in this process. The environment file can differ until the next restart |
-| `state` | `:dormant` (empty list, no file), `:active`, or `{:fault, reason}` (the file cannot be used) |
+| `state` | `:dormant` (empty list, no file), `:active`, or `{:fault, reason}` (the file cannot be used, or the value is `unreadable` or `lost`) |
 | `value` | What the old path decides on: `:dormant`, `:resolved` or `{:unresolved, reason}` |
 | `claimed` | Every claimed name, `:requested` or `:withdrawing`. The old path refuses these |
 | `requested`, `requested_count` | The names in force as requests |
@@ -532,8 +551,9 @@ reserved, and `reason` says why.
 
 Exact hostnames separated by commas. No wildcard and no pattern. At most 16
 count. An entry that does not count is logged as an error at the start and
-ignored. To change it, edit `/etc/mjolnir/env` and
-`systemctl restart mjolnir`. The log then says
+ignored. To change it, read `status/0` first: under `unreadable` or `lost` there
+is no restart. Then edit `/etc/mjolnir/env` and `systemctl restart mjolnir`. The
+log then says
 `Gateway.CertRequests: active, MJOLNIR_CERT_STORE_NAMES holds [<proof-name>]`.
 
 The list decides which path an API call takes. **It does not end anything.** A
@@ -611,7 +631,7 @@ mjrpc 'IO.inspect(Mjolnir.Gateway.CertRequests.withdraw("<proof-name>"))'
 | Answer | Meaning | Do |
 |---|---|---|
 | `:complete` | The gateway holds a list without the name, no turn runs, the base file has no automatic owner for it, and the final write is durable | The name is released |
-| `:pending` | The withdrawal is durable and goes on by itself, across restarts. A running turn also gives this | Read `withdrawing` in `status/0` for what is missing |
+| `:pending` | The withdrawal is durable and goes on by itself, across restarts, unless the value turns `unreadable` or `lost`. A running turn also gives this | Read `withdrawing` in `status/0` for what is missing |
 | `:base_held` | The request is gone and the base file orders the name. It stays claimed | "End a hold" |
 | `{:error, :unknown}` | It is not known whether the withdrawal is durable; it may still be made. This permits no deletion and no use of the old path | Read `status/0`, or repeat the call |
 | `{:error, :not_requested}` | The name has no request. Normal after `remove_automatic_owner`, when the controller has finished the withdrawal by itself | Read `status/0` |
@@ -619,7 +639,7 @@ mjrpc 'IO.inspect(Mjolnir.Gateway.CertRequests.withdraw("<proof-name>"))'
 | `{:error, :unconfirmed}` | It was in the file before, and the file could not be written again | As above, then repeat the call |
 | `{:error, :unwritable}` | Nothing was written. The request stands | Find out why (`cannot be written` in `journalctl -u mjolnir`), then repeat |
 | `{:error, :unresolved}` | The name is not in the file, and the file is not known to be durable, so its absence says nothing | "When the requests are unresolved" |
-| `{:error, :unreadable}` | The file cannot be used, or the process is not there | The same |
+| `{:error, :unreadable}` | The file cannot be used, or the process is not there. Under `unreadable` and `lost` every name gets this | The same |
 
 **A withdrawal is complete** when `withdraw/1` returned `:complete`, or when
 `status/0` is resolved and lists the name in none of `requested`, `withdrawing`,
@@ -773,7 +793,7 @@ starts a pass at once.
 | `503 gateway_config_unreadable` | The base file cannot be read |
 | `503 certificate_requests_unwritable` | A write failed. `detail` says whether an earlier request may be in force. Look at the disk, send it again |
 | `503 certificate_requests_uncertain` | The request may be written, or may not survive a crash. Send it again |
-| `503 certificate_requests_unreadable` | The file turned unusable under a running controller. Repair it by "Withdraw by hand" |
+| `503 certificate_requests_unreadable` | The file turned unusable under a controller that had resolved the value. Leave the file alone and read `status/0`: "A fault under a resolved value" in the next section. A call that comes just as the value turns `unreadable` or `lost` can also get this; the next one gets the row below |
 | `503 certificate_requests_unresolved` | Every name gets this, also one that has nothing to do with a request. Next section |
 | `500 cert_issue_failed` with `reason` | The CA or the gateway refused this attempt. The request stands, and the gateway tries again after one hour, then two, then four, doubling up to a day, or later when the CA asks for it |
 
@@ -786,19 +806,128 @@ value is `unresolved`. **Every one-shot issue is refused with
 all.** With an empty allow-list and no file this lasts only until the first look
 has answered.
 
+Read the reason first, before any restart:
+
 ```sh
 mjrpc 'IO.inspect(Mjolnir.Gateway.CertRequests.unresolved())'     # † nil, or the reason
 journalctl -u mjolnir | grep 'Gateway.CertRequests' | tail
 ```
 
-| Reason | What it is | Repair |
-|---|---|---|
-| `not_read` | The path has not been read yet, or cannot be | After `cannot be used (timeout)`: none. It clears at the next look that succeeds, within about a minute. The words "repaired or moved" in that line do not apply; leave the file alone. After `(io)`: the path or its disk; `stat /etc/mjolnir/cert-requests.json`, `journalctl -k`. When `status/0` finds no process: `systemctl restart mjolnir` |
-| `unreadable` | The bytes are there and are no valid list. The log names it: `not JSON`, `unsupported version`, `not understood`, `more than 16 rows`, `too large`, `not a regular file` | "Withdraw by hand". Do not move the file while the controller runs: it would take an empty list as resolved and release every name without evidence |
-| `not_durable` | The disk refuses the sync | The disk's: `journalctl -k`, `df /etc/mjolnir`, a read-only mount. The controller tries again every minute and clears by itself. If the disk cannot be repaired, "Withdraw by hand" |
+This call reads a published value and needs no process, so it also answers when
+`status/0` does not. There are four reasons:
 
-Afterwards run the renewal once by hand and look for blocks that expired or came
-due meanwhile (`mj cert ls`). One run renews one block:
+| Reason | What it means | Clears by itself | Do |
+|---|---|---|---|
+| `not_read` | The path has not been read yet, or cannot be: the look failed (`io`) or took more than five seconds (`timeout`) | Yes, at the next look that succeeds. A look comes about once a minute | Leave the file alone. After `io`, look at the path and its disk: `stat /etc/mjolnir/cert-requests.json`, `journalctl -k`. When there is no process, see below |
+| `not_durable` | The list was read, and the disk refuses the sync | Yes. The controller tries again every minute | Repair the disk: `journalctl -k`, `df /etc/mjolnir`, a read-only mount. If it cannot be repaired, "Withdraw by hand" |
+| `unreadable` | **Sticky.** This controller found something at the path that is no valid list, before it had resolved the value | **No** | "Under `unreadable` or `lost`" |
+| `lost` | **Sticky.** The record of which names are claimed was lost while this controller ran. Either a restarted requests process found the file gone while names from it were still claimed, or the value was `unreadable` and the path then held no file or a valid list | **No** | "Under `unreadable` or `lost`" |
+
+What shows each of them:
+
+| Reason | `status/0` | Log line of `mjolnir.service` | `detail` in the API's 503 |
+|---|---|---|---|
+| `not_read` | `value: {:unresolved, :not_read}`; after a failed look `state: {:fault, "io"}` or `{:fault, "timeout"}` | `… cannot be used (io); it is read again within a minute, leave the file alone`, or `(timeout)` | `the requests file has not been read, or cannot be` |
+| `not_durable` | `value: {:unresolved, :not_durable}`, `durability: :owed` | None for a sync that fails at a start | `the requests file could not be synced to the disk` |
+| `unreadable` | `value: {:unresolved, :unreadable}`, `state: {:fault, "<what was found>"}` | `… cannot be used (<what was found>); do not move or edit it while the controller runs: stop the controller and follow the by-hand procedure, …` | `the requests file is no valid list` |
+| `lost` | `value: {:unresolved, :lost}`, `state` as above | The same line | `the record of the requested names was lost while the controller ran` |
+
+`<what was found>` is, for `unreadable`: `not JSON`, `unsupported version`,
+`not understood`, `more than 16 rows`, `too large` or `not a regular file`. For
+`lost` it is `no file, and names from it may still be ordered`, or
+`a valid list, and not known to be the one that was lost`, or one of the words
+before when the file was damaged later. After a restart of the requests process
+it is `not read since the start` until the next look that finds something.
+
+The body of the 503 also has the `reason`. The renewal unit fails with every
+reason: `systemctl status mjolnir-cert-renew.service` shows it as failed, and its
+journal has `cert renewal failed: {:unresolved, :<reason>}`.
+
+**When `status/0` finds no process.** Read `unresolved()`. When it says
+`unreadable` or `lost`, the next section applies and there is no restart. For
+any other answer, check that `/etc/mjolnir/cert-requests.json` exists if the
+rollout record has a name whose withdrawal is not complete. If it is missing,
+use "Withdraw by hand". Otherwise `systemctl restart mjolnir`.
+
+**A fault under a resolved value.** `state` can be `{:fault, …}` while `value` is
+`:resolved`: the file turned unusable after this controller had resolved it. The
+claims then stand, the names of the allow-list are refused as well, and every
+other name is issued and renewed as usual. `io` and `timeout` clear by
+themselves. Any other word is damage: leave the file alone and use "Withdraw by
+hand". A plain restart would read the damaged file and end in `unreadable`.
+
+#### Under `unreadable` or `lost`
+
+Nothing clears these two in the life of that controller: no repair of the file in
+place, no valid file that appears at the path, no removal, no restart of the
+requests process. The controller writes nothing to the file meanwhile. **The only
+safe way out is "Withdraw by hand"**: the controller is stopped, the gateway is
+restarted, its first hand-over line is read, and only then is a controller
+started.
+
+Until that procedure is complete:
+
+- **Never move, rename, edit or delete `/etc/mjolnir/cert-requests.json` while
+  the controller runs.**
+- **No `systemctl restart mjolnir`, no controller deploy, no rollback of the
+  controller, and no change of `MJOLNIR_CERT_STORE_NAMES` with a restart.** A new
+  controller knows nothing of the old value. On a path without a file it says
+  `dormant` or `resolved` with no claim, and it can issue a name that the gateway
+  still orders.
+
+Nothing enforces this today (`mjolnir-08hs.24`). A restart made against it is an
+incident and not a repair, also when `status/0` looks healthy afterwards. Enter
+each name of the rollout record as an accepted overlap, run "Withdraw by hand"
+all the same, and then make the checks listed under "A switch under a live
+claim".
+
+**What it costs.** While a sticky reason stands, no `[[cert]]` block renews and
+nothing is issued on the old path, so there is a deadline: the earliest expiry of
+a block. Read it on the host †:
+
+```sh
+bash /opt/mjolnir/scripts/operator-curl.sh -s http://127.0.0.1:4000/api/certs |
+  jq -r '.certs[] | "\((.not_after // "" | (strptime("%b %e %H:%M:%S %Y GMT") | mktime | todate)?) // "no date")  \(.host)"' |
+  sort
+```
+
+The first row is the deadline. Rows with `no date` come last; look at each of
+them by itself. On 2026-12-30
+the earliest expiry was 2027-02-02. A block is due thirty days before its expiry
+and one run renews one block, so when several expire close together, count one
+night for each. The pinned names are not affected. The gateway also goes on
+ordering the requested names of the list it holds; a restart, or a reload after
+the file changed, can change that list.
+
+**`withdraw/1` and a new request** change nothing under a sticky reason:
+
+| Call | Answer |
+|---|---|
+| `withdraw/1`, any name | `{:error, :unreadable}`, also when the reason is `lost`. `{:error, :unknown}` when the process did not answer in time. Never `:pending`: a withdrawal that was running is not finished by this controller |
+| `POST /api/certs/issue` for a name the caller may issue, on or off the allow-list | `503 certificate_requests_unresolved` with the reason. Nothing is written and nothing is ordered |
+
+`claimed` in `status/0` shows the claims published before. It is no inventory: a
+name that only the damaged or missing file held is not in it. Use the rollout
+record.
+
+#### What is not detected
+
+- **A controller started anew without the by-hand procedure.** It resolves on
+  what it finds, an absent path included. This is also what happens when systemd
+  restarts a crashed controller (`Restart=always`) or the host reboots.
+- **A hand edit of a readable file while the requests process is down.** The next
+  process takes the file as its list, and a claimed name that is missing from it
+  is released without evidence. While the process runs, an edit is taken over in
+  the same way, with the warning `was replaced by something else`.
+- **A process that is killed after it read the damage and before it published
+  it.** If the file then goes away, the next process can say `dormant` or
+  `resolved`. The log has the line `cannot be used` and the value does not show
+  it (`mjolnir-08hs.25`).
+
+#### Afterwards
+
+Run the renewal once by hand and look for blocks that expired or came due
+meanwhile (`mj cert ls`). One run renews one block:
 
 ```sh
 systemctl start mjolnir-cert-renew.service
@@ -823,7 +952,7 @@ journalctl -u mjolnir --since today | grep 'cert renew'
 
 The renewal unit's own journal shows only the exception of a failed run. The unit
 **fails** when the requests are unresolved:
-`cert renewal failed: {:unresolved, :unreadable}`, or `:not_read`, or
+`cert renewal failed: {:unresolved, :unreadable}`, or `:lost`, `:not_read` or
 `:not_durable`. Release `b88df5b2` and older end such a run with success and say
 nothing.
 
@@ -854,12 +983,20 @@ answered `503 certificate_requests_unsupported`, and `cert_state` is `unknown`.
 **The order.** The gateway of this change gives the evidence that a claim has
 ended, so it is replaced only after all claims are gone.
 
+Read `status/0` before step 1. Under `unreadable` or `lost` there is no ordinary
+restart: run "Withdraw by hand" first, and empty the allow-list while the
+controller is stopped. The start that ends that procedure takes the place of the
+restart in step 1.
+
 1. Empty the allow-list and restart the controller. No name can be admitted from
    here on. If the base file may have gained an owner, restart the gateway too.
 2. `withdraw/1` every name in `claimed`. Compare `claimed` with the rollout
    record, not with the allow-list. End every hold.
 3. **3a.** `status/0`: `value` is `:resolved` or `:dormant`, `durability` is
-   `:ok`, `claimed` is `[]`. Do not go on without this.
+   `:ok`, `claimed` is `[]`. Do not go on without this. When the start in step 1
+   was the one that ends "Withdraw by hand" and the whole file was removed, the
+   value is `:dormant`. That is accepted on the evidence of that procedure, its
+   hand-over line read before the start, and not on this report alone.
 4. The saved gateway, if it is to go back †:
 
    ```sh
@@ -884,8 +1021,12 @@ ended, so it is replaced only after all claims are gone.
    the slug check.
 
 Today there is no claim and no requests file, so steps 1 to 3 are one look at
-`status/0`. To drop only the renewal fix, activate
-`/opt/mjolnir-releases/b88df5b24f54-20261230T173831Z-39313`.
+`status/0`. To drop only amendment 8, activate
+`/opt/mjolnir-releases/d0e5289b62df-20261230T191515Z-45687`; to drop the renewal
+fix as well, `/opt/mjolnir-releases/b88df5b24f54-20261230T173831Z-39313`. Both
+have no lasting reason: when a damaged file is moved away, they release its names
+without evidence. Their log line says "until it is repaired or moved". Do not
+follow it.
 
 Going further back, beyond the serving socket, is "Roll back the gateway" above,
 after this procedure.
@@ -918,8 +1059,8 @@ the name's directory is removed.
 
 ### Withdraw by hand
 
-For a controller that cannot run, for an unreadable file, and to remove an empty
-file. The gateway of this change must be installed, because step 4 reads a line
+For a controller that cannot run, for a value that is `unreadable` or `lost`, for
+a damaged file, and to remove an empty file. The gateway of this change must be installed, because step 4 reads a line
 that only it writes. It stops the API and the tenant databases while it lasts.
 
 1. `systemctl stop mjolnir`, then `systemctl is-active mjolnir` prints
@@ -933,6 +1074,11 @@ that only it writes. It stops the API and the tenant databases while it lasts.
    rm /etc/mjolnir/cert-requests.json
    sync -f /etc/mjolnir
    ```
+
+   When there is no file, as can be under `lost`, only the `sync` is left to do.
+   Something that is not a regular file is moved to `/root` instead. For a
+   damaged file, removing it whole is the plain way. If it is mended instead, it
+   has to be a valid list, and the line of step 4 has to show its digest.
 
    Removing the file ends **every** request. A name that should stay requested
    needs its row kept: its directory in the store refuses a new request.
@@ -957,8 +1103,9 @@ The first such line of the new process is the evidence. It says
 digest that `sha256sum` prints. `source="none"` means that the gateway could not
 read the file, and is no evidence of a withdrawal.
 
-Only then start a controller, this one or the saved one, and only then issue a
-name on the old path. A further edit is a further run of the whole procedure.
+Only then start a controller, this one or the saved one (`systemctl start
+mjolnir`), and only then issue a name on the old path. After `unreadable` or
+`lost`, go on with "Afterwards" in "When the requests are unresolved". A further edit is a further run of the whole procedure.
 
 **If the gateway of this change cannot start**, there is no such line. Five
 checks take its place. When the switch was made under a claim this is recovery
@@ -1011,6 +1158,7 @@ Then set the next date, or withdraw the name.
 | A1 | Gateway from `b88df5b2` | 17:37:53 |
 | A2 | Controller from `b88df5b2`, release `/opt/mjolnir-releases/b88df5b24f54-20261230T173831Z-39313` | 17:53:17 |
 | A2, renewal fix | Controller from `d0e5289b`, release `/opt/mjolnir-releases/d0e5289b62df-20261230T191515Z-45687` | 19:19:40 |
+| Amendment 8, a requests file that goes away | Controller from `b66808ae`, release `/opt/mjolnir-releases/b66808ae612f-20261230T212742Z-85737` | 21:31:56 |
 | A3 to A5 | **Not done. The owner's** | |
 
 After each step the six pinned names were unchanged, all 33 fingerprints equal
@@ -1024,7 +1172,8 @@ and no requests file exists. The evidence is in
 readlink -f /opt/mjolnir
 systemctl show mjolnir -p ExecStart -p DropInPaths
 cat /var/lib/mjolnir/releases/<activation>/activation.json
-# Same guarded activation procedure for a retained, compatible older release:
+# Same guarded activation procedure for a retained, compatible older release.
+# First read the state of the certificate requests, as before a deploy:
 systemd-run --wait --pipe --collect --unit=mjolnir-manual-rollback \
   /bin/bash /opt/mjolnir/scripts/cutover-release.sh \
   /opt/mjolnir-releases/<previous-release>
