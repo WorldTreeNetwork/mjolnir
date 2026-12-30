@@ -334,3 +334,156 @@ fn last_attempt(last: LastAttempt) -> Value {
         "ended_unix": last.ended_unix,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acme::FailKind;
+    use crate::declare::{Base, Declared};
+    use crate::requests::Accepted;
+    use crate::serving::ANSWER_LIMIT;
+    use crate::store::Authority;
+    use std::time::Duration;
+
+    fn material(names: Vec<String>, issuer_dn: String) -> Material {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let made = rcgen::generate_simple_self_signed(vec!["a.example.com".into()]).unwrap();
+        let pem = format!("{}{}", made.key_pair.serialize_pem(), made.cert.pem());
+        let mut material = catalog::material_from_pem(pem.as_bytes(), None).unwrap();
+        material.sans = names;
+        material.issuer_dn = issuer_dn;
+        material
+    }
+
+    /// Every name has the longest text a name can have, and every member the
+    /// longest value.
+    fn full_store(count: usize) -> (View, Vec<String>, tempfile::TempDir) {
+        let label = "a".repeat(63);
+        let names: Vec<String> = (0..count)
+            .map(|n| format!("{n:061}.{label}.{label}.{label}"))
+            .collect();
+        assert!(names.iter().all(|name| name.len() == 253));
+        let one = material(vec![], "\"".repeat(400));
+        let stored = names
+            .iter()
+            .map(|name| {
+                let mut own = one.clone();
+                own.sans = vec![name.clone()];
+                (name.clone(), own)
+            })
+            .collect();
+        let last = LastAttempt {
+            seq: Some(u64::MAX),
+            state: "failed",
+            kind: Some(FailKind::CaUnreachable),
+            ended_unix: Some(u64::MAX),
+        };
+        let state = issuer::State {
+            requests: Arc::new(InForce::File(Accepted {
+                sha256: "f".repeat(64),
+                names: names.clone(),
+                skipped: 0,
+                over_limit: 0,
+            })),
+            last_read: LastRead::Accepted,
+            declared: Declared::shared(&Base::default(), &names),
+            attempt_seq: u64::MAX,
+            account: None,
+            places: vec![],
+            names: names
+                .iter()
+                .map(|name| {
+                    let known = NameState {
+                        state: "transfer_pending",
+                        next_permitted_unix: Some(u64::MAX),
+                        last_attempt: Some(last),
+                    };
+                    (name.clone(), known)
+                })
+                .collect(),
+            running: None,
+            authorities: names
+                .iter()
+                .map(|name| (name.clone(), Authority::Request))
+                .collect(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let view = View {
+            catalog: Arc::new(ArcSwap::from_pointee(Catalog {
+                stored,
+                acme_enabled: true,
+                ..Catalog::default()
+            })),
+            issuer: Arc::new(ArcSwap::from_pointee(state)),
+            tls: true,
+            quic: true,
+            store: dir.path().to_owned(),
+        };
+        (view, names, dir)
+    }
+
+    fn ask(view: &View, host: Option<&str>, limit: usize) -> Result<Vec<u8>, Fault> {
+        answer(view, "instance", host, SystemTime::now(), limit)
+    }
+
+    #[test]
+    fn tg36_a_thousand_names_fit_and_more_than_the_limit_is_too_large() {
+        let (view, names, _dir) = full_store(crate::requests::MAX_NAMES);
+        let line = ask(&view, None, ANSWER_LIMIT).unwrap();
+        let answer: Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(answer["certificates"].as_array().unwrap().len(), 1000);
+        assert_eq!(answer["wanted"].as_array().unwrap().len(), 1000);
+        assert_eq!(answer["wanted"][999]["last_attempt"]["state"], "failed");
+        // The limit counts the newline, and one byte less is too few.
+        assert_eq!(ask(&view, None, line.len()).unwrap().len(), line.len());
+        assert_eq!(ask(&view, None, line.len() - 1), Err(Fault::TooLarge));
+
+        let one = ask(&view, Some(&names[7]), ANSWER_LIMIT).unwrap();
+        let one: Value = serde_json::from_slice(&one).unwrap();
+        assert_eq!(one["certificates"].as_array().unwrap().len(), 1);
+        assert_eq!(one["certificates"][0]["host"], names[7].as_str());
+        assert_eq!(one["wanted"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn tg45_what_a_certificate_says_is_cut_and_made_printable() {
+        let (view, _, _dir) = full_store(1);
+        let dn = format!("CN=a\u{1b}[31m\né{}", "x".repeat(400));
+        let mut names: Vec<String> = (0..150).map(|n| format!("n{n}.example.com")).collect();
+        names.insert(0, "evil\n\u{1b}.example.com".into());
+        names.insert(1, "*.w.example.com".into());
+        names.insert(2, format!("{}.example.com", "l".repeat(300)));
+        let mut catalog = Catalog::clone(&view.catalog.load());
+        catalog.combined = Some(material(names, dn));
+        view.catalog.store(Arc::new(catalog));
+        let line = ask(&view, None, ANSWER_LIMIT).unwrap();
+        assert_eq!(line.iter().filter(|b| **b == b'\n').count(), 1);
+        let answer: Value = serde_json::from_slice(&line).unwrap();
+        let entry = &answer["certificates"][1];
+        assert_eq!(entry["source"], "combined");
+        let dn = entry["issuer_dn"].as_str().unwrap();
+        assert_eq!(dn.len(), 255);
+        assert!(dn.starts_with("CN=a?[31m???xxx"), "{dn}");
+        let listed = entry["names"].as_array().unwrap();
+        assert_eq!(listed.len(), 100);
+        assert_eq!(listed[0], "*.w.example.com");
+        assert_eq!(listed[1], "n0.example.com");
+        assert_eq!(entry["more_names"], true);
+    }
+
+    #[test]
+    fn a_wait_and_a_place_that_are_over_are_not_reported() {
+        let (view, _, _dir) = full_store(1);
+        let now = seconds(SystemTime::now());
+        let mut state = issuer::State::clone(&view.issuer.load());
+        state.account = Some((now - 1, FailKind::RateLimited));
+        state.places = vec![now - 1, now + 3600];
+        view.issuer.store(Arc::new(state));
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(now);
+        let line = answer(&view, "i", None, at, ANSWER_LIMIT).unwrap();
+        let answer: Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(answer["issuer"]["account"]["state"], "ok");
+        assert_eq!(answer["issuer"]["first_issue"]["used"], 1);
+    }
+}

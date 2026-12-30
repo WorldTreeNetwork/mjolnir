@@ -1403,6 +1403,56 @@ mod tests {
         .is_ok());
     }
 
+    fn authorization(name: &str, status: &str, challenge: &str) -> instant_acme::Authorization {
+        serde_json::from_str(&format!(
+            r#"{{"status":"{status}","identifier":{{"type":"dns","value":"{name}"}},
+            "challenges":[{challenge}]}}"#
+        ))
+        .unwrap()
+    }
+
+    fn http_challenge(token: &str) -> String {
+        format!(
+            r#"{{"type":"http-01","status":"pending","token":"{token}","url":"https://ca.example/h"}}"#
+        )
+    }
+
+    #[test]
+    fn an_http01_order_is_proved_by_its_own_authorization_only() {
+        let name = "a.example.com";
+        let proof = |authorizations: &[instant_acme::Authorization]| {
+            proof_for(name, Method::Http01, authorizations)
+                .map(|found| found.map(|(challenge, method)| (challenge.token.clone(), method)))
+        };
+        let pending = |token: &str| authorization(name, "pending", &http_challenge(token));
+        assert_eq!(
+            proof(&[pending("tok")]),
+            Ok(Some(("tok".into(), Method::Http01)))
+        );
+        // Already proved: nothing is left to do, whatever it lists.
+        assert_eq!(proof(&[authorization(name, "valid", "")]), Ok(None));
+        // The CA's answer to our lowercase name may differ in case.
+        let upper = authorization("A.Example.com", "pending", &http_challenge("tok"));
+        assert!(proof(&[upper]).is_ok());
+
+        assert!(proof(&[]).is_err());
+        assert!(proof(&[pending("tok"), pending("tok")]).is_err());
+        let other = |status| authorization("b.example.com", status, &http_challenge("tok"));
+        assert!(proof(&[other("pending")]).is_err());
+        assert!(proof(&[other("valid")]).is_err());
+        for status in ["invalid", "expired", "revoked"] {
+            let authz = authorization(name, status, &http_challenge("tok"));
+            assert!(proof(&[authz]).is_err(), "{status}");
+        }
+        let dns =
+            r#"{"type":"dns-01","status":"pending","token":"t","url":"https://ca.example/d"}"#;
+        assert!(proof(&[authorization(name, "pending", dns)]).is_err());
+        assert!(proof(&[pending("")]).is_err());
+        assert!(proof(&[pending("../x")]).is_err());
+        assert!(proof(&[pending(&"a".repeat(128))]).is_ok());
+        assert!(proof(&[pending(&"a".repeat(129))]).is_err());
+    }
+
     #[test]
     fn challenge_fqdn_is_prefixed_with_underscore_acme_challenge() {
         assert_eq!(

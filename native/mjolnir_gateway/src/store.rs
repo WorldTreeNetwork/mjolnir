@@ -606,6 +606,117 @@ mod tests {
     }
 
     #[test]
+    fn tg42_two_names_never_share_a_directory() {
+        let names = [
+            "a-b.example.com",
+            "a--b.example.com",
+            "a.b.example.com",
+            "b.example.com",
+            "*.example.com",
+            "example.com",
+            "wildcard.example.com",
+            "xn--a-b.example.com",
+        ];
+        let mut dirs = std::collections::HashSet::new();
+        for name in names {
+            let dir = bundle_dir_name(name);
+            assert_eq!(name_from_dir(&dir), name);
+            assert!(!dir.contains('/'));
+            assert!(dirs.insert(dir), "{name} shares its directory");
+        }
+        // The directory of a wildcard is not a name that can be requested.
+        assert!(!crate::requests::is_canonical_host(&bundle_dir_name(
+            "*.example.com"
+        )));
+    }
+
+    #[test]
+    fn tg19_three_renewals_leave_two_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let lock = StoreLock::try_take(root).unwrap().unwrap();
+        let name = "a.example.com";
+        let now = SystemTime::now();
+        let mut leaves = Vec::new();
+        for (year, by) in [
+            (2030, Authority::Dns01),
+            (2031, Authority::Http01),
+            (2032, Authority::Request),
+            (2033, Authority::Request),
+        ] {
+            let pem = pem_dated(year);
+            let (material, _) = store_bundle(&lock, root, name, &pem, by, now).unwrap();
+            assert_eq!(material.produced_by, ProducedBy::By(by));
+            assert_eq!(
+                produced_by(root, name, &material.sha256),
+                ProducedBy::By(by)
+            );
+            leaves.push(material.sha256);
+        }
+        let kept: Vec<String> = read_leaves(root, name)
+            .into_iter()
+            .map(|leaf| leaf.sha256)
+            .collect();
+        assert_eq!(kept, leaves[2..], "the one in place and the one before it");
+        assert_eq!(produced_by(root, name, &leaves[1]), ProducedBy::Unknown);
+    }
+
+    /// Whatever the CA sends, the certificate in place stays unless the new
+    /// one is a better one for the same name.
+    #[test]
+    fn tg03_an_unusable_candidate_replaces_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let name = "a.example.com";
+        store(root, name, &pem_dated(2030)).unwrap();
+        let before = fs::read(bundle_path(root, name)).unwrap();
+        let split = |pem: &[u8]| {
+            let text = String::from_utf8(pem.to_vec()).unwrap();
+            let at = text.find("-----BEGIN CERTIFICATE-----").unwrap();
+            (text[..at].to_owned(), text[at..].to_owned())
+        };
+        let made = |names: &[&str], from: i32, to: i32| {
+            let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+            let mut params = rcgen::CertificateParams::new(names).unwrap();
+            params.not_before = rcgen::date_time_ymd(from, 1, 1);
+            params.not_after = rcgen::date_time_ymd(to, 1, 1);
+            let key = rcgen::KeyPair::generate().unwrap();
+            let cert = params.self_signed(&key).unwrap();
+            format!("{}{}", key.serialize_pem(), cert.pem()).into_bytes()
+        };
+        let good = pem_dated(2036);
+        let (key, chain) = split(&good);
+        let (other_key, _) = split(&pem_dated(2036));
+        let bad: [(&str, Vec<u8>); 10] = [
+            ("another key", format!("{other_key}{chain}").into_bytes()),
+            ("another name", made(&["b.example.com"], 2020, 2036)),
+            (
+                "one name more",
+                made(&["a.example.com", "b.example.com"], 2020, 2036),
+            ),
+            ("no name", made(&[], 2020, 2036)),
+            ("a start in the future", made(&[name], 2034, 2036)),
+            ("an earlier end", pem_dated(2029)),
+            ("the same end", pem_dated(2030)),
+            ("no certificate", key.clone().into_bytes()),
+            (
+                "a certificate that is cut off",
+                format!("{key}{}", &chain[..chain.len() / 2]).into_bytes(),
+            ),
+            (
+                "more than is read back",
+                [good.clone(), vec![b'\n'; files::MAX_PEM as usize]].concat(),
+            ),
+        ];
+        for (what, pem) in &bad {
+            assert!(store(root, name, pem).is_err(), "{what} was stored");
+            assert_eq!(fs::read(bundle_path(root, name)).unwrap(), before, "{what}");
+        }
+        store(root, name, &good).unwrap();
+        assert_eq!(fs::read(bundle_path(root, name)).unwrap(), good);
+    }
+
+    #[test]
     fn corrupt_bundle_is_missing_and_legacy_files_stay() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

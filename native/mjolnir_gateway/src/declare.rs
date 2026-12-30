@@ -333,3 +333,121 @@ impl Declared {
         self.positions.get(name).copied()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn yielded(name: &str, apex: &str) -> Yielded {
+        Yielded {
+            name: name.into(),
+            apex: apex.into(),
+        }
+    }
+
+    fn list(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    type Said = (Option<Issuer>, DeclaredBy, Option<Reason>);
+
+    fn said(declared: &Declared, name: &str) -> Said {
+        let found = declared.get(name).unwrap();
+        (found.issuer, found.declared_by, found.reason)
+    }
+
+    #[test]
+    fn the_first_rule_that_applies_decides() {
+        let apexes = [
+            ("dns.example".to_owned(), Certificates::Dns01),
+            ("web.example".to_owned(), Certificates::Http01),
+            ("off.example".to_owned(), Certificates::None),
+        ];
+        let all = [
+            yielded("dns.example", "dns.example"),
+            yielded("web.example", "web.example"),
+            yielded("*.web.example", "web.example"),
+            yielded("off.example", "off.example"),
+            yielded("block.web.example", "web.example"),
+            yielded("pinned.web.example", "web.example"),
+        ];
+        let hosts = list(&["block.web.example", "pinned.web.example"]);
+        let pin = list(&["pinned.web.example"]);
+        let everything = list(&[
+            "dns.example",
+            "web.example",
+            "*.web.example",
+            "off.example",
+            "block.web.example",
+            "pinned.web.example",
+            "free.example",
+        ]);
+        use DeclaredBy as By;
+        for pinned in [true, false] {
+            let base = Base::new(pinned.then_some(&pin[..]), &hosts, &all, &apexes);
+            // Requesting every one of them changes only the undeclared one.
+            let declared = Declared::new(&base, &everything);
+            let dns = if pinned {
+                (None, By::Domain, Some(Reason::NotInPin))
+            } else {
+                (Some(Issuer::Dns01), By::Domain, None)
+            };
+            assert_eq!(said(&declared, "dns.example"), dns);
+            let both = if pinned {
+                (Some(Issuer::Dns01), By::Pin, None)
+            } else {
+                (Some(Issuer::Manual), By::Cert, None)
+            };
+            assert_eq!(said(&declared, "pinned.web.example"), both);
+            assert_eq!(
+                said(&declared, "web.example"),
+                (Some(Issuer::Http01), By::Domain, None)
+            );
+            assert_eq!(
+                said(&declared, "*.web.example"),
+                (None, By::Domain, Some(Reason::WildcardNeedsDns01))
+            );
+            assert_eq!(
+                said(&declared, "off.example"),
+                (None, By::Domain, Some(Reason::CertificatesNone))
+            );
+            assert_eq!(
+                said(&declared, "block.web.example"),
+                (Some(Issuer::Manual), By::Cert, None)
+            );
+            assert_eq!(
+                said(&declared, "free.example"),
+                (Some(Issuer::Http01), By::Request, None)
+            );
+            assert_eq!(declared.rows().len(), everything.len());
+            assert!(declared.rows().iter().all(|row| row.requested));
+            let want: &[&str] = if pinned {
+                &["pinned.web.example"]
+            } else {
+                &["dns.example"]
+            };
+            assert_eq!(base.dns01_names(), want);
+        }
+    }
+
+    #[test]
+    fn only_the_issuers_own_words_act_for_a_name() {
+        let declared = |issuer, declared_by| Declaration {
+            issuer,
+            declared_by,
+            apex: None,
+            reason: None,
+        };
+        use DeclaredBy as By;
+        for (issuer, by, word) in [
+            (Some(Issuer::Dns01), By::Pin, Some(Authority::Dns01)),
+            (Some(Issuer::Dns01), By::Domain, Some(Authority::Dns01)),
+            (Some(Issuer::Http01), By::Domain, Some(Authority::Http01)),
+            (Some(Issuer::Http01), By::Request, Some(Authority::Request)),
+            (Some(Issuer::Manual), By::Cert, None),
+            (None, By::Domain, None),
+        ] {
+            assert_eq!(declared(issuer, by).word(), word, "{issuer:?} {by:?}");
+        }
+    }
+}

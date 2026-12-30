@@ -490,6 +490,8 @@ fn tg08_a_file_that_is_not_json_stops_neither_a_start_nor_a_reload() {
         })
     );
     let good = env.request(&[S1]);
+    // It is written a moment after the first route is live.
+    assert!(eventually(WAIT, || gw.marker().is_some()));
     let marker = gw.marker();
     reload_all(&gw);
     assert_eq!(requests(None)["in_force"]["sha256"], good);
@@ -2422,4 +2424,130 @@ fn tg73_the_directory_of_a_host_is_looked_up_at_the_answer() {
     std::fs::rename(&aside, &names).unwrap();
     assert_eq!(directory(S1), true);
     env.finish();
+}
+
+// ── What the review asked for beside the cases above ─────────────────────────
+
+/// The example file is valid as it is, and so are the blocks in its comments.
+#[test]
+fn g11_the_example_configuration_is_valid_with_its_optional_blocks() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../systemd/gateway.toml.example");
+    let text = std::fs::read_to_string(path).unwrap();
+    let env = Env::new();
+    let check = |text: &str| {
+        std::fs::write(env.config_path(), text).unwrap();
+        rows(&config_check(&env.config_path()).unwrap())
+    };
+    let plain = check(&text);
+    assert_eq!(plain["vm.worldtree.network"]["issuer"], "dns-01");
+    assert!(text.contains("\ncertificates = \"dns-01\""));
+
+    // Take the comment sign from two blocks.
+    let mut full = String::new();
+    let mut inside = false;
+    let mut block = String::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("# ") {
+            if rest == "[[domain]]" || rest == "[[cert]]" {
+                inside = true;
+            }
+            if inside {
+                block += &format!("{rest}\n");
+                continue;
+            }
+        } else {
+            inside = false;
+        }
+        full += &format!("{line}\n");
+    }
+    let full = check(&(full + &block));
+    assert_eq!(full["client.example"]["issuer"], "http-01");
+    assert_eq!(full["zine.identikey.io"]["issuer"], "manual");
+    assert_eq!(full.len(), plain.len() + 2);
+    env.finish();
+}
+
+#[test]
+fn tg01_a_name_that_is_already_authorized_needs_no_answer() {
+    let (env, _sock, _dir) = shop();
+    env.world.allow_orders(S1, 1);
+    env.world.set_authorized(S1);
+    env.write_config(&only_requests(&env));
+    env.request(&[S1]);
+    let gw = start(&env);
+    let leaf = issued(&env, S1, 1);
+    served(&gw, S1, &leaf);
+    assert_eq!(env.world.count(|ev| matches!(ev, Ev::Fetched { .. })), 0);
+    env.finish();
+}
+
+#[test]
+fn tg05_an_http01_apex_orders_its_alias_and_not_its_wildcard() {
+    let (env, sock, _dir) = shop();
+    env.world.allow_orders("example.com", 1);
+    env.world.allow_orders("vm.example.com", 1);
+    env.write_config(&format!(
+        "{}certificates = \"http-01\"\n[[alias]]\napex = \"example.com\"\nsubdomain = \"vm\"\nnode = \"{}\"\n{}",
+        domain("example.com", "none", Some(true)),
+        node_id(),
+        env.acme("")
+    ));
+    let gw = start(&env);
+    for name in ["example.com", "vm.example.com"] {
+        let leaf = issued(&env, name, 1);
+        served(&gw, name, &leaf);
+        assert_eq!(authority(&env, name).as_deref(), Some("http-01\n"));
+    }
+    settle(&env);
+    let mut ordered = orders(&env);
+    ordered.sort();
+    assert_eq!(ordered, ["example.com", "vm.example.com"]);
+    assert_eq!(cloudflare_calls(&env), 0);
+    let wildcard = wanted(&sock, "*.example.com");
+    assert_eq!(wildcard["issuer"], Value::Null);
+    assert_eq!(wildcard["state"], "reserved");
+    env.finish();
+}
+
+/// ACME is turned off, or the CA changes, while the order of a requested name
+/// is open. The name is still requested, so its certificate is stored.
+#[test]
+fn tg46_a_request_order_outlives_acme_off_and_a_change_of_the_ca() {
+    for off in [true, false] {
+        let (env, sock, _dir) = shop();
+        env.world.allow_orders(S1, 1);
+        env.world.hold(Stage::CertFetch, S1);
+        env.write_config(&only_requests(&env));
+        env.request(&[S1]);
+        let gw = start(&env);
+        env.world.wait_held(Stage::CertFetch, S1);
+        let next = if off {
+            domain("example.com", "none", Some(false))
+        } else {
+            only_requests(&env)
+        };
+        env.write_config(&next);
+        if !off {
+            let text = std::fs::read_to_string(env.config_path()).unwrap();
+            let moved = env.world.directory_url();
+            let text = text.replace(&moved, &format!("{moved}?other"));
+            std::fs::write(env.config_path(), text).unwrap();
+        }
+        reload_all(&gw);
+        env.world.release(Stage::CertFetch, S1);
+        gw.wait_log("certificate stored");
+        assert_eq!(authority(&env, S1).as_deref(), Some("request\n"));
+        let leaf = issued(&env, S1, 1);
+        if off {
+            let fixed = fingerprint(&env.static_cert.der);
+            settle(&env);
+            assert_eq!(tls_fp(gw.tls, S1), Ok(fixed), "served with ACME off");
+            assert_eq!(report(&sock, Some(S1))["host"]["covered"], false);
+        } else {
+            served(&gw, S1, &leaf);
+        }
+        settle(&env);
+        assert_eq!(orders(&env), [S1]);
+        env.finish();
+    }
 }

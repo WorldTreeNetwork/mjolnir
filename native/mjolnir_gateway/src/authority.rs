@@ -122,3 +122,54 @@ pub fn set(root: &Path, name: &str, word: &str) -> Result<String, String> {
         describe(&after),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::declare::{Base, Certificates, Yielded};
+
+    #[test]
+    fn show_says_what_the_issuer_will_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let yielded = |name: &str, apex: &str| Yielded {
+            name: name.into(),
+            apex: apex.into(),
+        };
+        let base = Base::new(
+            None,
+            &["block.example".into()],
+            &[
+                yielded("web.example", "web.example"),
+                yielded("off.example", "off.example"),
+            ],
+            &[
+                ("web.example".into(), Certificates::Http01),
+                ("off.example".into(), Certificates::None),
+            ],
+        );
+        let declared = Declared::new(&base, &["asked.example".into()]);
+        for (name, record, wants) in [
+            ("asked.example", "", "claim as request"),
+            ("asked.example", "request", "order as owner"),
+            ("asked.example", "http-01", "held"),
+            ("asked.example", "nonsense", "blocked"),
+            ("web.example", "", "claim as http-01"),
+            ("web.example", "dns-01", "transfer from dns-01 to http-01"),
+            ("block.example", "dns-01", "no order: a [[cert]]"),
+            ("off.example", "dns-01", "no order: the name is reserved"),
+            ("gone.example", "request", "no order: nothing declares"),
+        ] {
+            let path = store::authority_path(root, name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let _ = std::fs::remove_file(&path);
+            if !record.is_empty() {
+                std::fs::write(&path, format!("{record}\n")).unwrap();
+            }
+            let text = show(root, &declared, true, name).unwrap();
+            assert!(text.contains(&format!("issuer:      {wants}")), "{text}");
+        }
+        let off = show(root, &declared, false, "web.example").unwrap();
+        assert!(off.contains("no order: ACME is off"), "{off}");
+    }
+}

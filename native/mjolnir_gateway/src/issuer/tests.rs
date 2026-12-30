@@ -1034,6 +1034,17 @@ clock_test!(
 /// A name that fails before its attempt is tried again ten minutes after its
 /// turn began, and is asleep between.
 async fn ten_minutes_after(rig: Rig, name: &str, kind: FailKind, heal: Event, took: Duration) {
+    ten_minutes_after_with(rig, name, kind, heal, took, |_| {}).await;
+}
+
+async fn ten_minutes_after_with(
+    rig: Rig,
+    name: &str,
+    kind: FailKind,
+    heal: Event,
+    took: Duration,
+    then: impl FnOnce(&Rig),
+) {
     rig.run(
         25 * MIN,
         vec![
@@ -1061,6 +1072,7 @@ async fn ten_minutes_after(rig: Rig, name: &str, kind: FailKind, heal: Event, to
     assert_eq!(rig.trace.choices()[1], took);
     assert_eq!(rig.trace.attempts_of(name).len(), 1);
     assert_eq!(rig.name_state(name).state, "ok");
+    then(&rig);
 }
 
 clock_test!(
@@ -1145,6 +1157,132 @@ clock_test!(
         }
         assert_eq!(rig.trace.attempts(), []);
         assert_eq!(rig.trace.choices().len(), 9, "two turns and one sleep each");
+    }
+);
+
+clock_test!(
+    tg18_a_transfer_that_cannot_be_recorded_is_tried_again_after_ten_minutes,
+    {
+        if rig_is_root() {
+            eprintln!("SKIPPED as root, a directory mode denies nothing: tg18; run as a user");
+            return;
+        }
+        let name = "b.op.example";
+        let rig = Rig::new(cfg(&names(&[name]), &[]));
+        rig.seed(name, Duration::ZERO);
+        rig.own(name, "dns-01");
+        let bundle = store::bundle_path(&rig.acme(), name);
+        let bytes = std::fs::read(&bundle).unwrap();
+        let dir = store::name_dir(&rig.acme(), name);
+        let mode = |bits| std::fs::Permissions::from_mode(bits);
+        std::fs::set_permissions(&dir, mode(0o500)).unwrap();
+        let heal = event(9 * MIN + SEC, move |rig: &Rig| {
+            // Nothing happened to what is served, and nothing was ordered.
+            assert_eq!(std::fs::read(&bundle).unwrap(), bytes);
+            let read = store::read_authority(&rig.acme(), "b.op.example");
+            assert_eq!(read, AuthorityRead::Word(Authority::Dns01));
+            assert!(rig
+                .trace
+                .times(|what| matches!(what, What::Order(_)))
+                .is_empty());
+            std::fs::set_permissions(&dir, mode(0o700)).unwrap();
+        });
+        ten_minutes_after_with(rig, name, FailKind::Store, heal, Duration::ZERO, |rig| {
+            let read = store::read_authority(&rig.acme(), "b.op.example");
+            assert_eq!(read, AuthorityRead::Word(Authority::Http01));
+        })
+        .await;
+    }
+);
+
+clock_test!(tg56_a_preparation_that_panics_is_a_local_retry, {
+    let d = "d.op.example";
+    let rig = Rig::new(Cfg {
+        dns: names(&[d]),
+        ..Cfg::default()
+    })
+    .zones(|_, nth| {
+        let look = if nth == 0 { Look::Panic } else { Look::Seen };
+        (Duration::ZERO, look)
+    });
+    let heal = event(9 * MIN + SEC, |_| {});
+    ten_minutes_after(rig, d, FailKind::Internal, heal, Duration::ZERO).await;
+});
+
+clock_test!(tg56_an_order_that_panics_keeps_its_wait_and_stops_nobody, {
+    let all = many("n", 2);
+    let rig = Rig::new(cfg(&[], &all)).orders(|name, _| {
+        let out = if name.starts_with("n1") {
+            Out::Panic
+        } else {
+            Out::Good
+        };
+        (Duration::ZERO, out)
+    });
+    rig.run(MIN, vec![]).await;
+    let last = rig.name_state(&all[0]).last_attempt.unwrap();
+    assert_eq!(
+        (last.state, last.kind),
+        ("failed", Some(FailKind::Internal))
+    );
+    assert_eq!(rig.wait_of(&all[0]), Some(HOUR));
+    assert_eq!(rig.name_state(&all[1]).state, "ok");
+});
+
+clock_test!(
+    tg56_a_registration_that_hangs_is_one_registration_for_six_names,
+    {
+        let all = many("n", 6);
+        let rig = Rig::new(cfg(&[], &all)).accounts(|_| (6 * MIN, None));
+        rig.run(HOUR, vec![]).await;
+        let opened = rig.trace.times(|what| *what == What::Account);
+        assert_eq!(opened, [Duration::ZERO], "one registration in the hour");
+        let (until, kind) = rig.state().account.unwrap();
+        assert_eq!((until, kind), (rig.unix(HOUR + FULL), FailKind::Timeout));
+        assert_eq!(rig.trace.attempts(), []);
+        for name in &all {
+            assert_eq!(rig.name_state(name).last_attempt, None, "{name}");
+        }
+    }
+);
+
+clock_test!(
+    tg22_the_allowance_outlives_a_restart_of_the_runtime_in_one_process,
+    {
+        let rig = Rig::new(cfg(&[], &many("n", 12)));
+        rig.run(MIN, vec![]).await;
+        assert_eq!(rig.trace.attempts().len(), 10);
+        // The same memory under a new run of the loop.
+        rig.run(30 * MIN, vec![]).await;
+        assert_eq!(rig.trace.attempts().len(), 10);
+        rig.run(62 * MIN, vec![]).await;
+        assert_eq!(rig.trace.attempts().len(), 12);
+    }
+);
+
+clock_test!(
+    tg68_a_fresh_certificate_that_enters_its_lead_in_the_round_waits_for_the_next,
+    {
+        let base = names(&["a.op.example", "b.op.example", "c.op.example"]);
+        // `a` is due again three minutes after it is stored.
+        let rig = Rig::new(cfg(&base, &[])).orders(|name, nth| match (name, nth) {
+            ("a.op.example", 0) => (
+                Duration::ZERO,
+                Out::Life(60 * 24 * HOUR, 30 * 24 * HOUR + 3 * MIN),
+            ),
+            ("a.op.example", _) => (Duration::ZERO, Out::Good),
+            _ => (5 * MIN, Out::Good),
+        });
+        rig.own_all(&base, "http-01");
+        rig.seed_dates("a.op.example", 60 * 24 * HOUR, 24 * HOUR);
+        rig.seed_dates("b.op.example", 60 * 24 * HOUR, 2 * 24 * HOUR);
+        rig.seed_dates("c.op.example", 60 * 24 * HOUR, 3 * 24 * HOUR);
+        rig.run(20 * MIN, vec![]).await;
+        assert_eq!(
+            rig.trace.turns_of("a.op.example"),
+            [(Duration::ZERO, 1), (10 * MIN, 2)]
+        );
+        assert_eq!(rig.trace.turns_of("c.op.example"), [(5 * MIN, 1)]);
     }
 );
 
