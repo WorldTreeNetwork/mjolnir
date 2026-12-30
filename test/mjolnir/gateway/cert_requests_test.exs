@@ -1159,6 +1159,67 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert CertRequests.status().state == {:fault, "not a regular file"}
     end
 
+    @corpus "native/mjolnir_gateway/tests/fixtures/cert-requests"
+
+    # The gateway skips a row it does not understand and keeps the last of two
+    # values of a key. This process takes none of these files: it would write
+    # them again without what the gateway did not see.
+    @stricter ~w(a-key-twice a-name-twice members-of-a-later-version rows-that-are-no-names
+                 text-that-is-no-canonical-name)
+
+    test "is each file that the gateway refuses, and those it takes in part", %{sim: sim} do
+      %{"files" => expected} = "#{@corpus}.expected.json" |> File.read!() |> Jason.decode!()
+      assert Enum.sort(Enum.map(expected, & &1["file"])) == Enum.sort(File.ls!(@corpus))
+
+      ours =
+        for %{"file" => file} = gateway <- expected do
+          File.cp!(Path.join(@corpus, file), sim.path)
+          capture_log(fn -> Sim.start_requests!(sim, "", rows_max: 1_000) end)
+          %{state: state, requested: names, claimed: claimed} = CertRequests.status()
+
+          if file == "written-by-the-controller.json",
+            do: assert(claimed == [{@a, :requested}, {@b, :withdrawing}, {@c, :requested}])
+
+          stop_supervised!(CertRequests)
+          CertRequests.forget()
+          file = Path.rootname(file)
+
+          case {state, gateway} do
+            {{:fault, _}, %{"refused" => _}} -> {:both, file}
+            {{:fault, _}, %{"names" => _}} -> {:stricter, file}
+            {:active, %{"names" => ^names, "skipped" => 0}} -> {:taken, file}
+            _ -> flunk("#{file}: here #{inspect({state, names})}, there #{inspect(gateway)}")
+          end
+        end
+        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+      assert Enum.sort(ours.stricter) == @stricter
+      assert "written-by-the-controller" in ours.taken
+      assert length(ours.both) >= 17
+    end
+
+    # Measured on the gateway: `config check --requests`.
+    test "has the gateway's bounds of depth and of numbers", %{sim: sim} do
+      nested = fn n -> String.duplicate("[", n) <> String.duplicate("]", n) end
+
+      for {later, taken?} <- [
+            {nested.(126), true},
+            {nested.(127), false},
+            {String.duplicate(~s({"a":), 126) <> "1" <> String.duplicate("}", 126), true},
+            {String.duplicate(~s({"a":), 127) <> "1" <> String.duplicate("}", 127), false},
+            {String.duplicate("9", 308), true},
+            {String.duplicate("9", 309), false},
+            {"-" <> String.duplicate("9", 309), false},
+            {"1e999", false}
+          ] do
+        File.write!(sim.path, ~s({"version":1,"names":[{"name":"#{@b}"}],"later":#{later}}))
+        capture_log(fn -> Sim.start_requests!(sim, "") end)
+        assert {later, CertRequests.status().state == :active} == {later, taken?}
+        stop_supervised!(CertRequests)
+        CertRequests.forget()
+      end
+    end
+
     test "publishes the allow-list at the start, and joins it to the last set later [TC49]",
          %{sim: sim} do
       File.write!(sim.path, "broken")

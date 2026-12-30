@@ -35,6 +35,10 @@ defmodule Mjolnir.Gateway.CertRequests do
   @file_name "cert-requests.json"
   @published {__MODULE__, :published}
   @bytes_max 1024 * 1024
+  # What the gateway's JSON reader takes: objects and lists in each other, and
+  # numbers that fit a float.
+  @depth_max 127
+  @number_max trunc(1.7976931348623157e308)
   @rows_max 16
   @allow_max 16
   # The group of the gateway's service user, as in `Mjolnir.Gateway.Certs`.
@@ -832,6 +836,7 @@ defmodule Mjolnir.Gateway.CertRequests do
   defp parse(bytes, rows_max) do
     with {:ok, decoded} <- Serving.decode(bytes),
          :ok <- Serving.unique_keys(decoded),
+         true <- within?(decoded, @depth_max),
          {:ok, %{"version" => 1, "names" => names} = file} when is_list(names) <- plain(decoded),
          withdrawing when is_list(withdrawing) <- Map.get(file, "withdrawing", []),
          {:rows, true} <- {:rows, length(names) + length(withdrawing) <= rows_max},
@@ -856,6 +861,16 @@ defmodule Mjolnir.Gateway.CertRequests do
   end
 
   defp row?(_), do: false
+
+  # A file that the gateway refuses would never be agreed on.
+  defp within?(%Jason.OrderedObject{values: pairs}, left),
+    do: left > 0 and Enum.all?(pairs, fn {_, value} -> within?(value, left - 1) end)
+
+  defp within?(list, left) when is_list(list),
+    do: left > 0 and Enum.all?(list, &within?(&1, left - 1))
+
+  defp within?(number, _) when is_integer(number), do: abs(number) <= @number_max
+  defp within?(_, _), do: true
 
   defp plain(decoded), do: {:ok, unwrap(decoded)}
 
