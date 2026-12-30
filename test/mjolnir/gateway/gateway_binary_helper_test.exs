@@ -76,12 +76,47 @@ defmodule Mjolnir.Gateway.GatewayBinaryHelperTest do
     assert line =~ path
   end
 
-  test "this run was decided by the same function" do
-    line = capture_io(fn -> send(self(), {:tags, GatewayBinary.excluded(required: nil)}) end)
-    assert_received {:tags, tags}
-    # `--include gateway_binary` runs them whatever the helper says.
-    if tags == [], do: assert(:gateway_binary not in ExUnit.configuration()[:exclude])
-    assert line =~ if(tags == [], do: "included", else: "excluded")
+  # The binary is judged here once more, and what is asserted is what ExUnit was
+  # configured with. `--exclude` on the command line may leave out the tests of a
+  # usable binary. `--include` leaves the tag on the list of exclusions and wins.
+  test "this run excludes the tag exactly when its binary cannot be used" do
+    config = ExUnit.configuration()
+    excluded? = :gateway_binary in config[:exclude]
+
+    if asked?("--exclude"),
+      do: assert(excluded?),
+      else: assert(excluded? == not usable_here?())
+
+    assert asked?("--include") == Enum.any?(config[:include], &tag?/1)
+  end
+
+  defp tag?({:gateway_binary, _}), do: true
+  defp tag?(tag), do: tag == :gateway_binary
+
+  defp asked?(option) do
+    tag = ~r/\Agateway_binary(:|\z)/
+
+    System.argv()
+    |> Enum.flat_map(&String.split(&1, "=", parts: 2))
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.any?(fn [name, value] -> name == option and value =~ tag end)
+  end
+
+  defp usable_here? do
+    target =
+      with dir when dir in [nil, ""] <- System.get_env("CARGO_TARGET_DIR"), do: "native/target"
+
+    bin = Path.join(target, "debug/mjolnir-gateway")
+
+    with {:ok, %{mtime: built}} <- File.stat(bin, time: :posix) do
+      sources = Path.wildcard("native/mjolnir_gateway/src/**/*.rs")
+      assert sources != []
+
+      Enum.all?(sources, &(File.stat!(&1, time: :posix).mtime <= built)) and
+        File.read!(bin) =~ "MJOLNIR_TEST_PUBLISH_GATE"
+    else
+      _ -> false
+    end
   end
 
   defp spoil(:absent, dir), do: File.rm!(Path.join(dir, "gateway"))

@@ -52,7 +52,9 @@ defmodule Mjolnir.Test.ConfigReaders do
     functions
     |> Enum.flat_map(fn fun ->
       bound = bound(fun, gateway?, params)
-      for call <- calls(fun.body), what <- what(call, bound), do: hit(fun, what, call)
+
+      for(call <- calls(fun.body), what <- what(call, bound), do: hit(fun, what, call)) ++
+        for {what, pattern} <- matched(fun, bound, params), do: hit(fun, what, pattern)
     end)
     |> Enum.uniq()
   end
@@ -255,6 +257,81 @@ defmodule Mjolnir.Test.ConfigReaders do
     else
       captured(call, bound)
     end
+  end
+
+  # A binary taken apart in a pattern: that of a field `backend`, whatever holds
+  # it, and one that such a value or a file's content is matched with.
+  defp matched(fun, bound, params) do
+    given =
+      for {position, kind} <- Map.get(params, {fun.module, fun.name, length(fun.args)}, []),
+          do: {kind, Enum.at(fun.args, position)}
+
+    {_, inside} =
+      Macro.prewalk(fun.body, [], fn node, acc -> {node, positions(node, bound) ++ acc} end)
+
+    positions = Enum.map(fun.args, &{:any, &1}) ++ given ++ inside
+
+    for {kind, pattern} <- positions,
+        {kind, part} <- if(kind == :any, do: fields(pattern), else: [{kind, pattern}]),
+        taken_apart?(part),
+        uniq: true,
+        do: {kind, part}
+  end
+
+  # The patterns at a node, each with the kind of value it is matched with, or
+  # `:any` for its own fields.
+  defp positions({op, _, [pattern, value]}, bound) when op in [:=, :<-],
+    do: matched_with([pattern], [value], bound)
+
+  defp positions({:match?, _, [pattern, value]}, bound),
+    do: matched_with([pattern], [value], bound)
+
+  defp positions({:case, _, [value, [{:do, clauses} | _]]}, bound) when is_list(clauses),
+    do: matched_with(heads(clauses), [value], bound)
+
+  defp positions({:fn, _, clauses}, _), do: for(head <- heads(clauses), do: {:any, head})
+
+  defp positions({_, _, args}, bound) when is_list(args) do
+    heads = for {:fn, _, clauses} <- args, head <- heads(clauses), do: head
+    matched_with(heads, Enum.reject(args, &match?({:fn, _, _}, &1)), bound)
+  end
+
+  # The clauses of `with … else`, `receive` and the like.
+  defp positions({:->, _, [heads, _]}, _), do: for(head <- heads, do: {:any, head})
+  defp positions(_, _), do: []
+
+  defp heads(clauses), do: for({:->, _, [heads, _]} <- clauses, head <- heads, do: head)
+
+  defp matched_with(patterns, values, bound) do
+    kinds = for kind <- [:backend, :content], holds?(values, kind, bound), do: kind
+    for pattern <- patterns, kind <- [:any | kinds], do: {kind, pattern}
+  end
+
+  defp fields(pattern) do
+    {_, found} =
+      Macro.prewalk(pattern, [], fn
+        {key, value} = node, acc when key in ["backend", :backend, :untyped] ->
+          {node, [{:backend, value} | acc]}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
+  end
+
+  # The fields of a map in the pattern are judged by their own keys.
+  defp taken_apart?({:when, _, [pattern | _]}), do: taken_apart?(pattern)
+
+  defp taken_apart?(pattern) do
+    {_, found} =
+      Macro.prewalk(pattern, false, fn
+        {:%{}, _, _}, acc -> {nil, acc}
+        {op, _, _}, _ when op in [:<>, :<<>>] -> {nil, true}
+        node, acc -> {node, acc}
+      end)
+
+    found
   end
 
   # `Enum.map(value, &String.split(&1, ":"))`

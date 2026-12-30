@@ -8,34 +8,66 @@ defmodule Mjolnir.Gateway.ConfigLineTest do
 
   alias Mjolnir.Test.ConfigReaders
 
-  # The `[[cert]]` editor of the base file, which node `mjolnir-08hs.8` owns.
-  @editor "lib/mjolnir/gateway/certs.ex"
-
-  # The readers of the publication id, which node `mjolnir-08hs.7` owns. It is the
-  # one pattern that they may apply, and nothing else in their files is let off.
-  @id_readers [
-    {"lib/mjolnir/gateway/routes.ex", :publication_current?},
-    {"lib/mjolnir/gateway/publisher.ex", :file_is_r?}
-  ]
+  # What is let off: these expressions in these functions, and nothing else in
+  # their files or in the functions themselves.
   @id_read ~S|Regex.run(~r/^# mjolnir-publication: (\d+)\s*$/m, body)|
-
-  # Files that are not the gateway's configuration.
-  @other_files [
-    # The process ids of the unit, from the kernel.
-    {"lib/mjolnir/gateway/serving.ex", :read_procs}
-  ]
+  @let_off for {path, functions} <- [
+                 # The readers of the publication id, of node `mjolnir-08hs.7`.
+                 {"lib/mjolnir/gateway/routes.ex", publication_current?: [content: [@id_read]]},
+                 {"lib/mjolnir/gateway/publisher.ex", file_is_r?: [content: [@id_read]]},
+                 # The process ids of the unit, from the kernel.
+                 {"lib/mjolnir/gateway/serving.ex",
+                  read_procs: [content: ["String.split(body)", "Integer.parse(part)"]]},
+                 # The `[[cert]]` editor of the base file, of node `mjolnir-08hs.8`.
+                 {"lib/mjolnir/gateway/certs.ex",
+                  header_line?: [header: [~S|String.match?(line, ~r/^\s*\[/)|]],
+                  chunk_type: [
+                    header: [~S|Regex.run(~r/^\s*\[(\[?)\s*([A-Za-z0-9_.\-]+)\s*\]?\]/, first)|]
+                  ],
+                  chunk_get: [
+                    key: [~S|Regex.run(~r/^\s*#{Regex.escape(key)}\s*=\s*"([^"]*)"/, line)|]
+                  ],
+                  replace_kv: [key: [~S|String.match?(&1, ~r/^\s*#{key}\s*=/)|]],
+                  verify_wildcards: [
+                    key: [~S|String.match?(&1, ~r/^\s*wildcard\s*=\s*false\s*$/)|]
+                  ],
+                  set_wildcard_false: [
+                    key: [
+                      ~S|String.match?(line, ~r/^\s*wildcard\s*=\s*true\s*$/)|,
+                      ~S|String.match?(line, ~r/^\s*wildcard\s*=\s*false\s*$/)|,
+                      ~S|String.match?(&1, ~r/^\s*wildcard\s*=/)|
+                    ]
+                  ],
+                  quoted_suffix: [
+                    key: [
+                      ~S|String.match?(line, ~r/^\s*suffix\s*=/)|,
+                      ~S|Regex.run(~r/^\s*suffix\s*=\s*"([^"]*)"/, line)|,
+                      ~S|String.match?(line, ~r/^\s*suffix\s*=\s*"/)|
+                    ]
+                  ],
+                  domains_form: [key: [~S|String.replace(line, ~r/^\s*domains\s*=\s*/, "")|]],
+                  domains_key?: [key: [~S|String.match?(line, ~r/^\s*domains\s*=/)|]],
+                  set_certificates_none: [
+                    key: [
+                      ~S|Regex.run(~r/^(\s*)suffix\s*=.*?(\r?)$/, line)|,
+                      ~S<Regex.replace(~r/^(\s*certificates\s*=\s*)("[^"]*"|'[^']*')/, &1, ~S(\1"none"))>,
+                      ~S|&1 =~ ~r/^\s*certificates\s*=/|
+                    ]
+                  ],
+                  edit_owner: [
+                    key: [
+                      ~S|Regex.run(~r/\A(\s*domains\s*=\s*\[)(.*)\z/s, Enum.join(pin, "\n"))|
+                    ]
+                  ]}
+               ],
+               {function, kinds} <- functions,
+               {what, calls} <- kinds,
+               call <- calls,
+               do: {path, function, what, call}
 
   defp gateway?(path), do: String.starts_with?(path, "lib/mjolnir/gateway/")
 
-  defp parses(sources) do
-    sources
-    |> ConfigReaders.find(&gateway?/1)
-    |> Enum.reject(fn {path, function, what, call} ->
-      path == @editor or
-        ({path, function} in @id_readers and what == :content and call == @id_read) or
-        ({path, function} in @other_files and what == :content)
-    end)
-  end
+  defp parses(sources), do: ConfigReaders.find(sources, &gateway?/1) -- @let_off
 
   defp lib, do: for(path <- Path.wildcard("lib/**/*.ex"), do: {path, File.read!(path)})
 
@@ -46,18 +78,19 @@ defmodule Mjolnir.Gateway.ConfigLineTest do
   end
 
   test "each exception is still there to be excepted" do
-    found = ConfigReaders.find(lib(), &gateway?/1)
+    assert @let_off -- ConfigReaders.find(lib(), &gateway?/1) == []
+  end
 
-    for {path, function} <- @id_readers do
-      assert [{_, _, :content, @id_read}] =
-               Enum.filter(found, &match?({^path, ^function, _, _}, &1))
+  test "a new parse beside one that is let off is found" do
+    for {path, name, args, body} <- [
+          {"certs.ex", "ensure", "host", ~S|String.split(host["backend"], ":")|},
+          {"certs.ex", "header_line?", "line", ~S|String.split(line, "[[route]]")|},
+          {"certs.ex", "chunk_get", "line", ~S|Regex.run(~r/^\s*backend\s*=/, line)|},
+          {"serving.ex", "read_procs", "path", ~S|path \|> File.read!() \|> String.split("\n")|}
+        ] do
+      source = "def #{name}(#{args}), do: #{body}"
+      assert [_ | _] = function("lib/mjolnir/gateway/" <> path, source)
     end
-
-    for {path, function} <- @other_files do
-      assert Enum.any?(found, &match?({^path, ^function, :content, _}, &1))
-    end
-
-    assert Enum.any?(found, &match?({@editor, _, _, _}, &1))
   end
 
   test "what was deleted is named nowhere" do
@@ -164,6 +197,48 @@ defmodule Mjolnir.Gateway.ConfigLineTest do
      '''},
     {:backend,
      ~S'''
+     def path(%{"backend" => "unix:" <> path}), do: path
+     '''},
+    {:backend,
+     ~S'''
+     def path(%{backend: "unix:" <> path}), do: path
+     '''},
+    {:backend,
+     ~S'''
+     def first(%{"backend" => <<first, _::binary>>}), do: first
+     '''},
+    {:backend,
+     ~S'''
+     def vm?(host), do: match?(%{"backend" => "10." <> _}, host)
+     '''},
+    {:backend,
+     ~S'''
+     def kind(host) do
+       case host["backend"] do
+         "10." <> _ -> :vm
+         _ -> :other
+       end
+     end
+     '''},
+    {:backend,
+     ~S'''
+     def rest(host), do: tail(host["backend"])
+     defp tail("10." <> rest), do: rest
+     '''},
+    {:backend,
+     ~S'''
+     def paths(hosts), do: for(%{"backend" => "unix:" <> path} <- hosts, do: path)
+     '''},
+    {:backend,
+     ~S'''
+     def path(%{endpoint: {:untyped, "unix:" <> path}}), do: path
+     '''},
+    {:backend,
+     ~S'''
+     def paths(hosts), do: Enum.map(hosts, fn %{"backend" => "unix:" <> path} -> path end)
+     '''},
+    {:backend,
+     ~S'''
      def parts(hosts), do: Enum.map(hosts, fn %{"backend" => b} -> String.split(b, ":") end)
      '''}
   ]
@@ -213,6 +288,10 @@ defmodule Mjolnir.Gateway.ConfigLineTest do
            """
 
            def present?(host), do: is_binary(host["backend"]) and host["backend"] != ""
+           def row(ip, port), do: %{backend: ip <> ":" <> port, source: "x"}
+           def unix?(%{"unix" => "/" <> _, "backend" => backend}), do: is_binary(backend)
+           def row(ip, port), do: %{backend: ip <> ":" <> port, source: "x"}
+           def unix?(%{"unix" => "/" <> _, "backend" => backend}), do: is_binary(backend)
            def same?(%{backend: backend}, ip, port), do: backend == "#{ip}:#{port}"
            def ours?(host, source), do: host["source"] == source
            def written?(path, toml), do: File.read(path) == {:ok, toml}
