@@ -9,6 +9,8 @@ defmodule Mjolnir.Test.OldCertPath do
   that release lacks, so it can be recorded again there:
 
       File.write!(path, Jason.encode!(Mjolnir.Test.OldCertPath.run(), pretty: true))
+
+  One field of it is the text of the host's `openssl`; see `block_issuer/1`.
   """
 
   import Plug.Conn
@@ -25,8 +27,28 @@ defmodule Mjolnir.Test.OldCertPath do
   @base ~s([[domain]]\nsuffix = "example.com"\nfallthrough = "parked"\n)
   @now ~U[2027-03-01 00:00:00Z]
   @fixture "test/fixtures/certs/old_path.json"
+  @block "test/fixtures/certs/block.pem"
 
-  def recorded, do: @fixture |> File.read!() |> Jason.decode!()
+  @doc "The recorded answers, with the issuer of the listed block as this host prints it."
+  def recorded do
+    @fixture
+    |> File.read!()
+    |> Jason.decode!()
+    |> update_in(["list", "body", "certs", Access.at!(0), "issuer"], &block_issuer/1)
+  end
+
+  @doc """
+  The issuer of the block's certificate as the `openssl` of this host prints it,
+  which is what the release answers on this host. OpenSSL 3.0 prints `C = US` where
+  a later one prints `C=US`, as in the fixtures. But for those spaces it has to be
+  `recorded`.
+  """
+  def block_issuer(recorded) do
+    {"issuer=" <> text, 0} = System.cmd("openssl", ~w(x509 -in #{@block} -noout -issuer))
+    text = String.trim(text)
+    ^recorded = String.replace(text, " = ", "=")
+    text
+  end
 
   def request(method, path, body \\ nil) do
     conn(method, path, body && Jason.encode!(body))
@@ -224,7 +246,7 @@ defmodule Mjolnir.Test.OldCertPath do
   @doc "A `[[cert]]` block for `host` whose certificate ends on 5 March 2027."
   def block!(dir, host) do
     pem = Path.join(dir, "block.pem")
-    File.cp!("test/fixtures/certs/block.pem", pem)
+    File.cp!(@block, pem)
     File.write!(toml(dir), GatewayCerts.render_cert_block(host, pem, pem) <> "\n", [:append])
   end
 

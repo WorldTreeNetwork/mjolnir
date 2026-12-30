@@ -1749,7 +1749,7 @@ defmodule Mjolnir.API.CertStoreTest do
 
         assert block == %{
                  "host" => @blog,
-                 "issuer" => "C=US, O=Test CA, CN=Block R1",
+                 "issuer" => OldCertPath.block_issuer("C=US, O=Test CA, CN=Block R1"),
                  "not_after" => "Mar  5 12:00:00 2027 GMT",
                  "sans" => ["*.block.example.com", "block.example.com"]
                }
@@ -1761,7 +1761,10 @@ defmodule Mjolnir.API.CertStoreTest do
                  "sans" => [@shop]
                }
 
-        assert %{"certs" => [block, stored]} == fixture("list.json")
+        # The issuer of a block is the text of this host's `openssl`.
+        issuer = ["certs", Access.at!(0), "issuer"]
+        listed = update_in(fixture("list.json"), issuer, &OldCertPath.block_issuer/1)
+        assert %{"certs" => [block, stored]} == listed
 
         # Usable or not: the list is an inventory.
         Sim.set(sim, tls: false)
