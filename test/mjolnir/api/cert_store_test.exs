@@ -777,6 +777,54 @@ defmodule Mjolnir.API.CertStoreTest do
       end)
     end
 
+    # The value is resolved between the choice of the path and the issue. The hooks
+    # are those of the lookup on either path.
+    test "on the list stays on its path when the value is resolved during the call", %{sim: sim} do
+      setting = Application.fetch_env(:mjolnir, :cert_store_names)
+      Application.put_env(:mjolnir, :cert_store_names, @shop)
+
+      on_exit(fn ->
+        with {:ok, value} <- setting,
+             do: Application.put_env(:mjolnir, :cert_store_names, value),
+             else: (:error -> Application.delete_env(:mjolnir, :cert_store_names))
+      end)
+
+      for before <- [:unresolved, :missing] do
+        good = :atomics.new(1, [])
+        sync = fn _ -> if :atomics.get(good, 1) == 1, do: :ok, else: {:error, :eio} end
+        File.write!(sim.path, ~s({"version":1,"names":[]}))
+        Sim.load(sim)
+
+        capture_log(fn ->
+          stand(sim, [@shop], [fs: [sync_file: sync]], fn _ ->
+            if before == :missing, do: CertRequests.forget()
+            assert CertRequests.unresolved()
+            assert {503, %{"error" => "certificate_requests_unresolved"}} = issue(@shop)
+            assert {404, %{"error" => "name_not_found"}} = issue("nobody.example.com")
+            refute_received {:classified, _}
+
+            flip = fn host ->
+              assert CertRequests.unresolved()
+              :atomics.put(good, 1, 1)
+              CertRequests.observe()
+              assert CertRequests.claim(@shop) == nil
+              send(self(), :flipped)
+              Certs.app_for_domain(host)
+            end
+
+            for key <- [:mjolnir_cert_store_ops, :mjolnir_cert_ops],
+                do: Process.put(key, Map.put(Process.get(key), :app_for_domain, flip))
+
+            assert {202, %{"status" => "pending"}} = issue(@shop)
+            assert_received :flipped
+            assert_received {:classified, @shop}
+            assert Sim.on_disk(sim) == [@shop]
+            assert calls() == []
+          end)
+        end)
+      end
+    end
+
     test "that is held follows the file on disk, and writes nothing [TC46]", %{sim: sim} do
       stand(sim, [@shop], fn _ ->
         hold!(sim)

@@ -86,7 +86,9 @@ defmodule Mjolnir.API.Certs do
 
   @unresolved "certificate_requests_unresolved"
 
-  defp refuse({:unresolved, reason}) do
+  @doc false
+  # The refusal of a claim. An unresolved value has one for listed names as well.
+  def refuse({:unresolved, reason}) do
     detail =
       case reason do
         :not_read -> "the requests file has not been read, or cannot be"
@@ -97,7 +99,7 @@ defmodule Mjolnir.API.Certs do
     {:error, {:refused, 503, %{error: @unresolved, reason: reason, detail: detail}}}
   end
 
-  defp refuse(claim), do: {:error, {:name_has_certificate_request, claim}}
+  def refuse(claim), do: {:error, {:name_has_certificate_request, claim}}
 
   @doc """
   Resolve an fqdn to an app custom domain, a live site alias, or an error.

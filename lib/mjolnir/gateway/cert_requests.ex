@@ -134,7 +134,13 @@ defmodule Mjolnir.Gateway.CertRequests do
     releasing: []
   }
 
-  defp last, do: :persistent_term.get(@published, @none)
+  # The list is that of the setting then, which each start publishes.
+  defp last do
+    with nil <- :persistent_term.get(@published, nil) do
+      {allow, _} = parse_allow_list(env(:cert_store_names, nil))
+      %{@none | allow: allow}
+    end
+  end
 
   @doc false
   def forget, do: :persistent_term.erase(@published)

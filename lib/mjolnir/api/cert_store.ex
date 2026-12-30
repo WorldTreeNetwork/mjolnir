@@ -32,14 +32,13 @@ defmodule Mjolnir.API.CertStore do
   that is not on the list. The order and the errors are those of
   `Mjolnir.API.Certs.resolve/2`; the class of the host is looked up in `issue/3`.
 
-  Nil also for every name while the certificate requests are unresolved: the call
-  then goes through the lookup and the authorization of the old path to the refusal
-  that `Mjolnir.API.Certs.issue/2` has for all names.
+  Only the list decides, and it does not change while the controller runs. So a
+  listed name never gets to the one-shot issue, whatever becomes of the requests
+  during the call.
   """
   @spec subject(String.t()) :: nil | {:store, subject()} | {:error, atom()}
   def subject(fqdn) do
-    if CertRequests.unresolved() == nil and CertRequests.listed?(fqdn),
-      do: find(CertRequests.normalize(fqdn), ops())
+    if CertRequests.listed?(fqdn), do: find(CertRequests.normalize(fqdn), ops())
   end
 
   defp find(name, ops) do
@@ -66,10 +65,17 @@ defmodule Mjolnir.API.CertStore do
 
   `{:ok, %{fqdn, status, not_after}}` with `:unchanged`, `:installed`, or
   `:pending` when the gateway does not serve one within 120 seconds. A request
-  stays in force whatever this returns.
+  stays in force whatever this returns. While the certificate requests are
+  unresolved the name is refused as every other is, and nothing is asked.
   """
   @spec issue(String.t(), subject(), String.t() | nil) :: {:ok, map()} | {:error, refusal()}
   def issue(fqdn, subject, user_id) do
+    if reason = CertRequests.unresolved(),
+      do: Certs.refuse({:unresolved, reason}),
+      else: obtain(fqdn, subject, user_id)
+  end
+
+  defp obtain(fqdn, subject, user_id) do
     name = CertRequests.normalize(fqdn)
     ops = ops()
 
