@@ -558,6 +558,49 @@ defmodule Mjolnir.API.CertStoreTest do
       end)
     end
 
+    test "what comes when the wait is over is not used [TC12]", %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        {:ok, :added} = CertRequests.request(@shop, info())
+
+        for {outcome, right} <- [stored: 200, failed: 500],
+            {late, status} <- [{-1, right}, {0, 202}, {1, 202}] do
+          Sim.set(sim, stored: %{}, attempts: %{})
+          {read, advance} = stand_in(sim)
+          real = Process.get(:mjolnir_cert_store_ops).ask
+          looks = :counters.new(1, [])
+
+          ask = fn questions, opts ->
+            :counters.add(looks, 1, 1)
+
+            # The second one is the last of the wait: the gateway has an outcome,
+            # and the answer arrives `late` milliseconds after the deadline.
+            if :counters.get(looks, 1) == 2 do
+              if outcome == :stored,
+                do: Sim.store(sim, @shop),
+                else: Sim.fail(sim, @shop, "validation")
+
+              answer = real.(questions, opts)
+              advance.(120_000 + late - read.())
+              answer
+            else
+              real.(questions, opts)
+            end
+          end
+
+          Process.put(
+            :mjolnir_cert_store_ops,
+            Map.put(Process.get(:mjolnir_cert_store_ops), :ask, ask)
+          )
+
+          capture_log(fn ->
+            assert {outcome, late, status} == {outcome, late, elem(issue(@shop), 0)}
+          end)
+
+          assert :counters.get(looks, 1) == 2
+        end
+      end)
+    end
+
     test "the wait is counted on the clock of the machine", %{sim: sim} do
       stand(sim, [@shop], fn _ ->
         ops = Process.get(:mjolnir_cert_store_ops) |> Map.drop([:now, :sleep])

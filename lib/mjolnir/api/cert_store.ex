@@ -165,6 +165,10 @@ defmodule Mjolnir.API.CertStore do
       answer = look(name, ops, min(@ask_ms, left), logged)
 
       cond do
+        # Whatever it says, it came when the wait was over.
+        ops.now.() >= deadline ->
+          pending(name)
+
         served_exactly?(answer) ->
           done(name, :installed, answer)
 
