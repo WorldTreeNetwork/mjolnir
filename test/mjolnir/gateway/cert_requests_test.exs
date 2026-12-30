@@ -475,6 +475,42 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert CertRequests.unresolved() == nil
     end
 
+    # The file system answers, and the supervisor is lost before anyone has used it.
+    test "looks once also when it is lost during the look", %{sim: sim} do
+      Process.flag(:trap_exit, true)
+      name = :"lost_#{System.unique_integer([:positive])}"
+      looks = :counters.new(1, [])
+
+      stat = fn _ ->
+        :counters.add(looks, 1, 1)
+        with pid when is_pid(pid) <- Process.whereis(name), do: Process.exit(pid, :kill)
+        {:error, :enoent}
+      end
+
+      capture_log(fn ->
+        options = Sim.options(sim, "", intervals: :none, fs: [stat: stat])
+        assert CertSupervisor.start_link([name: name] ++ options) == :ignore
+      end)
+
+      assert :counters.get(looks, 1) == 1
+      assert CertRequests.unresolved() == nil
+    end
+
+    test "looks again before each restart of the process", %{sim: sim} do
+      gate = gated()
+      stat = fn path -> with :ok <- gate(gate, path), do: File.stat(path) end
+      controller!(Sim.options(sim, "", fs: [stat: stat], read_wait: 30_000))
+      assert CertRequests.status().value == :dormant
+      shut(gate)
+      Process.exit(Process.whereis(CertRequests), :kill)
+      assert_receive {:gate, held}
+      # The process has a look of its own. This is the one before it.
+      assert Process.whereis(CertRequests) == nil
+      open(gate)
+      send(held, {:go, {:error, :enoent}})
+      wait_until(fn -> Process.whereis(CertRequests) end)
+    end
+
     test "starts the controller also when that look raises", %{sim: sim} do
       log =
         capture_log(fn ->
@@ -590,6 +626,135 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         end)
 
       assert [_, _] = String.split(log, "nothing is renewed")
+      refute_received {:issued, _}
+    end
+
+    # As at a start: the registry comes after the look, by `fun`.
+    defp without_registry(fun) do
+      # A task that fails takes the test with it, and then nothing below is run.
+      on_exit(&registry!/0)
+      :ok = Supervisor.terminate_child(Mjolnir.Deploy.Supervisor, Mjolnir.Deploy.Registry)
+      fun.()
+    after
+      registry!()
+    end
+
+    defp registry! do
+      case Supervisor.restart_child(Mjolnir.Deploy.Supervisor, Mjolnir.Deploy.Registry) do
+        {:ok, _} -> :ok
+        {:error, :running} -> :ok
+      end
+    end
+
+    # The times are those of the review: the look takes 500 ms, the blocks are
+    # listed in 150, and the registry is there 400 after the look.
+    test "waits for the registry that a slow first look held up", %{sim: sim} do
+      test = self()
+      real = renewal()
+
+      listing = fn ->
+        Process.sleep(150)
+        send(test, {:listed, Process.whereis(Mjolnir.Deploy.Registry)})
+        real.list_certs.()
+      end
+
+      opts = [now: ~U[2027-03-01 00:00:00Z], ops: %{real | list_certs: listing}]
+
+      without_registry(fn ->
+        capture_log(fn ->
+          run =
+            Task.async(fn ->
+              assert_receive {:stuck, reader}, 1_000
+              run = Task.async(fn -> Certs.renew_due(opts) end)
+              Process.sleep(500)
+              send(reader, {:returns, {:error, :enoent}})
+              Task.await(run)
+            end)
+
+          controller!(Sim.options(sim, "", fs: [stat: hanging(run.pid)]))
+          Process.sleep(400)
+          refute_received {:issued, _}
+          registry!()
+          assert {:ok, %{fqdn: @b}} = Task.await(run)
+        end)
+      end)
+
+      # It was not there when the listing ended.
+      assert_received {:listed, nil}
+      assert_received {:issued, @b}
+      refute_received {:issued, _}
+      refute_received {:listed, _}
+    end
+
+    test "that comes after the look waits for the registry too", %{sim: sim} do
+      Sim.start_requests!(sim, "")
+
+      without_registry(fn ->
+        run =
+          Task.async(fn ->
+            Certs.renew_due(now: ~U[2027-03-01 00:00:00Z], ops: renewal())
+          end)
+
+        assert Task.yield(run, 200) == nil
+        registry!()
+        assert {:ok, %{fqdn: @b}} = Task.await(run)
+      end)
+    end
+
+    test "ends without the registry as it did before, at the bound", %{sim: sim} do
+      Sim.start_requests!(sim, "")
+      now = ~U[2027-03-01 00:00:00Z]
+      late = ~U[2020-03-01 00:00:00Z]
+
+      without_registry(fn ->
+        {micros, reason} =
+          :timer.tc(fn ->
+            catch_exit(Certs.renew_due(now: now, ops: renewal(), first_wait: 300))
+          end)
+
+        assert {:noproc, {GenServer, :call, [Mjolnir.Deploy.Registry, :list, _]}} = reason
+        assert micros in 300_000..2_000_000
+
+        # Without a host to renew it is not called, and nothing waits for it.
+        opts = [now: late, ops: renewal(), first_wait: 60_000]
+        {micros, result} = :timer.tc(fn -> Certs.renew_due(opts) end)
+        assert result == {:ok, :none}
+        assert micros < 2_000_000
+
+        # Nor does any other caller.
+        {micros, _} = :timer.tc(fn -> catch_exit(Certs.app_for_domain(@b)) end)
+        assert micros < 200_000
+      end)
+
+      refute_received {:issued, _}
+    end
+
+    test "waits once for the look and the registry together", %{sim: sim} do
+      test = self()
+
+      without_registry(fn ->
+        capture_log(fn ->
+          run =
+            Task.async(fn ->
+              assert_receive {:stuck, reader}, 1_000
+              opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), first_wait: 1_000]
+              send(test, :called)
+
+              run =
+                Task.async(fn -> :timer.tc(fn -> catch_exit(Certs.renew_due(opts)) end) end)
+
+              Process.sleep(700)
+              send(reader, {:returns, {:error, :enoent}})
+              Task.await(run)
+            end)
+
+          controller!(Sim.options(sim, "", fs: [stat: hanging(run.pid)]))
+          assert_received :called
+          assert {micros, {:noproc, _}} = Task.await(run)
+          assert micros in 1_000_000..1_500_000
+        end)
+      end)
+
       refute_received {:issued, _}
     end
 

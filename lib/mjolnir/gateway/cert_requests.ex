@@ -60,8 +60,8 @@ defmodule Mjolnir.Gateway.CertRequests do
   @read_wait 5_000
   @reader __MODULE__.Reader
 
-  # How long a renewal waits for the first value of this VM: the look, and as
-  # long again for what the application starts before it.
+  # How long a renewal waits, in all, for a controller that starts: the look, and
+  # as long again for what the application starts before and after it.
   @first_wait 2 * @read_wait
 
   @intervals %{
@@ -141,7 +141,7 @@ defmodule Mjolnir.Gateway.CertRequests do
   """
   @spec claims(non_neg_integer()) ::
           %{String.t() => :requested | :withdrawing} | {:unresolved, reason()}
-  def claims(wait \\ @first_wait) do
+  def claims(wait) do
     await_first(now() + wait)
 
     case last() do
@@ -149,6 +149,10 @@ defmodule Mjolnir.Gateway.CertRequests do
       %{claims: claims} -> claims
     end
   end
+
+  @doc "The longest that a renewal waits for a controller that starts, in milliseconds."
+  @spec first_wait() :: pos_integer()
+  def first_wait, do: @first_wait
 
   defp await_first(until) do
     left = until - now()
@@ -189,19 +193,33 @@ defmodule Mjolnir.Gateway.CertRequests do
   # ── Calls ──────────────────────────────────────────────────────────────────
 
   def start_link(opts \\ []) do
-    look_ahead(opts)
+    unless looked?(opts[:looked]), do: look_ahead(opts)
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
   @doc """
-  The first look, for a start that ended before it got to this process. Where
-  there is a value it does nothing.
+  The look for the first value of this VM, made by a caller that outlives the
+  supervisor of this process. Returns the options for the process, whose first
+  start then makes no look of its own. Where there is a value it does nothing.
   """
-  def look_first(opts), do: unless(published?(), do: look_ahead(opts))
+  @spec look_first(keyword()) :: keyword()
+  def look_first(opts) do
+    if published?() do
+      opts
+    else
+      look_ahead(opts)
+      Keyword.put(opts, :looked, :atomics.new(1, []))
+    end
+  end
 
-  # Runs in the supervisor, before every start of the process. Only an answer that
-  # there is no file confirms that. The claims of a process before this one stay,
-  # and a file that they came from cannot be told to be gone for good.
+  # True once. The options are the same at each restart.
+  defp looked?(nil), do: false
+  defp looked?(looked), do: :atomics.exchange(looked, 1, 1) == 0
+
+  # Runs before every start of the process, in its supervisor or in the caller
+  # above that. Only an answer that there is no file confirms that. The claims of a
+  # process before this one stay, and a file that they came from cannot be told to
+  # be gone for good.
   defp look_ahead(opts) do
     %{allow: allow, path: path, fs: fs} = state = settings(opts)
     before = last()

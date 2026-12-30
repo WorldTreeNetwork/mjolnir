@@ -157,15 +157,15 @@ defmodule Mjolnir.API.CertStore do
   defp admission_error(:unconfirmed) do
     refuse(503, "certificate_requests_unwritable", %{
       detail:
-        "there is a request for this name, and the requests file could not be written again " <>
-          "to confirm it; it may be in force; send it again"
+        "a request for this name was recorded, and the requests file could not be written " <>
+          "again to confirm it; it may be in force; send it again"
     })
   end
 
   defp admission_error(:not_updated) do
     refuse(503, "certificate_requests_unwritable", %{
       detail:
-        "there is a request for this name, and the change to it could not be written; " <>
+        "a request for this name was recorded, and the change to it could not be written; " <>
           "the earlier one may be in force; send it again"
     })
   end

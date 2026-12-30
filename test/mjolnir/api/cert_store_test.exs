@@ -1362,12 +1362,23 @@ defmodule Mjolnir.API.CertStoreTest do
 
           # Only what is known of the file is said.
           case reason do
-            :unwritable -> assert body["detail"] =~ "is not written"
-            :unconfirmed -> assert body["detail"] =~ "could not be written again"
-            :not_updated -> assert body["detail"] =~ "the change to it could not be written"
-            :uncertain -> assert body["detail"] =~ "the request is written"
-            :unknown -> assert body["detail"] =~ "not known whether"
-            _ -> refute (body["detail"] || "") =~ "written"
+            :unwritable ->
+              assert body["detail"] =~ "is not written"
+
+            :unconfirmed ->
+              assert body["detail"] =~ "was recorded, and the requests file could not"
+
+            :not_updated ->
+              assert body["detail"] =~ "was recorded, and the change to it could not"
+
+            :uncertain ->
+              assert body["detail"] =~ "the request is written"
+
+            :unknown ->
+              assert body["detail"] =~ "not known whether"
+
+            _ ->
+              refute (body["detail"] || "") =~ "written"
           end
         end
       end)
@@ -1402,7 +1413,7 @@ defmodule Mjolnir.API.CertStoreTest do
 
             assert {503, body} = issue(@shop)
             assert body["error"] == "certificate_requests_unwritable"
-            assert body["detail"] =~ "there is a request for this name"
+            assert body["detail"] =~ "a request for this name was recorded"
             assert body["detail"] =~ "it may be in force"
             refute body["detail"] =~ "not written"
           end)
