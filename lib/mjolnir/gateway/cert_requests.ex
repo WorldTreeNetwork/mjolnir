@@ -18,9 +18,10 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   `allow_list/0`, `listed?/1` and `claim/1` read a published value and call no
   process. A *claimed* name is requested or being withdrawn, and the one-shot
-  issue in `Mjolnir.API.Certs` refuses it. The process is the first child of the
-  controller and publishes as it starts, so there is a value before anything the
-  nightly renewal needs. Earlier than that they raise: nobody knows the claims.
+  issue in `Mjolnir.API.Certs` refuses it. The process starts before the other
+  children of the controller (`Mjolnir.Gateway.CertSupervisor`) and publishes as
+  it does, so there is a value before anything the nightly renewal needs. Earlier
+  than that they raise: nobody knows the claims.
 
   What is published outlives the process, but not the controller. A process that
   takes the place of a lost one goes on with the withdrawals whose last write is
@@ -488,10 +489,10 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   # ── Observation ────────────────────────────────────────────────────────────
 
-  # This process is a child of the controller's top supervisor. A defect here
-  # must not count towards the restarts that stop the controller. `at` is when
-  # this observation was meant to be: the next one is counted from there, and not
-  # from the end of the reads and the reload that this one takes.
+  # A defect here must not count towards the restarts after which the supervisor
+  # of this process gives up. `at` is when this observation was meant to be: the
+  # next one is counted from there, and not from the end of the reads and the
+  # reload that this one takes.
   defp run(state, at \\ nil), do: look(%{state | observed: at || state.clock.()})
 
   defp look(state) do

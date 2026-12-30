@@ -23,8 +23,8 @@ defmodule Mjolnir.Application do
         # The names whose certificates the gateway's issuer has. It publishes them
         # as it starts, before the deploy registry, which the nightly renewal
         # needs to issue anything, and before the HTTP API. Needs no other child.
-        # Dormant without an allow-list and a file.
-        Mjolnir.Gateway.CertRequests,
+        # Dormant without an allow-list and a file. A failure of it stays there.
+        Mjolnir.Gateway.CertSupervisor,
 
         # Durability: per-VM intent state, loaded into ETS before anything else runs
         Mjolnir.StateStore,

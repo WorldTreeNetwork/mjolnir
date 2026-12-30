@@ -9,7 +9,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
   import ExUnit.CaptureLog
 
-  alias Mjolnir.Gateway.CertRequests
+  alias Mjolnir.Gateway.{CertRequests, CertSupervisor}
   alias Mjolnir.Test.CertSim, as: Sim
 
   @a "a.example.com"
@@ -168,14 +168,14 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     end
 
     test "the claims are published before the renewal or the API can run [TC45]" do
-      {:ok, _} = Supervisor.restart_child(Mjolnir.Supervisor, CertRequests)
+      {:ok, _} = Supervisor.restart_child(CertSupervisor, CertRequests)
       # In the order of the start, last first.
       ids = for {id, _, _, _} <- Supervisor.which_children(Mjolnir.Supervisor), do: id
-      assert List.last(ids) == CertRequests
+      assert List.last(ids) == CertSupervisor
       assert Enum.any?(ids, &match?({Bandit, _}, &1))
       # Without this one the renewal issues nothing.
       assert Mjolnir.Deploy.Supervisor in ids
-      :ok = Supervisor.terminate_child(Mjolnir.Supervisor, CertRequests)
+      :ok = Supervisor.terminate_child(CertSupervisor, CertRequests)
     end
   end
 
@@ -370,6 +370,50 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       Sim.start_requests!(sim, "", fs: [stat: hanging(caller.pid)], read_wait: 10_000)
       assert Task.await(caller) == {:error, :unknown}
       assert CertRequests.withdraw(@a, 5) == {:error, :not_requested}
+    end
+  end
+
+  describe "the supervisor" do
+    # In the place of the controller's: its options, and a child after this one.
+    defp controller!(opts) do
+      children = [{CertSupervisor, [name: nil] ++ opts}, {Agent, fn -> :up end}]
+      children = Enum.map(children, &Supervisor.child_spec(&1, []))
+      start_supervised!(%{id: :top, start: {Supervisor, :start_link, [children, top()]}})
+    end
+
+    defp top, do: [strategy: :one_for_one]
+
+    defp ids(top), do: for({id, pid, _, _} <- Supervisor.which_children(top), do: {id, pid})
+
+    test "ends a crash loop of the process below the controller", %{sim: sim} do
+      put_file!(sim, file([@a]))
+      top = controller!(Sim.options(sim, ""))
+      [{Agent, agent}, {CertSupervisor, own}] = ids(top)
+      ref = Process.monitor(own)
+
+      capture_log(fn ->
+        for _ <- 1..3, do: lost!(Process.whereis(CertRequests))
+        Process.exit(Process.whereis(CertRequests), :kill)
+        assert_receive {:DOWN, ^ref, _, _, :shutdown}
+      end)
+
+      # Neither the controller nor the child beside it was restarted.
+      assert ids(top) == [{Agent, agent}]
+      assert Process.alive?(agent)
+      assert CertRequests.claim(@a) == :requested
+      assert CertRequests.withdraw(@a) == {:error, :unreadable}
+    end
+
+    test "lets the controller start without the process", %{sim: sim} do
+      log =
+        capture_log(fn ->
+          # `init` raises on these.
+          top = controller!(Sim.options(sim, "", intervals: :none))
+          assert [{Agent, _}] = ids(top)
+        end)
+
+      assert log =~ "the certificate requests did not start"
+      assert Process.whereis(CertRequests) == nil
     end
   end
 

@@ -21,7 +21,7 @@ defmodule Mjolnir.Test.CertSim do
 
   import ExUnit.Callbacks, only: [on_exit: 1, start_supervised!: 1, stop_supervised!: 1]
 
-  alias Mjolnir.Gateway.CertRequests
+  alias Mjolnir.Gateway.{CertRequests, CertSupervisor}
 
   @peer 4242
   @expiry 1_805_776_000
@@ -150,12 +150,12 @@ defmodule Mjolnir.Test.CertSim do
   dormant, and it is put back.
   """
   def take_over! do
-    :ok = Supervisor.terminate_child(Mjolnir.Supervisor, CertRequests)
+    :ok = Supervisor.terminate_child(CertSupervisor, CertRequests)
     CertRequests.forget()
 
     on_exit(fn ->
       CertRequests.forget()
-      {:ok, _} = Supervisor.restart_child(Mjolnir.Supervisor, CertRequests)
+      {:ok, _} = Supervisor.restart_child(CertSupervisor, CertRequests)
     end)
   end
 
