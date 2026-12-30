@@ -1722,12 +1722,10 @@ impl<N: Network> Worker<'_, N> {
     async fn tidy(&mut self, view: &View) {
         let snapshot = &view.snapshot;
         // Without a token nothing can be deleted. It is looked for again after
-        // a reload, or when a turn would look again.
+        // a reload, or after the time a turn waits before it looks again.
         let now = self.memory.clock.at();
         let missing = self.memory.cleanup_token;
-        if missing.is_some_and(|(seen, until)| seen == view.seq && now < until)
-            || self.memory.sched.token_is_unreadable(now)
-        {
+        if missing.is_some_and(|(seen, until)| seen == view.seq && now < until) {
             return;
         }
         let Ok(names) = store::list_name_dirs(&snapshot.directory) else {

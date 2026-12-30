@@ -1513,8 +1513,15 @@ clock_test!(
         rig.run(4 * HOUR, vec![]).await;
         assert_eq!(rig.trace.times(|w| *w == What::Account).len(), 2);
         within_a_minute(rig.trace.attempts_of(name)[0], 3 * HOUR);
-        // The order that follows does not inherit the registration's wait.
-        assert_eq!(rig.wait_of(name), None);
+
+        // What was asked for during one order is not said of the next name.
+        let all = many("n", 2);
+        let rig = Rig::new(cfg(&[], &all))
+            .orders(|_, _| (SEC, Out::Fail(FailKind::Validation, None)))
+            .hints(|name, _| vec![3 * HOUR; usize::from(name.starts_with("n1."))]);
+        rig.run(MIN, vec![]).await;
+        assert_eq!(rig.wait_of(&all[0]), Some(3 * HOUR));
+        assert_eq!(rig.wait_of(&all[1]), Some(HOUR + SEC));
     }
 );
 
@@ -2615,6 +2622,32 @@ clock_test!(tg17_a_link_to_a_word_blocks_every_issuer, {
         }
     }
 });
+
+clock_test!(
+    tg69_the_clean_up_looks_for_a_missing_token_as_seldom_as_a_turn,
+    {
+        // A name that fails and comes back gives many passes, and each one
+        // finds the record that was left behind.
+        let all = many("n", 1);
+        let rig =
+            Rig::new(cfg(&[], &all)).orders(|_, _| (SEC, Out::Fail(FailKind::Validation, None)));
+        std::fs::remove_file(rig.dir.path().join("token")).unwrap();
+        rig.own("n1.shop.example", "request");
+        let left = TxtId {
+            zone: "z".into(),
+            id: "rec1".into(),
+        };
+        store::write_txt_ids(&rig.acme(), "n1.shop.example", &[left]).unwrap();
+        rig.run(30 * HOUR, vec![event(5 * HOUR, |rig| rig.reload(|_| {}))])
+            .await;
+        assert!(rig.trace.attempts().len() > 3);
+        let reads = rig.trace.times(|what| *what == What::Token("cleanup"));
+        assert_eq!(reads.len(), 3, "{reads:?}");
+        assert_eq!(reads[0], Duration::ZERO);
+        within_a_minute(reads[1], 5 * HOUR);
+        assert!(reads[2] >= 17 * HOUR, "{reads:?}");
+    }
+);
 
 clock_test!(tg69_the_issuer_reads_nothing_while_acme_is_off, {
     let base = names(&["b.op.example"]);
