@@ -27,8 +27,10 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   Each start, also one by the supervisor after a crash, first looks once at the
   path, before there is a process, and publishes dormant or unresolved. So the
-  value does not depend on the process coming up. The process resolves the value
-  after one pass in which it read the path and synced what is there.
+  value does not depend on the process coming up. The start of the controller does
+  not wait for that look, so there is no value for the short time that it takes.
+  The process resolves the value after one pass in which it read the path and
+  synced what is there.
 
   What is published outlives the process, but not the controller. A process that
   takes the place of a lost one goes on with the withdrawals whose last write is
@@ -56,12 +58,12 @@ defmodule Mjolnir.Gateway.CertRequests do
   # The group of the gateway's service user, as in `Mjolnir.Gateway.Certs`.
   @owner {0, 988}
   @withdraw_wait 30_000
-  # How long a look at the file may take, and with it the start of the controller.
+  # How long a look at the file may take.
   @read_wait 5_000
   @reader __MODULE__.Reader
 
   # How long a renewal waits, in all, for a controller that starts: the look, and
-  # as long again for what the application starts before and after it.
+  # as long again for what the application starts before it and beside it.
   @first_wait 2 * @read_wait
 
   @intervals %{
@@ -198,29 +200,35 @@ defmodule Mjolnir.Gateway.CertRequests do
   end
 
   @doc """
-  The look for the first value of this VM, made by a caller that outlives the
-  supervisor of this process. Returns the options for the process, whose first
-  start then makes no look of its own. Where there is a value it does nothing.
+  Begin the look for the first value of this VM, in a process of its own that ends
+  with it. Returns that process, and the options for the start of this one after
+  it, which then makes no look of its own. Where there is a value it begins none.
   """
-  @spec look_first(keyword()) :: keyword()
+  @spec look_first(keyword()) :: {pid() | nil, keyword()}
   def look_first(opts) do
-    if published?() do
-      opts
-    else
-      look_ahead(opts)
-      Keyword.put(opts, :looked, :atomics.new(1, []))
-    end
+    if published?(),
+      do: {nil, opts},
+      else: {spawn(fn -> look_ahead(opts) end), [looked: :atomics.new(1, [])] ++ opts}
   end
 
   # True once. The options are the same at each restart.
   defp looked?(nil), do: false
-  defp looked?(looked), do: :atomics.exchange(looked, 1, 1) == 0
+  defp looked?(looked), do: published?() and :atomics.exchange(looked, 1, 1) == 0
 
-  # Runs before every start of the process, in its supervisor or in the caller
-  # above that. Only an answer that there is no file confirms that. The claims of a
-  # process before this one stay, and a file that they came from cannot be told to
-  # be gone for good.
+  # Before every start of the process.
   defp look_ahead(opts) do
+    publish_look(opts)
+  catch
+    kind, _ ->
+      Logger.error("Gateway.CertRequests: the look before the start failed: #{kind}")
+      before = :persistent_term.get(@published, @none)
+      :persistent_term.put(@published, %{before | state: {:unresolved, :not_read}})
+  end
+
+  # Only an answer that there is no file confirms that. The claims of a process
+  # before this one stay, and a file that they came from cannot be told to be gone
+  # for good.
+  defp publish_look(opts) do
     %{allow: allow, path: path, fs: fs} = state = settings(opts)
     before = last()
 
@@ -1089,7 +1097,7 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   defp sha256(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
 
-  # A file system can stop answering, and the controller starts only after the
+  # A file system can stop answering, and the start of this process is behind its
   # first look. So another process looks, and the caller waits for a bounded time.
   # A reader that is stuck is not killed, and there is no second one beside it:
   # either would cost one more of the few threads that the VM has for files, until

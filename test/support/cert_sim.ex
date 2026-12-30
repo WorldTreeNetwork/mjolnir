@@ -150,6 +150,8 @@ defmodule Mjolnir.Test.CertSim do
   dormant, and it is put back.
   """
   def take_over! do
+    # The controller does not wait for it, so the first test can be here first.
+    await_child!(200)
     :ok = Supervisor.terminate_child(CertSupervisor, CertRequests)
     CertRequests.forget()
 
@@ -157,6 +159,27 @@ defmodule Mjolnir.Test.CertSim do
       CertRequests.forget()
       {:ok, _} = Supervisor.restart_child(CertSupervisor, CertRequests)
     end)
+  end
+
+  defp await_child!(left) when left > 0 do
+    unless List.keymember?(Supervisor.which_children(CertSupervisor), CertRequests, 0) do
+      Process.sleep(25)
+      await_child!(left - 1)
+    end
+  end
+
+  @doc """
+  Start the supervisor for a process that does not come up, and wait for its end.
+  The caller traps exits.
+  """
+  def start_in_vain!(options) do
+    {:ok, pid} = CertSupervisor.start_link([name: nil] ++ options)
+
+    receive do
+      {:EXIT, ^pid, :shutdown} -> :ok
+    after
+      5_000 -> raise "the supervisor stands without its process"
+    end
   end
 
   @doc "Start it against `sim`. Without `timers: true` it observes when asked."

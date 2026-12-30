@@ -9,11 +9,21 @@ defmodule Mjolnir.Gateway.CertSupervisor do
   withdrawn, calls to it say so, and what it published last stays in force: the
   one-shot issue goes on as that value says. Each start of the process publishes
   one before the process exists: with an empty allow-list and no requests file it
-  permits every name, and otherwise none. The first one is published before this
-  supervisor exists, so that no failure of it leaves the controller without. A
-  restart of the controller brings the process back, and so does, on the node,
+  permits every name, and otherwise none. A restart of the controller brings the
+  process back, and so does, on the node,
 
       Supervisor.start_child(Mjolnir.Supervisor, Mjolnir.Gateway.CertSupervisor)
+
+  ## The start
+
+  The look at the file that this takes can last seconds, and the controller does
+  not wait for it. `start_link/1` hands the first look to a process of its own and
+  returns, and a task under this supervisor starts the requests process when that
+  look is over. The look is linked to nothing and ends by itself at its bound. So
+  it publishes also when this supervisor does not start or is lost, and nobody has
+  to look twice. When the requests process does not start, this supervisor ends.
+
+  A restart of the process, by this supervisor, looks in this supervisor.
   """
 
   use Supervisor, restart: :temporary
@@ -25,30 +35,40 @@ defmodule Mjolnir.Gateway.CertSupervisor do
   @doc "Options are those of the process, and `:name`."
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :name, __MODULE__)
-    opts = look_first(opts)
+    first = CertRequests.look_first(opts)
 
-    with {:error, reason} <- Supervisor.start_link(__MODULE__, opts, name: name) do
-      Logger.error("Gateway.CertSupervisor: the certificate requests did not start")
-      Logger.debug("Gateway.CertSupervisor: #{inspect(reason)}")
+    with {:error, reason} <- Supervisor.start_link(__MODULE__, first, name: name) do
+      not_started(reason)
       :ignore
     end
   end
 
-  # Whatever this raises would end the start of the controller.
-  defp look_first(opts) do
-    CertRequests.look_first(opts)
-  catch
-    kind, _ ->
-      Logger.error("Gateway.CertSupervisor: the first look failed: #{kind}")
-      opts
-  end
-
   @impl true
-  def init(opts) do
-    Supervisor.init([{CertRequests, opts}],
+  def init({look, opts}) do
+    own = self()
+
+    Supervisor.init([{Task, fn -> start_requests(own, look, opts) end}],
       strategy: :one_for_one,
       max_restarts: 3,
       max_seconds: 5
     )
+  end
+
+  defp start_requests(own, look, opts) do
+    if look do
+      ref = Process.monitor(look)
+      receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+    end
+
+    with {:error, reason} <- Supervisor.start_child(own, {CertRequests, opts}) do
+      not_started(reason)
+      # It would stand in the way of the next start by hand.
+      Supervisor.stop(own, :shutdown)
+    end
+  end
+
+  defp not_started(reason) do
+    Logger.error("Gateway.CertSupervisor: the certificate requests did not start")
+    Logger.debug("Gateway.CertSupervisor: #{inspect(reason)}")
   end
 end

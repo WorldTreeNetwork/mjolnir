@@ -20,10 +20,11 @@ defmodule Mjolnir.Application do
 
     children =
       [
-        # The names whose certificates the gateway's issuer has. It publishes them
-        # as it starts, before the deploy registry, which the nightly renewal
-        # needs to issue anything, and before the HTTP API. Needs no other child.
-        # Dormant without an allow-list and a file. A failure of it stays there.
+        # The names whose certificates the gateway's issuer has. Its first look at
+        # their file runs beside this start and holds up no child below: until it
+        # has answered, the API issues no certificate and the nightly renewal
+        # waits. Needs no other child. Dormant without an allow-list and a file. A
+        # failure of it stays there.
         Mjolnir.Gateway.CertSupervisor,
 
         # Durability: per-VM intent state, loaded into ETS before anything else runs

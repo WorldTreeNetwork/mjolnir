@@ -260,8 +260,7 @@ defmodule Mjolnir.API.CertStoreTest do
         CertRequests.forget()
 
         capture_log(fn ->
-          options = [name: nil] ++ Sim.options(sim, "", options)
-          assert CertSupervisor.start_link(options) == :ignore
+          Sim.start_in_vain!(Sim.options(sim, "", options))
         end)
 
         assert Process.whereis(CertRequests) == nil
@@ -278,6 +277,65 @@ defmodule Mjolnir.API.CertStoreTest do
         send(pid, :stop)
         wait_until(fn -> Process.whereis(CertRequests) == nil end)
       end
+    end
+
+    # The controller serves while its first look is out. Whatever would start the
+    # one-shot is refused, and every other answer is the one of that release.
+    test "but for an issue while the first look is out [TC45, TC62]", %{sim: sim} do
+      {stat, shut} = gate(:stat, &File.stat/1)
+      shut.(true)
+      options = Sim.options(sim, "", serving: [], fs: [stat: stat], read_wait: 60_000)
+      start_supervised!({CertSupervisor, [name: nil] ++ options})
+      assert_receive {:stat, held}
+
+      for {name, recorded} <- OldCertPath.recorded(), not String.starts_with?(name, "renew") do
+        now = OldCertPath.isolated(Map.fetch!(OldCertPath.cases(), name))
+
+        if recorded["calls"] == [] do
+          assert {name, now} == {name, recorded}
+        else
+          assert {name, now["status"], now["calls"]} == {name, 503, []}
+
+          assert now["body"] == %{
+                   "error" => "certificate_requests_unresolved",
+                   "reason" => "not_read",
+                   "detail" => "the requests file has not been read, or cannot be"
+                 }
+        end
+      end
+
+      shut.(false)
+      send(held, :go)
+      assert CertRequests.claims(5_000) == %{}
+      each_case(fn name, asked, _read -> assert {name, asked} == {name, []} end)
+      assert Sim.events(sim) == []
+    end
+
+    test "and a name of the list is refused so while the first look is out [TC62]", %{sim: sim} do
+      setting = Application.fetch_env!(:mjolnir, :cert_store_names)
+      Application.put_env(:mjolnir, :cert_store_names, @shop)
+      on_exit(fn -> Application.put_env(:mjolnir, :cert_store_names, setting) end)
+      {stat, shut} = gate(:stat, &File.stat/1)
+      shut.(true)
+      options = Sim.options(sim, [@shop], fs: [stat: stat], read_wait: 60_000)
+      start_supervised!({CertSupervisor, [name: nil] ++ options})
+      assert_receive {:stat, held}
+
+      OldCertPath.isolated(fn _ ->
+        stand_in(sim)
+
+        for name <- [@shop, @blog] do
+          assert {503, %{"error" => "certificate_requests_unresolved"} = body} = issue(name)
+          assert body["reason"] == "not_read"
+        end
+
+        assert calls() == []
+        refute_received {:classified, _}
+      end)
+
+      shut.(false)
+      send(held, :go)
+      wait_until(fn -> CertRequests.unresolved() == nil end)
     end
 
     test "so it is while a restart looks at the path [TC62]", %{sim: sim} do
@@ -721,8 +779,7 @@ defmodule Mjolnir.API.CertStoreTest do
               ] do
             if present?, do: File.write!(sim.path, "{}"), else: File.rm!(sim.path)
             CertRequests.forget()
-            options = [name: nil] ++ Sim.options(sim, "", intervals: :none, fs: [stat: stat])
-            assert CertSupervisor.start_link(options) == :ignore
+            Sim.start_in_vain!(Sim.options(sim, "", intervals: :none, fs: [stat: stat]))
             nothing_issued!(:not_read)
           end
 
