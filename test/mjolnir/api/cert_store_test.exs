@@ -828,6 +828,63 @@ defmodule Mjolnir.API.CertStoreTest do
       end)
     end
 
+    # `@shop` is on the list. `@blog` is claimed, or never had a request.
+    test "or any other is refused when the record of the names is lost, or damaged [TC72]",
+         %{sim: sim} do
+      details = %{
+        lost: "the record of the requested names was lost while the controller ran",
+        unreadable: "the requests file is no valid list"
+      }
+
+      for reason <- [:lost, :unreadable], claimed <- [@blog, "gone.example.com"] do
+        OldCertPath.isolated(fn dir ->
+          for name <- [@shop, @other], do: OldCertPath.block!(dir, name)
+          File.write!(sim.path, ~s({"version":1,"names":[{"name":"#{claimed}"}]}))
+          Sim.start_requests!(sim, [@shop])
+          assert %{value: :resolved, claimed: claims} = CertRequests.status()
+          assert claims == [{claimed, :requested}]
+          stop_supervised!(CertRequests)
+          if reason == :lost, do: File.rm!(sim.path), else: File.write!(sim.path, "broken")
+          left = File.read(sim.path)
+
+          capture_log(fn ->
+            Sim.start_requests!(sim, [@shop])
+            stand_in(sim)
+            CertRequests.observe()
+            nothing_issued!(reason)
+
+            for name <- [@shop, @blog],
+                do: assert(elem(issue(name), 1)["detail"] == details[reason])
+
+            refute_received {:classified, _}
+
+            assert {:error, _} = CertRequests.request(@shop, info())
+            assert {:error, _} = CertRequests.withdraw(claimed)
+
+            assert %{state: {:fault, _}, value: {:unresolved, ^reason}, claimed: ^claims} =
+                     CertRequests.status()
+          end)
+
+          assert File.read(sim.path) == left
+          assert calls() == []
+          stop_supervised!(CertRequests)
+          CertRequests.forget()
+          File.rm(sim.path)
+        end)
+      end
+    end
+
+    test "on the list, with no file and nothing published, writes the first one [TC72]",
+         %{sim: sim} do
+      stand(sim, [@shop], fn _ ->
+        assert CertRequests.status().value == :resolved
+        refute File.exists?(sim.path)
+        store_at(sim, @shop, 4)
+        assert {200, %{"status" => "installed"}} = issue(@shop)
+        assert Sim.on_disk(sim) == [@shop]
+      end)
+    end
+
     test "that the file omits is new only after the sync [TC65]", %{sim: sim} do
       File.write!(sim.path, ~s({"version":1,"names":[]}))
       Sim.load(sim)
@@ -943,6 +1000,8 @@ defmodule Mjolnir.API.CertStoreTest do
         stand(sim, [@shop], fn dir ->
           File.write!(sim.path, "broken")
           CertRequests.observe()
+          # The value stays resolved: this process knew the names [TC72].
+          assert %{state: {:fault, "not JSON"}, value: :resolved} = CertRequests.status()
           assert {503, %{"error" => "certificate_requests_unreadable"}} = issue(@shop)
           assert {:error, {:name_has_certificate_request, :requested}} = Certs.issue(@shop)
           OldCertPath.block!(dir, @other)

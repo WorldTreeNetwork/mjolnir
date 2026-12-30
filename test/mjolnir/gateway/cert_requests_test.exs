@@ -258,7 +258,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert Sim.events(sim) == []
     end
 
-    test "is not dormant when there was a file", %{sim: sim} do
+    test "is not dormant when there was a file [TC69]", %{sim: sim} do
       # One that was never understood: the gateway may hold what it was before.
       File.write!(sim.path, "names: []")
 
@@ -269,19 +269,25 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       end)
 
       File.rm!(sim.path)
-      assert CertRequests.observe().state == :active
-      assert Sim.count(sim, :ask) > 0
+
+      capture_log(fn ->
+        assert %{state: {:fault, _}, value: {:unresolved, :lost}} = CertRequests.observe()
+      end)
     end
 
-    test "is not dormant when the process before it had a file", %{sim: sim} do
+    test "is not dormant when the process before it had a file [TC69]", %{sim: sim} do
       put_file!(sim, file([@a]))
       settled!(sim, "", reload_now())
       stop_supervised!(CertRequests)
       File.rm!(sim.path)
-      Sim.start_requests!(sim, "", reload_now())
+
       # The gateway goes on ordering until it has read that the file is gone.
-      assert %{state: :active, claimed: []} = CertRequests.observe()
-      assert Sim.get(sim, :source) == "missing"
+      capture_log(fn ->
+        Sim.start_requests!(sim, "", reload_now())
+
+        assert %{value: {:unresolved, :lost}, claimed: [{@a, :requested}]} =
+                 CertRequests.observe()
+      end)
     end
 
     test "writes a held file again that is gone after the failure", %{sim: sim} do
@@ -1584,6 +1590,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
           :not_read -> "the requests file has not been read, or cannot be"
           :unreadable -> "the requests file is no valid list"
           :not_durable -> "the requests file could not be synced to the disk"
+          :lost -> "the record of the requested names was lost while the controller ran"
         end
 
       body = %{error: "certificate_requests_unresolved", reason: reason, detail: detail}
@@ -2544,8 +2551,8 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     end
 
     # Durable up to the last rewrite, and that one is renamed and not synced.
-    defp unsynced!(sim, broken) do
-      put_file!(sim, file([], [@a]))
+    defp unsynced!(sim, broken, opts \\ []) do
+      put_file!(sim, file(opts[:names] || [], [opts[:leaving] || @a]))
       calls = :counters.new(1, [])
 
       sync_dir = fn _ ->
@@ -2554,7 +2561,8 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       end
 
       break(broken, :sync_dir)
-      pid = Sim.start_requests!(sim, [@a], fs: [sync_dir: sync_dir])
+      fs = [sync_dir: sync_dir] ++ Keyword.get(opts, :fs, [])
+      pid = Sim.start_requests!(sim, opts[:allow] || [@a], fs: fs)
       CertRequests.observe()
       assert doc(sim)["withdrawing"] == []
       pid
@@ -2617,8 +2625,18 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       released!()
     end
 
-    test "with a file that cannot be read, or is gone, in between", %{sim: sim} do
+    test "with a file that cannot be read, or is gone, in between [TC69]", %{sim: sim} do
       broken = broken()
+
+      # Neither the file as it was nor its absence ends this, and no sync does.
+      still_lost! = fn ->
+        assert %{state: {:fault, _}, claimed: [{@a, :withdrawing}]} = CertRequests.status()
+        assert %{state: {:unresolved, :lost}, releasing: [@a]} = Sim.value()
+        assert CertRequests.withdraw(@a, 15_000) == {:error, :unreadable}
+        assert request(@a) == {:error, :unreadable}
+        assert Certs.issue(@a, ops: renewal()) == refused(:lost)
+        refute_received {:issued, _}
+      end
 
       capture_log(fn ->
         pid = unsynced!(sim, broken)
@@ -2629,24 +2647,19 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         assert CertRequests.claim(@a) == {:unresolved, :unreadable}
         File.write!(sim.path, good)
         CertRequests.observe()
-        still_claimed!()
+        still_lost!.()
+        assert bytes(sim) == good
 
-        # Without the file the name is written as withdrawn once more, and that
-        # needs the evidence of the gateway again.
-        Sim.set(sim, reloads: :dropped)
+        Agent.update(broken, &%{&1 | now: []})
         File.rm!(sim.path)
         lost!(pid)
         CertRequests.observe()
-        assert %{"names" => [], "withdrawing" => [@a]} = doc(sim)
-        still_claimed!()
-        Agent.update(broken, &%{&1 | now: []})
-        CertRequests.observe()
-        assert CertRequests.claim(@a) == :withdrawing
+        still_lost!.()
         Sim.load(sim)
         CertRequests.observe()
+        still_lost!.()
+        refute File.exists?(sim.path)
       end)
-
-      released!()
     end
   end
 
@@ -3704,6 +3717,883 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         assert CertRequests.withdraw(@a, 15_000) == {:error, :not_requested}
         assert request(@a) == {:ok, :added}
       end)
+    end
+  end
+
+  # The gateway goes on ordering for the list that it read last, until a reload or a
+  # restart of it. So what the path holds later says nothing about those names
+  # (D4, "A requests file that goes away").
+  describe "a requests file that goes away" do
+    # What each look at the path is told: `:real`, a result, `:hang`, or `{:hold, n}`,
+    # which holds the `n`th from now and lets the others through.
+    defp disk do
+      test = self()
+      {:ok, says} = Agent.start_link(fn -> :real end)
+
+      stat = fn path ->
+        case Agent.get_and_update(says, &next_look/1) do
+          :real -> File.stat(path)
+          :hang -> hanging(test).(path)
+          result -> result
+        end
+      end
+
+      {stat, fn word -> Agent.update(says, fn _ -> word end) end}
+    end
+
+    defp next_look({:hold, 1}), do: {:hang, :real}
+    defp next_look({:hold, n}), do: {:real, {:hold, n - 1}}
+    defp next_look(word), do: {word, word}
+
+    # One look that fails. The bound of a read is short only for a file system that
+    # does not answer at all.
+    defp failed_look!(says, "io") do
+      says.({:error, :eio})
+      status = CertRequests.observe()
+      says.(:real)
+      status
+    end
+
+    defp failed_look!(says, "timeout") do
+      :sys.replace_state(CertRequests, &%{&1 | read_wait: 30})
+      says.(:hang)
+      status = CertRequests.observe()
+      says.(:real)
+      :sys.replace_state(CertRequests, &%{&1 | read_wait: 60_000})
+      assert_received {:stuck, reader}
+      end_of!(reader, {:error, :eio})
+      status
+    end
+
+    defp end_of!(reader, result) do
+      ref = Process.monitor(reader)
+      send(reader, {:returns, result})
+      assert_receive {:DOWN, ^ref, _, _, _}
+    end
+
+    # The process is lost. `fun` runs after the check before the next one, and before
+    # that one's own look, which then finds what is there.
+    defp lost_and_held!(sim, says, fun) do
+      says.({:hold, 2})
+      lost!(Process.whereis(CertRequests))
+      assert_receive {:stuck, reader}
+      result = fun.()
+      end_of!(reader, File.stat(sim.path))
+      result
+    end
+
+    # Without a restart, so that a test can choose the next start.
+    defp start_once!(options) do
+      start_supervised!(Supervisor.child_spec({CertRequests, options}, restart: :temporary))
+    end
+
+    defp gone!(pid) do
+      ref = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, _, _, _}
+    end
+
+    # In force with `@a`, and no reload arrives, as while the base configuration is
+    # refused.
+    defp still_held!(sim) do
+      put_file!(sim, file([@a]))
+      Sim.set(sim, reloads: :dropped)
+    end
+
+    defp kept, do: Map.take(Sim.value(), [:claims, :releasing, :fallback])
+
+    defp on_path(sim), do: with({:error, :enoent} <- File.read(sim.path), do: :absent)
+
+    # Both routes into the one-shot, for every name.
+    defp none_issued!(reason) do
+      for name <- [@a, @b, @c],
+          do: assert(Certs.issue(name, ops: renewal()) == refused(reason))
+
+      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
+      capture_log(fn -> assert Certs.renew_due(opts) == {:error, {:unresolved, reason}} end)
+      capture_log(fn -> assert catch_error(Certs.renew_due!(opts)) == failed(reason) end)
+      refute_received {:issued, _}
+    end
+
+    # The value has the reason and what was published before, nothing is issued, asked
+    # for or ended, and the path has what the test left there.
+    defp stuck!(sim, reason, kept, on_path) do
+      assert %{state: {:fault, _}, value: {:unresolved, ^reason}} = status = CertRequests.status()
+      assert Map.new(status.claimed) == kept.claims
+      assert kept() == kept
+      none_issued!(reason)
+
+      for name <- [@a, @b, @c] do
+        assert {:error, _} = request(name)
+        assert CertRequests.withdraw(name, 15_000) == {:error, :unreadable}
+      end
+
+      assert {Sim.value().state, kept()} == {{:unresolved, reason}, kept}
+      assert on_path(sim) == on_path
+    end
+
+    for {label, allow} <- [{"with a list", [@b]}, {"with an empty list", []}] do
+      for {what, after_it} <- [{"is moved away", :absent}, {"becomes an empty list", :empty}] do
+        test "unreadable at the start, it #{what}, #{label} [TC66]", %{sim: sim} do
+          still_held!(sim)
+          File.write!(sim.path, "broken")
+
+          capture_log(fn ->
+            Sim.start_requests!(sim, unquote(allow))
+            assert CertRequests.observe().value == {:unresolved, :unreadable}
+            kept = kept()
+            stuck!(sim, :unreadable, kept, {:ok, "broken"})
+
+            if unquote(after_it) == :absent,
+              do: File.rm!(sim.path),
+              else: File.write!(sim.path, file([]))
+
+            left = on_path(sim)
+            CertRequests.observe()
+            stuck!(sim, :lost, kept, left)
+            lost!(Process.whereis(CertRequests))
+            CertRequests.observe()
+            stuck!(sim, :lost, kept, left)
+
+            File.write!(sim.path, "broken")
+            lost!(Process.whereis(CertRequests))
+            CertRequests.observe()
+            stuck!(sim, :lost, kept, {:ok, "broken"})
+          end)
+
+          assert Sim.get(sim, :names) == [@a]
+        end
+      end
+
+      test "unreadable while its process is lost, it is moved away, #{label} [TC67]", %{sim: sim} do
+        still_held!(sim)
+        pid = Sim.start_requests!(sim, unquote(allow))
+        assert CertRequests.observe().claimed == [{@a, :requested}]
+
+        capture_log(fn ->
+          File.write!(sim.path, "broken")
+          lost!(pid)
+          CertRequests.observe()
+          kept = kept()
+          assert kept.claims == %{@a => :requested}
+          stuck!(sim, :unreadable, kept, {:ok, "broken"})
+
+          File.rm!(sim.path)
+          CertRequests.observe()
+          stuck!(sim, :lost, kept, :absent)
+          lost!(Process.whereis(CertRequests))
+          CertRequests.observe()
+          stuck!(sim, :lost, kept, :absent)
+        end)
+
+        assert Sim.get(sim, :names) == [@a]
+      end
+
+      test "never unreadable, it is gone when the next process looks, #{label} [TC68]",
+           %{sim: sim} do
+        still_held!(sim)
+        pid = Sim.start_requests!(sim, unquote(allow))
+        assert CertRequests.observe().claimed == [{@a, :requested}]
+        kept = kept()
+
+        capture_log(fn ->
+          File.rm!(sim.path)
+          lost!(pid)
+          CertRequests.observe()
+          stuck!(sim, :lost, kept, :absent)
+          lost!(Process.whereis(CertRequests))
+          CertRequests.observe()
+          stuck!(sim, :lost, kept, :absent)
+        end)
+
+        assert Sim.get(sim, :names) == [@a]
+      end
+    end
+
+    test "a pending release beside a requested name is not written back [TC68]", %{sim: sim} do
+      capture_log(fn ->
+        pid = unsynced!(sim, broken(), names: [@a], leaving: @b, allow: [@c])
+        kept = kept()
+        assert kept.claims == %{@a => :requested, @b => :withdrawing}
+        assert kept.releasing == [@b]
+        File.rm!(sim.path)
+        lost!(pid)
+        CertRequests.observe()
+        stuck!(sim, :lost, kept, :absent)
+      end)
+    end
+
+    test "a process that is not lost writes it again [TC68]", %{sim: sim} do
+      still_held!(sim)
+      Sim.start_requests!(sim, [])
+      CertRequests.observe()
+      File.rm!(sim.path)
+      capture_log(fn -> assert CertRequests.observe().value == :resolved end)
+      assert Sim.on_disk(sim) == [@a]
+    end
+
+    test "a read that fails at the start is not damage [TC70]", %{sim: sim} do
+      for fault <- ["io", "timeout"], after_it <- [:absent, :list] do
+        File.rm(sim.path)
+        {stat, says} = disk()
+        broken = broken()
+        [fs: fs] = breaking(broken, sim)
+        # Short only for a file system that does not answer at all.
+        {word, wait} = if fault == "io", do: {{:error, :eio}, 60_000}, else: {:hang, 30}
+        says.(word)
+
+        capture_log(fn ->
+          Sim.start_requests!(sim, [], fs: fs ++ [stat: stat], read_wait: wait)
+
+          assert %{state: {:fault, ^fault}, value: {:unresolved, :not_read}} =
+                   CertRequests.status()
+
+          none_issued!(:not_read)
+          :sys.replace_state(CertRequests, &%{&1 | read_wait: 60_000})
+          says.(:real)
+
+          if fault == "timeout" do
+            assert_received {:stuck, reader}
+            end_of!(reader, {:error, :eio})
+          end
+
+          if after_it == :absent do
+            assert CertRequests.observe().value == :dormant
+            assert Sim.value().claims == %{}
+          else
+            put_file!(sim, file([@a]))
+            assert %{value: :resolved, claimed: [{@a, :requested}]} = CertRequests.observe()
+            calls = Agent.get(broken, & &1.calls)
+            assert {:sync_file, true} in calls and {:sync_dir, false} in calls
+          end
+        end)
+
+        stop_supervised!(CertRequests)
+        CertRequests.forget()
+      end
+    end
+
+    test "the reason follows the read, and the sync is a debt of its own [TC70]", %{sim: sim} do
+      for what <- [:sync_dir, :sync_file] do
+        File.rm(sim.path)
+        {stat, says} = disk()
+        broken = broken()
+        break(broken, what)
+        [fs: fs] = breaking(broken, sim)
+        says.({:error, :eio})
+
+        capture_log(fn ->
+          Sim.start_requests!(sim, [@a], fs: fs ++ [stat: stat], read_wait: 60_000)
+          assert CertRequests.status().value == {:unresolved, :not_read}
+          none_issued!(:not_read)
+
+          put_file!(sim, file([@a]))
+          says.(:real)
+          assert CertRequests.observe().value == {:unresolved, :not_durable}
+          none_issued!(:not_durable)
+
+          assert %{value: {:unresolved, :not_read}, durability: :owed} =
+                   failed_look!(says, "timeout")
+
+          none_issued!(:not_read)
+          assert CertRequests.observe().value == {:unresolved, :not_durable}
+          none_issued!(:not_durable)
+          break(broken, [])
+
+          assert %{value: :resolved, claimed: [{@a, :requested}], durability: :ok} =
+                   CertRequests.observe()
+        end)
+
+        stop_supervised!(CertRequests)
+        CertRequests.forget()
+      end
+    end
+
+    test "a look that fails after a loss, and then finds the file, resolves [TC70]", %{sim: sim} do
+      still_held!(sim)
+      {stat, says} = disk()
+      Sim.start_requests!(sim, [], fs: [stat: stat], read_wait: 60_000)
+      assert CertRequests.observe().value == :resolved
+
+      capture_log(fn ->
+        says.({:error, :eio})
+        lost!(Process.whereis(CertRequests))
+
+        assert %{value: {:unresolved, :not_read}, claimed: [{@a, :requested}]} =
+                 CertRequests.observe()
+
+        failed_look!(says, "timeout")
+        assert CertRequests.unresolved() == :not_read
+        assert %{value: :resolved, claimed: [{@a, :requested}]} = CertRequests.observe()
+      end)
+    end
+
+    test "a look that fails changes neither reason that lasts [TC70]", %{sim: sim} do
+      still_held!(sim)
+      File.write!(sim.path, "broken")
+      {stat, says} = disk()
+
+      capture_log(fn ->
+        Sim.start_requests!(sim, [], fs: [stat: stat], read_wait: 60_000)
+
+        for reason <- [:unreadable, :lost] do
+          if reason == :lost, do: File.rm!(sim.path)
+          before = Map.take(CertRequests.observe(), [:state, :value, :claimed])
+          assert before.value == {:unresolved, reason}
+
+          for fault <- ["io", "timeout"] do
+            assert Map.take(failed_look!(says, fault), [:state, :value, :claimed]) == before
+            none_issued!(reason)
+          end
+        end
+
+        # Nor does one at a start.
+        says.({:error, :eio})
+        lost!(Process.whereis(CertRequests))
+        assert %{state: {:fault, _}, value: {:unresolved, :lost}} = CertRequests.observe()
+      end)
+    end
+
+    defp listed!(names) do
+      unless Process.get(:listed) do
+        before = Application.get_env(:mjolnir, :cert_store_names)
+        on_exit(fn -> Application.put_env(:mjolnir, :cert_store_names, before) end)
+        Process.put(:listed, true)
+      end
+
+      Application.put_env(:mjolnir, :cert_store_names, names)
+    end
+
+    # The options without the list, which each start then reads from the setting.
+    defp by_setting(sim, stat, more \\ []) do
+      [fs: [stat: stat], read_wait: 60_000]
+      |> Keyword.merge(more)
+      |> then(&Sim.options(sim, [], &1))
+      |> Keyword.delete(:allow)
+    end
+
+    # `@a` requested, `@c` a pending release, and `@b` there for the list alone.
+    defp mixed!(sim, says, start) do
+      put_file!(sim, file([@a]))
+      Sim.set(sim, reloads: :dropped)
+      listed!([@b])
+      pid = start.()
+      assert CertRequests.observe().value == :resolved
+      # The end of a withdrawal that a sync still owes, as `finish/2` publishes it.
+      :sys.replace_state(pid, &%{&1 | releasing: [@c]})
+      Sim.rewrite!(&%{&1 | releasing: [@c], claims: Map.put(&1.claims, @c, :withdrawing)})
+      failed_look!(says, "io")
+
+      assert kept() == %{
+               claims: %{@a => :requested, @b => :requested, @c => :withdrawing},
+               releasing: [@c],
+               fallback: [@b]
+             }
+
+      pid
+    end
+
+    test "the reason outlives the process [TC71]", %{sim: sim} do
+      {stat, says} = disk()
+
+      capture_log(fn ->
+        mixed!(sim, says, fn -> start_supervised!({CertRequests, by_setting(sim, stat)}) end)
+        kept = kept()
+        File.write!(sim.path, "broken")
+        lost!(Process.whereis(CertRequests))
+        CertRequests.observe()
+        stuck!(sim, :unreadable, kept, {:ok, "broken"})
+
+        # After the check before the start, and after the look of the process.
+        same! = fn reason, left ->
+          lost_and_held!(sim, says, fn ->
+            assert {Sim.value().state, kept()} == {{:unresolved, reason}, kept}
+            none_issued!(reason)
+          end)
+
+          CertRequests.observe()
+          stuck!(sim, reason, kept, left)
+        end
+
+        same!.(:unreadable, {:ok, "broken"})
+        File.rm!(sim.path)
+        CertRequests.observe()
+        listed!([])
+        same!.(:lost, :absent)
+        assert CertRequests.allow_list() == []
+        File.write!(sim.path, "broken")
+        same!.(:lost, {:ok, "broken"})
+
+        # A new virtual machine has no value from before.
+        stop_supervised!(CertRequests)
+        CertRequests.forget()
+        File.rm!(sim.path)
+        assert Sim.start_requests!(sim, []) && CertRequests.observe().value == :dormant
+        put_file!(sim, file([@b]))
+        Sim.restart_requests!(sim, [])
+        assert %{value: :resolved, claimed: [{@b, :requested}]} = CertRequests.observe()
+      end)
+    end
+
+    test "the reason stays when no process comes up after it [TC71]", %{sim: sim} do
+      Process.flag(:trap_exit, true)
+      {stat, says} = disk()
+      in_vain = fn -> Sim.start_in_vain!(by_setting(sim, stat, intervals: :none)) end
+
+      capture_log(fn ->
+        pid = mixed!(sim, says, fn -> start_once!(by_setting(sim, stat)) end)
+        kept = kept()
+        gone!(pid)
+        File.write!(sim.path, "broken")
+        pid = start_once!(by_setting(sim, stat))
+        stuck!(sim, :unreadable, kept, {:ok, "broken"})
+        gone!(pid)
+
+        still! = fn reason ->
+          in_vain.()
+          assert Process.whereis(CertRequests) == nil
+          assert {Sim.value().state, kept()} == {{:unresolved, reason}, kept}
+          none_issued!(reason)
+          assert CertRequests.withdraw(@c, 50) == {:error, :unreadable}
+        end
+
+        still!.(:unreadable)
+        File.rm!(sim.path)
+        listed!([])
+        pid = start_once!(by_setting(sim, stat))
+        stuck!(sim, :lost, kept, :absent)
+        gone!(pid)
+        still!.(:lost)
+        File.write!(sim.path, "broken")
+        still!.(:lost)
+      end)
+    end
+
+    test "no withdrawal is pending under a reason that lasts [TC72]", %{sim: sim} do
+      {stat, says} = disk()
+
+      capture_log(fn ->
+        mixed!(sim, says, fn -> start_supervised!({CertRequests, by_setting(sim, stat)}) end)
+
+        # The process does not get to the call in that time.
+        withdraw_held! = fn ->
+          says.({:hold, 1})
+          spawn(fn -> CertRequests.observe() end)
+          assert_receive {:stuck, reader}
+          answer = CertRequests.withdraw(@c, 50)
+          # It gets there later, and its look is not to end the release.
+          says.({:error, :eio})
+          end_of!(reader, {:error, :eio})
+          CertRequests.status()
+          says.(:real)
+          answer
+        end
+
+        # Outside such a reason a release goes on by itself.
+        assert withdraw_held!.() == :pending
+
+        File.write!(sim.path, "broken")
+        lost!(Process.whereis(CertRequests))
+
+        for reason <- [:unreadable, :lost] do
+          if reason == :lost, do: File.rm!(sim.path)
+          assert CertRequests.observe().value == {:unresolved, reason}
+          assert Sim.value().releasing == [@c]
+          assert withdraw_held!.() == {:error, :unknown}
+          assert CertRequests.withdraw(@c, 15_000) == {:error, :unreadable}
+        end
+      end)
+    end
+
+    test "who waits for a withdrawal when the file is damaged is told so [TC72]", %{sim: sim} do
+      capture_log(fn ->
+        pid = unsynced!(sim, broken())
+        # This one has not resolved, as the sync fails, and has the release from before.
+        lost!(pid)
+        assert CertRequests.observe().value == {:unresolved, :not_durable}
+        waiting = Task.async(fn -> CertRequests.withdraw(@a, 60_000) end)
+        wait_until(fn -> :sys.get_state(CertRequests).waiters != [] end)
+        File.write!(sim.path, "broken")
+        assert CertRequests.observe().value == {:unresolved, :unreadable}
+        assert Task.await(waiting) == {:error, :unreadable}
+        assert %{claims: %{@a => :withdrawing}, releasing: [@a]} = kept()
+      end)
+    end
+
+    test "the log says what was found and what to do [TC73]", %{sim: sim} do
+      {stat, says} = disk()
+      opts = [fs: [stat: stat], read_wait: 60_000]
+
+      # The lines about the file, of which there is one.
+      line = fn fun ->
+        assert [line] =
+                 fun |> capture_log() |> String.split("\n") |> Enum.filter(&(&1 =~ sim.path))
+
+        refute line =~ "repaired or moved"
+        refute Regex.replace(~r/not (to be |be )?move(d)?/, line, "") =~ ~r/\bmoved?\b/
+        line
+      end
+
+      by_hand! = fn line, found ->
+        assert line =~ "[error]"
+        assert line =~ found
+        assert line =~ ~r/not (to be )?moved? or edit.*while the controller runs/
+        assert line =~ "stop the controller"
+        assert line =~ "by-hand procedure"
+        refute line =~ "read again"
+      end
+
+      File.write!(sim.path, "broken")
+
+      line.(fn -> Sim.start_requests!(sim, [], opts) && CertRequests.observe() end)
+      |> by_hand!.("not JSON")
+
+      stop_supervised!(CertRequests)
+      CertRequests.forget()
+      still_held!(sim)
+      Sim.start_requests!(sim, [], opts)
+      CertRequests.observe()
+
+      for fault <- ["io", "timeout"] do
+        line = line.(fn -> failed_look!(says, fault) end)
+        assert line =~ "(#{fault})"
+        assert line =~ "read again within a minute"
+        assert line =~ "leave the file alone"
+        refute line =~ ~r/stop|by.hand/
+      end
+
+      capture_log(fn -> CertRequests.observe() end)
+      # Under a process that had resolved it is the same damage.
+      File.write!(sim.path, "broken")
+      by_hand!.(line.(fn -> CertRequests.observe() end), "not JSON")
+      File.rm!(sim.path)
+
+      line.(fn ->
+        lost!(Process.whereis(CertRequests))
+        for _ <- 1..2, do: CertRequests.observe()
+      end)
+      |> by_hand!.("no file")
+    end
+
+    # The names that the fault added are refused, and no other.
+    defp only_b_refused! do
+      assert Certs.issue(@b, ops: renewal()) ==
+               {:error, {:name_has_certificate_request, :requested}}
+
+      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
+      capture_log(fn -> assert {:ok, %{fqdn: @c}} = Certs.renew_due(opts) end)
+      assert_received {:issued, @c}
+      refute_received {:issued, _}
+    end
+
+    test "a failure on a host that never had a file ends with it [TC74]", %{sim: sim} do
+      only_b = %{claims: %{@b => :requested}, releasing: [], fallback: [@b]}
+      none = %{claims: %{}, releasing: [], fallback: []}
+
+      for faults <- [["io"], ["timeout"], ["io", "timeout"]], lose? <- [false, true] do
+        {stat, says} = disk()
+
+        capture_log(fn ->
+          Sim.start_requests!(sim, [@b], fs: [stat: stat], read_wait: 60_000)
+          assert CertRequests.observe().value == :resolved
+          assert kept() == none
+
+          for fault <- faults do
+            assert %{state: {:fault, ^fault}, value: :resolved} = failed_look!(says, fault)
+            assert kept() == only_b
+          end
+
+          only_b_refused!()
+
+          if lose? do
+            lost_and_held!(sim, says, fn ->
+              assert {Sim.value().state, kept()} == {{:unresolved, :not_read}, only_b}
+              none_issued!(:not_read)
+            end)
+          end
+
+          assert %{state: :active, value: :resolved} = CertRequests.observe()
+          assert kept() == none
+          assert {:ok, _} = Certs.issue(@c, ops: renewal())
+          assert_received {:issued, @c}
+        end)
+
+        assert on_path(sim) == :absent
+        stop_supervised!(CertRequests)
+        CertRequests.forget()
+      end
+    end
+
+    test "a request for a listed name is a real claim [TC74]", %{sim: sim} do
+      {stat, says} = disk()
+      settled!(sim, [@b], fs: [stat: stat], read_wait: 60_000)
+      assert request(@b) == {:ok, :added}
+
+      capture_log(fn ->
+        failed_look!(says, "io")
+        assert %{claims: %{@b => :requested}, fallback: []} = kept = kept()
+        File.rm!(sim.path)
+        lost!(Process.whereis(CertRequests))
+        CertRequests.observe()
+        stuck!(sim, :lost, kept, :absent)
+      end)
+    end
+
+    test "the names of the list do not keep a value from being dormant [TC74]", %{sim: sim} do
+      Process.flag(:trap_exit, true)
+      {stat, says} = disk()
+      options = &Sim.options(sim, &1, [fs: [stat: stat], read_wait: 60_000] ++ &2)
+      empty = %{claims: %{}, releasing: [], fallback: []}
+
+      capture_log(fn ->
+        fall_back! = fn ->
+          pid = start_once!(options.([@b], []))
+          assert CertRequests.observe().value == :resolved
+          failed_look!(says, "io")
+          gone!(pid)
+          assert kept().fallback == [@b]
+        end
+
+        fall_back!.()
+        # The check, and no process after it.
+        Sim.start_in_vain!(options.([], intervals: :none))
+        assert {Sim.value().state, kept()} == {:dormant, empty}
+        assert CertRequests.claim(@b) == nil
+
+        # The check fails, and the process finds that there is no file.
+        fall_back!.()
+        says.({:error, :eio})
+        start_once!(options.([], []))
+        assert CertRequests.status().value == {:unresolved, :not_read}
+        assert kept().fallback == [@b]
+        says.(:real)
+        assert CertRequests.observe().value == :dormant
+        assert kept() == empty
+      end)
+
+      assert on_path(sim) == :absent
+    end
+
+    test "a real claim beside a name of the list [TC74]", %{sim: sim} do
+      put_file!(sim, file([@a]))
+      {stat, says} = disk()
+      settled!(sim, [@b], fs: [stat: stat], read_wait: 60_000)
+      both = %{claims: %{@a => :requested, @b => :requested}, releasing: [], fallback: [@b]}
+
+      capture_log(fn ->
+        failed_look!(says, "io")
+        assert kept() == both
+        lost_and_held!(sim, says, fn -> assert kept() == both end)
+        assert CertRequests.observe().value == :resolved
+        assert kept() == %{claims: %{@a => :requested}, releasing: [], fallback: []}
+      end)
+    end
+
+    # Its claim is that of the row, from the look that read it.
+    test "a name of the list that a file turns out to have is a real claim [TC74]", %{sim: sim} do
+      {stat, says} = disk()
+      broken = broken()
+      [fs: fs] = breaking(broken, sim)
+      Sim.start_requests!(sim, [@b], fs: fs ++ [stat: stat], read_wait: 60_000)
+      CertRequests.observe()
+
+      capture_log(fn ->
+        failed_look!(says, "io")
+        assert kept().fallback == [@b]
+        break(broken, :sync_dir)
+        File.write!(sim.path, file([@b]))
+        lost!(Process.whereis(CertRequests))
+        assert CertRequests.observe().value == {:unresolved, :not_durable}
+        assert %{claims: %{@b => :requested}, fallback: []} = kept = kept()
+        File.rm!(sim.path)
+        lost!(Process.whereis(CertRequests))
+        CertRequests.observe()
+        stuck!(sim, :lost, kept, :absent)
+      end)
+    end
+
+    # The process is held in the final write of `@a`, before its rename or after it.
+    # The gateway loads nothing more by itself.
+    defp in_final_write!(sim, step, broken) do
+      gate = gated()
+      {stat, says} = disk()
+      put_file!(sim, file([], [@a]))
+      Sim.set(sim, running: [@a], reloads: :dropped)
+
+      fs = [
+        stat: stat,
+        rename: fn from, to ->
+          with :ok <- if(step == :rename, do: gate(gate, to), else: :ok),
+               do: File.rename(from, to)
+        end,
+        sync_dir: fn path ->
+          with :ok <- if(step == :sync_dir, do: gate(gate, path), else: :ok),
+               do: Agent.get(broken, &reply(&1.now))
+        end
+      ]
+
+      Sim.start_requests!(sim, [@a], fs: fs, read_wait: 60_000)
+      assert CertRequests.observe().value == :resolved
+      Sim.set(sim, running: [])
+      shut(gate)
+      spawn(fn -> CertRequests.observe() end)
+      assert_receive {:gate, held}
+      assert held == Process.whereis(CertRequests)
+      open(gate)
+      assert Sim.value().releasing == [@a]
+      assert doc(sim)["withdrawing"] == if(step == :rename, do: [@a], else: [])
+      says
+    end
+
+    # `@a` is withdrawn again: a sync has taken the mark, and only the word of the
+    # gateway on these bytes ends it.
+    defp ends_on_evidence!(sim) do
+      assert %{"names" => [], "withdrawing" => [@a]} = doc(sim)
+      for _ <- 1..2, do: assert(CertRequests.observe().value == :resolved)
+      assert kept() == %{claims: %{@a => :withdrawing}, releasing: [], fallback: []}
+      assert {:error, _} = Certs.issue(@a, ops: renewal())
+      refute_received {:issued, _}
+      Sim.load(sim)
+      CertRequests.observe()
+      assert doc(sim)["withdrawing"] == []
+      released!()
+    end
+
+    test "lost around the final write, the name is withdrawn again [TC75]", %{sim: sim} do
+      values =
+        for step <- [:rename, :sync_dir] do
+          File.rm(sim.path)
+
+          {_, value} =
+            with_result(fn ->
+              says = in_final_write!(sim, step, broken())
+
+              value =
+                lost_and_held!(sim, says, fn ->
+                  File.rm!(sim.path)
+                  Sim.value()
+                end)
+
+              CertRequests.status()
+              ends_on_evidence!(sim)
+              value
+            end)
+
+          stop_supervised!(CertRequests)
+          CertRequests.forget()
+          value
+        end
+
+      assert [value, value] = values
+      assert %{claims: %{@a => :withdrawing}, releasing: [@a]} = value
+    end
+
+    defp with_result(fun) do
+      test = self()
+      log = capture_log(fn -> send(test, {:result, fun.()}) end)
+      assert_received {:result, result}
+      {log, result}
+    end
+
+    test "a process that holds the file writes its own rows again [TC75]", %{sim: sim} do
+      broken = broken()
+
+      capture_log(fn ->
+        unsynced!(sim, broken)
+        File.rm!(sim.path)
+        CertRequests.observe()
+        assert %{"names" => [], "withdrawing" => []} = doc(sim)
+        assert %{claims: %{@a => :withdrawing}, releasing: [@a]} = kept()
+        Agent.update(broken, &%{&1 | now: []})
+        CertRequests.observe()
+      end)
+
+      released!()
+    end
+
+    test "a pending release among the held rows is written with them [TC75]", %{sim: sim} do
+      # The next process has read the file, or has written the names back.
+      for first <- [:read, :written_back] do
+        File.rm(sim.path)
+        broken = broken()
+
+        capture_log(fn ->
+          says = in_final_write!(sim, :rename, broken)
+          break(broken, :sync_dir)
+
+          lost_and_held!(sim, says, fn ->
+            if first == :written_back, do: File.rm!(sim.path)
+          end)
+
+          for _ <- 1..2 do
+            assert CertRequests.observe().value == {:unresolved, :not_durable}
+            assert %{"names" => [], "withdrawing" => [@a]} = doc(sim)
+            assert kept().releasing == [@a]
+            File.rm!(sim.path)
+          end
+
+          waiting = Task.async(fn -> CertRequests.withdraw(@a, 60_000) end)
+          wait_until(fn -> :sys.get_state(CertRequests).waiters != [] end)
+          break(broken, [])
+          CertRequests.observe()
+          # The sync takes the mark, and is not the end.
+          assert Task.yield(waiting, 0) == nil
+          assert [{_, @a, _}] = :sys.get_state(CertRequests).waiters
+          ends_on_evidence!(sim)
+          assert Task.await(waiting) == :complete
+        end)
+
+        stop_supervised!(CertRequests)
+        CertRequests.forget()
+      end
+    end
+
+    test "a file that this process has read and not synced is written again [TC75]", %{sim: sim} do
+      still_held!(sim)
+      broken = broken()
+      pid = Sim.start_requests!(sim, [], breaking(broken, sim))
+      assert CertRequests.observe().value == :resolved
+
+      capture_log(fn ->
+        break(broken, :sync_dir)
+        lost!(pid)
+        assert CertRequests.observe().value == {:unresolved, :not_durable}
+        File.rm!(sim.path)
+        assert CertRequests.observe().value == {:unresolved, :not_durable}
+        assert Sim.on_disk(sim) == [@a]
+        break(broken, [])
+        assert %{value: :resolved, claimed: [{@a, :requested}]} = CertRequests.observe()
+      end)
+    end
+
+    test "equal bytes after a fault are written once more [TC75]", %{sim: sim} do
+      still_held!(sim)
+      {stat, says} = disk()
+      Sim.start_requests!(sim, [@b], fs: [stat: stat], read_wait: 60_000)
+      CertRequests.observe()
+      {value, before} = {Sim.value(), doc(sim)}
+
+      capture_log(fn ->
+        failed_look!(says, "io")
+        refute Sim.value() == value
+        CertRequests.observe()
+      end)
+
+      assert Sim.value() == value
+      assert Map.delete(doc(sim), "write") == Map.delete(before, "write")
+      refute doc(sim)["write"] == before["write"]
+      again = bytes(sim)
+      CertRequests.observe()
+      assert bytes(sim) == again
+    end
+
+    test "without a real claim an absent path resolves and nothing is written [TC75]",
+         %{sim: sim} do
+      pid = Sim.start_requests!(sim, [@b])
+      assert CertRequests.observe().value == :resolved
+      lost!(pid)
+      assert %{state: :active, value: :resolved, claimed: []} = CertRequests.observe()
+      assert on_path(sim) == :absent
     end
   end
 

@@ -8,9 +8,10 @@ defmodule Mjolnir.Gateway.CertSupervisor do
   fails is logged and passed over. Without the process nothing is requested or
   withdrawn, calls to it say so, and what it published last stays in force: the
   one-shot issue goes on as that value says. Each start of the process publishes
-  one before the process exists: with an empty allow-list and no requests file it
-  permits every name, and otherwise none. A restart of the controller brings the
-  process back, and so does, on the node,
+  one before the process exists: with an empty allow-list, no requests file and no
+  request known from before it permits every name, and otherwise none. It keeps the
+  reasons `:unreadable` and `:lost`, which only a new start of the controller ends. A
+  restart of the controller brings the process back, and so does, on the node,
 
       Supervisor.start_child(Mjolnir.Supervisor, Mjolnir.Gateway.CertSupervisor)
 

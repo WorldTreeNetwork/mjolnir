@@ -19,7 +19,8 @@ defmodule Mjolnir.Gateway.CertRequests do
   `allow_list/0`, `listed?/1`, `claim/1` and `unresolved/0` read a published value
   and call no process. The value is in one of three states:
 
-    * *dormant*: the allow-list is empty and the path was confirmed absent;
+    * *dormant*: the allow-list is empty, the path was confirmed absent, and nothing
+      that was published before stands against it;
     * *unresolved*: nothing may rest on a name being absent, and the one-shot
       issue in `Mjolnir.API.Certs` refuses every name. No value counts as this;
     * *resolved*: a *claimed* name is requested or being withdrawn, and the
@@ -51,6 +52,20 @@ defmodule Mjolnir.Gateway.CertRequests do
   takes the place of a lost one goes on with the withdrawals whose last write is
   not known to be durable.
 
+  A look at the path that finds less than was published releases no name. Two
+  reasons of an unresolved value last until the controller is started anew:
+  *unreadable*, when a process that has not resolved the value finds a file that is
+  no list, and *lost*, when the file is gone while names from it are published. Under
+  either, no look resolves the value, whatever it finds, nothing is written, and
+  every request and withdrawal is refused. A restart of this process changes nothing
+  in that. The way out is to stop the controller and to withdraw by hand, as in
+  `docs/runbooks/application-releases.md`. A look that fails or takes too long has
+  found nothing, and is no such case.
+
+  A file that cannot be used under a process that had resolved the value adds the
+  names of the allow-list to the claims. Those of them that had no claim are kept
+  apart, in `fallback`: they had no request, so they end with the fault.
+
   Editing the file by hand is not supported. What happens then is defined so that
   the process keeps running, and it is no evidence of a withdrawal.
   """
@@ -80,6 +95,9 @@ defmodule Mjolnir.Gateway.CertRequests do
   # How long a look at the file may take.
   @read_wait 5_000
   @reader __MODULE__.Reader
+  # What a look finds in the place of the record that was lost.
+  @gone "no file, and names from it may still be ordered"
+  @another "a valid list, and not known to be the one that was lost"
 
   # How long a renewal waits, in all, for a controller that starts: the look, and
   # as long again for what the application starts before it and beside it.
@@ -98,9 +116,13 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   @typedoc """
   Why the value is unresolved: the process has not read the path yet or cannot,
-  the bytes are there and are no list, or they are not known to be durable.
+  the bytes are there and are no list, they are not known to be durable, or the
+  record of the claimed names was lost, whatever is at the path now.
+
+  `:unreadable` and `:lost` last until the controller is started anew.
+  `:unreadable` becomes `:lost` when the file is gone or is a valid list again.
   """
-  @type reason :: :not_read | :unreadable | :not_durable
+  @type reason :: :not_read | :unreadable | :not_durable | :lost
 
   @type refusal ::
           :not_listed
@@ -197,6 +219,8 @@ defmodule Mjolnir.Gateway.CertRequests do
     state: {:unresolved, :not_read},
     allow: [],
     claims: %{},
+    # The claims that are there only because the allow-list has the names.
+    fallback: [],
     lasting: [],
     releasing: []
   }
@@ -208,6 +232,12 @@ defmodule Mjolnir.Gateway.CertRequests do
       %{@none | allow: allow}
     end
   end
+
+  defp sticky(%{state: {:unresolved, reason}}) when reason in [:unreadable, :lost], do: reason
+  defp sticky(_), do: nil
+
+  # The claims that a request or a withdrawal stands behind.
+  defp real_claims(value), do: Map.keys(value.claims) -- value.fallback
 
   @doc false
   # The process may write under its key again, so the value there is left.
@@ -364,14 +394,19 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   # Before every start of the process. Only an answer that there is no file confirms
   # that. The claims of a process before this one stay, and a file that they came
-  # from cannot be told to be gone for good.
+  # from cannot be told to be gone for good. A reason that lasts stays as well. A
+  # dormant value is empty.
   defp look_ahead(number, opts) do
     found = look_at_path(opts)
 
     publish_as(number, fn before ->
       {allow, absent?} = found || {before.allow, false}
-      dormant? = absent? and allow == [] and before.claims == %{}
-      %{before | state: if(dormant?, do: :dormant, else: {:unresolved, :not_read}), allow: allow}
+
+      cond do
+        sticky(before) -> %{before | allow: allow}
+        absent? and allow == [] and real_claims(before) == [] -> %{@none | state: :dormant}
+        true -> %{before | state: {:unresolved, :not_read}, allow: allow}
+      end
     end)
   end
 
@@ -436,6 +471,9 @@ defmodule Mjolnir.Gateway.CertRequests do
   automatic owner for the name. It stays claimed until that owner is removed.
   `{:error, :unresolved}` when the name is not in the file and the file is not
   known to be durable, so that its absence says nothing.
+  `{:error, :unreadable}` when the file cannot be used. While the value is
+  unresolved as `:unreadable` or `:lost` no withdrawal is made or finished, so the
+  answer is an error for every name, and never `:pending`.
   """
   @spec withdraw(String.t(), pos_integer()) ::
           :complete | :base_held | :pending | {:error, :not_requested | refusal()}
@@ -445,9 +483,9 @@ defmodule Mjolnir.Gateway.CertRequests do
     # The process can be busy with the gateway for longer than the wait. What it
     # published says whether the withdrawal lasts without an answer from it.
     # Before the first publication nothing is known to last.
-    case call({:withdraw, name, now() + wait}, wait) do
-      {:error, :unknown} = error -> if name in last().lasting, do: :pending, else: error
-      answer -> answer
+    with {:error, :unknown} = error <- call({:withdraw, name, now() + wait}, wait) do
+      value = last()
+      if name in value.lasting and sticky(value) == nil, do: :pending, else: error
     end
   end
 
@@ -473,6 +511,11 @@ defmodule Mjolnir.Gateway.CertRequests do
   the issuer and the declarer that the base configuration has for it),
   `:outranked`, `:acknowledged` and `:durability`. While the value is unresolved
   a name that is in none of these may still have a claim.
+
+  Under the reasons `:unreadable` and `:lost`, `:state` is a fault that says what
+  the last look found, `:value` has the reason, and `:claimed` has the claims that
+  were published before. They are no inventory: a name that only the damaged or
+  missing file held is not among them.
   """
   @spec status() :: map()
   def status, do: GenServer.call(__MODULE__, :status, :infinity)
@@ -534,16 +577,20 @@ defmodule Mjolnir.Gateway.CertRequests do
       clock: Keyword.get(opts, :clock, fn -> System.monotonic_time(:millisecond) end),
       # Tests that own the clock observe by hand.
       timers: Keyword.get(opts, :timers, true),
-      mode: if(before.state == :dormant, do: :dormant, else: :active),
-      fault: nil,
+      mode:
+        cond do
+          before.state == :dormant -> :dormant
+          sticky(before) -> :fault
+          true -> :active
+        end,
+      fault: if(sticky(before), do: "not read since the start"),
       # Whether the published value has been resolved by this process.
       resolved: false,
-      # There was a file, for this process or for the one before it.
-      found: before.claims != %{},
       # The file was there and was no list. Bytes that come after it are not taken
       # for ones that no earlier load can have read.
       damaged: false,
-      # What this process last wrote or read. Nil while there is no file.
+      # What this process last wrote or read. It holds a file when these are there,
+      # also while they are not durable and after a look that failed.
       bytes: nil,
       sha256: nil,
       doc: empty(),
@@ -582,9 +629,6 @@ defmodule Mjolnir.Gateway.CertRequests do
   end
 
   defp env(key, default), do: Application.get_env(:mjolnir, key, default)
-
-  # Nothing is listed and there never was a file.
-  defp unused?(state), do: state.allow == [] and not state.found
 
   @impl true
   def handle_continue(:observe, state), do: {:noreply, run(state)}
@@ -821,56 +865,89 @@ defmodule Mjolnir.Gateway.CertRequests do
   end
 
   # The process owns the file. It reads it before every decision, so that it
-  # never writes over bytes it has not understood.
+  # never writes over bytes it has not understood. What follows is the first that
+  # applies in the table of D4, "A requests file that goes away".
   defp look_at_file(%{mode: :dormant} = state), do: state
 
   defp look_at_file(state) do
-    case read(state) do
-      {:ok, bytes, _doc} when bytes == state.bytes and state.mode == :active ->
-        if state.rewrite, do: write_again(state, state.doc), else: state
+    found = read(state)
+    value = last()
 
-      # The first file that this process sees. Its directory may not be synced.
-      {:ok, bytes, doc} when state.bytes == nil and not state.damaged ->
-        publish(%{hold(state, bytes, doc) | mode: :active, fault: nil, durability: :owed})
+    if reason = sticky(value),
+      do: still_stuck(state, reason, found),
+      else: take(state, value, found)
+  end
 
-      :missing when state.bytes == nil ->
-        absent(state)
+  # Nothing resolves this value, and nothing is written.
+  defp still_stuck(state, reason, {:fault, fault}),
+    do: if(damage?(fault), do: stick(state, reason, fault), else: state)
 
-      :missing ->
-        Logger.error("Gateway.CertRequests: #{state.path} is gone; it is written again")
-        write_again(%{state | mode: :active, fault: nil, settled: []}, state.doc)
+  defp still_stuck(state, _, :missing), do: stick(state, :lost, @gone)
 
-      {:ok, bytes, doc} ->
-        Logger.warning(
-          "Gateway.CertRequests: #{state.path} was replaced by something else; its rows are taken over"
+  defp still_stuck(state, _, {:ok, _, _}),
+    do: stick(state, :lost, @another)
+
+  defp take(state, _, {:fault, reason}) do
+    cond do
+      damage?(reason) and not state.resolved -> stick(state, :unreadable, reason)
+      state.fault == reason -> state
+      true -> publish(fault(state, reason))
+    end
+  end
+
+  defp take(%{bytes: nil} = state, value, :missing), do: absent(state, value)
+
+  # What is written is what is held, and no name from `releasing` is added.
+  defp take(state, _, :missing) do
+    Logger.error("Gateway.CertRequests: #{state.path} is gone; it is written again")
+    write_again(%{state | mode: :active, fault: nil, settled: []}, state.doc)
+  end
+
+  defp take(%{bytes: bytes, mode: :active} = state, _, {:ok, bytes, _}),
+    do: if(state.rewrite, do: write_again(state, state.doc), else: state)
+
+  # The first file that this process sees. Its directory may not be synced.
+  defp take(%{bytes: nil, damaged: false} = state, _, {:ok, bytes, doc}) do
+    state = %{hold(state, bytes, doc) | mode: :active, fault: nil}
+    publish(%{state | rewrite: false, durability: :owed})
+  end
+
+  defp take(state, _, {:ok, bytes, doc}) do
+    Logger.warning(
+      "Gateway.CertRequests: #{state.path} was replaced by something else; its rows are taken over"
+    )
+
+    %{state | mode: :active, fault: nil, settled: []}
+    |> hold(bytes, doc)
+    |> write_again(doc)
+  end
+
+  # No file, and this process holds none.
+  defp absent(state, value) do
+    real = real_claims(value)
+
+    cond do
+      real == [] and state.allow == [] ->
+        Logger.info("Gateway.CertRequests: dormant, there is no #{state.path}")
+        with {timer, _} <- state.timer, do: Process.cancel_timer(timer)
+        publish(%{state | mode: :dormant, fault: nil, timer: nil, next: nil})
+
+      real == [] ->
+        publish(%{state | mode: :active, fault: nil})
+
+      # The file without these names is gone too. They are written as withdrawals
+      # again, and end as such.
+      real -- value.releasing == [] ->
+        Logger.error(
+          "Gateway.CertRequests: #{state.path} is gone; its withdrawals are written again"
         )
 
-        %{state | mode: :active, fault: nil, settled: []}
-        |> hold(bytes, doc)
-        |> write_again(doc)
+        state = %{state | mode: :active, fault: nil}
+        write_again(state, %{state.doc | withdrawing: value.releasing})
 
-      {:fault, reason} ->
-        if state.fault == reason, do: state, else: publish(fault(state, reason))
+      true ->
+        stick(state, :lost, @gone)
     end
-  end
-
-  # No file, and this process has held none.
-  defp absent(%{releasing: []} = state) do
-    if unused?(state) do
-      Logger.info("Gateway.CertRequests: dormant, there is no #{state.path}")
-      with {timer, _} <- state.timer, do: Process.cancel_timer(timer)
-      publish(%{state | mode: :dormant, fault: nil, timer: nil, next: nil})
-    else
-      publish(%{state | mode: :active, fault: nil})
-    end
-  end
-
-  # The file without these names is gone too. They are written as withdrawals
-  # again, and end as such.
-  defp absent(state) do
-    Logger.error("Gateway.CertRequests: #{state.path} is gone; its withdrawals are written again")
-    state = %{state | mode: :active, fault: nil}
-    write_again(state, %{state.doc | withdrawing: state.releasing})
   end
 
   # Until this write is done the held bytes may be ones an earlier load has read.
@@ -881,21 +958,40 @@ defmodule Mjolnir.Gateway.CertRequests do
     end
   end
 
+  # From here to the next start of the controller the value has this reason or, after
+  # `:unreadable`, `:lost`. Nobody goes on waiting for what cannot come.
+  defp stick(state, reason, found) do
+    if state.fault == found and sticky(last()) == reason do
+      state
+    else
+      %{claims: claims, fallback: fallback} = last()
+      stuck = put(fault(state, found), {:unresolved, reason}, claims, fallback)
+      for {from, _, _} <- stuck.waiters, do: GenServer.reply(from, {:error, :unreadable})
+      %{stuck | waiters: []}
+    end
+  end
+
   defp fault(state, reason) do
     Logger.error(
-      "Gateway.CertRequests: #{state.path} cannot be used (#{reason}); " <>
-        "nothing is written until it is repaired or moved"
+      "Gateway.CertRequests: #{state.path} cannot be used (#{reason}); #{advice(reason)}"
     )
 
     %{
       state
       | mode: :fault,
         fault: reason,
-        found: state.found or damage?(reason),
         damaged: state.damaged or damage?(reason),
         settled: [],
         acknowledged: {:unknown, "fault"}
     }
+  end
+
+  defp advice(reason) do
+    if damage?(reason),
+      do:
+        "do not move or edit it while the controller runs: stop the controller and follow the " <>
+          "by-hand procedure, \"Withdraw by hand\" in docs/runbooks/application-releases.md",
+      else: "it is read again within a minute, leave the file alone"
   end
 
   # The bytes are there, and they are no list.
@@ -1160,28 +1256,30 @@ defmodule Mjolnir.Gateway.CertRequests do
   defp publish(state) do
     state = %{state | resolved: state.resolved or (state.mode == :active and durable?(state))}
     ours = claims_of(state.doc.names, state.doc.withdrawing ++ state.releasing)
+    %{claims: claims, fallback: fallback} = last()
 
     cond do
       state.mode == :dormant ->
-        put(state, :dormant, %{})
+        put(state, :dormant, %{}, [])
 
+      # Damage is `stick/3`.
       not state.resolved and state.mode == :fault ->
-        put(state, unread(state), last().claims)
+        put(state, {:unresolved, :not_read}, claims, fallback)
 
+      # A name that the file has is not there for the allow-list alone.
       not state.resolved ->
-        put(state, {:unresolved, :not_durable}, Map.merge(last().claims, ours))
+        fallback = Enum.reject(fallback, &is_map_key(ours, &1))
+        put(state, {:unresolved, :not_durable}, Map.merge(claims, ours), fallback)
 
       # The last set still holds, and the operator's names join it.
       state.mode == :fault ->
-        put(state, :resolved, Map.merge(listed(state), last().claims))
+        added = Enum.reject(state.allow, &is_map_key(claims, &1))
+        put(state, :resolved, Map.merge(listed(state), claims), fallback ++ added)
 
       true ->
-        put(state, :resolved, ours)
+        put(state, :resolved, ours, [])
     end
   end
-
-  defp unread(%{fault: reason}),
-    do: {:unresolved, if(damage?(reason), do: :unreadable, else: :not_read)}
 
   defp listed(state), do: Map.new(state.allow, &{&1, :requested})
 
@@ -1192,11 +1290,12 @@ defmodule Mjolnir.Gateway.CertRequests do
     )
   end
 
-  defp put(state, word, claims) do
+  defp put(state, word, claims, fallback) do
     value = %{
       state: word,
       allow: state.allow,
       claims: claims,
+      fallback: fallback,
       lasting: lasting(state),
       releasing: state.releasing
     }

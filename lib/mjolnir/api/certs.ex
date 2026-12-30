@@ -94,6 +94,7 @@ defmodule Mjolnir.API.Certs do
         :not_read -> "the requests file has not been read, or cannot be"
         :unreadable -> "the requests file is no valid list"
         :not_durable -> "the requests file could not be synced to the disk"
+        :lost -> "the record of the requested names was lost while the controller ran"
       end
 
     {:error, {:refused, 503, %{error: @unresolved, reason: reason, detail: detail}}}
@@ -181,6 +182,8 @@ defmodule Mjolnir.API.Certs do
   out, so that it cannot stand at the head of the queue. While it is not known
   which hosts have one, nothing is renewed: the run logs one error and returns
   `{:error, {:unresolved, reason}}`, with a reason of `CertRequests.unresolved/0`.
+  With `:unreadable` and `:lost` every run ends so until the controller is started
+  anew.
 
   A run that comes while the controller starts lists the blocks at once. Before it
   chooses one, it waits for the first word on the requests, and decides once. If it
