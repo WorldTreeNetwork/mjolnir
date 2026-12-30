@@ -836,6 +836,14 @@ fn peer_pid_for_cli(pid: u32) -> Result<u32, String> {
     }
 }
 
+/// The limit of a `certificates` answer. A live test lowers it: a debug build
+/// on a small machine cannot write out eight MiB within `WRITE_LIMIT`.
+fn certificates_limit() -> usize {
+    crate::hooks::var("MJOLNIR_TEST_ANSWER_LIMIT")
+        .and_then(|limit| limit.parse().ok())
+        .unwrap_or(ANSWER_LIMIT)
+}
+
 /// The answer about certificates, made on a blocking thread: it looks at the
 /// file system for the host, and a whole catalog takes a while to write out.
 async fn certificates_reply(
@@ -845,7 +853,7 @@ async fn certificates_reply(
 ) -> Option<Reply> {
     let made = tokio::task::spawn_blocking(move || {
         let now = std::time::SystemTime::now();
-        certificates::answer(&view, &instance, host.as_deref(), now, ANSWER_LIMIT)
+        certificates::answer(&view, &instance, host.as_deref(), now, certificates_limit())
     });
     Some(match made.await.ok()? {
         Ok(line) => Reply::Built(line),
@@ -1343,6 +1351,11 @@ mod tests {
         load(&format!(
             "{APEX}[[route]]\napex = \"example.com\"\nsubdomain = \"a\"\nbackend = \"127.0.0.1:1\"\n"
         ))
+    }
+
+    #[test]
+    fn tg36_the_certificates_have_the_limit_of_the_socket() {
+        assert_eq!(certificates_limit(), 8 * 1024 * 1024);
     }
 
     fn line(reply: &Reply) -> Vec<u8> {

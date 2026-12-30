@@ -1452,7 +1452,7 @@ fn tg36_the_operation_keeps_the_rules_of_the_socket() {
 
     // The frame: 512 bytes with the newline, and nothing for one more.
     let padded = |length: usize| {
-        let line = "{\"v\":1,\"op\":\"certificates\"}\n";
+        let line = format!("{{\"v\":1,\"op\":\"certificates\",\"host\":\"{S1}\"}}\n");
         let line = line.replace('}', &format!("{}}}", " ".repeat(length - line.len())));
         assert_eq!(line.len(), length);
         line
@@ -1467,26 +1467,39 @@ fn tg36_the_operation_keeps_the_rules_of_the_socket() {
     env.finish();
 }
 
-/// Forty thousand names of the longest kind that fits: more than one answer
-/// may hold, and a configuration that loads.
+/// The limit is lowered to 64 KiB here, and the unit test
+/// `tg36_the_certificates_have_the_limit_of_the_socket` has the real one.
 #[test]
 fn tg36_an_answer_that_would_be_too_long_is_refused_as_the_socket_does_it() {
-    let (env, sock, _dir) = shop();
+    let (mut env, sock, _dir) = shop();
+    env.extra_env
+        .push(("MJOLNIR_TEST_ANSWER_LIMIT".into(), "65536".into()));
     env.world.allow_accounts(0);
-    let names: Vec<String> = (0..45_000)
-        .map(|i| format!("{}{i:05}.example.com", "n".repeat(58)))
-        .collect();
+    let names: Vec<String> = (0..1000).map(|i| format!("n{i:04}.example.com")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let config = site(&env, "none", "", &pinned(&names));
-    let off = config.replace("enabled = true", "enabled = false") + &env.static_tls();
-    env.write_config(&off);
-    let _gw = start(&env);
+    let config = |names: &[&str]| {
+        let config = site(&env, "none", "", &pinned(names));
+        config.replace("enabled = true", "enabled = false") + &env.static_tls()
+    };
+    env.write_config(&config(&names));
+    let gw = start(&env);
     let line = "{\"v\":1,\"op\":\"certificates\"}\n";
     assert_eq!(error_of(&sock, line), "too_large");
     // One host of them fits, and the socket goes on.
     let one = report(&sock, Some(names[0]));
     assert_eq!(one["wanted"].as_array().unwrap().len(), 1);
     ask(&sock, None);
+    // A shorter list is answered whole, with the domain itself at the end.
+    env.write_config(&config(&names[..50]));
+    reload(&gw);
+    let all = report(&sock, None);
+    let all: Vec<_> = all["wanted"].as_array().unwrap().iter().collect();
+    let all: Vec<_> = all
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(all[..50], names[..50]);
+    assert_eq!(all[50..], ["example.com"]);
     env.finish();
 }
 
