@@ -458,7 +458,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
           assert CertRequests.unresolved() == value
 
           if value,
-            do: assert(Certs.renew_due(opts) == {:ok, :none}),
+            do: assert(Certs.renew_due(opts) == {:error, {:unresolved, value}}),
             else: assert({:ok, %{fqdn: @b}} = Certs.renew_due(opts))
         end)
       end
@@ -969,12 +969,19 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       end
     end
 
+    defmodule OfThisNode do
+      def log(%{msg: {:string, line}}, %{config: %{test: test}}),
+        do: send(test, {:logged, IO.chardata_to_string(line)})
+
+      def log(_, _), do: :ok
+    end
+
     test "before the claims are known issues nothing, and reads no file" do
       opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), first_wait: 60]
 
       for {call, result} <- [
-            {fn -> Certs.renew_due(opts) end, {:ok, :none}},
-            {fn -> Certs.renew_due!(opts) end, :none},
+            {fn -> Certs.renew_due(opts) end, {:error, {:unresolved, :not_read}}},
+            {fn -> catch_error(Certs.renew_due!(opts)) end, failed(:not_read)},
             {fn -> Certs.issue(@b, opts) end, refused(:not_read)},
             {fn -> CertRequests.listed?(@b) end, false},
             {fn -> CertRequests.allow_list() end, []}
@@ -983,6 +990,38 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       end
 
       refute_received {:issued, _}
+    end
+
+    defp failed(reason),
+      do: %RuntimeError{message: "cert renewal failed: {:unresolved, #{inspect(reason)}}"}
+
+    # The timer calls by `rpc`: the caller's group leader is on a node that halts
+    # after the answer, and the handler of a release drops what belongs to one.
+    test "logs on this node what a caller on another one would lose" do
+      # NEW_PID_EXT: the node as an atom, then the id, the serial and the creation.
+      remote = :erlang.binary_to_term(<<131, 88, 119, 9, "gone@gone", 1::32, 0::32, 1::32>>)
+      assert node(remote) == :gone@gone
+
+      filters = [remote_gl: {&:logger_filters.remote_gl/2, :stop}]
+      config = %{config: %{test: self()}, filters: filters, filter_default: :log}
+      on_exit(fn -> :logger.remove_handler(:of_this_node) end)
+      :ok = :logger.add_handler(:of_this_node, OfThisNode, config)
+      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), first_wait: 0]
+
+      capture_log(fn ->
+        run =
+          Task.async(fn ->
+            Process.group_leader(self(), remote)
+            require Logger
+            Logger.error("the control")
+            Certs.renew_due(opts)
+          end)
+
+        assert Task.await(run) == {:error, {:unresolved, :not_read}}
+      end)
+
+      assert_received {:logged, "cert renew: nothing is renewed" <> _}
+      refute_received {:logged, "the control"}
     end
 
     # A clock on which time passes only when the run waits, or when a test calls
@@ -1059,7 +1098,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         capture_log(fn ->
           controller!(Sim.options(sim, "", fs: [stat: hanging()], read_wait: 100))
           renew = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), clock: stopped()]
-          assert Certs.renew_due(renew) == {:ok, :none}
+          assert Certs.renew_due(renew) == {:error, {:unresolved, :not_read}}
           # Its own bound cannot have ended it, and there is a value.
           assert CertRequests.in_force()
           assert_received {:stuck, _}
@@ -1243,7 +1282,8 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       for {opts, bound} <- [{[], 10_000}, {[first_wait: 300], 300}] do
         clock = timeline()
         opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), clock: clock] ++ opts
-        log = capture_log(fn -> assert Certs.renew_due(opts) == {:ok, :none} end)
+        unresolved = {:error, {:unresolved, :not_read}}
+        log = capture_log(fn -> assert Certs.renew_due(opts) == unresolved end)
         assert time(clock) == bound
         assert [_, _] = String.split(log, "nothing is renewed")
       end
@@ -1279,7 +1319,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
       log =
         capture_log(fn ->
-          assert Certs.renew_due(opts) == {:ok, :none}
+          assert Certs.renew_due(opts) == {:error, {:unresolved, :not_read}}
         end)
 
       assert log =~ "nothing is renewed"
@@ -3524,8 +3564,8 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       opts = [now: ~U[2027-03-01 00:00:00Z]]
 
       for {call, result} <- [
-            {&Certs.renew_due/1, {:ok, :none}},
-            {&Certs.renew_due!/1, :none}
+            {&Certs.renew_due/1, {:error, {:unresolved, :not_read}}},
+            {&catch_error(Certs.renew_due!(&1)), failed(:not_read)}
           ] do
         gate = gated()
         stat = fn path -> with :ok <- gate(gate, path), do: File.stat(path) end

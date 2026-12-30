@@ -179,7 +179,8 @@ defmodule Mjolnir.API.Certs do
   this call — the timer runs daily, so the rest drain one per day instead of
   hitting Let's Encrypt all at once. A host with a certificate request is left
   out, so that it cannot stand at the head of the queue. While it is not known
-  which hosts have one, nothing is renewed and the run logs one error.
+  which hosts have one, nothing is renewed: the run logs one error and returns
+  `{:error, {:unresolved, reason}}`, with a reason of `CertRequests.unresolved/0`.
 
   A run that comes while the controller starts lists the blocks at once. Before it
   chooses one, it waits for the first word on the requests, and decides once. If it
@@ -188,7 +189,7 @@ defmodule Mjolnir.API.Certs do
   together is `:first_wait` milliseconds at most. Listing and choosing do not count.
   It goes by `:clock`, as `CertRequests.clock/0` returns it.
 
-  Returns `{:ok, :none}` or the same map as `issue/2`.
+  Returns `{:ok, :none}` when no block is due, or the same map as `issue/2`.
   """
   @spec renew_due(keyword()) :: {:ok, :none | map()} | {:error, term()}
   def renew_due(opts \\ []) do
@@ -210,12 +211,15 @@ defmodule Mjolnir.API.Certs do
     end
   end
 
+  # The timer calls by `rpc`. An event then goes to the calling node, which can halt
+  # before it writes it. With a `gl` of this node it is logged here.
   defp none_renewed(reason) do
     Logger.error(
-      "cert renew: nothing is renewed, the certificate requests are unresolved: #{reason}"
+      "cert renew: nothing is renewed, the certificate requests are unresolved: #{reason}",
+      gl: self()
     )
 
-    {:ok, :none}
+    {:error, {:unresolved, reason}}
   end
 
   defp renew_next(nil, _left, _clock, _ops, _opts) do

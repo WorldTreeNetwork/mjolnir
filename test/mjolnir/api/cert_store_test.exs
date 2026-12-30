@@ -658,8 +658,10 @@ defmodule Mjolnir.API.CertStoreTest do
 
     # A post for each name, and a run of the renewal with two blocks that are due.
     defp nothing_issued!(reason, names \\ [@shop, @blog]) do
+      unresolved = {:unresolved, reason}
       reason = Atom.to_string(reason)
       before = calls()
+      claims = Enum.map(names, &CertRequests.claim/1)
 
       for name <- names do
         assert {503, %{"error" => "certificate_requests_unresolved", "reason" => ^reason} = body} =
@@ -668,14 +670,24 @@ defmodule Mjolnir.API.CertStoreTest do
         assert Enum.sort(Map.keys(body)) == ["detail", "error", "reason"]
       end
 
-      for {call, result} <- [{&Certs.renew_due/1, {:ok, :none}}, {&Certs.renew_due!/1, :none}] do
-        # Where there is no value, none is on its way.
-        log = capture_log(fn -> assert call.(now: @march, first_wait: 0) == result end)
+      # Where there is no value, none is on its way.
+      opts = [now: @march, first_wait: 0]
+
+      for run <- [
+            fn -> assert Certs.renew_due(opts) == {:error, unresolved} end,
+            # The unit of the timer fails by this, and shows the reason.
+            fn ->
+              error = assert_raise RuntimeError, fn -> Certs.renew_due!(opts) end
+              assert error.message == "cert renewal failed: #{inspect(unresolved)}"
+            end
+          ] do
+        log = capture_log(run)
         assert [_, _] = String.split(log, "[error]")
         assert log =~ "cert renew: nothing is renewed, the certificate requests are unresolved"
       end
 
       assert calls() == before
+      assert Enum.map(names, &CertRequests.claim/1) == claims
     end
 
     defp issued_again!(renewed) do
