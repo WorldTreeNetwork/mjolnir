@@ -568,7 +568,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         if first_ends_first? do
           let_go!(old)
           # It is as if it had not answered.
-          assert :persistent_term.get({CertRequests, :published}, nil) == nil
+          assert CertRequests.in_force() == nil
         end
 
         send(reader, {:returns, {:error, second}})
@@ -576,7 +576,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         assert CertRequests.unresolved() == unresolved
         unless first_ends_first?, do: let_go!(old)
         assert CertRequests.unresolved() == unresolved
-        assert :persistent_term.get({CertRequests, :published}, nil)
+        assert CertRequests.in_force()
       end
     end
 
@@ -602,7 +602,9 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
       # And none begins beside it, not even where there is no value.
       CertRequests.forget()
-      assert {nil, ^options} = CertRequests.look_first(options)
+      {look, _} = CertRequests.look_first(options)
+      ref = Process.monitor(look)
+      assert_receive {:DOWN, ^ref, _, _, _}
       assert {:error, {:already_started, ^pid}} = CertRequests.start_link(options)
       refute_received {:stuck, _}
       GenServer.stop(pid)
@@ -616,38 +618,193 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       # The process is there without a look before it.
       {:ok, state, _} = CertRequests.init(marked)
       let_go!(look)
-      assert :persistent_term.get({CertRequests, :published}, nil) == nil
+      assert CertRequests.in_force() == nil
       assert state.mode == :active
     end
 
-    # The check of the number and the publication are one step.
-    test "publishes nothing while another has the word", %{sim: sim} do
-      options = Sim.options(sim, "", fs: [stat: hanging()])
-      {look, _} = CertRequests.look_first(options)
+    # All of them wait for one reader, and then they publish at once.
+    @tag :capture_log
+    test "gives each look a number of its own, and shows the value of one", %{sim: sim} do
+      for first? <- [true, true, true, false, false] do
+        # As in a new VM: all of them also want to make the cell, and one is at it.
+        CertRequests.forget()
+        maker = spawn_link(fn -> receive do: (:go -> :ok) end)
+
+        if first? do
+          Process.register(maker, CertRequests.Cell)
+          :persistent_term.erase({CertRequests, :cell})
+        end
+
+        reader = spawn_link(fn -> receive do: (:go -> :ok) end)
+        Process.register(reader, CertRequests.Reader)
+        options = Sim.options(sim, "", fs: [stat: fn _ -> {:error, :enoent} end])
+        go = self()
+
+        starts =
+          for _ <- 1..200 do
+            Task.async(fn ->
+              send(go, {:ready, self()})
+              receive do: (:go -> CertRequests.look_first(options))
+            end)
+          end
+
+        for task <- starts, do: assert_receive({:ready, pid} when pid == task.pid)
+        for task <- starts, do: send(task.pid, :go)
+        looks = Task.await_many(starts, 60_000)
+
+        if first? do
+          Process.sleep(50)
+          assert :persistent_term.get({CertRequests, :cell}, nil) == nil
+        end
+
+        send(maker, :go)
+        numbers = fn -> for {_, opts} <- looks, do: :atomics.get(opts[:looked], 1) end
+        wait_until(fn -> 0 not in numbers.() end)
+        assert numbers.() == Enum.uniq(numbers.())
+        refs = for {look, _} <- looks, do: Process.monitor(look)
+        send(reader, :go)
+        for ref <- refs, do: assert_receive({:DOWN, ^ref, _, _, _})
+        assert {_, number} = CertRequests.in_force()
+        assert number == Enum.max(numbers.())
+        # The others have left nothing.
+        left = for {{{CertRequests, :published}, n}, _} <- :persistent_term.get(), do: n
+        assert Enum.filter(left, &(&1 in numbers.())) == [number]
+      end
+    end
+
+    # What the start could ask or wait for: whoever has names, files or logs.
+    defp all_held(fun) do
+      held =
+        [:global_name_server, :file_server_2, :logger, Mjolnir.VMRegistry.PIDPartition0] ++
+          [Mjolnir.Deploy.Registry, Mjolnir.StateStore]
+
+      held = for name <- held, pid = Process.whereis(name), do: pid
+      assert length(held) == 6
+      for pid <- held, do: :erlang.suspend_process(pid)
+
+      try do
+        fun.()
+      after
+        for pid <- held, do: :erlang.resume_process(pid)
+      end
+    end
+
+    test "starts what comes after it while all it could wait for is held", %{sim: sim} do
+      options = Sim.options(sim, "", fs: [stat: hanging()], read_wait: 60_000)
+      # The reader of an earlier look, and with it the look of this one.
+      reader = spawn_link(fn -> receive do: (:go -> :ok) end)
+      Process.register(reader, CertRequests.Reader)
+      children = [{CertSupervisor, [name: nil] ++ options}, {Agent, fn -> :up end}]
+      children = Enum.map(children, &Supervisor.child_spec(&1, []))
+      test = self()
+
+      above =
+        spawn_link(fn ->
+          receive do: (:go -> :ok)
+          {:ok, top} = Supervisor.start_link(children, top())
+          send(test, {:started, top})
+          receive do: (:stop -> Supervisor.stop(top))
+          send(test, :stopped)
+        end)
+
+      top =
+        all_held(fn ->
+          send(above, :go)
+          assert_receive {:started, top}, 5_000
+          assert {Agent, _} = List.keyfind(ids(top), Agent, 0)
+          assert CertRequests.in_force() == nil
+          top
+        end)
+
+      send(reader, :go)
       assert_receive {:stuck, reader}
-      ref = Process.monitor(look)
+      send(reader, {:returns, {:error, :enoent}})
+      up!()
+      assert CertRequests.status().value == :dormant
+      assert {CertSupervisor, _} = List.keyfind(ids(top), CertSupervisor, 0)
+      send(above, :stop)
+      assert_receive :stopped
+    end
 
-      :global.trans(
-        {CertRequests, self()},
-        fn ->
-          send(reader, {:returns, {:error, :enoent}})
-          wait_until(fn -> within?(look, :global) end)
-          refute_received {:DOWN, ^ref, _, _, _}
-          assert :persistent_term.get({CertRequests, :published}, nil) == nil
-        end,
-        [node()]
-      )
+    # So it waits for no process, whichever it is, but for its own supervisor to be
+    # there, which is as with every supervisor.
+    test "asks nobody on its way, and hears from its supervisor alone", %{sim: sim} do
+      options = [name: nil] ++ Sim.options(sim, "", fs: [stat: hanging()])
+      test = self()
+      tracer = spawn_link(fn -> collect_sent({%{}, []}, nil) end)
 
-      assert_receive {:DOWN, ^ref, _, _, :normal}
-      assert CertRequests.unresolved() == nil
+      above =
+        spawn_link(fn ->
+          receive do: (:go -> :ok)
+          flags = [:send, :receive, :set_on_spawn]
+          :erlang.trace(self(), true, [{:tracer, tracer} | flags])
+          {:ok, own} = CertSupervisor.start_link(options)
+          :erlang.trace(self(), false, flags)
+          send(test, {:started, own})
+          Process.sleep(:infinity)
+        end)
+
+      send(tracer, {:of, above})
+      send(above, :go)
+      assert_receive {:started, own}
+      assert_receive {:stuck, _}
+      ref = :erlang.trace_delivered(:all)
+      assert_receive {:trace_delivered, :all, ^ref}
+      send(tracer, {:sent, self()})
+      assert_receive {:sent, {sent, heard}}
+      assert [{:ack, ^own, _}] = heard
+      assert Map.get(sent, above, []) == []
+      # The supervisor tells the one who started it that it is there.
+      assert Map.fetch!(sent, own) == [above]
+      Process.unlink(above)
+      Process.exit(above, :kill)
+    end
+
+    defp collect_sent({sent, heard} = all, of) do
+      receive do
+        {:trace, from, :send, _, to} ->
+          collect_sent({Map.update(sent, from, [to], &[to | &1]), heard}, of)
+
+        {:trace, ^of, :receive, message} ->
+          collect_sent({sent, [message | heard]}, of)
+
+        {:trace, _, _, _} ->
+          collect_sent(all, of)
+
+        {:of, of} ->
+          collect_sent(all, of)
+
+        {:sent, to} ->
+          send(to, {:sent, all})
+      end
+    end
+
+    # A look that has not begun when a later one is over finds the value there.
+    test "a look that comes to run last does not look", %{sim: sim} do
+      options = Sim.options(sim, "", fs: [stat: fn _ -> {:error, :enoent} end])
+      {first, _} = CertRequests.look_first(options)
+      wait_until(fn -> CertRequests.in_force() end)
+      ref = Process.monitor(first)
+      assert_receive {:DOWN, ^ref, _, _, _}
+      before = CertRequests.in_force()
+      {late, _} = CertRequests.look_first(Sim.options(sim, "", fs: [stat: hanging()]))
+      ref = Process.monitor(late)
+      assert_receive {:DOWN, ^ref, _, _, _}
+      refute_received {:stuck, _}
+      assert CertRequests.in_force() == before
     end
 
     test "goes on when the task that waits for the look is lost", %{sim: sim} do
       top = controller!(Sim.options(sim, "", fs: [stat: hanging()]))
       assert_receive {:stuck, reader}
       {CertSupervisor, own} = List.keyfind(ids(top), CertSupervisor, 0)
-      Process.exit(first = starter(own), :kill)
-      wait_until(fn -> starter(own) not in [first, :restarting] end)
+
+      # Also when it is told to end, and nobody else is.
+      for reason <- [:kill, :shutdown, {:shutdown, :gone}] do
+        Process.exit(last = starter(own), reason)
+        wait_until(fn -> starter(own) not in [last, :restarting] end)
+      end
+
       send(reader, {:returns, {:error, :enoent}})
       up!()
       assert CertRequests.status().value == :dormant
@@ -699,7 +856,8 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert CertRequests.status().value == :dormant
 
       # The next task finds the process there.
-      wait_until(fn -> starter(own) == :undefined end)
+      wait_until(fn -> starter(own) not in [task, :restarting] end)
+      wait_until(fn -> within?(starter(own), Process, :sleep) end)
       assert List.keyfind(ids(top), CertSupervisor, 0) == {CertSupervisor, own}
       refute_received {:stuck, _}
 
@@ -731,11 +889,11 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       log =
         capture_log(fn ->
           assert nameless!(sim, read_wait: :none) == :ignore
-          wait_until(fn -> :persistent_term.get({CertRequests, :published}, nil) end)
+          wait_until(fn -> CertRequests.in_force() end)
         end)
 
       assert log =~ "the look before the start failed"
-      value = :persistent_term.get({CertRequests, :published})
+      value = :persistent_term.get(CertRequests.in_force())
       assert value.state == {:unresolved, :not_read}
     end
 
@@ -744,7 +902,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       top = controller!(Sim.options(sim, "", fs: [stat: hanging()], read_wait: 60_000))
       assert_receive {:stuck, reader}
       assert {Agent, _} = List.keyfind(ids(top), Agent, 0)
-      refute :persistent_term.get({CertRequests, :published}, nil)
+      refute CertRequests.in_force()
       opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
       assert Certs.issue(@b, opts) == refused(:not_read)
       refute_received {:issued, _}
@@ -856,7 +1014,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       ref = reader |> look_of() |> Process.monitor()
       send(reader, {:returns, result})
       assert_receive {:DOWN, ^ref, _, _, :normal}
-      assert :persistent_term.get({CertRequests, :published}, nil)
+      assert CertRequests.in_force()
     end
 
     # A look that is out, without a supervisor.
@@ -867,9 +1025,9 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     end
 
     # Whether `pid` is in a function of `module`, or in that `function`.
-    defp within?(pid, module, function \\ nil) do
+    defp within?(pid, module, function) do
       {:current_stacktrace, stack} = Process.info(pid, :current_stacktrace)
-      Enum.any?(stack, fn {m, f, _, _} -> m == module and function in [nil, f] end)
+      Enum.any?(stack, fn {m, f, _, _} -> m == module and function == f end)
     end
 
     # The unit of the controller is started before the application is ready, so
@@ -903,7 +1061,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
           renew = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), clock: stopped()]
           assert Certs.renew_due(renew) == {:ok, :none}
           # Its own bound cannot have ended it, and there is a value.
-          assert :persistent_term.get({CertRequests, :published}, nil)
+          assert CertRequests.in_force()
           assert_received {:stuck, _}
         end)
 
@@ -1138,11 +1296,11 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     # The claims change while the blocks are listed, and again while the host that
     # was chosen is looked up.
     test "chooses once, by the claims after the listing", %{sim: sim} do
-      key = {CertRequests, :published}
       File.write!(sim.path, file([@b]))
       capture_log(fn -> Sim.start_requests!(sim, "") end)
       CertRequests.status()
-      before = :persistent_term.get(key)
+      key = CertRequests.in_force()
+      before = Sim.value()
       assert before.claims == %{@b => :requested}
       stop_supervised!(CertRequests)
       ops = renewal()
@@ -1191,7 +1349,14 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
     test "is later by what the look takes longer than the listing", %{sim: sim} do
       test = self()
       # The look, the listing, and when the registry is asked.
-      times = [{10, 500, 500}, {490, 500, 500}, {500, 500, 500}, {510, 500, 510}, {900, 500, 900}]
+      times = [
+        {1, 500, 500},
+        {499, 500, 500},
+        {500, 500, 500},
+        {501, 500, 501},
+        {907, 500, 907},
+        {2, 1, 2}
+      ]
 
       without_registry(fn ->
         start_supervised!(%{
@@ -1225,6 +1390,60 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
 
         stop_supervised!(:asked)
       end)
+    end
+
+    # The log of a block that is left out comes while the run chooses.
+    defmodule SlowChoice do
+      def log(%{msg: {:string, line}}, %{config: %{sleep: sleep}}) do
+        if IO.chardata_to_string(line) =~ "has a certificate request", do: sleep.(5_000)
+      end
+
+      def log(_, _), do: :ok
+    end
+
+    test "does not count the choice of the block as waiting", %{sim: sim} do
+      File.write!(sim.path, file([@b]))
+      capture_log(fn -> Sim.start_requests!(sim, "") && CertRequests.status() end)
+      key = CertRequests.in_force()
+      value = :persistent_term.get(key)
+      assert value.claims == %{@b => :requested}
+      stop_supervised!(CertRequests)
+      CertRequests.forget()
+
+      without_registry(fn ->
+        reader = look!(sim)
+
+        published = fn ->
+          answered(reader)
+          :persistent_term.put(CertRequests.in_force(), value)
+        end
+
+        # 400 of the 1,000 are for the look, and 600 for the registry.
+        clock = {_, sleep} = timeline([{400, published}, {5_900, &registry!/0}])
+        on_exit(fn -> :logger.remove_handler(:slow_choice) end)
+        :ok = :logger.add_handler(:slow_choice, SlowChoice, %{config: %{sleep: sleep}})
+        opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal(), first_wait: 1_000, clock: clock]
+        capture_log(fn -> assert {:ok, %{fqdn: @c}} = Certs.renew_due(opts) end)
+        assert time(clock) == 5_900
+      end)
+    end
+
+    test "reads the claims once", %{sim: sim} do
+      Sim.start_requests!(sim, "")
+      CertRequests.status()
+      tracer = spawn_link(fn -> collect([]) end)
+      {:module, _} = Code.ensure_loaded(CertRequests)
+      :erlang.trace_pattern({CertRequests, :claims, :_}, true, [])
+      :erlang.trace(self(), true, [:call, {:tracer, tracer}])
+      opts = [now: ~U[2027-03-01 00:00:00Z], ops: renewal()]
+      assert {:ok, %{fqdn: @b}} = Certs.renew_due(opts)
+      :erlang.trace(self(), false, [:call])
+      :erlang.trace_pattern({CertRequests, :claims, :_}, false, [])
+      test = self()
+      ref = :erlang.trace_delivered(test)
+      assert_receive {:trace_delivered, ^test, ^ref}
+      send(tracer, {:calls, test})
+      assert_receive {:calls, [{CertRequests, :claims, [_, _]}]}
     end
 
     test "a listing that fails ends it at once" do
@@ -3259,9 +3478,8 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       Sim.start_requests!(sim, [])
       CertRequests.status()
       stop_supervised!(CertRequests)
-      key = {CertRequests, :published}
-      :persistent_term.put(key, %{:persistent_term.get(key) | releasing: [@c]})
-      before = Map.take(:persistent_term.get(key), [:claims, :lasting, :releasing])
+      Sim.rewrite!(&%{&1 | releasing: [@c]})
+      before = Map.take(Sim.value(), [:claims, :lasting, :releasing])
       assert before.claims == %{@a => :withdrawing, @b => :requested}
 
       capture_log(fn ->
@@ -3269,7 +3487,7 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
         assert {:error, _} = start_supervised({CertRequests, options})
       end)
 
-      value = :persistent_term.get(key)
+      value = Sim.value()
       assert value.state == {:unresolved, :not_read}
       assert Map.take(value, [:claims, :lasting, :releasing]) == before
     end

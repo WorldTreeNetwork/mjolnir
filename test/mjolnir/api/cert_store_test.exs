@@ -691,22 +691,20 @@ defmodule Mjolnir.API.CertStoreTest do
 
           # The file omits `@shop`, and the process before may have known of it.
           File.write!(sim.path, ~s({"version":1,"names":[{"name":"kept.example.com"}]}))
-          key = {CertRequests, :published}
 
           if warm? do
             Sim.start_requests!(sim, "")
             assert CertRequests.status().value == :resolved
             stop_supervised!(CertRequests)
             claims = %{@shop => :withdrawing, "gone.example.com" => :requested}
-            earlier = %{:persistent_term.get(key) | claims: claims, releasing: [@shop]}
-            :persistent_term.put(key, earlier)
+            Sim.rewrite!(&%{&1 | claims: claims, releasing: [@shop]})
           else
             CertRequests.forget()
           end
 
           kept! = fn ->
             if warm? do
-              value = :persistent_term.get(key)
+              value = Sim.value()
               assert value.claims[@shop] == :withdrawing
               assert value.claims["gone.example.com"] == :requested
               assert value.releasing == [@shop]

@@ -45,7 +45,7 @@ defmodule Mjolnir.Gateway.CertStartTest do
   defp own(_, value, _, _), do: value
 
   defp call(peer, m, f, a), do: :peer.call(peer, m, f, a, 60_000)
-  defp value(peer), do: call(peer, :persistent_term, :get, [{CertRequests, :published}, nil])
+  defp value(peer), do: call(peer, Mjolnir.Test.CertSim, :value, [])
 
   # A reader that is there already is waited for, so this one holds the look. The
   # look is suspended when it begins, so that its bound says nothing about how
@@ -87,6 +87,25 @@ defmodule Mjolnir.Gateway.CertStartTest do
 
   defp let_go(peer, holder), do: call(peer, :erlang, :send, [holder, :go])
 
+  # The application asks the name server before its first child, and so do some of
+  # the later ones. This holds it from the last step before the first child.
+  defp hold_names(peer) do
+    code = """
+    defmodule Mjolnir.CallPage do
+      def require_page!, do: :sys.suspend(:global_name_server)
+    end
+    """
+
+    {:ok, _} = call(peer, :application, :ensure_all_started, [:elixir])
+    call(peer, Code, :eval_string, [code])
+  end
+
+  defp names_back(peer) do
+    call(peer, :code, :purge, [Mjolnir.CallPage])
+    {:module, _} = call(peer, :code, :load_file, [Mjolnir.CallPage])
+    :ok = call(peer, :sys, :resume, [:global_name_server])
+  end
+
   defp dormant!(peer), do: wait_until(fn -> match?(%{state: :dormant}, value(peer)) end)
 
   defp wait_until(fun, left \\ 1_200)
@@ -108,8 +127,14 @@ defmodule Mjolnir.Gateway.CertStartTest do
   test "the registry and the API are up while the look is held [TC45]", context do
     %{peer: peer, port: port} = context
     {reader, holder} = hold(peer)
+    # The children up to the one that needs the name server come up without it.
+    hold_names(peer)
+    start = Task.async(fn -> call(peer, :application, :ensure_all_started, [:mjolnir]) end)
+    wait_until(fn -> call(peer, :erlang, :whereis, [Mjolnir.SecretStore]) != :undefined end)
+    assert value(peer) == nil
+    names_back(peer)
     # It returns, and the look is still out.
-    assert {:ok, _} = call(peer, :application, :ensure_all_started, [:mjolnir])
+    assert {:ok, _} = Task.await(start, 60_000)
     held(peer, holder)
     assert value(peer) == nil
     assert call(peer, :erlang, :whereis, [CertRequests.Reader]) == reader

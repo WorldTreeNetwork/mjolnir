@@ -185,7 +185,7 @@ defmodule Mjolnir.API.Certs do
   chooses one, it waits for the first word on the requests, and decides once. If it
   has a host to renew and the deploy registry has no name yet, it waits for that
   too, and calls it once. The two can come in either order. All its waiting
-  together is `:first_wait` milliseconds at most, and the listing does not count.
+  together is `:first_wait` milliseconds at most. Listing and choosing do not count.
   It goes by `:clock`, as `CertRequests.clock/0` returns it.
 
   Returns `{:ok, :none}` or the same map as `issue/2`.
@@ -199,13 +199,14 @@ defmodule Mjolnir.API.Certs do
     with {:ok, certs} <- ops.list_certs.() do
       wait = Keyword.get(opts, :first_wait, CertRequests.first_wait())
       {time, _} = clock = Keyword.get_lazy(opts, :clock, &CertRequests.clock/0)
-      until = time.() + wait
+      began = time.()
       claims = CertRequests.claims(wait, clock)
+      left = wait - (time.() - began)
 
       with {:unresolved, reason} <- claims,
            do: none_renewed(reason),
            else: (claims ->
-                    renew_next(next_due(certs, claims, now, within), until, clock, ops, opts))
+                    renew_next(next_due(certs, claims, now, within), left, clock, ops, opts))
     end
   end
 
@@ -217,13 +218,13 @@ defmodule Mjolnir.API.Certs do
     {:ok, :none}
   end
 
-  defp renew_next(nil, _until, _clock, _ops, _opts) do
+  defp renew_next(nil, _left, _clock, _ops, _opts) do
     Logger.info("cert renew: none due")
     {:ok, :none}
   end
 
-  defp renew_next(host, until, clock, ops, opts) do
-    case renew_allowed?(host, until, clock, ops) do
+  defp renew_next(host, left, clock, ops, opts) do
+    case renew_allowed?(host, left, clock, ops) do
       :ok ->
         Logger.info("cert renew: issuing #{host}")
 
@@ -350,10 +351,10 @@ defmodule Mjolnir.API.Certs do
   # An app host does not consult the alias index. Any other host must be
   # readable (hit or missing file) before Let's Encrypt runs. Renewal does
   # not re-classify Local/Iroh.
-  defp renew_allowed?(host, until, clock, ops) do
+  defp renew_allowed?(host, left, {time, _} = clock, ops) do
     app_for =
       Map.get_lazy(ops, :app_for_domain, fn ->
-        await_registry(until, clock)
+        await_registry(time.() + left, clock)
         &app_for_domain/1
       end)
 
@@ -375,7 +376,7 @@ defmodule Mjolnir.API.Certs do
     left = until - now.()
 
     if left > 0 and Process.whereis(Mjolnir.Deploy.Registry) == nil do
-      sleep.(min(left, 10))
+      sleep.(1)
       await_registry(until, clock)
     end
   end

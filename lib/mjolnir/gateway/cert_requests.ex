@@ -34,9 +34,18 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   One start can overlap another, as when the supervisor is lost during its look and
   started again. So each look takes a number when it begins, and so does the process
-  when it comes up. Under one lock, a value is published only with the number that
-  was taken last, and no look begins while the process is there. An answer that
-  comes late is dropped, and the value is always that of the process there is.
+  when it comes up. A value is published only with the number that was taken last,
+  and no look begins while the process is there. An answer that comes late is
+  dropped, and the value is always that of the process there is.
+
+  That rests on one cell of this VM, an `:atomics` reference in a persistent term,
+  that holds the last number and the number whose value is in force. Both change
+  together in a compare and exchange, which waits for nobody and fails when the
+  cell was changed in between. It rests on no lock, on no other process and on no
+  name server, and it holds in this VM alone, which is where the value is. That the
+  process is there is told by its registered name. Who reads the value waits for
+  nothing. The first look of a VM makes the cell, in a process that has nothing else
+  to do and that it waits for, so that there is never a second cell.
 
   What is published outlives the process, but not the controller. A process that
   takes the place of a lost one goes on with the withdrawals whose last write is
@@ -48,13 +57,16 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   use GenServer
 
+  import Bitwise, only: [<<<: 2, >>>: 2, &&&: 2, |||: 2]
+
   require Logger
 
   alias Mjolnir.Gateway.{Certs, Config, Serving}
 
   @file_name "cert-requests.json"
   @published {__MODULE__, :published}
-  @newest {__MODULE__, :newest}
+  @cell {__MODULE__, :cell}
+  @cell_maker __MODULE__.Cell
   @bytes_max 1024 * 1024
   # What the gateway's JSON reader takes: objects and lists in each other, and
   # numbers that fit a float.
@@ -172,12 +184,12 @@ defmodule Mjolnir.Gateway.CertRequests do
     left = until - now.()
 
     if left > 0 and not published?() do
-      sleep.(min(left, 10))
+      sleep.(1)
       await_first(until, clock)
     end
   end
 
-  defp published?, do: :persistent_term.get(@published, nil) != nil
+  defp published?, do: published() != nil
 
   # What was published last, by this process or by the one before it. No value is
   # never permission.
@@ -191,14 +203,19 @@ defmodule Mjolnir.Gateway.CertRequests do
 
   # The list is that of the setting then, which each start publishes.
   defp last do
-    with nil <- :persistent_term.get(@published, nil) do
+    with nil <- published() do
       {allow, _} = parse_allow_list(env(:cert_store_names, nil))
       %{@none | allow: allow}
     end
   end
 
   @doc false
-  def forget, do: :persistent_term.erase(@published)
+  # The process may write under its key again, so the value there is left.
+  def forget, do: change(fn {newest, _} -> {newest, 0} end)
+
+  @doc false
+  # The key of the value in force, or nil.
+  def in_force, do: with({_, shown} when shown > 0 <- word(), do: key(shown), else: (_ -> nil))
 
   @doc "As `Mjolnir.API.Certs` normalizes a name."
   @spec normalize(String.t()) :: String.t()
@@ -207,77 +224,164 @@ defmodule Mjolnir.Gateway.CertRequests do
   # ── Calls ──────────────────────────────────────────────────────────────────
 
   def start_link(opts \\ []) do
-    with false <- looked?(opts[:looked]), number when number != nil <- begin_look() do
-      look_ahead(number, opts)
-    end
+    with false <- looked?(opts[:looked]),
+         number when number != nil <- begin_look(),
+         do: look_ahead(number, opts)
 
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
   @doc """
-  Begin the look for the first value of this VM, in a process of its own that ends
-  with it. Returns that process, and the options for the start of this one after
-  it, which then makes no look of its own. Where there is a value it begins none.
+  Look for the first value of this VM, in a process of its own that ends with it.
+  Returns that process, and the options for the start of this one after it, which
+  then makes no look of its own. Where there is a value, it does not look.
+
+  The caller waits for nothing: it starts a process and returns. All else is done
+  in that process.
   """
-  @spec look_first(keyword()) :: {pid() | nil, keyword()}
+  @spec look_first(keyword()) :: {pid(), keyword()}
   def look_first(opts) do
-    with false <- published?(), number when number != nil <- begin_look() do
-      {spawn(fn -> look_ahead(number, opts) end), Keyword.put(opts, :looked, number)}
-    else
-      _ -> {nil, opts}
+    looked = :atomics.new(1, signed: false)
+
+    look =
+      spawn(fn ->
+        with false <- published?(), number when number != nil <- begin_look() do
+          :atomics.put(looked, 1, number)
+          look_ahead(number, opts)
+        end
+      end)
+
+    {look, Keyword.put(opts, :looked, looked)}
+  end
+
+  # Whether the look of that mark has published, and nothing has begun since. The
+  # options are the same at each restart, and the process has a number itself.
+  defp looked?(nil), do: false
+
+  defp looked?(looked) do
+    number = :atomics.get(looked, 1)
+    number > 0 and word() == {number, number}
+  end
+
+  # The process has the word while it is there. It has its name before it takes its
+  # number: if that comes after the check here, this number is not given, or is not
+  # the newest any more.
+  defp begin_look do
+    with {number, _} <-
+           change(fn {newest, shown} ->
+             if Process.whereis(__MODULE__) == nil, do: {newest + 1, shown}
+           end),
+         do: number
+  end
+
+  # The word is `{newest, shown}`: the number that was taken last, and the one whose
+  # value is in force, 0 for none. Each number has its value under a key of its own,
+  # which only its owner writes. Both numbers are in one cell, so to take a number
+  # or to show a value is one step that fails when another came in between.
+  # Without a cell no number was taken yet. So who reads the value never waits.
+  defp word do
+    case :persistent_term.get(@cell, nil) do
+      nil -> {0, 0}
+      cell -> unpack(:atomics.get(cell, 1))
     end
   end
 
-  # Whether the look with this number has published and nothing has begun since.
-  # The options are the same at each restart, and the process has a number itself.
-  defp looked?(number),
-    do: exclusively(fn -> number != nil and newest() == number and published?() end)
+  defp unpack(word), do: {word >>> 32, word &&& 0xFFFFFFFF}
 
-  # The process has the word while it is there.
-  defp begin_look,
-    do: exclusively(fn -> if Process.whereis(__MODULE__) == nil, do: take_number() end)
+  # `fun` makes the new word of the one there is, or nil to leave it. It is asked
+  # again when the word has changed meanwhile.
+  defp change(fun) do
+    cell = cell()
+    before = :atomics.get(cell, 1)
 
-  defp newest, do: :persistent_term.get(@newest, nil)
-
-  defp take_number do
-    number = System.unique_integer([:monotonic])
-    :persistent_term.put(@newest, number)
-    number
+    with {newest, shown} = word <- fun.(unpack(before)) do
+      case :atomics.compare_exchange(cell, 1, before, newest <<< 32 ||| shown) do
+        :ok -> word
+        _ -> change(fun)
+      end
+    end
   end
 
-  # Nothing in here waits for the file system or for another process.
-  defp exclusively(fun), do: :global.trans({__MODULE__, self()}, fun, [node()])
+  defp cell do
+    with nil <- :persistent_term.get(@cell, nil) do
+      make_cell()
+      cell()
+    end
+  end
 
-  # `fun` makes the value from the one before it.
+  # Once in a VM. Only one process can have the name, and it looks again under it.
+  defp make_cell do
+    {_, ref} =
+      spawn_monitor(fn ->
+        try do
+          Process.register(self(), @cell_maker)
+        rescue
+          # Another one is at it, and the caller asks again.
+          ArgumentError -> :ok
+        else
+          _ ->
+            if :persistent_term.get(@cell, nil) == nil,
+              do: :persistent_term.put(@cell, :atomics.new(1, signed: false))
+        end
+      end)
+
+    receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+  end
+
+  defp key(number), do: {@published, number}
+
+  defp published do
+    case word() do
+      {_, 0} ->
+        nil
+
+      {_, shown} ->
+        # It is erased after another one is shown.
+        with nil <- :persistent_term.get(key(shown), nil), do: published()
+    end
+  end
+
+  # `fun` makes the value from the one in force. A look calls this once. The process
+  # calls it again with its number, which stays the newest while it is there.
   defp publish_as(number, fun) do
-    exclusively(fn ->
-      if newest() == number,
-        do: :persistent_term.put(@published, fun.(:persistent_term.get(@published, @none)))
-    end)
+    {_, before} = word()
+    :persistent_term.put(key(number), fun.(published() || @none))
+
+    shown =
+      change(fn
+        {^number, _} -> {number, number}
+        _ -> nil
+      end)
+
+    # What is in force stays, and nothing else.
+    cond do
+      before == number -> :ok
+      shown == nil -> :persistent_term.erase(key(number))
+      before != 0 -> :persistent_term.erase(key(before))
+      true -> :ok
+    end
   end
 
-  # Before every start of the process.
+  # Before every start of the process. Only an answer that there is no file confirms
+  # that. The claims of a process before this one stay, and a file that they came
+  # from cannot be told to be gone for good.
   defp look_ahead(number, opts) do
-    look_at_path(number, opts)
-  catch
-    kind, _ ->
-      Logger.error("Gateway.CertRequests: the look before the start failed: #{kind}")
-      publish_as(number, &%{&1 | state: {:unresolved, :not_read}})
-  end
-
-  # Only an answer that there is no file confirms that. The claims of a process
-  # before this one stay, and a file that they came from cannot be told to be gone
-  # for good.
-  defp look_at_path(number, opts) do
-    %{allow: allow, path: path, fs: fs} = settings = settings(opts)
-
-    absent? =
-      bounded(settings.read_wait, fn -> fs.stat.(path) end) == {:done, {:error, :enoent}}
+    found = look_at_path(opts)
 
     publish_as(number, fn before ->
+      {allow, absent?} = found || {before.allow, false}
       dormant? = absent? and allow == [] and before.claims == %{}
       %{before | state: if(dormant?, do: :dormant, else: {:unresolved, :not_read}), allow: allow}
     end)
+  end
+
+  defp look_at_path(opts) do
+    %{allow: allow, path: path, fs: fs} = settings = settings(opts)
+    {allow, bounded(settings.read_wait, fn -> fs.stat.(path) end) == {:done, {:error, :enoent}}}
+  catch
+    kind, _ ->
+      Logger.error("Gateway.CertRequests: the look before the start failed: #{kind}")
+      nil
   end
 
   defp settings(opts) do
@@ -414,7 +518,8 @@ defmodule Mjolnir.Gateway.CertRequests do
     end
 
     # From here on no look publishes, and the value is the one this begins with.
-    {number, before} = exclusively(fn -> {take_number(), last()} end)
+    {number, _} = change(fn {newest, shown} -> {newest + 1, shown} end)
+    before = last()
 
     state = %{
       number: number,

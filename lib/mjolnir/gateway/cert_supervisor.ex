@@ -16,13 +16,17 @@ defmodule Mjolnir.Gateway.CertSupervisor do
 
   ## The start
 
-  The look at the file that this takes can last seconds, and the controller does
-  not wait for it. `start_link/1` hands the first look to a process of its own and
-  returns, and a task under this supervisor starts the requests process when that
-  look is over. The look is linked to nothing and ends by itself at its bound. So
-  it publishes also when this supervisor does not start or is lost, and nobody has
-  to look twice. When the requests process does not start, this supervisor ends. A
-  task that is lost before that is started again.
+  The controller waits for none of this. `start_link/1` starts a process for the
+  first look and this supervisor with one task under it, and returns. It takes no
+  lock, reads no file, logs nothing and asks no other process. The look can last
+  seconds. When it is over, the task starts the requests process. The look is linked
+  to nothing and ends by itself at its bound. So it publishes also when this
+  supervisor does not start or is lost, and nobody has to look twice.
+
+  When the requests process does not start, this supervisor ends. The task then
+  stays, idle, so that however it is lost it is started again and finds what is to
+  be done. If that happens too often the supervisor ends too, and the start by hand
+  works.
 
   A restart of the process, by this supervisor, looks in this supervisor.
   """
@@ -39,7 +43,8 @@ defmodule Mjolnir.Gateway.CertSupervisor do
     first = CertRequests.look_first(opts)
 
     with {:error, reason} <- Supervisor.start_link(__MODULE__, first, name: name) do
-      not_started(reason)
+      # A log can wait for its handler.
+      spawn(fn -> not_started(reason) end)
       :ignore
     end
   end
@@ -50,7 +55,7 @@ defmodule Mjolnir.Gateway.CertSupervisor do
 
     starter = {Task, fn -> start_requests(own, look, opts) end}
 
-    Supervisor.init([Supervisor.child_spec(starter, restart: :transient)],
+    Supervisor.init([Supervisor.child_spec(starter, restart: :permanent)],
       strategy: :one_for_one,
       max_restarts: 3,
       max_seconds: 5
@@ -58,10 +63,8 @@ defmodule Mjolnir.Gateway.CertSupervisor do
   end
 
   defp start_requests(own, look, opts) do
-    if look do
-      ref = Process.monitor(look)
-      receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
-    end
+    ref = Process.monitor(look)
+    receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
 
     # The one before this task can have been lost with its work done.
     with {:error, reason} <- Supervisor.start_child(own, {CertRequests, opts}),
@@ -70,6 +73,8 @@ defmodule Mjolnir.Gateway.CertSupervisor do
       # It would stand in the way of the next start by hand.
       Supervisor.stop(own, :shutdown)
     end
+
+    Process.sleep(:infinity)
   end
 
   defp not_started(reason) do

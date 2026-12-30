@@ -203,6 +203,12 @@ defmodule Mjolnir.Test.CertSim do
     )
   end
 
+  @doc "The value in force, or nil."
+  def value, do: (key = CertRequests.in_force()) && :persistent_term.get(key)
+
+  @doc "Put what `fun` makes of the value in force in its place."
+  def rewrite!(fun), do: :persistent_term.put(CertRequests.in_force(), fun.(value()))
+
   @doc "A restart of the controller: nothing published survives it."
   def restart_requests!(sim, allow, opts \\ []) do
     stop_supervised!(CertRequests)
