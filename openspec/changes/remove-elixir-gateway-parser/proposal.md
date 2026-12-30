@@ -1,6 +1,6 @@
 # remove-elixir-gateway-parser
 
-> **PENDING**
+> **ACTIVE BUILD**
 
 Contract only. Node `mjolnir-08hs.4` (retire-elixir-gateway-parser) of the campaign `mjolnir-08hs` (restructure-gateway-boundaries). Second text (second text, 2026-12-30): the six forks are decided ([`steer.md`](steer.md)), and advise round 1 sent the first text back with five points, answered in [`design.md`](design.md), last section. Third text (third text, 2026-12-30): advise round 2 sent the second text back with six points; steer points 9 to 11 govern the answers, which are in `design.md`, last section. The build does not start before a review has accepted the contract.
 
