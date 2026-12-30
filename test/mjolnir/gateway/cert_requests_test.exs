@@ -1567,6 +1567,19 @@ defmodule Mjolnir.Gateway.CertRequestsTest do
       assert CertRequests.claim(@a) == nil
     end
 
+    # The public call and the clock of the machine. The process does not answer.
+    @tag :full_wait
+    test "of no given wait is thirty seconds for the caller [TC47]", %{sim: sim} do
+      settled!(sim, [@a], reload_now())
+      {:ok, :added} = request(@a)
+      CertRequests.observe()
+      :sys.suspend(CertRequests)
+      {micros, answer} = :timer.tc(fn -> CertRequests.withdraw(@a) end)
+      assert answer == {:error, :unknown}
+      assert micros in 30_000_000..30_500_000
+      :sys.resume(CertRequests)
+    end
+
     test "waits thirty seconds, and ends by itself after a restart [TC47]", %{sim: sim} do
       settled!(sim, [@a], reload_now())
       {:ok, :added} = request(@a)

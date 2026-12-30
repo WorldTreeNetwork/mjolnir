@@ -19,6 +19,8 @@ ExUnit.configure(
       :requires_ots,
       :postgres,
       :recrypt_storage,
+      # Waits half a minute: mix test --include full_wait test/mjolnir/gateway/cert_requests_test.exs
+      :full_wait,
       # add-call-e2ee C3 runtime packets: run only by scripts/c3/r2-linux-custody.sh (Linux root,
       # numeric setpriv identities) and scripts/c3/r3-gateway-bandit.sh (real gateway binary).
       :linux_custody,

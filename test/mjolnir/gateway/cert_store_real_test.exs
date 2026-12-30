@@ -97,6 +97,91 @@ defmodule Mjolnir.Gateway.CertStoreRealTest do
     assert %{declared: nil, running: false} = names[@shop]
   end
 
+  # The directory, an account, and no order: each is noted and refused, which
+  # makes no other name wait.
+  defmodule Ca do
+    import Plug.Conn
+
+    def init(opts), do: opts
+
+    def call(conn, test: test) do
+      base = "http://127.0.0.1:#{conn.port}"
+      {:ok, body, conn} = read_body(conn)
+      conn = put_resp_header(conn, "replay-nonce", Mjolnir.Test.CertSim.hex(16))
+
+      case conn.request_path do
+        "/directory" ->
+          json(conn, 200, %{
+            newNonce: base <> "/new-nonce",
+            newAccount: base <> "/new-account",
+            newOrder: base <> "/new-order"
+          })
+
+        "/new-nonce" ->
+          send_resp(conn, 200, "")
+
+        "/new-account" ->
+          conn |> put_resp_header("location", base <> "/acct/1") |> json(201, %{status: "valid"})
+
+        "/new-order" ->
+          %{"payload" => payload} = Jason.decode!(body)
+          %{"identifiers" => [%{"value" => name}]} = payload |> decode() |> Jason.decode!()
+          send(test, {:order, name})
+          json(conn, 403, %{type: "urn:ietf:params:acme:error:rejectedIdentifier", status: 403})
+      end
+    end
+
+    defp decode(text), do: Base.url_decode64!(text, padding: false)
+
+    defp json(conn, status, body) do
+      conn |> put_resp_content_type("application/json") |> send_resp(status, Jason.encode!(body))
+    end
+  end
+
+  test "another binding of a requested name orders nothing at the CA [TC27]", %{dir: dir} do
+    ca =
+      start_supervised!(
+        {Bandit, plug: {Ca, test: self()}, port: 0, ip: :loopback, startup_log: false}
+      )
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(ca)
+    base = Path.join(dir, "gateway.toml")
+    text = File.read!(base)
+    File.write!(base, String.replace(text, "https://127.0.0.1:9", "http://127.0.0.1:#{port}"))
+
+    gw = gateway!(dir)
+    blog = "blog.example.com"
+    requests!(gw, [@shop, blog])
+    assert CertRequests.request(@shop, @info) == {:ok, :added}
+    assert_receive {:order, @shop}, 20_000
+
+    ended = fn name ->
+      {:ok, %{answers: %{host: host}}} = ask(gw, [host: name], host: name)
+      match?(%{last_attempt: %{state: "failed"}}, host)
+    end
+
+    Binary.eventually(fn -> ended.(@shop) end)
+    held = File.read!(Path.join(dir, "cert-requests.json"))
+
+    for ref <- ["other", "third"] do
+      assert CertRequests.request(@shop, %{@info | binding: "site", binding_ref: ref}) ==
+               {:ok, :updated}
+
+      Binary.eventually(&acknowledged?/0)
+    end
+
+    refute File.read!(Path.join(dir, "cert-requests.json")) == held
+
+    # The issuer is free to order: a new name is ordered, and the other is not.
+    assert CertRequests.request(blog, @info) == {:ok, :added}
+    assert_receive {:order, ^blog}, 20_000
+    Binary.eventually(fn -> ended.(blog) end)
+    refute_received {:order, _}
+
+    assert {:ok, %{answers: %{host: %{attempt_seq: 2, last_attempt: %{seq: 1}}}}} =
+             ask(gw, [host: @shop], host: @shop)
+  end
+
   test "a name that a block declares is reported as outranked", %{dir: dir} do
     File.write!(
       Path.join(dir, "gateway.toml"),
