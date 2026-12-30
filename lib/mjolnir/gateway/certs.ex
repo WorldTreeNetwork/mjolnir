@@ -236,6 +236,47 @@ defmodule Mjolnir.Gateway.Certs do
     result
   end
 
+  @doc """
+  Take from the base file one owner by which the gateway orders certificates for
+  `name` by itself. An operator calls it on the running node, because an edit from
+  elsewhere can be undone by an install that has read the file before it.
+
+    * `:pin` takes the entry `name` out of `[acme].domains`. The last entry is not
+      removed: without a pin the gateway chooses names of its own.
+    * `{:apex, suffix}` sets `certificates = "none"` on the `[[domain]]` in effect
+      for `suffix`, and with it for every other name that this block decides.
+
+  `name` is an exact hostname, and a wildcard that covers it is left alone. Every
+  other byte of the file stays, and so do its mode and owner. The gateway binary
+  checks the edited file before it takes the place of the old one, also where the
+  controller manages no routes. The gateway is reloaded and not restarted.
+
+  `{:ok, :absent}` when there was nothing to remove: nothing is written and nothing
+  reloaded. After any error the file is unchanged. A reload that fails is logged,
+  and the answer is still `{:ok, :removed}`.
+  """
+  @spec remove_automatic_owner(String.t(), :pin | {:apex, String.t()}, keyword()) ::
+          {:ok, :removed | :absent} | {:error, term()}
+  def remove_automatic_owner(name, owner, opts \\ []) do
+    eff = effects(opts)
+
+    result =
+      Mjolnir.Gateway.BaseFile.transact(fn ->
+        with {:ok, name, owner} <- owner_of(name, owner),
+             {:ok, content} <- read_toml(eff),
+             :ok <- after_read(opts),
+             {:ok, before} <- decode_toml(content),
+             {:ok, wanted} <- without_owner(before, name, owner) do
+          if wanted == before,
+            do: {:ok, :absent},
+            else: replace_owner(content, name, owner, wanted, eff, opts)
+        end
+      end)
+
+    reload_after(eff, result)
+    result
+  end
+
   # ==========================================================================
   # Pure helpers (public — directly unit-testable)
   # ==========================================================================
@@ -467,6 +508,212 @@ defmodule Mjolnir.Gateway.Certs do
 
       {:error, _} ->
         {:error, :unsupported_acme_syntax}
+    end
+  end
+
+  # ---- One automatic owner ---------------------------------------------------
+
+  defp owner_of(name, owner) do
+    name = exact(name)
+
+    cond do
+      not Mjolnir.Gateway.Serving.hostname?(name, 253) -> {:error, :not_a_hostname}
+      owner == :pin -> {:ok, name, :pin}
+      match?({:apex, suffix} when is_binary(suffix), owner) -> apex_over(name, elem(owner, 1))
+      true -> {:error, :unknown_owner}
+    end
+  end
+
+  # A mistake in the call must not take the certificates of another apex.
+  defp apex_over(name, suffix) do
+    suffix = exact(suffix)
+
+    if name == suffix or String.ends_with?(name, "." <> suffix),
+      do: {:ok, name, {:apex, suffix}},
+      else: {:error, :unrelated_suffix}
+  end
+
+  defp exact(name) when is_binary(name),
+    do: name |> String.replace_suffix(".", "") |> String.downcase(:ascii)
+
+  defp exact(_), do: nil
+
+  defp same?(entry, name), do: is_binary(entry) and String.downcase(entry, :ascii) == name
+
+  defp decode_toml(content) do
+    with {:error, _} <- Toml.decode(content), do: {:error, :unsupported_syntax}
+  end
+
+  # The decoded file as it is to be.
+  defp without_owner(%{"acme" => %{"domains" => pin} = acme} = file, name, :pin) do
+    cond do
+      not is_list(pin) or not Enum.all?(pin, &plain_name?/1) ->
+        {:error, :unsupported_syntax}
+
+      Enum.count(pin, &same?(&1, name)) > 1 ->
+        {:error, :ambiguous_duplicates}
+
+      true ->
+        case Enum.reject(pin, &same?(&1, name)) do
+          ^pin -> {:ok, file}
+          [] -> {:error, :last_pin_entry}
+          left -> {:ok, %{file | "acme" => %{acme | "domains" => left}}}
+        end
+    end
+  end
+
+  defp without_owner(file, _name, :pin), do: {:ok, file}
+
+  # The gateway takes the first block of a suffix.
+  defp without_owner(file, _name, {:apex, suffix}) do
+    domains = List.wrap(file["domain"])
+
+    cond do
+      not Enum.all?(domains, &(is_map(&1) and plain_name?(&1["suffix"]))) ->
+        {:error, :unsupported_syntax}
+
+      i = Enum.find_index(domains, &same?(&1["suffix"], suffix)) ->
+        none = &Map.put(&1, "certificates", "none")
+        {:ok, %{file | "domain" => List.update_at(domains, i, none)}}
+
+      true ->
+        {:error, :no_such_apex}
+    end
+  end
+
+  # The gateway refuses a name that ends in a dot.
+  defp plain_name?(name), do: is_binary(name) and not String.ends_with?(name, ".")
+
+  defp replace_owner(content, name, owner, wanted, eff, opts) do
+    with {:ok, edited} <- edit_owner(content, name, owner),
+         # Nothing else may read differently, however the file is spelled.
+         {:edited, {:ok, ^wanted}} <- {:edited, decode_toml(edited)},
+         {:ok, stat} <- eff.stat.(eff.gateway_toml_path),
+         :ok <- check_candidate(edited, eff, opts),
+         :ok <-
+           place(
+             eff,
+             eff.gateway_toml_path,
+             edited,
+             Bitwise.band(stat.mode, 0o7777),
+             stat.uid,
+             stat.gid
+           ) do
+      Logger.info("Gateway.Certs: #{name} is no longer declared by #{inspect(owner)}")
+      {:ok, :removed}
+    else
+      {:edited, _} -> {:error, :unsupported_syntax}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp check_candidate(content, eff, opts) do
+    case Keyword.get(opts, :check) do
+      nil ->
+        Mjolnir.Gateway.Config.validate_document(
+          content,
+          Keyword.merge(opts, routes_enabled: true, config: eff.gateway_toml_path)
+        )
+
+      check ->
+        check.(content)
+    end
+  end
+
+  defp edit_owner(content, name, :pin) do
+    with {before, [_ | _] = pin} <- split_at_pin(String.split(content, "\n"), :other, []),
+         [_, head, array] <- Regex.run(~r/\A(\s*domains\s*=\s*\[)(.*)\z/s, Enum.join(pin, "\n")),
+         {:ok, array} <- drop_entries(array, name) do
+      {:ok, Enum.map_join(before, &(&1 <> "\n")) <> head <> array}
+    else
+      _ -> {:error, :unsupported_syntax}
+    end
+  end
+
+  defp edit_owner(content, _name, {:apex, suffix}) do
+    chunks = chunks(content)
+
+    case Enum.find_index(chunks, &apex_chunk?(&1, suffix)) do
+      nil -> {:error, :unsupported_syntax}
+      i -> {:ok, chunks |> List.update_at(i, &set_certificates_none/1) |> flatten_chunks()}
+    end
+  end
+
+  defp apex_chunk?(chunk, suffix) do
+    with {"domain", true} <- chunk_type(chunk),
+         {:ok, found} <- quoted_suffix(chunk),
+         do: same?(found, suffix),
+         else: (_ -> false)
+  end
+
+  defp split_at_pin([], _section, _before), do: :error
+
+  defp split_at_pin([line | rest], section, before) do
+    cond do
+      header_line?(line) -> split_at_pin(rest, section_of(line), [line | before])
+      section == :acme and domains_key?(line) -> {Enum.reverse(before), [line | rest]}
+      true -> split_at_pin(rest, section, [line | before])
+    end
+  end
+
+  # `array` begins after the bracket and goes on to the end of the file.
+  defp drop_entries(array, name, done \\ "")
+  defp drop_entries("]" <> _ = rest, _name, done), do: {:ok, done <> rest}
+
+  defp drop_entries(array, name, done) do
+    case Regex.run(~r/\A(?:[\s,]+|#[^\n]*|"[^"\\\n]*"|'[^'\n]*')/, array) do
+      [<<quote, _::binary>> = token] when quote in [?", ?'] ->
+        rest = binary_part(array, byte_size(token), byte_size(array) - byte_size(token))
+
+        if same?(String.slice(token, 1..-2//1), name) do
+          {done, rest} = close_gap(done, rest)
+          drop_entries(rest, name, done)
+        else
+          drop_entries(rest, name, done <> token)
+        end
+
+      [token] ->
+        rest = binary_part(array, byte_size(token), byte_size(array) - byte_size(token))
+        drop_entries(rest, name, done <> token)
+
+      nil ->
+        :error
+    end
+  end
+
+  # An entry goes with the comma behind it, and with its line when it has one of
+  # its own. The last entry of a line goes with the comma before it.
+  defp close_gap(before, rest) do
+    {comma?, rest} =
+      case Regex.run(~r/\A[ \t]*,(.*)\z/s, rest) do
+        [_, rest] -> {true, rest}
+        nil -> {false, rest}
+      end
+
+    own_line = Regex.run(~r/\A(.*\n)[ \t]*\z/s, before)
+    line_end = Regex.run(~r/\A[ \t]*\r?\n(.*)\z/s, rest)
+
+    cond do
+      own_line && line_end -> {Enum.at(own_line, 1), Enum.at(line_end, 1)}
+      own_line -> {before, rest}
+      comma? -> {before, String.replace(rest, ~r/\A[ \t]+/, "")}
+      true -> {String.replace(before, ~r/,[ \t]*\z/, ""), rest}
+    end
+  end
+
+  defp set_certificates_none(lines) do
+    if Enum.any?(lines, &(&1 =~ ~r/^\s*certificates\s*=/)) do
+      Enum.map(
+        lines,
+        &Regex.replace(~r/^(\s*certificates\s*=\s*)("[^"]*"|'[^']*')/, &1, ~S(\1"none"))
+      )
+    else
+      Enum.flat_map(lines, fn line ->
+        case Regex.run(~r/^(\s*)suffix\s*=.*?(\r?)$/, line) do
+          [_, indent, cr] -> [line, indent <> ~s(certificates = "none") <> cr]
+          nil -> [line]
+        end
+      end)
     end
   end
 
@@ -850,7 +1097,7 @@ defmodule Mjolnir.Gateway.Certs do
   Resolve the injectable effects/config from `opts`, defaulting to the real
   system. Every entry is overridable in tests.
 
-    * File: `:read_file/1`, `:write_file/2`, `:mkdir_p/1`, `:chmod/2`,
+    * File: `:read_file/1`, `:stat/1`, `:write_file/2`, `:mkdir_p/1`, `:chmod/2`,
       `:chown/3`, `:rm_rf/1`
     * Gateway: `:reload/0`
     * Cert inspection (openssl-backed by default): `:validate_pair/2`,
@@ -863,6 +1110,7 @@ defmodule Mjolnir.Gateway.Certs do
     %{
       read_file: Keyword.get(opts, :read_file, &default_read_file/1),
       write_file: Keyword.get(opts, :write_file, &default_write_file/2),
+      stat: Keyword.get(opts, :stat, &File.stat/1),
       mkdir_p: Keyword.get(opts, :mkdir_p, &File.mkdir_p/1),
       chmod: Keyword.get(opts, :chmod, &File.chmod/2),
       chown: Keyword.get(opts, :chown, &default_chown/3),

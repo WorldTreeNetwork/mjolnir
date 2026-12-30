@@ -348,4 +348,49 @@ defmodule Mjolnir.Gateway.ConfigBinaryTest do
     assert File.read!(base) =~ "blog.example.com"
     refute File.read!(base) =~ "[[domain]]\nsuffix = \"blog.example.com\""
   end
+
+  # `add-one-certificate-store`, TC61. The routes are disabled in this suite, and
+  # the binary is asked nevertheless.
+  test "an automatic owner is removed only when the gateway takes the file", %{dir: dir} do
+    refute Mjolnir.Gateway.Config.routes_enabled?()
+    toml = Path.join(dir, "gateway.toml")
+
+    good = """
+    listen = "127.0.0.1:8080"
+    [acme]
+    enabled = true
+    email = "ops@example.com"
+    domains = ["example.com", "p.example.com"]
+    [[domain]]
+    suffix = "example.com" # one
+    fallthrough = "parked"
+    """
+
+    bad = good <> "[[domain]]\nsuffix = \"*.example.org\"\n"
+
+    for {content, result} <- [
+          {good, {:ok, :removed}},
+          {bad, {:error, :gateway_config_unreadable}}
+        ],
+        owner <- [:pin, {:apex, "example.com"}] do
+      File.write!(toml, content)
+      test = self()
+
+      assert Mjolnir.Gateway.Certs.remove_automatic_owner("p.example.com", owner,
+               gateway_toml_path: toml,
+               bin: bin(),
+               reload: fn -> send(test, :reloaded) end
+             ) == result
+
+      if content == good do
+        assert_received :reloaded
+        refute File.read!(toml) == content
+      else
+        refute_received :reloaded
+        assert File.read!(toml) == content
+      end
+
+      assert Enum.sort(File.ls!(dir)) == ["gateway.d", "gateway.toml"]
+    end
+  end
 end

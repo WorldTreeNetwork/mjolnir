@@ -662,6 +662,385 @@ defmodule Mjolnir.Gateway.ControllerCertsTest do
     refute Routes.publication_current?("# no id\n", "00000000000000000010")
   end
 
+  # ── C13: one automatic owner is taken out of the base file [TC61] ─────────
+
+  @p "p.example.com"
+  @apex {:apex, "example.com"}
+
+  # Shaped as the one of production: six names, in two spellings of a line, and
+  # more than one apex.
+  @production String.trim_trailing("""
+              # The gateway of mimir. Edited by hand, with care.
+              listen = "0.0.0.0:443"
+
+              [acme]
+              enabled = true
+              email = "ops@example.com" # who is told
+              # Without this list the gateway orders 22 names.
+              domains = [
+                "vm.example.net", "*.vm.example.net",  # the gateway itself
+                "sites.example.net",
+                # added for the proof
+                "P.example.com",   # to be removed
+                'call.example.net',
+
+                "*.example.com"
+              ] # six
+              directory = "https://acme.example/dir"
+
+              [[domain]]
+              suffix = "vm.example.net"
+              fallthrough = "none"
+
+              [[domain]]
+              # parked names
+              suffix = "example.com" # the apex
+              fallthrough   = "parked"
+              certificates  =  "http-01"   # one per name
+              wildcard = false
+
+              [[domain]]
+              suffix = "example.org"
+
+              [[domain]]
+              suffix = "example.com"
+              certificates = "http-01"
+
+              [[cert]]
+              host = "keep.example.com"
+              cert = "/certs/keep.pem"
+              key = "/certs/keep.key"
+              # the end
+              """)
+
+  # `run.(name, owner, more)` on `content`, with the calls that reached the
+  # effects. The file has a mode of its own.
+  defp owner_stand(dir, content) do
+    toml = Path.join(dir, "gateway.toml")
+    File.write!(toml, content)
+    File.chmod!(toml, 0o640)
+    test = self()
+
+    fn name, owner, more ->
+      opts = [
+        gateway_toml_path: toml,
+        check: fn candidate ->
+          send(test, {:checked, candidate})
+          :ok
+        end,
+        reload: fn -> send(test, :reloaded) end
+      ]
+
+      Certs.remove_automatic_owner(
+        name,
+        owner,
+        opts |> Keyword.merge(more) |> Keyword.reject(&(elem(&1, 1) == nil))
+      )
+    end
+  end
+
+  defp changed!(dir, content, name, owner, expected) do
+    run = owner_stand(dir, content)
+    toml = Path.join(dir, "gateway.toml")
+    before = File.stat!(toml)
+    assert run.(name, owner, []) == {:ok, :removed}
+    assert File.read!(toml) == expected
+    after_it = File.stat!(toml)
+    assert {after_it.mode, after_it.uid, after_it.gid} == {before.mode, before.uid, before.gid}
+    assert_received {:checked, ^expected}
+    assert_received :reloaded
+    refute_received :reloaded
+    assert File.ls!(dir) == ["gateway.toml"]
+  end
+
+  defp untouched!(dir, content, name, owner, result, more \\ []) do
+    run = owner_stand(dir, content)
+    toml = Path.join(dir, "gateway.toml")
+    before = File.stat!(toml)
+    assert {name, owner, run.(name, owner, more)} == {name, owner, result}
+    assert File.read!(toml) == content
+    # Not even written again.
+    assert File.stat!(toml).inode == before.inode
+    refute_received :reloaded
+    assert File.ls!(dir) == ["gateway.toml"]
+  end
+
+  test "an entry leaves the pin, and every other byte stays [TC61]", %{dir: dir} do
+    expected =
+      String.replace(
+        @production,
+        ~s("P.example.com",   # to be removed\n),
+        "   # to be removed\n"
+      )
+
+    assert expected != @production
+
+    for name <- [@p, "p.example.com.", "P.Example.COM"],
+        do: changed!(dir, @production, name, :pin, expected)
+
+    # Each place in a line, and the last entry of the list without its comma.
+    for {before, left} <- [
+          {~s(domains = ["p.example.com", "b.c"]), ~s(domains = ["b.c"])},
+          {~s(domains = ["a.c", "p.example.com", "b.c"]), ~s(domains = ["a.c", "b.c"])},
+          {~s(domains = ["a.c", "p.example.com"]), ~s(domains = ["a.c"])},
+          {~s(domains = ['a.c', 'p.example.com',]), ~s(domains = ['a.c', ])},
+          {~s(domains = [\n  "p.example.com",\n  "b.c",\n]), ~s(domains = [\n  "b.c",\n])},
+          {~s(domains = [\r\n  "p.example.com",\r\n  "b.c",\r\n]\r),
+           ~s(domains = [\r\n  "b.c",\r\n]\r)},
+          {~s(domains = [\n  "a.c", # "p.example.com",\n  "p.example.com"\n]),
+           ~s(domains = [\n  "a.c", # "p.example.com",\n]\n) |> String.trim_trailing("\n")}
+        ] do
+      around = &("[other]\ndomains = [\"p.example.com\"]\n[acme]\n" <> &1 <> "\nenabled = true\n")
+      changed!(dir, around.(before), @p, :pin, around.(left))
+    end
+  end
+
+  test "an apex gets no issuer, and every other byte stays [TC61]", %{dir: dir} do
+    # The first block of a suffix is the one that counts.
+    expected =
+      String.replace(
+        @production,
+        ~s(=  "http-01"   # one per name),
+        ~s(=  "none"   # one per name)
+      )
+
+    assert expected != @production
+
+    for suffix <- ["example.com", "Example.com."],
+        do: changed!(dir, @production, @p, {:apex, suffix}, expected)
+
+    # A block without the key gains it.
+    org =
+      String.replace(
+        @production,
+        ~s(suffix = "example.org"\n),
+        ~s(suffix = "example.org"\ncertificates = "none"\n)
+      )
+
+    changed!(dir, @production, "example.org", {:apex, "example.org"}, org)
+
+    crlf = ~s([[domain]]\r\n  suffix = "example.com"\r\nwildcard = false\r\n)
+
+    gains =
+      ~s([[domain]]\r\n  suffix = "example.com"\r\n  certificates = "none"\r\nwildcard = false\r\n)
+
+    changed!(dir, crlf, @p, @apex, gains)
+  end
+
+  test "nothing to remove writes nothing, and a refusal neither [TC61]", %{dir: dir} do
+    none = String.replace(@production, ~s("http-01"   # one), ~s("none"   # one))
+    pin = &~s([acme]\ndomains = #{&1}\n[[domain]]\nsuffix = "example.com"\n)
+
+    for {content, name, owner, result} <- [
+          # A wildcard that covers a name is not its entry.
+          {@production, "q.example.com", :pin, {:ok, :absent}},
+          {"[acme]\nenabled = true\n", @p, :pin, {:ok, :absent}},
+          {none, @p, @apex, {:ok, :absent}},
+          {pin.(~s(["p.example.com"])), @p, :pin, {:error, :last_pin_entry}},
+          {pin.(~s(["p.example.com", "P.example.com", "a.c"])), @p, :pin,
+           {:error, :ambiguous_duplicates}},
+          {pin.(~s(["p.example.com", "p.example.com"])), @p, :pin,
+           {:error, :ambiguous_duplicates}},
+          {pin.(~s(["p.example.com.", "a.c"])), @p, :pin, {:error, :unsupported_syntax}},
+          {pin.(~s(["p.example.com", "a.c."])), @p, :pin, {:error, :unsupported_syntax}},
+          {pin.(~s(["p\\u002eexample.com", "a.c"])), @p, :pin, {:error, :unsupported_syntax}},
+          {pin.(~s("p.example.com")), @p, :pin, {:error, :unsupported_syntax}},
+          {~s(acme.domains = ["p.example.com", "a.c"]\n), @p, :pin,
+           {:error, :unsupported_syntax}},
+          {~s([acme]\n"domains" = ["p.example.com", "a.c"]\n), @p, :pin,
+           {:error, :unsupported_syntax}},
+          {"[acme\n", @p, :pin, {:error, :unsupported_syntax}},
+          # A text that looks like the line. The edit would go into the text.
+          {~s([acme]\nnote = """\ndomains = ["p.example.com", "a.c"]\n"""\n) <>
+             ~s(domains = ["p.example.com", "a.c"]\n), @p, :pin, {:error, :unsupported_syntax}},
+          {~s([[domain]]\nsuffix = "example.com"\nnote = """\ncertificates = "http-01"\n"""\n) <>
+             ~s(certificates = "http-01"\n), @p, @apex, {:error, :unsupported_syntax}},
+          {@production, "*.example.com", :pin, {:error, :not_a_hostname}},
+          {@production, "p.example.com..", :pin, {:error, :not_a_hostname}},
+          {@production, @p, :cert, {:error, :unknown_owner}},
+          {@production, @p, {:apex, "example.org"}, {:error, :unrelated_suffix}},
+          {@production, "xexample.com", @apex, {:error, :unrelated_suffix}},
+          {@production, "a.p.example.com", {:apex, @p}, {:error, :no_such_apex}},
+          {~s([[domain]]\nsuffix = 'example.com'\n), @p, @apex, {:error, :unsupported_syntax}},
+          {~s([[domain]]\nsuffix = "example.com."\n), @p, @apex, {:error, :unsupported_syntax}},
+          {~s([[domain]]\nsuffix = "example.com"\n"certificates" = "http-01"\n), @p, @apex,
+           {:error, :unsupported_syntax}}
+        ] do
+      untouched!(dir, content, name, owner, result)
+    end
+
+    # The candidate is refused, and the file cannot be examined or written.
+    for owner <- [:pin, @apex],
+        {seam, reason} <- [
+          {[check: fn _ -> {:error, :refused} end], :refused},
+          {[stat: fn _ -> {:error, :eio} end], :eio},
+          {[place: fn _, _, _, _, _ -> {:error, :enospc} end], :enospc}
+        ],
+        do: untouched!(dir, @production, @p, owner, {:error, reason}, seam)
+  end
+
+  test "the gateway binary checks the candidate, also with the routes disabled [TC61]",
+       %{dir: dir} do
+    toml = Path.join(dir, "gateway.toml")
+    test = self()
+    Application.put_env(:mjolnir, :gateway_toml_path, "/nowhere/gateway.toml")
+    on_exit(fn -> Application.delete_env(:mjolnir, :gateway_toml_path) end)
+
+    for owner <- [:pin, @apex], accepted? <- [true, false] do
+      runner = fn ["config", "check", "--json", "--config", candidate] ->
+        assert Path.dirname(candidate) == dir
+        assert candidate != toml
+        assert File.read!(toml) == @production
+        send(test, {:candidate, File.read!(candidate)})
+
+        if accepted?,
+          do: {:ok, Jason.encode!(body(["example.com"], [])), "", 0},
+          else: {:ok, "", "", 1}
+      end
+
+      seam = [check: nil, routes_enabled: false, runner: runner]
+
+      if accepted? do
+        run = owner_stand(dir, @production)
+        assert run.(@p, owner, seam) == {:ok, :removed}
+        assert_received {:candidate, checked}
+        assert checked == File.read!(toml)
+        assert checked != @production
+        assert_received :reloaded
+      else
+        untouched!(dir, @production, @p, owner, {:error, :gateway_config_unreadable}, seam)
+        assert_received {:candidate, _}
+      end
+    end
+
+    # And without a binary.
+    seam = [check: nil, bin: "/nowhere/mjolnir-gateway"]
+    untouched!(dir, @production, @p, :pin, {:error, :gateway_config_unreadable}, seam)
+  end
+
+  test "a reload that fails leaves the owner removed [TC61]", %{dir: dir} do
+    # There is no `systemctl` for it to run.
+    path = System.get_env("PATH")
+    on_exit(fn -> System.put_env("PATH", path) end)
+    run = owner_stand(dir, @production)
+    System.put_env("PATH", dir)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert run.(@p, :pin, reload: nil) == {:ok, :removed}
+      end)
+
+    System.put_env("PATH", path)
+    assert log =~ "reload command failed"
+    refute File.read!(Path.join(dir, "gateway.toml")) =~ "P.example.com"
+  end
+
+  # The second writer is stopped at the lock: it has read nothing while the first
+  # one is held, and reads what that one wrote.
+  test "an owner goes and an install comes, in either order [TC61]", %{dir: dir} do
+    # In turn, because the lock retries after a pause that grows.
+    for owner <- [:pin, @apex], order <- [:install_first, :removal_first] do
+      owner_and_install(Path.join(dir, "#{order}-#{is_atom(owner)}"), owner, order)
+    end
+  end
+
+  defp owner_and_install(dir, owner, order) do
+    File.mkdir_p!(dir)
+    toml = Path.join(dir, "gateway.toml")
+    File.write!(toml, @production)
+    File.chmod!(toml, 0o640)
+    test = self()
+
+    seams = fn who ->
+      [
+        gateway_toml_path: toml,
+        read_file: fn path ->
+          if path == toml, do: send(test, {:read, who})
+          File.read(path)
+        end,
+        after_read: fn ->
+          send(test, {:held, who, self()})
+          receive do: (:release -> :ok)
+        end,
+        # The mode is that of the file that the change is made to.
+        stat: fn path ->
+          send(test, {:stat, who})
+          File.stat(path)
+        end,
+        check: fn _ -> :ok end,
+        chown: fn _, _, _ -> :ok end,
+        reload: fn -> send(test, {:reloaded, who}) end
+      ]
+    end
+
+    install = fn ->
+      send(test, {:entering, :install})
+
+      Certs.ensure(
+        "u.example.org",
+        [
+          cert: cert_pem(),
+          key: key_pem(),
+          domain: false,
+          validate_pair: fn _, _ -> :ok end,
+          cert_covers: fn _, _ -> :ok end,
+          certs_dir: Path.join(dir, "certs")
+        ] ++ seams.(:install)
+      )
+    end
+
+    removal = fn ->
+      send(test, {:entering, :removal})
+      Certs.remove_automatic_owner(@p, owner, seams.(:removal))
+    end
+
+    {[one, two], {first, second}} =
+      case order do
+        :install_first -> {[:install, :removal], {install, removal}}
+        :removal_first -> {[:removal, :install], {removal, install}}
+      end
+
+    holder = Task.async(first)
+    assert_receive {:held, ^one, first_pid}, 1_000
+    assert_received {:read, ^one}
+    waiter = Task.async(second)
+    assert_receive {:entering, ^two}
+    refute_receive {:read, ^two}, 200
+    refute_received {:stat, _}
+    assert File.read!(toml) == @production
+    send(first_pid, :release)
+    assert {:ok, _} = Task.await(holder, 5_000)
+    # `:global` retries after a random pause that grows to eight seconds.
+    assert_receive {:read, ^two}, 20_000
+    assert_receive {:held, ^two, second_pid}
+    # The owner and the mode are not read before the lock is had.
+    if two == :removal, do: File.chmod!(toml, 0o604)
+    send(second_pid, :release)
+    assert {:ok, _} = Task.await(waiter, 5_000)
+
+    certs = Path.join([dir, "certs", "u.example.org"])
+
+    block =
+      Certs.render_cert_block(
+        "u.example.org",
+        Path.join(certs, "fullchain.pem"),
+        Path.join(certs, "privkey.pem")
+      )
+
+    left =
+      case owner do
+        :pin -> String.replace(@production, ~s("P.example.com",   # to), "   # to")
+        _ -> String.replace(@production, ~s("http-01"   # one), ~s("none"   # one))
+      end
+
+    refute @production =~ "u.example.org"
+    assert File.read!(toml) == left <> "\n\n" <> block <> "\n"
+    if two == :removal, do: assert(Bitwise.band(File.stat!(toml).mode, 0o777) == 0o604)
+    for who <- [:install, :removal], do: assert_received({:reloaded, ^who})
+    assert_received {:stat, :removal}
+    refute_received {:stat, _}
+  end
+
   defp pin_and_install(dir, order) do
     toml = Path.join(dir, "gateway.toml")
     File.write!(toml, pin_fixture())
