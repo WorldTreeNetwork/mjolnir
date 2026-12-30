@@ -1,8 +1,8 @@
 defmodule Mjolnir.Gateway.ServingBinaryTest do
   @moduledoc """
-  The controller against the gateway binary of this change. Excluded until
-  `mix test --include gateway_binary`. The binary is that of
-  `Mjolnir.Test.GatewayBinary.bin/0`; these tests do not build it.
+  The controller against the gateway binary of this change. Included when
+  `Mjolnir.Test.GatewayBinary.excluded/1` finds it usable; these tests do not
+  build it.
 
   The bytes are the wire format the binary sends. `Serving.ask` decodes that
   line through the seam, which is the same decoder a live socket uses. A direct

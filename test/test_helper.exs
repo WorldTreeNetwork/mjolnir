@@ -10,6 +10,8 @@
 ExUnit.configure(
   # Tests that shell out to a host tool run only where that tool exists
   # (mjolnir-tinp): macOS has no `getent` and dev machines lack `btrfs`.
+  # Included by itself with a usable debug binary of the gateway; with
+  # MJOLNIR_REQUIRE_GATEWAY_BINARY=1 the run fails without one.
   exclude:
     [
       :integration,
@@ -24,9 +26,9 @@ ExUnit.configure(
       # add-call-e2ee C3 runtime packets: run only by scripts/c3/r2-linux-custody.sh (Linux root,
       # numeric setpriv identities) and scripts/c3/r3-gateway-bandit.sh (real gateway binary).
       :linux_custody,
-      :gateway_integration,
-      :gateway_binary
+      :gateway_integration
     ] ++
+      Mjolnir.Test.GatewayBinary.excluded() ++
       for(
         {tag, tool} <- [needs_getent: "getent", needs_btrfs: "btrfs", needs_node: "node"],
         System.find_executable(tool) == nil,

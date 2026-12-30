@@ -3,7 +3,7 @@ defmodule Mjolnir.Gateway.CertStoreRealTest do
   The controller's side of `add-one-certificate-store` against the gateway binary:
   the requests file, the `certificates` operation and `config classify --json`.
 
-      mix test --include gateway_binary test/mjolnir/gateway/cert_store_real_test.exs
+      mix test test/mjolnir/gateway/cert_store_real_test.exs
 
   The binary is not built here. One without the operation fails each test with
   that word. No certificate authority is asked: the configured directory is a

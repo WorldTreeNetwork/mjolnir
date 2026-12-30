@@ -1,7 +1,9 @@
 defmodule Mjolnir.Test.GatewayBinary do
   @moduledoc """
   The debug binary of the gateway as a child of this BEAM, for the tests tagged
-  `:gateway_binary`. It is not built here.
+  `:gateway_binary`. It is not built here: `cargo test --no-run` in
+  `native/mjolnir_gateway` builds it, with the test hooks that the gate needs.
+  `excluded/1` tells the test helper whether it can be used.
 
   `gate: true` makes it stop at each named step until the test's gate server
   answers. The server answers at once, except for a step that `hold/2` named.
@@ -14,7 +16,66 @@ defmodule Mjolnir.Test.GatewayBinary do
 
   @request ~s({"v":1,"op":"serving"}\n)
 
-  @doc "What `cargo build` made: in `CARGO_TARGET_DIR` when it is set, as cargo does."
+  # The variable of the gate in `src/hooks.rs`. Its name is compiled in only with
+  # the test hooks, which a release build cannot have.
+  @hook "MJOLNIR_TEST_PUBLISH_GATE"
+  @sources "native/mjolnir_gateway/src"
+  @build "build it with `cargo test --no-run` in native/mjolnir_gateway"
+
+  @doc """
+  The tags that `test/test_helper.exs` excludes for this binary: none when it can
+  be used, else `:gateway_binary`. One printed line says which, and why.
+
+  With `MJOLNIR_REQUIRE_GATEWAY_BINARY=1` a binary that cannot be used ends the
+  run before a test.
+  """
+  def excluded(opts \\ []) do
+    bin = Keyword.get_lazy(opts, :bin, &bin/0)
+
+    required? =
+      Keyword.get(opts, :required, System.get_env("MJOLNIR_REQUIRE_GATEWAY_BINARY")) == "1"
+
+    case {usable(bin, Keyword.get(opts, :sources, @sources)), required?} do
+      {:ok, _} ->
+        IO.puts(
+          "The :gateway_binary tests are included: #{bin} has the test hooks and is not older than its sources."
+        )
+
+        []
+
+      {{:error, why}, false} ->
+        IO.puts("The :gateway_binary tests are excluded: #{why}; #{@build}.")
+        [:gateway_binary]
+
+      {{:error, why}, true} ->
+        Mix.raise("MJOLNIR_REQUIRE_GATEWAY_BINARY=1, and #{why}; #{@build}.")
+    end
+  end
+
+  defp usable(bin, sources) do
+    {newest, changed} =
+      Path.join(sources, "**")
+      |> Path.wildcard()
+      |> Enum.map(&{&1, File.stat!(&1, time: :posix)})
+      |> Enum.filter(fn {_, stat} -> stat.type == :regular end)
+      |> Enum.map(fn {path, stat} -> {path, stat.mtime} end)
+      |> Enum.max_by(&elem(&1, 1))
+
+    case File.stat(bin, time: :posix) do
+      {:ok, %{type: :regular, mtime: built}} when built < changed ->
+        {:error, "#{bin} is older than #{newest}"}
+
+      {:ok, %{type: :regular}} ->
+        if :binary.match(File.read!(bin), @hook) == :nomatch,
+          do: {:error, "#{bin} has no test hooks, as `cargo build` makes it"},
+          else: :ok
+
+      _ ->
+        {:error, "#{bin} does not exist"}
+    end
+  end
+
+  @doc "What cargo made: in `CARGO_TARGET_DIR` when it is set, as cargo does."
   def bin do
     target =
       case System.get_env("CARGO_TARGET_DIR") do

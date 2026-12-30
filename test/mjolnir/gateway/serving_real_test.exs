@@ -3,7 +3,7 @@ defmodule Mjolnir.Gateway.ServingRealTest do
   The controller against the gateway binary of this change, through its socket:
   the lines of C5a, C5b, C5f, C5h and C6 that name the real binary.
 
-      mix test --include gateway_binary test/mjolnir/gateway/serving_real_test.exs
+      mix test test/mjolnir/gateway/serving_real_test.exs
 
   The process list is a seam here, because a control group exists on Linux only.
   """
